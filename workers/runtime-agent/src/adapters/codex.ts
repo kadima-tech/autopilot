@@ -23,6 +23,12 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
   // OpenShell is the boundary, so Codex's own sandbox is redundant and is the
   // part that breaks `bash` on machines without a usable sandbox backend.
   const sandbox = openshellEnabled(ctx) ? "danger-full-access" : (setting(ctx, "sandbox") ?? "workspace-write");
+  const approval = setting(ctx, "approvalPolicy") ?? "never";
+  // Autopilot's approval gate is authoritative. A stored profile can still carry
+  // a pre-migration approvalPolicy, so report the override instead of honouring it.
+  if (approval !== "never") {
+    ctx.log(`codex: ignoring configured approval policy "${approval}"; approvals are decided by Autopilot`);
+  }
   const model = setting(ctx, "model");
 
   const args = [

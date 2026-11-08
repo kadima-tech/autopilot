@@ -68,6 +68,12 @@ export const runDsh: Adapter = async (ctx: AdapterContext) => {
   const permissionMode = openshellEnabled(ctx)
     ? "danger-full-access"
     : setting(ctx, "permissionMode");
+  const approvalPolicy = setting(ctx, "approvalPolicy");
+  // Autopilot's approval gate is authoritative. A stored profile can still carry
+  // a pre-migration approvalPolicy, so report the override instead of honouring it.
+  if (approvalPolicy && approvalPolicy !== "never") {
+    ctx.log(`dsh: ignoring configured approval policy "${approvalPolicy}"; approvals are decided by Autopilot`);
+  }
 
   const args = ["--profile", profile, "--json", "--add-dir", ctx.worktree];
   if (permissionMode) args.push("--permission-mode", permissionMode);
