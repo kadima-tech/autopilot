@@ -370,8 +370,14 @@ branch and the commit, harness runs non-interactively in the worktree).
 | Grok Build | `grok` | `grok -p --output-format streaming-json` | blocked: needs `grok login` |
 | DeepSeek Harness | `dsh` | `dsh headless --json` | blocked: needs a writable `~/.dsh` + API key |
 
-Two rules the adapters follow, both learned the hard way:
+Three rules the adapters follow:
 
+* **The rules travel with the prompt.** Every adapter sends the same Autopilot run
+  rules before the task: the worktree is the only writable place, git belongs to
+  the platform, and the run is unattended. Claude receives them through
+  `--append-system-prompt`; the CLIs that accept a single prompt get them at the
+  head of that prompt. Agents no longer spend their first turns rediscovering
+  what they may do.
 * **Spawn the binary detection verified, not the name.** PATH can hold a broken
   install ahead of a working one (`~/.n/bin/codex` shadowing
   `/opt/homebrew/bin/codex`); detection probes all of them and reports the one
