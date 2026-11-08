@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { agentToolEnv } from "../tools";
 import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, runHarness, setting } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
@@ -95,8 +96,10 @@ export const runDsh: Adapter = async (ctx: AdapterContext) => {
   const provider = setting(ctx, "provider") ?? (hasApiKey ? "deepseek-official" : "deepseek-account");
   await ensureRoute(home, profile, provider, setting(ctx, "effort"), ctx.log);
 
+  const toolEnv = await agentToolEnv(ctx);
   const env: NodeJS.ProcessEnv = {
     ...process.env,
+    ...toolEnv,
     DSH_HOME: home,
     NO_COLOR: "1",
   };

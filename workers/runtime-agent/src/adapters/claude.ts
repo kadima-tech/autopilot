@@ -1,4 +1,5 @@
 import { applyProfile } from "../profile";
+import { agentToolEnv } from "../tools";
 import {
   buildPrompt,
   extraArgs,
@@ -46,6 +47,7 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
   ];
   const { home } = await isolatedHome(ctx.worktree, "claude-home", credentials);
   const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile) : {};
+  const toolEnv = await agentToolEnv(ctx);
   const configDir = profileEnv.CLAUDE_CONFIG_DIR ?? home;
   const linked = await linkInto(configDir, credentials);
   if (linked.length) ctx.emit("run.progress", { message: `Claude credentials linked: ${linked.join(", ")}` });
@@ -53,6 +55,7 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ...profileEnv,
+    ...toolEnv,
     CLAUDE_CONFIG_DIR: configDir,
     XDG_CACHE_HOME: env_or(process.env.XDG_CACHE_HOME, home),
     NO_COLOR: "1",

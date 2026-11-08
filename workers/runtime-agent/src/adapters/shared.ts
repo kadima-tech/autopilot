@@ -218,6 +218,19 @@ export function buildPrompt(ctx: AdapterContext): string {
     ctx.task.objective || "Complete the task described above.",
     "",
     "Work only inside the current directory. Commit nothing; the platform handles git.",
+    ...(ctx.tools
+      ? [
+          "",
+          "## Open the pull request",
+          "When the work is ready, the pull request title and description are yours to write.",
+          "Run this once, as the final step:",
+          "",
+          "    autopilot pr open --title \"<concise title>\" --body \"<what changed and why>\"",
+          "",
+          "The platform commits the work and opens the pull request when this run finishes.",
+          "Do not push, and do not create the pull request with gh/glab — the platform owns git.",
+        ]
+      : []),
   ].join("\n");
 }
 

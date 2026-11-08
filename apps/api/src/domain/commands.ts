@@ -5,6 +5,7 @@ import { toIso } from "../db";
 import type { AppUpdater } from "./app-update";
 import { saveAppSettings } from "./app-settings";
 import { loadConductorImportStatus, organizationFromRemote } from "./conductor";
+import { resolveChangeRequest, type ChangeRequestSource } from "./change-request";
 import { createProfile, deleteProfile, importProfile, listProfiles, profilePayload, updateSettings } from "./harness-profiles";
 import { newId } from "./ids";
 import { decideIntegration } from "./integration";
@@ -99,6 +100,102 @@ export class CommandService {
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
+  }
+
+  /**
+   * Record a pull-request title and description supplied by an agent.
+   *
+   * This is the server side of the run-scoped tool. The request is deliberately
+   * deferred: the platform has not committed the harness's work yet, and a PR
+   * must point at the commit the platform is about to make. The completed run
+   * consumes the latest request and opens the change request itself.
+   */
+  async requestChange(input: {
+    token?: string;
+    title?: string;
+    body?: string;
+    description?: string;
+    draft?: boolean;
+  }): Promise<CommandResult> {
+    const token = String(input.token ?? "").trim();
+    if (!token) return { ok: false, error: "Missing run token" };
+
+    const lease = await this.db.one<Row>(
+      `select * from leases
+        where tool_token = $1 and status = 'active' and expires_at > now()
+        order by created_at desc limit 1`,
+      [token],
+    );
+    if (!lease) return { ok: false, error: "This run token is invalid or expired" };
+
+    const run = await this.db.one<Row>(`select * from runs where id = $1`, [lease.run_id]);
+    if (!run) return { ok: false, error: "The run for this token no longer exists" };
+    if (!["leased", "running"].includes(String(run.status))) {
+      return { ok: false, error: "The run has already finished; it cannot accept a pull request request" };
+    }
+
+    const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [run.workstream_id]);
+    if (!ws) return { ok: false, error: "Unknown workstream" };
+    if (ws.pr_url) {
+      return {
+        ok: true,
+        result: {
+          status: "already_open",
+          url: ws.pr_url,
+          message: `A change request is already open: ${ws.pr_url}`,
+        },
+      };
+    }
+    if (!ws.repo_id) return { ok: false, error: "No repository is linked to this workstream" };
+
+    const repo = await this.db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]);
+    if (!repo?.remote_url) {
+      return { ok: false, error: "This repository has no remote — there is nowhere to open a change request" };
+    }
+
+    const provider = await providerForRemote(repo.remote_url, ws.pr_provider ?? repo.provider ?? null);
+    const status = await provider.detect();
+    if (!status.available) return { ok: false, error: `${provider.label} is unavailable: ${status.detail}` };
+    if (!status.capabilities.changeRequests) {
+      return { ok: false, error: `${provider.label} does not support change requests` };
+    }
+
+    const title = String(input.title ?? "").trim();
+    if (!title) return { ok: false, error: "A pull request title is required" };
+    const body = String(input.body ?? input.description ?? "").trim();
+    const draft = Boolean(input.draft);
+
+    await this.store.append(
+      ws.id,
+      [
+        {
+          type: "tool.call",
+          payload: {
+            runId: run.id,
+            name: "open_pull_request",
+            args: { title, body, draft },
+            ok: true,
+            output: "queued — the platform will open it when the run finishes",
+          },
+        },
+        {
+          type: "change.requested",
+          payload: { runId: run.id, title, body, draft },
+        },
+      ],
+      "worker",
+    );
+
+    return {
+      ok: true,
+      result: {
+        status: "deferred",
+        provider: provider.id,
+        title,
+        draft,
+        message: "Pull request details recorded. The platform will open it when the run finishes.",
+      },
+    };
   }
 
   private async repoFor(projectId: string): Promise<{ repo: Row | null; repoPath: string | null }> {
@@ -506,6 +603,32 @@ export class CommandService {
   }
 
   /**
+   * The latest title/description an agent supplied through the run tool.
+   *
+   * Events are the durable record: a request survives the run that made it, and
+   * a projection rebuild does not need a separate table to recover it.
+   */
+  private async requestedChange(runId: string): Promise<{
+    title?: string;
+    body?: string;
+    draft?: boolean;
+  } | null> {
+    const row = await this.db.one<Row>(
+      `select payload from events
+        where run_id = $1 and type = 'change.requested'
+        order by seq desc limit 1`,
+      [runId],
+    );
+    if (!row) return null;
+    const payload = (typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload) ?? {};
+    return {
+      title: typeof payload.title === "string" ? payload.title : undefined,
+      body: typeof payload.body === "string" ? payload.body : undefined,
+      draft: Boolean(payload.draft),
+    };
+  }
+
+  /**
    * Push the workstream branch and open a reviewable change.
    *
    * The branch is pushed from the bare mirror, not from a worktree, so the
@@ -532,7 +655,36 @@ export class CommandService {
       return { ok: false, error: "The latest run has not completed; there is nothing to review yet" };
     }
 
-    const provider = await providerForRemote(repo.remote_url, payload.provider ?? repo.provider ?? null);
+    // A manual open still uses what the agent asked for, unless the caller
+    // explicitly overrode the title or body.
+    const requested = await this.requestedChange(latestRun.id);
+    return this.openChangeFor(
+      ws,
+      latestRun,
+      {
+        title: payload.title ?? requested?.title,
+        body: payload.body ?? requested?.body,
+        draft: payload.draft ?? requested?.draft,
+        provider: payload.provider,
+      },
+      actorId,
+    );
+  }
+
+  private async openChangeFor(
+    ws: Row,
+    run: Row,
+    payload: { title?: string; body?: string; draft?: boolean; provider?: string },
+    actorId: string,
+  ): Promise<CommandResult> {
+    if (!ws.repo_id) return { ok: false, error: "No repository linked to this workstream" };
+    const repo = await this.db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]);
+    if (!repo) return { ok: false, error: "Unknown repository" };
+    if (!repo.remote_url) {
+      return { ok: false, error: "This repository has no remote — add one to open a change request" };
+    }
+
+    const provider = await providerForRemote(repo.remote_url, payload.provider ?? ws.pr_provider ?? repo.provider ?? null);
     const status = await provider.detect();
     if (!status.available) return { ok: false, error: `${provider.label} is unavailable: ${status.detail}` };
     if (!status.capabilities.changeRequests) {
@@ -547,19 +699,14 @@ export class CommandService {
     }
 
     const stats = (typeof ws.stats === "string" ? JSON.parse(ws.stats) : ws.stats) ?? {};
-    const body =
-      payload.body ??
-      [
-        ws.objective ? `${ws.objective}` : "",
-        "",
-        `**Run:** ${latestRun.summary ?? "completed"}`,
-        `**Diff:** ${stats.filesChanged ?? 0} files, +${stats.additions ?? 0} −${stats.deletions ?? 0}`,
-        `**Branch:** \`${ws.branch}\``,
-        "",
-        "_Opened by Autopilot._",
-      ]
-        .filter((line) => line !== undefined)
-        .join("\n");
+    const source: ChangeRequestSource = {
+      title: ws.title,
+      objective: ws.objective,
+      summary: run.summary,
+      branch: ws.branch,
+      stats,
+    };
+    const draft = resolveChangeRequest(source, payload);
 
     let change;
     try {
@@ -567,9 +714,9 @@ export class CommandService {
         repo: { slug: parseRepoSlug(repo.remote_url) ?? repo.name, remoteUrl: repo.remote_url },
         head: ws.branch,
         base: ws.base_branch,
-        title: payload.title ?? ws.title,
-        body,
-        draft: payload.draft,
+        title: draft.title,
+        body: draft.body,
+        draft: draft.draft,
       });
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -596,6 +743,88 @@ export class CommandService {
       ok: true,
       result: { provider: change.provider, number: change.number, url: change.url, branch: ws.branch },
     };
+  }
+
+  /** Record a failure without turning a completed run into a failed one. */
+  private async recordChangeFailure(run: Row, ws: Row, error: string, automatic: boolean): Promise<void> {
+    await this.store.append(
+      ws.id,
+      [{ type: "change.failed", payload: { runId: run.id, error, automatic } }],
+      "worker",
+    );
+  }
+
+  /**
+   * Open the pull request when a run finishes.
+   *
+   * This is what makes PR creation automatic rather than a manual UI step. The
+   * agent's tool only supplies copy; the commit and the push happen here, after
+   * the runtime has committed the worktree, so the PR cannot point at a partial
+   * change. A follow-up run on a workstream that already has a PR pushes the
+   * updated branch to the existing review instead of opening a second one.
+   */
+  private async autoOpenChange(
+    run: Row,
+    ws: Row,
+    diffstat: { files: number; additions: number; deletions: number } | undefined,
+  ): Promise<void> {
+    if (!ws.repo_id) return;
+    const repo = await this.db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]);
+    if (!repo?.remote_url) return;
+
+    const requested = await this.requestedChange(run.id);
+    // Nothing changed, so there is nothing to review. The request (if any) is
+    // left in the log rather than converted into a confusing empty PR.
+    if (!diffstat || diffstat.files === 0) return;
+
+    const provider = await providerForRemote(repo.remote_url, ws.pr_provider ?? repo.provider ?? null);
+    // A local mirror has no review step at all; that is the normal path, not a
+    // failed PR attempt.
+    if (provider.id === "local") return;
+
+    const status = await provider.detect().catch((err): { available: boolean; capabilities: { changeRequests: boolean }; detail: string } => ({
+      available: false,
+      capabilities: { changeRequests: false },
+      detail: err instanceof Error ? err.message : String(err),
+    }));
+    if (!status.available || !status.capabilities.changeRequests) {
+      // The platform promised an automatic review by routing a remote repo
+      // through this path, so a provider that cannot honour it is visible.
+      await this.recordChangeFailure(
+        run,
+        ws,
+        `${provider.label} cannot open the pull request: ${status.detail}`,
+        true,
+      );
+      return;
+    }
+
+    const repoPath = this.repos.mirrorPath(repo.id);
+    if (ws.pr_url) {
+      // Keep the existing review current after a follow-up turn. A push failure
+      // is reported but never rewrites the run outcome.
+      try {
+        await provider.push(repoPath, ws.branch, repo.remote_url, ws.branch);
+      } catch (err) {
+        await this.recordChangeFailure(
+          run,
+          ws,
+          `Could not update ${ws.pr_url}: ${err instanceof Error ? err.message : String(err)}`,
+          false,
+        );
+      }
+      return;
+    }
+
+    const result = await this.openChangeFor(
+      ws,
+      run,
+      { title: requested?.title, body: requested?.body, draft: requested?.draft },
+      "worker",
+    );
+    if (!result.ok) {
+      await this.recordChangeFailure(run, ws, result.error ?? "Could not open the pull request", !requested);
+    }
   }
 
   /**
@@ -1116,6 +1345,34 @@ export class CommandService {
     }
 
     await this.store.append(run.workstream_id, events, "worker");
+
+    // Automatic review, after the run state is durable. The agent may have
+    // supplied a title and description through its tool; if not, the platform
+    // still opens the PR from the workstream's own copy.
+    if (status === "completed" && integrated && ws?.repo_id) {
+      const finishedRun: Row = {
+        ...run,
+        status,
+        summary: summary ?? "",
+        error: error ?? integrationError ?? null,
+      };
+      // The run.completed event just refreshed stats and possibly an existing
+      // PR link, so re-read the workstream rather than building the PR body
+      // from the row loaded before the run finished.
+      const currentWs = (await this.db.one<Row>(`select * from workstreams where id = $1`, [ws.id])) ?? ws;
+      try {
+        await this.autoOpenChange(finishedRun, currentWs, diffstat);
+      } catch (err) {
+        // Opening a review is downstream of the run. A provider outage must not
+        // rewrite a completed run as a failure.
+        await this.recordChangeFailure(
+          finishedRun,
+          currentWs,
+          err instanceof Error ? err.message : String(err),
+          true,
+        ).catch(() => undefined);
+      }
+    }
 
     // Messages sent while the agent was working become the next turn, so a
     // steering comment is never silently dropped.

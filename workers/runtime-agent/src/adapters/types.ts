@@ -1,5 +1,7 @@
 export interface AdapterContext {
   worktree: string;
+  /** Run-scoped tool access, or null when the repo has no review remote. */
+  tools?: { openChangeUrl: string; token: string } | null;
   /** Imported harness configuration to apply, if the task selected one. */
   profile: {
     configDirEnv: string | null;

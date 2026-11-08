@@ -34,7 +34,7 @@ function EventIcon({ type }: { type: string }) {
   if (type.startsWith("approval") || type.startsWith("attention")) return <I.IconShield size={14} />;
   if (type === "run.failed" || type === "run.stalled") return <I.IconAlert size={14} />;
   if (type === "run.progress") return <I.IconClock size={14} />;
-  if (type === "workstream.integrated") return <I.IconBranch size={14} />;
+  if (type === "workstream.integrated" || type.startsWith("change.")) return <I.IconBranch size={14} />;
   return <I.IconChat size={14} />;
 }
 
@@ -743,6 +743,14 @@ function renderEvent(event: StoredEvent) {
                     <span style={{ color: "var(--faint)" }}>Attention resolved · {p.dedupeKey}</span>
         </div>
       );
+    case "change.requested":
+      return (
+        <div className="event-line">
+          <span style={{ color: "var(--faint)" }}>Pull request requested</span>{" "}
+          <span>{String(p.title)}</span>
+          {p.draft ? <span style={{ color: "var(--faint)" }}>· draft</span> : null}
+        </div>
+      );
     case "change.opened":
       return (
         <div className="event-line">
@@ -754,6 +762,14 @@ function renderEvent(event: StoredEvent) {
             <span style={{ color: "var(--faint)" }}>
               {String(p.head)} → {String(p.base)}
             </span>
+          </span>
+        </div>
+      );
+    case "change.failed":
+      return (
+        <div className="event-line">
+          <span style={{ color: "var(--amber)" }}>
+            {p.automatic ? "Could not open the pull request" : "Could not update the pull request"}: {String(p.error)}
           </span>
         </div>
       );

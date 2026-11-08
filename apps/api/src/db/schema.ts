@@ -224,4 +224,5 @@ export const MIGRATIONS: string[] = [
   `alter table projects add column if not exists last_active_at timestamptz`,
   `alter table repos add column if not exists source_path text`,
   `create unique index if not exists projects_external_idx on projects (external_source, external_id)`,
+  `alter table leases add column if not exists tool_token text`,
 ];
