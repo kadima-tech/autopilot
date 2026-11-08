@@ -899,6 +899,8 @@ export type WorkerHello = {
     adapters: string[];
     models: string[];
     cwdWorktrees: boolean;
+    /** Runs this runtime is willing to execute concurrently. */
+    maxConcurrent?: number;
     /** Harnesses detected on this machine at registration time. */
     harnesses?: DetectedHarness[];
     /** Existing harness config locations found on this machine. */

@@ -23,6 +23,22 @@ const HEARTBEAT_MS = 5000;
 const LEASE_TTL_MS = 30000;
 
 /**
+ * How many runs one runtime may execute at once.
+ *
+ * The protocol always allowed this: every run gets its own worktree and its own
+ * lease, so the control plane never needed a single-flight worker — the gate was
+ * a boolean `busy` flag in the dispatcher. Runs on the *same workstream* still
+ * serialise, because they share one branch.
+ */
+function maxConcurrentFor(runtimeCapabilities: Record<string, unknown> | null | undefined): number {
+  const advertised = Number(runtimeCapabilities?.maxConcurrent);
+  if (Number.isFinite(advertised) && advertised > 0) return Math.floor(advertised);
+  const configured = Number(process.env.AUTOPILOT_MAX_CONCURRENT_RUNS);
+  if (Number.isFinite(configured) && configured > 0) return Math.floor(configured);
+  return 4;
+}
+
+/**
  * C3 — the worker protocol.
  *
  * Lease + fencing token is the core of it: heartbeats alone cannot stop a
@@ -31,7 +47,7 @@ const LEASE_TTL_MS = 30000;
  */
 export class WorkerHub {
   private wss: WebSocketServer | null = null;
-  private sockets = new Map<string, { runtimeId: string; ws: WebSocket; busy: boolean }>();
+  private sockets = new Map<string, { runtimeId: string; ws: WebSocket; active: number; max: number }>();
   private leases = new Map<string, Lease>();
   private inFlight = new Set<string>();
   private timer: NodeJS.Timeout | null = null;
@@ -90,7 +106,8 @@ export class WorkerHub {
             `update runtimes set status='online', last_seen=now(), host=$2, os=$3, arch=$4, capabilities=$5::jsonb, name=$6 where id=$1`,
             [msg.runtimeId, msg.host, msg.os, msg.arch, JSON.stringify(msg.capabilities), msg.name],
           );
-          this.sockets.set(msg.runtimeId, { runtimeId: msg.runtimeId, ws, busy: false });
+          const max = maxConcurrentFor(msg.capabilities as Record<string, unknown>);
+          this.sockets.set(msg.runtimeId, { runtimeId: msg.runtimeId, ws, active: 0, max });
           this.send(ws, { type: "hello.ok", runtimeId: msg.runtimeId, heartbeatMs: HEARTBEAT_MS });
           this.store.bus.emit("message", { kind: "runtime" });
           return;
@@ -129,9 +146,11 @@ export class WorkerHub {
           this.leases.delete(msg.runId);
           await this.db.rows(`update leases set status = 'completed' where id = $1`, [lease.leaseId]);
           const entry = this.sockets.get(runtimeId);
-          if (entry) entry.busy = false;
+          if (entry) entry.active = Math.max(0, entry.active - 1);
           await this.commands.completeRun(msg.runId, msg.status, msg.summary ?? "", msg.error);
           this.store.bus.emit("message", { kind: "runtime" });
+          // Fill the freed slot immediately rather than waiting for the next tick.
+          void this.dispatch().catch(() => undefined);
           return;
         }
       } catch (err) {
@@ -162,18 +181,36 @@ export class WorkerHub {
       await this.db.rows(`update leases set status = 'expired' where id = $1`, [lease.leaseId]);
       await this.db.rows(`update runs set status = 'stalled' where id = $1`, [runId]);
       const entry = this.sockets.get(lease.runtimeId);
-      if (entry) entry.busy = false;
+      if (entry) entry.active = Math.max(0, entry.active - 1);
       await this.store.append(run.workstream_id, [{ type: "run.stalled", payload: { runId, reason: "lease expired — worker stopped heartbeating" } }], "system");
       this.store.bus.emit("message", { kind: "runtime" });
     }
   }
 
   private async dispatch() {
-    const worker = [...this.sockets.values()].find((s) => s.ws.readyState === WebSocket.OPEN && !s.busy);
-    if (!worker) return;
+    const open = [...this.sockets.values()].filter(
+      (entry) => entry.ws.readyState === WebSocket.OPEN && entry.active < entry.max,
+    );
+    if (open.length === 0) return;
 
-    const runtime = await this.db.one<Row>(`select * from runtimes where id = $1`, [worker.runtimeId]);
-    const adapters: string[] = (runtime?.capabilities?.adapters as string[]) ?? [];
+    // Resolve each worker's adapters once, not once per candidate run.
+    const slots: Array<{ entry: (typeof open)[number]; adapters: string[] }> = [];
+    for (const entry of open) {
+      const runtime = await this.db.one<Row>(`select capabilities from runtimes where id = $1`, [entry.runtimeId]);
+      slots.push({ entry, adapters: (runtime?.capabilities?.adapters as string[]) ?? [] });
+    }
+
+    const capacity = slots.reduce((total, slot) => total + (slot.entry.max - slot.entry.active), 0);
+    if (capacity <= 0) return;
+
+    // One run per workstream: two runs on the same branch would race the
+    // fast-forward back into the workstream home, and the later one would
+    // review a tree the other is still writing.
+    const busyWorkstreams = new Set(
+      (await this.db.rows<Row>(`select distinct workstream_id from runs where status in ('leased','running')`)).map(
+        (row) => String(row.workstream_id),
+      ),
+    );
 
     const candidates = await this.db.rows<Row>(
       `select r.*, w.branch as ws_branch, w.base_branch as ws_base, w.id as ws_id, t.title as task_title,
@@ -183,18 +220,30 @@ export class WorkerHub {
          join tasks t on t.id = r.task_id
         where r.status = 'queued'
         order by r.created_at asc
-        limit 5`,
+        limit $1`,
+      [Math.max(capacity * 4, 20)],
     );
 
+    let started = 0;
     for (const run of candidates) {
+      if (started >= capacity) break;
       if (this.inFlight.has(run.id) || this.leases.has(run.id)) continue;
-      if (adapters.length > 0 && !adapters.includes(run.adapter)) continue;
+      if (busyWorkstreams.has(String(run.workstream_id))) continue;
+
+      const slot = slots.find(
+        (candidate) =>
+          candidate.entry.active < candidate.entry.max &&
+          (candidate.adapters.length === 0 || candidate.adapters.includes(run.adapter)),
+      );
+      if (!slot) continue;
+
       this.inFlight.add(run.id);
-      worker.busy = true;
-      try {
-        await this.grant(worker, run);
-      } catch (err) {
-        worker.busy = false;
+      slot.entry.active += 1;
+      busyWorkstreams.add(String(run.workstream_id));
+      started += 1;
+
+      await this.grant(slot.entry, run).catch(async (err) => {
+        slot.entry.active = Math.max(0, slot.entry.active - 1);
         await this.db.rows(`update runs set status = 'failed', error = $2, finished_at = now() where id = $1`, [
           run.id,
           err instanceof Error ? err.message : String(err),
@@ -204,10 +253,8 @@ export class WorkerHub {
           [{ type: "run.failed", payload: { runId: run.id, error: `lease failed: ${err instanceof Error ? err.message : err}` } }],
           "system",
         );
-      } finally {
-        this.inFlight.delete(run.id);
-      }
-      return;
+      });
+      this.inFlight.delete(run.id);
     }
   }
 

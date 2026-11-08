@@ -418,8 +418,10 @@ Honest list, so nothing here is mistaken for finished work.
   yet streamed via webhooks or polling.
 * **No previews, MCP, or mobile.** Deliberately deferred — see
   [docs/architecture/00-core-components.md](docs/architecture/00-core-components.md).
-* **Single worker, concurrency 1.** The protocol supports more; the hub dispatches to
-  one free worker at a time.
+* **Concurrency is per-runtime capacity, not a queue.** A runtime advertises
+  `maxConcurrent` (default 4, override with `AUTOPILOT_MAX_CONCURRENT_RUNS`), and the
+  dispatcher fills every free slot. Runs on the *same* workstream still serialise — they
+  share one branch, so parallel runs would race the fast-forward back into it.
 * **Docker Compose is included but unused for now.** The Docker daemon on this machine
   cannot write its containerd metadata store (`input/output error`), so Postgres runs as
   PGlite instead. Set `DATABASE_URL` to use a real Postgres — the SQL is the same.

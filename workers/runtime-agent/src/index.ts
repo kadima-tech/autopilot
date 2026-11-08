@@ -113,6 +113,9 @@ function hello(harnesses: DetectedHarness[], configCandidates: unknown[]) {
       adapters: advertised,
       models: ["scripted/deterministic", process.env.OPENCODE_MODEL ?? "opencode/big-pickle"],
       cwdWorktrees: true,
+      // How many runs this runtime will execute at once. The control plane fills
+      // every free slot instead of keeping a single in-flight run per worker.
+      maxConcurrent: Number(process.env.AUTOPILOT_MAX_CONCURRENT_RUNS ?? 4) || 4,
       harnesses,
       configCandidates,
     },
