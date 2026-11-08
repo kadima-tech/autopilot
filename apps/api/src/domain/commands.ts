@@ -3,6 +3,7 @@ import type { CommandInput, EventInput } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { AppUpdater } from "./app-update";
+import { saveAppSettings } from "./app-settings";
 import { createProfile, deleteProfile, importProfile, listProfiles, profilePayload, updateSettings } from "./harness-profiles";
 import { decideIntegration } from "./integration";
 import { parseRepoSlug, providerForRemote } from "./providers";
@@ -70,6 +71,8 @@ export class CommandService {
           return await this.openChange(input.payload, actorId);
         case "project.create":
           return await this.createProject(input.payload);
+        case "app.settings.update":
+          return await this.saveSettings(input.payload);
         case "app.update":
           return await this.applyAppUpdate();
         case "harness.profile.import":
@@ -829,6 +832,13 @@ export class CommandService {
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
+  }
+
+  /** Persist install-wide preferences (not a harness profile). */
+  private async saveSettings(payload: Record<string, any>): Promise<CommandResult> {
+    const saved = await saveAppSettings(this.db, payload);
+    if (!saved.ok) return { ok: false, error: saved.error ?? "Could not save settings" };
+    return { ok: true, result: { settings: saved.settings } };
   }
 
   /** Update the running checkout, but never underneath active work. */

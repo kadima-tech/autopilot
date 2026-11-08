@@ -57,6 +57,7 @@ export async function resolveRepoRoot(cwd = process.cwd()): Promise<string> {
  */
 export class AppUpdater {
   private version: AppVersion;
+  private applying: Promise<ApplyUpdateResult> | null = null;
 
   private constructor(
     private root: string,
@@ -102,6 +103,17 @@ export class AppUpdater {
   }
 
   async apply(): Promise<ApplyUpdateResult> {
+    // Two clients (or an automatic poll and a button press) can arrive at the
+    // same moment. Sharing the in-flight attempt makes the restart request a
+    // single write instead of a burst.
+    if (this.applying) return this.applying;
+    this.applying = this.applyOnce().finally(() => {
+      this.applying = null;
+    });
+    return this.applying;
+  }
+
+  private async applyOnce(): Promise<ApplyUpdateResult> {
     const shaBefore = await git(["rev-parse", "HEAD"], this.root).catch(() => this.version.sha);
 
     try {

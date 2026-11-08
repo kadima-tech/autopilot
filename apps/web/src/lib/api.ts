@@ -55,6 +55,27 @@ export interface UpdateStatus {
   remoteSha: string;
   commits: UpdateCommit[];
   error?: string;
+  autoUpdate?: boolean;
+  activeRuns?: number;
+  waitingForRun?: boolean;
+  applied?: boolean;
+  autoUpdateError?: string;
+}
+
+export interface AppSettings {
+  autoUpdate: boolean;
+}
+
+export async function fetchSettings(): Promise<AppSettings> {
+  try {
+    const res = await fetch("/api/settings");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const autoUpdate = data?.autoUpdate ?? data?.settings?.autoUpdate;
+    return { autoUpdate: autoUpdate !== false };
+  } catch {
+    return { autoUpdate: true };
+  }
 }
 
 export async function fetchUpdates(): Promise<UpdateStatus> {
