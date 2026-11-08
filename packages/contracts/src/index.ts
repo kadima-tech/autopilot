@@ -275,6 +275,8 @@ export const CommandPayloads = {
     workstreamId: Id,
     text: z.string().default(""),
     attachments: z.array(ImageAttachmentInput).max(MAX_ATTACHMENTS).default([]),
+    /** Deliver now: interrupt the running turn instead of waiting for it to end. */
+    interrupt: z.boolean().optional(),
   }),
   "approval.resolve": z.object({
     approvalId: Id,

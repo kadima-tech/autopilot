@@ -32,6 +32,12 @@ async function main() {
   const hub = new WorkerHub(db, store, commands, repos, apiBaseUrl);
   commands.attachHub(hub);
 
+  // No worker can survive a platform restart: every lease was in memory. Close
+  // out runs the previous process left open before anything reads the snapshot.
+  const orphaned = await hub.reconcileOrphanRuns("the platform restarted while this run was in flight");
+  if (orphaned > 0) console.log(`[api] closed ${orphaned} orphaned run(s) from a previous process`);
+  await db.rows(`update runtimes set status = 'offline'`);
+
   await ensureSeed(db, repos, DATA_DIR);
   const rebuilt = await rebuildAllWorkstreams(db);
   if (rebuilt > 0) console.log(`[api] reconciled ${rebuilt} workstream projection(s) from the event log`);

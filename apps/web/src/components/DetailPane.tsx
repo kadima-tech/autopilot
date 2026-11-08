@@ -672,7 +672,7 @@ function Composer({ workstreamId, runActive }: { workstreamId: string; runActive
   const [sendNote, setSendNote] = useState<string | null>(null);
   const attachments = useAttachments();
 
-  const send = async () => {
+  const send = async (interrupt = false) => {
     const text = draft.trim();
     if ((!text && attachments.items.length === 0) || sending) return;
     setSending(true);
@@ -681,6 +681,7 @@ function Composer({ workstreamId, runActive }: { workstreamId: string; runActive
       workstreamId,
       text,
       attachments: attachments.payload(),
+      interrupt,
     });
     setSending(false);
     if (!res.ok) {
@@ -689,7 +690,13 @@ function Composer({ workstreamId, runActive }: { workstreamId: string; runActive
     }
     setDraft("");
     attachments.clear();
-    setSendNote(res.result?.queued ? "Queued — the agent picks this up when the current turn ends." : null);
+    setSendNote(
+      res.result?.interrupted
+        ? "Interrupting this turn — your message becomes the next one, and any work already done is kept."
+        : res.result?.queued
+          ? "Queued — the agent picks this up when the current turn ends."
+          : null,
+    );
   };
 
   return (
@@ -718,12 +725,22 @@ function Composer({ workstreamId, runActive }: { workstreamId: string; runActive
           onFiles={(files) => void attachments.add(files)}
           onPick={attachments.openPicker}
         />
+        {runActive && (
+          <button
+            className="btn"
+            title="Stop the current turn and apply this message now. Work already done is committed first."
+            disabled={sending || (!draft.trim() && attachments.items.length === 0)}
+            onClick={() => void send(true)}
+          >
+            Send now
+          </button>
+        )}
         <button
           className="btn primary"
           disabled={sending || (!draft.trim() && attachments.items.length === 0)}
-          onClick={() => void send()}
+          onClick={() => void send(false)}
         >
-          {sending ? "Sending…" : "Send"}
+          {sending ? "Sending…" : runActive ? "Queue" : "Send"}
         </button>
       </div>
     </div>

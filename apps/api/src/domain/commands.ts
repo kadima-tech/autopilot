@@ -43,6 +43,9 @@ interface RuntimeSink {
 type Row = Record<string, any>;
 
 export class CommandService {
+  /** Runs stopped on purpose to deliver a steering message. */
+  private interrupted = new Set<string>();
+
   private hub: RuntimeSink | null = null;
 
   constructor(
@@ -73,6 +76,7 @@ export class CommandService {
             input.payload.text,
             input.payload.attachments,
             actorId,
+            input.payload.interrupt === true,
           );
         case "approval.resolve":
           return await this.resolveApproval(input.payload.approvalId, input.payload.decision, input.payload.note, actorId);
@@ -554,6 +558,7 @@ export class CommandService {
     textInput: string,
     attachmentsInput: unknown,
     actorId: string,
+    interrupt = false,
   ): Promise<CommandResult> {
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
     if (!ws) return { ok: false, error: "Unknown workstream" };
@@ -586,15 +591,33 @@ export class CommandService {
       actorId,
     );
 
-    if (active) {
+    if (active && latest) {
+      if (!interrupt) {
+        return {
+          ok: true,
+          result: {
+            queued: true,
+            workstreamId,
+            attachmentCount: attachments.length,
+            note: "Recorded — applies when the current turn ends.",
+          },
+        };
+      }
+      // Steering now: stop this turn, keep the work it already produced, and let
+      // the completion path start the follow-up with this message and images.
+      //
+      // The cancellation event is deliberately not appended here: the worker's
+      // completion (or the boot reconciler) owns that, so the timeline shows one
+      // cancellation with the real reason instead of two.
+      this.interrupted.add(String(latest.id));
+      this.hub?.cancelRun(String(latest.id));
+      await this.db.rows(
+        `update runs set status = 'cancelled', finished_at = now() where id = $1 and status not in ('completed','failed','cancelled')`,
+        [latest.id],
+      );
       return {
         ok: true,
-        result: {
-          queued: true,
-          workstreamId,
-          attachmentCount: attachments.length,
-          note: "Recorded — applies when the current turn ends.",
-        },
+        result: { interrupted: true, workstreamId, runId: latest.id, attachmentCount: attachments.length },
       };
     }
 
@@ -1595,6 +1618,23 @@ export class CommandService {
     if (!run) return;
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [run.workstream_id]);
 
+    // A steering interrupt kills the harness mid-turn. The worktree's uncommitted
+    // work is still worth keeping: commit it and fast-forward it into the
+    // workstream branch before the follow-up turn starts from that branch.
+    const wasInterrupted = this.interrupted.delete(runId);
+    let preservedPartial = false;
+    if (wasInterrupted && ws?.repo_id && run.worktree_path && run.branch) {
+      try {
+        const committed = await this.repos.commitAll(run.worktree_path, `Interrupted: ${ws.title}`.slice(0, 120));
+        if (committed) {
+          await this.repos.mergeFastForward(this.repos.homePath(ws.id), run.branch);
+          preservedPartial = true;
+        }
+      } catch {
+        /* preserving partial work is best-effort; the interrupt itself is not */
+      }
+    }
+
     let integrated = false;
     let integrationError: string | null = null;
     let diffstat: { files: number; additions: number; deletions: number } | undefined;
@@ -1629,7 +1669,17 @@ export class CommandService {
     } else if (status === "failed") {
       events.push({ type: "run.failed", payload: { runId, error: error ?? integrationError ?? "Unknown failure" } });
     } else {
-      events.push({ type: "run.cancelled", payload: { runId, reason: error ?? "cancelled" } });
+      events.push({
+        type: "run.cancelled",
+        payload: {
+          runId,
+          reason: wasInterrupted
+            ? preservedPartial
+              ? "interrupted for steering — partial work committed"
+              : "interrupted for steering"
+            : (error ?? "cancelled"),
+        },
+      });
     }
 
     await this.store.append(run.workstream_id, events, "worker");

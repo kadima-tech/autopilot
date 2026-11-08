@@ -286,6 +286,25 @@ export class WorkerHub {
         pending.resolve({ ok: false, detail: "The runtime disconnected while installing OpenShell." });
       }
       await this.db.rows(`update runtimes set status='offline' where id = $1`, [runtimeId]);
+      // A worker that goes away cannot be executing its leases. Waiting for the
+      // TTL would leave the UI claiming work is happening.
+      const owned = [...this.leases.values()].filter((lease) => lease.runtimeId === runtimeId);
+      for (const lease of owned) {
+        this.leases.delete(lease.runId);
+        await this.db.rows(`update leases set status='expired' where id = $1`, [lease.leaseId]);
+        await this.db.rows(`update runs set status='stalled', error=$2, finished_at=now() where id=$1`, [
+          lease.runId,
+          "the worker disconnected",
+        ]);
+        const run = await this.db.one<Row>(`select workstream_id from runs where id = $1`, [lease.runId]);
+        if (run) {
+          await this.store.append(
+            run.workstream_id,
+            [{ type: "run.stalled", payload: { runId: lease.runId, reason: "the worker disconnected" } }],
+            "system",
+          );
+        }
+      }
       this.store.bus.emit("message", { kind: "runtime" });
       this.wake();
     });
@@ -325,6 +344,36 @@ export class WorkerHub {
     if (this.stopped) return;
     if (this.leases.size > 0) this.schedule(1000);
     else if (this.dispatchPending) this.schedule(0);
+  }
+
+  /**
+   * Fail runs that no live worker can still be executing.
+   *
+   * Leases are in-memory, so a platform restart forgets them while the database
+   * still says "leased"/"running" — and the event log, which is what the UI
+   * projects, has no terminal event. The result is agents that look busy but are
+   * not running. On boot and on disconnect, close those runs out honestly.
+   */
+  async reconcileOrphanRuns(reason: string): Promise<number> {
+    const stale = await this.db.rows<Row>(
+      `select r.id, r.workstream_id from runs r
+        where r.status in ('leased','running')`,
+    );
+    for (const run of stale) {
+      this.leases.delete(run.id);
+      await this.db.rows(`update runs set status='stalled', error=$2, finished_at=now() where id=$1`, [
+        run.id,
+        reason,
+      ]);
+      await this.db.rows(`update leases set status='expired' where run_id=$1 and status='active'`, [run.id]);
+      await this.store.append(
+        run.workstream_id,
+        [{ type: "run.stalled", payload: { runId: run.id, reason } }],
+        "system",
+      );
+    }
+    if (stale.length > 0) this.store.bus.emit("message", { kind: "runtime" });
+    return stale.length;
   }
 
   private async expireLeases() {
@@ -538,7 +587,6 @@ export class WorkerHub {
             subdir: profile.subdir,
             files: profile.files,
             settings: profile.settings ?? {},
-            sourcePath: profile.sourcePath,
           }
         : null,
       workspace: {
