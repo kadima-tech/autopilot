@@ -11,14 +11,9 @@ import {
   type WorkstreamView,
 } from "@autopilot/contracts";
 import { attachmentUrl, fetchChangeRequest, postCommand, relativeTime } from "../lib/api";
-import {
-  changeRequestNoun,
-  mostRestrictiveChange,
-  reviewStateDetail,
-  reviewStateLabel,
-  workspaceAction,
-} from "../lib/change";
+import { changeRequestNoun, mostRestrictiveChange, reviewStateDetail, reviewStateLabel } from "../lib/change";
 import { eventLog, store, type UiState } from "../lib/store";
+import { workspaceAction } from "../lib/change";
 import { AttachmentError, AttachmentStrip, AttachButton, useAttachments } from "./Attachments";
 import { DiffView } from "./DiffView";
 import { ImageGallery } from "./ImageGallery";
