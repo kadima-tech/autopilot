@@ -250,7 +250,7 @@ apps/api/src/domain/
   views.ts                read models
 apps/web/src/             workbench shell (sidebar, Monitor/Focus, diff, activity)
 packages/contracts/       zod schemas + the portable PR skill shared by api and worker
-workers/runtime-agent/    runtime daemon + adapters (scripted, opencode, …)
+workers/runtime-agent/    runtime daemon + adapters (scripted, opencode, …) + OpenShell backend
 skills/pull-request/      the checked-in agent contract for branches and PRs
 ```
 
@@ -399,6 +399,31 @@ Codex). Autopilot builds on that rather than inventing a settings schema:
 * **Profiles are harness-bound.** Selecting a Claude profile for an OpenCode run is
   rejected at `task.create` rather than failing inside the harness.
 
+### Sandboxed runs with NVIDIA OpenShell
+
+Harness-level sandboxes are the usual reason an agent cannot use `bash`: Codex's
+`workspace-write` and DSH's permission modes depend on kernel facilities that are
+often unavailable or blocked. [NVIDIA OpenShell](https://github.com/NVIDIA/OpenShell)
+moves that boundary outside the agent: the harness runs in a Landlock/seccomp
+sandbox with an unprivileged identity and a default-deny network, and the
+harness's own sandbox can be permissive.
+
+Detection is independent of harness detection — a machine can have every harness
+ready and no usable gateway. A runtime reports OpenShell as `missing`, `broken`,
+or `ready`; a profile that requests it is rejected at `task.create` if no online
+runtime is `ready`.
+
+Enable it per harness profile (**Run inside OpenShell**, **OpenShell image**,
+optional **OpenShell policy file** / **Extra allowed hosts**) or fleet-wide with
+`AUTOPILOT_OPENSHELL=1`. The image is an OCI image containing the harness and its
+tools, because the sandbox does not run the host's binaries. Autopilot generates
+a policy with an explicit model/source/registry allowlist, uploads the worktree,
+execs the harness, downloads the working tree, and leaves `.git` alone so the
+platform still owns the commit.
+
+See [docs/openshell.md](docs/openshell.md) for the run pipeline, setup,
+environment variables, security notes and limitations.
+
 ### Adapters
 
 One adapter per harness; all of them share the same contract (platform owns the
@@ -517,21 +542,10 @@ Honest list, so nothing here is mistaken for finished work.
   `maxConcurrent` (default 4, override with `AUTOPILOT_MAX_CONCURRENT_RUNS`), and the
   dispatcher fills every free slot. Runs on the *same* workstream still serialise — they
   share one branch, so parallel runs would race the fast-forward back into it.
-* **Docker Compose is included but unused for now.** The Docker daemon on this machine
-  cannot write its containerd metadata store (`input/output error`), so Postgres runs as
-  PGlite instead. Set `DATABASE_URL` to use a real Postgres — the SQL is the same.
-* **The desktop bundle is a local launcher.** `pnpm app` works on macOS, Windows and
-  Linux, but `pnpm app:bundle` currently produces a macOS `.app`; it is ad-hoc signed,
-  not notarized, and points at this checkout rather than shipping a copy of it.
 
-## Troubleshooting
-
-**`Cannot find native binding` / `dlopen ... different Team IDs`.**
-Some Node builds (including app-bundled hardened runtimes) refuse to load ad-hoc-signed
-native addons. `scripts/dev.mjs` prefers `~/.n/bin/node`, then Homebrew Node. Override
-with `AUTOPILOT_NODE=/path/to/node pnpm dev`.
-
-**Ports.** `3001` (api) and `5180` (web) must be free. Web is bound to `127.0.0.1`.
+* **OpenShell is opt-in and image-based.** The sandbox runs an OCI image you build, not
+  the host's harness install; the generated network allowlist is a starting point and
+  private model endpoints need a custom policy. See [docs/openshell.md](docs/openshell.md).
 The desktop app uses the same defaults; override with `AUTOPILOT_API_PORT` /
 `AUTOPILOT_WEB_PORT` if another instance is already running.
 
@@ -546,3 +560,10 @@ the in-app attention chip work without notification permission.
 **The app cannot create its Chromium sandbox** (containers/CI). For a trusted local
 checkout only, pass extra Chromium flags with
 `AUTOPILOT_ELECTRON_ARGS="--no-sandbox" pnpm app`.
+
+
+**OpenShell reports `broken`.** `openshell status` is the source of truth; the harness
+settings panel shows its detail, and `pnpm harnesses` prints it. Common causes are no
+gateway running, Docker older than 28, or an Intel Mac (OpenShell supports Apple Silicon
+and Linux). A sandbox run also needs an image that contains the harness — see
+[docs/openshell.md](docs/openshell.md).

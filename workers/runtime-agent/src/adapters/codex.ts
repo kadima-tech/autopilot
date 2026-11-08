@@ -1,4 +1,5 @@
 import path from "node:path";
+import { openshellEnabled } from "../openshell";
 import { applyProfile } from "../profile";
 import { agentToolEnv } from "../tools";
 import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, isolatedHome, linkInto, runHarness, setting } from "./shared";
@@ -18,7 +19,9 @@ import type { Adapter, AdapterContext } from "./types";
 export const runCodex: Adapter = async (ctx: AdapterContext) => {
   const binary = harnessBinary("codex", "codex");
   const prompt = buildPrompt(ctx);
-  const sandbox = setting(ctx, "sandbox") ?? "workspace-write";
+  // OpenShell is the boundary, so Codex's own sandbox is redundant and is the
+  // part that breaks `bash` on machines without a usable sandbox backend.
+  const sandbox = openshellEnabled(ctx) ? "danger-full-access" : (setting(ctx, "sandbox") ?? "workspace-write");
   const approval = setting(ctx, "approvalPolicy") ?? "never";
   const model = setting(ctx, "model");
 
@@ -138,7 +141,7 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
     }
   };
 
-  const result = await runHarness({ binary, args, cwd: ctx.worktree, env, signal: ctx.signal, onLine });
+  const result = await runHarness({ binary, args, cwd: ctx.worktree, env, signal: ctx.signal, onLine, ctx });
   if (result.code !== 0) throw new Error(failMessage(result, "codex", lastError));
 
   return finalizeRun(ctx, { lastText, toolCalls, fallbackSummary: "Codex finished without file changes." });

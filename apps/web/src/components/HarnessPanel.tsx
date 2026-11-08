@@ -103,6 +103,7 @@ export function HarnessPanel({ harness }: { harness: HarnessView }) {
   };
 
   const available = harness.configCandidates.filter((c) => !c.alreadyImported);
+  const sandbox = harness.sandbox;
 
   const field = (f: HarnessSettingField, value: unknown, onChange: (v: unknown) => void) => {
     if (f.type === "boolean") {
@@ -164,6 +165,22 @@ export function HarnessPanel({ harness }: { harness: HarnessView }) {
             </span>
           </div>
           {harness.path && <div className="hint mono-small">{harness.path}</div>}
+
+          {sandbox && (
+            <div className="harness-meta">
+              <span
+                className={`status-dot ${
+                  sandbox.status === "ready" ? "green" : sandbox.status === "broken" ? "amber" : "dim"
+                }`}
+                style={{ marginTop: 0 }}
+              />
+              <span>
+                OpenShell {sandbox.status}
+                {sandbox.version ? ` · v${sandbox.version}` : ""}
+                {sandbox.status !== "ready" && sandbox.detail ? ` — ${sandbox.detail}` : ""}
+              </span>
+            </div>
+          )}
 
           <h3 className="section-title">Configurations</h3>
           {harness.profiles.length === 0 ? (

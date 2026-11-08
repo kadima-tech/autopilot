@@ -12,6 +12,7 @@
  */
 import { HARNESS_CATALOG, type DetectedHarness } from "@autopilot/contracts";
 import { detectHarnesses } from "../src/harnesses";
+import { detectOpenShell } from "../src/openshell";
 
 const args = new Set(process.argv.slice(2));
 const asJson = args.has("--json");
@@ -36,10 +37,10 @@ function pad(value: string, width: number): string {
   return value + " ".repeat(Math.max(0, width - visible.length));
 }
 
-const harnesses = await detectHarnesses(true);
+const [harnesses, sandbox] = await Promise.all([detectHarnesses(true), detectOpenShell(true)]);
 
 if (asJson) {
-  console.log(JSON.stringify({ harnesses }, null, 2));
+  console.log(JSON.stringify({ harnesses, sandbox }, null, 2));
   process.exit(0);
 }
 
@@ -87,3 +88,8 @@ console.log(
 console.log(
   `${DIM}routing uses ready harnesses first; broken ones are reported, never routed to.${RESET}`,
 );
+console.log(
+  `${tone(sandbox.status)}●${RESET} ${pad(sandbox.name, 16)}${pad(sandbox.status, 9)}` +
+    `${DIM}${sandbox.version ? `v${sandbox.version}` : "—"}${sandbox.gateway ? ` · ${sandbox.gateway}` : ""}${RESET}`,
+);
+if (sandbox.status === "broken") console.log(`  ${AMBER}↳ ${sandbox.detail}${RESET}`);

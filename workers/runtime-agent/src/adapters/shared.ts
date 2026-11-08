@@ -4,6 +4,7 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { composeAgentPrompt } from "@autopilot/contracts";
+import { openshellEnabled, runHarnessInOpenShell } from "../openshell";
 import type { AdapterContext, AdapterResult } from "./types";
 
 const run = promisify(execFile);
@@ -92,6 +93,11 @@ export interface HarnessRunOptions {
   timeoutMs?: number;
   onLine?: (line: string) => void;
   onStderr?: (chunk: string) => void;
+  /**
+   * When present, the adapter opts into the OpenShell backend for profiles that
+   * enable it. The run contract (line output, exit status) is identical.
+   */
+  ctx?: AdapterContext;
 }
 
 export interface HarnessRunResult {
@@ -109,6 +115,13 @@ export interface HarnessRunResult {
  * whichever CLI is being driven.
  */
 export function runHarness(options: HarnessRunOptions): Promise<HarnessRunResult> {
+  if (options.ctx && openshellEnabled(options.ctx)) {
+    return runHarnessInOpenShell(options.ctx, options);
+  }
+  if (options.signal.aborted) {
+    return Promise.resolve({ code: 1, stderr: "cancelled by user", timedOut: false, aborted: true });
+  }
+
   const timeoutMs = options.timeoutMs ?? Number(process.env.AUTOPILOT_HARNESS_TIMEOUT_MS ?? 20 * 60 * 1000);
 
   return new Promise((resolve, reject) => {

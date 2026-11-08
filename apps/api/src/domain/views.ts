@@ -283,12 +283,14 @@ export async function listHarnessViews(db: Db): Promise<HarnessView[]> {
       configCandidates: [],
       profiles: profiles.filter((p) => p.harnessId === spec.id),
       settingsFields: settingFields(spec.id),
+      sandbox: null,
     });
   }
 
   for (const runtime of runtimes) {
     const reported = (runtime.capabilities?.harnesses as DetectedHarness[] | undefined) ?? [];
     const found = (runtime.capabilities?.configCandidates as HarnessConfigCandidate[] | undefined) ?? [];
+    const sandbox = (runtime.capabilities?.sandbox as HarnessView["sandbox"]) ?? null;
     for (const candidate of found) {
       const list = candidatesById.get(candidate.harnessId) ?? [];
       if (!list.some((existing) => existing.path === candidate.path)) list.push(candidate);
@@ -304,6 +306,7 @@ export async function listHarnessViews(db: Db): Promise<HarnessView[]> {
           configCandidates: [],
           profiles: profiles.filter((p) => p.harnessId === harness.id),
           settingsFields: settingFields(harness.id),
+          sandbox,
         });
         continue;
       }
@@ -314,6 +317,7 @@ export async function listHarnessViews(db: Db): Promise<HarnessView[]> {
           configCandidates: [],
           profiles: profiles.filter((p) => p.harnessId === harness.id),
           settingsFields: settingFields(harness.id),
+          sandbox,
         });
       }
     }

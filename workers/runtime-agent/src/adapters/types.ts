@@ -1,4 +1,5 @@
 export interface AdapterContext {
+  runId: string;
   worktree: string;
   /** Run-scoped tool access, or null when the repo has no review remote. */
   tools?: { openChangeUrl: string; token: string } | null;
