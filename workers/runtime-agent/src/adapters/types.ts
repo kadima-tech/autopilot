@@ -10,6 +10,10 @@ export interface AdapterContext {
     settings: Record<string, unknown>;
   } | null;
   branch: string;
+  /** Branch the workstream will merge into (main, master, …). */
+  baseBranch?: string;
+  /** Workstream branch this run branch was forked from. */
+  workstreamBranch?: string;
   model: string;
   task: { title: string; objective: string; risk: string };
   emit: (type: string, payload: Record<string, unknown>) => void;

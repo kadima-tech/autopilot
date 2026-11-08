@@ -37,6 +37,11 @@ stays correct when runs overlap.
 the runtime commits and reports the SHA. That keeps the branch topology independent of
 harness behaviour — which matters because some harnesses create their own worktrees.
 
+**PR rules belong in the prompt, not in folklore.** "Done" is a contract every harness
+receives, not a convention the reviewer hopes the model remembers. It is defined once in
+`packages/contracts`, composed into every adapter's prompt, and mirrored as a checked-in
+skill; a test keeps the copies aligned. See [02-pr-skill.md](02-pr-skill.md).
+
 **Stalled is a first-class run state.** A lease that expires produces `run.stalled` and
 an urgent *Retry* attention, rather than a silent hang. The resurrected worker is fenced
 off and its writes are rejected (verified).

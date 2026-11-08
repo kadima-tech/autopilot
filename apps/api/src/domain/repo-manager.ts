@@ -28,6 +28,17 @@ export interface WorktreeSpec {
   baseRef: string;
 }
 
+/**
+ * Where a new workstream should start.
+ *
+ * With a remote, the answer is the *fetched* tracking ref, never the mirror's
+ * local branch: the local branch is only as fresh as the last integration, so
+ * starting from it would silently put new work on stale history.
+ */
+export function baseRefFor(remoteUrl: string | null | undefined, baseBranch: string): string {
+  return remoteUrl?.trim() ? `refs/remotes/origin/${baseBranch}` : `refs/heads/${baseBranch}`;
+}
+
 export interface DiffResult {
   patch: string;
   files: number;
@@ -235,6 +246,23 @@ export class RepoManager {
         const [sha, subject] = line.split("\u0000");
         return { sha: sha ?? "", subject: subject ?? "" };
       });
+  }
+
+  /**
+   * Read-only conflict check between a branch and the base it will merge into.
+   *
+   * `merge-tree --write-tree` (git 2.38+) computes the merge without touching a
+   * worktree. Exit 1 is a real conflict; anything else means the check could not
+   * run (old git, missing ref), which is reported as unknown rather than used to
+   * block a legitimate change request.
+   */
+  async hasMergeConflict(repoPath: string, baseRef: string, headRef: string): Promise<boolean | null> {
+    try {
+      await git(["-C", repoPath, "merge-tree", "--write-tree", "--quiet", baseRef, headRef]);
+      return false;
+    } catch (err) {
+      return (err as { code?: number | string }).code === 1 ? true : null;
+    }
   }
 
   /**

@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { composeAgentPrompt } from "@autopilot/contracts";
 import type { AdapterContext, AdapterResult } from "./types";
 
 const run = promisify(execFile);
@@ -187,8 +188,12 @@ export async function finalizeRun(
 ): Promise<AdapterResult> {
   ctx.emit("run.progress", { message: "Committing harness changes", step: 2, total: 3 });
 
-  await git(ctx.worktree, "add", "-A");
-  const status = await git(ctx.worktree, "status", "--porcelain");
+  // `.autopilot/` is the agents' scratch area for sub-worktrees (see the PR
+  // skill). It must never end up in the platform's commit, even if an agent
+  // forgot to add it to .git/info/exclude.
+  const scratch = ":(exclude).autopilot";
+  await git(ctx.worktree, "add", "-A", "--", ".", scratch);
+  const status = await git(ctx.worktree, "status", "--porcelain", "--", ".", scratch);
   if (!status) {
     return { summary: options.lastText.slice(0, 400) || options.fallbackSummary };
   }
@@ -211,10 +216,32 @@ export async function finalizeRun(
 }
 
 /**
- * Prompt composition lives in ./prompt so the rules have one source of truth.
- * Re-exported here because every adapter already imports the shared helpers.
+ * Two layers, deliberately:
+ *  1. the run rules (./prompt) — workspace boundaries and what the platform owns;
+ *  2. the pull-request contract (packages/contracts) — the lifecycle an agent
+ *     has to satisfy, including the `autopilot pr open` hand-off.
+ * The rules come first, and claude.ts still sends them as a real system prompt;
+ * harnesses with a single message channel get both in one string.
  */
-export { AUTOPILOT_RULES, buildPrompt, buildSystemPrompt, buildTaskPrompt } from "./prompt";
+export { AUTOPILOT_RULES, buildSystemPrompt, buildTaskPrompt } from "./prompt";
+import { AUTOPILOT_RULES } from "./prompt";
+
+export function buildPrompt(ctx: AdapterContext): string {
+  return [
+    AUTOPILOT_RULES,
+    "",
+    "---",
+    "",
+    composeAgentPrompt({
+      title: ctx.task.title,
+      objective: ctx.task.objective,
+      worktree: ctx.worktree,
+      branch: ctx.branch,
+      baseBranch: ctx.baseBranch,
+      workstreamBranch: ctx.workstreamBranch,
+    }),
+  ].join("\n");
+}
 
 /** Settings come from the profile; adapters read them with sane fallbacks. */
 export function setting(ctx: AdapterContext, key: string): string | undefined {

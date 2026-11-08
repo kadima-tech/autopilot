@@ -434,6 +434,7 @@ export class WorkerHub {
         path: worktreePath ?? "",
         branch,
         baseRef: run.ws_branch,
+        baseBranch: run.ws_base ?? "main",
         repoPath: worktreePath ? this.repos.mirrorPath(project!.repo_id) : "",
       },
     });

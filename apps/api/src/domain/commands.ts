@@ -10,7 +10,7 @@ import { createProfile, deleteProfile, importProfile, listProfiles, profilePaylo
 import { newId } from "./ids";
 import { decideIntegration } from "./integration";
 import { parseRepoSlug, providerForRemote } from "./providers";
-import type { RepoManager } from "./repo-manager";
+import { baseRefFor, type RepoManager } from "./repo-manager";
 import { projectSlug, slugify } from "./slug";
 import type { EventStore } from "./store";
 import { listProjectViews } from "./views";
@@ -325,11 +325,27 @@ export class CommandService {
     }
 
     if (repoPath) {
+      // "Start from the latest main" has to be enforced here, not only promised
+      // in the prompt. The mirror's own branch can be arbitrarily old; fetch the
+      // real base and create the workstream worktree from that ref.
+      const remoteUrl = repo?.remote_url?.trim();
+      let baseRef = baseRefFor(remoteUrl, baseBranch);
+      if (remoteUrl) {
+        try {
+          baseRef = (await this.repos.fetchBase(repoPath, remoteUrl, baseBranch)).ref;
+        } catch (err) {
+          const detail = err instanceof Error ? err.message.split("\n").slice(-3).join(" ") : String(err);
+          return {
+            ok: false,
+            error: `Could not fetch the latest ${baseBranch} from the remote for ${repo?.name ?? "this repository"}: ${detail}. The task was not created; check the remote and base branch and retry.`,
+          };
+        }
+      }
       await this.repos.createWorktree({
         repoPath,
         worktreePath: this.repos.homePath(workstreamId),
         branch,
-        baseRef: baseBranch,
+        baseRef,
       });
     }
 
@@ -692,6 +708,24 @@ export class CommandService {
     }
 
     const repoPath = this.repos.mirrorPath(repo.id);
+    const baseBranch = ws.base_branch ?? "main";
+    try {
+      // A PR is not "ready" if it conflicts. Check against the freshly fetched
+      // base before pushing, so a conflicting branch is never presented as an
+      // open change request.
+      const base = await this.repos.fetchBase(repoPath, repo.remote_url, baseBranch);
+      const conflict = await this.repos.hasMergeConflict(repoPath, base.ref, ws.branch);
+      if (conflict === true) {
+        return {
+          ok: false,
+          error: `The branch conflicts with the latest ${baseBranch}. Resolve the conflict and rerun before opening a pull request.`,
+        };
+      }
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: `Could not verify ${ws.branch} against the latest ${baseBranch}: ${detail}` };
+    }
+
     try {
       await provider.push(repoPath, ws.branch, repo.remote_url);
     } catch (err) {
