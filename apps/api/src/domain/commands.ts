@@ -32,7 +32,7 @@ import { parseRepoSlug, providerForRemote } from "./providers";
 import { baseRefFor, type RepoManager } from "./repo-manager";
 import { projectSlug, slugify } from "./slug";
 import type { EventStore } from "./store";
-import { listProjectViews } from "./views";
+import { listProjectViews, parseImportedSession } from "./views";
 
 export interface CommandResult {
   ok: boolean;
@@ -763,6 +763,7 @@ export class CommandService {
       `select adapter, model, profile_id from runs where workstream_id = $1 order by created_at desc limit 1`,
       [workstreamId],
     );
+    const imported = parseImportedSession(ws.imported_session);
 
     const transcript = [
       `# Continuing from "${ws.title}"`,
@@ -789,8 +790,10 @@ export class CommandService {
       .join("\n");
 
     // Model or harness can be the thing that failed, so both are overridable.
-    const adapter = payload.adapter ?? lastRun?.adapter ?? undefined;
-    const requestedModel = payload.model ?? lastRun?.model ?? undefined;
+    // An imported Conductor workstream has no run yet; its session is the next
+    // best source for what to continue with.
+    const adapter = payload.adapter ?? lastRun?.adapter ?? imported?.adapter ?? undefined;
+    const requestedModel = payload.model ?? lastRun?.model ?? imported?.model ?? undefined;
     // A model names a provider (`opencode/…`, `scripted/…`); carrying one across a
     // harness change would silently ask the new harness for something it cannot run.
     const model = requestedModel && adapter && !requestedModel.startsWith(`${adapter}/`) ? undefined : requestedModel;
@@ -914,11 +917,17 @@ export class CommandService {
     const previousTask = previous
       ? await this.db.one<Row>(`select * from tasks where id = $1`, [previous.task_id])
       : null;
+    const imported = parseImportedSession(ws.imported_session);
 
     const taskId = newId("task");
     const runId = newId("run");
-    const adapter = previous?.adapter ?? "scripted";
-    const model = previous?.model ?? "scripted/deterministic";
+    // An imported Conductor session has no Autopilot run yet; inherit its
+    // harness and model so a follow-up picks up where Conductor left off.
+    const adapter = previous?.adapter ?? imported?.adapter ?? "scripted";
+    const model =
+      previous?.model ??
+      imported?.model ??
+      (adapter === "scripted" ? "scripted/deterministic" : `${adapter}/default`);
     // A follow-up is still work on the same risky branch: inherit the gate so a
     // steering message cannot turn a high-risk task into an ungated run.
     const risk = previousTask?.risk ?? "low";

@@ -494,7 +494,8 @@ body.resizing * {
 .pill.needs_action { color: #ff8a72; border-color: #3d2220; background: #241314; }
 .pill.ready_to_merge { color: #b9a7f7; border-color: #322a4a; background: #1c1830; }
 .pill.queued { color: var(--dim); }
-.pill.imported { color: #7fc4d8; border-color: #1d3740; background: #101f24; }
+.pill.in_progress { color: #e3c46b; border-color: #3a3220; background: #211d12; }
+.pill.backlog { color: #9fb3bd; border-color: #263a42; background: #111d22; }
 .pill.done { color: #6fae7a; border-color: #233026; }
 .pill.failed { color: #ff8a72; }
 .pill.cancelled { color: var(--faint); }

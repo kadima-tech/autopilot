@@ -10,7 +10,15 @@ import type {
 } from "@autopilot/contracts";
 import { loadPaneLayout, savePaneLayout } from "./paneLayout";
 
-export type GroupKey = "needs_action" | "running" | "imported" | "ready" | "queued" | "recent" | "archived";
+export type GroupKey =
+  | "needs_action"
+  | "running"
+  | "in_progress"
+  | "backlog"
+  | "ready"
+  | "queued"
+  | "recent"
+  | "archived";
 
 /**
  * Project tab filters are view preferences, not domain state: they live in the
@@ -74,7 +82,7 @@ export function filterProjects(
       const activeWorkstream = workstreams.some(
         (workstream) =>
           workstream.projectId === project.id &&
-          ["queued", "running", "needs_action", "ready_for_review", "ready_to_merge"].includes(workstream.status),
+          ["queued", "in_progress", "running", "needs_action", "ready_for_review", "ready_to_merge"].includes(workstream.status),
       );
       if (!project.active && !activeWorkstream) return false;
     }
@@ -136,7 +144,8 @@ const initial: UiState = {
   groups: {
     needs_action: true,
     running: true,
-    imported: true,
+    in_progress: true,
+    backlog: true,
     ready: false,
     queued: false,
     recent: false,

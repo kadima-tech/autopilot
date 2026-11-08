@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { stageWorktree } from "./shared";
+import { harnessModel, stageWorktree } from "./shared";
 
 /**
  * Regression: an exclude pathspec that names an ignored path makes `git add`
@@ -79,4 +79,16 @@ test("works when .autopilot is not ignored at all", async () => {
   const staged = execFileSync("git", ["diff", "--cached", "--name-only"], { cwd: dir, encoding: "utf8" });
   assert.match(staged, /feature\.txt/);
   assert.doesNotMatch(staged, /\.autopilot/, "scratch is unstaged, not committed");
+});
+
+
+test("an imported run model reaches the harness, while bare adapter defaults do not", () => {
+  const ctx = (model: string, settings: Record<string, unknown> = {}) =>
+    ({ model, profile: { settings } }) as never;
+
+  assert.equal(harnessModel(ctx("sonnet"), "claude"), "sonnet");
+  assert.equal(harnessModel(ctx("codex/gpt-5.4"), "codex"), "gpt-5.4");
+  assert.equal(harnessModel(ctx("claude/default"), "claude"), undefined);
+  assert.equal(harnessModel(ctx("claude/opus", { model: "haiku" }), "claude"), "haiku");
+  assert.equal(harnessModel(ctx(""), "claude"), undefined);
 });

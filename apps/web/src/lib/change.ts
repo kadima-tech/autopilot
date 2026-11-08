@@ -180,6 +180,12 @@ export function workspaceAction(input: WorkspaceActionInput): WorkspaceAction | 
       ? { kind: "cancel", label: "Cancel", disabled: false }
       : { kind: "cancel", label: "Cancel", disabled: true, title: "There is no active run to cancel." };
   }
+  // Imported work may be in progress in the source tool without an Autopilot
+  // run. There is nothing here to cancel or merge yet.
+  if (status === "in_progress") {
+    return hasRun ? { kind: "cancel", label: "Cancel", disabled: false } : null;
+  }
+  if (status === "backlog") return null;
   if (status === "failed") {
     return hasRun
       ? { kind: "retry", label: "Retry", disabled: false }

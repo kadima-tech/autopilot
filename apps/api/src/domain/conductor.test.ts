@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
@@ -7,10 +7,15 @@ import type { ConductorProjectCandidate, EventInput } from "@autopilot/contracts
 import type { Db } from "../db";
 import {
   buildConductorCandidates,
+  conductorAdapter,
+  conductorModel,
+  conductorWorkstreamStatus,
   normalizeRemoteUrl,
   organizationFromRemote,
   readConductorChatMessages,
   readConductorRepos,
+  readConductorSessions,
+  readConductorWorkspaceChanges,
   readConductorWorkspaces,
   syncConductorWorkspaces,
   type ConductorChatMessage,
@@ -110,6 +115,10 @@ test("buildConductorCandidates carries open workspace rows for import", () => {
       state: "ready",
       archived: false,
       updatedAt: "2026-11-08T01:00:00.000Z",
+      status: "in-progress",
+      session: null,
+      remoteUrl: "https://github.com/kadima-tech/admin-ui.git",
+      changes: null,
     },
   ]);
 });
@@ -258,6 +267,8 @@ test("readConductorWorkspaces reads branches and archived state from the live ca
         baseBranch: "main",
         path: "/tmp/admin-ui/warsaw-v2",
         state: "ready",
+        status: "in-progress",
+        activeSessionId: null,
         archived: false,
         updatedAt: "2026-11-08T01:00:00.000Z",
       },
@@ -269,6 +280,8 @@ test("readConductorWorkspaces reads branches and archived state from the live ca
         baseBranch: "main",
         path: "/tmp/admin-ui/tokyo",
         state: "archived",
+        status: "in-progress",
+        activeSessionId: null,
         archived: true,
         updatedAt: "2026-11-06T01:00:00.000Z",
       },
@@ -414,6 +427,7 @@ function fakeSyncDb(
       branch?: string;
       base_branch?: string;
       status?: string;
+      external_path?: string;
       has_runs?: boolean;
     }>;
     events?: Set<string>;
@@ -430,6 +444,9 @@ function fakeSyncDb(
       branch: string;
       base_branch: string;
       status: string;
+      stats: unknown;
+      imported_session: unknown;
+      external_path: string | null;
       has_runs: boolean;
     }
   >();
@@ -442,6 +459,9 @@ function fakeSyncDb(
       branch: ws.branch ?? "branch",
       base_branch: ws.base_branch ?? "main",
       status: ws.status ?? "queued",
+      stats: {},
+      imported_session: null,
+      external_path: ws.external_path ?? null,
       has_runs: ws.has_runs ?? false,
     });
   }
@@ -466,6 +486,10 @@ function fakeSyncDb(
           title: ws.title,
           branch: ws.branch,
           base_branch: ws.base_branch,
+          status: ws.status,
+          stats: ws.stats,
+          imported_session: ws.imported_session,
+          external_path: ws.external_path,
           has_runs: ws.has_runs,
           has_events: events.has(ws.external_id),
           has_imported_chat: importedChat.has(ws.external_id),
@@ -478,11 +502,14 @@ function fakeSyncDb(
       ws.title = String(params[1]);
       ws.branch = String(params[2]);
       ws.base_branch = String(params[3]);
-      ws.status = "imported";
+      ws.status = String(params[4] ?? ws.status);
+      ws.stats = JSON.parse(String(params[5] ?? "{}"));
+      ws.imported_session = params[6] == null ? null : JSON.parse(String(params[6]));
+      ws.external_path = params[7] == null ? null : String(params[7]);
       return [{ id: ws.id }];
     }
     if (sql.includes("insert into workstreams")) {
-      const externalId = String(params[6] ?? "");
+      const externalId = String(params[7] ?? "");
       inserts.push(params);
       if (workstreams.has(externalId)) return [];
       const created = {
@@ -490,9 +517,12 @@ function fakeSyncDb(
         project_id: String(params[1]),
         external_id: externalId,
         title: String(params[3]),
-        branch: String(params[4]),
-        base_branch: String(params[5]),
-        status: "imported",
+        branch: String(params[5]),
+        base_branch: String(params[6]),
+        status: String(params[4] ?? "queued"),
+        stats: JSON.parse(String(params[10] ?? "{}")),
+        imported_session: params[8] == null ? null : JSON.parse(String(params[8])),
+        external_path: params[9] == null ? null : String(params[9]),
         has_runs: false,
       };
       workstreams.set(externalId, created);
@@ -603,16 +633,17 @@ test("syncConductorWorkspaces imports open workspaces idempotently", async () =>
     1,
     "2026-11-08T01:00:00.000Z",
   ]);
-  assert.deepEqual(fake.inserts[0]!.slice(1, 7), [
+  assert.deepEqual(fake.inserts[0]!.slice(1, 8), [
     "proj_1",
     "repo_1",
     "warsaw-v2",
+    "in_progress",
     "scroll-to-bottom-btn",
     "main",
     "w-open",
   ]);
-  // An imported branch has no run waiting: its honest state is "imported".
-  assert.equal(fake.workstreams.get("w-open")?.status, "imported");
+  // An imported branch has no run waiting: its honest state is "in progress".
+  assert.equal(fake.workstreams.get("w-open")?.status, "in_progress");
   // The import itself is the first history entry.
   assert.deepEqual(fake.appended, [
     {
@@ -625,6 +656,12 @@ test("syncConductorWorkspaces imports open workspaces idempotently", async () =>
         branch: "scroll-to-bottom-btn",
         baseBranch: "main",
         state: "ready",
+        status: "in_progress",
+        adapter: null,
+        harness: null,
+        model: null,
+        sessionId: null,
+        remoteUrl: "https://github.com/kadima-tech/admin-ui.git",
       },
     },
   ]);
@@ -665,7 +702,7 @@ test("syncConductorWorkspaces repairs workspaces imported before history was rec
   assert.deepEqual(result, { projects: 1, workstreams: 0, repaired: 1, history: 1, messages: 0 });
   const repaired = fake.workstreams.get("w-open")!;
   assert.equal(repaired.branch, "scroll-to-bottom-btn");
-  assert.equal(repaired.status, "imported");
+  assert.equal(repaired.status, "in_progress");
   assert.equal(fake.inserts.length, 0);
   assert.equal(fake.appended.length, 1);
 
@@ -731,7 +768,7 @@ test("syncConductorWorkspaces repairs a row even if Conductor archived the works
   });
 
   assert.deepEqual(result, { projects: 1, workstreams: 0, repaired: 1, history: 1, messages: 0 });
-  assert.equal(fake.workstreams.get("w-archived")?.status, "imported");
+  assert.equal(fake.workstreams.get("w-archived")?.status, "in_progress");
   assert.deepEqual(fake.appended[0]?.payload, {
     source: "conductor",
     workspaceId: "w-archived",
@@ -739,6 +776,12 @@ test("syncConductorWorkspaces repairs a row even if Conductor archived the works
     branch: "old-experiment",
     baseBranch: "main",
     state: "archived",
+    status: "in_progress",
+    adapter: null,
+    harness: null,
+    model: null,
+    sessionId: null,
+    remoteUrl: "https://github.com/kadima-tech/admin-ui.git",
   });
 });
 
@@ -804,7 +847,16 @@ test("syncConductorWorkspaces adopts the Conductor chat transcript on import", a
 test("syncConductorWorkspaces backfills chat for workspaces imported without it", async () => {
   const candidate = syncCandidate();
   const fake = fakeSyncDb([{ id: "proj_1", external_id: "repo-1", repo_id: "repo_1" }], {
-    workstreams: [{ id: "ws_old", external_id: "w-open", branch: "scroll-to-bottom-btn" }],
+    workstreams: [
+      {
+        id: "ws_old",
+        external_id: "w-open",
+        title: "warsaw-v2",
+        branch: "scroll-to-bottom-btn",
+        status: "in_progress",
+        external_path: "/tmp/admin-ui/warsaw-v2",
+      },
+    ],
     events: new Set(["w-open"]),
   });
   const chatMessages = new Map<string, ConductorChatMessage[]>([
@@ -843,4 +895,206 @@ test("syncConductorWorkspaces backfills chat for workspaces imported without it"
   });
   assert.deepEqual(again, { projects: 1, workstreams: 0, repaired: 0, history: 0, messages: 0 });
   assert.equal(fake.appended.length, 2);
+});
+
+
+test("Conductor harness names map onto the adapters Autopilot can drive", () => {
+  assert.equal(conductorAdapter("claude", "sonnet"), "claude");
+  assert.equal(conductorAdapter("codex", "gpt-5.4"), "codex");
+  assert.equal(conductorAdapter("acp", "opencode:openrouter/z-ai/glm-5.2"), "opencode");
+  assert.equal(conductorAdapter("acp", "some-other-agent"), null);
+  assert.equal(conductorAdapter("cursor", "grok-4.7"), null);
+  assert.equal(conductorAdapter(null, null), null);
+
+  // Autopilot prefixes the adapter with a slash; Conductor uses a colon.
+  assert.equal(conductorModel("opencode:openrouter/z-ai/glm-5.2"), "opencode/openrouter/z-ai/glm-5.2");
+  assert.equal(conductorModel("sonnet"), "sonnet");
+  assert.equal(conductorModel(null), null);
+});
+
+test("Conductor workspace statuses become honest workstream stages", () => {
+  const changed = { filesChanged: 2, additions: 10, deletions: 1 };
+  const empty = { filesChanged: 0, additions: 0, deletions: 0 };
+
+  assert.equal(conductorWorkstreamStatus("backlog", empty), "backlog");
+  assert.equal(conductorWorkstreamStatus("in-progress", changed), "in_progress");
+  // An "in progress" workspace that has not produced a change yet is backlog.
+  assert.equal(conductorWorkstreamStatus("in-progress", empty), "backlog");
+  assert.equal(conductorWorkstreamStatus("in-review", changed), "ready_for_review");
+  assert.equal(conductorWorkstreamStatus("done", changed), "done");
+  assert.equal(conductorWorkstreamStatus("canceled", empty), "cancelled");
+  // Unknown source vocabulary falls back to the checkout, never "imported".
+  assert.equal(conductorWorkstreamStatus("something-new", empty), "backlog");
+  assert.equal(conductorWorkstreamStatus("something-new", null), "in_progress");
+});
+
+test("readConductorSessions carries the active session's harness, model and id", async () => {
+  const dir = await mkdtemp(path.join(process.cwd(), ".tmp-conductor-session-"));
+  const dbPath = path.join(dir, "conductor.db");
+  const database = new DatabaseSync(dbPath);
+  try {
+    database.exec(`
+      create table sessions (
+        id text primary key,
+        workspace_id text,
+        model text,
+        agent_type text,
+        claude_session_id text,
+        updated_at text
+      );
+    `);
+    const insert = database.prepare(
+      `insert into sessions (id, workspace_id, model, agent_type, claude_session_id, updated_at)
+       values (?,?,?,?,?,?)`,
+    );
+    insert.run("s1", "w1", "sonnet", "claude", "claude-session-1", "2026-11-08T10:00:00.000Z");
+    insert.run(
+      "s2",
+      "w1",
+      "opencode:openrouter/z-ai/glm-5.2",
+      "acp",
+      "conductor-opencode-db:ses_123",
+      "2026-11-08T11:00:00.000Z",
+    );
+    insert.run("s3", "w2", "gpt-5.4", "codex", "codex-thread", "2026-11-08T12:00:00.000Z");
+
+    const rows = await readConductorSessions(dbPath, ["w1", "w2"]);
+    assert.equal(rows.length, 3);
+    const latest = rows.find((row) => row.id === "s2");
+    assert.deepEqual(latest, {
+      workspaceId: "w1",
+      id: "s2",
+      harness: "acp",
+      adapter: "opencode",
+      model: "opencode/openrouter/z-ai/glm-5.2",
+      sessionId: "conductor-opencode-db:ses_123",
+    });
+  } finally {
+    database.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("readConductorWorkspaceChanges reads committed and uncommitted changes", async () => {
+  const dir = await mkdtemp(path.join(process.cwd(), ".tmp-conductor-diff-"));
+  try {
+    await mkdir(path.join(dir, ".git"));
+    const calls: string[][] = [];
+    const runner = async (_cwd: string, args: string[]) => {
+      calls.push(args);
+      if (args[0] === "diff") return "3\t1\tsrc/a.ts\n-\t-\timage.png";
+      if (args[0] === "status") return "?? notes/new.md";
+      return "";
+    };
+
+    assert.deepEqual(await readConductorWorkspaceChanges(dir, "main", runner), {
+      filesChanged: 3,
+      additions: 3,
+      deletions: 1,
+    });
+    assert.deepEqual(calls[0], ["diff", "--numstat", "main"]);
+    assert.deepEqual(calls[1], ["status", "--porcelain"]);
+    assert.equal(await readConductorWorkspaceChanges(null, "main", runner), null);
+    assert.equal(await readConductorWorkspaceChanges("/does/not/exist", "main", runner), null);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("syncConductorWorkspaces keeps the imported session and change summary", async () => {
+  const base = syncCandidate();
+  const candidate: ConductorProjectCandidate = {
+    ...base,
+    workspaces: base.workspaces.map((workspace) =>
+      workspace.id === "w-open"
+        ? {
+            ...workspace,
+            status: "in-review",
+            session: {
+              id: "session-1",
+              harness: "claude",
+              adapter: "claude",
+              model: "sonnet",
+              sessionId: "claude-session-1",
+            },
+          }
+        : workspace,
+    ),
+  };
+  const fake = fakeSyncDb([{ id: "proj_1", external_id: "repo-1", repo_id: "repo_1" }]);
+  const changes = new Map([
+    ["w-open", { filesChanged: 4, additions: 31, deletions: 2 }],
+  ]);
+
+  const result = await syncConductorWorkspaces(fake.db, fake.appendEvent, {
+    candidates: [candidate],
+    projectIds: ["proj_1"],
+    chatMessages: new Map(),
+    workspaceChanges: changes,
+    readChanges: false,
+  });
+
+  assert.deepEqual(result, { projects: 1, workstreams: 1, repaired: 0, history: 1, messages: 0 });
+  // status, imported_session, stats occupy the middle of the insert.
+  assert.equal(fake.inserts[0]?.[4], "ready_for_review");
+  assert.equal(fake.inserts[0]?.[9], "/tmp/admin-ui/warsaw-v2");
+  assert.deepEqual(JSON.parse(String(fake.inserts[0]?.[8])), {
+    id: "session-1",
+    harness: "claude",
+    adapter: "claude",
+    model: "sonnet",
+    sessionId: "claude-session-1",
+  });
+  assert.deepEqual(JSON.parse(String(fake.inserts[0]?.[10])), {
+    filesChanged: 4,
+    additions: 31,
+    deletions: 2,
+  });
+  assert.deepEqual(fake.appended[0]?.payload, {
+    source: "conductor",
+    workspaceId: "w-open",
+    workspaceName: "warsaw-v2",
+    branch: "scroll-to-bottom-btn",
+    baseBranch: "main",
+    state: "ready",
+    status: "ready_for_review",
+    stats: { filesChanged: 4, additions: 31, deletions: 2 },
+    adapter: "claude",
+    harness: "claude",
+    model: "sonnet",
+    sessionId: "claude-session-1",
+    remoteUrl: "https://github.com/kadima-tech/admin-ui.git",
+    hasChanges: true,
+  });
+
+  const again = await syncConductorWorkspaces(fake.db, fake.appendEvent, {
+    candidates: [candidate],
+    projectIds: ["proj_1"],
+    chatMessages: new Map(),
+    workspaceChanges: changes,
+    readChanges: false,
+  });
+  assert.deepEqual(again, { projects: 1, workstreams: 0, repaired: 0, history: 0, messages: 0 });
+});
+
+test("syncConductorWorkspaces puts an empty in-progress workspace in backlog", async () => {
+  const base = syncCandidate();
+  const candidate: ConductorProjectCandidate = {
+    ...base,
+    workspaces: base.workspaces.map((workspace) =>
+      workspace.id === "w-open" ? { ...workspace, status: "in-progress" } : workspace,
+    ),
+  };
+  const fake = fakeSyncDb([{ id: "proj_1", external_id: "repo-1", repo_id: "repo_1" }]);
+
+  await syncConductorWorkspaces(fake.db, fake.appendEvent, {
+    candidates: [candidate],
+    projectIds: ["proj_1"],
+    chatMessages: new Map(),
+    workspaceChanges: new Map([["w-open", { filesChanged: 0, additions: 0, deletions: 0 }]]),
+    readChanges: false,
+  });
+
+  assert.equal(fake.inserts[0]?.[4], "backlog");
+  assert.equal(fake.workstreams.get("w-open")?.status, "backlog");
 });

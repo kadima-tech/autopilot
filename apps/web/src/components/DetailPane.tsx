@@ -38,8 +38,9 @@ import * as I from "./icons";
 type Tab = "activity" | "diff" | "plan" | "terminal" | "details";
 
 const STATUS_LABEL: Record<string, string> = {
+  backlog: "Backlog",
   queued: "Queued",
-  imported: "Imported",
+  in_progress: "In progress",
   running: "Running",
   needs_action: "Needs action",
   ready_for_review: "Ready for review",
@@ -341,6 +342,9 @@ export function DetailPane({
   }
 
   const run = workstream.latestRun;
+  const importedSession = workstream.importedSession ?? null;
+  const sessionAdapter = run?.adapter ?? importedSession?.adapter ?? null;
+  const sessionModel = run?.model ?? importedSession?.model ?? null;
   const approval = workstream.attentions.find((a) => a.kind === "approval");
   const failure = workstream.attentions.find((a) => a.kind === "failure");
 
@@ -554,9 +558,10 @@ export function DetailPane({
               <span className="sep">
                 <span className="mono">{workstream.branch}</span>
               </span>
-              {run && (
+              {sessionAdapter && (
                 <span className="sep">
-                  {run.adapter} / {run.model}
+                  {sessionAdapter} / {sessionModel ?? "default model"}
+                  {!run && importedSession ? " · from Conductor" : ""}
                 </span>
               )}
               {(workstream.stats.filesChanged > 0 || workstream.stats.testsPassed > 0) && (
@@ -600,8 +605,8 @@ export function DetailPane({
               className="btn"
               title="Start a new workstream seeded with this workstream's transcript — use it when the harness session can no longer be resumed."
               onClick={() => {
-                setForkAdapter(String(run?.adapter ?? ""));
-                setForkModel(String(run?.model ?? ""));
+                setForkAdapter(String(sessionAdapter ?? ""));
+                setForkModel(String(sessionModel ?? ""));
                 setConfirmFork(true);
               }}
             >
@@ -732,7 +737,7 @@ export function DetailPane({
                   Model
                   <input
                     value={forkModel}
-                    placeholder={run?.model ? `same (${run.model})` : "harness default"}
+                    placeholder={sessionModel ? `same (${sessionModel})` : "harness default"}
                     onChange={(e) => setForkModel(e.target.value)}
                   />
                 </label>
@@ -757,8 +762,8 @@ export function DetailPane({
             <button
               className="btn tiny"
               onClick={() => {
-                setForkAdapter(String(run?.adapter ?? ""));
-                setForkModel(String(run?.model ?? ""));
+                setForkAdapter(String(sessionAdapter ?? ""));
+                setForkModel(String(sessionModel ?? ""));
                 setConfirmFork(true);
               }}
             >
@@ -818,7 +823,9 @@ export function DetailPane({
           </div>
         )}
 
-        {tab === "diff" && <DiffView runId={run?.id ?? null} patchKey={workstream.updatedAt} />}
+        {tab === "diff" && (
+          <DiffView runId={run?.id ?? null} workstreamId={workstream.id} patchKey={workstream.updatedAt} />
+        )}
 
         {tab === "terminal" && <TerminalPane workstreamId={workstream.id} />}
 
@@ -846,6 +853,16 @@ export function DetailPane({
             <dd>{workstream.id}</dd>
             <dt>Project</dt>
             <dd>{state.projects.find((p) => p.id === workstream.projectId)?.name ?? workstream.projectId}</dd>
+            <dt>Repository</dt>
+            <dd>
+              {workstream.repoUrl ? (
+                <a href={workstream.repoUrl} target="_blank" rel="noreferrer" className="pr-link">
+                  {workstream.repoUrl} ↗
+                </a>
+              ) : (
+                "—"
+              )}
+            </dd>
             <dt>Source</dt>
             <dd>{workstream.source === "conductor" ? "Imported from Conductor" : "Autopilot"}</dd>
             <dt>Branch</dt>
@@ -855,9 +872,18 @@ export function DetailPane({
             <dt>Run</dt>
             <dd>{run?.id ?? "—"}</dd>
             <dt>Adapter</dt>
-            <dd>{run?.adapter ?? "—"}</dd>
+            <dd>{sessionAdapter ?? "—"}</dd>
             <dt>Model</dt>
-            <dd>{run?.model ?? "—"}</dd>
+            <dd>{sessionModel ?? "—"}</dd>
+            {importedSession && (
+              <>
+                <dt>Imported session</dt>
+                <dd>
+                  {importedSession.harness}
+                  {importedSession.sessionId ? ` · ${importedSession.sessionId}` : ""}
+                </dd>
+              </>
+            )}
             <dt>Runtime</dt>
             <dd>{run?.runtimeId ?? "—"}</dd>
             <dt>Worktree</dt>

@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { applyProfile } from "../profile";
 import { agentToolEnv } from "../tools";
-import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, isolatedHome, linkInto, listSetting, runHarness, setting } from "./shared";
+import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, harnessModel, isolatedHome, linkInto, listSetting, runHarness, setting } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
 /**
@@ -20,7 +20,7 @@ import type { Adapter, AdapterContext } from "./types";
 export const runGrok: Adapter = async (ctx: AdapterContext) => {
   const binary = harnessBinary("grok", "grok");
   const prompt = buildPrompt(ctx);
-  const model = setting(ctx, "model");
+  const model = harnessModel(ctx, "grok");
   const allow = listSetting(ctx, "allow");
 
   const args = ["-p", prompt, "--output-format", "streaming-json", "--cwd", ctx.worktree, "--always-approve"];
