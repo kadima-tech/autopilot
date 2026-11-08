@@ -1,9 +1,40 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
+
+/**
+ * Load .env for the dev stack.
+ *
+ * The README has always documented PORT / DATA_DIR / DATABASE_URL in .env, but
+ * nothing read the file: values only worked if exported in the shell. Parsing it
+ * here gives every child process the same environment, including provider keys
+ * like DEEPSEEK_API_KEY.
+ */
+function loadEnvFile(file) {
+  try {
+    for (const raw of readFileSync(file, "utf8").split("\n")) {
+      const line = raw.trim();
+      if (!line || line.startsWith("#")) continue;
+      const eq = line.indexOf("=");
+      if (eq < 0) continue;
+      const key = line.slice(0, eq).trim();
+      let value = line.slice(eq + 1).trim();
+      if (
+        (value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'"))
+      ) {
+        value = value.slice(1, -1);
+      }
+      if (!(key in process.env)) process.env[key] = value;
+    }
+  } catch {
+    /* no .env is normal */
+  }
+}
+loadEnvFile(path.join(root, ".env"));
 
 /**
  * Some Node builds (e.g. hardened app-bundled runtimes) refuse to dlopen

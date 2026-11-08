@@ -551,6 +551,22 @@ export const HARNESS_CATALOG: HarnessSpec[] = [
         help: "Which DSH profile to boot (dsh --profile <name>).",
       },
       {
+        key: "provider",
+        label: "Model route",
+        type: "select",
+        options: ["deepseek-account", "deepseek-official"],
+        default: "deepseek-account",
+        help: "deepseek-account uses the app's own sign-in; deepseek-official needs DEEPSEEK_API_KEY.",
+      },
+      {
+        key: "effort",
+        label: "Reasoning effort",
+        type: "select",
+        options: ["low", "medium", "high"],
+        default: "high",
+        help: "Reasoning effort for the agent's default model.",
+      },
+      {
         key: "permissionMode",
         label: "Permission mode",
         type: "select",

@@ -1,3 +1,5 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, runHarness, setting } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
@@ -14,6 +16,49 @@ import type { Adapter, AdapterContext } from "./types";
  * exit code 1 and a message that would otherwise be missed because stdout still
  * looks well-formed.
  */
+/**
+ * Make the headless profile use the configured model route.
+ *
+ * DSH's shipped headless profile targets `deepseek-official` (API key), while the
+ * desktop app is signed in as an account. The patch layer is how a profile
+ * changes that, so the adapter writes it once and reports what it did.
+ */
+async function ensureRoute(
+  home: string,
+  profileName: string,
+  provider: string | undefined,
+  effort: string | undefined,
+  log: (msg: string) => void,
+): Promise<void> {
+  if (!provider) return;
+  const dir = path.join(home, "profiles", profileName);
+  const patchPath = path.join(dir, "cordis.patch.yml");
+  try {
+    await mkdir(dir, { recursive: true });
+    const existing = await readFile(patchPath, "utf8").catch(() => "[]\n");
+    if (existing.includes("agent-default-model") && existing.includes(provider)) return;
+    const patch = [
+      "- id: agent-default-model",
+      '  name: "@deepseek-ai/dsh-agent-default-model"',
+      "  config:",
+      `    provider: ${provider}`,
+      "    model: deepseek-flash",
+      `    reasoningEffort: ${effort ?? "high"}`,
+      "",
+    ].join("\n");
+    await writeFile(patchPath, patch, "utf8");
+    log(`dsh: routed ${profileName} profile to ${provider}`);
+  } catch (err) {
+    // A read-only home is fatal for DSH anyway; surface it as a run error rather
+    // than silently running with the wrong route.
+    throw new Error(
+      `DSH_HOME (${home}) is not writable — DSH needs to own its home: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
+  }
+}
+
 export const runDsh: Adapter = async (ctx: AdapterContext) => {
   const binary =
     harnessBinary("dsh", "dsh");
@@ -27,12 +72,32 @@ export const runDsh: Adapter = async (ctx: AdapterContext) => {
   if (approvalPolicy) args.push("--approval-policy", approvalPolicy);
   args.push(...extraArgs(ctx), prompt);
 
-  // Unlike the other harnesses, DSH is not isolated per run: its home holds the
-  // profile tree, credentials and storages that the app itself manages, and
-  // relocating it means re-implementing that model. It runs against its own home,
-  // which must therefore be writable — the one requirement worth stating.
+  // Unlike the other harnesses, DSH is *not* isolated per run.
+  //
+  // Its credential service is bound to its own home: copying the credential file
+  // elsewhere leaves the account route unable to authenticate ("Sign in to
+  // DeepSeek…"), which was verified the hard way. So it runs against its real
+  // home, and the requirement is simply that the home be writable.
+  // Two viable homes, and the choice is forced by how authentication works:
+  //  * with DEEPSEEK_API_KEY, a per-run home inside the workstream's git dir —
+  //    isolated, writable anywhere, and independent of the desktop app;
+  //  * without one, the app's own home, because the account route authenticates
+  //    through the credential service that lives there.
+  const hasApiKey = Boolean(process.env.DEEPSEEK_API_KEY);
+  let home: string;
+  if (hasApiKey) {
+    const { stateHome } = await import("./shared");
+    home = await stateHome(ctx.worktree, "dsh-home");
+  } else {
+    home = process.env.DSH_HOME || path.join(process.env.HOME ?? "", ".dsh");
+  }
+
+  const provider = setting(ctx, "provider") ?? (hasApiKey ? "deepseek-official" : "deepseek-account");
+  await ensureRoute(home, profile, provider, setting(ctx, "effort"), ctx.log);
+
   const env: NodeJS.ProcessEnv = {
     ...process.env,
+    DSH_HOME: home,
     NO_COLOR: "1",
   };
 
