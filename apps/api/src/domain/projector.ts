@@ -163,11 +163,17 @@ export function project(events: StoredEvent[]): Projection {
     }
   }
 
-  // A task's failure only counts while its latest run is the failed one;
-  // queueing a retry clears it without a separate "dismiss" bookkeeping step.
+  // A failure only counts while its run is the workstream's latest one. Taking
+  // action — retrying, or sending a follow-up that starts a new task — creates a
+  // newer run, and the old failure is no longer what the workstream needs. The
+  // per-task check alone left the status stuck on needs_action after a
+  // continuation started a different task.
+  const latestRunId = [...runs.keys()].at(-1) ?? null;
+
   const failures: DerivedAttention[] = [];
   for (const [taskId, runIds] of taskRuns) {
     const lastId = runIds[runIds.length - 1];
+    if (lastId !== latestRunId) continue;
     const last = runs.get(lastId);
     if (!last || (last.status !== "failed" && last.status !== "stalled")) continue;
     const dedupeKey = `run-failed:${lastId}`;
@@ -194,12 +200,15 @@ export function project(events: StoredEvent[]): Projection {
   const list = [...runs.values()];
   const some = (s: string) => list.some((r) => r.status === s);
 
+  // Running wins over everything except a still-open attention. A queued
+  // follow-up also wins over an earlier completed turn: the branch may already
+  // be mergeable, but the workstream's actual state is the run waiting to start.
   let status: WorkstreamStatus = "queued";
   if (integrated) status = "done";
   else if (attentions.length > 0) status = "needs_action";
   else if (some("running") || some("leased")) status = "running";
-  else if (some("completed")) status = "ready_to_merge";
   else if (some("queued")) status = "queued";
+  else if (some("completed")) status = "ready_to_merge";
   else if (some("cancelled") && !some("completed")) status = "cancelled";
 
   const totals = [...files.values()].reduce(

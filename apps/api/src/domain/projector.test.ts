@@ -46,6 +46,106 @@ test("a workstream is not archived by default", () => {
   assert.equal(projection.archivedChanged, false);
 });
 
+test("a failed run parks the workstream in needs_action", () => {
+  const projection = project([
+    queued,
+    event(2, "run.failed", { runId: "run_test", error: "the agent crashed" }),
+  ]);
+
+  assert.equal(projection.status, "needs_action");
+  assert.equal(projection.attentions.length, 1);
+  assert.equal(projection.attentions[0]?.kind, "failure");
+  assert.equal(projection.attentions[0]?.runId, "run_test");
+});
+
+test("a newer run clears a failure from an earlier, different task", () => {
+  const projection = project([
+    queued,
+    event(2, "run.failed", { runId: "run_test", error: "the agent crashed" }),
+    // A follow-up message starts a new task rather than retrying the failed
+    // one; that is still an action, so the old failure is no longer current.
+    event(3, "run.queued", {
+      runId: "run_followup",
+      taskId: "task_followup",
+      attempt: 1,
+      adapter: "scripted",
+      model: "scripted/deterministic",
+    }),
+  ]);
+
+  assert.equal(projection.attentions.length, 0);
+  assert.equal(projection.status, "queued");
+});
+
+test("a retry of the failed task clears the failure attention", () => {
+  const projection = project([
+    queued,
+    event(2, "run.failed", { runId: "run_test", error: "the agent crashed" }),
+    event(3, "attention.resolved", { dedupeKey: "run-failed:run_test", by: "user" }),
+    event(4, "run.queued", {
+      runId: "run_retry",
+      taskId: "task_test",
+      attempt: 2,
+      adapter: "scripted",
+      model: "scripted/deterministic",
+    }),
+  ]);
+
+  assert.equal(projection.attentions.length, 0);
+  assert.equal(projection.status, "queued");
+});
+
+test("resolving an approval returns the workstream to its run state", () => {
+  const approvalRequested = event(2, "approval.requested", {
+    approvalId: "apv_test",
+    action: "execute",
+    title: "Approve execution: risky task",
+    detail: "",
+    severity: "normal",
+    scope: {},
+  });
+
+  const pending = project([queued, approvalRequested]);
+  assert.equal(pending.status, "needs_action");
+  assert.equal(pending.attentions.length, 1);
+  assert.equal(pending.attentions[0]?.kind, "approval");
+
+  const approved = project([
+    queued,
+    approvalRequested,
+    event(3, "approval.resolved", { approvalId: "apv_test", decision: "approved" }),
+    event(4, "run.queued", {
+      runId: "run_test",
+      taskId: "task_test",
+      attempt: 1,
+      adapter: "scripted",
+      model: "scripted/deterministic",
+    }),
+  ]);
+  assert.equal(approved.attentions.length, 0);
+  assert.equal(approved.status, "queued");
+});
+
+test("a queued follow-up is the actual state after an earlier completed run", () => {
+  const projection = project([
+    queued,
+    event(2, "run.completed", {
+      runId: "run_test",
+      summary: "done",
+      diffstat: { files: 1, additions: 2, deletions: 0 },
+    }),
+    event(3, "run.queued", {
+      runId: "run_followup",
+      taskId: "task_followup",
+      attempt: 1,
+      adapter: "scripted",
+      model: "scripted/deterministic",
+    }),
+  ]);
+
+  assert.equal(projection.status, "queued");
+});
+
 test("archive commands and events are part of the contract", () => {
   assert.deepEqual(parseCommand({ type: "workstream.archive", payload: { workstreamId: "ws_1" } }), {
     type: "workstream.archive",
