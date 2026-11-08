@@ -210,7 +210,7 @@ The project bar also carries the view controls:
 
 Finished or abandoned workstreams can be archived instead of deleted. Archiving
 removes the workstream and its branch from every normal list (sidebar groups,
-Work/Monitor lists, ⌘K) while keeping the event log, runs, git worktree and branch
+the Monitor list, ⌘K) while keeping the event log, runs, git worktree and branch
 intact. Use the archive button on a list row or in the detail header; the archived
 item moves to the **Archived** section in the sidebar, where it can be selected or
 restored.
@@ -231,7 +231,7 @@ the log on replay.
 
 Finished or abandoned workstreams can be archived instead of deleted. Archiving
 removes the workstream and its branch from every normal list (sidebar groups,
-Work/Monitor lists, ⌘K) while keeping the event log, runs, git worktree and branch
+the Monitor list, ⌘K) while keeping the event log, runs, git worktree and branch
 intact. Use the archive button on a list row or in the detail header; the archived
 item moves to the **Archived** section in the sidebar, where it can be selected or
 restored.
@@ -252,7 +252,7 @@ the log on replay.
 
 Finished or abandoned workstreams can be archived instead of deleted. Archiving
 removes the workstream and its branch from every normal list (sidebar groups,
-Work/Monitor lists, ⌘K) while keeping the event log, runs, git worktree and branch
+the Monitor list, ⌘K) while keeping the event log, runs, git worktree and branch
 intact. Use the archive button on a list row or in the detail header; the archived
 item moves to the **Archived** section in the sidebar, where it can be selected or
 restored.

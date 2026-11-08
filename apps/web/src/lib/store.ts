@@ -109,7 +109,6 @@ export interface UiState {
   sidebarCollapsed: boolean;
   /** Persisted desktop layout widths, in CSS pixels. */
   sidebarWidth: number;
-  listWidth: number;
   composerOpen: boolean;
   importOpen: boolean;
   /** Harness id whose settings panel is open. */
@@ -262,10 +261,10 @@ export class Store {
 
     const next = { ...previous, ...patch };
     this.state = next;
-    // Widths change continuously while dragging; storing the two numbers is
-    // cheap and means a reload or a second window keeps the same layout.
-    if (next.sidebarWidth !== previous.sidebarWidth || next.listWidth !== previous.listWidth) {
-      savePaneLayout({ sidebarWidth: next.sidebarWidth, listWidth: next.listWidth });
+    // Widths change continuously while dragging; storing the number is cheap
+    // and means a reload or a second window keeps the same layout.
+    if (next.sidebarWidth !== previous.sidebarWidth) {
+      savePaneLayout({ sidebarWidth: next.sidebarWidth });
     }
     this.scheduleNotify();
   }

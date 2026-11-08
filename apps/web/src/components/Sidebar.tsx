@@ -225,6 +225,36 @@ export function Sidebar({ state, workstreams }: Props) {
 
       <div className="sidebar-scroll">
         <section className="group">
+          {groupHead("ready")}
+          {state.groups.ready && (
+            <div className="rows">
+              {ready.length === 0 && <div className="empty-note">Nothing ready to review or merge.</div>}
+              {ready.map((ws) => (
+                <Row key={ws.id} selected={state.selectedId === ws.id} onClick={() => select(ws.id)}>
+                  <span className="row-icon">
+                    <I.IconBranch size={15} />
+                  </span>
+                  <span className="row-body">
+                    <span className="row-title">{ws.title}</span>
+                    <span className="row-sub">
+                      {workstreamReviewLabel(ws) ??
+                        (ws.status === "ready_for_review" ? "Ready for review" : "Ready to merge")}{" "}
+                      · +{ws.stats.additions} −{ws.stats.deletions} · {ws.stats.commits} commit
+                      {ws.stats.commits === 1 ? "" : "s"}
+                    </span>
+                  </span>
+                  <span className="row-actions" onClick={(event) => event.stopPropagation()}>
+                    <button className="btn tiny" title="Archive this branch" onClick={() => void archive(ws.id)}>
+                      <I.IconArchive size={12} />
+                    </button>
+                  </span>
+                </Row>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="group">
           {groupHead("needs_action")}
           {state.groups.needs_action && (
             <div className="rows">
@@ -306,36 +336,6 @@ export function Sidebar({ state, workstreams }: Props) {
                     <span className="row-sub">
                       From Conductor · <span className="mono">{ws.branch}</span>
                     </span>
-                  </span>
-                </Row>
-              ))}
-            </div>
-          )}
-        </section>
-
-        <section className="group">
-          {groupHead("ready")}
-          {state.groups.ready && (
-            <div className="rows">
-              {ready.length === 0 && <div className="empty-note">Nothing ready to review or merge.</div>}
-              {ready.map((ws) => (
-                <Row key={ws.id} selected={state.selectedId === ws.id} onClick={() => select(ws.id)}>
-                  <span className="row-icon">
-                    <I.IconBranch size={15} />
-                  </span>
-                  <span className="row-body">
-                    <span className="row-title">{ws.title}</span>
-                    <span className="row-sub">
-                      {workstreamReviewLabel(ws) ??
-                        (ws.status === "ready_for_review" ? "Ready for review" : "Ready to merge")}{" "}
-                      · +{ws.stats.additions} −{ws.stats.deletions} · {ws.stats.commits} commit
-                      {ws.stats.commits === 1 ? "" : "s"}
-                    </span>
-                  </span>
-                  <span className="row-actions" onClick={(event) => event.stopPropagation()}>
-                    <button className="btn tiny" title="Archive this branch" onClick={() => void archive(ws.id)}>
-                      <I.IconArchive size={12} />
-                    </button>
                   </span>
                 </Row>
               ))}

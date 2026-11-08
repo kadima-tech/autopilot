@@ -4,12 +4,10 @@
  */
 export interface PaneLayout {
   sidebarWidth: number;
-  listWidth: number;
 }
 
 export const PANE_LIMITS = {
   sidebar: { min: 220, max: 560, default: 296 },
-  list: { min: 260, max: 760, default: 348 },
 } as const;
 
 const STORAGE_KEY = "autopilot:pane-layout:v1";
@@ -26,7 +24,6 @@ function readWidth(value: unknown, fallback: number, min: number, max: number): 
 export function loadPaneLayout(): PaneLayout {
   const fallback: PaneLayout = {
     sidebarWidth: PANE_LIMITS.sidebar.default,
-    listWidth: PANE_LIMITS.list.default,
   };
   if (typeof window === "undefined") return fallback;
   try {
@@ -40,7 +37,6 @@ export function loadPaneLayout(): PaneLayout {
         PANE_LIMITS.sidebar.min,
         PANE_LIMITS.sidebar.max,
       ),
-      listWidth: readWidth(parsed.listWidth, PANE_LIMITS.list.default, PANE_LIMITS.list.min, PANE_LIMITS.list.max),
     };
   } catch {
     // Private mode and a corrupt value should both fall back to the defaults.
