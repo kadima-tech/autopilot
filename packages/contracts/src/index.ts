@@ -142,6 +142,12 @@ export const EventPayloads = {
     branch: z.string(),
     sha: z.string().default(""),
   }),
+  "workstream.archived": z.object({
+    reason: z.string().optional(),
+  }),
+  "workstream.unarchived": z.object({
+    reason: z.string().optional(),
+  }),
   "change.opened": z.object({
     provider: z.string(),
     number: z.number(),
@@ -209,6 +215,8 @@ export const CommandPayloads = {
     note: z.string().optional(),
   }),
   "workstream.integrate": z.object({ workstreamId: Id }),
+  "workstream.archive": z.object({ workstreamId: Id }),
+  "workstream.unarchive": z.object({ workstreamId: Id }),
   "workstream.openChange": z.object({
     workstreamId: Id,
     provider: z.string().optional(),
@@ -307,6 +315,8 @@ export interface WorkstreamView {
   prUrl: string | null;
   prNumber: number | null;
   prProvider: string | null;
+  /** Hidden from the normal lists, but kept so it can be restored. */
+  archived: boolean;
   latestRun: RunView | null;
   runCount: number;
   attentions: AttentionItem[];

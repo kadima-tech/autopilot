@@ -363,10 +363,17 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-dim); }
   padding: 10px 14px;
   border-bottom: 1px solid var(--line-soft);
   border-left: 2px solid transparent;
+  cursor: pointer;
 }
 
 .ws-item:hover { background: var(--panel); }
 .ws-item[data-selected="true"] { background: var(--panel-2); border-left-color: var(--accent); }
+.ws-item:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+
+.ws-actions { opacity: 0; display: flex; align-items: center; gap: 4px; pointer-events: none; }
+.ws-item:hover .ws-actions,
+.ws-item[data-selected="true"] .ws-actions,
+.ws-actions:focus-within { opacity: 1; pointer-events: auto; }
 
 .ws-top { display: flex; align-items: center; gap: 8px; }
 .ws-title { font-size: 13px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -393,6 +400,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-dim); }
 .pill.done { color: #6fae7a; border-color: #233026; }
 .pill.failed { color: #ff8a72; }
 .pill.cancelled { color: var(--faint); }
+.pill.archived { color: var(--faint); border-style: dashed; }
 
 .detail {
   display: flex;
@@ -663,6 +671,12 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-dim); }
   border: 1px solid #3d2220;
   color: #ffb3a6;
   font-size: 12px;
+}
+
+.banner.neutral {
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--dim);
 }
 
 /* Harness detection rows: presence, health, and which adapter drives it. */
