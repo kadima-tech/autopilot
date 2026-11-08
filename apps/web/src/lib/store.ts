@@ -101,7 +101,6 @@ export interface UiState {
   selectedId: string | null;
   projectId: string | "all";
   projectFilters: ProjectFilters;
-  mode: "focus" | "monitor";
   groups: Record<GroupKey, boolean>;
   /** Harness section is pinned to the bottom of the sidebar and starts closed. */
   harnessesOpen: boolean;
@@ -131,7 +130,6 @@ const initial: UiState = {
   selectedId: null,
   projectId: "all",
   projectFilters: loadProjectFilters(),
-  mode: "focus",
   groups: {
     needs_action: true,
     running: true,
@@ -376,7 +374,6 @@ export class Store {
     this.set({
       selectedId: id,
       projectId: this.state.projectId === "all" ? "all" : ws.projectId,
-      mode: "focus",
     });
   }
 

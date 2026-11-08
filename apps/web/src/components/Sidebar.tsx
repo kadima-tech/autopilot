@@ -223,6 +223,15 @@ export function Sidebar({ state, workstreams }: Props) {
         <span className="kbd">⌘K</span>
       </div>
 
+      <button
+        className="btn primary sidebar-new-task"
+        onClick={() => store.set({ composerOpen: true })}
+        title="New task (⌘N)"
+      >
+        <I.IconPlus size={13} />
+        New task
+      </button>
+
       <div className="sidebar-scroll">
         <section className="group">
           {groupHead("ready")}

@@ -611,16 +611,6 @@ function buildApplicationMenu(): void {
     label: "View",
     submenu: [
       {
-        label: "Monitor",
-        accelerator: "CommandOrControl+1",
-        click: () => sendCommand("monitor"),
-      },
-      {
-        label: "Focus",
-        accelerator: "CommandOrControl+2",
-        click: () => sendCommand("focus"),
-      },
-      {
         label: "Toggle Sidebar",
         accelerator: "CommandOrControl+B",
         click: () => sendCommand("toggle-sidebar"),
@@ -659,7 +649,6 @@ function buildApplicationMenu(): void {
               "⌘⇧A / Ctrl+Shift+A   Show or hide Autopilot from anywhere",
               "⌘N                   New task",
               "⌘K                   Search",
-              "⌘1 / ⌘2              Monitor / Focus",
               "⌘B                   Toggle sidebar",
               "⌘⇧U                  Needs attention",
               "⌘Q                   Quit (closing the window keeps Autopilot in the tray)",

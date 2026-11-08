@@ -24,12 +24,6 @@ export function CommandPalette({ state }: { state: UiState }) {
         run: () => store.set({ paletteOpen: false, composerOpen: true }),
       },
       {
-        id: "toggle-mode",
-        label: state.mode === "focus" ? "Switch to Monitor" : "Switch to Focus",
-        type: "Action",
-        run: () => store.set({ paletteOpen: false, mode: state.mode === "focus" ? "monitor" : "focus" }),
-      },
-      {
         id: "all-work",
         label: "All Work",
         type: "Project",
@@ -50,12 +44,11 @@ export function CommandPalette({ state }: { state: UiState }) {
       type: "Workstream",
       run: () => {
         store.set({ paletteOpen: false, selectedId: w.id });
-        if (state.mode === "monitor") store.set({ mode: "focus" });
       },
     }));
 
     return [...actions, ...projects, ...workstreams];
-  }, [state.projects, state.workstreams, state.mode]);
+  }, [state.projects, state.workstreams]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

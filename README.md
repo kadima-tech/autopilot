@@ -56,8 +56,8 @@ What the desktop shell adds:
   Existing attention is established as a baseline on launch (badge yes, noisy
   backlog notification no). While the window is focused, the in-app
   **n need attention** chip is used instead of an OS notification.
-* **Native menu and shortcuts.** New task (`⌘N`), search (`⌘K`), Monitor/Focus
-  (`⌘1`/`⌘2`), sidebar (`⌘B`), Needs Attention (`⌘⇧U`).
+* **Native menu and shortcuts.** New task (`⌘N`), search (`⌘K`),
+  sidebar (`⌘B`), Needs Attention (`⌘⇧U`).
 
 The app owns its Chromium profile inside `.data/desktop`, so a second checkout
 does not fight over a singleton lock or leak state into a shared Electron
@@ -95,7 +95,7 @@ pnpm shot <url>   # headless screenshot, used for the image above
 The running process records its commit, branch and start time at boot
 (`GET /api/version`). Every 60s the UI asks `GET /api/updates`, which fetches
 `origin main` and compares the running commit with it. When `origin/main` has
-moved, a small **N commits behind** chip appears in the header; clicking it
+moved, a small icon appears at the bottom right of the status bar; clicking it
 lists the new commit subjects, an **Update automatically when idle** toggle and
 an **Update & restart** button.
 
@@ -109,7 +109,7 @@ When `autoUpdate` is true, the update poll itself applies an available update if
 no run is queued, leased or running. No button press is needed, and an active run
 is never interrupted: the panel explains that it is waiting, and a later poll
 tries again. Nothing is queued when a run finishes, so a restart only happens on
-a poll that still sees an update. With `autoUpdate` false, the chip and the
+a poll that still sees an update. With `autoUpdate` false, the status-bar icon and the
 explicit button behave as before.
 
 Updating sends the `app.update` command. Both the automatic path and the button
@@ -197,7 +197,7 @@ imported projects and repositories whose checkout is gone (those fall back to th
 
 The project bar also carries the view controls:
 
-* **Projects** opens a filter popover with a name search, an *actively working on* toggle,
+* The **filter icon** opens a popover with a name search, an *actively working on* toggle,
   and multi-select organization chips. Selecting more than one organization shows their
   tabs together. Organizations come from the remote owner (`github.com/kadima-tech/…` →
   `kadima-tech`); repositories without a remote sit under **Local**.
@@ -210,7 +210,7 @@ The project bar also carries the view controls:
 
 Finished or abandoned workstreams can be archived instead of deleted. Archiving
 removes the workstream and its branch from every normal list (sidebar groups,
-the Monitor list, ⌘K) while keeping the event log, runs, git worktree and branch
+the sidebar, ⌘K) while keeping the event log, runs, git worktree and branch
 intact. Use the archive button on a list row or in the detail header; the archived
 item moves to the **Archived** section in the sidebar, where it can be selected or
 restored.
@@ -231,7 +231,7 @@ the log on replay.
 
 Finished or abandoned workstreams can be archived instead of deleted. Archiving
 removes the workstream and its branch from every normal list (sidebar groups,
-the Monitor list, ⌘K) while keeping the event log, runs, git worktree and branch
+the sidebar, ⌘K) while keeping the event log, runs, git worktree and branch
 intact. Use the archive button on a list row or in the detail header; the archived
 item moves to the **Archived** section in the sidebar, where it can be selected or
 restored.
@@ -252,7 +252,7 @@ the log on replay.
 
 Finished or abandoned workstreams can be archived instead of deleted. Archiving
 removes the workstream and its branch from every normal list (sidebar groups,
-the Monitor list, ⌘K) while keeping the event log, runs, git worktree and branch
+the sidebar, ⌘K) while keeping the event log, runs, git worktree and branch
 intact. Use the archive button on a list row or in the detail header; the archived
 item moves to the **Archived** section in the sidebar, where it can be selected or
 restored.
@@ -283,7 +283,7 @@ apps/api/src/domain/
   repo-manager.ts         bare mirrors, per-run worktrees, explicit fetch + fast-forward integration
   worker-hub.ts           enrollment, leases, fencing, heartbeats, reconciliation
   views.ts                read models
-apps/web/src/             workbench shell (sidebar, Monitor/Focus, diff, activity)
+apps/web/src/             workbench shell (sidebar, detail, diff, activity)
 packages/contracts/       zod schemas + the portable PR skill shared by api and worker
 workers/runtime-agent/    runtime daemon + adapters (scripted, opencode, …) + OpenShell backend
 skills/pull-request/      the checked-in agent contract for branches and PRs

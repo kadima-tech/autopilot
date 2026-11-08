@@ -107,6 +107,20 @@ export const IconLayers = (p: P) => (
   </Svg>
 );
 
+export const IconFilter = (p: P) => (
+  <Svg {...p}>
+    <path d="M2.6 3.4h10.8L9.2 8.3v4.1L6.8 11V8.3L2.6 3.4Z" />
+  </Svg>
+);
+
+export const IconRefresh = (p: P) => (
+  <Svg {...p}>
+    <path d="M13.2 7.2A5.2 5.2 0 0 0 3.7 5.3L2.6 6.6" />
+    <path d="M2.8 8.8a5.2 5.2 0 0 0 9.5 1.9l1.1-1.3" />
+    <path d="M2.4 3.6v3.2h3.2M13.6 12.4V9.2h-3.2" />
+  </Svg>
+);
+
 export const IconPanel = (p: P) => (
   <Svg {...p}>
     <rect x="2.2" y="3.2" width="11.6" height="9.6" rx="1.6" />

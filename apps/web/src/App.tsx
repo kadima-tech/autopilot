@@ -9,7 +9,6 @@ import { PaneResizer } from "./components/PaneResizer";
 import { ProjectTabs } from "./components/ProjectTabs";
 import { Sidebar } from "./components/Sidebar";
 import { UpdateChip } from "./components/UpdateChip";
-import { WorkstreamList } from "./components/WorkstreamList";
 import { desktopBridge } from "./lib/desktop";
 import { clampPaneWidth, PANE_LIMITS } from "./lib/paneLayout";
 import { eventLog, store } from "./lib/store";
@@ -79,12 +78,6 @@ export function App() {
         case "search":
           store.set({ paletteOpen: true });
           break;
-        case "monitor":
-          store.set({ mode: "monitor" });
-          break;
-        case "focus":
-          store.set({ mode: "focus" });
-          break;
         case "toggle-sidebar":
           store.set({ sidebarCollapsed: !store.state.sidebarCollapsed });
           break;
@@ -128,12 +121,6 @@ export function App() {
       } else if (meta && event.key.toLowerCase() === "n") {
         event.preventDefault();
         store.set({ composerOpen: true });
-      } else if (meta && event.key === "1") {
-        event.preventDefault();
-        store.set({ mode: "monitor" });
-      } else if (meta && event.key === "2") {
-        event.preventDefault();
-        store.set({ mode: "focus" });
       } else if (meta && event.key === "b") {
         event.preventDefault();
         store.set({ sidebarCollapsed: !store.state.sidebarCollapsed });
@@ -171,28 +158,7 @@ export function App() {
         <ProjectTabs state={state} />
 
         <div className="toolbar">
-          <div className="segmented" role="group" aria-label="View mode">
-            <button data-active={state.mode === "monitor"} onClick={() => store.set({ mode: "monitor" })} title="Monitor (⌘1)">
-              Monitor
-            </button>
-            <button data-active={state.mode === "focus"} onClick={() => store.set({ mode: "focus" })} title="Focus (⌘2)">
-              Focus
-            </button>
-          </div>
-
-          <button className="btn" onClick={() => store.set({ paletteOpen: true })}>
-            <I.IconSearch size={13} />
-            Search
-            <span className="kbd">⌘K</span>
-          </button>
-
-          <button className="btn primary" onClick={() => store.set({ composerOpen: true })}>
-            <I.IconPlus size={13} />
-            New task
-          </button>
-
           <AttentionChip state={state} />
-          <UpdateChip />
         </div>
       </header>
 
@@ -222,13 +188,7 @@ export function App() {
         )}
 
         <main className="main">
-          {state.mode === "focus" ? (
-            <DetailPane state={state} workstream={selected} onNewTask={() => store.set({ composerOpen: true })} />
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", minHeight: 0, minWidth: 0 }}>
-              <WorkstreamList state={state} workstreams={visible} wide />
-            </div>
-          )}
+          <DetailPane state={state} workstream={selected} onNewTask={() => store.set({ composerOpen: true })} />
         </main>
       </div>
 
@@ -244,6 +204,7 @@ export function App() {
         </span>
         <span>{visible.length} workstream{visible.length === 1 ? "" : "s"}</span>
         <span className="kbd">⌘K</span>
+        <UpdateChip />
       </footer>
 
       {state.paletteOpen && <CommandPalette state={state} />}
