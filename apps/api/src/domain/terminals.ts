@@ -79,6 +79,50 @@ export function terminalCommand(shell: string, cols: number, rows: number): stri
   return `stty cols ${cols} rows ${rows} 2>/dev/null; exec ${shellQuote(shell)} -l`;
 }
 
+export interface SpawnPlan {
+  command: string;
+  args: string[];
+}
+
+/**
+ * The process that gives the shell a pseudo-terminal.
+ *
+ * Linux's `script` happily reads from a pipe, but the BSD/macOS version asks
+ * the kernel for its own stdin's termios before it allocates the pty. Node
+ * creates socketpairs for piped stdio on macOS, and `tcgetattr(2)` on a socket
+ * fails with ENOTSUP, so `script` exits before the shell starts:
+ * `script: tcgetattr/ioctl: Operation not supported on socket`.
+ *
+ * On macOS we therefore hand `script` a real pipe. `/bin/bash`'s process
+ * substitution creates one and `/bin/cat` copies the browser's input into it;
+ * the shell then replaces the wrapper via `$0`.
+ */
+export function ptySpawnPlan(
+  shell: string,
+  cols: number,
+  rows: number,
+  platform: NodeJS.Platform,
+  scriptPath: string,
+): SpawnPlan {
+  const command = terminalCommand(shell, cols, rows);
+  if (platform === "darwin") {
+    return {
+      command: "/bin/bash",
+      args: ["-c", 'exec "$0" -q /dev/null /bin/sh -c "$1" < <(/bin/cat)', scriptPath, command],
+    };
+  }
+  if (platform === "linux") {
+    return {
+      command: scriptPath,
+      args: ["-q", "-e", "-c", command, "/dev/null"],
+    };
+  }
+  return {
+    command: scriptPath,
+    args: ["-q", "/dev/null", "/bin/sh", "-c", command],
+  };
+}
+
 function defaultShell(): string {
   const configured = process.env.SHELL?.trim();
   if (configured) return configured;
@@ -270,8 +314,8 @@ export class TerminalManager {
 /**
  * Spawn the shell behind a pty when the platform has `script(1)`.
  *
- * macOS and util-linux `script` take different flags, so the two command lines
- * are kept explicit rather than guessed.
+ * macOS and util-linux `script` take different flags and stdin handling, so
+ * the command lines come from `ptySpawnPlan` rather than being guessed here.
  */
 export function spawnShell(terminal: Pick<LiveTerminal, "shell" | "cwd" | "cols" | "rows">): ChildProcess {
   const env = {
@@ -287,7 +331,6 @@ export function spawnShell(terminal: Pick<LiveTerminal, "shell" | "cwd" | "cols"
     return spawn(terminal.shell, [], { cwd: terminal.cwd, env, windowsHide: true });
   }
 
-  const command = terminalCommand(terminal.shell, terminal.cols, terminal.rows);
   const script = existsSync("/usr/bin/script") ? "/usr/bin/script" : existsSync("/bin/script") ? "/bin/script" : null;
 
   if (!script) {
@@ -296,9 +339,6 @@ export function spawnShell(terminal: Pick<LiveTerminal, "shell" | "cwd" | "cols"
     return spawn("/bin/sh", ["-c", `exec ${shellQuote(terminal.shell)} -l`], { cwd: terminal.cwd, env });
   }
 
-  if (process.platform === "linux") {
-    return spawn(script, ["-q", "-e", "-c", command, "/dev/null"], { cwd: terminal.cwd, env });
-  }
-
-  return spawn(script, ["-q", "/dev/null", "/bin/sh", "-c", command], { cwd: terminal.cwd, env });
+  const plan = ptySpawnPlan(terminal.shell, terminal.cols, terminal.rows, process.platform, script);
+  return spawn(plan.command, plan.args, { cwd: terminal.cwd, env });
 }
