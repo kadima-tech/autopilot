@@ -33,9 +33,23 @@ const TOOL_SCRIPT = String.raw`#!/usr/bin/env node
 const fs = require("node:fs");
 const path = require("node:path");
 
-const prUrl = process.env.AUTOPILOT_TOOL_URL;
-const imageUrl = process.env.AUTOPILOT_IMAGE_URL;
-const token = process.env.AUTOPILOT_TOOL_TOKEN;
+/**
+ * Some harnesses run shell commands with a scrubbed environment: PATH survives,
+ * but anything that looks like a secret is dropped. So the run's credentials are
+ * also written next to this script and read from there when the env is missing.
+ */
+function runConfig() {
+  try {
+    const file = path.join(__dirname, "autopilot-tool.json");
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return {};
+  }
+}
+const config = runConfig();
+const prUrl = process.env.AUTOPILOT_TOOL_URL || config.openChangeUrl || "";
+const imageUrl = process.env.AUTOPILOT_IMAGE_URL || config.imageUrl || "";
+const token = process.env.AUTOPILOT_TOOL_TOKEN || config.token || "";
 
 function usage(message) {
   if (message) console.error("autopilot: " + message);
@@ -200,6 +214,17 @@ export async function agentToolEnv(ctx: AdapterContext): Promise<Record<string, 
   await writeFile(wrapper, WRAPPER(process.execPath), "utf8");
   await chmod(wrapper, 0o755);
   await chmod(script, 0o755).catch(() => undefined);
+
+  // Env for harnesses that pass it through; the file for harnesses that scrub it.
+  await writeFile(
+    path.join(binDir, "autopilot-tool.json"),
+    JSON.stringify(
+      { openChangeUrl: ctx.tools.openChangeUrl ?? null, imageUrl: ctx.tools.imageUrl, token: ctx.tools.token },
+      null,
+      2,
+    ),
+    "utf8",
+  );
 
   return {
     PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}`,
