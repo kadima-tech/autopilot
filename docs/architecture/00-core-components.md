@@ -244,7 +244,7 @@ exist yet*, and shipping it early creates the illusion of progress.
 | MCP + external clients | Delegation is worthless before leases and events are trustworthy | M2 passes |
 | Project cockpit (tabs, roadmap, tickets, PR sync) | Multiplies surface area by every component above it | M4 is stable |
 | Previews / proxy / screenshots | High security surface, zero core signal | M3 has real artifacts to preview |
-| Multi-account & usage dashboards | Provenance discipline (I3) must exist first or it will lie | M5 |
+| Usage history & forecasting | Live per-instance allowances now ship; trends still need a time-series store | After M5 |
 | Mobile / PWA | Responsive shell, not a second architecture | After M4 |
 | Swarm / Portainer / ARM64 images | Real cost, but parallel to product risk — run it as a second track | In parallel with M1 |
 | Herdr, model gateway, cloud workers | Explicitly optional in the source plan | Post-M5 |

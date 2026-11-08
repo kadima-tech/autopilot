@@ -1,7 +1,8 @@
-import type { AttentionItem, HarnessView, WorkstreamView } from "@autopilot/contracts";
+import type { AttentionItem, HarnessInstance, HarnessView, WorkstreamView } from "@autopilot/contracts";
 import type { ReactNode } from "react";
 import { postCommand } from "../lib/api";
 import { store, type GroupKey, type UiState } from "../lib/store";
+import { UsageMeter } from "./HarnessUsage";
 import * as I from "./icons";
 
 interface Props {
@@ -70,20 +71,36 @@ function kindIcon(kind: AttentionItem["kind"]) {
  * Detection results are three-state: a harness can be present and healthy, or
  * present and broken (half-installed, wrong arch, failing version flag). The
  * broken case is the one worth surfacing, because it looks installed.
+ *
+ * A row is an *instance*, not a harness: two Claude configs are two rows, each
+ * carrying its own plan and allowance.
  */
-function HarnessRow({ harness }: { harness: HarnessView }) {
+function HarnessInstanceRow({
+  harness,
+  instance,
+  grouped,
+}: {
+  harness: HarnessView;
+  instance: HarnessInstance;
+  grouped: boolean;
+}) {
   const tone = harness.status === "ready" ? "green" : harness.status === "broken" ? "amber" : "dim";
-  const sub =
-    harness.status === "ready"
-      ? [harness.version ? `v${harness.version}` : null, harness.adapter ? `adapter: ${harness.adapter}` : "no adapter"]
-          .filter(Boolean)
-          .join(" · ")
-      : harness.status === "broken"
-        ? "broken install"
-        : "not installed";
+  const plan = instance.usage.plan ?? instance.usage.subscription;
+  const title = grouped ? instance.name : harness.name;
+  const detail = [instance.account, instance.usage.detail].filter(Boolean).join("\n");
+
+  const meta = [
+    !grouped && instance.name !== "Default" ? instance.name : null,
+    instance.account,
+    !instance.account && harness.version ? `v${harness.version}` : null,
+    harness.status === "broken" ? "broken install" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
   return (
     <div
-      className="harness-row"
+      className={`harness-row${grouped ? " nested" : ""}`}
       role="button"
       tabIndex={0}
       onClick={() => store.set({ harnessOpen: harness.id })}
@@ -91,6 +108,8 @@ function HarnessRow({ harness }: { harness: HarnessView }) {
         if (e.key === "Enter" || e.key === " ") store.set({ harnessOpen: harness.id });
       }}
       title={[
+        instance.configPath ?? "ambient configuration",
+        detail,
         harness.path,
         harness.others.length ? `also: ${harness.others.join(", ")}` : null,
         harness.detail,
@@ -100,8 +119,13 @@ function HarnessRow({ harness }: { harness: HarnessView }) {
     >
       <span className={`status-dot ${tone}`} style={{ marginTop: 0 }} />
       <span className="row-body">
-        <span className="row-title">{harness.name}</span>
-        <span className="row-sub">{sub}</span>
+        <span className="row-title harness-title">
+          <span className="harness-label">{title}</span>
+          {plan && <span className="plan-badge">{plan}</span>}
+          {!instance.profileId && instance.configPath && <span className="instance-tag">not imported</span>}
+        </span>
+        {meta && <span className="row-sub">{meta}</span>}
+        <UsageMeter usage={instance.usage} compact />
       </span>
     </div>
   );
@@ -362,9 +386,26 @@ export function Sidebar({ state, workstreams }: Props) {
             </div>
             <div className="rows">
               {present.length === 0 && <div className="empty-note">None detected on any runtime.</div>}
-              {present.map((h: HarnessView) => (
-                <HarnessRow key={h.id} harness={h} />
-              ))}
+              {present.map((h: HarnessView) => {
+                const instances = h.instances ?? [];
+                if (instances.length <= 1) {
+                  const instance = instances[0];
+                  return instance ? (
+                    <HarnessInstanceRow key={instance.id} harness={h} instance={instance} grouped={false} />
+                  ) : null;
+                }
+                return (
+                  <div className="harness-group" key={h.id}>
+                    <div className="harness-group-head">
+                      <span className="harness-group-name">{h.name}</span>
+                      <span className="count">{instances.length}</span>
+                    </div>
+                    {instances.map((instance) => (
+                      <HarnessInstanceRow key={instance.id} harness={h} instance={instance} grouped />
+                    ))}
+                  </div>
+                );
+              })}
               {harnessTotal > present.length && (
                 <div className="empty-note">
                   {harnessTotal - present.length} more supported, not installed

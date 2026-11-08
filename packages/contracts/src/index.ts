@@ -882,6 +882,80 @@ export interface DetectedSandbox {
   checkedAt: string;
 }
 
+/**
+ * How a harness meters a subscription.
+ *
+ * These are the shapes actually offered by the CLIs today: Claude and Codex use
+ * a short rolling window plus a weekly cap, some plans are weekly-only, and
+ * credit/API plans have a single balance that does not reset on a schedule.
+ */
+export type HarnessAllowanceKind = "windowed" | "weekly" | "total" | "unknown";
+
+/**
+ * One meter in a harness's allowance.
+ *
+ * Percentage windows and absolute balances are the same record because the UI
+ * renders them the same way; only one of `usedPercent` and `remaining` is set.
+ */
+export interface HarnessUsageWindow {
+  key: string;
+  label: string;
+  /** Percentage of the window consumed, 0–100. */
+  usedPercent: number | null;
+  /** When this window resets, RFC3339. Null for balances that do not reset. */
+  resetsAt: string | null;
+  /** Length of the rolling window, when the provider reports it. */
+  windowSeconds: number | null;
+  /** Remaining credits/balance for total allowances. */
+  remaining: number | null;
+  limit: number | null;
+  /** Currency, credits, tokens, requests… */
+  unit: string | null;
+  /** A plan with no capped balance (e.g. Codex unlimited credits). */
+  unlimited?: boolean;
+}
+
+/**
+ * What a harness reports about its own subscription and remaining allowance.
+ *
+ * Read from the harness's local sign-in, the same way the harness itself knows.
+ * It is deliberately a snapshot: a failed refresh keeps the last values and
+ * marks them stale rather than blanking the display.
+ */
+export interface HarnessUsage {
+  status: "ok" | "unavailable" | "error";
+  allowance: HarnessAllowanceKind;
+  /** Raw plan id from the provider, e.g. "max", "pro", "plus". */
+  subscription: string | null;
+  /** Display label for the plan, e.g. "Claude Max". */
+  plan: string | null;
+  windows: HarnessUsageWindow[];
+  stale: boolean;
+  detail: string | null;
+  fetchedAt: string | null;
+}
+
+/**
+ * One runnable account/config for a harness on one machine.
+ *
+ * A CLI can have several identities as separate config directories (Claude Code
+ * is the canonical example). Before this type the sidebar collapsed them into a
+ * single harness row, which hid both the account and its allowance.
+ */
+export interface HarnessInstance {
+  id: string;
+  harnessId: string;
+  runtimeId: string | null;
+  name: string;
+  /** Signed-in account, when the harness exposes one (email, organization…). */
+  account: string | null;
+  /** Config directory this instance reads, or null for the ambient config. */
+  configPath: string | null;
+  /** Imported profile pointed at this config, filled by the control plane. */
+  profileId: string | null;
+  usage: HarnessUsage;
+}
+
 /* ------------------------------------------------------------------ */
 /* Repository providers                                                 */
 /* ------------------------------------------------------------------ */
@@ -969,6 +1043,8 @@ export interface HarnessView extends DetectedHarness {
   configCandidates: HarnessConfigCandidate[];
   /** Configurations already imported for this harness. */
   profiles: HarnessProfile[];
+  /** Accounts/configs detected on the reporting machines, with usage. */
+  instances: HarnessInstance[];
   /** Fields this harness accepts, common + specific. Drives the settings form. */
   settingsFields: HarnessSettingField[];
   /** Sandbox runtime available on the machine that reported this harness. */
@@ -1033,6 +1109,8 @@ export type WorkerHello = {
     configCandidates?: HarnessConfigCandidate[];
     /** Sandbox runtime available for harnesses that opt into it. */
     sandbox?: DetectedSandbox | null;
+    /** Detected accounts/configs, including their subscription and usage. */
+    instances?: HarnessInstance[];
   };
 };
 

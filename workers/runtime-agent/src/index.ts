@@ -1,6 +1,5 @@
 import os from "node:os";
 import WebSocket from "ws";
-import { prepareAttachments } from "./attachments";
 import { runAntigravity } from "./adapters/antigravity";
 import { runClaude } from "./adapters/claude";
 import { runCodex } from "./adapters/codex";
@@ -11,7 +10,8 @@ import { runScripted } from "./adapters/scripted";
 import type { Adapter } from "./adapters/types";
 import { detectConfigCandidates, detectHarnesses, harnessSignature, recordVerifiedBinaries, usableAdapters } from "./harnesses";
 import { detectOpenShell, sandboxSignature } from "./openshell";
-import type { DetectedHarness, DetectedSandbox, HarnessConfigCandidate } from "@autopilot/contracts";
+import { attachUsage, detectInstances, instanceSignature } from "./usage";
+import type { DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessInstance } from "@autopilot/contracts";
 
 const CONTROL_URL = process.env.CONTROL_URL ?? "ws://127.0.0.1:3001/api/worker";
 const RUNTIME_ID = process.env.RUNTIME_ID ?? "rt_local";
@@ -35,6 +35,7 @@ let socket: WebSocket | null = null;
 const active = new Map<string, AbortController>();
 let lastHarnessSignature = "";
 let lastConfigSignature = "";
+let lastInstanceSignature = "";
 let lastSandboxSignature = "";
 
 function candidatesSignature(candidates: HarnessConfigCandidate[]): string {
@@ -50,10 +51,7 @@ function send(msg: Record<string, unknown>) {
 }
 
 async function handleLease(msg: any) {
-  const { runId, leaseId, epoch, adapter, model, workspace, profile, tools } = msg;
-  // Attachments are materialised into the worktree before the harness starts,
-  // so the task's objective and attachment paths are rewritten below.
-  let task = msg.task;
+  const { runId, leaseId, epoch, adapter, model, task, workspace, profile, tools } = msg;
   const controller = new AbortController();
   active.set(runId, controller);
 
@@ -71,25 +69,6 @@ async function handleLease(msg: any) {
     const adapterFn = adapters[adapter];
     if (!adapterFn) throw new Error(`unsupported adapter: ${adapter}`);
     if (!workspace?.path) throw new Error("control plane did not provide a worktree");
-
-    if (Array.isArray(task?.attachments) && task.attachments.length > 0) {
-      const prepared = await prepareAttachments(workspace.path, task.attachments);
-      const paths = new Map<string, string>(
-        prepared.files.map((file) => [file.id, file.path] as [string, string]),
-      );
-      task = {
-        ...task,
-        objective: [task.objective, prepared.objective].filter(Boolean).join("\n\n"),
-        attachments: task.attachments.map((attachment: any) => ({
-          ...attachment,
-          path: paths.get(attachment.id),
-        })),
-      };
-      emit("run.progress", {
-        message: `Prepared ${prepared.files.length} attached image${prepared.files.length === 1 ? "" : "s"}`,
-      });
-      log(`materialised ${prepared.files.length} attachment(s) for ${runId}`);
-    }
 
     const result = await adapterFn({
       runId,
@@ -125,7 +104,12 @@ async function handleLease(msg: any) {
   }
 }
 
-function hello(harnesses: DetectedHarness[], configCandidates: unknown[], sandbox: DetectedSandbox) {
+function hello(
+  harnesses: DetectedHarness[],
+  configCandidates: unknown[],
+  sandbox: DetectedSandbox,
+  instances: HarnessInstance[],
+) {
   const usable = usableAdapters(harnesses);
   // `scripted` is always available: it is the platform's own smoke-test double,
   // not an external harness.
@@ -142,32 +126,39 @@ function hello(harnesses: DetectedHarness[], configCandidates: unknown[], sandbo
       adapters: advertised,
       models: ["scripted/deterministic", process.env.OPENCODE_MODEL ?? "opencode/big-pickle"],
       cwdWorktrees: true,
-      // How many runs this runtime will execute at once. The control plane fills
-      // every free slot instead of keeping a single in-flight run per worker.
-      maxConcurrent: Number(process.env.AUTOPILOT_MAX_CONCURRENT_RUNS ?? 4) || 4,
       harnesses,
       configCandidates,
       sandbox,
+      instances,
     },
   };
 }
 
-async function register(force = false) {
+async function scan(force = false): Promise<{
+  harnesses: DetectedHarness[];
+  configCandidates: HarnessConfigCandidate[];
+  instances: HarnessInstance[];
+  sandbox: DetectedSandbox;
+}> {
   const [harnesses, configCandidates, sandbox] = await Promise.all([
     detectHarnesses(force),
     detectConfigCandidates(),
     detectOpenShell(force),
   ]);
+  const instances = await attachUsage(await detectInstances(harnesses, configCandidates, RUNTIME_ID));
+  return { harnesses, configCandidates, instances, sandbox };
+}
+
+async function register(force = false) {
+  const { harnesses, configCandidates, instances, sandbox } = await scan(force);
   lastHarnessSignature = harnessSignature(harnesses);
   lastConfigSignature = candidatesSignature(configCandidates);
+  lastInstanceSignature = instanceSignature(instances);
   lastSandboxSignature = sandboxSignature(sandbox);
   recordVerifiedBinaries(harnesses);
-  send(hello(harnesses, configCandidates, sandbox));
+  send(hello(harnesses, configCandidates, sandbox, instances));
   const ready = harnesses.filter((h) => h.status === "ready").map((h) => h.name);
-  log(`harnesses: ${ready.length ? ready.join(", ") : "none detected"}`);
-  const sandboxLabel =
-    sandbox.status === "ready" ? `OpenShell ${sandbox.version ?? ""}`.trim() : `OpenShell ${sandbox.status}`;
-  log(`sandbox: ${sandboxLabel}`);
+  log(`harnesses: ${ready.length ? ready.join(", ") : "none detected"} · ${instances.length} instance${instances.length === 1 ? "" : "s"}`);
 }
 
 function connect() {
@@ -238,23 +229,26 @@ setInterval(() => {
   void (async () => {
     if (!socket || socket.readyState !== WebSocket.OPEN) return;
     try {
-      const [harnesses, configCandidates, sandbox] = await Promise.all([
-        detectHarnesses(true),
-        detectConfigCandidates(),
-        detectOpenShell(true),
-      ]);
+      const { harnesses, configCandidates, instances, sandbox } = await scan(true);
       const harnessSig = harnessSignature(harnesses);
       const configSig = candidatesSignature(configCandidates);
+      const instanceSig = instanceSignature(instances);
       const sandboxSig = sandboxSignature(sandbox);
-      if (harnessSig === lastHarnessSignature && configSig === lastConfigSignature && sandboxSig === lastSandboxSignature) {
+      if (
+        harnessSig === lastHarnessSignature &&
+        configSig === lastConfigSignature &&
+        instanceSig === lastInstanceSignature &&
+        sandboxSig === lastSandboxSignature
+      ) {
         return;
       }
-      log("harness/sandbox set changed; re-registering");
+      log("harness, usage or sandbox changed; re-registering");
       lastHarnessSignature = harnessSig;
       lastConfigSignature = configSig;
+      lastInstanceSignature = instanceSig;
       lastSandboxSignature = sandboxSig;
       recordVerifiedBinaries(harnesses);
-      send(hello(harnesses, configCandidates, sandbox));
+      send(hello(harnesses, configCandidates, sandbox, instances));
     } catch (err) {
       log(`harness rescan failed: ${err instanceof Error ? err.message : String(err)}`);
     }
