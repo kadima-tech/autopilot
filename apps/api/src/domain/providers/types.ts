@@ -10,9 +10,9 @@
  * mirror still integrates changes by fast-forward, which is why `local` is a
  * provider rather than a special case.
  */
-import type { ProviderCapabilities, ProviderStatus } from "@autopilot/contracts";
+import type { ChangeRequestStatus, ProviderCapabilities, ProviderStatus } from "@autopilot/contracts";
 
-export type { ProviderCapabilities, ProviderStatus };
+export type { ChangeRequestStatus, ProviderCapabilities, ProviderStatus };
 
 export interface RepoRef {
   /** `owner/name` on the provider. */
@@ -36,14 +36,39 @@ export interface ChangeRequest {
   provider: string;
 }
 
+export interface MergeChangeRequestInput {
+  repo: RepoRef;
+  number: number;
+  /**
+   * Head sha the merge was reviewed against. Providers reject a stale value,
+   * which keeps a merge from landing on code the caller never inspected.
+   */
+  sha?: string | null;
+}
+
+export interface MergeChangeRequestResult {
+  merged: boolean;
+  /**
+   * Merge commit sha when the provider reports one. It may be absent on a
+   * provider whose merge response omits it; callers must still verify that the
+   * target branch advanced before recording success.
+   */
+  sha: string | null;
+  message: string;
+}
+
 export interface RepoProvider {
   id: string;
   label: string;
   /** Probe credentials/config. Must never throw: absence is a normal answer. */
   detect(): Promise<ProviderStatus>;
   /** Push `branch` to the provider's remote. Throws with an actionable message. */
-  push(repoPath: string, branch: string, remoteUrl: string): Promise<void>;
+  push(repoPath: string, branch: string, remoteUrl: string, targetBranch?: string): Promise<void>;
   createChangeRequest(input: ChangeRequestInput): Promise<ChangeRequest>;
+  /** Read live mergeability. A stale local mirror is not evidence of anything. */
+  getChangeRequest(repo: RepoRef, number: number): Promise<ChangeRequestStatus>;
+  /** Merge through the provider. A local fast-forward is not a merge. */
+  mergeChangeRequest(input: MergeChangeRequestInput): Promise<MergeChangeRequestResult>;
 }
 
 /** `git@github.com:owner/name.git` and `https://host/owner/name` → `owner/name`. */

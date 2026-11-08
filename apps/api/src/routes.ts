@@ -5,7 +5,7 @@ import { toIso } from "./db";
 import type { CommandService } from "./domain/commands";
 import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
-import { detectProviders } from "./domain/providers";
+import { detectProviders, parseRepoSlug, providerForRemote } from "./domain/providers";
 import { listHarnessViews, loadSnapshot, loadWorkstreamView, listRuntimeViews } from "./domain/views";
 
 type Row = Record<string, any>;
@@ -47,6 +47,45 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     const view = await loadWorkstreamView(db, req.params.id);
     if (!view) return reply.code(404).send({ error: "not found" });
     return view;
+  });
+
+  /**
+   * Live change-request state. Mergeability is provider state, not event state,
+   * so it is read on demand instead of being projected from the log. A failure
+   * here is reported verbatim; it must never be mistaken for "mergeable".
+   */
+  app.get("/api/workstreams/:id/change", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const ws = await db.one<Row>(`select * from workstreams where id = $1`, [req.params.id]);
+    if (!ws) return reply.code(404).send({ error: "not found" });
+    if (!ws.pr_url && ws.pr_number == null) return reply.code(404).send({ error: "no change request linked" });
+
+    const repo = ws.repo_id ? await db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]) : null;
+    if (!repo) return reply.code(404).send({ error: "unknown repository" });
+
+    const match = /(?:pulls|merge_requests)\/(\d+)/.exec(String(ws.pr_url ?? ""));
+    const number = ws.pr_number != null ? Number(ws.pr_number) : match?.[1] ? Number(match[1]) : null;
+    if (!number || !Number.isFinite(number)) {
+      return reply.code(400).send({ error: "The change request number is missing; re-open the change request." });
+    }
+
+    const provider = await providerForRemote(repo.remote_url ?? null, ws.pr_provider ?? repo.provider ?? null);
+    const status = await provider.detect();
+    if (!status.available) {
+      return reply.code(400).send({ error: `${provider.label} is unavailable: ${status.detail}` });
+    }
+    if (!status.capabilities.changeRequests) {
+      return reply.code(400).send({ error: `${provider.label} does not support change requests` });
+    }
+
+    try {
+      const change = await provider.getChangeRequest(
+        { slug: parseRepoSlug(repo.remote_url ?? null) ?? repo.name, remoteUrl: repo.remote_url ?? null },
+        number,
+      );
+      return { change };
+    } catch (err) {
+      return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
+    }
   });
 
   app.get("/api/workstreams/:id/events", async (req: FastifyRequest<{ Params: { id: string }; Querystring: { after?: string } }>) => {

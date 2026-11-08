@@ -1,4 +1,14 @@
-import { execTool, parseRepoSlug, type ChangeRequest, type ChangeRequestInput, type ProviderStatus, type RepoProvider } from "./types";
+import {
+  execTool,
+  parseRepoSlug,
+  type ChangeRequest,
+  type ChangeRequestInput,
+  type ChangeRequestStatus,
+  type MergeChangeRequestInput,
+  type MergeChangeRequestResult,
+  type ProviderStatus,
+  type RepoProvider,
+} from "./types";
 
 const API = "https://api.github.com";
 
@@ -77,8 +87,8 @@ class GitHubProvider implements RepoProvider {
     return { ...base, available: true, account: identity.login, detail: `authenticated as ${identity.login}` };
   }
 
-  async push(repoPath: string, branch: string, remoteUrl: string): Promise<void> {
-    const result = await execTool("git", ["-C", repoPath, "push", remoteUrl, `${branch}:${branch}`], {
+  async push(repoPath: string, branch: string, remoteUrl: string, targetBranch = branch): Promise<void> {
+    const result = await execTool("git", ["-C", repoPath, "push", remoteUrl, `${branch}:${targetBranch}`], {
       timeoutMs: 120_000,
     });
     if (!result.ok) {
@@ -128,6 +138,99 @@ class GitHubProvider implements RepoProvider {
       provider: this.id,
     };
   }
+
+  async getChangeRequest(repo: { slug: string; remoteUrl: string | null }, number: number): Promise<ChangeRequestStatus> {
+    const slug = parseRepoSlug(repo.remoteUrl) ?? repo.slug;
+    const identity = await this.identity();
+    if (!identity) throw new Error("GitHub is not authenticated");
+
+    const res = await fetch(`${API}/repos/${slug}/pulls/${number}`, {
+      headers: {
+        authorization: `Bearer ${identity.token}`,
+        accept: "application/vnd.github+json",
+        "user-agent": "autopilot",
+      },
+    });
+    const payload = (await res.json().catch(() => ({}))) as GitHubPull;
+    if (!res.ok) {
+      throw new Error(`GitHub could not read pull request #${number}: ${payload.message ?? `HTTP ${res.status}`}`);
+    }
+
+    const merged = Boolean(payload.merged) || payload.state === "merged";
+    return {
+      provider: this.id,
+      number: Number(payload.number ?? number),
+      url: String(payload.html_url ?? ""),
+      state: String(payload.state ?? "unknown"),
+      merged,
+      mergeable: typeof payload.mergeable === "boolean" ? payload.mergeable : null,
+      mergeableState: githubMergeableState(payload, merged),
+      headBranch: payload.head?.ref ?? null,
+      headSha: payload.head?.sha ?? null,
+      baseSha: payload.base?.sha ?? null,
+      mergeCommitSha: payload.merge_commit_sha ?? null,
+    };
+  }
+
+  async mergeChangeRequest(input: MergeChangeRequestInput): Promise<MergeChangeRequestResult> {
+    const slug = parseRepoSlug(input.repo.remoteUrl) ?? input.repo.slug;
+    const identity = await this.identity();
+    if (!identity) throw new Error("GitHub is not authenticated");
+
+    const res = await fetch(`${API}/repos/${slug}/pulls/${input.number}/merge`, {
+      method: "PUT",
+      headers: {
+        authorization: `Bearer ${identity.token}`,
+        accept: "application/vnd.github+json",
+        "content-type": "application/json",
+        "user-agent": "autopilot",
+      },
+      body: JSON.stringify({
+        merge_method: "merge",
+        ...(input.sha ? { sha: input.sha } : {}),
+      }),
+    });
+
+    const payload = (await res.json().catch(() => ({}))) as {
+      merged?: boolean;
+      sha?: string;
+      message?: string;
+      documentation_url?: string;
+    };
+    if (!res.ok || payload.merged === false) {
+      throw new Error(
+        `GitHub refused to merge pull request #${input.number}: ${payload.message ?? `HTTP ${res.status}`}`,
+      );
+    }
+
+    return {
+      merged: true,
+      sha: payload.sha ?? null,
+      message: String(payload.message ?? "merged"),
+    };
+  }
+}
+
+interface GitHubPull {
+  number?: number;
+  html_url?: string;
+  state?: string;
+  merged?: boolean;
+  mergeable?: boolean | null;
+  mergeable_state?: string | null;
+  merge_commit_sha?: string | null;
+  head?: { ref?: string; sha?: string };
+  base?: { sha?: string };
+  message?: string;
+}
+
+function githubMergeableState(pull: GitHubPull, merged: boolean): string {
+  if (merged) return "merged";
+  const raw = (pull.mergeable_state ?? "").toLowerCase();
+  if (raw === "dirty" || raw === "conflicting") return "conflicting";
+  if (pull.mergeable === false) return raw || "not_mergeable";
+  if (pull.mergeable === null || pull.mergeable === undefined) return "unknown";
+  return raw || "mergeable";
 }
 
 export const github = new GitHubProvider();
