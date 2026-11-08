@@ -526,6 +526,34 @@ export const COMMON_HARNESS_SETTINGS: HarnessSettingField[] = [
     placeholder: "--verbose",
     help: "Appended verbatim to the harness command. Escape hatch for anything not modelled here.",
   },
+  {
+    key: "openshell",
+    label: "Run inside OpenShell",
+    type: "boolean",
+    default: false,
+    help: "Run the harness in an NVIDIA OpenShell sandbox. The harness's own sandbox can then be disabled (danger-full-access / bypass) because OpenShell enforces the boundary outside the agent.",
+  },
+  {
+    key: "openshellImage",
+    label: "OpenShell image",
+    type: "text",
+    placeholder: "ghcr.io/you/autopilot-agent:latest",
+    help: "OCI image containing this harness and its tools. OpenShell sandboxes start from an image, so the host's CLI is not available inside.",
+  },
+  {
+    key: "openshellPolicy",
+    label: "OpenShell policy file",
+    type: "text",
+    placeholder: "/path/to/policy.yaml",
+    help: "Use an explicit policy instead of the generated default. The policy controls filesystem and egress access.",
+  },
+  {
+    key: "openshellAllowHosts",
+    label: "Extra allowed hosts",
+    type: "text",
+    placeholder: "api.example.com,registry.example.com",
+    help: "Comma-separated hosts added to the generated policy's network allowlist. Ignored when a policy file is supplied.",
+  },
 ];
 
 export interface HarnessSpec {
@@ -832,6 +860,28 @@ export interface DetectedHarness {
   checkedAt: string;
 }
 
+/**
+ * A sandbox runtime the worker can put a harness inside.
+ *
+ * This is separate from harness detection: OpenShell is not an agent CLI, it is
+ * the boundary the agent runs inside. A machine can have every harness ready
+ * and still have no usable sandbox (no gateway, no container runtime), so the
+ * two capabilities are reported independently.
+ */
+export interface DetectedSandbox {
+  id: "openshell";
+  name: string;
+  installed: boolean;
+  status: HarnessStatus;
+  path: string | null;
+  version: string | null;
+  /** Human-readable gateway state, as `openshell status` reports it. */
+  gateway: string | null;
+  detail: string;
+  homepage: string;
+  checkedAt: string;
+}
+
 /* ------------------------------------------------------------------ */
 /* Repository providers                                                 */
 /* ------------------------------------------------------------------ */
@@ -921,6 +971,8 @@ export interface HarnessView extends DetectedHarness {
   profiles: HarnessProfile[];
   /** Fields this harness accepts, common + specific. Drives the settings form. */
   settingsFields: HarnessSettingField[];
+  /** Sandbox runtime available on the machine that reported this harness. */
+  sandbox?: DetectedSandbox | null;
 }
 
 export interface RuntimeView {
@@ -979,6 +1031,8 @@ export type WorkerHello = {
     harnesses?: DetectedHarness[];
     /** Existing harness config locations found on this machine. */
     configCandidates?: HarnessConfigCandidate[];
+    /** Sandbox runtime available for harnesses that opt into it. */
+    sandbox?: DetectedSandbox | null;
   };
 };
 

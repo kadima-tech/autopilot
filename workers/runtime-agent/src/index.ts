@@ -10,7 +10,8 @@ import { runOpenCode } from "./adapters/opencode";
 import { runScripted } from "./adapters/scripted";
 import type { Adapter } from "./adapters/types";
 import { detectConfigCandidates, detectHarnesses, harnessSignature, recordVerifiedBinaries, usableAdapters } from "./harnesses";
-import type { DetectedHarness, HarnessConfigCandidate } from "@autopilot/contracts";
+import { detectOpenShell, sandboxSignature } from "./openshell";
+import type { DetectedHarness, DetectedSandbox, HarnessConfigCandidate } from "@autopilot/contracts";
 
 const CONTROL_URL = process.env.CONTROL_URL ?? "ws://127.0.0.1:3001/api/worker";
 const RUNTIME_ID = process.env.RUNTIME_ID ?? "rt_local";
@@ -34,6 +35,7 @@ let socket: WebSocket | null = null;
 const active = new Map<string, AbortController>();
 let lastHarnessSignature = "";
 let lastConfigSignature = "";
+let lastSandboxSignature = "";
 
 function candidatesSignature(candidates: HarnessConfigCandidate[]): string {
   return candidates.map((c) => `${c.harnessId}:${c.path}:${c.files}`).sort().join("|");
@@ -90,6 +92,7 @@ async function handleLease(msg: any) {
     }
 
     const result = await adapterFn({
+      runId,
       worktree: workspace.path,
       tools: tools ?? null,
       profile: profile ?? null,
@@ -122,7 +125,7 @@ async function handleLease(msg: any) {
   }
 }
 
-function hello(harnesses: DetectedHarness[], configCandidates: unknown[]) {
+function hello(harnesses: DetectedHarness[], configCandidates: unknown[], sandbox: DetectedSandbox) {
   const usable = usableAdapters(harnesses);
   // `scripted` is always available: it is the platform's own smoke-test double,
   // not an external harness.
@@ -144,18 +147,27 @@ function hello(harnesses: DetectedHarness[], configCandidates: unknown[]) {
       maxConcurrent: Number(process.env.AUTOPILOT_MAX_CONCURRENT_RUNS ?? 4) || 4,
       harnesses,
       configCandidates,
+      sandbox,
     },
   };
 }
 
 async function register(force = false) {
-  const [harnesses, configCandidates] = await Promise.all([detectHarnesses(force), detectConfigCandidates()]);
+  const [harnesses, configCandidates, sandbox] = await Promise.all([
+    detectHarnesses(force),
+    detectConfigCandidates(),
+    detectOpenShell(force),
+  ]);
   lastHarnessSignature = harnessSignature(harnesses);
   lastConfigSignature = candidatesSignature(configCandidates);
+  lastSandboxSignature = sandboxSignature(sandbox);
   recordVerifiedBinaries(harnesses);
-  send(hello(harnesses, configCandidates));
+  send(hello(harnesses, configCandidates, sandbox));
   const ready = harnesses.filter((h) => h.status === "ready").map((h) => h.name);
   log(`harnesses: ${ready.length ? ready.join(", ") : "none detected"}`);
+  const sandboxLabel =
+    sandbox.status === "ready" ? `OpenShell ${sandbox.version ?? ""}`.trim() : `OpenShell ${sandbox.status}`;
+  log(`sandbox: ${sandboxLabel}`);
 }
 
 function connect() {
@@ -226,15 +238,23 @@ setInterval(() => {
   void (async () => {
     if (!socket || socket.readyState !== WebSocket.OPEN) return;
     try {
-      const [harnesses, configCandidates] = await Promise.all([detectHarnesses(true), detectConfigCandidates()]);
+      const [harnesses, configCandidates, sandbox] = await Promise.all([
+        detectHarnesses(true),
+        detectConfigCandidates(),
+        detectOpenShell(true),
+      ]);
       const harnessSig = harnessSignature(harnesses);
       const configSig = candidatesSignature(configCandidates);
-      if (harnessSig === lastHarnessSignature && configSig === lastConfigSignature) return;
-      log("harness set changed; re-registering");
+      const sandboxSig = sandboxSignature(sandbox);
+      if (harnessSig === lastHarnessSignature && configSig === lastConfigSignature && sandboxSig === lastSandboxSignature) {
+        return;
+      }
+      log("harness/sandbox set changed; re-registering");
       lastHarnessSignature = harnessSig;
       lastConfigSignature = configSig;
+      lastSandboxSignature = sandboxSig;
       recordVerifiedBinaries(harnesses);
-      send(hello(harnesses, configCandidates));
+      send(hello(harnesses, configCandidates, sandbox));
     } catch (err) {
       log(`harness rescan failed: ${err instanceof Error ? err.message : String(err)}`);
     }

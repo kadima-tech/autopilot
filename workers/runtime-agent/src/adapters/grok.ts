@@ -104,7 +104,7 @@ export const runGrok: Adapter = async (ctx: AdapterContext) => {
     }
   };
 
-  const result = await runHarness({ binary, args, cwd: ctx.worktree, env, signal: ctx.signal, onLine });
+  const result = await runHarness({ binary, args, cwd: ctx.worktree, env, signal: ctx.signal, onLine, ctx });
   if (result.code !== 0) throw new Error(failMessage(result, "grok", lastError));
 
   return finalizeRun(ctx, { lastText, toolCalls, fallbackSummary: "Grok finished without file changes." });

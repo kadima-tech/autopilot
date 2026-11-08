@@ -1,4 +1,5 @@
 import { applyProfile } from "../profile";
+import { openshellEnabled } from "../openshell";
 import { agentToolEnv } from "../tools";
 import {
   buildSystemPrompt,
@@ -31,7 +32,11 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
   // Claude can take the Autopilot rules as a real system prompt, so the task
   // message stays clean and the rules still lead the session.
   const systemPrompt = buildSystemPrompt();
-  const permissionMode = setting(ctx, "permissionMode") ?? "acceptEdits";
+  // With OpenShell active, the sandbox — not Claude's permission prompt — is
+  // the boundary. Interactive approval modes are unusable in a headless run.
+  const permissionMode = openshellEnabled(ctx)
+    ? "bypassPermissions"
+    : (setting(ctx, "permissionMode") ?? "acceptEdits");
   const model = setting(ctx, "model");
   const allowed = listSetting(ctx, "allowedTools");
   const disallowed = listSetting(ctx, "disallowedTools");
@@ -146,7 +151,7 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
     }
   };
 
-  const result = await runHarness({ binary, args, cwd: ctx.worktree, env, signal: ctx.signal, onLine });
+  const result = await runHarness({ binary, args, cwd: ctx.worktree, env, signal: ctx.signal, onLine, ctx });
 
   if (result.code !== 0) throw new Error(failMessage(result, "claude", lastError));
 

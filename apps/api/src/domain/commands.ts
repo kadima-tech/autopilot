@@ -335,6 +335,7 @@ export class CommandService {
     // A profile is harness-specific: importing a Claude config and running it
     // through a different harness must fail here, not produce a confusing run.
     let profileId: string | null = null;
+    let sandboxRequested = false;
     if (payload.profileId) {
       const profile = await profilePayload(this.db, payload.profileId);
       if (!profile) return { ok: false, error: "Unknown harness profile" };
@@ -345,6 +346,28 @@ export class CommandService {
         };
       }
       profileId = payload.profileId;
+      sandboxRequested = profile.settings?.openshell === true || String(profile.settings?.openshell ?? "") === "true";
+    }
+
+    // OpenShell is a machine capability, not a harness: fail closed here so a
+    // profile that asks for a sandbox does not queue a run that can only die at
+    // the worker with "gateway unavailable".
+    if (sandboxRequested) {
+      const runtimes = await this.db.rows<Row>(
+        `select capabilities from runtimes where status = 'online'`,
+      );
+      const hasSandbox = runtimes.some((runtime) => {
+        const caps = (typeof runtime.capabilities === "string" ? JSON.parse(runtime.capabilities) : runtime.capabilities) ?? {};
+        return caps.sandbox?.status === "ready";
+      });
+      if (!hasSandbox) {
+        return {
+          ok: false,
+          error:
+            "This profile requests an OpenShell sandbox, but no online runtime reports a usable OpenShell gateway. " +
+            "Install OpenShell and confirm `openshell status` succeeds, or turn the setting off.",
+        };
+      }
     }
 
     if (repoPath) {

@@ -1,10 +1,46 @@
-import { spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 import { applyProfile } from "../profile";
 import { agentToolEnv } from "../tools";
-import { buildPrompt, finalizeRun, harnessBinary, stateHome } from "./shared";
-import type { Adapter, AdapterContext } from "./types";
+import { buildPrompt, finalizeRun, harnessBinary, runHarness } from "./shared";import type { Adapter, AdapterContext } from "./types";
+
+const run = promisify(execFile);
+
+const GIT_ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: "Autopilot",
+  GIT_AUTHOR_EMAIL: "agent@localhost",
+  GIT_COMMITTER_NAME: "Autopilot",
+  GIT_COMMITTER_EMAIL: "agent@localhost",
+};
+
+async function git(cwd: string, ...args: string[]): Promise<string> {
+  const { stdout } = await run("git", args, { cwd, env: GIT_ENV, maxBuffer: 32 * 1024 * 1024 });
+  return stdout.trim();
+}
+
+/**
+ * Harnesses keep mutable state (session DB, logs, snapshots, tool output) under
+ * the user's data dir. Sharing one home across concurrent runs means write
+ * contention on a single SQLite file, cross-run session bleed, and a harness
+ * that dies outright when its data dir is not writable (sandboxed agent
+ * runners, read-only homes, containers).
+ *
+ * So every run gets its own data home, placed inside the run's git dir: it is
+ * always writable if the worktree is, it is never part of a commit, and it is
+ * reclaimed with the worktree. Model credentials live in the config dir, which
+ * we deliberately leave alone.
+ */
+async function stateHome(worktree: string): Promise<string> {
+  const gitDir = await git(worktree, "rev-parse", "--absolute-git-dir");
+  const home = path.join(gitDir, "autopilot", "opencode-home");
+  await mkdir(path.join(home, "data"), { recursive: true });
+  await mkdir(path.join(home, "cache"), { recursive: true });
+  await mkdir(path.join(home, "state"), { recursive: true });
+  return home;
+}
 
 interface OpenCodeEvent {
   type?: string;
@@ -44,13 +80,7 @@ export const runOpenCode: Adapter = async (ctx: AdapterContext) => {
   const model = ctx.model?.includes("/") ? ctx.model : process.env.OPENCODE_MODEL ?? "opencode/big-pickle";
   const prompt = buildPrompt(ctx);
 
-  // Every run gets its own data home inside the run's git dir: always writable,
-  // never committed, reclaimed with the worktree. This keeps concurrent runs
-  // from sharing one session database.
-  const home = await stateHome(ctx.worktree, "opencode-home");
-  await mkdir(path.join(home, "data"), { recursive: true });
-  await mkdir(path.join(home, "cache"), { recursive: true });
-  await mkdir(path.join(home, "state"), { recursive: true });
+  const home = await stateHome(ctx.worktree);
   ctx.emit("run.progress", { message: `Starting OpenCode (${model})`, step: 1, total: 3 });
 
   // An imported profile wins over the ambient config: that is the point of
@@ -72,17 +102,10 @@ export const runOpenCode: Adapter = async (ctx: AdapterContext) => {
   };
 
   const timeoutMs = Number(process.env.AUTOPILOT_HARNESS_TIMEOUT_MS ?? DEFAULT_TIMEOUT_MS);
-  const child = spawn(binary, ["run", "--format", "json", "--dir", ctx.worktree, "-m", model, prompt], {
-    cwd: ctx.worktree,
-    env,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
 
-  let stderr = "";
   let stdoutError = "";
   let lastText = "";
   let toolCalls = 0;
-  let buffer = "";
 
   const onEvent = (evt: OpenCodeEvent) => {
     const type = String(evt.type ?? "");
@@ -144,39 +167,27 @@ export const runOpenCode: Adapter = async (ctx: AdapterContext) => {
     }
   };
 
-  child.stdout.on("data", (chunk: Buffer) => {
-    buffer += chunk.toString("utf8");
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-    for (const line of lines) onLine(line);
+  const result = await runHarness({
+    binary,
+    args: ["run", "--format", "json", "--dir", ctx.worktree, "-m", model, prompt],
+    cwd: ctx.worktree,
+    env,
+    signal: ctx.signal,
+    timeoutMs,
+    onLine,
+    ctx,
   });
-  child.stderr.on("data", (chunk: Buffer) => {
-    stderr += chunk.toString("utf8");
-  });
 
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    child.kill("SIGTERM");
-  }, timeoutMs);
-
-  const code: number = await new Promise((resolve, reject) => {
-    child.on("error", reject);
-    child.on("close", (c) => resolve(c ?? 1));
-    ctx.signal.addEventListener("abort", () => child.kill("SIGTERM"), { once: true });
-  });
-  clearTimeout(timer);
-
-  if (buffer.trim()) onLine(buffer);
-
-  if (ctx.signal.aborted) throw new Error("cancelled by user");
-  if (timedOut) throw new Error(`opencode timed out after ${Math.round(timeoutMs / 1000)}s`);
-  if (code !== 0) {
+  if (result.aborted) throw new Error("cancelled by user");
+  if (result.timedOut) throw new Error(`opencode timed out after ${Math.round(timeoutMs / 1000)}s`);
+  if (result.code !== 0) {
     // The CLI reports actionable failures on stdout as error events, not stderr.
-    const detail = stdoutError || stderr.split("\n").filter(Boolean).slice(-6).join("\n") || "no output";
-    throw new Error(`opencode exited with ${code}: ${detail}`);
+    const detail = stdoutError || result.stderr.split("\n").filter(Boolean).slice(-6).join("\n") || "no output";
+    throw new Error(`opencode exited with ${result.code}: ${detail}`);
   }
 
+  // One commit path for every adapter: finalizeRun also excludes .autopilot/
+  // scratch and any platform-materialised attachments from the commit.
   return finalizeRun(ctx, {
     lastText,
     toolCalls,

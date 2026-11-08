@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { agentToolEnv } from "../tools";
-import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, runHarness, setting } from "./shared";
+import { openshellEnabled } from "../openshell";
+import { agentToolEnv } from "../tools";import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, runHarness, setting } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
 /**
@@ -65,7 +65,9 @@ export const runDsh: Adapter = async (ctx: AdapterContext) => {
     harnessBinary("dsh", "dsh");
   const prompt = buildPrompt(ctx);
   const profile = setting(ctx, "profile") ?? "headless";
-  const permissionMode = setting(ctx, "permissionMode");
+  const permissionMode = openshellEnabled(ctx)
+    ? "danger-full-access"
+    : setting(ctx, "permissionMode");
   const approvalPolicy = setting(ctx, "approvalPolicy");
 
   const args = ["--profile", profile, "--json", "--add-dir", ctx.worktree];
@@ -199,7 +201,7 @@ export const runDsh: Adapter = async (ctx: AdapterContext) => {
     }
   };
 
-  const result = await runHarness({ binary, args, cwd: ctx.worktree, env, signal: ctx.signal, onLine });
+  const result = await runHarness({ binary, args, cwd: ctx.worktree, env, signal: ctx.signal, onLine, ctx });
   if (result.code !== 0) throw new Error(failMessage(result, "dsh", lastError));
 
   return finalizeRun(ctx, { lastText, toolCalls, fallbackSummary: "DeepSeek Harness finished without file changes." });
