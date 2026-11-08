@@ -1,7 +1,8 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { openshellEnabled } from "../openshell";
-import { agentToolEnv } from "../tools";import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, runHarness, setting } from "./shared";
+import { agentToolEnv } from "../tools";import { probeSandboxBackend, sandboxFallbackAllowed } from "../sandbox";
+import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, runHarness, setting } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
 /**
@@ -65,9 +66,20 @@ export const runDsh: Adapter = async (ctx: AdapterContext) => {
     harnessBinary("dsh", "dsh");
   const prompt = buildPrompt(ctx);
   const profile = setting(ctx, "profile") ?? "headless";
-  const permissionMode = openshellEnabled(ctx)
-    ? "danger-full-access"
-    : setting(ctx, "permissionMode");
+  // A configured mode is a request, not a guarantee: if the host cannot start a
+  // sandbox backend, the harness refuses every shell command rather than running
+  // unconfined. Pick a mode this host can honour, and say so in the run.
+  let permissionMode = openshellEnabled(ctx) ? "danger-full-access" : setting(ctx, "permissionMode");
+  if (!permissionMode) {
+    const backend = await probeSandboxBackend();
+    if (!backend.usable && sandboxFallbackAllowed()) {
+      permissionMode = "danger-full-access";
+      ctx.emit("run.progress", {
+        message: `Host cannot start a sandbox backend (${backend.detail}) — running with workspace boundary only`,
+      });
+      ctx.log(`dsh: sandbox unusable, using danger-full-access (${backend.detail})`);
+    }
+  }
   const approvalPolicy = setting(ctx, "approvalPolicy");
 
   const args = ["--profile", profile, "--json", "--add-dir", ctx.worktree];

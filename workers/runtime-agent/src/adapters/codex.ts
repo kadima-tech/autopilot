@@ -3,6 +3,7 @@ import path from "node:path";
 import { openshellEnabled } from "../openshell";
 import { applyProfile } from "../profile";
 import { agentToolEnv } from "../tools";
+import { probeSandboxBackend, sandboxFallbackAllowed } from "../sandbox";
 import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, isolatedHome, linkInto, runHarness, setting } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
@@ -22,7 +23,18 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
   const prompt = buildPrompt(ctx);
   // OpenShell is the boundary, so Codex's own sandbox is redundant and is the
   // part that breaks `bash` on machines without a usable sandbox backend.
-  const sandbox = openshellEnabled(ctx) ? "danger-full-access" : (setting(ctx, "sandbox") ?? "workspace-write");
+  let sandbox = openshellEnabled(ctx) ? "danger-full-access" : setting(ctx, "sandbox");
+  if (!sandbox) {
+    const backend = await probeSandboxBackend();
+    const fallback = !backend.usable && sandboxFallbackAllowed();
+    sandbox = backend.usable || !fallback ? "workspace-write" : "danger-full-access";
+    if (fallback) {
+      ctx.emit("run.progress", {
+        message: `Host cannot start a sandbox backend (${backend.detail}) — running with workspace boundary only`,
+      });
+      ctx.log(`codex: sandbox unusable, using danger-full-access (${backend.detail})`);
+    }
+  }
   const approval = setting(ctx, "approvalPolicy") ?? "never";
   const model = setting(ctx, "model");
 
