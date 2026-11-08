@@ -14,6 +14,13 @@ create table if not exists projects (
   id          text primary key,
   name        text not null,
   slug        text not null unique,
+  organization text,
+  sort_order  integer not null default 0,
+  external_source text,
+  external_id text,
+  workspace_count integer not null default 0,
+  open_workspace_count integer not null default 0,
+  last_active_at timestamptz,
   created_at  timestamptz not null default now()
 );
 
@@ -23,6 +30,7 @@ create table if not exists repos (
   name           text not null,
   mirror_path    text not null,
   remote_url     text,
+  source_path    text,
   default_branch text not null default 'main',
   created_at     timestamptz not null default now()
 );
@@ -207,4 +215,13 @@ export const MIGRATIONS: string[] = [
   `alter table repos add column if not exists provider text`,
   `alter table runs add column if not exists profile_id text`,
   `alter table harness_profiles add column if not exists settings jsonb not null default '{}'::jsonb`,
+  `alter table projects add column if not exists organization text`,
+  `alter table projects add column if not exists sort_order integer not null default 0`,
+  `alter table projects add column if not exists external_source text`,
+  `alter table projects add column if not exists external_id text`,
+  `alter table projects add column if not exists workspace_count integer not null default 0`,
+  `alter table projects add column if not exists open_workspace_count integer not null default 0`,
+  `alter table projects add column if not exists last_active_at timestamptz`,
+  `alter table repos add column if not exists source_path text`,
+  `create unique index if not exists projects_external_idx on projects (external_source, external_id)`,
 ];

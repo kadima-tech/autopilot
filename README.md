@@ -149,6 +149,49 @@ run one workbench at a time or start the preview's Vite separately).
    the run turns *stalled*, and a Retry item appears. Restart the worker: its late
    writes are rejected with `stale lease epoch` — the fencing token doing its job.
 
+## Importing Conductor workspaces
+
+*Import* in the project bar reads the local Conductor catalog
+(`~/Library/Application Support/com.conductor.app/conductor.db`, overridable with
+`CONDUCTOR_DB_PATH`) and offers its repositories as projects. Conductor calls its
+worktrees "workspaces"; one repository becomes one project for now, carrying the open
+and total workspace counts so "actively working on" is useful immediately.
+
+Import is registration, not a clone. The project remembers Conductor's checkout, so the
+first task seeds its bare mirror from the local repository and points `origin` at the real
+remote — no network download for every project at import time. The dialog lists already
+imported projects and repositories whose checkout is gone (those fall back to the remote).
+
+The project bar also carries the view controls:
+
+* **Projects** opens a filter popover with a name search, an *actively working on* toggle,
+  and multi-select organization chips. Selecting more than one organization shows their
+  tabs together. Organizations come from the remote owner (`github.com/kadima-tech/…` →
+  `kadima-tech`); repositories without a remote sit under **Local**.
+* Drag a tab to reorder it, or focus it and use **Alt+←/→**. The order is stored on the
+  server (`project.reorder`) and survives reloads. Filtering does not scramble hidden tabs.
+
+---
+
+## Archiving work
+
+Finished or abandoned workstreams can be archived instead of deleted. Archiving
+removes the workstream and its branch from every normal list (sidebar groups,
+Work/Monitor lists, ⌘K) while keeping the event log, runs, git worktree and branch
+intact. Use the archive button on a list row or in the detail header; the archived
+item moves to the **Archived** section in the sidebar, where it can be selected or
+restored.
+
+```sh
+curl -X POST localhost:3001/api/workstreams/<id>/archive
+curl -X POST localhost:3001/api/workstreams/<id>/unarchive
+curl -s 'localhost:3001/api/workstreams?archived=1'
+```
+
+The equivalent commands are `workstream.archive` and `workstream.unarchive`, and
+`workstream.archived` / `workstream.unarchived` events keep the flag derivable from
+the log on replay.
+
 ---
 
 ## Archiving work

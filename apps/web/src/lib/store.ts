@@ -12,6 +12,81 @@ import { loadPaneLayout, savePaneLayout } from "./paneLayout";
 
 export type GroupKey = "needs_action" | "running" | "ready" | "queued" | "recent" | "archived";
 
+/**
+ * Project tab filters are view preferences, not domain state: they live in the
+ * browser so two people (or two windows) can focus on different organisations
+ * without changing the install.
+ */
+export interface ProjectFilters {
+  /** Empty means every organisation. Multiple selections are the point. */
+  organizations: string[];
+  /** Projects with open Conductor workspaces or in-flight Autopilot work. */
+  activeOnly: boolean;
+  query: string;
+}
+
+export const DEFAULT_PROJECT_FILTERS: ProjectFilters = {
+  organizations: [],
+  activeOnly: false,
+  query: "",
+};
+
+const FILTER_STORAGE_KEY = "autopilot.project-filters.v1";
+
+function loadProjectFilters(): ProjectFilters {
+  try {
+    const raw = localStorage.getItem(FILTER_STORAGE_KEY);
+    if (!raw) return DEFAULT_PROJECT_FILTERS;
+    const parsed = JSON.parse(raw) as Partial<ProjectFilters>;
+    return {
+      organizations: Array.isArray(parsed.organizations) ? parsed.organizations.map(String) : [],
+      activeOnly: parsed.activeOnly === true,
+      query: typeof parsed.query === "string" ? parsed.query : "",
+    };
+  } catch {
+    return DEFAULT_PROJECT_FILTERS;
+  }
+}
+
+function saveProjectFilters(filters: ProjectFilters) {
+  try {
+    localStorage.setItem(FILTER_STORAGE_KEY, JSON.stringify(filters));
+  } catch {
+    /* private mode / quota: filters still work for this session */
+  }
+}
+
+/** The UI never invents a second definition of "active"; the server computes it. */
+export function filterProjects(
+  projects: ProjectView[],
+  filters: ProjectFilters,
+  workstreams: WorkstreamView[],
+): ProjectView[] {
+  const query = filters.query.trim().toLowerCase();
+  const selectedOrgs = new Set(filters.organizations);
+  const knownOrgs = new Set(projects.map((project) => project.organization ?? "Local"));
+  // An organisation that disappeared from the catalog (e.g. a project was
+  // removed) must not silently hide every tab.
+  const orgFilterActive = filters.organizations.some((org) => knownOrgs.has(org));
+
+  return projects.filter((project) => {
+    if (filters.activeOnly) {
+      const activeWorkstream = workstreams.some(
+        (workstream) =>
+          workstream.projectId === project.id &&
+          ["queued", "running", "needs_action", "ready_for_review", "ready_to_merge"].includes(workstream.status),
+      );
+      if (!project.active && !activeWorkstream) return false;
+    }
+    if (orgFilterActive && !selectedOrgs.has(project.organization ?? "Local")) return false;
+    if (query) {
+      const haystack = `${project.name} ${project.organization ?? "Local"} ${project.slug}`.toLowerCase();
+      if (!haystack.includes(query)) return false;
+    }
+    return true;
+  });
+}
+
 export interface UiState {
   ready: boolean;
   cursor: number;
@@ -26,6 +101,7 @@ export interface UiState {
   connection: "connecting" | "live" | "reconnecting";
   selectedId: string | null;
   projectId: string | "all";
+  projectFilters: ProjectFilters;
   mode: "focus" | "monitor";
   groups: Record<GroupKey, boolean>;
   paletteOpen: boolean;
@@ -34,6 +110,7 @@ export interface UiState {
   sidebarWidth: number;
   listWidth: number;
   composerOpen: boolean;
+  importOpen: boolean;
   /** Harness id whose settings panel is open. */
   harnessOpen: string | null;
   error: string | null;
@@ -54,12 +131,14 @@ const initial: UiState = {
   connection: "connecting",
   selectedId: null,
   projectId: "all",
+  projectFilters: loadProjectFilters(),
   mode: "focus",
   groups: { needs_action: true, running: true, ready: false, queued: false, recent: false, archived: false },
   paletteOpen: false,
   sidebarCollapsed: false,
   ...loadPaneLayout(),
   composerOpen: false,
+  importOpen: false,
   harnessOpen: null,
   error: null,
   banner: null,
@@ -117,9 +196,87 @@ class Store {
     );
   }
 
+  /** Projects whose tabs pass the active organisation/search/activity filters. */
+  visibleProjects(): ProjectView[] {
+    return filterProjects(this.state.projects, this.state.projectFilters, this.state.workstreams);
+  }
+
   visibleWorkstreams(): WorkstreamView[] {
-    const { projectId, workstreams } = this.state;
-    return projectId === "all" ? workstreams : workstreams.filter((w) => w.projectId === projectId);
+    const { projectId } = this.state;
+    const visibleIds = new Set(this.visibleProjects().map((project) => project.id));
+    const allVisible = this.state.workstreams.filter((workstream) => visibleIds.has(workstream.projectId));
+    return projectId === "all" ? allVisible : allVisible.filter((w) => w.projectId === projectId);
+  }
+
+  setProjectFilters(patch: Partial<ProjectFilters>) {
+    const next: ProjectFilters = {
+      ...this.state.projectFilters,
+      ...patch,
+      organizations:
+        patch.organizations !== undefined ? [...new Set(patch.organizations)] : this.state.projectFilters.organizations,
+    };
+    saveProjectFilters(next);
+    const visible = filterProjects(this.state.projects, next, this.state.workstreams);
+    const projectStillVisible =
+      this.state.projectId === "all" || visible.some((project) => project.id === this.state.projectId);
+    this.set({
+      projectFilters: next,
+      projectId: projectStillVisible ? this.state.projectId : "all",
+    });
+  }
+
+  toggleOrganization(organization: string) {
+    const current = this.state.projectFilters.organizations;
+    this.setProjectFilters({
+      organizations: current.includes(organization)
+        ? current.filter((org) => org !== organization)
+        : [...current, organization],
+    });
+  }
+
+  clearProjectFilters() {
+    this.setProjectFilters(DEFAULT_PROJECT_FILTERS);
+  }
+
+  /**
+   * Move a project in the persisted tab order.
+   *
+   * `targetId` is the visible tab the pointer was released on. The rest of the
+   * projects stay in their existing relative order, so a filtered view cannot
+   * scramble tabs that are currently hidden.
+   */
+  reorderProject(sourceId: string, targetId: string | null, after: boolean) {
+    const ids = this.state.projects.map((project) => project.id);
+    if (!ids.includes(sourceId) || sourceId === targetId) return;
+
+    const next = ids.filter((id) => id !== sourceId);
+    const targetIndex = targetId ? next.indexOf(targetId) : -1;
+    if (targetIndex < 0) next.push(sourceId);
+    else next.splice(after ? targetIndex + 1 : targetIndex, 0, sourceId);
+
+    const byId = new Map(this.state.projects.map((project) => [project.id, project]));
+    const projects = next
+      .map((id, index) => {
+        const project = byId.get(id);
+        return project ? { ...project, sortOrder: index } : null;
+      })
+      .filter((project): project is ProjectView => project !== null);
+    this.set({ projects });
+
+    void fetch("/api/commands", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-idempotency-key": crypto.randomUUID() },
+      body: JSON.stringify({ type: "project.reorder", payload: { projectIds: next } }),
+    })
+      .then(async (res) => {
+        const body = await res.json().catch(() => null);
+        if (!res.ok || !body?.ok) {
+          await this.refreshSnapshot();
+          return;
+        }
+        if (Array.isArray(body.result?.projects)) this.set({ projects: body.result.projects });
+      })
+      .catch(() => void this.refreshSnapshot());
   }
 
   eventsFor(workstreamId: string | null): StoredEvent[] {
@@ -169,11 +326,26 @@ class Store {
     return true;
   }
 
+  async refreshSnapshot() {
+    try {
+      const res = await fetch("/api/snapshot");
+      if (!res.ok) return;
+      const snapshot = (await res.json()) as Snapshot;
+      this.applySnapshot(snapshot);
+    } catch {
+      /* the SSE reconnect will retry */
+    }
+  }
+
   applySnapshot(snapshot: Snapshot) {
     const pending = this.pendingFocusId
       ? snapshot.workstreams.find((w) => w.id === this.pendingFocusId)
       : null;
     if (pending) this.pendingFocusId = null;
+    const filters = this.state.projectFilters;
+    const visible = filterProjects(snapshot.projects, filters, snapshot.workstreams);
+    const projectStillVisible =
+      this.state.projectId === "all" || visible.some((project) => project.id === this.state.projectId);
     const stillSelected =
       !pending && this.state.selectedId && snapshot.workstreams.some((w) => w.id === this.state.selectedId);
     this.set({
@@ -182,7 +354,11 @@ class Store {
       projects: snapshot.projects,
       workstreams: snapshot.workstreams,
       runtimes: snapshot.runtimes,
-      projectId: pending ? pending.projectId : this.state.projectId,
+      projectId: pending
+        ? pending.projectId
+        : projectStillVisible
+          ? this.state.projectId
+          : "all",
       selectedId: pending
         ? pending.id
         : stillSelected
