@@ -1,5 +1,6 @@
 import os from "node:os";
 import WebSocket from "ws";
+import { prepareAttachments } from "./attachments";
 import { runAntigravity } from "./adapters/antigravity";
 import { runClaude } from "./adapters/claude";
 import { runCodex } from "./adapters/codex";
@@ -47,7 +48,10 @@ function send(msg: Record<string, unknown>) {
 }
 
 async function handleLease(msg: any) {
-  const { runId, leaseId, epoch, adapter, model, task, workspace, profile, tools } = msg;
+  const { runId, leaseId, epoch, adapter, model, workspace, profile, tools } = msg;
+  // Attachments are materialised into the worktree before the harness starts,
+  // so the task's objective and attachment paths are rewritten below.
+  let task = msg.task;
   const controller = new AbortController();
   active.set(runId, controller);
 
@@ -65,6 +69,25 @@ async function handleLease(msg: any) {
     const adapterFn = adapters[adapter];
     if (!adapterFn) throw new Error(`unsupported adapter: ${adapter}`);
     if (!workspace?.path) throw new Error("control plane did not provide a worktree");
+
+    if (Array.isArray(task?.attachments) && task.attachments.length > 0) {
+      const prepared = await prepareAttachments(workspace.path, task.attachments);
+      const paths = new Map<string, string>(
+        prepared.files.map((file) => [file.id, file.path] as [string, string]),
+      );
+      task = {
+        ...task,
+        objective: [task.objective, prepared.objective].filter(Boolean).join("\n\n"),
+        attachments: task.attachments.map((attachment: any) => ({
+          ...attachment,
+          path: paths.get(attachment.id),
+        })),
+      };
+      emit("run.progress", {
+        message: `Prepared ${prepared.files.length} attached image${prepared.files.length === 1 ? "" : "s"}`,
+      });
+      log(`materialised ${prepared.files.length} attachment(s) for ${runId}`);
+    }
 
     const result = await adapterFn({
       worktree: workspace.path,

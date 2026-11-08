@@ -1306,3 +1306,89 @@ a.pr-link:hover { text-decoration: underline; }
 
 /* The header is a drag region; every control in it must stay clickable. */
 .topbar button, .topbar input, .topbar .tab, .topbar .btn { -webkit-app-region: no-drag; }
+/* Images attached to tasks and steering messages. */
+
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.drop-target {
+  position: relative;
+  border-radius: 8px;
+  transition: background-color 0.12s ease, outline-color 0.12s ease;
+}
+
+.drop-target.drop-active,
+.composer.drop-active {
+  outline: 1px dashed var(--accent);
+  outline-offset: 3px;
+  background: rgba(107, 150, 245, 0.06);
+}
+
+.drop-hint { font-size: 11px; color: var(--accent); }
+
+.attachment-strip { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.attachment-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 240px;
+  padding: 4px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+
+.attachment-chip img {
+  width: 42px;
+  height: 42px;
+  object-fit: cover;
+  border-radius: 5px;
+  display: block;
+  background: var(--bg);
+}
+
+.attachment-meta { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+
+.attachment-name {
+  font-size: 11px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-size { font-size: 10px; color: var(--faint); font-family: var(--mono); }
+
+.attachment-remove {
+  flex: none;
+  color: var(--faint);
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+
+.attachment-remove:hover { color: var(--red); background: var(--panel-3); }
+
+.attachment-error { font-size: 11.5px; color: var(--red); }
+
+.event-attachments { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px 22px; }
+
+.event-attachments a {
+  display: block;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--panel-2);
+}
+
+.event-attachments a:hover { border-color: var(--accent-dim); }
+
+.event-attachments img { display: block; max-width: 240px; max-height: 160px; object-fit: contain; }
+
+.composer-actions .grow { flex: 1; }

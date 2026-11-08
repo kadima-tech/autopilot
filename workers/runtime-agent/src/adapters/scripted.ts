@@ -193,8 +193,9 @@ test("${title} passes non-strings through", () => {
   progress("Committing");
 
   const message = failed ? `WIP: ${title}` : `${title}`;
-  await git(worktree, "add", "-A");
-  const status = await git(worktree, "status", "--porcelain");
+  // Attachments live under `.autopilot/` and are input, not agent work.
+  await git(worktree, "add", "-A", "--", ".", ":(exclude).autopilot");
+  const status = await git(worktree, "status", "--porcelain", "--", ".", ":(exclude).autopilot");
   if (!status) throw new Error("agent produced no changes");
 
   await git(worktree, "commit", "-m", message);

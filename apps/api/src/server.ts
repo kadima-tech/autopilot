@@ -28,7 +28,9 @@ async function main() {
   const rebuilt = await rebuildAllWorkstreams(db);
   if (rebuilt > 0) console.log(`[api] reconciled ${rebuilt} workstream projection(s) from the event log`);
 
-  const app = Fastify({ logger: false, bodyLimit: 8 * 1024 * 1024 });
+  // Image attachments are sent inline as base64 with the command; the command
+  // layer enforces the per-image and total limits.
+  const app = Fastify({ logger: false, bodyLimit: 24 * 1024 * 1024 });
   await app.register(cors, { origin: true, exposedHeaders: ["x-idempotency-key"] });
   registerRoutes(app, { db, store, commands, repos, updates });
 

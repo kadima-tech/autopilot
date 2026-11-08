@@ -1,5 +1,10 @@
 import type { ChangeRequestStatus } from "@autopilot/contracts";
 
+/** Stable URL for an image referenced by the event log. */
+export function attachmentUrl(id: string): string {
+  return `/api/attachments/${encodeURIComponent(id)}`;
+}
+
 export async function postCommand(type: string, payload: unknown): Promise<{ ok: boolean; result?: any; error?: string }> {
   const res = await fetch("/api/commands", {
     method: "POST",

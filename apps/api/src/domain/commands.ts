@@ -1,9 +1,17 @@
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import type { CommandInput, EventInput } from "@autopilot/contracts";
+import type { AttachmentRef, CommandInput, EventInput } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { AppUpdater } from "./app-update";
 import { saveAppSettings } from "./app-settings";
+import {
+  attachmentRefs,
+  insertAttachments,
+  linkAttachments,
+  prepareAttachments,
+  type PreparedAttachment,
+} from "./attachments";
 import { loadConductorImportStatus, organizationFromRemote } from "./conductor";
 import { resolveChangeRequest, type ChangeRequestSource } from "./change-request";
 import { createProfile, deleteProfile, importProfile, listProfiles, profilePayload, updateSettings } from "./harness-profiles";
@@ -53,7 +61,12 @@ export class CommandService {
         case "run.message":
           return await this.messageRun(input.payload.runId, input.payload.text, actorId);
         case "workstream.message":
-          return await this.messageWorkstream(input.payload.workstreamId, input.payload.text, actorId);
+          return await this.messageWorkstream(
+            input.payload.workstreamId,
+            input.payload.text,
+            input.payload.attachments,
+            actorId,
+          );
         case "approval.resolve":
           return await this.resolveApproval(input.payload.approvalId, input.payload.decision, input.payload.note, actorId);
         case "workstream.integrate":
@@ -297,6 +310,16 @@ export class CommandService {
     const project = await this.db.one<Row>(`select * from projects where id = $1`, [payload.projectId]);
     if (!project) return { ok: false, error: "Unknown project" };
 
+    // Validate attachments before creating a worktree or a row: a bad image
+    // must not leave a half-created task behind.
+    let prepared: PreparedAttachment[];
+    try {
+      prepared = prepareAttachments(payload.attachments ?? []);
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+    const attachments = attachmentRefs(prepared);
+
     const { repo, repoPath } = await this.repoFor(payload.projectId);
     const workstreamId = newId("ws");
     const taskId = newId("task");
@@ -374,6 +397,7 @@ export class CommandService {
          values ($1,$2,$3,1,$4,$5,$6,$7)`,
         [runId, taskId, workstreamId, requiresApproval ? "pending_approval" : "queued", adapter, model, profileId],
       );
+      await insertAttachments(tx, prepared, { workstreamId, taskId, runId });
     });
 
     const events: EventInput[] = [
@@ -383,7 +407,14 @@ export class CommandService {
       },
       {
         type: "task.created",
-        payload: { taskId, title: payload.title, objective: payload.objective ?? "", risk, requiresApproval },
+        payload: {
+          taskId,
+          title: payload.title,
+          objective: payload.objective ?? "",
+          risk,
+          requiresApproval,
+          attachments,
+        },
       },
       {
         type: "routing.decided",
@@ -481,9 +512,26 @@ export class CommandService {
    * run finishes; otherwise it starts a follow-up run on the same workstream,
    * based on the workstream branch so previous work is in scope.
    */
-  private async messageWorkstream(workstreamId: string, text: string, actorId: string): Promise<CommandResult> {
+  private async messageWorkstream(
+    workstreamId: string,
+    textInput: string,
+    attachmentsInput: unknown,
+    actorId: string,
+  ): Promise<CommandResult> {
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
     if (!ws) return { ok: false, error: "Unknown workstream" };
+
+    const text = String(textInput ?? "").trim();
+    let prepared: PreparedAttachment[];
+    try {
+      prepared = prepareAttachments(attachmentsInput ?? []);
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+    if (!text && prepared.length === 0) {
+      return { ok: false, error: "Message text or an image is required" };
+    }
+    const attachments = attachmentRefs(prepared);
 
     const latest = await this.db.one<Row>(
       `select * from runs where workstream_id = $1 order by created_at desc limit 1`,
@@ -491,22 +539,41 @@ export class CommandService {
     );
     const active = latest && ["pending_approval", "queued", "leased", "running"].includes(String(latest.status));
 
+    // Store the images before the event that references them, so a replay can
+    // always resolve an attachment id.
+    await insertAttachments(this.db, prepared, { workstreamId });
+
     await this.store.append(
       workstreamId,
-      [{ type: "user.message", payload: { runId: latest?.id ?? "", text } }],
+      [{ type: "user.message", payload: { runId: latest?.id ?? "", text, attachments } }],
       actorId,
     );
 
     if (active) {
-      return { ok: true, result: { queued: true, workstreamId, note: "Recorded — applies when the current turn ends." } };
+      return {
+        ok: true,
+        result: {
+          queued: true,
+          workstreamId,
+          attachmentCount: attachments.length,
+          note: "Recorded — applies when the current turn ends.",
+        },
+      };
     }
 
-    const started = await this.startContinuation(workstreamId, text, actorId);
-    return started.ok ? { ok: true, result: { ...started.result, queued: false } } : started;
+    const started = await this.startContinuation(workstreamId, text, actorId, attachments);
+    return started.ok
+      ? { ok: true, result: { ...started.result, attachments, queued: false } }
+      : started;
   }
 
   /** Start a follow-up run in an existing workstream, reusing its adapter and profile. */
-  private async startContinuation(workstreamId: string, text: string, actorId: string): Promise<CommandResult> {
+  private async startContinuation(
+    workstreamId: string,
+    text: string,
+    actorId: string,
+    attachments: AttachmentRef[] = [],
+  ): Promise<CommandResult> {
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
     if (!ws) return { ok: false, error: "Unknown workstream" };
 
@@ -519,7 +586,8 @@ export class CommandService {
     const runId = newId("run");
     const adapter = previous?.adapter ?? "scripted";
     const model = previous?.model ?? "scripted/deterministic";
-    const title = text.length > 70 ? `${text.slice(0, 67)}…` : text;
+    const label = text || `${attachments.length} attached image${attachments.length === 1 ? "" : "s"}`;
+    const title = label.length > 70 ? `${label.slice(0, 67)}…` : label;
 
     await this.db.tx(async (tx) => {
       await tx.rows(
@@ -532,12 +600,25 @@ export class CommandService {
          values ($1,$2,$3,1,'queued',$4,$5,$6)`,
         [runId, taskId, workstreamId, adapter, model, previous?.profile_id ?? null],
       );
+      if (attachments.length) {
+        await linkAttachments(
+          tx,
+          attachments.map((attachment) => attachment.id),
+          { workstreamId, taskId, runId },
+        );
+      }
     });
 
     await this.store.append(
       workstreamId,
       [
-        { type: "task.created", payload: { taskId, title, objective: text, risk: "low", requiresApproval: false } },
+        // The user.message above already carries these images; repeating them
+        // here would render the same screenshot twice in Activity. The DB link
+        // is what the worker actually reads.
+        {
+          type: "task.created",
+          payload: { taskId, title, objective: text, risk: "low", requiresApproval: false, attachments: [] },
+        },
         { type: "run.queued", payload: { runId, taskId, attempt: 1, adapter, model } },
       ],
       actorId,
@@ -549,7 +630,11 @@ export class CommandService {
   private async messageRun(runId: string, text: string, actorId: string): Promise<CommandResult> {
     const run = await this.db.one<Row>(`select * from runs where id = $1`, [runId]);
     if (!run) return { ok: false, error: "Unknown run" };
-    await this.store.append(run.workstream_id, [{ type: "user.message", payload: { runId, text } }], actorId);
+    await this.store.append(
+      run.workstream_id,
+      [{ type: "user.message", payload: { runId, text, attachments: [] } }],
+      actorId,
+    );
     return { ok: true };
   }
 
@@ -1422,21 +1507,37 @@ export class CommandService {
     const since = Number(boundary?.seq ?? 0);
     if (!since) return;
 
+    // `>=` matters for a run that waited for approval: a message recorded
+    // during that wait can be the earliest event carrying this run id, and it
+    // must still become the next turn.
     const pending = await this.db.rows<Row>(
       `select payload from events
-        where workstream_id = $1 and type = 'user.message' and seq > $2
+        where workstream_id = $1 and type = 'user.message' and seq >= $2
         order by seq asc`,
       [run.workstream_id, since],
     );
     if (pending.length === 0) return;
 
-    const text = pending
-      .map((row) => String((typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload)?.text ?? ""))
-      .filter(Boolean)
-      .join("\n\n");
-    if (!text) return;
+    const texts: string[] = [];
+    const attachments = new Map<string, AttachmentRef>();
+    for (const row of pending) {
+      const payload = typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload;
+      const text = String(payload?.text ?? "").trim();
+      if (text) texts.push(text);
+      for (const attachment of Array.isArray(payload?.attachments) ? payload.attachments : []) {
+        if (!attachment?.id) continue;
+        attachments.set(String(attachment.id), {
+          id: String(attachment.id),
+          name: String(attachment.name ?? "image"),
+          mimeType: String(attachment.mimeType ?? "image/png"),
+          size: Number(attachment.size ?? 0),
+        });
+      }
+    }
+    const text = texts.join("\n\n");
+    if (!text && attachments.size === 0) return;
 
-    await this.startContinuation(run.workstream_id, text, "user");
+    await this.startContinuation(run.workstream_id, text, "user", [...attachments.values()]);
   }
 
   async runView(runId: string): Promise<Row | null> {

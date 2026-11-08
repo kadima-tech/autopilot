@@ -173,6 +173,14 @@ export const IconStop = (p: P) => (
   </Svg>
 );
 
+export const IconImage = (p: P) => (
+  <Svg {...p}>
+    <rect x="2.2" y="3.2" width="11.6" height="9.6" rx="1.6" />
+    <circle cx="5.6" cy="6.2" r="1.1" />
+    <path d="m3 11.4 3.2-3 2.4 2.2 1.8-1.6 2.6 2.4" />
+  </Svg>
+);
+
 export const IconArrowRight = (p: P) => (
   <Svg {...p}>
     <path d="M3.2 8h9.2M9.4 5l3 3-3 3" />

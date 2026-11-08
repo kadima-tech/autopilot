@@ -1,7 +1,8 @@
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { ChangeRequestStatus, StoredEvent, WorkstreamView } from "@autopilot/contracts";
-import { fetchChangeRequest, postCommand, relativeTime } from "../lib/api";
+import type { AttachmentRef, ChangeRequestStatus, StoredEvent, WorkstreamView } from "@autopilot/contracts";
+import { attachmentUrl, fetchChangeRequest, postCommand, relativeTime } from "../lib/api";
 import { eventLog, store, type UiState } from "../lib/store";
+import { AttachmentError, AttachmentStrip, AttachButton, useAttachments } from "./Attachments";
 import { DiffView } from "./DiffView";
 import { Markdown, latestThinkingLine } from "./Markdown";
 import * as I from "./icons";
@@ -538,29 +539,37 @@ function Composer({ workstreamId, runActive }: { workstreamId: string; runActive
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [sendNote, setSendNote] = useState<string | null>(null);
+  const attachments = useAttachments();
 
   const send = async () => {
     const text = draft.trim();
-    if (!text || sending) return;
+    if ((!text && attachments.items.length === 0) || sending) return;
     setSending(true);
     setSendNote(null);
-    const res = await postCommand("workstream.message", { workstreamId, text });
+    const res = await postCommand("workstream.message", {
+      workstreamId,
+      text,
+      attachments: attachments.payload(),
+    });
     setSending(false);
     if (!res.ok) {
       setSendNote(res.error ?? "Could not send");
       return;
     }
     setDraft("");
+    attachments.clear();
     setSendNote(res.result?.queued ? "Queued — the agent picks this up when the current turn ends." : null);
   };
 
   return (
-    <div className="composer">
+    <div className={`composer ${attachments.dragging ? "drop-active" : ""}`} {...attachments.dropProps}>
+      <AttachmentStrip items={attachments.items} onRemove={attachments.remove} />
       <textarea
         value={draft}
         placeholder={runActive ? "Steer this run — sent when the current turn ends…" : "Message the agent…"}
         rows={2}
         onChange={(e) => setDraft(e.target.value)}
+        onPaste={attachments.onPaste}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
@@ -568,10 +577,21 @@ function Composer({ workstreamId, runActive }: { workstreamId: string; runActive
           }
         }}
       />
+      <AttachmentError message={attachments.error} />
       <div className="composer-actions">
         {sendNote && <span className="hint">{sendNote}</span>}
+        {attachments.dragging && <span className="hint">Drop images to attach</span>}
         <span className="grow" />
-        <button className="btn primary" disabled={sending || !draft.trim()} onClick={() => void send()}>
+        <AttachButton
+          inputRef={attachments.inputRef}
+          onFiles={(files) => void attachments.add(files)}
+          onPick={attachments.openPicker}
+        />
+        <button
+          className="btn primary"
+          disabled={sending || (!draft.trim() && attachments.items.length === 0)}
+          onClick={() => void send()}
+        >
           {sending ? "Sending…" : "Send"}
         </button>
       </div>
@@ -609,6 +629,27 @@ function dedupeSteps(events: StoredEvent[]): Array<{ index: number; message: str
     .sort((a, b) => a[0] - b[0])
     .map(([index, message]) => ({ index, message }));
 }
+
+/** Images recorded with a task or a user message, served by attachment id. */
+function EventAttachments({ attachments }: { attachments?: AttachmentRef[] }) {
+  if (!attachments?.length) return null;
+  return (
+    <div className="event-attachments">
+      {attachments.map((attachment) => (
+        <a
+          key={attachment.id}
+          href={attachmentUrl(attachment.id)}
+          target="_blank"
+          rel="noreferrer"
+          title={`${attachment.name} (${attachment.mimeType})`}
+        >
+          <img src={attachmentUrl(attachment.id)} alt={attachment.name} loading="lazy" />
+        </a>
+      ))}
+    </div>
+  );
+}
+
 
 type ActivityItem =
   | { kind: "event"; event: StoredEvent }
@@ -906,6 +947,7 @@ function renderEvent(event: StoredEvent) {
           <div className="chat-text">
             <Markdown text={String(p.text ?? "")} />
           </div>
+          <EventAttachments attachments={p.attachments} />
         </div>
       );
     case "tool.call":

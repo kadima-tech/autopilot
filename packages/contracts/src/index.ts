@@ -34,6 +34,41 @@ export const Severity = z.enum(["urgent", "normal", "low"]);
 export const AttentionAction = z.enum(["approve", "answer", "inspect", "retry", "merge"]);
 
 /* ------------------------------------------------------------------ */
+/* Attachments                                                         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Images are attached at the moment a task is created or a steering message
+ * is sent. They are stored by the control plane and referenced by id in the
+ * event log, so replaying a workstream does not depend on the browser that
+ * uploaded the image.
+ */
+export const MAX_ATTACHMENTS = 6;
+export const MAX_ATTACHMENT_BYTES = 6 * 1024 * 1024;
+export const MAX_ATTACHMENT_TOTAL_BYTES = 16 * 1024 * 1024;
+
+export const AttachmentRef = z.object({
+  id: Id,
+  name: z.string(),
+  mimeType: z.string(),
+  size: z.number(),
+});
+export type AttachmentRef = z.infer<typeof AttachmentRef>;
+
+/** An attachment plus the base64 payload, sent to the worker with a lease. */
+export interface AttachmentData extends AttachmentRef {
+  data: string;
+}
+
+/** A browser-supplied image: base64 (optionally a data URL), not yet stored. */
+export const ImageAttachmentInput = z.object({
+  name: z.string().min(1).max(200),
+  mimeType: z.string().min(1).max(100),
+  data: z.string().min(1),
+});
+export type ImageAttachmentInput = z.infer<typeof ImageAttachmentInput>;
+
+/* ------------------------------------------------------------------ */
 /* Events                                                              */
 /* ------------------------------------------------------------------ */
 
@@ -58,6 +93,7 @@ export const EventPayloads = {
     objective: z.string().default(""),
     risk: Risk,
     requiresApproval: z.boolean().default(false),
+    attachments: z.array(AttachmentRef).default([]),
   }),
   "routing.decided": z.object({
     taskId: Id,
@@ -145,7 +181,11 @@ export const EventPayloads = {
   }),
   "run.failed": z.object({ runId: Id, error: z.string() }),
   "run.stalled": z.object({ runId: Id, reason: z.string().default("lease expired") }),
-  "user.message": z.object({ runId: Id, text: z.string() }),
+  "user.message": z.object({
+    runId: Id,
+    text: z.string(),
+    attachments: z.array(AttachmentRef).default([]),
+  }),
   "run.cancelled": z.object({ runId: Id, reason: z.string().default("") }),
   "workstream.integrated": z.object({
     branch: z.string(),
@@ -225,11 +265,17 @@ export const CommandPayloads = {
     model: z.string().optional(),
     profileId: z.string().optional(),
     requiresApproval: z.boolean().optional(),
+    attachments: z.array(ImageAttachmentInput).max(MAX_ATTACHMENTS).default([]),
   }),
   "task.retry": z.object({ runId: Id }),
   "run.cancel": z.object({ runId: Id }),
   "run.message": z.object({ runId: Id, text: z.string().min(1) }),
-  "workstream.message": z.object({ workstreamId: Id, text: z.string().min(1) }),
+  // A message may be image-only: the text is optional when an image is attached.
+  "workstream.message": z.object({
+    workstreamId: Id,
+    text: z.string().default(""),
+    attachments: z.array(ImageAttachmentInput).max(MAX_ATTACHMENTS).default([]),
+  }),
   "approval.resolve": z.object({
     approvalId: Id,
     decision: z.enum(["approved", "denied"]),
@@ -966,7 +1012,13 @@ export type ControlToWorker =
       workstreamId: string;
       adapter: string;
       model: string;
-      task: { title: string; objective: string; risk: string };
+      task: {
+        title: string;
+        objective: string;
+        risk: string;
+        /** Images travel with the work, so a worker does not need to call back. */
+        attachments?: AttachmentData[];
+      };
       /**
        * Tools the harness may call while it works. Null when the repository has
        * no review remote, so the prompt never advertises an impossible action.

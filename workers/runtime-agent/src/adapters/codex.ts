@@ -35,6 +35,11 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
     `approval_policy="${approval}"`,
   ];
   if (model) args.push("-m", model);
+  // Codex can attach images natively, which is more reliable than asking it to
+  // read a path. The files are already materialised in the worktree.
+  for (const attachment of ctx.task.attachments ?? []) {
+    if (attachment.path) args.push("--image", attachment.path);
+  }
   args.push(...extraArgs(ctx), prompt);
 
   // Codex keeps auth in CODEX_HOME, so the per-run home links the real one's

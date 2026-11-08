@@ -96,6 +96,24 @@ create table if not exists runs (
   created_at     timestamptz not null default now()
 );
 
+-- Images attached to a task or a steering message. Payloads live in the same
+-- database as the event log so a workstream remains reproducible after a
+-- restart; the data column is base64, which keeps the driver portable between PGlite
+-- (single-file) and Postgres.
+create table if not exists attachments (
+  id             text primary key,
+  workstream_id  text references workstreams(id) on delete cascade,
+  task_id        text references tasks(id) on delete cascade,
+  run_id         text references runs(id) on delete cascade,
+  name           text not null,
+  mime_type      text not null,
+  size           integer not null,
+  data           text not null,
+  created_at     timestamptz not null default now()
+);
+create index if not exists attachments_workstream_idx on attachments (workstream_id);
+create index if not exists attachments_task_idx on attachments (task_id);
+
 -- Session exists only where the harness can actually resume. Absence is
 -- information, not a null to paper over.
 create table if not exists sessions (
