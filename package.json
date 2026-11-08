@@ -8,8 +8,11 @@
     "dev:api": "pnpm --filter @autopilot/api dev",
     "dev:web": "pnpm --filter @autopilot/web dev",
     "dev:worker": "pnpm --filter @autopilot/runtime-agent dev",
+    "app": "pnpm --filter @autopilot/desktop start",
+    "app:build": "pnpm --filter @autopilot/desktop build",
+    "app:bundle": "node apps/desktop/scripts/ensure-electron.mjs && node scripts/bundle-app.mjs",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm --filter @autopilot/api test",
+    "test": "pnpm --filter @autopilot/api test && pnpm --filter @autopilot/desktop test",
     "reset": "node scripts/reset.mjs",
     "shot": "node scripts/shot.mjs",
     "harnesses": "pnpm --filter @autopilot/runtime-agent harnesses"

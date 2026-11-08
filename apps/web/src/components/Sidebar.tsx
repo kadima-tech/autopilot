@@ -15,6 +15,7 @@ const GROUP_LABEL: Record<GroupKey, string> = {
   ready: "Ready to Merge",
   queued: "Queued / Scheduled",
   recent: "Recent",
+  archived: "Archived",
 };
 
 /**
@@ -119,6 +120,8 @@ export function Sidebar({ state, workstreams }: Props) {
   const ready = workstreams.filter((w) => w.status === "ready_to_merge" || w.status === "ready_for_review");
   const queued = workstreams.filter((w) => w.status === "queued");
   const recent = workstreams.filter((w) => w.status === "done" || w.status === "cancelled" || w.status === "failed");
+  const archived =
+    state.projectId === "all" ? state.archived : state.archived.filter((w) => w.projectId === state.projectId);
 
   const online = state.runtimes.filter((r) => r.status === "online").length;
 
@@ -134,12 +137,26 @@ export function Sidebar({ state, workstreams }: Props) {
     ready: ready.length,
     queued: queued.length,
     recent: recent.length,
+    archived: archived.length,
   };
 
   const select = (id: string) => store.set({ selectedId: id });
 
   const toggle = (key: GroupKey) => {
+    // The archive is not part of the snapshot, so refresh the first time it is
+    // opened rather than keeping it in memory for every client forever.
+    if (key === "archived" && !state.groups.archived && !state.archivedLoaded) void store.refreshArchived();
     store.set({ groups: { ...state.groups, [key]: !state.groups[key] } });
+  };
+
+  const archive = async (id: string) => {
+    await postCommand("workstream.archive", { workstreamId: id });
+    void store.refreshArchived();
+  };
+
+  const restore = async (id: string) => {
+    await postCommand("workstream.unarchive", { workstreamId: id });
+    void store.refreshArchived();
   };
 
   const groupHead = (key: GroupKey) => (
@@ -257,6 +274,11 @@ export function Sidebar({ state, workstreams }: Props) {
                       {ws.stats.commits === 1 ? "" : "s"}
                     </span>
                   </span>
+                  <span className="row-actions" onClick={(event) => event.stopPropagation()}>
+                    <button className="btn tiny" title="Archive this branch" onClick={() => void archive(ws.id)}>
+                      <I.IconArchive size={12} />
+                    </button>
+                  </span>
                 </Row>
               ))}
             </div>
@@ -294,6 +316,36 @@ export function Sidebar({ state, workstreams }: Props) {
                   <span className="row-body">
                     <span className="row-title">{ws.title}</span>
                     <span className="row-sub">{ws.status === "done" ? "Merged" : ws.status}</span>
+                  </span>
+                  <span className="row-actions" onClick={(event) => event.stopPropagation()}>
+                    <button className="btn tiny" title="Archive this branch" onClick={() => void archive(ws.id)}>
+                      <I.IconArchive size={12} />
+                    </button>
+                  </span>
+                </Row>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="group">
+          {groupHead("archived")}
+          {state.groups.archived && (
+            <div className="rows">
+              {archived.length === 0 && <div className="empty-note">Nothing archived.</div>}
+              {archived.map((ws) => (
+                <Row key={ws.id} selected={state.selectedId === ws.id} onClick={() => select(ws.id)}>
+                  <span className="row-icon">
+                    <I.IconArchive size={15} />
+                  </span>
+                  <span className="row-body">
+                    <span className="row-title">{ws.title}</span>
+                    <span className="row-sub">{ws.branch}</span>
+                  </span>
+                  <span className="row-actions" onClick={(event) => event.stopPropagation()}>
+                    <button className="btn tiny" title="Restore to the normal lists" onClick={() => void restore(ws.id)}>
+                      Restore
+                    </button>
                   </span>
                 </Row>
               ))}

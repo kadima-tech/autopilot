@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeRequestStatus, StoredEvent, WorkstreamView } from "@autopilot/contracts";
 import { fetchChangeRequest, postCommand, relativeTime } from "../lib/api";
-import type { UiState } from "../lib/store";
+import { store, type UiState } from "../lib/store";
 import { DiffView } from "./DiffView";
+import { Markdown, latestThinkingLine } from "./Markdown";
 import * as I from "./icons";
 
 type Tab = "activity" | "diff" | "plan" | "details";
@@ -25,6 +26,7 @@ function clock(iso: string): string {
 }
 
 function EventIcon({ type }: { type: string }) {
+  if (type === "agent.thinking") return <I.IconSparkles size={14} />;
   if (type.startsWith("git.")) return <I.IconCommit size={14} />;
   if (type.startsWith("test.")) return <I.IconCheck size={14} />;
   if (type.startsWith("tool.")) return <I.IconTerminal size={14} />;
@@ -54,12 +56,17 @@ export function DetailPane({
   const [change, setChange] = useState<ChangeRequestStatus | null>(null);
   const [changeError, setChangeError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [archiveBusy, setArchiveBusy] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const events = useMemo(
     () => (workstream ? state.events.filter((e) => e.workstreamId === workstream.id) : []),
     [state.events, workstream],
   );
+
+  // Consecutive reasoning events are one collapsible unit. Grouping before
+  // render keeps each streaming update as a cheap append instead of a new row.
+  const timeline = useMemo(() => groupTimeline(events), [events]);
 
   useEffect(() => {
     const node = scrollRef.current;
@@ -111,6 +118,19 @@ export function DetailPane({
   const approval = workstream.attentions.find((a) => a.kind === "approval");
 
   const runActive = Boolean(run && ["running", "leased", "queued", "pending_approval"].includes(run.status));
+  const archived = workstream.archived;
+
+  const setArchived = async (next: boolean) => {
+    setArchiveBusy(true);
+    setActionError(null);
+    const res = await postCommand(next ? "workstream.archive" : "workstream.unarchive", { workstreamId: workstream.id });
+    setArchiveBusy(false);
+    if (!res.ok) {
+      setActionError(res.error ?? "Could not update the archive.");
+      return;
+    }
+    void store.refreshArchived();
+  };
 
   const send = async () => {
     const text = draft.trim();
@@ -176,17 +196,19 @@ export function DetailPane({
     }
   };
 
-  const actionLabel = approval
-    ? "Approve"
-    : workstream.status === "ready_to_merge"
-      ? mergedByProvider
-        ? "Merged"
-        : mergeLabel
-      : workstream.status === "failed"
-        ? "Retry"
-        : workstream.status === "running"
-          ? "Cancel"
-          : null;
+  const actionLabel = archived
+    ? null
+    : approval
+      ? "Approve"
+      : workstream.status === "ready_to_merge"
+        ? mergedByProvider
+          ? "Merged"
+          : mergeLabel
+        : workstream.status === "failed"
+          ? "Retry"
+          : workstream.status === "running"
+            ? "Cancel"
+            : null;
   const actionDisabled = workstream.status === "ready_to_merge" && Boolean(mergeBlocker || mergedByProvider);
 
   const steps = dedupeSteps(events);
@@ -199,6 +221,7 @@ export function DetailPane({
             <div className="detail-title">{workstream.title}</div>
             <div className="detail-sub">
               <span className={`pill ${workstream.status}`}>{STATUS_LABEL[workstream.status] ?? workstream.status}</span>
+              {archived && <span className="pill archived">Archived</span>}
               <span className="sep">
                 <span className="mono">{workstream.branch}</span>
               </span>
@@ -222,6 +245,27 @@ export function DetailPane({
               )}
             </div>
           </div>
+          {archived ? (
+            <button
+              className="btn"
+              disabled={archiveBusy}
+              title="Restore to the normal lists"
+              onClick={() => void setArchived(false)}
+            >
+              <I.IconRestore size={13} />
+              {archiveBusy ? "Restoring…" : "Restore"}
+            </button>
+          ) : (
+            <button
+              className="btn"
+              disabled={archiveBusy}
+              title="Hide this workstream and its branch from the lists — history is kept"
+              onClick={() => void setArchived(true)}
+            >
+              <I.IconArchive size={13} />
+              {archiveBusy ? "Archiving…" : "Archive"}
+            </button>
+          )}
           {actionLabel && (
             <button
               className="btn primary"
@@ -244,6 +288,18 @@ export function DetailPane({
       </div>
 
       <div className="detail-body" ref={scrollRef}>
+        {archived && (
+          <div className="banner neutral">
+            <I.IconArchive size={15} />
+            <span style={{ flex: 1 }}>
+              This workstream is archived. It is hidden from the lists and its branch is kept in the repository.
+            </span>
+            <button className="btn tiny" disabled={archiveBusy} onClick={() => void setArchived(false)}>
+              Restore
+            </button>
+          </div>
+        )}
+
         {actionError && (
           <div className="banner">
             <I.IconAlert size={15} />
@@ -265,7 +321,7 @@ export function DetailPane({
           </div>
         )}
 
-        {workstream.status === "needs_action" && approval && (
+        {!archived && workstream.status === "needs_action" && approval && (
           <div className="banner">
             <I.IconShield size={15} />
             <span style={{ flex: 1 }}>
@@ -283,15 +339,19 @@ export function DetailPane({
         {tab === "activity" && (
           <div className="timeline">
             {events.length === 0 && <div className="hint">Waiting for the first event…</div>}
-            {events.map((event) => (
-              <div className="tl-item" key={event.seq}>
-                <div className="tl-gutter">
-                  <EventIcon type={event.type} />
+            {timeline.map((item) =>
+              item.kind === "thinking" ? (
+                <ThinkingBlock key={`thinking-${item.events[0]!.seq}`} events={item.events} />
+              ) : (
+                <div className="tl-item" key={item.event.seq}>
+                  <div className="tl-gutter">
+                    <EventIcon type={item.event.type} />
+                  </div>
+                  <div className="tl-content">{renderEvent(item.event)}</div>
+                  <span className="tl-time">{clock(item.event.createdAt)}</span>
                 </div>
-                <div className="tl-content">{renderEvent(event)}</div>
-                <span className="tl-time">{clock(event.createdAt)}</span>
-              </div>
-            ))}
+              ),
+            )}
           </div>
         )}
 
@@ -389,29 +449,99 @@ export function DetailPane({
       </div>
 
       {/* Chat is the steering surface: one message = one turn, since the
-          harness CLIs are one-shot rather than interactive. */}
-      <div className="composer">
-        <textarea
-          value={draft}
-          placeholder={runActive ? "Steer this run — sent when the current turn ends…" : "Message the agent…"}
-          rows={2}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              void send();
-            }
-          }}
-        />
-        <div className="composer-actions">
-          {sendNote && <span className="hint">{sendNote}</span>}
-          <span className="grow" />
-          <button className="btn primary" disabled={sending || !draft.trim()} onClick={() => void send()}>
-            {sending ? "Sending…" : "Send"}
+          harness CLIs are one-shot rather than interactive. Archived work is
+          read-only until it is restored. */}
+      {!archived && (
+        <div className="composer">
+          <textarea
+            value={draft}
+            placeholder={runActive ? "Steer this run — sent when the current turn ends…" : "Message the agent…"}
+            rows={2}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+          />
+          <div className="composer-actions">
+            {sendNote && <span className="hint">{sendNote}</span>}
+            <span className="grow" />
+            <button className="btn primary" disabled={sending || !draft.trim()} onClick={() => void send()}>
+              {sending ? "Sending…" : "Send"}
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+type TimelineItem =
+  | { kind: "event"; event: StoredEvent }
+  | { kind: "thinking"; events: StoredEvent[] };
+
+function groupTimeline(events: StoredEvent[]): TimelineItem[] {
+  const items: TimelineItem[] = [];
+  for (const event of events) {
+    if (event.type === "agent.thinking") {
+      const previous = items[items.length - 1];
+      if (previous?.kind === "thinking" && previous.events[0]?.runId === event.runId) {
+        previous.events.push(event);
+      } else {
+        items.push({ kind: "thinking", events: [event] });
+      }
+      continue;
+    }
+    items.push({ kind: "event", event });
+  }
+  return items;
+}
+
+/**
+ * Reasoning is scratchpad context, not the answer. It stays collapsed to its
+ * latest line by default and expands in place; consecutive thinking events
+ * share one block so a streamed chain does not flood the timeline.
+ */
+function ThinkingBlock({ events }: { events: StoredEvent[] }) {
+  const [open, setOpen] = useState(false);
+  const text = events
+    .map((event) => String((event.payload as Record<string, unknown>).text ?? ""))
+    .filter((part) => part.trim())
+    .join("\n");
+  const latest = latestThinkingLine(text);
+  const last = events[events.length - 1];
+
+  return (
+    <div className="tl-item thinking-item">
+      <div className="tl-gutter">
+        <I.IconSparkles size={14} />
+      </div>
+      <div className="tl-content">
+        <div className="thinking">
+          <button
+            type="button"
+            className="thinking-head"
+            data-open={open}
+            aria-expanded={open}
+            title={open ? "Collapse thinking" : "Expand thinking"}
+            onClick={() => setOpen((value) => !value)}
+          >
+            <I.IconChevronRight size={12} className="thinking-chevron" />
+            <span className="thinking-label">Thinking</span>
+            <span className="thinking-latest">{latest || "Reasoning…"}</span>
+            {events.length > 1 && <span className="thinking-count">{events.length}</span>}
           </button>
+          {open && (
+            <div className="thinking-body">
+              <Markdown text={text} />
+            </div>
+          )}
         </div>
       </div>
-    </section>
+      <span className="tl-time">{last ? clock(last.createdAt) : ""}</span>
+    </div>
   );
 }
 
@@ -512,15 +642,25 @@ function renderEvent(event: StoredEvent) {
       );
     case "agent.message":
       return (
-        <div>
-                    <div className="msg"><RichText text={p.text} /></div>
+        <div className="msg agent-answer">
+          <Markdown text={String(p.text ?? "")} />
+        </div>
+      );
+    case "agent.thinking":
+      // Thinking is normally grouped before it reaches here; this keeps a
+      // malformed or ungrouped event readable rather than dropping it.
+      return (
+        <div className="msg thinking-fallback">
+          <Markdown text={String(p.text ?? "")} />
         </div>
       );
     case "user.message":
       return (
         <div className="event-line chat-user">
           <span className="chat-badge">You</span>
-          <span style={{ whiteSpace: "pre-wrap" }}>{String(p.text)}</span>
+          <div className="chat-text">
+            <Markdown text={String(p.text ?? "")} />
+          </div>
         </div>
       );
     case "tool.call":
@@ -559,10 +699,8 @@ function renderEvent(event: StoredEvent) {
       );
     case "run.completed":
       return (
-        <div>
-                    <div className="msg" style={{ color: "var(--text)" }}>
-            <RichText text={p.summary || "Run completed."} />
-          </div>
+        <div className="msg agent-answer" style={{ color: "var(--text)" }}>
+          <Markdown text={String(p.summary || "Run completed.")} />
         </div>
       );
     case "run.failed":
@@ -627,6 +765,18 @@ function renderEvent(event: StoredEvent) {
           </span>
         </div>
       );
+    case "workstream.archived":
+      return (
+        <div className="event-line">
+          <span style={{ color: "var(--faint)" }}>Archived · hidden from the lists (branch kept)</span>
+        </div>
+      );
+    case "workstream.unarchived":
+      return (
+        <div className="event-line">
+          <span>Restored to the lists</span>
+        </div>
+      );
     default:
       return (
         <div className="event-line">
@@ -634,21 +784,4 @@ function renderEvent(event: StoredEvent) {
         </div>
       );
   }
-}
-
-function RichText({ text }: { text: string }) {
-  const parts = String(text).split(/(`[^`]+`)/g);
-  return (
-    <>
-      {parts.map((part, index) =>
-        part.startsWith("`") && part.endsWith("`") && part.length > 2 ? (
-          <code key={index} className="inline-code">
-            {part.slice(1, -1)}
-          </code>
-        ) : (
-          <span key={index}>{part}</span>
-        ),
-      )}
-    </>
-  );
 }

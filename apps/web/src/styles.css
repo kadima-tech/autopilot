@@ -85,6 +85,21 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-dim); }
   min-width: 0;
 }
 
+/* The Electron window uses the top bar as its title bar. Interactive children
+   must opt out of the drag region or clicks are swallowed by the window. */
+.topbar button,
+.topbar input,
+.topbar select,
+.topbar a,
+.topbar .tabs,
+.topbar .toolbar {
+  -webkit-app-region: no-drag;
+}
+
+/* With hiddenInset on macOS the traffic lights sit over the top bar; leave
+   room for them instead of letting the first control land underneath. */
+html[data-desktop-platform="darwin"] .topbar { padding-left: 82px; }
+
 .brand {
   display: flex;
   align-items: center;
@@ -160,6 +175,21 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-dim); }
 .btn.tiny { padding: 2px 8px; font-size: 11px; }
 .btn:disabled { opacity: 0.45; cursor: default; }
 .btn:disabled:hover { border-color: var(--line); color: var(--dim); filter: none; }
+
+/* Persistent in-app counterpart to the dock badge / native notification. */
+.btn.attention {
+  color: var(--amber);
+  border-color: #453719;
+  background: #211a0d;
+  font-weight: 600;
+}
+.btn.attention:hover { color: #f0c060; border-color: #5a4720; }
+.btn.attention.urgent {
+  color: #ffb3a6;
+  border-color: #4a2723;
+  background: #241314;
+}
+.btn.attention svg { flex: none; }
 
 .kbd {
   display: inline-flex;
@@ -369,10 +399,17 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-dim); }
   padding: 10px 14px;
   border-bottom: 1px solid var(--line-soft);
   border-left: 2px solid transparent;
+  cursor: pointer;
 }
 
 .ws-item:hover { background: var(--panel); }
 .ws-item[data-selected="true"] { background: var(--panel-2); border-left-color: var(--accent); }
+.ws-item:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+
+.ws-actions { opacity: 0; display: flex; align-items: center; gap: 4px; pointer-events: none; }
+.ws-item:hover .ws-actions,
+.ws-item[data-selected="true"] .ws-actions,
+.ws-actions:focus-within { opacity: 1; pointer-events: auto; }
 
 .ws-top { display: flex; align-items: center; gap: 8px; }
 .ws-title { font-size: 13px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -399,6 +436,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-dim); }
 .pill.done { color: #6fae7a; border-color: #233026; }
 .pill.failed { color: #ff8a72; }
 .pill.cancelled { color: var(--faint); }
+.pill.archived { color: var(--faint); border-style: dashed; }
 
 .detail {
   display: flex;
@@ -475,6 +513,124 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-dim); }
 
 .msg { font-size: 12.5px; color: var(--dim); line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
 .msg strong { color: var(--text); font-weight: 600; }
+
+/* Agent answers are primary content; thinking is deliberately secondary. */
+.agent-answer, .agent-answer .markdown { color: var(--text); }
+.thinking-fallback { color: var(--faint); font-style: italic; }
+
+/* Rendered Markdown: compact enough for a dense activity log. */
+.markdown { font-size: 12.5px; line-height: 1.55; min-width: 0; overflow-wrap: anywhere; }
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child { margin-bottom: 0; }
+.markdown p { margin: 0 0 7px; white-space: pre-wrap; }
+.markdown h1, .markdown h2, .markdown h3, .markdown h4, .markdown h5, .markdown h6 {
+  margin: 13px 0 5px;
+  color: var(--text);
+  line-height: 1.3;
+  font-weight: 600;
+}
+.markdown h1 { font-size: 15.5px; }
+.markdown h2 { font-size: 14.5px; }
+.markdown h3 { font-size: 13.5px; }
+.markdown h4, .markdown h5, .markdown h6 { font-size: 12.5px; }
+.markdown ul, .markdown ol { margin: 3px 0 8px; padding-left: 20px; }
+.markdown li { margin: 2px 0; white-space: pre-wrap; }
+.markdown li::marker { color: var(--faint); }
+.markdown strong { color: var(--text); font-weight: 600; }
+.markdown em { font-style: italic; }
+.markdown del { opacity: 0.72; }
+.markdown a { color: var(--accent); text-decoration: none; }
+.markdown a:hover { text-decoration: underline; }
+.markdown blockquote {
+  margin: 6px 0;
+  padding: 1px 0 1px 10px;
+  border-left: 2px solid var(--line);
+  color: var(--faint);
+}
+.markdown hr { border: none; border-top: 1px solid var(--line); margin: 11px 0; }
+.markdown pre.md-pre {
+  margin: 7px 0;
+  padding: 8px 10px;
+  background: var(--panel);
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  overflow-x: auto;
+  white-space: pre;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.markdown pre.md-pre code {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text);
+  font-size: inherit;
+}
+.markdown table {
+  border-collapse: collapse;
+  margin: 7px 0;
+  display: block;
+  overflow-x: auto;
+  font-size: 12px;
+}
+.markdown th, .markdown td { border: 1px solid var(--line); padding: 4px 8px; }
+.markdown th { color: var(--text); background: var(--panel); font-weight: 600; }
+
+/* Collapsible harness reasoning. The header always shows just the newest line. */
+.thinking { min-width: 0; }
+.thinking-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 3px 7px;
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.012);
+  color: var(--dim);
+  text-align: left;
+}
+.thinking-head:hover { background: var(--panel); border-color: var(--line-soft); }
+.thinking-chevron { flex: none; align-self: center; color: var(--faint); transition: transform 120ms ease; }
+.thinking-head[data-open="true"] .thinking-chevron { transform: rotate(90deg); }
+.thinking-label {
+  flex: none;
+  color: var(--faint);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+.thinking-latest {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+  font-size: 11.5px;
+  font-style: italic;
+}
+.thinking-count {
+  flex: none;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 10px;
+  opacity: 0.8;
+}
+.thinking-body {
+  margin: 3px 0 3px 10px;
+  padding: 4px 10px 2px;
+  border-left: 2px solid var(--line-soft);
+  color: var(--faint);
+  font-size: 12px;
+}
+.thinking-body .markdown { color: var(--faint); font-size: 12px; }
+.thinking-body .markdown strong { color: var(--dim); }
+.chat-text { flex: 1; min-width: 0; }
+.chat-text .markdown { color: var(--text); }
 
 .event-line { display: flex; align-items: baseline; gap: 6px; font-size: 12px; color: var(--dim); }
 .event-line .name { color: var(--text); }
@@ -669,6 +825,12 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-dim); }
   border: 1px solid #3d2220;
   color: #ffb3a6;
   font-size: 12px;
+}
+
+.banner.neutral {
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--dim);
 }
 
 /* Harness detection rows: presence, health, and which adapter drives it. */

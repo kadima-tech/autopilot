@@ -94,6 +94,7 @@ export async function loadWorkstreamView(db: Db, id: string): Promise<Workstream
     prUrl: row.pr_url ?? null,
     prNumber: row.pr_number == null ? null : Number(row.pr_number),
     prProvider: row.pr_provider ?? null,
+    archived: Boolean(row.archived),
     latestRun: latest ? mapRun(latest) : null,
     runCount: Number(countRow?.n ?? 0),
     attentions: attentions.map(mapAttention),
@@ -110,8 +111,14 @@ export async function loadWorkstreamView(db: Db, id: string): Promise<Workstream
   };
 }
 
-export async function listWorkstreamViews(db: Db): Promise<WorkstreamView[]> {
-  const rows = await db.rows<Row>(`select id from workstreams where archived = false order by updated_at desc`);
+/**
+ * Workstreams for the normal lists exclude archived ones. Pass `archived` to
+ * read the archive instead; the two sets are deliberately disjoint.
+ */
+export async function listWorkstreamViews(db: Db, archived = false): Promise<WorkstreamView[]> {
+  const rows = await db.rows<Row>(`select id from workstreams where archived = $1 order by updated_at desc`, [
+    archived,
+  ]);
   const views: WorkstreamView[] = [];
   for (const row of rows) {
     const view = await loadWorkstreamView(db, row.id);

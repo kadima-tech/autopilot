@@ -5,6 +5,10 @@ import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
 const dataDir = path.resolve(root, process.env.DATA_DIR ?? ".data");
+// Ports are configurable so the desktop app — or a second preview instance —
+// can choose a free pair: PORT=3002 DATA_DIR=.data-test WEB_PORT=5181 pnpm dev
+const apiPort = Number(process.env.PORT ?? 3001);
+const webPort = Number(process.env.WEB_PORT ?? 5180);
 const restartFile = path.join(dataDir, "restart.request");
 
 /**
@@ -140,10 +144,10 @@ async function startAll() {
     name: "api",
     args: [path.join(root, "node_modules/tsx/dist/cli.mjs"), "apps/api/src/server.ts"],
     cwd: root,
-    env: { DATA_DIR: dataDir },
+    env: { DATA_DIR: dataDir, PORT: String(apiPort) },
   });
 
-  const healthy = await waitForHealth("http://127.0.0.1:3001/api/health");
+  const healthy = await waitForHealth(`http://127.0.0.1:${apiPort}/api/health`);
   if (!healthy) {
     console.error("[dev] API did not become healthy; aborting");
     return false;
@@ -153,7 +157,7 @@ async function startAll() {
     name: "worker",
     args: [path.join(root, "node_modules/tsx/dist/cli.mjs"), "workers/runtime-agent/src/index.ts"],
     cwd: root,
-    env: { CONTROL_URL: "ws://127.0.0.1:3001/api/worker" },
+    env: { CONTROL_URL: `ws://127.0.0.1:${apiPort}/api/worker` },
   });
 
   start({
@@ -161,21 +165,21 @@ async function startAll() {
     args: [
       path.join(root, "apps/web/node_modules/vite/bin/vite.js"),
       "--port",
-      "5180",
+      String(webPort),
       "--strictPort",
       "--host",
       "127.0.0.1",
     ],
     cwd: path.join(root, "apps/web"),
-    env: {},
+    env: { WEB_PORT: String(webPort), API_TARGET: `http://127.0.0.1:${apiPort}` },
   });
 
   console.log(`[dev] node: ${nodeBin}`);
   console.log();
   console.log("  Autopilot");
   console.log("  ---------------------");
-  console.log("  workbench  http://127.0.0.1:5180");
-  console.log("  api        http://127.0.0.1:3001");
+  console.log(`  workbench  http://127.0.0.1:${webPort}`);
+  console.log(`  api        http://127.0.0.1:${apiPort}`);
   console.log("");
   return true;
 }

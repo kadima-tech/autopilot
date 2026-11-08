@@ -13,6 +13,7 @@ import {
   listHarnessViews,
   listProjectViews,
   listRuntimeViews,
+  listWorkstreamViews,
   loadSnapshot,
   loadWorkstreamView,
 } from "./domain/views";
@@ -128,6 +129,14 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     }),
   );
 
+  app.get(
+    "/api/workstreams",
+    async (req: FastifyRequest<{ Querystring: { archived?: string } }>) => {
+      const archived = req.query.archived === "1" || req.query.archived === "true";
+      return { workstreams: await listWorkstreamViews(db, archived) };
+    },
+  );
+
   app.get("/api/workstreams/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
     const view = await loadWorkstreamView(db, req.params.id);
     if (!view) return reply.code(404).send({ error: "not found" });
@@ -177,6 +186,22 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     const after = Number(req.query.after ?? 0);
     return { events: await store.forWorkstream(req.params.id, after) };
   });
+
+  const setArchived = async (id: string, archived: boolean, reply: FastifyReply) => {
+    const result = await commands.execute(
+      { type: archived ? "workstream.archive" : "workstream.unarchive", payload: { workstreamId: id } },
+      "local-user",
+    );
+    if (!result.ok) return reply.code(400).send(result);
+    return result;
+  };
+
+  app.post("/api/workstreams/:id/archive", async (req: FastifyRequest<{ Params: { id: string } }>, reply) =>
+    setArchived(req.params.id, true, reply),
+  );
+  app.post("/api/workstreams/:id/unarchive", async (req: FastifyRequest<{ Params: { id: string } }>, reply) =>
+    setArchived(req.params.id, false, reply),
+  );
 
   app.get("/api/runs/:id/diff", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
     const run = await db.one<Row>(`select * from runs where id = $1`, [req.params.id]);

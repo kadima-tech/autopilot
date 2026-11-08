@@ -30,12 +30,61 @@ Then open **http://127.0.0.1:5180**.
 
 First boot seeds a `Notes API` project with a real git repository and a local runtime.
 
+### Run it as a desktop app
+
+`pnpm app` opens the same workbench in a native window and starts the local stack
+for you. There is no separate `pnpm dev` step and no browser tab to hunt for.
+
+```sh
+pnpm install
+pnpm app
+```
+
+What the desktop shell adds:
+
+* **It stays available.** Closing the window parks Autopilot in the dock/tray;
+  the API, worker and any running agents keep going. Quit from the app menu or
+  the tray menu when you actually want to stop them.
+* **It comes back from anywhere.** `⌘⇧A` / `Ctrl+Shift+A` is a global shortcut that
+  shows or hides the window. The app menu and tray list the workstreams that
+  need attention, so you can jump straight to one.
+* **Attention reaches you outside the window.** The dock badge and menu-bar/tray
+  title show the number of open attention items, the window title says
+  `n need attention`, and a native notification is posted for items that appear
+  while Autopilot is not focused. Several items found in one poll collapse into
+  one notification; clicking it focuses the app and opens the right workstream.
+  Existing attention is established as a baseline on launch (badge yes, noisy
+  backlog notification no). While the window is focused, the in-app
+  **n need attention** chip is used instead of an OS notification.
+* **Native menu and shortcuts.** New task (`⌘N`), search (`⌘K`), Monitor/Focus
+  (`⌘1`/`⌘2`), sidebar (`⌘B`), Needs Attention (`⌘⇧U`).
+
+The app owns its Chromium profile inside `.data/desktop`, so a second checkout
+does not fight over a singleton lock or leak state into a shared Electron
+profile. It attaches to an already-running complete stack instead of starting a
+second one.
+
+**Double-clickable macOS bundle.** `pnpm app:bundle` builds `dist/Autopilot.app`
+with the app icon and an ad-hoc signature. It is a launcher for this checkout,
+not a self-contained release: it starts the API, worker and Vite app from the
+path recorded in `Contents/Resources/app-config.json`. Keep the checkout and
+its `node_modules` in place, or rebuild after moving it.
+
+Useful desktop environment variables:
+
+```sh
+AUTOPILOT_APP_URL=http://127.0.0.1:5180 pnpm app   # attach, don't start a stack
+AUTOPILOT_API_PORT=3002 AUTOPILOT_WEB_PORT=5181 pnpm app
+AUTOPILOT_NO_NOTIFICATIONS=1 pnpm app              # badge/tray only
+AUTOPILOT_ATTENTION_POLL_MS=2000 pnpm app          # faster attention checks
+```
+
 Other commands:
 
 ```sh
 pnpm reset        # wipe .data (database, repos, worktrees) and start fresh
 pnpm typecheck    # tsc across all packages
-pnpm --filter @autopilot/api test   # node:test suites for pure domain logic
+pnpm test         # API domain tests + desktop attention-diff tests
 pnpm shot <url>   # headless screenshot, used for the image above
 ```
 
@@ -121,6 +170,27 @@ The project bar also carries the view controls:
   `kadima-tech`); repositories without a remote sit under **Local**.
 * Drag a tab to reorder it, or focus it and use **Alt+←/→**. The order is stored on the
   server (`project.reorder`) and survives reloads. Filtering does not scramble hidden tabs.
+
+---
+
+## Archiving work
+
+Finished or abandoned workstreams can be archived instead of deleted. Archiving
+removes the workstream and its branch from every normal list (sidebar groups,
+Work/Monitor lists, ⌘K) while keeping the event log, runs, git worktree and branch
+intact. Use the archive button on a list row or in the detail header; the archived
+item moves to the **Archived** section in the sidebar, where it can be selected or
+restored.
+
+```sh
+curl -X POST localhost:3001/api/workstreams/<id>/archive
+curl -X POST localhost:3001/api/workstreams/<id>/unarchive
+curl -s 'localhost:3001/api/workstreams?archived=1'
+```
+
+The equivalent commands are `workstream.archive` and `workstream.unarchive`, and
+`workstream.archived` / `workstream.unarchived` events keep the flag derivable from
+the log on replay.
 
 ---
 
@@ -332,6 +402,9 @@ Honest list, so nothing here is mistaken for finished work.
 * **Docker Compose is included but unused for now.** The Docker daemon on this machine
   cannot write its containerd metadata store (`input/output error`), so Postgres runs as
   PGlite instead. Set `DATABASE_URL` to use a real Postgres — the SQL is the same.
+* **The desktop bundle is a local launcher.** `pnpm app` works on macOS, Windows and
+  Linux, but `pnpm app:bundle` currently produces a macOS `.app`; it is ad-hoc signed,
+  not notarized, and points at this checkout rather than shipping a copy of it.
 
 ## Troubleshooting
 
@@ -341,3 +414,17 @@ native addons. `scripts/dev.mjs` prefers `~/.n/bin/node`, then Homebrew Node. Ov
 with `AUTOPILOT_NODE=/path/to/node pnpm dev`.
 
 **Ports.** `3001` (api) and `5180` (web) must be free. Web is bound to `127.0.0.1`.
+The desktop app uses the same defaults; override with `AUTOPILOT_API_PORT` /
+`AUTOPILOT_WEB_PORT` if another instance is already running.
+
+**Desktop app says Electron is missing.** The `electron` package's install script may be
+blocked by a restricted environment. `pnpm app` tries to repair from an already-downloaded
+Electron zip; otherwise run `pnpm rebuild electron` with network access.
+
+**No native notifications.** Check macOS System Settings → Notifications → Autopilot
+(in `pnpm app` development mode the app may appear as Electron). The dock/tray badge and
+the in-app attention chip work without notification permission.
+
+**The app cannot create its Chromium sandbox** (containers/CI). For a trusted local
+checkout only, pass extra Chromium flags with
+`AUTOPILOT_ELECTRON_ARGS="--no-sandbox" pnpm app`.

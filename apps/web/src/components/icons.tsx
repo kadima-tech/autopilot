@@ -28,6 +28,13 @@ export const IconSearch = (p: P) => (
   </Svg>
 );
 
+export const IconBell = (p: P) => (
+  <Svg {...p}>
+    <path d="M4.1 11.2V7.5a3.9 3.9 0 0 1 7.8 0v3.7l1.1 1.4H3l1.1-1.4Z" />
+    <path d="M6.7 12.8a1.4 1.4 0 0 0 2.6 0" />
+  </Svg>
+);
+
 export const IconChevron = (p: P) => (
   <Svg {...p}>
     <path d="m4 6 4 4 4-4" />
@@ -61,6 +68,13 @@ export const IconBranch = (p: P) => (
 export const IconChat = (p: P) => (
   <Svg {...p}>
     <path d="M13.5 7.6c0 2.6-2.5 4.7-5.5 4.7-.6 0-1.2-.1-1.7-.2L3 13.3l.9-2.4A4.4 4.4 0 0 1 2.5 7.6C2.5 5 5 2.9 8 2.9s5.5 2.1 5.5 4.7Z" />
+  </Svg>
+);
+
+export const IconSparkles = (p: P) => (
+  <Svg {...p}>
+    <path d="M6.2 2.4 7.1 5.1 9.8 6 7.1 6.9 6.2 9.6 5.3 6.9 2.6 6 5.3 5.1 6.2 2.4Z" />
+    <path d="M11.8 8.8 12.4 10.6 14.2 11.2 12.4 11.8 11.8 13.6 11.2 11.8 9.4 11.2 11.2 10.6 11.8 8.8Z" />
   </Svg>
 );
 
@@ -162,5 +176,21 @@ export const IconStop = (p: P) => (
 export const IconArrowRight = (p: P) => (
   <Svg {...p}>
     <path d="M3.2 8h9.2M9.4 5l3 3-3 3" />
+  </Svg>
+);
+
+export const IconArchive = (p: P) => (
+  <Svg {...p}>
+    <rect x="2.2" y="3.2" width="11.6" height="3.2" rx="1" />
+    <path d="M3.4 6.4v6.2h9.2V6.4" />
+    <path d="M6.3 9.1h3.4" />
+  </Svg>
+);
+
+export const IconRestore = (p: P) => (
+  <Svg {...p}>
+    <rect x="2.2" y="3.2" width="11.6" height="3.2" rx="1" />
+    <path d="M3.4 6.4v6.2h9.2V6.4" />
+    <path d="M8 11.8V7.8M6.3 9.5 8 7.8l1.7 1.7" />
   </Svg>
 );
