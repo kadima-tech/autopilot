@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -10,6 +9,7 @@ import {
   type HarnessUsageWindow,
 } from "@autopilot/contracts";
 import { configLayout } from "./harnesses";
+import { claudeCredentialBlob } from "./claude-credentials";
 
 /**
  * Harness accounts and their allowances.
@@ -189,37 +189,17 @@ async function readJsonFile(file: string): Promise<unknown | null> {
   }
 }
 
-/**
- * macOS keeps Claude Code's OAuth token in the login keychain rather than in
- * the config directory. Reads are best-effort and bounded: an approval prompt
- * cannot be answered by an unattended runtime, so it must time out rather than
- * block the harness scan.
- */
-function readClaudeKeychain(): Promise<string | null> {
-  if (process.platform !== "darwin" || process.env.AUTOPILOT_USAGE_KEYCHAIN === "0") {
-    return Promise.resolve(null);
-  }
-  return new Promise<string | null>((resolve) => {
-    execFile(
-      "security",
-      ["find-generic-password", "-s", "Claude Code-credentials", "-w"],
-      { timeout: 3000, encoding: "utf8", killSignal: "SIGKILL" },
-      (err, stdout) => resolve(err ? null : String(stdout).trim() || null),
-    );
-  });
-}
-
 async function claudeCredentials(dir: string): Promise<ClaudeCredentials | null> {
-  let raw = await readJsonFile(path.join(dir, ".credentials.json"));
-  if (!raw && samePath(dir, path.join(homeDir(), ".claude"))) {
-    const fromKeychain = await readClaudeKeychain();
-    if (fromKeychain) {
-      try {
-        raw = JSON.parse(fromKeychain) as unknown;
-      } catch {
-        raw = null;
-      }
-    }
+  // Read this config directory's own sign-in. On macOS that can be a per-dir
+  // keychain item; on other platforms it is `.credentials.json` inside the dir.
+  // Never fall back to the default account: a variant must not inherit it.
+  const serialized = await claudeCredentialBlob(dir);
+  if (!serialized) return null;
+  let raw: unknown = null;
+  try {
+    raw = JSON.parse(serialized) as unknown;
+  } catch {
+    raw = null;
   }
   const oauth = recordOf(recordOf(raw)?.claudeAiOauth);
   const accessToken = text(oauth?.accessToken);

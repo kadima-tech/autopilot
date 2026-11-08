@@ -103,6 +103,8 @@ export interface UiState {
   projectFilters: ProjectFilters;
   mode: "focus" | "monitor";
   groups: Record<GroupKey, boolean>;
+  /** Harness section is pinned to the bottom of the sidebar and starts closed. */
+  harnessesOpen: boolean;
   paletteOpen: boolean;
   sidebarCollapsed: boolean;
   /** Persisted desktop layout widths, in CSS pixels. */
@@ -132,6 +134,7 @@ const initial: UiState = {
   projectFilters: loadProjectFilters(),
   mode: "focus",
   groups: { needs_action: true, running: true, ready: false, queued: false, recent: false, archived: false },
+  harnessesOpen: false,
   paletteOpen: false,
   sidebarCollapsed: false,
   ...loadPaneLayout(),

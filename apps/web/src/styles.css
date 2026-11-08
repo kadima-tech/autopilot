@@ -271,10 +271,19 @@ html[data-desktop-platform="darwin"] .topbar { padding-left: 82px; }
 
 .search input::placeholder { color: var(--faint); }
 
-.sidebar-scroll { flex: 1; overflow-y: auto; padding-bottom: 8px; }
+.sidebar-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+}
+.sidebar-scroll > .group { flex: none; }
 
 .group { border-top: 1px solid var(--line-soft); }
 .group:first-child { border-top: none; }
+/* Harnesses are a footer: collapsed by default and pinned below the work lists. */
+.group.harnesses { margin-top: auto; }
 
 .group-head {
   display: flex;
@@ -965,8 +974,6 @@ body.resizing * {
 }
 
 /* Harness detection rows: presence, health, and which adapter drives it. */
-.group-head.static { cursor: default; }
-.group-head.static:hover { color: inherit; }
 .harness-row {
   display: flex;
   align-items: flex-start;
@@ -1067,6 +1074,56 @@ body.resizing * {
 .instance-spacer { flex: 1; min-width: 4px; }
 .instance-card .mono-small { margin-top: 3px; }
 .instance-card .usage-note { white-space: normal; }
+.instance-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 8px; }
+.instance-tag.warn { border-style: solid; border-color: #4a3520; color: var(--amber); }
+
+/* A usage problem the user can act on: sign-in is the common, fixable case. */
+.harness-problem {
+  margin-top: 8px;
+  padding: 8px 9px;
+  border: 1px solid #3d2f1d;
+  border-radius: 6px;
+  background: rgba(210, 153, 34, 0.06);
+}
+.harness-command {
+  display: block;
+  margin-top: 7px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--dim);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 11.5px;
+  overflow-x: auto;
+  white-space: pre;
+  user-select: all;
+}
+
+/* Discovery/import controls are relevant, but only once the user wants to add. */
+.harness-add {
+  margin-top: 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: 7px;
+  background: var(--panel-2);
+}
+.harness-add > summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 10px;
+  cursor: pointer;
+  color: var(--dim);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.harness-add > summary:hover { color: var(--text); }
+.harness-add > summary .count { margin-left: auto; }
+.harness-add > .hint,
+.harness-add > .field-row,
+.harness-add > .profile-list,
+.harness-add > .section-title { margin-left: 10px; margin-right: 10px; }
+.harness-add > .section-title:first-of-type { margin-top: 4px; }
+.harness-add > .hint:last-child { margin-bottom: 10px; }
 
 .usage-details { display: flex; flex-direction: column; gap: 5px; margin-top: 7px; }
 .usage-detail-row { display: flex; align-items: center; gap: 8px; color: var(--faint); font-size: 11px; }

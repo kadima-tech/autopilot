@@ -156,6 +156,11 @@ async function writeClipboard(text: string): Promise<boolean> {
   return legacyCopy(text);
 }
 
+/** Public copy used by buttons that are not focused text controls. */
+export async function copyText(text: string): Promise<boolean> {
+  return writeClipboard(text);
+}
+
 function legacyCopy(text: string): boolean {
   const active = document.activeElement;
   const activeSelection =

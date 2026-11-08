@@ -1,6 +1,7 @@
 import type { AttentionItem, HarnessInstance, HarnessView, WorkstreamView } from "@autopilot/contracts";
 import type { ReactNode } from "react";
 import { postCommand } from "../lib/api";
+import { needsSignIn } from "../lib/harness";
 import { store, type GroupKey, type UiState } from "../lib/store";
 import { UsageMeter } from "./HarnessUsage";
 import * as I from "./icons";
@@ -122,7 +123,7 @@ function HarnessInstanceRow({
         <span className="row-title harness-title">
           <span className="harness-label">{title}</span>
           {plan && <span className="plan-badge">{plan}</span>}
-          {!instance.profileId && instance.configPath && <span className="instance-tag">not imported</span>}
+          {needsSignIn(instance.usage) && <span className="instance-tag warn">sign-in needed</span>}
         </span>
         {meta && <span className="row-sub">{meta}</span>}
         <UsageMeter usage={instance.usage} compact />
@@ -149,11 +150,16 @@ export function Sidebar({ state, workstreams }: Props) {
 
   const online = state.runtimes.filter((r) => r.status === "online").length;
 
-  // Only harnesses that exist on a machine are worth sidebar space; the rest of
-  // the catalogue is summarised in one line.
+  // Only harnesses that exist on a machine are worth sidebar space. Rows are
+  // filtered by the control plane to enabled instances (imported configs, or
+  // the ambient config while nothing is imported).
   const present = state.harnesses.filter((h) => h.installed);
-  const harnessTotal = state.harnesses.length;
-  const readyCount = state.harnesses.filter((h) => h.status === "ready").length;
+  const instanceCount = present.reduce((total, harness) => total + (harness.instances?.length ?? 0), 0);
+  const signInCount = present.reduce(
+    (total, harness) =>
+      total + (harness.instances ?? []).filter((instance) => needsSignIn(instance.usage)).length,
+    0,
+  );
 
   const counts: Record<GroupKey, number> = {
     needs_action: attentionRows.length,
@@ -377,41 +383,45 @@ export function Sidebar({ state, workstreams }: Props) {
           )}
         </section>
 
-        {harnessTotal > 0 && (
-          <section className="group harnesses">
-            <div className="group-head static">
-              <span className="chev" />
+        {present.length > 0 && (
+          <section className="group harnesses" data-open={state.harnessesOpen}>
+            <button
+              className="group-head"
+              data-open={state.harnessesOpen}
+              onClick={() => store.set({ harnessesOpen: !state.harnessesOpen })}
+              aria-expanded={state.harnessesOpen}
+            >
+              <span className="chev">
+                <I.IconChevron size={13} />
+              </span>
               <span className="label">Harnesses</span>
-              <span className="count">{readyCount}</span>
-            </div>
-            <div className="rows">
-              {present.length === 0 && <div className="empty-note">None detected on any runtime.</div>}
-              {present.map((h: HarnessView) => {
-                const instances = h.instances ?? [];
-                if (instances.length <= 1) {
-                  const instance = instances[0];
-                  return instance ? (
-                    <HarnessInstanceRow key={instance.id} harness={h} instance={instance} grouped={false} />
-                  ) : null;
-                }
-                return (
-                  <div className="harness-group" key={h.id}>
-                    <div className="harness-group-head">
-                      <span className="harness-group-name">{h.name}</span>
-                      <span className="count">{instances.length}</span>
+              {signInCount > 0 && <span className="count attention">{signInCount}</span>}
+              {instanceCount > 0 && <span className="count">{instanceCount}</span>}
+            </button>
+            {state.harnessesOpen && (
+              <div className="rows">
+                {present.map((h: HarnessView) => {
+                  const instances = h.instances ?? [];
+                  if (instances.length <= 1) {
+                    const instance = instances[0];
+                    return instance ? (
+                      <HarnessInstanceRow key={instance.id} harness={h} instance={instance} grouped={false} />
+                    ) : null;
+                  }
+                  return (
+                    <div className="harness-group" key={h.id}>
+                      <div className="harness-group-head">
+                        <span className="harness-group-name">{h.name}</span>
+                        <span className="count">{instances.length}</span>
+                      </div>
+                      {instances.map((instance) => (
+                        <HarnessInstanceRow key={instance.id} harness={h} instance={instance} grouped />
+                      ))}
                     </div>
-                    {instances.map((instance) => (
-                      <HarnessInstanceRow key={instance.id} harness={h} instance={instance} grouped />
-                    ))}
-                  </div>
-                );
-              })}
-              {harnessTotal > present.length && (
-                <div className="empty-note">
-                  {harnessTotal - present.length} more supported, not installed
-                </div>
-              )}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </section>
         )}
       </div>

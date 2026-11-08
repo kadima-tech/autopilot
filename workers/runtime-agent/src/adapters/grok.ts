@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { applyProfile } from "../profile";
 import { agentToolEnv } from "../tools";
@@ -27,10 +28,15 @@ export const runGrok: Adapter = async (ctx: AdapterContext) => {
   args.push(...extraArgs(ctx));
 
   const ambient = process.env.GROK_HOME || path.join(process.env.HOME ?? "", ".grok");
-  const credentials = [
-    { from: path.join(ambient, "auth.json") },
-    { from: path.join(ambient, "config.toml") },
-  ];
+  // A profile runs as the identity of the directory it was imported from.
+  const profileSource = ctx.profile?.sourcePath;
+  const credentialSource = profileSource && existsSync(profileSource) ? profileSource : ambient;
+  const credentials = ctx.profile
+    ? [{ from: path.join(credentialSource, "auth.json") }]
+    : [
+        { from: path.join(credentialSource, "auth.json") },
+        { from: path.join(credentialSource, "config.toml") },
+      ];
   const { home } = await isolatedHome(ctx.worktree, "grok-home", credentials);
   const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile) : {};
   const toolEnv = await agentToolEnv(ctx);
