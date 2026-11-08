@@ -69,6 +69,9 @@ export function project(events: StoredEvent[]): Projection {
   let integrated = false;
   let archived = false;
   let archivedChanged = false;
+  // Adoption from an external tool is a fallback state only: as soon as a run
+  // exists, the run lifecycle below decides the workstream's state.
+  let imported = false;
   // Review state is derived, not stored: a rebuilt projection must recover the
   // pull request it knows about, exactly like status and stats.
   let changeRequest: { provider: string; number: number; url: string } | null = null;
@@ -132,6 +135,9 @@ export function project(events: StoredEvent[]): Projection {
         break;
       case "workstream.integrated":
         integrated = true;
+        break;
+      case "workstream.imported":
+        imported = true;
         break;
       case "workstream.archived":
         archived = true;
@@ -203,7 +209,11 @@ export function project(events: StoredEvent[]): Projection {
   // Running wins over everything except a still-open attention. A queued
   // follow-up also wins over an earlier completed turn: the branch may already
   // be mergeable, but the workstream's actual state is the run waiting to start.
-  let status: WorkstreamStatus = "queued";
+  //
+  // With no run at all, an imported workstream is "imported", not "queued":
+  // nothing is waiting to start, and claiming otherwise made adopted Conductor
+  // branches look like a stuck queue.
+  let status: WorkstreamStatus = imported ? "imported" : "queued";
   if (integrated) status = "done";
   else if (attentions.length > 0) status = "needs_action";
   else if (some("running") || some("leased")) status = "running";

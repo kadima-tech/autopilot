@@ -46,10 +46,16 @@ async function main() {
   // Imported Conductor projects were previously stored with workspace counts
   // only. Reconcile their open workspaces into workstreams on every boot so an
   // upgrade fixes projects that were imported before this projection existed.
+  // The same pass repairs rows written by the first importer, which had no
+  // history and a placeholder "queued" state.
   try {
-    const synced = await syncConductorWorkspaces(db);
-    if (synced.workstreams > 0) {
-      console.log(`[api] imported ${synced.workstreams} open Conductor workspace(s)`);
+    const synced = await syncConductorWorkspaces(db, async (workstreamId, event) => {
+      await store.append(workstreamId, [event], "system:conductor");
+    });
+    if (synced.workstreams > 0 || synced.repaired > 0) {
+      console.log(
+        `[api] reconciled ${synced.workstreams} new and ${synced.repaired} existing Conductor workspace(s)`,
+      );
     }
   } catch (err) {
     console.warn(

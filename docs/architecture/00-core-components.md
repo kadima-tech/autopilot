@@ -159,6 +159,9 @@ grammar already encodes two decisions worth keeping: **status is a dot plus a la
 color alone**, and **model and project are secondary metadata on the row** — so project
 context is visible without switching tabs.
 
+Branches adopted from Conductor appear in their own `Imported` group between `Running`
+and the review group, because no Autopilot run has happened on them yet.
+
 The frame is fixed early because every other component renders *into* it. It should be
 built against the live event stream from the first commit, even with one fake workstream —
 a shell built on mocked arrays will be rebuilt.

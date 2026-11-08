@@ -6,6 +6,7 @@ import type {
   ConductorImportStatus,
   ConductorProjectCandidate,
   ConductorWorkspaceSummary,
+  EventInput,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { newId } from "./ids";
@@ -468,9 +469,22 @@ export async function loadConductorImportStatus(db: Db): Promise<ConductorImport
 }
 
 export interface ConductorSyncResult {
+  /** Projects whose Conductor counts were refreshed. */
   projects: number;
+  /** Workstreams created by this sync. */
   workstreams: number;
+  /** Existing imported workstreams whose metadata or placeholder state was repaired. */
+  repaired: number;
+  /** Import-history events appended to workstreams that had no timeline yet. */
+  history: number;
 }
+
+/**
+ * Append the import event through the event store, so the projection and any
+ * connected clients see the new history immediately. Sync owns the rows; the
+ * event store owns the log.
+ */
+export type ConductorEventAppender = (workstreamId: string, event: EventInput) => Promise<void>;
 
 /**
  * Import the open workspaces of already-registered Conductor projects as
@@ -479,10 +493,19 @@ export interface ConductorSyncResult {
  * Import is additive and idempotent: a workstream is keyed by
  * (`conductor`, Conductor local id), so editing a project's counts or opening
  * the app again cannot duplicate rows. Closed/archived Conductor workspaces are
- * skipped; a workstream the user archived in Autopilot keeps that decision.
+ * not newly adopted; a workstream the user archived in Autopilot keeps that
+ * decision.
+ *
+ * Sync also repairs rows imported before the projection existed. Those rows
+ * were written with the placeholder status `queued` and no events, so they
+ * never showed the workspace's history and looked like a stuck run. For any
+ * imported workstream with no Autopilot runs we refresh its metadata, move the
+ * placeholder state to `imported`, and append a `workstream.imported` event.
+ * A branch that already has runs is left alone: its history is anchored to it.
  */
 export async function syncConductorWorkspaces(
   db: Db,
+  appendEvent: ConductorEventAppender,
   options: { candidates?: ConductorProjectCandidate[]; projectIds?: string[] } = {},
 ): Promise<ConductorSyncResult> {
   const projectIds = new Set(options.projectIds ?? []);
@@ -493,19 +516,26 @@ export async function syncConductorWorkspaces(
       where p.external_source = 'conductor' and p.external_id is not null`,
   );
   const targets = projectRows.filter((row) => projectIds.size === 0 || projectIds.has(String(row.id)));
-  if (targets.length === 0) return { projects: 0, workstreams: 0 };
+  if (targets.length === 0) return { projects: 0, workstreams: 0, repaired: 0, history: 0 };
 
   let candidates = options.candidates;
   if (!candidates) {
     const status = await loadConductorImportStatus(db);
-    if (!status.available) return { projects: 0, workstreams: 0 };
+    if (!status.available) return { projects: 0, workstreams: 0, repaired: 0, history: 0 };
     candidates = status.candidates;
   }
   const byExternalId = new Map<string, ConductorProjectCandidate>();
   for (const candidate of candidates ?? []) byExternalId.set(candidate.externalId, candidate);
 
+  const pendingHistory: Array<{
+    workstreamId: string;
+    workspace: ConductorWorkspaceSummary;
+    candidate: ConductorProjectCandidate;
+  }> = [];
+
   let projects = 0;
   let workstreams = 0;
+  let repaired = 0;
   await db.tx(async (tx) => {
     for (const project of targets) {
       const candidate = byExternalId.get(String(project.external_id));
@@ -519,13 +549,58 @@ export async function syncConductorWorkspaces(
         [project.id, candidate.workspaceCount, candidate.openWorkspaceCount, candidate.lastActiveAt],
       );
 
+      const existingRows = await tx.rows<Row>(
+        `select w.id, w.external_id, w.title, w.branch, w.base_branch,
+                exists(select 1 from runs r where r.workstream_id = w.id) as has_runs,
+                exists(select 1 from events e where e.workstream_id = w.id) as has_events
+           from workstreams w
+          where w.project_id = $1 and w.external_source = 'conductor'`,
+        [project.id],
+      );
+      const existing = new Map<string, Row>();
+      for (const row of existingRows) existing.set(String(row.external_id), row);
+
       for (const workspace of candidate.workspaces ?? []) {
-        if (!openConductorWorkspace(workspace)) continue;
+        const title = workspace.name || workspace.branch || workspace.id;
+        const branch = workspace.branch || workspace.id;
+        const baseBranch = workspace.baseBranch || candidate.defaultBranch;
+        const current = existing.get(workspace.id);
+
+        // New arrivals follow Conductor: closed workspaces are not adopted.
+        // An existing row is still repaired, though — a workspace the user
+        // imported earlier may have been archived in Conductor since, and its
+        // placeholder state/history must not stay wrong forever.
+        if (!current && !openConductorWorkspace(workspace)) continue;
+
+        if (current) {
+          const hasRuns = Boolean(current.has_runs);
+          const hasEvents = Boolean(current.has_events);
+
+          // Only rows exactly as the first importer left them are repaired:
+          // no runs and no event log. A row with any activity has real history
+          // (and possibly a pending approval); never rewrite that.
+          if (!hasRuns && !hasEvents) {
+            await tx.rows(
+              `update workstreams
+                  set title = $2,
+                      branch = $3,
+                      base_branch = $4,
+                      status = 'imported',
+                      updated_at = coalesce($5::timestamptz, now())
+                where id = $1`,
+              [current.id, title, branch, baseBranch, workspace.updatedAt],
+            );
+            repaired += 1;
+            pendingHistory.push({ workstreamId: String(current.id), workspace, candidate });
+          }
+          continue;
+        }
+
         const inserted = await tx.rows<Row>(
           `insert into workstreams
              (id, project_id, repo_id, title, objective, status, branch, base_branch,
               external_source, external_id, created_at, updated_at)
-           values ($1,$2,$3,$4,'','queued',$5,$6,'conductor',$7,
+           values ($1,$2,$3,$4,'','imported',$5,$6,'conductor',$7,
                    coalesce($8::timestamptz, now()), coalesce($9::timestamptz, now()))
            on conflict (external_source, external_id) do nothing
            returning id`,
@@ -533,18 +608,34 @@ export async function syncConductorWorkspaces(
             newId("ws"),
             project.id,
             project.repo_id ?? null,
-            workspace.name || workspace.branch || workspace.id,
-            workspace.branch || workspace.id,
-            workspace.baseBranch || candidate.defaultBranch,
+            title,
+            branch,
+            baseBranch,
             workspace.id,
             workspace.updatedAt,
             workspace.updatedAt,
           ],
         );
-        if (inserted.length > 0) workstreams += 1;
+        if (inserted.length === 0) continue;
+        workstreams += 1;
+        pendingHistory.push({ workstreamId: String(inserted[0]!.id), workspace, candidate });
       }
     }
   });
 
-  return { projects, workstreams };
+  for (const item of pendingHistory) {
+    await appendEvent(item.workstreamId, {
+      type: "workstream.imported",
+      payload: {
+        source: "conductor",
+        workspaceId: item.workspace.id,
+        workspaceName: item.workspace.name || item.workspace.branch || item.workspace.id,
+        branch: item.workspace.branch || item.workspace.id,
+        baseBranch: item.workspace.baseBranch || item.candidate.defaultBranch,
+        state: item.workspace.state,
+      },
+    });
+  }
+
+  return { projects, workstreams, repaired, history: pendingHistory.length };
 }

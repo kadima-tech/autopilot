@@ -25,6 +25,7 @@ type Tab = "activity" | "diff" | "plan" | "terminal" | "details";
 
 const STATUS_LABEL: Record<string, string> = {
   queued: "Queued",
+  imported: "Imported",
   running: "Running",
   needs_action: "Needs action",
   ready_for_review: "Ready for review",
@@ -52,6 +53,7 @@ function EventIcon({ type }: { type: string }) {
   if (type === "run.failed" || type === "run.stalled") return <I.IconAlert size={14} />;
   if (type === "run.progress") return <I.IconClock size={14} />;
   if (type === "workstream.integrated" || type.startsWith("change.")) return <I.IconBranch size={14} />;
+  if (type === "workstream.imported") return <I.IconLayers size={14} />;
   return <I.IconChat size={14} />;
 }
 
@@ -1016,6 +1018,17 @@ function renderEvent(event: StoredEvent, hasAnswer = false) {
         <div className="event-line">
                     <span>
             Workstream created on <span className="mono">{p.branch}</span>
+          </span>
+        </div>
+      );
+    case "workstream.imported":
+      return (
+        <div className="event-line">
+          <span>
+            Imported from <span className="mono">{String(p.source)}</span> workspace{" "}
+            <span className="mono">{String(p.workspaceName || p.workspaceId)}</span> on{" "}
+            <span className="mono">{String(p.branch)}</span>
+            {p.state ? <span style={{ color: "var(--faint)" }}> · state: {String(p.state)}</span> : null}
           </span>
         </div>
       );

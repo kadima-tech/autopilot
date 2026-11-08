@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
-import type { ConductorProjectCandidate } from "@autopilot/contracts";
+import type { ConductorProjectCandidate, EventInput } from "@autopilot/contracts";
 import type { Db } from "../db";
 import {
   buildConductorCandidates,
@@ -277,10 +277,51 @@ test("readConductorWorkspaces reads branches and archived state from the live ca
   }
 });
 
-function fakeSyncDb(projectRows: Array<Record<string, any>>) {
-  const inserted = new Set<string>();
+function fakeSyncDb(
+  projectRows: Array<Record<string, any>>,
+  options: {
+    workstreams?: Array<{
+      id?: string;
+      project_id?: string;
+      external_id: string;
+      title?: string;
+      branch?: string;
+      base_branch?: string;
+      status?: string;
+      has_runs?: boolean;
+    }>;
+    events?: Set<string>;
+  } = {},
+) {
+  const workstreams = new Map<
+    string,
+    {
+      id: string;
+      project_id: string;
+      external_id: string;
+      title: string;
+      branch: string;
+      base_branch: string;
+      status: string;
+      has_runs: boolean;
+    }
+  >();
+  for (const ws of options.workstreams ?? []) {
+    workstreams.set(ws.external_id, {
+      id: ws.id ?? `ws_${ws.external_id}`,
+      project_id: ws.project_id ?? "proj_1",
+      external_id: ws.external_id,
+      title: ws.title ?? ws.external_id,
+      branch: ws.branch ?? "branch",
+      base_branch: ws.base_branch ?? "main",
+      status: ws.status ?? "queued",
+      has_runs: ws.has_runs ?? false,
+    });
+  }
+  const events = options.events ?? new Set<string>();
   const inserts: unknown[][] = [];
   const updates: unknown[][] = [];
+  const workstreamUpdates: unknown[][] = [];
 
   const run = async (sql: string, params: unknown[] = []): Promise<any[]> => {
     if (sql.includes("from projects p")) return projectRows;
@@ -288,12 +329,45 @@ function fakeSyncDb(projectRows: Array<Record<string, any>>) {
       updates.push(params);
       return [];
     }
+    if (sql.includes("from workstreams w")) {
+      return [...workstreams.values()]
+        .filter((ws) => ws.project_id === String(params[0]))
+        .map((ws) => ({
+          id: ws.id,
+          external_id: ws.external_id,
+          title: ws.title,
+          branch: ws.branch,
+          base_branch: ws.base_branch,
+          has_runs: ws.has_runs,
+          has_events: events.has(ws.external_id),
+        }));
+    }
+    if (sql.includes("update workstreams")) {
+      workstreamUpdates.push(params);
+      const ws = [...workstreams.values()].find((row) => row.id === String(params[0]));
+      if (!ws) return [];
+      ws.title = String(params[1]);
+      ws.branch = String(params[2]);
+      ws.base_branch = String(params[3]);
+      ws.status = "imported";
+      return [{ id: ws.id }];
+    }
     if (sql.includes("insert into workstreams")) {
       const externalId = String(params[6] ?? "");
       inserts.push(params);
-      if (inserted.has(externalId)) return [];
-      inserted.add(externalId);
-      return [{ id: params[0] }];
+      if (workstreams.has(externalId)) return [];
+      const created = {
+        id: String(params[0]),
+        project_id: String(params[1]),
+        external_id: externalId,
+        title: String(params[3]),
+        branch: String(params[4]),
+        base_branch: String(params[5]),
+        status: "imported",
+        has_runs: false,
+      };
+      workstreams.set(externalId, created);
+      return [{ id: created.id }];
     }
     return [];
   };
@@ -308,11 +382,20 @@ function fakeSyncDb(projectRows: Array<Record<string, any>>) {
     ...inner,
     tx: async (fn: (db: Db) => Promise<unknown>) => fn(inner),
   } as Db;
-  return { db, inserts, updates };
+
+  /** Stand-in for EventStore.append: records the event and its workstream's history. */
+  const appended: Array<{ workstreamId: string; type: string; payload: unknown }> = [];
+  const appendEvent = async (workstreamId: string, event: EventInput) => {
+    appended.push({ workstreamId, type: event.type, payload: event.payload });
+    const ws = [...workstreams.values()].find((row) => row.id === workstreamId);
+    if (ws) events.add(ws.external_id);
+  };
+
+  return { db, appendEvent, appended, inserts, updates, workstreamUpdates, workstreams, events };
 }
 
-test("syncConductorWorkspaces imports open workspaces idempotently", async () => {
-  const candidate: ConductorProjectCandidate = {
+function syncCandidate(): ConductorProjectCandidate {
+  return {
     externalId: "repo-1",
     name: "admin-ui",
     slug: "admin-ui",
@@ -352,13 +435,17 @@ test("syncConductorWorkspaces imports open workspaces idempotently", async () =>
     existingProjectId: "proj_1",
     reason: null,
   };
+}
+
+test("syncConductorWorkspaces imports open workspaces idempotently", async () => {
+  const candidate = syncCandidate();
   const fake = fakeSyncDb([{ id: "proj_1", external_id: "repo-1", repo_id: "repo_1" }]);
 
-  const first = await syncConductorWorkspaces(fake.db, {
+  const first = await syncConductorWorkspaces(fake.db, fake.appendEvent, {
     candidates: [candidate],
     projectIds: ["proj_1"],
   });
-  assert.deepEqual(first, { projects: 1, workstreams: 1 });
+  assert.deepEqual(first, { projects: 1, workstreams: 1, repaired: 0, history: 1 });
   assert.equal(fake.inserts.length, 1);
   assert.deepEqual(fake.updates[0], [
     "proj_1",
@@ -374,12 +461,125 @@ test("syncConductorWorkspaces imports open workspaces idempotently", async () =>
     "main",
     "w-open",
   ]);
+  // An imported branch has no run waiting: its honest state is "imported".
+  assert.equal(fake.workstreams.get("w-open")?.status, "imported");
+  // The import itself is the first history entry.
+  assert.deepEqual(fake.appended, [
+    {
+      workstreamId: fake.workstreams.get("w-open")!.id,
+      type: "workstream.imported",
+      payload: {
+        source: "conductor",
+        workspaceId: "w-open",
+        workspaceName: "warsaw-v2",
+        branch: "scroll-to-bottom-btn",
+        baseBranch: "main",
+        state: "ready",
+      },
+    },
+  ]);
 
-  // A restart (or a second import) must not duplicate the workspace row.
-  const second = await syncConductorWorkspaces(fake.db, {
+  // A restart (or a second import) must not duplicate the workspace row or its
+  // history entry.
+  const second = await syncConductorWorkspaces(fake.db, fake.appendEvent, {
     candidates: [candidate],
     projectIds: ["proj_1"],
   });
-  assert.deepEqual(second, { projects: 1, workstreams: 0 });
-  assert.equal(fake.inserts.length, 2);
+  assert.deepEqual(second, { projects: 1, workstreams: 0, repaired: 0, history: 0 });
+  assert.equal(fake.inserts.length, 1);
+  assert.equal(fake.appended.length, 1);
+});
+
+test("syncConductorWorkspaces repairs workspaces imported before history was recorded", async () => {
+  const candidate = syncCandidate();
+  const fake = fakeSyncDb([{ id: "proj_1", external_id: "repo-1", repo_id: "repo_1" }], {
+    workstreams: [
+      {
+        id: "ws_old",
+        external_id: "w-open",
+        title: "warsaw-v2",
+        // The old importer wrote a placeholder branch/state and no events.
+        branch: "placeholder",
+        status: "queued",
+      },
+    ],
+  });
+
+  const result = await syncConductorWorkspaces(fake.db, fake.appendEvent, {
+    candidates: [candidate],
+    projectIds: ["proj_1"],
+  });
+
+  assert.deepEqual(result, { projects: 1, workstreams: 0, repaired: 1, history: 1 });
+  const repaired = fake.workstreams.get("w-open")!;
+  assert.equal(repaired.branch, "scroll-to-bottom-btn");
+  assert.equal(repaired.status, "imported");
+  assert.equal(fake.inserts.length, 0);
+  assert.equal(fake.appended.length, 1);
+
+  // Once the event exists the repair is a no-op, so booting repeatedly is safe.
+  const again = await syncConductorWorkspaces(fake.db, fake.appendEvent, {
+    candidates: [candidate],
+    projectIds: ["proj_1"],
+  });
+  assert.deepEqual(again, { projects: 1, workstreams: 0, repaired: 0, history: 0 });
+  assert.equal(fake.appended.length, 1);
+});
+
+test("syncConductorWorkspaces never rewrites a branch that already has runs", async () => {
+  const candidate = syncCandidate();
+  const fake = fakeSyncDb([{ id: "proj_1", external_id: "repo-1", repo_id: "repo_1" }], {
+    workstreams: [
+      {
+        id: "ws_ran",
+        external_id: "w-open",
+        branch: "keep-this-branch",
+        has_runs: true,
+      },
+    ],
+    events: new Set(["w-open"]),
+  });
+
+  const result = await syncConductorWorkspaces(fake.db, fake.appendEvent, {
+    candidates: [candidate],
+    projectIds: ["proj_1"],
+  });
+
+  assert.deepEqual(result, { projects: 1, workstreams: 0, repaired: 0, history: 0 });
+  assert.equal(fake.workstreams.get("w-open")?.branch, "keep-this-branch");
+  assert.equal(fake.workstreamUpdates.length, 0);
+});
+
+test("syncConductorWorkspaces repairs a row even if Conductor archived the workspace later", async () => {
+  const base = syncCandidate();
+  // Only the archived workspace is in this catalog: the open one would be a
+  // new import and is not what this test is about.
+  const candidate = { ...base, workspaces: base.workspaces.filter((workspace) => workspace.archived) };
+  const fake = fakeSyncDb([{ id: "proj_1", external_id: "repo-1", repo_id: "repo_1" }], {
+    workstreams: [
+      {
+        id: "ws_old",
+        external_id: "w-archived",
+        title: "tokyo",
+        branch: "old-experiment",
+        status: "queued",
+      },
+    ],
+  });
+
+  const result = await syncConductorWorkspaces(fake.db, fake.appendEvent, {
+    candidates: [candidate],
+    projectIds: ["proj_1"],
+  });
+
+  assert.deepEqual(result, { projects: 1, workstreams: 0, repaired: 1, history: 1 });
+  assert.equal(fake.workstreams.get("w-archived")?.status, "imported");
+  assert.deepEqual(fake.appended[0]?.payload, {
+    source: "conductor",
+    workspaceId: "w-archived",
+    workspaceName: "tokyo",
+    branch: "old-experiment",
+    baseBranch: "main",
+    state: "archived",
+  });
 });

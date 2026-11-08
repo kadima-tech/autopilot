@@ -24,6 +24,44 @@ const queued = event(1, "run.queued", {
   model: "scripted/deterministic",
 });
 
+test("an imported workstream is idle until Autopilot runs on it", () => {
+  const imported = event(1, "workstream.imported", {
+    source: "conductor",
+    workspaceId: "warsaw-v2",
+    workspaceName: "warsaw-v2",
+    branch: "scroll-to-bottom-btn",
+    baseBranch: "main",
+    state: "ready",
+  });
+
+  // No run is waiting, so the workstream must not claim to be queued.
+  assert.equal(project([imported]).status, "imported");
+
+  // A run on the adopted branch takes over the state as usual.
+  assert.equal(project([imported, queued]).status, "queued");
+});
+
+test("the imported event is part of the contract", () => {
+  const parsed = parseEvent({
+    type: "workstream.imported",
+    payload: {
+      source: "conductor",
+      workspaceId: "warsaw-v2",
+      branch: "scroll-to-bottom-btn",
+      baseBranch: "main",
+    },
+  });
+  assert.equal(parsed.type, "workstream.imported");
+  assert.deepEqual(parsed.payload, {
+    source: "conductor",
+    workspaceId: "warsaw-v2",
+    workspaceName: "",
+    branch: "scroll-to-bottom-btn",
+    baseBranch: "main",
+    state: "",
+  });
+});
+
 test("archive events toggle the projected archived flag", () => {
   const archived = project([queued, event(2, "workstream.archived", { reason: "done with it" })]);
   assert.equal(archived.archived, true);
@@ -157,6 +195,10 @@ test("archive commands and events are part of the contract", () => {
   });
   assert.deepEqual(parseEvent({ type: "workstream.archived", payload: {} }), {
     type: "workstream.archived",
+    payload: {},
+  });
+  assert.deepEqual(parseCommand({ type: "project.syncConductor", payload: {} }), {
+    type: "project.syncConductor",
     payload: {},
   });
 });

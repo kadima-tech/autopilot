@@ -26,6 +26,8 @@ export function ImportProjectsDialog({ open }: Props) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
@@ -34,6 +36,7 @@ export function ImportProjectsDialog({ open }: Props) {
   const load = async () => {
     setLoading(true);
     setError(null);
+    setNote(null);
     try {
       const res = await fetch("/api/import/conductor");
       const data = (await res.json()) as ConductorImportStatus;
@@ -57,11 +60,11 @@ export function ImportProjectsDialog({ open }: Props) {
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) close();
+      if (event.key === "Escape" && !busy && !syncing) close();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, busy]);
+  }, [open, busy, syncing]);
 
   const candidates = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -111,6 +114,7 @@ export function ImportProjectsDialog({ open }: Props) {
     }
     setBusy(true);
     setError(null);
+    setNote(null);
     const res = await postCommand("project.importConductor", {
       externalIds: [...selected],
       includeHidden: false,
@@ -128,17 +132,46 @@ export function ImportProjectsDialog({ open }: Props) {
     close();
   };
 
+  /**
+   * Re-read Conductor and reconcile projects imported by an older build.
+   *
+   * Import is idempotent, but it deliberately skipped already-registered
+   * projects. Those rows could therefore keep the first importer's placeholder
+   * state and empty history forever; this is the explicit repair path.
+   */
+  const resync = async () => {
+    setSyncing(true);
+    setError(null);
+    setNote(null);
+    const res = await postCommand("project.syncConductor", {});
+    setSyncing(false);
+    if (!res.ok) {
+      setError(res.error ?? "The re-sync failed.");
+      return;
+    }
+    await store.refreshSnapshot();
+    const created = Number(res.result?.workstreams ?? 0);
+    const repaired = Number(res.result?.repaired ?? 0);
+    const history = Number(res.result?.history ?? 0);
+    const workspaces = created + repaired;
+    setNote(
+      `Re-synced ${workspaces} workspace${workspaces === 1 ? "" : "s"} — added ${history} history ${
+        history === 1 ? "entry" : "entries"
+      }.`,
+    );
+  };
+
   if (!open) return null;
 
   const counts = status?.counts;
   const importable = (status?.candidates ?? []).filter(selectable).length;
 
   return (
-    <div className="overlay" onMouseDown={(event) => event.target === event.currentTarget && !busy && close()}>
+    <div className="overlay" onMouseDown={(event) => event.target === event.currentTarget && !busy && !syncing && close()}>
       <div className="modal wide import-modal" role="dialog" aria-label="Import from Conductor">
         <div className="modal-head">
           <span>Import from Conductor</span>
-          <button className="icon-btn" onClick={close} disabled={busy} aria-label="Close">
+          <button className="icon-btn" onClick={close} disabled={busy || syncing} aria-label="Close">
             <I.IconX size={14} />
           </button>
         </div>
@@ -241,17 +274,28 @@ export function ImportProjectsDialog({ open }: Props) {
             </>
           )}
 
+          {note && <div className="banner neutral">{note}</div>}
           {error && <div className="banner">{error}</div>}
         </div>
 
         <div className="modal-foot">
-          <button className="btn" onClick={close} disabled={busy}>
+          <button className="btn" onClick={close} disabled={busy || syncing}>
             Cancel
           </button>
+          {status?.available && (counts?.alreadyImported ?? 0) > 0 && (
+            <button
+              className="btn"
+              onClick={() => void resync()}
+              disabled={busy || loading || syncing}
+              title="Re-read Conductor and repair imported workspaces' state and history"
+            >
+              {syncing ? "Re-syncing…" : `Re-sync ${counts?.alreadyImported ?? 0}`}
+            </button>
+          )}
           <button
             className="btn"
             onClick={() => void load()}
-            disabled={loading || busy}
+            disabled={loading || busy || syncing}
             title="Re-read Conductor's catalog"
           >
             Refresh
@@ -259,7 +303,7 @@ export function ImportProjectsDialog({ open }: Props) {
           <button
             className="btn primary"
             onClick={() => void submit()}
-            disabled={busy || loading || !status?.available || selected.size === 0}
+            disabled={busy || loading || syncing || !status?.available || selected.size === 0}
           >
             {busy
               ? "Importing…"
