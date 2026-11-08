@@ -1,7 +1,8 @@
 import { applyProfile } from "../profile";
 import { agentToolEnv } from "../tools";
 import {
-  buildPrompt,
+  buildSystemPrompt,
+  buildTaskPrompt,
   extraArgs,
   failMessage,
   finalizeRun,
@@ -26,13 +27,26 @@ import type { Adapter, AdapterContext } from "./types";
  */
 export const runClaude: Adapter = async (ctx: AdapterContext) => {
   const binary = harnessBinary("claude", "claude");
-  const prompt = buildPrompt(ctx);
+  const prompt = buildTaskPrompt(ctx);
+  // Claude can take the Autopilot rules as a real system prompt, so the task
+  // message stays clean and the rules still lead the session.
+  const systemPrompt = buildSystemPrompt();
   const permissionMode = setting(ctx, "permissionMode") ?? "acceptEdits";
   const model = setting(ctx, "model");
   const allowed = listSetting(ctx, "allowedTools");
   const disallowed = listSetting(ctx, "disallowedTools");
 
-  const args = ["-p", prompt, "--output-format", "stream-json", "--verbose", "--permission-mode", permissionMode];
+  const args = [
+    "-p",
+    prompt,
+    "--append-system-prompt",
+    systemPrompt,
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--permission-mode",
+    permissionMode,
+  ];
   if (model) args.push("--model", model);
   if (allowed.length) args.push("--allowedTools", ...allowed);
   if (disallowed.length) args.push("--disallowedTools", ...disallowed);
