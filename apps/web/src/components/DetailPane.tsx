@@ -71,6 +71,7 @@ export function DetailPane({
   const [changeError, setChangeError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [archiveBusy, setArchiveBusy] = useState(false);
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set<string>());
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const allEvents = useSyncExternalStore(eventLog.subscribe, eventLog.getSnapshot);
@@ -82,7 +83,18 @@ export function DetailPane({
   const steps = useMemo(() => dedupeSteps(events), [events]);
   // Consecutive reasoning events are one collapsible unit. Grouping before
   // render keeps each streaming update as a cheap append instead of a new row.
-  const timeline = useMemo(() => groupTimeline(events), [events]);
+  const runStreaming = workstream?.status === "running" || workstream?.status === "queued";
+  const timeline = useMemo(() => condenseActivity(events, runStreaming), [events, runStreaming]);
+
+  const toggleGroup = (id: string) => {
+    setExpandedGroups((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  const liveGroup = timeline.find((item) => item.kind === "group" && item.live);
 
   useEffect(() => {
     const node = scrollRef.current;
@@ -339,11 +351,15 @@ export function DetailPane({
           <div className="timeline">
             {events.length === 0 && <div className="hint">Waiting for the first event…</div>}
             {timeline.map((item) =>
-              item.kind === "thinking" ? (
-                <ThinkingBlock key={`thinking-${item.events[0]!.seq}`} events={item.events} />
-              ) : (
-                // Memoised so a streaming run only re-renders the row that changed.
+              item.kind === "event" ? (
                 <TimelineRow key={item.event.seq} event={item.event} />
+              ) : (
+                <ActivityGroupRow
+                  key={item.id}
+                  group={item}
+                  open={item.live || expandedGroups.has(item.id)}
+                  onToggle={() => (item.live ? undefined : toggleGroup(item.id))}
+                />
               ),
             )}
           </div>
@@ -592,6 +608,217 @@ function dedupeSteps(events: StoredEvent[]): Array<{ index: number; message: str
   return [...seen.entries()]
     .sort((a, b) => a[0] - b[0])
     .map(([index, message]) => ({ index, message }));
+}
+
+type ActivityItem =
+  | { kind: "event"; event: StoredEvent }
+  | { kind: "group"; id: string; events: StoredEvent[]; live: boolean };
+
+type ActivityGroup = Extract<ActivityItem, { kind: "group" }>;
+
+/**
+ * Events the model emits *while* it works, rather than things it has to say.
+ *
+ * These are folded into one burst so a long run reads as a single changing
+ * line. A message, an approval, or a terminal event ends the burst: it either
+ * needs the user or is the model's answer, so it must not scroll away.
+ */
+const ACTIVITY_EVENT_TYPES = new Set([
+  "run.progress",
+  // Emitted by harnesses that surface reasoning; older branches simply never
+  // see this type, but it belongs on the rolling line when it does arrive.
+  "agent.thinking",
+  "tool.call",
+  "file.changed",
+  "git.commit",
+  "test.result",
+]);
+
+function isActivityEvent(event: StoredEvent): boolean {
+  return ACTIVITY_EVENT_TYPES.has(event.type);
+}
+
+function condenseActivity(events: StoredEvent[], runStreaming: boolean): ActivityItem[] {
+  const items: ActivityItem[] = [];
+  let group: ActivityGroup | null = null;
+
+  for (const event of events) {
+    if (!isActivityEvent(event)) {
+      group = null;
+      items.push({ kind: "event", event });
+      continue;
+    }
+
+    if (!group) {
+      group = {
+        kind: "group",
+        // Pinned to the first event so expanding the burst survives every new
+        // event appended to it.
+        id: `activity:${event.runId ?? "none"}:${event.seq}`,
+        events: [],
+        live: false,
+      };
+      items.push(group);
+    }
+    group.events.push(event);
+  }
+
+  // Only the trailing burst is still happening. Earlier bursts were ended by a
+  // message or lifecycle event and are finished for good.
+  if (group && runStreaming) group.live = true;
+  return items;
+}
+
+// Memoised so a streaming run only re-renders the rows that changed.
+
+function ActivityGroupRow({
+  group,
+  open,
+  onToggle,
+}: {
+  group: ActivityGroup;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const first = group.events[0];
+  const last = group.events[group.events.length - 1];
+  const span = formatDuration(first.createdAt, last.createdAt);
+  const summary = group.live ? "" : summarizeActivity(group.events);
+
+  return (
+    <div className="activity-group" data-live={group.live ? "true" : "false"}>
+      <button
+        type="button"
+        className="activity-summary"
+        aria-expanded={open}
+        title={open ? "Hide full activity" : "Show full activity"}
+        onClick={onToggle}
+      >
+        <span className="activity-chev" data-open={open}>
+          <I.IconChevronRight size={12} />
+        </span>
+        <span className="activity-glyph">
+          {group.live ? (
+            <span className="activity-running">
+              <I.IconRunning size={13} />
+            </span>
+          ) : (
+            <I.IconLayers size={13} />
+          )}
+        </span>
+        <span className="activity-text">
+          {group.live ? (
+            <>
+              <span className="activity-latest">{latestActivity(last)}</span>
+              <span className="activity-meta">{countLabel(activityCount(group.events))}</span>
+            </>
+          ) : (
+            <span className="activity-latest">{summary}</span>
+          )}
+        </span>
+        <span className="activity-time">{span}</span>
+      </button>
+
+      {open && (
+        <div className="activity-rows">
+          {group.events.map((event) => (
+            <TimelineRow key={event.seq} event={event} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function countLabel(count: number): string {
+  return `${count} action${count === 1 ? "" : "s"}`;
+}
+
+/**
+ * Streamed reasoning arrives as many small events. They are one thing the model
+ * did, not one per delta, so the burst is counted as a single action.
+ */
+function activityCount(events: StoredEvent[]): number {
+  let count = 0;
+  let thinking = false;
+  for (const event of events) {
+    if (event.type === "agent.thinking") thinking = true;
+    else count += 1;
+  }
+  return count + (thinking ? 1 : 0);
+}
+
+function summarizeActivity(events: StoredEvent[]): string {
+  // A file can be reported when it is written and again when it is committed;
+  // count paths rather than events so the summary does not inflate the change.
+  const files = new Set<string>();
+  let commits = 0;
+  let tests = 0;
+  let failedTests = 0;
+
+  for (const event of events) {
+    const payload = event.payload as Record<string, any>;
+    if (event.type === "file.changed") {
+      const file = String(payload.path ?? "").trim();
+      if (file) files.add(file);
+    } else if (event.type === "git.commit") commits += 1;
+    else if (event.type === "test.result") {
+      tests += 1;
+      if (payload.status === "failed") failedTests += 1;
+    }
+  }
+
+  const parts = [countLabel(activityCount(events))];
+  if (files.size > 0) parts.push(`${files.size} file${files.size === 1 ? "" : "s"}`);
+  if (commits > 0) parts.push(`${commits} commit${commits === 1 ? "" : "s"}`);
+  if (tests > 0) {
+    parts.push(
+      failedTests > 0
+        ? `${tests} test${tests === 1 ? "" : "s"}, ${failedTests} failed`
+        : `${tests} test${tests === 1 ? "" : "s"} passed`,
+    );
+  }
+  return parts.join(" · ");
+}
+
+/** One short label for the rolling line: the thing happening right now. */
+function latestActivity(event: StoredEvent): string {
+  const payload = event.payload as Record<string, any>;
+
+  switch (event.type) {
+    case "tool.call": {
+      const output = String(payload.output ?? "");
+      const lines = output ? output.split("\n").length : 0;
+      const suffix = lines ? ` · ${lines} lines` : "";
+      return `${payload.ok === false ? "Failed " : ""}${String(payload.name ?? "tool")}${suffix}`;
+    }
+    case "run.progress":
+      return String(payload.message ?? "Working");
+    case "agent.thinking":
+      return latestThinkingLine(String(payload.text ?? ""));
+    case "file.changed":
+      return `${String(payload.path ?? "file")} +${payload.additions ?? 0} −${payload.deletions ?? 0}`;
+    case "git.commit":
+      return `Committed ${String(payload.sha ?? "").slice(0, 7)} · ${String(payload.subject ?? "")}`;
+    case "test.result":
+      return `${String(payload.name ?? "tests")} ${String(payload.status ?? "")}`;
+    default:
+      return event.type;
+  }
+}
+
+/** A reasoning blob can be several paragraphs; the live line wants its tail. */
+
+function formatDuration(from: string, to: string): string {
+  const start = new Date(from).getTime();
+  const end = new Date(to).getTime();
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return "";
+  const seconds = Math.max(1, Math.round((end - start) / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  if (minutes < 60) return rest ? `${minutes}m ${rest}s` : `${minutes}m`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
 function renderEvent(event: StoredEvent) {
