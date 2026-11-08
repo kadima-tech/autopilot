@@ -28,6 +28,13 @@ export const IconSearch = (p: P) => (
   </Svg>
 );
 
+export const IconBell = (p: P) => (
+  <Svg {...p}>
+    <path d="M4.1 11.2V7.5a3.9 3.9 0 0 1 7.8 0v3.7l1.1 1.4H3l1.1-1.4Z" />
+    <path d="M6.7 12.8a1.4 1.4 0 0 0 2.6 0" />
+  </Svg>
+);
+
 export const IconChevron = (p: P) => (
   <Svg {...p}>
     <path d="m4 6 4 4 4-4" />

@@ -1,0 +1,46 @@
+export type DesktopCommand =
+  | "new-task"
+  | "search"
+  | "monitor"
+  | "focus"
+  | "toggle-sidebar"
+  | "attention";
+
+export interface DesktopAttentionState {
+  total: number;
+  urgent: number;
+  items: Array<{
+    key: string;
+    workstreamId: string;
+    workstreamTitle: string;
+    title: string;
+    severity: "urgent" | "normal" | "low";
+    kind: string;
+  }>;
+}
+
+/**
+ * The bridge is injected by the Electron preload. It is optional on purpose:
+ * the same web app still runs in a browser, where these affordances simply do
+ * not exist.
+ */
+export interface DesktopBridge {
+  isDesktop: true;
+  platform: string;
+  /** Resolves with a workstream requested before React mounted, if any. */
+  ready(): Promise<string | null>;
+  onOpenWorkstream(callback: (workstreamId: string) => void): () => void;
+  onCommand(callback: (command: DesktopCommand) => void): () => void;
+  onAttention(callback: (state: DesktopAttentionState) => void): () => void;
+  openExternal(url: string): Promise<boolean>;
+}
+
+declare global {
+  interface Window {
+    autopilotDesktop?: DesktopBridge;
+  }
+}
+
+export function desktopBridge(): DesktopBridge | undefined {
+  return typeof window === "undefined" ? undefined : window.autopilotDesktop;
+}

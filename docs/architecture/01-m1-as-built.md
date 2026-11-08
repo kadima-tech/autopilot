@@ -16,6 +16,7 @@ in M1, plus the decisions that were made while building it.
 | C7 | Worktree isolation & evidence | **Done** | bare mirror + per-run worktree + branch integration + diff |
 | C8 | Identity & approval gate | **Partial** | gate enforced in the command path; no identity/RBAC yet |
 | C9 | Routing slot | **Stub** | `routing.decided` recorded with a deterministic policy |
+| C10 | Desktop shell | **Done** | Electron window owns the local stack, tray/dock, native attention notifications |
 
 Deferred by design: Jev, MCP, project cockpit, PR sync, previews, mobile, multi-account
 usage, Swarm/Portainer deployment.
@@ -47,6 +48,15 @@ rather than an assertion.
 **Approval creates the run row up front.** `task.create` inserts the run in
 `pending_approval`, so a denial cancels a real run (a real event, a real state) instead
 of leaving a dangling task.
+
+**The desktop shell supervises the dev stack, it does not fork the platform.**
+`pnpm app` starts `scripts/dev.mjs` as one child and loads the existing Vite
+workbench. That keeps the update flow, hot reload, and data directory identical
+between browser and app. Attention is polled from `/api/snapshot` in the main
+process (not the renderer), so hidden windows and background-tab throttling
+cannot suppress a notification. The diff is a pure function with `node:test`
+coverage: baseline items only badge, genuinely new items notify once, and a
+resolved item can notify again if it returns.
 
 ## Verified end-to-end
 

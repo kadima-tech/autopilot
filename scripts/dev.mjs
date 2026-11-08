@@ -5,8 +5,8 @@ import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
 const dataDir = path.resolve(root, process.env.DATA_DIR ?? ".data");
-// Ports are configurable so a second (preview) instance can run beside the main
-// one: PORT=3002 DATA_DIR=.data-test WEB_PORT=5181 pnpm dev
+// Ports are configurable so the desktop app — or a second preview instance —
+// can choose a free pair: PORT=3002 DATA_DIR=.data-test WEB_PORT=5181 pnpm dev
 const apiPort = Number(process.env.PORT ?? 3001);
 const webPort = Number(process.env.WEB_PORT ?? 5180);
 const restartFile = path.join(dataDir, "restart.request");
@@ -144,7 +144,7 @@ async function startAll() {
     name: "api",
     args: [path.join(root, "node_modules/tsx/dist/cli.mjs"), "apps/api/src/server.ts"],
     cwd: root,
-    env: { DATA_DIR: dataDir },
+    env: { DATA_DIR: dataDir, PORT: String(apiPort) },
   });
 
   const healthy = await waitForHealth(`http://127.0.0.1:${apiPort}/api/health`);
@@ -171,7 +171,7 @@ async function startAll() {
       "127.0.0.1",
     ],
     cwd: path.join(root, "apps/web"),
-    env: {},
+    env: { WEB_PORT: String(webPort), API_TARGET: `http://127.0.0.1:${apiPort}` },
   });
 
   console.log(`[dev] node: ${nodeBin}`);

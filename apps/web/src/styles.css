@@ -82,6 +82,21 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-dim); }
   -webkit-app-region: drag;
 }
 
+/* The Electron window uses the top bar as its title bar. Interactive children
+   must opt out of the drag region or clicks are swallowed by the window. */
+.topbar button,
+.topbar input,
+.topbar select,
+.topbar a,
+.topbar .tabs,
+.topbar .toolbar {
+  -webkit-app-region: no-drag;
+}
+
+/* With hiddenInset on macOS the traffic lights sit over the top bar; leave
+   room for them instead of letting the first control land underneath. */
+html[data-desktop-platform="darwin"] .topbar { padding-left: 82px; }
+
 .brand {
   display: flex;
   align-items: center;
@@ -154,6 +169,21 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-dim); }
 .btn.primary:hover { filter: brightness(1.08); }
 .btn.danger { color: var(--red); border-color: #482420; }
 .btn.tiny { padding: 2px 8px; font-size: 11px; }
+
+/* Persistent in-app counterpart to the dock badge / native notification. */
+.btn.attention {
+  color: var(--amber);
+  border-color: #453719;
+  background: #211a0d;
+  font-weight: 600;
+}
+.btn.attention:hover { color: #f0c060; border-color: #5a4720; }
+.btn.attention.urgent {
+  color: #ffb3a6;
+  border-color: #4a2723;
+  background: #241314;
+}
+.btn.attention svg { flex: none; }
 
 .kbd {
   display: inline-flex;
