@@ -19,6 +19,9 @@ import { isolatedHome, linkInto } from "./shared";
 import path from "node:path";
 import type { Adapter, AdapterContext } from "./types";
 
+/** Permission presets that never stop to ask a human. */
+const NON_INTERACTIVE_PERMISSION_MODES = new Set(["acceptEdits", "bypassPermissions", "dontAsk", "plan"]);
+
 /**
  * Claude Code.
  *
@@ -35,11 +38,15 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
   // Claude can take the Autopilot rules as a real system prompt, so the task
   // message stays clean and the rules still lead the session.
   const systemPrompt = buildSystemPrompt();
-  // With OpenShell active, the sandbox — not Claude's permission prompt — is
-  // the boundary. Interactive approval modes are unusable in a headless run.
+  // Approvals are decided by the control plane before the run starts. A stored
+  // profile may still carry an old interactive preset (manual/auto); ignore it
+  // rather than queueing a run that can only stop for a prompt nobody can see.
+  const configured = setting(ctx, "permissionMode");
   const permissionMode = openshellEnabled(ctx)
     ? "bypassPermissions"
-    : (setting(ctx, "permissionMode") ?? "acceptEdits");
+    : configured && NON_INTERACTIVE_PERMISSION_MODES.has(configured)
+      ? configured
+      : "acceptEdits";
   const model = setting(ctx, "model");
   const allowed = listSetting(ctx, "allowedTools");
   const disallowed = listSetting(ctx, "disallowedTools");

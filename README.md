@@ -145,6 +145,8 @@ run one workbench at a time or start the preview's Vite separately).
 4. **Trigger the approval gate.** Create a task with risk *High*. It parks in
    *Needs Action* with no run started. Approve it and the run queues; deny it and the
    workstream is cancelled. The gate is enforced on the command path, not in the UI.
+   Retrying the run or sending a follow-up keeps the same gate, and a request cannot
+   switch it off for high or critical risk.
 5. **Break the worker.** Stop the worker process mid-run. After 30s the lease expires,
    the run turns *stalled*, and a Retry item appears. Restart the worker: its late
    writes are rejected with `stale lease epoch` — the fencing token doing its job.
@@ -426,6 +428,23 @@ Codex). Autopilot builds on that rather than inventing a settings schema:
   concurrently, and the harness only sees the one the task selected.
 * **Profiles are harness-bound.** Selecting a Claude profile for an OpenCode run is
   rejected at `task.create` rather than failing inside the harness.
+
+### Approvals belong to Autopilot
+
+A harness has no human attached to a headless run, so its own approval prompt can
+only stall the run (or be silenced with a blanket "allow everything" flag). Autopilot
+therefore owns the decision: high and critical risk tasks, their retries and their
+follow-up runs park in **Needs Action** until the approval record is resolved.
+
+The harness side is non-interactive by construction. OpenCode's non-interactive
+`run` has no approval prompt, Codex and DeepSeek Harness are always started with
+`approval_policy=never`, Antigravity with `--dangerously-skip-permissions` and Grok
+with `--always-approve`; those are no longer per-profile toggles that can leave a run
+waiting for an answer. Claude keeps a tool policy (`acceptEdits`,
+`bypassPermissions`, `dontAsk`, `plan`), but the presets that stop for an approval
+prompt are not offered. Resolving an approval is the only thing that moves a
+`pending_approval` run into the queue, and it uses the adapter the task actually
+routed to.
 
 ### Sandboxed runs with NVIDIA OpenShell
 

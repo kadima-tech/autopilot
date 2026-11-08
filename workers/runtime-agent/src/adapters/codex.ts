@@ -36,6 +36,11 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
     }
   }
   const approval = setting(ctx, "approvalPolicy") ?? "never";
+  // Autopilot's approval gate is authoritative. A stored profile can still carry
+  // a pre-migration approvalPolicy, so report the override instead of honouring it.
+  if (approval !== "never") {
+    ctx.log(`codex: ignoring configured approval policy "${approval}"; approvals are decided by Autopilot`);
+  }
   const model = setting(ctx, "model");
 
   const args = [
@@ -46,9 +51,10 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
     ctx.worktree,
     "-s",
     sandbox,
-    // Codex reads approvals from config; there is nobody to ask in a run.
+    // Autopilot's approval gate has already decided this run may execute. A
+    // Codex approval request would only stall a headless run, so it never asks.
     "-c",
-    `approval_policy="${approval}"`,
+    'approval_policy="never"',
   ];
   if (model) args.push("-m", model);
   // Codex can attach images natively, which is more reliable than asking it to

@@ -1,6 +1,6 @@
 import path from "node:path";
 import { agentToolEnv } from "../tools";
-import { buildPrompt, extraArgs, failMessage, finalizeRun, flagSetting, harnessBinary, runHarness, setting, stateHome } from "./shared";
+import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, runHarness, setting, stateHome } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
 /**
@@ -10,8 +10,9 @@ import type { Adapter, AdapterContext } from "./types";
  * stdout as text rather than a JSON stream, so the parser treats unknown lines
  * as assistant text and only interprets anything that parses as JSON.
  *
- * `--dangerously-skip-permissions` is on by default: an unattended run has
- * nobody to answer a permission prompt, so without it the agent stalls.
+ * `--dangerously-skip-permissions` is always passed: Autopilot's approval gate
+ * has already decided this run may execute, and an unattended run has nobody to
+ * answer a permission prompt.
  */
 export const runAntigravity: Adapter = async (ctx: AdapterContext) => {
   const binary = harnessBinary("antigravity", "agy");
@@ -25,7 +26,7 @@ export const runAntigravity: Adapter = async (ctx: AdapterContext) => {
   const home = await stateHome(ctx.worktree, "agy-home");
   const args = ["-p", prompt, "--mode", mode, "--effort", effort, "--log-file", path.join(home, "agy.log")];
   if (model) args.push("--model", model);
-  if (flagSetting(ctx, "skipPermissions")) args.push("--dangerously-skip-permissions");
+  args.push("--dangerously-skip-permissions");
   args.push(...extraArgs(ctx));
 
   const toolEnv = await agentToolEnv(ctx);

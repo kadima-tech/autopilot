@@ -188,8 +188,9 @@ export function NewTaskDialog({ state }: { state: UiState }) {
           )}
 
           <div className="hint">
-            Every run gets its own git worktree and branch. High and critical risk tasks park in Needs Action until
-            approved.
+            Every run gets its own git worktree and branch. High and critical risk tasks park in Needs
+            Action until approved. Autopilot owns that gate — retries and follow-up runs keep it, and the
+            harness is never asked mid-run.
           </div>
 
           {error && <div className="banner">{error}</div>}

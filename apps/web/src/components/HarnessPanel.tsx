@@ -63,7 +63,10 @@ export function HarnessPanel({ harness }: { harness: HarnessView }) {
       return;
     }
     setEditing(profile.id);
-    setDraft({ ...profile.settings });
+    // Only current catalog fields: a profile imported before a field was
+    // removed must not resend the stale key on save.
+    const known = new Set(harness.settingsFields.map((field) => field.key));
+    setDraft(Object.fromEntries(Object.entries(profile.settings).filter(([key]) => known.has(key))));
     setTouched(new Set());
     setShowAllFields(false);
     setError(null);
