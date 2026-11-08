@@ -176,12 +176,6 @@ export function App() {
           </button>
         ) : null}
 
-        {/* The supplied logo is a lockup (mark + wordmark), so it replaces the
-            text rather than sitting next to it. */}
-        <div className="brand">
-          <img className="brand-logo" src="/logo.webp" alt="Autopilot" />
-        </div>
-
         <ProjectTabs state={state} />
 
         <div className="toolbar">

@@ -101,24 +101,6 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-dim); }
    room for them instead of letting the first control land underneath. */
 html[data-desktop-platform="darwin"] .topbar { padding-left: 82px; }
 
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.2px;
-  color: var(--dim);
-  white-space: nowrap;
-  flex: none;
-}
-
-.brand-logo {
-  height: 20px;
-  width: auto;
-  display: block;
-}
-
 .tabs { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; }
 
 .tab {

@@ -587,9 +587,8 @@ The desktop app uses the same defaults; override with `AUTOPILOT_API_PORT` /
 blocked by a restricted environment. `pnpm app` tries to repair from an already-downloaded
 Electron zip; otherwise run `pnpm rebuild electron` with network access.
 
-**No native notifications.** Check macOS System Settings → Notifications → Autopilot
-(in `pnpm app` development mode the app may appear as Electron). The dock/tray badge and
-the in-app attention chip work without notification permission.
+**No native notifications.** Check macOS System Settings → Notifications → Autopilot.
+The dock/tray badge and the in-app attention chip work without notification permission.
 
 **The app cannot create its Chromium sandbox** (containers/CI). For a trusted local
 checkout only, pass extra Chromium flags with
