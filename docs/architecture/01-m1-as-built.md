@@ -18,8 +18,9 @@ in M1, plus the decisions that were made while building it.
 | C9 | Routing slot | **Stub** | `routing.decided` recorded with a deterministic policy |
 | C10 | Desktop shell | **Done** | Electron window owns the local stack, tray/dock, native attention notifications |
 
-Deferred by design: Jev, MCP, project cockpit, PR sync, previews, mobile, multi-account
-usage, Swarm/Portainer deployment.
+Deferred by design: Jev, MCP, project cockpit, PR webhooks, previews, mobile, multi-account
+usage, Swarm/Portainer deployment. Change-request mergeability is polled rather than
+webhooked.
 
 ## Decisions taken during the build
 

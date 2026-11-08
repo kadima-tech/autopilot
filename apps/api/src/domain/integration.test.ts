@@ -108,3 +108,16 @@ test("a linked change request is never fast-forwarded by a provider that cannot 
   assert.equal(decision.action, "refuse");
   assert.match(decision.reason, /change request/i);
 });
+
+test("a change the provider already merged syncs the mirror instead of merging again", () => {
+  const decision = decideIntegration({
+    capabilities: remoteCaps,
+    hasChangeRequest: true,
+    mergeableState: "merged",
+    localBaseSha: localSha,
+    remoteBaseSha: remoteSha,
+  });
+
+  assert.equal(decision.action, "sync-merged-pr");
+  assert.match(decision.reason, /already merged/i);
+});

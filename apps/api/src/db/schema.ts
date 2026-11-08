@@ -61,6 +61,7 @@ create table if not exists workstreams (
   pr_url       text,
   pr_number    integer,
   pr_provider  text,
+  pr_status    jsonb,
   stats        jsonb not null default '{}'::jsonb,
   archived     boolean not null default false,
   created_at   timestamptz not null default now(),
@@ -248,4 +249,7 @@ export const MIGRATIONS: string[] = [
   `create unique index if not exists projects_external_idx on projects (external_source, external_id)`,
   `create unique index if not exists workstreams_external_idx on workstreams (external_source, external_id)`,
   `alter table leases add column if not exists tool_token text`,
+  // Last provider reading for a linked change request. Mergeability is external
+  // state, so it is cached rather than derived from the event log.
+  `alter table workstreams add column if not exists pr_status jsonb`,
 ];

@@ -1,6 +1,16 @@
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { AttachmentRef, ChangeRequestStatus, StoredEvent, WorkstreamView } from "@autopilot/contracts";
+import {
+  changeRequestBlocker,
+  changeRequestNumber,
+  changeRequestReadiness,
+  isChangeRequestMergeable,
+  type AttachmentRef,
+  type ChangeRequestStatus,
+  type StoredEvent,
+  type WorkstreamView,
+} from "@autopilot/contracts";
 import { attachmentUrl, fetchChangeRequest, postCommand, relativeTime } from "../lib/api";
+import { changeRequestNoun, mostRestrictiveChange, reviewStateDetail, reviewStateLabel } from "../lib/change";
 import { eventLog, store, type UiState } from "../lib/store";
 import { AttachmentError, AttachmentStrip, AttachButton, useAttachments } from "./Attachments";
 import { DiffView } from "./DiffView";
@@ -79,12 +89,14 @@ export function DetailPane({
   const [change, setChange] = useState<ChangeRequestStatus | null>(null);
   const [changeError, setChangeError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [actionNote, setActionNote] = useState<string | null>(null);
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set<string>());
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const allEvents = useSyncExternalStore(eventLog.subscribe, eventLog.getSnapshot);
   const workstreamId = workstream?.id ?? null;
+  const hasChangeLink = Boolean(workstream?.prUrl || workstream?.prNumber != null);
   const events = useMemo(
     () => (workstreamId ? allEvents.filter((e) => e.workstreamId === workstreamId) : []),
     [allEvents, workstreamId],
@@ -113,31 +125,67 @@ export function DetailPane({
     if (node && tab === "activity") node.scrollTop = node.scrollHeight;
   }, [events.length, tab]);
 
-  // Mergeability lives on the provider, not in the event log. Read it when a
-  // change request is selected so a conflicting PR is disabled before a click.
+  // Action feedback belongs to the workstream that produced it, not to every
+  // later status tick (a successful merge immediately changes the status).
+  useEffect(() => {
+    setActionError(null);
+    setActionNote(null);
+  }, [workstream?.id]);
+
+  // Mergeability lives on the provider, not in the event log. Poll it while a
+  // change request is selected so a review blocker or an external merge shows
+  // up without reselecting the workstream, then let the server broadcast keep
+  // the list and sidebar in step.
   useEffect(() => {
     let cancelled = false;
-    setActionError(null);
-    if (!workstream?.prUrl) {
-      setChange(null);
+    let inFlight = false;
+    if (!workstream || !hasChangeLink || workstream.status === "done" || workstream.archived) {
+      setChange(workstream?.changeRequest ?? null);
       setChangeError(null);
       return;
     }
+
+    // Show the last polled state immediately, then confirm it with a live read.
+    setChange(workstream.changeRequest ?? null);
     setChangeError(null);
-    void fetchChangeRequest(workstream.id).then((result) => {
+    const selectedId = workstream.id;
+
+    const load = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      const result = await fetchChangeRequest(selectedId);
+      inFlight = false;
       if (cancelled) return;
       if (result.ok && result.change) {
         setChange(result.change);
         setChangeError(null);
       } else {
-        setChange(null);
+        // Keep the last known provider state: a transient read failure must not
+        // turn a blocked or merged change request back into "unknown".
         setChangeError(result.error ?? "Could not read the change request from the provider.");
       }
-    });
+    };
+
+    void load();
+    const timer = window.setInterval(() => void load(), 15_000);
+    const onFocus = () => void load();
+    window.addEventListener("focus", onFocus);
     return () => {
       cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
     };
-  }, [workstream?.id, workstream?.prUrl, workstream?.status]);
+  }, [workstream?.id, workstream?.prUrl, workstream?.prNumber, workstream?.status, workstream?.archived]);
+
+  // The server's poll is the cross-client source of truth; apply its reading
+  // when it changes so a list refresh cannot leave the detail pane behind.
+  const cachedChange = workstream?.changeRequest ?? null;
+  useEffect(() => {
+    if (cachedChange) {
+      setChange(cachedChange);
+      setChangeError(null);
+    }
+  }, [cachedChange]);
 
   if (!workstream) {
     return (
@@ -179,12 +227,38 @@ export function DetailPane({
   // A local-path "remote" is the mirror itself: there is nothing to push to.
   const reviewable = Boolean(project?.hasRemote) && project?.provider !== "local";
   const canOpenChange =
-    !workstream.prUrl && workstream.status === "ready_to_merge" && providers.length > 0 && reviewable;
-  const changeNoun = (workstream.prProvider ?? providers[0]?.id) === "gitlab" ? "merge request" : "pull request";
-  const mergeLabel = workstream.prUrl ? `Merge ${changeNoun}` : "Merge to main";
-  const mergeBlocker = change ? changeRequestBlocker(change, changeNoun) : null;
-  const mergedByProvider = Boolean(change?.merged);
-  const reviewHint = workstream.prUrl
+    !hasChangeLink && workstream.status === "ready_to_merge" && providers.length > 0 && reviewable;
+  const changeNoun = changeRequestNoun(workstream.prProvider ?? providers[0]?.id);
+  const mergeLabel = hasChangeLink ? `Merge ${changeNoun}` : "Merge to main";
+  // Prefer the live read; fall back to the server's last polled state so a
+  // reopened pane does not briefly claim a blocked PR is mergeable. A `change`
+  // left over from the previously selected workstream is ignored by number.
+  const expectedChangeNumber = changeRequestNumber(workstream.prNumber, workstream.prUrl);
+  const changeMatchesWorkstream =
+    change != null &&
+    (expectedChangeNumber !== null
+      ? change.number === expectedChangeNumber
+      : Boolean(workstream.prUrl) && change.url === workstream.prUrl);
+  const liveChange = mostRestrictiveChange(
+    changeMatchesWorkstream ? change : null,
+    workstream.changeRequest ?? null,
+  );
+  const mergedByProvider = Boolean(liveChange?.merged);
+  const providerMergeable = !hasChangeLink || isChangeRequestMergeable(liveChange);
+  const reviewLabel = reviewStateLabel(liveChange, changeNoun);
+  const reviewDetail = reviewStateDetail(liveChange, changeNoun);
+  const reviewableStatus = workstream.status === "ready_to_merge" || workstream.status === "ready_for_review";
+  const mergeBlocker =
+    hasChangeLink && reviewableStatus
+      ? liveChange
+        ? (changeRequestBlocker(liveChange, changeNoun) ??
+          (changeRequestReadiness(liveChange) === "unknown" ? reviewDetail : null))
+        : (changeError ?? `Checking whether this ${changeNoun} can merge…`)
+      : null;
+  const statusLabel = reviewableStatus
+    ? (reviewLabel ?? (hasChangeLink ? "Checking" : (STATUS_LABEL[workstream.status] ?? workstream.status)))
+    : (STATUS_LABEL[workstream.status] ?? workstream.status);
+  const reviewHint = hasChangeLink
     ? ""
     : workstream.status !== "ready_to_merge"
       ? "Available once a run completes"
@@ -194,20 +268,36 @@ export function DetailPane({
 
   const action = async () => {
     setActionError(null);
+    setActionNote(null);
     if (approval?.approvalId) {
       const res = await postCommand("approval.resolve", { approvalId: approval.approvalId, decision: "approved" });
       if (!res.ok) setActionError(res.error ?? "Could not resolve the approval.");
       return;
     }
     if (workstream.status === "ready_to_merge") {
+      // The disabled attribute is the primary guard; this keeps a keyboard or
+      // stale-render click from sending a merge the provider already blocked.
+      if (mergeBlocker) {
+        setActionError(mergeBlocker);
+        return;
+      }
       const res = await postCommand("workstream.integrate", { workstreamId: workstream.id });
       if (!res.ok) {
         setActionError(res.error ?? "Integration failed.");
         // Re-read mergeability so a provider conflict disables the action
-        // immediately rather than waiting for the next selection.
+        // immediately rather than waiting for the next poll.
         const refreshed = await fetchChangeRequest(workstream.id);
         if (refreshed.ok && refreshed.change) setChange(refreshed.change);
+        return;
       }
+      setActionNote(
+        mergedByProvider
+          ? `Synced local ${workstream.baseBranch} from the merged ${changeNoun}.`
+          : `Merged into ${workstream.baseBranch}.`,
+      );
+      void store.refreshSnapshot();
+      const refreshed = await fetchChangeRequest(workstream.id);
+      if (refreshed.ok && refreshed.change) setChange(refreshed.change);
       return;
     }
     if (run && (workstream.status === "running" || workstream.status === "needs_action")) {
@@ -227,14 +317,17 @@ export function DetailPane({
       ? "Approve"
       : workstream.status === "ready_to_merge"
         ? mergedByProvider
-          ? "Merged"
+          ? `Sync merged ${changeNoun}`
           : mergeLabel
         : workstream.status === "failed"
           ? "Retry"
           : workstream.status === "running"
             ? "Cancel"
             : null;
-  const actionDisabled = workstream.status === "ready_to_merge" && Boolean(mergeBlocker || mergedByProvider);
+  const actionDisabled =
+    !approval &&
+    workstream.status === "ready_to_merge" &&
+    (Boolean(mergeBlocker) || (!mergedByProvider && !providerMergeable));
 
   return (
     <section className="detail">
@@ -243,7 +336,7 @@ export function DetailPane({
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="detail-title">{workstream.title}</div>
             <div className="detail-sub">
-              <span className={`pill ${workstream.status}`}>{STATUS_LABEL[workstream.status] ?? workstream.status}</span>
+              <span className={`pill ${workstream.status}`}>{statusLabel}</span>
               {archived && <span className="pill archived">Archived</span>}
               <span className="sep">
                 <span className="mono">{workstream.branch}</span>
@@ -330,6 +423,20 @@ export function DetailPane({
           </div>
         )}
 
+        {!actionError && actionNote && (
+          <div className="banner neutral">
+            <I.IconCheck size={15} />
+            <span style={{ flex: 1 }}>{actionNote}</span>
+          </div>
+        )}
+
+        {!actionError && !actionNote && mergedByProvider && workstream.status === "ready_to_merge" && reviewDetail && (
+          <div className="banner neutral">
+            <I.IconBranch size={15} />
+            <span style={{ flex: 1 }}>{reviewDetail}</span>
+          </div>
+        )}
+
         {!actionError && mergeBlocker && (
           <div className="banner">
             <I.IconAlert size={15} />
@@ -337,12 +444,15 @@ export function DetailPane({
           </div>
         )}
 
-        {!actionError && !mergeBlocker && changeError && (
-          <div className="banner">
-            <I.IconAlert size={15} />
-            <span style={{ flex: 1 }}>{changeError}</span>
-          </div>
-        )}
+        {!actionError &&
+          !mergeBlocker &&
+          changeError &&
+          (workstream.status === "ready_to_merge" || workstream.status === "ready_for_review") && (
+            <div className="banner">
+              <I.IconAlert size={15} />
+              <span style={{ flex: 1 }}>{changeError}</span>
+            </div>
+          )}
 
         {!archived && workstream.status === "needs_action" && approval && (
           <div className="banner">
@@ -618,23 +728,6 @@ function Composer({ workstreamId, runActive }: { workstreamId: string; runActive
       </div>
     </div>
   );
-}
-
-function changeRequestBlocker(change: ChangeRequestStatus, noun: string): string | null {
-  if (change.merged) return null;
-  const state = (change.mergeableState || "unknown").toLowerCase();
-  const conflict = ["conflicting", "dirty", "cannot_be_merged", "conflict"].includes(state);
-  if (conflict) {
-    return `This ${noun} is conflicting on ${change.provider}; resolve the conflict before merging.`;
-  }
-  if (change.mergeable === false && state !== "unknown") {
-    return `This ${noun} is not mergeable on ${change.provider} (state: ${state}).`;
-  }
-  const mergeable = ["mergeable", "clean", "can_be_merged", "unstable", "behind", "has_hooks"];
-  if (!mergeable.includes(state) && state !== "unknown") {
-    return `This ${noun} is not mergeable on ${change.provider} (state: ${state}).`;
-  }
-  return null;
 }
 
 function dedupeSteps(events: StoredEvent[]): Array<{ index: number; message: string }> {

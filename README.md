@@ -137,7 +137,7 @@ run one workbench at a time or start the preview's Vite separately).
    git -C .data/repos/repo_notes.git worktree list
    ```
    Every run gets its own worktree and branch. Nothing is staged in a shared checkout.
-3. **Merge it.** A completed run lands in *Ready to Merge* with a diff. With no remote,
+3. **Merge it.** A completed run lands in *Review & Merge* with a diff. With no remote,
    *Merge to main* fast-forwards `main` in the bare mirror; with a GitHub/GitLab remote,
    open a pull request first and the action becomes *Merge pull request* and merges the
    real PR/MR. Check the local mirror with
@@ -533,6 +533,13 @@ repository with no change request is refused with "open a pull request first"; t
 provider keeps the fast-forward path. The decision itself lives in the pure
 `domain/integration.ts`, with `node:test` coverage for conflict and behind-remote cases.
 
+The same provider readings are polled in the background (`domain/change-sync.ts`), cached
+on the workstream and broadcast to every client. A PR that becomes conflicting or blocked
+therefore stops advertising itself as ready to merge before the user clicks. If the
+provider reports the PR already merged (for example from the GitHub UI), the mirror is
+fast-forwarded to the merged base and the workstream finishes instead of staying on
+"Ready to merge" forever.
+
 Credentials are detected, never assumed: a missing token is reported in the UI as
 "no credentials — set GITLAB_TOKEN…" rather than failing at push time.
 
@@ -577,9 +584,12 @@ Honest list, so nothing here is mistaken for finished work.
   enforced in the command path; identity is not.
 * **No Jev / routing model.** `routing.decided` is emitted with a deterministic policy.
   The record shape is in place; the classifier is not.
-* **Change-request state is read on demand.** Mergeability is fetched when a change
-  request is selected or integrated; review comments, checks and external merges are not
-  yet streamed via webhooks or polling.
+* **Change-request state is polled.** Mergeability, review blockers and external
+  merges are read from the provider every 30s while a workstream has a linked
+  change request (override with `AUTOPILOT_CHANGE_SYNC_MS`; `0` disables the
+  poll). The answer is cached on the workstream and broadcast over SSE, so the
+  list, sidebar and detail pane cannot disagree about whether a PR can merge.
+  Webhooks are still not implemented.
 * **No previews, MCP, or mobile.** Deliberately deferred — see
   [docs/architecture/00-core-components.md](docs/architecture/00-core-components.md).
 * **Concurrency is per-runtime capacity, not a queue.** A runtime advertises

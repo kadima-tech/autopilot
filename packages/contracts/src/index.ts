@@ -393,6 +393,16 @@ export interface WorkstreamView {
   prUrl: string | null;
   prNumber: number | null;
   prProvider: string | null;
+  /**
+   * Last known provider state for the linked change request.
+   *
+   * Mergeability belongs to the forge, not to the event log: a branch that once
+   * completed can become conflicting or blocked on review. The control plane
+   * polls the provider and puts that state here so every view (list, sidebar,
+   * detail) answers "can this merge?" from the same source. Null means nothing
+   * has been read yet, never "mergeable".
+   */
+  changeRequest?: ChangeRequestStatus | null;
   /** Hidden from the normal lists, but kept so it can be restored. */
   archived: boolean;
   latestRun: RunView | null;
@@ -1020,6 +1030,72 @@ export interface ChangeRequestStatus {
   baseSha: string | null;
   mergeCommitSha: string | null;
 }
+
+/**
+ * The one reading of a provider's mergeability that the UI and the merge
+ * command both use. Forges disagree on vocabulary (GitHub says `dirty`,
+ * GitLab says `cannot_be_merged`); normalising it here keeps them aligned.
+ */
+const CONFLICT_MERGE_STATES = new Set(["conflicting", "dirty", "cannot_be_merged", "conflict"]);
+const MERGEABLE_MERGE_STATES = new Set(["mergeable", "clean", "can_be_merged", "unstable", "behind", "has_hooks"]);
+
+export function isConflictingMergeState(state: string | null | undefined): boolean {
+  return CONFLICT_MERGE_STATES.has((state ?? "").toLowerCase());
+}
+
+export function isMergeableMergeState(state: string | null | undefined): boolean {
+  return MERGEABLE_MERGE_STATES.has((state ?? "").toLowerCase());
+}
+
+export type ChangeRequestReadiness = "merged" | "conflict" | "blocked" | "ready" | "unknown";
+
+/**
+ * Readiness is deliberately conservative: only a state the provider explicitly
+ * calls mergeable is `ready`. A missing/`unknown` answer is never treated as a
+ * green light while the forge recomputes the merge.
+ */
+export function changeRequestReadiness(change: ChangeRequestStatus | null | undefined): ChangeRequestReadiness {
+  if (!change) return "unknown";
+  if (change.merged) return "merged";
+  const state = (change.mergeableState || "unknown").toLowerCase();
+  if (isConflictingMergeState(state)) return "conflict";
+  if (change.mergeable === false) return state === "unknown" ? "unknown" : "blocked";
+  if (isMergeableMergeState(state)) return "ready";
+  if (state === "unknown" || state === "") return "unknown";
+  return "blocked";
+}
+
+export function isChangeRequestMergeable(change: ChangeRequestStatus | null | undefined): boolean {
+  return changeRequestReadiness(change) === "ready";
+}
+
+/** Why the merge action is unavailable, or null when it may proceed. */
+export function changeRequestBlocker(
+  change: ChangeRequestStatus | null | undefined,
+  noun = "change request",
+): string | null {
+  if (!change) return null;
+  const readiness = changeRequestReadiness(change);
+  if (readiness === "merged" || readiness === "ready" || readiness === "unknown") return null;
+  if (readiness === "conflict") {
+    return `This ${noun} is conflicting on ${change.provider}; resolve the conflict before merging.`;
+  }
+  return `This ${noun} is not mergeable on ${change.provider} (state: ${(change.mergeableState || "blocked").toLowerCase()}).`;
+}
+
+/**
+ * The number of a linked PR/MR, preferring the stored number over the URL so a
+ * provider link with a locale prefix still resolves.
+ */
+export function changeRequestNumber(prNumber: number | null | undefined, prUrl: string | null | undefined): number | null {
+  if (prNumber != null) {
+    const number = Number(prNumber);
+    if (Number.isFinite(number) && number > 0) return number;
+  }
+  const match = /(?:pulls?|merge_requests)\/(\d+)/.exec(String(prUrl ?? ""));
+  return match?.[1] ? Number(match[1]) : null;
+}
+
 
 /**
  * A config location found on a machine: an existing harness profile the user

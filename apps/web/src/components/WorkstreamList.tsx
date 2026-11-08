@@ -1,5 +1,6 @@
 import type { WorkstreamView } from "@autopilot/contracts";
 import { postCommand, relativeTime } from "../lib/api";
+import { workstreamReviewLabel } from "../lib/change";
 import { store, type UiState } from "../lib/store";
 import * as I from "./icons";
 
@@ -61,7 +62,9 @@ export function WorkstreamList({ state, workstreams, wide }: Props) {
             }}
           >
             <div className="ws-top">
-              <span className={`pill ${ws.status}`}>{STATUS_LABEL[ws.status] ?? ws.status}</span>
+              <span className={`pill ${ws.status}`}>
+                {workstreamReviewLabel(ws) ?? STATUS_LABEL[ws.status] ?? ws.status}
+              </span>
               <span className="ws-title">{ws.title}</span>
               {ws.source === "conductor" && <span className="tag">conductor</span>}
               {ws.attentions.length > 0 && (
