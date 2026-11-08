@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import {
   MAX_RUN_IMAGES,
   changeRequestNumber,
+  changeRequestReadiness,
   type AttachmentRef,
   type ChangeRequestStatus,
   type CommandInput,
@@ -86,6 +87,10 @@ export class CommandService {
           return await this.resolveApproval(input.payload.approvalId, input.payload.decision, input.payload.note, actorId);
         case "workstream.integrate":
           return await this.integrate(input.payload.workstreamId, actorId);
+        case "workstream.markReady":
+          return await this.markChangeRequestReady(input.payload.workstreamId, actorId);
+        case "workstream.fixConflicts":
+          return await this.fixConflicts(input.payload.workstreamId, actorId);
         case "workstream.archive":
           return await this.setArchived(input.payload.workstreamId, true, actorId);
         case "workstream.unarchive":
@@ -1596,6 +1601,7 @@ export class CommandService {
           ...change,
           state: change.provider === "gitlab" ? "merged" : "closed",
           merged: true,
+          draft: false,
           mergeable: true,
           mergeableState: "merged",
         };
@@ -1617,6 +1623,128 @@ export class CommandService {
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
+  }
+
+  /**
+   * Take a linked draft change request out of draft state.
+   *
+   * Draft is provider state, not a local flag: the forge must be changed before
+   * a merge is even meaningful. The refreshed provider reading is cached on the
+   * workstream so the action button immediately becomes "Merge…" instead of
+   * waiting for the next poll.
+   */
+  private async markChangeRequestReady(workstreamId: string, actorId: string): Promise<CommandResult> {
+    const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
+    if (!ws) return { ok: false, error: "Unknown workstream" };
+    if (!ws.repo_id) return { ok: false, error: "No repository linked to this workstream" };
+    const repo = await this.db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]);
+    if (!repo?.remote_url) return { ok: false, error: "This repository has no remote with a draft change request" };
+    const number = changeRequestNumber(ws.pr_number, ws.pr_url);
+    if (number === null) {
+      return { ok: false, error: "This workstream has a change-request link but no PR/MR number." };
+    }
+
+    const provider = await providerForRemote(repo.remote_url, ws.pr_provider ?? repo.provider ?? null);
+    const providerStatus = await provider.detect();
+    if (!providerStatus.available) {
+      return { ok: false, error: `${provider.label} is unavailable: ${providerStatus.detail}` };
+    }
+    if (!providerStatus.capabilities.changeRequests) {
+      return { ok: false, error: `${provider.label} does not support change requests` };
+    }
+
+    let change: ChangeRequestStatus;
+    try {
+      change = await provider.markChangeRequestReady({
+        repo: { slug: parseRepoSlug(repo.remote_url) ?? repo.name, remoteUrl: repo.remote_url },
+        number,
+      });
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+
+    await this.db.rows(`update workstreams set pr_status = $2::jsonb where id = $1`, [
+      ws.id,
+      JSON.stringify(change),
+    ]);
+    await this.store.append(
+      ws.id,
+      [
+        {
+          type: "change.ready",
+          payload: { provider: change.provider, number: change.number, url: change.url },
+        },
+      ],
+      actorId,
+    );
+
+    return { ok: true, result: { change, message: `Marked ${change.provider} #${change.number} ready for review.` } };
+  }
+
+  /**
+   * Start a follow-up run whose job is to make the branch mergeable again.
+   *
+   * The provider is the authority on whether there is still a conflict: a stale
+   * UI must not send an agent to fix something the forge already resolved. The
+   * agent works on the workstream branch, and the normal completion path pushes
+   * it back to the existing review.
+   */
+  private async fixConflicts(workstreamId: string, actorId: string): Promise<CommandResult> {
+    const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
+    if (!ws) return { ok: false, error: "Unknown workstream" };
+    if (!ws.repo_id) return { ok: false, error: "No repository linked to this workstream" };
+    const repo = await this.db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]);
+    if (!repo?.remote_url) return { ok: false, error: "This repository has no remote change request to fix" };
+    const number = changeRequestNumber(ws.pr_number, ws.pr_url);
+    if (number === null) {
+      return { ok: false, error: "This workstream has no change request; open one before resolving conflicts." };
+    }
+
+    const provider = await providerForRemote(repo.remote_url, ws.pr_provider ?? repo.provider ?? null);
+    const providerStatus = await provider.detect();
+    if (!providerStatus.available) {
+      return { ok: false, error: `${provider.label} is unavailable: ${providerStatus.detail}` };
+    }
+
+    let live: ChangeRequestStatus;
+    try {
+      live = await provider.getChangeRequest(
+        { slug: parseRepoSlug(repo.remote_url) ?? repo.name, remoteUrl: repo.remote_url },
+        number,
+      );
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+    const noun = provider.id === "gitlab" ? "merge request" : "pull request";
+    if (live.merged) {
+      return {
+        ok: false,
+        error: `This ${noun} is already merged; sync the merged change instead.`,
+      };
+    }
+    if (changeRequestReadiness(live) !== "conflict") {
+      return {
+        ok: false,
+        error: `The provider no longer reports a conflict (state: ${live.mergeableState || "unknown"}).`,
+      };
+    }
+
+    const base = String(ws.base_branch ?? "main");
+    const prompt = [
+      `The ${noun} #${number} for this workstream conflicts with the latest ${base}.`,
+      `Resolve the conflict on this branch:`,
+      `1. Fetch the latest base with \`git fetch origin ${base}\`.`,
+      `2. Merge \`origin/${base}\` into the current branch and resolve every conflict. Do not rewrite history that is already pushed.`,
+      `3. Run the checks that cover the resolved files and leave the working tree clean.`,
+      `Do not merge the ${noun}. The platform will push the updated branch when this run finishes.`,
+    ].join("\n");
+
+    const started = await this.messageWorkstream(ws.id, prompt, [], actorId, false);
+    if (!started.ok) return started;
+    return {
+      ok: true,
+      result: { ...started.result, conflictFix: true, provider: provider.id, number },
+    };
   }
 
   /**
@@ -1713,6 +1841,7 @@ export class CommandService {
       capabilities,
       hasChangeRequest,
       mergeableState: change?.mergeableState ?? null,
+      draft: change?.draft === true,
       localBaseSha,
       remoteBaseSha,
     });
@@ -1799,6 +1928,7 @@ export class CommandService {
         ...change,
         state: change.provider === "gitlab" ? "merged" : "closed",
         merged: true,
+        draft: false,
         mergeable: true,
         mergeableState: "merged",
         mergeCommitSha: merged.sha ?? targetAfter,

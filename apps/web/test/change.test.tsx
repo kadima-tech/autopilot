@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ChangeRequestStatus, WorkstreamView } from "@autopilot/contracts";
-import { changeRequestNoun, mostRestrictiveChange, reviewStateDetail, reviewStateLabel, workstreamReviewLabel } from "../src/lib/change";
+import {
+  changeRequestNoun,
+  mostRestrictiveChange,
+  reviewStateDetail,
+  reviewStateLabel,
+  workspaceAction,
+  workstreamReviewLabel,
+  type WorkspaceActionInput,
+} from "../src/lib/change";
 
 function change(overrides: Partial<ChangeRequestStatus> = {}): ChangeRequestStatus {
   return {
@@ -96,4 +104,103 @@ test("a row's review label never hides an active run or a finished workstream", 
     workstreamReviewLabel(workstream({ changeRequest: change({ mergeable: true, mergeableState: "blocked" }) })),
     "Blocked",
   );
+});
+
+
+function action(overrides: Partial<WorkspaceActionInput> = {}) {
+  return workspaceAction({
+    status: "ready_to_merge",
+    archived: false,
+    hasApproval: false,
+    hasFailure: false,
+    hasRun: true,
+    hasChangeLink: true,
+    change: change(),
+    changeError: null,
+    noun: "pull request",
+    hasReviewProvider: true,
+    canOpenChange: false,
+    ...overrides,
+  });
+}
+
+test("a draft is labelled as a draft and offers to be marked ready", () => {
+  const draft = change({ draft: true });
+
+  assert.equal(reviewStateLabel(draft, "pull request"), "Draft");
+  assert.match(reviewStateDetail(draft, "pull request") ?? "", /draft/i);
+  assert.equal(workstreamReviewLabel(workstream({ changeRequest: draft })), "Draft");
+
+  const primary = action({ change: draft });
+  assert.equal(primary?.kind, "mark-ready");
+  assert.equal(primary?.label, "Set ready");
+  assert.equal(primary?.disabled, false);
+
+  // Readings cached before the boolean existed still carry GitHub's "draft"
+  // mergeable state; that is enough to offer the same action.
+  const legacy = action({ change: change({ mergeable: true, mergeableState: "draft" }) });
+  assert.equal(legacy?.kind, "mark-ready");
+});
+
+test("the primary action follows the provider state instead of always merging", () => {
+  const ready = action();
+  assert.equal(ready?.kind, "merge");
+  assert.equal(ready?.label, "Merge pull request");
+  assert.equal(ready?.disabled, false);
+
+  const conflicting = action({ change: change({ mergeable: false, mergeableState: "dirty" }) });
+  assert.equal(conflicting?.kind, "fix-conflicts");
+  assert.equal(conflicting?.label, "Fix conflicts");
+  assert.equal(conflicting?.disabled, false);
+
+  const merged = action({ change: change({ merged: true, mergeableState: "merged" }) });
+  assert.equal(merged?.kind, "sync-merged");
+  assert.match(merged?.label ?? "", /sync merged/i);
+
+  const unknown = action({ change: change({ mergeable: null, mergeableState: "unknown" }) });
+  assert.equal(unknown?.kind, "merge");
+  assert.match(unknown?.label ?? "", /checking/i);
+  assert.equal(unknown?.disabled, true);
+
+  const blocked = action({ change: change({ mergeable: false, mergeableState: "blocked" }) });
+  assert.equal(blocked?.disabled, true);
+  assert.match(blocked?.title ?? "", /blocked|not mergeable/i);
+});
+
+test("an unlinked workstream offers the step its repository supports", () => {
+  const local = action({ hasChangeLink: false, change: null, hasReviewProvider: false });
+  assert.equal(local?.kind, "merge");
+  assert.equal(local?.label, "Merge to main");
+
+  const remote = action({
+    hasChangeLink: false,
+    change: null,
+    hasReviewProvider: true,
+    canOpenChange: true,
+  });
+  assert.equal(remote?.kind, "open-change");
+  assert.equal(remote?.label, "Open pull request");
+});
+
+test("archived workstreams and active runs keep their own actions", () => {
+  assert.equal(action({ archived: true }), null);
+
+  const running = action({ status: "running" });
+  assert.equal(running?.kind, "cancel");
+  assert.equal(running?.label, "Cancel");
+
+  const queued = action({ status: "queued" });
+  assert.equal(queued?.kind, "cancel");
+
+  const failed = action({ status: "failed" });
+  assert.equal(failed?.kind, "retry");
+  assert.equal(failed?.label, "Retry");
+
+  const approval = action({ status: "needs_action", hasApproval: true });
+  assert.equal(approval?.kind, "approve");
+  assert.equal(approval?.label, "Approve");
+
+  const failure = action({ status: "needs_action", hasFailure: true });
+  assert.equal(failure?.kind, "retry");
+  assert.equal(failure?.label, "Retry");
 });

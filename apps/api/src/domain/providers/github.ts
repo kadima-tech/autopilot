@@ -163,6 +163,7 @@ class GitHubProvider implements RepoProvider {
       url: String(payload.html_url ?? ""),
       state: String(payload.state ?? "unknown"),
       merged,
+      draft: Boolean(payload.draft),
       mergeable: typeof payload.mergeable === "boolean" ? payload.mergeable : null,
       mergeableState: githubMergeableState(payload, merged),
       headBranch: payload.head?.ref ?? null,
@@ -170,6 +171,64 @@ class GitHubProvider implements RepoProvider {
       baseSha: payload.base?.sha ?? null,
       mergeCommitSha: payload.merge_commit_sha ?? null,
     };
+  }
+
+  /**
+   * GitHub keeps draft state outside the REST pull-request payload and only
+   * exposes the transition through GraphQL. The REST update endpoint ignores a
+   * `draft` field, so a PATCH here would look successful while leaving the PR
+   * in draft — read the node id and use the explicit mutation instead.
+   */
+  async markChangeRequestReady(input: { repo: { slug: string; remoteUrl: string | null }; number: number }): Promise<ChangeRequestStatus> {
+    const slug = parseRepoSlug(input.repo.remoteUrl) ?? input.repo.slug;
+    const [owner, name] = slug.split("/");
+    if (!owner || !name) throw new Error(`Cannot parse the GitHub repository from "${slug}"`);
+    const identity = await this.identity();
+    if (!identity) throw new Error("GitHub is not authenticated");
+
+    const headers = {
+      authorization: `Bearer ${identity.token}`,
+      accept: "application/vnd.github+json",
+      "content-type": "application/json",
+      "user-agent": "autopilot",
+    };
+    const graph = async (query: string, variables: Record<string, unknown>) => {
+      const res = await fetch(`${API}/graphql`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ query, variables }),
+      });
+      const payload = (await res.json().catch(() => ({}))) as {
+        data?: { repository?: { pullRequest?: { id?: string; isDraft?: boolean } | null } | null };
+        errors?: Array<{ message?: string }>;
+      };
+      if (!res.ok || payload.errors?.length) {
+        const detail = payload.errors?.[0]?.message ?? `HTTP ${res.status}`;
+        throw new Error(`GitHub refused to update pull request #${input.number}: ${detail}`);
+      }
+      return payload.data?.repository?.pullRequest ?? null;
+    };
+
+    const pull = await graph(
+      `query($owner: String!, $name: String!, $number: Int!) {
+        repository(owner: $owner, name: $name) {
+          pullRequest(number: $number) { id isDraft }
+        }
+      }`,
+      { owner, name, number: input.number },
+    );
+    if (!pull?.id) throw new Error(`GitHub could not find pull request #${input.number} in ${slug}`);
+    if (pull.isDraft !== true) return this.getChangeRequest(input.repo, input.number);
+
+    await graph(
+      `mutation($id: ID!) {
+        markPullRequestReadyForReview(input: { pullRequestId: $id }) {
+          pullRequest { id isDraft }
+        }
+      }`,
+      { id: pull.id },
+    );
+    return this.getChangeRequest(input.repo, input.number);
   }
 
   async mergeChangeRequest(input: MergeChangeRequestInput): Promise<MergeChangeRequestResult> {
@@ -216,6 +275,7 @@ interface GitHubPull {
   html_url?: string;
   state?: string;
   merged?: boolean;
+  draft?: boolean;
   mergeable?: boolean | null;
   mergeable_state?: string | null;
   merge_commit_sha?: string | null;
@@ -226,6 +286,7 @@ interface GitHubPull {
 
 function githubMergeableState(pull: GitHubPull, merged: boolean): string {
   if (merged) return "merged";
+  if (pull.draft) return "draft";
   const raw = (pull.mergeable_state ?? "").toLowerCase();
   if (raw === "dirty" || raw === "conflicting") return "conflicting";
   if (pull.mergeable === false) return raw || "not_mergeable";

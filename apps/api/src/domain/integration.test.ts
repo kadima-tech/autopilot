@@ -20,6 +20,20 @@ test("a conflicting change request is refused and names the conflict", () => {
   assert.match(decision.reason, /conflicting/i);
 });
 
+test("a draft is refused even when the provider calls the branch mergeable", () => {
+  const decision = decideIntegration({
+    capabilities: remoteCaps,
+    hasChangeRequest: true,
+    mergeableState: "clean",
+    draft: true,
+    localBaseSha: localSha,
+    remoteBaseSha: localSha,
+  });
+
+  assert.equal(decision.action, "refuse");
+  assert.match(decision.reason, /draft/i);
+});
+
 test("a dirty provider state is treated as a conflict", () => {
   const decision = decideIntegration({
     capabilities: remoteCaps,

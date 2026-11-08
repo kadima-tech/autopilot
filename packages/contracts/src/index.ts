@@ -284,6 +284,11 @@ export const EventPayloads = {
     head: z.string(),
     base: z.string(),
   }),
+  "change.ready": z.object({
+    provider: z.string(),
+    number: z.number(),
+    url: z.string(),
+  }),
   "change.failed": z.object({
     runId: Id,
     error: z.string(),
@@ -364,6 +369,10 @@ export const CommandPayloads = {
     note: z.string().optional(),
   }),
   "workstream.integrate": z.object({ workstreamId: Id }),
+  /** Mark a draft pull/merge request ready for review. */
+  "workstream.markReady": z.object({ workstreamId: Id }),
+  /** Start a follow-up run that brings the latest base in and resolves conflicts. */
+  "workstream.fixConflicts": z.object({ workstreamId: Id }),
   "workstream.archive": z.object({ workstreamId: Id }),
   "workstream.unarchive": z.object({ workstreamId: Id }),
   "workstream.openChange": z.object({
@@ -1106,6 +1115,12 @@ export interface ChangeRequestStatus {
   /** Provider lifecycle state: open/opened/closed/merged, verbatim. */
   state: string;
   merged: boolean;
+  /**
+   * A draft cannot merge even when the provider reports the branch itself as
+   * mergeable. Optional so cached readings from before draft tracking still
+   * parse; a missing value means "not a draft".
+   */
+  draft?: boolean;
   mergeable: boolean | null;
   /** mergeable | conflicting | blocked | behind | unstable | draft | unknown | merged */
   mergeableState: string;
@@ -1131,16 +1146,24 @@ export function isMergeableMergeState(state: string | null | undefined): boolean
   return MERGEABLE_MERGE_STATES.has((state ?? "").toLowerCase());
 }
 
-export type ChangeRequestReadiness = "merged" | "conflict" | "blocked" | "ready" | "unknown";
+export type ChangeRequestReadiness = "merged" | "draft" | "conflict" | "blocked" | "ready" | "unknown";
+
+/** A draft is not a reviewable change yet, regardless of mergeability. */
+export function isChangeRequestDraft(change: ChangeRequestStatus | null | undefined): boolean {
+  if (!change) return false;
+  return change.draft === true || (change.mergeableState || "").toLowerCase() === "draft";
+}
 
 /**
  * Readiness is deliberately conservative: only a state the provider explicitly
  * calls mergeable is `ready`. A missing/`unknown` answer is never treated as a
- * green light while the forge recomputes the merge.
+ * green light while the forge recomputes the merge, and a draft is never
+ * treated as ready even if the provider says the branch could merge.
  */
 export function changeRequestReadiness(change: ChangeRequestStatus | null | undefined): ChangeRequestReadiness {
   if (!change) return "unknown";
   if (change.merged) return "merged";
+  if (isChangeRequestDraft(change)) return "draft";
   const state = (change.mergeableState || "unknown").toLowerCase();
   if (isConflictingMergeState(state)) return "conflict";
   if (change.mergeable === false) return state === "unknown" ? "unknown" : "blocked";
@@ -1161,6 +1184,9 @@ export function changeRequestBlocker(
   if (!change) return null;
   const readiness = changeRequestReadiness(change);
   if (readiness === "merged" || readiness === "ready" || readiness === "unknown") return null;
+  if (readiness === "draft") {
+    return `This ${noun} is still a draft on ${change.provider}; mark it ready for review before merging.`;
+  }
   if (readiness === "conflict") {
     return `This ${noun} is conflicting on ${change.provider}; resolve the conflict before merging.`;
   }

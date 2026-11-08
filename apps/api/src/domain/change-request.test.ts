@@ -73,6 +73,14 @@ test("a provider conflict is never reported as mergeable", () => {
   assert.match(changeRequestBlocker(conflicting, "pull request") ?? "", /conflicting/i);
 });
 
+test("a draft is not mergeable even when the branch itself is clean", () => {
+  const draft = change({ draft: true, mergeable: true, mergeableState: "clean" });
+
+  assert.equal(changeRequestReadiness(draft), "draft");
+  assert.equal(isChangeRequestMergeable(draft), false);
+  assert.match(changeRequestBlocker(draft, "pull request") ?? "", /draft/i);
+});
+
 test("review blockers are named instead of treated as ready", () => {
   const blocked = change({ mergeable: true, mergeableState: "blocked" });
 

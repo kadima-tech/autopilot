@@ -36,6 +36,7 @@ export function sameChangeRequest(
     left.url === right.url &&
     left.state === right.state &&
     left.merged === right.merged &&
+    Boolean(left.draft) === Boolean(right.draft) &&
     left.mergeable === right.mergeable &&
     left.mergeableState === right.mergeableState &&
     left.headBranch === right.headBranch &&
