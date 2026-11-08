@@ -8,6 +8,7 @@ import type {
   StoredEvent,
   WorkstreamView,
 } from "@autopilot/contracts";
+import { loadPaneLayout, savePaneLayout } from "./paneLayout";
 
 export type GroupKey = "needs_action" | "running" | "ready" | "queued" | "recent" | "archived";
 
@@ -105,6 +106,9 @@ export interface UiState {
   groups: Record<GroupKey, boolean>;
   paletteOpen: boolean;
   sidebarCollapsed: boolean;
+  /** Persisted desktop layout widths, in CSS pixels. */
+  sidebarWidth: number;
+  listWidth: number;
   composerOpen: boolean;
   importOpen: boolean;
   /** Harness id whose settings panel is open. */
@@ -132,6 +136,7 @@ const initial: UiState = {
   groups: { needs_action: true, running: true, ready: false, queued: false, recent: false, archived: false },
   paletteOpen: false,
   sidebarCollapsed: false,
+  ...loadPaneLayout(),
   composerOpen: false,
   importOpen: false,
   harnessOpen: null,
@@ -167,7 +172,14 @@ class Store {
   getSnapshot = () => this.state;
 
   set(patch: Partial<UiState>) {
-    this.state = { ...this.state, ...patch };
+    const previous = this.state;
+    const next = { ...previous, ...patch };
+    this.state = next;
+    // Widths change continuously while dragging; storing the two numbers is
+    // cheap and means a reload or a second window keeps the same layout.
+    if (next.sidebarWidth !== previous.sidebarWidth || next.listWidth !== previous.listWidth) {
+      savePaneLayout({ sidebarWidth: next.sidebarWidth, listWidth: next.listWidth });
+    }
     for (const fn of this.listeners) fn();
   }
 

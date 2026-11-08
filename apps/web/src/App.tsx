@@ -1,20 +1,66 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { AttentionChip } from "./components/AttentionChip";
 import { CommandPalette } from "./components/CommandPalette";
 import { HarnessPanel } from "./components/HarnessPanel";
 import { DetailPane } from "./components/DetailPane";
 import { ImportProjectsDialog } from "./components/ImportProjectsDialog";
 import { NewTaskDialog } from "./components/NewTaskDialog";
+import { PaneResizer } from "./components/PaneResizer";
 import { ProjectTabs } from "./components/ProjectTabs";
 import { Sidebar } from "./components/Sidebar";
 import { UpdateChip } from "./components/UpdateChip";
 import { WorkstreamList } from "./components/WorkstreamList";
 import { desktopBridge } from "./lib/desktop";
+import { clampPaneWidth, PANE_LIMITS } from "./lib/paneLayout";
 import { store } from "./lib/store";
 import * as I from "./components/icons";
 
+/** Keep enough room for the workstream list and a readable detail pane. */
+const MIN_MAIN_WIDTH = 420;
+const MIN_DETAIL_WIDTH = 320;
+
+function useElementWidth(ref: RefObject<HTMLElement | null>): number {
+  const [width, setWidth] = useState(0);
+
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const measure = () => {
+      const next = node.getBoundingClientRect().width;
+      setWidth((previous) => (Math.abs(previous - next) < 0.5 ? previous : next));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [ref]);
+
+  return width;
+}
+
 export function App() {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
+  const bodyWidth = useElementWidth(bodyRef);
+  const mainWidth = useElementWidth(mainRef);
+
+  // A saved width can be too wide for the current window. Clamp it for display
+  // (and for the drag range) without discarding the user's preferred size.
+  const sidebarMax =
+    bodyWidth > 0
+      ? clampPaneWidth(bodyWidth - MIN_MAIN_WIDTH, PANE_LIMITS.sidebar.min, PANE_LIMITS.sidebar.max)
+      : PANE_LIMITS.sidebar.max;
+  const listMax =
+    mainWidth > 0
+      ? clampPaneWidth(mainWidth - MIN_DETAIL_WIDTH, PANE_LIMITS.list.min, PANE_LIMITS.list.max)
+      : PANE_LIMITS.list.max;
+  const sidebarWidth = clampPaneWidth(state.sidebarWidth, PANE_LIMITS.sidebar.min, sidebarMax);
+  const listWidth = clampPaneWidth(state.listWidth, PANE_LIMITS.list.min, listMax);
 
   useEffect(() => {
     store.connect();
@@ -148,18 +194,57 @@ export function App() {
 
       <div
         className="body"
-        style={{ gridTemplateColumns: state.sidebarCollapsed ? "1fr" : "296px 1fr" }}
+        ref={bodyRef}
+        data-sidebar-collapsed={state.sidebarCollapsed}
+        style={{
+          gridTemplateColumns: state.sidebarCollapsed
+            ? "minmax(0, 1fr)"
+            : `${sidebarWidth}px var(--splitter-width) minmax(0, 1fr)`,
+        }}
       >
-        {!state.sidebarCollapsed && <Sidebar state={state} workstreams={visible} />}
+        {!state.sidebarCollapsed && (
+          <>
+            <Sidebar state={state} workstreams={visible} />
+            <PaneResizer
+              label="Resize sidebar"
+              controls="sidebar-pane"
+              value={sidebarWidth}
+              min={PANE_LIMITS.sidebar.min}
+              max={sidebarMax}
+              defaultValue={PANE_LIMITS.sidebar.default}
+              onChange={(width) => store.set({ sidebarWidth: width })}
+            />
+          </>
+        )}
 
-        <main className={`main ${state.mode === "monitor" ? "monitor" : ""}`}>
-          {state.mode === "focus" && <WorkstreamList state={state} workstreams={visible} />}
-          {state.mode === "monitor" && (
-            <div style={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
+        <main
+          className={`main ${state.mode === "monitor" ? "monitor" : ""}`}
+          ref={mainRef}
+          style={
+            state.mode === "focus"
+              ? { gridTemplateColumns: `${listWidth}px var(--splitter-width) minmax(0, 1fr)` }
+              : undefined
+          }
+        >
+          {state.mode === "focus" ? (
+            <>
+              <WorkstreamList state={state} workstreams={visible} />
+              <PaneResizer
+                label="Resize workstream list"
+                controls="workstream-list-pane"
+                value={listWidth}
+                min={PANE_LIMITS.list.min}
+                max={listMax}
+                defaultValue={PANE_LIMITS.list.default}
+                onChange={(width) => store.set({ listWidth: width })}
+              />
+              <DetailPane state={state} workstream={selected} onNewTask={() => store.set({ composerOpen: true })} />
+            </>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", minHeight: 0, minWidth: 0 }}>
               <WorkstreamList state={state} workstreams={visible} wide />
             </div>
           )}
-          {state.mode === "focus" && <DetailPane state={state} workstream={selected} onNewTask={() => store.set({ composerOpen: true })} />}
         </main>
       </div>
 

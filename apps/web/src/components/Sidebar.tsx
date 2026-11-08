@@ -170,7 +170,7 @@ export function Sidebar({ state, workstreams }: Props) {
   );
 
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" id="sidebar-pane">
       <div className="sidebar-head">
         <span className="sidebar-title">Workspace</span>
         <button className="icon-btn" title="Collapse sidebar (⌘B)" onClick={() => store.set({ sidebarCollapsed: true })}>
