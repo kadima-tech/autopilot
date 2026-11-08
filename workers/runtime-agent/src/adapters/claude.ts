@@ -84,7 +84,10 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
     if (event.type === "assistant") {
       const blocks = event.message?.content ?? [];
       for (const block of blocks) {
-        if (block.type === "text" && String(block.text ?? "").trim()) {
+        const thinking = block.thinking ?? block.text;
+        if ((block.type === "thinking" || block.type === "reasoning") && String(thinking ?? "").trim()) {
+          ctx.emit("agent.thinking", { text: String(thinking) });
+        } else if (block.type === "text" && String(block.text ?? "").trim()) {
           lastText = String(block.text);
           ctx.emit("agent.message", { text: lastText });
         } else if (block.type === "tool_use") {

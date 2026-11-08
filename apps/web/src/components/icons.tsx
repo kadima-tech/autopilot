@@ -64,6 +64,13 @@ export const IconChat = (p: P) => (
   </Svg>
 );
 
+export const IconSparkles = (p: P) => (
+  <Svg {...p}>
+    <path d="M6.2 2.4 7.1 5.1 9.8 6 7.1 6.9 6.2 9.6 5.3 6.9 2.6 6 5.3 5.1 6.2 2.4Z" />
+    <path d="M11.8 8.8 12.4 10.6 14.2 11.2 12.4 11.8 11.8 13.6 11.2 11.8 9.4 11.2 11.2 10.6 11.8 8.8Z" />
+  </Svg>
+);
+
 export const IconShield = (p: P) => (
   <Svg {...p}>
     <path d="M8 2.2 13 4v4c0 2.9-2 4.9-5 5.8-3-.9-5-2.9-5-5.8V4l5-1.8Z" />

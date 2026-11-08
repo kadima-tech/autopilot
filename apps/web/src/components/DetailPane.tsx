@@ -3,6 +3,7 @@ import type { ChangeRequestStatus, StoredEvent, WorkstreamView } from "@autopilo
 import { fetchChangeRequest, postCommand, relativeTime } from "../lib/api";
 import { store, type UiState } from "../lib/store";
 import { DiffView } from "./DiffView";
+import { Markdown, latestThinkingLine } from "./Markdown";
 import * as I from "./icons";
 
 type Tab = "activity" | "diff" | "plan" | "details";
@@ -25,6 +26,7 @@ function clock(iso: string): string {
 }
 
 function EventIcon({ type }: { type: string }) {
+  if (type === "agent.thinking") return <I.IconSparkles size={14} />;
   if (type.startsWith("git.")) return <I.IconCommit size={14} />;
   if (type.startsWith("test.")) return <I.IconCheck size={14} />;
   if (type.startsWith("tool.")) return <I.IconTerminal size={14} />;
@@ -61,6 +63,10 @@ export function DetailPane({
     () => (workstream ? state.events.filter((e) => e.workstreamId === workstream.id) : []),
     [state.events, workstream],
   );
+
+  // Consecutive reasoning events are one collapsible unit. Grouping before
+  // render keeps each streaming update as a cheap append instead of a new row.
+  const timeline = useMemo(() => groupTimeline(events), [events]);
 
   useEffect(() => {
     const node = scrollRef.current;
@@ -333,15 +339,19 @@ export function DetailPane({
         {tab === "activity" && (
           <div className="timeline">
             {events.length === 0 && <div className="hint">Waiting for the first event…</div>}
-            {events.map((event) => (
-              <div className="tl-item" key={event.seq}>
-                <div className="tl-gutter">
-                  <EventIcon type={event.type} />
+            {timeline.map((item) =>
+              item.kind === "thinking" ? (
+                <ThinkingBlock key={`thinking-${item.events[0]!.seq}`} events={item.events} />
+              ) : (
+                <div className="tl-item" key={item.event.seq}>
+                  <div className="tl-gutter">
+                    <EventIcon type={item.event.type} />
+                  </div>
+                  <div className="tl-content">{renderEvent(item.event)}</div>
+                  <span className="tl-time">{clock(item.event.createdAt)}</span>
                 </div>
-                <div className="tl-content">{renderEvent(event)}</div>
-                <span className="tl-time">{clock(event.createdAt)}</span>
-              </div>
-            ))}
+              ),
+            )}
           </div>
         )}
 
@@ -468,6 +478,73 @@ export function DetailPane({
   );
 }
 
+type TimelineItem =
+  | { kind: "event"; event: StoredEvent }
+  | { kind: "thinking"; events: StoredEvent[] };
+
+function groupTimeline(events: StoredEvent[]): TimelineItem[] {
+  const items: TimelineItem[] = [];
+  for (const event of events) {
+    if (event.type === "agent.thinking") {
+      const previous = items[items.length - 1];
+      if (previous?.kind === "thinking" && previous.events[0]?.runId === event.runId) {
+        previous.events.push(event);
+      } else {
+        items.push({ kind: "thinking", events: [event] });
+      }
+      continue;
+    }
+    items.push({ kind: "event", event });
+  }
+  return items;
+}
+
+/**
+ * Reasoning is scratchpad context, not the answer. It stays collapsed to its
+ * latest line by default and expands in place; consecutive thinking events
+ * share one block so a streamed chain does not flood the timeline.
+ */
+function ThinkingBlock({ events }: { events: StoredEvent[] }) {
+  const [open, setOpen] = useState(false);
+  const text = events
+    .map((event) => String((event.payload as Record<string, unknown>).text ?? ""))
+    .filter((part) => part.trim())
+    .join("\n");
+  const latest = latestThinkingLine(text);
+  const last = events[events.length - 1];
+
+  return (
+    <div className="tl-item thinking-item">
+      <div className="tl-gutter">
+        <I.IconSparkles size={14} />
+      </div>
+      <div className="tl-content">
+        <div className="thinking">
+          <button
+            type="button"
+            className="thinking-head"
+            data-open={open}
+            aria-expanded={open}
+            title={open ? "Collapse thinking" : "Expand thinking"}
+            onClick={() => setOpen((value) => !value)}
+          >
+            <I.IconChevronRight size={12} className="thinking-chevron" />
+            <span className="thinking-label">Thinking</span>
+            <span className="thinking-latest">{latest || "Reasoning…"}</span>
+            {events.length > 1 && <span className="thinking-count">{events.length}</span>}
+          </button>
+          {open && (
+            <div className="thinking-body">
+              <Markdown text={text} />
+            </div>
+          )}
+        </div>
+      </div>
+      <span className="tl-time">{last ? clock(last.createdAt) : ""}</span>
+    </div>
+  );
+}
+
 function changeRequestBlocker(change: ChangeRequestStatus, noun: string): string | null {
   if (change.merged) return null;
   const state = (change.mergeableState || "unknown").toLowerCase();
@@ -565,15 +642,25 @@ function renderEvent(event: StoredEvent) {
       );
     case "agent.message":
       return (
-        <div>
-                    <div className="msg"><RichText text={p.text} /></div>
+        <div className="msg agent-answer">
+          <Markdown text={String(p.text ?? "")} />
+        </div>
+      );
+    case "agent.thinking":
+      // Thinking is normally grouped before it reaches here; this keeps a
+      // malformed or ungrouped event readable rather than dropping it.
+      return (
+        <div className="msg thinking-fallback">
+          <Markdown text={String(p.text ?? "")} />
         </div>
       );
     case "user.message":
       return (
         <div className="event-line chat-user">
           <span className="chat-badge">You</span>
-          <span style={{ whiteSpace: "pre-wrap" }}>{String(p.text)}</span>
+          <div className="chat-text">
+            <Markdown text={String(p.text ?? "")} />
+          </div>
         </div>
       );
     case "tool.call":
@@ -612,10 +699,8 @@ function renderEvent(event: StoredEvent) {
       );
     case "run.completed":
       return (
-        <div>
-                    <div className="msg" style={{ color: "var(--text)" }}>
-            <RichText text={p.summary || "Run completed."} />
-          </div>
+        <div className="msg agent-answer" style={{ color: "var(--text)" }}>
+          <Markdown text={String(p.summary || "Run completed.")} />
         </div>
       );
     case "run.failed":
@@ -699,21 +784,4 @@ function renderEvent(event: StoredEvent) {
         </div>
       );
   }
-}
-
-function RichText({ text }: { text: string }) {
-  const parts = String(text).split(/(`[^`]+`)/g);
-  return (
-    <>
-      {parts.map((part, index) =>
-        part.startsWith("`") && part.endsWith("`") && part.length > 2 ? (
-          <code key={index} className="inline-code">
-            {part.slice(1, -1)}
-          </code>
-        ) : (
-          <span key={index}>{part}</span>
-        ),
-      )}
-    </>
-  );
 }
