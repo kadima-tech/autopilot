@@ -4,7 +4,8 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { applyProfile } from "../profile";
-import { harnessBinary } from "./shared";
+import { agentToolEnv } from "../tools";
+import { buildPrompt, harnessBinary } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
 const run = promisify(execFile);
@@ -79,13 +80,7 @@ const DEFAULT_TIMEOUT_MS = 20 * 60 * 1000;
 export const runOpenCode: Adapter = async (ctx: AdapterContext) => {
   const binary = harnessBinary("opencode", "opencode");
   const model = ctx.model?.includes("/") ? ctx.model : process.env.OPENCODE_MODEL ?? "opencode/big-pickle";
-  const prompt = [
-    ctx.task.title,
-    "",
-    ctx.task.objective || "Complete the task described above.",
-    "",
-    "Work only inside the current directory. Commit nothing; the platform handles git.",
-  ].join("\n");
+  const prompt = buildPrompt(ctx);
 
   const home = await stateHome(ctx.worktree);
   ctx.emit("run.progress", { message: `Starting OpenCode (${model})`, step: 1, total: 3 });
@@ -93,10 +88,12 @@ export const runOpenCode: Adapter = async (ctx: AdapterContext) => {
   // An imported profile wins over the ambient config: that is the point of
   // selecting one. Applied before spawning so the harness reads it at startup.
   const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile) : {};
+  const toolEnv = await agentToolEnv(ctx);
 
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ...profileEnv,
+    ...toolEnv,
     // Isolate harness state per run; see stateHome().
     XDG_DATA_HOME: path.join(home, "data"),
     XDG_CACHE_HOME: path.join(home, "cache"),

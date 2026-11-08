@@ -289,6 +289,76 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     });
   });
 
+  /**
+   * Run-scoped tools.
+   *
+   * The worker gives the harness an executable that calls these endpoints with
+   * a bearer token minted for its lease. This keeps the capability with the run
+   * instead of pretending the single-user UI session is an agent identity.
+   */
+  const requestOpenChange = async (headers: Record<string, unknown>, body: Record<string, unknown>) => {
+    const header = String(headers.authorization ?? "");
+    const token = header.startsWith("Bearer ")
+      ? header.slice("Bearer ".length).trim()
+      : typeof body.token === "string"
+        ? body.token.trim()
+        : "";
+    const result = await commands.requestChange({
+      token,
+      title: typeof body.title === "string" ? body.title : undefined,
+      body: typeof body.body === "string" ? body.body : undefined,
+      description: typeof body.description === "string" ? body.description : undefined,
+      draft: body.draft === true,
+    });
+    return {
+      status: result.ok ? 200 : /token/i.test(result.error ?? "") ? 401 : 400,
+      payload: result,
+    };
+  };
+
+  const openChangeTool = async (req: FastifyRequest, reply: FastifyReply) => {
+    const outcome = await requestOpenChange(
+      req.headers as Record<string, unknown>,
+      (req.body ?? {}) as Record<string, unknown>,
+    );
+    return reply.code(outcome.status).send(outcome.payload);
+  };
+
+  app.get("/api/agent/tools", async () => ({
+    tools: [
+      {
+        name: "open_pull_request",
+        description: "Provide the title and description for the pull request that Autopilot opens when this run finishes.",
+        method: "POST",
+        endpoint: "/api/agent/tools/open-change",
+        input: {
+          type: "object",
+          required: ["title"],
+          properties: {
+            title: { type: "string", description: "Concise pull request title." },
+            body: { type: "string", description: "What changed and why." },
+            draft: { type: "boolean", description: "Open as a draft PR." },
+          },
+        },
+      },
+    ],
+  }));
+
+  app.post("/api/agent/tools/open-change", openChangeTool);
+  app.post("/api/agent/tools/open-pull-request", openChangeTool);
+  app.post("/api/agent/tools/open-pr", openChangeTool);
+  app.post("/api/agent/tools/pr", openChangeTool);
+  // One dispatcher for clients that model tools as a name + arguments.
+  app.post("/api/agent/tools", async (req, reply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const name = String(body.tool ?? body.name ?? "open_pull_request");
+    if (!["open_pull_request", "open_change", "open_pr", "create_pull_request"].includes(name)) {
+      return reply.code(400).send({ ok: false, error: `Unknown tool: ${name}` });
+    }
+    const outcome = await requestOpenChange(req.headers as Record<string, unknown>, body);
+    return reply.code(outcome.status).send(outcome.payload);
+  });
+
   app.post("/api/commands", async (req: FastifyRequest<{ Body: { type: string; payload: unknown } }>, reply) => {
     const key = (req.headers["x-idempotency-key"] as string | undefined)?.trim();
     if (key) {

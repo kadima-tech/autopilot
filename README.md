@@ -418,6 +418,31 @@ provider keeps the fast-forward path. The decision itself lives in the pure
 Credentials are detected, never assumed: a missing token is reported in the UI as
 "no credentials — set GITLAB_TOKEN…" rather than failing at push time.
 
+### Automatic pull requests
+
+A completed run on a GitHub/GitLab-backed repository now opens its own change
+request. The agent supplies the title and description through a small tool, and
+the platform does the commit and the push:
+
+```sh
+autopilot pr open --title "Add note filtering" --body "Adds a filter parameter to the list endpoint."
+```
+
+Every harness adapter puts that executable on the agent's `PATH` for the duration
+of the run (the scripted adapter calls the same endpoint directly). It talks to a
+run-scoped endpoint (`POST /api/agent/tools/open-change`)
+with a token minted for the lease, so the capability cannot leak to another run
+or outlive the lease. The request is recorded as a `change.requested` event; the
+PR is opened after the runtime exits and the platform has committed the
+worktree, so it always points at the committed branch rather than a partial
+change.
+
+If the agent never calls the tool, the platform still opens the PR from the
+workstream title, objective and run summary — the tool exists to improve the
+copy, not to opt in. A follow-up run on a workstream that already has a PR pushes
+the updated branch to it instead of opening a second one. Provider failures are
+recorded as `change.failed` and never turn a completed run into a failed one.
+
 ---
 
 ## Current limits

@@ -155,12 +155,24 @@ export const EventPayloads = {
   "workstream.unarchived": z.object({
     reason: z.string().optional(),
   }),
+  "change.requested": z.object({
+    runId: Id,
+    title: z.string(),
+    body: z.string().default(""),
+    draft: z.boolean().default(false),
+  }),
   "change.opened": z.object({
     provider: z.string(),
     number: z.number(),
     url: z.string(),
     head: z.string(),
     base: z.string(),
+  }),
+  "change.failed": z.object({
+    runId: Id,
+    error: z.string(),
+    /** True when the platform opened the change without an explicit agent request. */
+    automatic: z.boolean().default(false),
   }),
   "attention.resolved": z.object({
     dedupeKey: z.string(),
@@ -887,6 +899,20 @@ export interface Snapshot {
 /* Worker wire protocol                                                */
 /* ------------------------------------------------------------------ */
 
+/**
+ * A run-scoped capability the worker can hand to the harness.
+ *
+ * The token authorises exactly one lease: it is not a user session, and it
+ * expires with the lease. Tools are advertised as plain HTTP + environment so
+ * any harness with a shell can use them, regardless of whether it supports MCP.
+ */
+export interface AgentToolAccess {
+  /** Endpoint that accepts a pull-request title and description. */
+  openChangeUrl: string;
+  /** Bearer token scoped to the current run. */
+  token: string;
+}
+
 export type WorkerHello = {
   type: "hello";
   runtimeId: string;
@@ -939,6 +965,11 @@ export type ControlToWorker =
       adapter: string;
       model: string;
       task: { title: string; objective: string; risk: string };
+      /**
+       * Tools the harness may call while it works. Null when the repository has
+       * no review remote, so the prompt never advertises an impossible action.
+       */
+      tools?: AgentToolAccess | null;
       /** Harness configuration to apply for this run, if the task chose one. */
       profile: {
         /** Env var the harness reads its config dir from (CLAUDE_CONFIG_DIR, XDG_CONFIG_HOME, …). */

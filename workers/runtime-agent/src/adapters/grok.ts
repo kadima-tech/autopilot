@@ -1,5 +1,6 @@
 import path from "node:path";
 import { applyProfile } from "../profile";
+import { agentToolEnv } from "../tools";
 import { buildPrompt, extraArgs, failMessage, finalizeRun, flagSetting, harnessBinary, isolatedHome, linkInto, listSetting, runHarness, setting } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
@@ -32,6 +33,7 @@ export const runGrok: Adapter = async (ctx: AdapterContext) => {
   ];
   const { home } = await isolatedHome(ctx.worktree, "grok-home", credentials);
   const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile) : {};
+  const toolEnv = await agentToolEnv(ctx);
   const grokHome = profileEnv.GROK_HOME ?? home;
   const linked = await linkInto(grokHome, credentials);
   if (linked.length) ctx.emit("run.progress", { message: `Grok credentials linked: ${linked.join(", ")}` });
@@ -39,6 +41,7 @@ export const runGrok: Adapter = async (ctx: AdapterContext) => {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ...profileEnv,
+    ...toolEnv,
     GROK_HOME: grokHome,
     XDG_CACHE_HOME: process.env.XDG_CACHE_HOME || home,
     NO_COLOR: "1",

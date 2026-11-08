@@ -1,5 +1,6 @@
 import path from "node:path";
 import { applyProfile } from "../profile";
+import { agentToolEnv } from "../tools";
 import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, isolatedHome, linkInto, runHarness, setting } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
@@ -45,6 +46,7 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
   ];
   const { home } = await isolatedHome(ctx.worktree, "codex-home", credentials);
   const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile) : {};
+  const toolEnv = await agentToolEnv(ctx);
   // A settings-only profile supplies an empty directory; the login still has to
   // come from the machine.
   const codexHome = profileEnv.CODEX_HOME ?? home;
@@ -54,6 +56,7 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ...profileEnv,
+    ...toolEnv,
     CODEX_HOME: codexHome,
     XDG_CACHE_HOME: process.env.XDG_CACHE_HOME || home,
     NO_COLOR: "1",

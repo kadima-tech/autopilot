@@ -1,4 +1,5 @@
 import type { Server } from "node:http";
+import { randomUUID } from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
 import type { ControlToWorker, EventInput, WorkerToControl } from "@autopilot/contracts";
 import { parseEvent } from "@autopilot/contracts";
@@ -6,6 +7,7 @@ import type { Db } from "../db";
 import type { CommandService } from "./commands";
 import { newId } from "./ids";
 import { profilePayload } from "./harness-profiles";
+import { providerForRemote } from "./providers";
 import type { RepoManager } from "./repo-manager";
 import type { EventStore, StreamMessage } from "./store";
 
@@ -70,6 +72,8 @@ export class WorkerHub {
     private store: EventStore,
     private commands: CommandService,
     private repos: RepoManager,
+    /** Base URL a worker on this machine can reach the control plane on. */
+    private apiBaseUrl = process.env.AUTOPILOT_API_URL ?? "http://127.0.0.1:3001",
   ) {}
 
   attach(server: Server) {
@@ -337,10 +341,12 @@ export class WorkerHub {
 
     let worktreePath: string | null = null;
     let baseSha: string | null = null;
+    let repoRow: Row | null = null;
     const project = await this.db.one<Row>(`select * from workstreams where id = $1`, [wsId]);
     if (project?.repo_id) {
       const repo = await this.db.one<Row>(`select * from repos where id = $1`, [project.repo_id]);
       if (repo) {
+        repoRow = repo;
         const repoPath = repo.mirror_path;
         baseSha = await this.repos.revParse(repoPath, run.ws_branch);
         worktreePath = await this.repos.createWorktree({
@@ -360,6 +366,20 @@ export class WorkerHub {
       }
     }
 
+    // A run-scoped tool token authorises exactly this lease. It is advertised
+    // only when there is a real review remote; a local mirror has no PR to open.
+    const toolToken = randomUUID();
+    let tools: { openChangeUrl: string; token: string } | null = null;
+    if (repoRow?.remote_url) {
+      const provider = await providerForRemote(repoRow.remote_url, repoRow.provider ?? null);
+      if (provider.id !== "local") {
+        tools = {
+          openChangeUrl: `${this.apiBaseUrl}/api/agent/tools/open-change`,
+          token: toolToken,
+        };
+      }
+    }
+
     const profile = run.profile_id ? await profilePayload(this.db, run.profile_id) : null;
 
     const epochRow = await this.db.one<Row>(`select coalesce(max(epoch),0)::int as e from leases where run_id = $1`, [run.id]);
@@ -375,12 +395,10 @@ export class WorkerHub {
       expiresAt: Date.now() + LEASE_TTL_MS,
     });
 
-    await this.db.rows(`insert into leases (id, run_id, runtime_id, epoch, expires_at) values ($1,$2,$3,$4, now() + interval '30 seconds')`, [
-      leaseId,
-      run.id,
-      worker.runtimeId,
-      epoch,
-    ]);
+    await this.db.rows(
+      `insert into leases (id, run_id, runtime_id, epoch, expires_at, tool_token) values ($1,$2,$3,$4, now() + interval '30 seconds', $5)`,
+      [leaseId, run.id, worker.runtimeId, epoch, tools ? toolToken : null],
+    );
     await this.db.rows(
       `update runs set status = 'leased', runtime_id = $2, branch = $3, worktree_path = $4, base_sha = $5, started_at = coalesce(started_at, now()) where id = $1`,
       [run.id, worker.runtimeId, branch, worktreePath, baseSha],
@@ -401,6 +419,7 @@ export class WorkerHub {
       adapter: run.adapter,
       model: run.model ?? "",
       task: { title: run.task_title, objective: run.task_objective, risk: run.task_risk },
+      tools,
       // Config travels with the lease, not the run row: the worker materialises
       // it fresh for every attempt.
       profile: profile

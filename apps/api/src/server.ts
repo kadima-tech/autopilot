@@ -20,7 +20,8 @@ async function main() {
   const repos = new RepoManager(DATA_DIR);
   const updates = await AppUpdater.create(DATA_DIR);
   const commands = new CommandService(db, store, repos, updates);
-  const hub = new WorkerHub(db, store, commands, repos);
+  const apiBaseUrl = process.env.AUTOPILOT_API_URL ?? `http://127.0.0.1:${PORT}`;
+  const hub = new WorkerHub(db, store, commands, repos, apiBaseUrl);
   commands.attachHub(hub);
 
   await ensureSeed(db, repos, DATA_DIR);

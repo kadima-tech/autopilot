@@ -216,6 +216,27 @@ test("${title} passes non-strings through", () => {
     throw new Error(`test suite failed:\n${testOutput.split("\n").slice(-15).join("\n")}`);
   }
 
+  // The scripted harness is the platform's deterministic stand-in for an agent,
+  // so it demonstrates the same pull-request tool a real harness gets. Failure
+  // to record the copy is not a run failure: the platform still opens the PR
+  // from its own defaults.
+  if (ctx.tools) {
+    const response = await fetch(ctx.tools.openChangeUrl, {
+      method: "POST",
+      headers: { authorization: `Bearer ${ctx.tools.token}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        title: title,
+        body: `## ${title}\n\n${objective}\n\nDeterministic scripted run on \`${ctx.branch}\`.`,
+      }),
+    }).catch(() => null);
+    if (response?.ok) {
+      emit("run.progress", { message: "Recorded pull request title and description" });
+    } else {
+      const detail = response ? `HTTP ${response.status}` : "control plane unreachable";
+      emit("agent.message", { text: `Could not record pull request details (${detail}); the platform will use its defaults.` });
+    }
+  }
+
   const inserted = numstat.split("\n").filter(Boolean).length;
   return {
     summary: `Changed ${inserted} files on \`${ctx.branch}\` and committed ${sha.slice(0, 7)}.`,

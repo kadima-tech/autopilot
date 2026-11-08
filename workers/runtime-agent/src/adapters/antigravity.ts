@@ -1,4 +1,5 @@
 import path from "node:path";
+import { agentToolEnv } from "../tools";
 import { buildPrompt, extraArgs, failMessage, finalizeRun, flagSetting, harnessBinary, runHarness, setting, stateHome } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
@@ -27,8 +28,10 @@ export const runAntigravity: Adapter = async (ctx: AdapterContext) => {
   if (flagSetting(ctx, "skipPermissions")) args.push("--dangerously-skip-permissions");
   args.push(...extraArgs(ctx));
 
+  const toolEnv = await agentToolEnv(ctx);
   const env: NodeJS.ProcessEnv = {
     ...process.env,
+    ...toolEnv,
     NO_COLOR: "1",
     CI: "1",
   };
