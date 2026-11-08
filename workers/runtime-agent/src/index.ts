@@ -10,6 +10,7 @@ import { runScripted } from "./adapters/scripted";
 import type { Adapter } from "./adapters/types";
 import { detectConfigCandidates, detectHarnesses, harnessSignature, recordVerifiedBinaries, usableAdapters } from "./harnesses";
 import { detectOpenShell, sandboxSignature } from "./openshell";
+import { installOpenShell } from "./openshell-install";
 import { attachUsage, detectInstances, instanceSignature } from "./usage";
 import type { DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessInstance } from "@autopilot/contracts";
 
@@ -37,6 +38,7 @@ let lastHarnessSignature = "";
 let lastConfigSignature = "";
 let lastInstanceSignature = "";
 let lastSandboxSignature = "";
+let sandboxInstalling = false;
 
 function candidatesSignature(candidates: HarnessConfigCandidate[]): string {
   return candidates.map((c) => `${c.harnessId}:${c.path}:${c.files}`).sort().join("|");
@@ -101,6 +103,54 @@ async function handleLease(msg: any) {
   } finally {
     clearInterval(heartbeat);
     active.delete(runId);
+  }
+}
+
+/**
+ * Install OpenShell on this machine at the control plane's request.
+ *
+ * The result carries the fresh detection so the harness panel can update even
+ * if the periodic host re-registration has not run yet.
+ */
+async function handleSandboxInstall(requestId: string) {
+  if (!requestId) return;
+
+  if (sandboxInstalling) {
+    send({
+      type: "sandbox.install.result",
+      requestId,
+      ok: false,
+      detail: "An OpenShell installation is already running on this runtime.",
+    });
+    return;
+  }
+
+  sandboxInstalling = true;
+  log("installing OpenShell at the control plane's request");
+  try {
+    const result = await installOpenShell();
+    const sandbox = await detectOpenShell();
+    send({
+      type: "sandbox.install.result",
+      requestId,
+      ok: result.ok,
+      detail: result.detail,
+      sandbox,
+    });
+    log(`OpenShell install ${result.ok ? "finished" : "failed"}: ${result.detail}`);
+    if (result.ok) {
+      // Refresh harnesses, usage and the sandbox report without waiting for the
+      // 45s rescan. This is best-effort: the install result is already useful.
+      void register(true).catch((err) =>
+        log(`re-register after OpenShell install failed: ${err instanceof Error ? err.message : String(err)}`),
+      );
+    }
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    send({ type: "sandbox.install.result", requestId, ok: false, detail });
+    log(`OpenShell install failed: ${detail}`);
+  } finally {
+    sandboxInstalling = false;
   }
 }
 
@@ -184,6 +234,9 @@ function connect() {
         break;
       case "lease":
         void handleLease(msg);
+        break;
+      case "sandbox.install":
+        void handleSandboxInstall(String(msg.requestId ?? ""));
         break;
       case "cancel": {
         const controller = active.get(msg.runId);

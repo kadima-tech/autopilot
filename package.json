@@ -12,7 +12,7 @@
     "app:build": "pnpm --filter @autopilot/desktop build",
     "app:bundle": "node apps/desktop/scripts/ensure-electron.mjs && node scripts/bundle-app.mjs",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm --filter @autopilot/api test && pnpm --filter @autopilot/desktop test && pnpm --filter @autopilot/web test",
+    "test": "pnpm --filter @autopilot/api test && pnpm --filter @autopilot/runtime-agent test && pnpm --filter @autopilot/desktop test && pnpm --filter @autopilot/web test",
     "reset": "node scripts/reset.mjs",
     "shot": "node scripts/shot.mjs",
     "harnesses": "pnpm --filter @autopilot/runtime-agent harnesses"

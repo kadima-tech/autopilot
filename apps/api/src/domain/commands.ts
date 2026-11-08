@@ -29,14 +29,15 @@ export interface CommandResult {
   error?: string;
 }
 
-interface CancelSink {
+interface RuntimeSink {
   cancelRun(runId: string): void;
+  installSandbox(runtimeId?: string): Promise<{ ok: boolean; detail: string }>;
 }
 
 type Row = Record<string, any>;
 
 export class CommandService {
-  private hub: CancelSink | null = null;
+  private hub: RuntimeSink | null = null;
 
   constructor(
     private db: Db,
@@ -45,7 +46,7 @@ export class CommandService {
     private updates: AppUpdater,
   ) {}
 
-  attachHub(hub: CancelSink) {
+  attachHub(hub: RuntimeSink) {
     this.hub = hub;
   }
 
@@ -87,6 +88,12 @@ export class CommandService {
           return await this.saveSettings(input.payload);
         case "app.update":
           return await this.applyAppUpdate();
+        case "sandbox.install": {
+          if (!this.hub) return { ok: false, error: "No runtime is attached to install OpenShell" };
+          const installed = await this.hub.installSandbox(input.payload.runtimeId);
+          if (!installed.ok) return { ok: false, error: installed.detail };
+          return { ok: true, result: { message: installed.detail } };
+        }
         case "harness.profile.import":
           return await this.importHarnessProfile(input.payload);
         case "harness.profile.create": {
@@ -365,7 +372,8 @@ export class CommandService {
           ok: false,
           error:
             "This profile requests an OpenShell sandbox, but no online runtime reports a usable OpenShell gateway. " +
-            "Install OpenShell and confirm `openshell status` succeeds, or turn the setting off.",
+            "Install it from the harness panel's OpenShell row (or run NVIDIA's installer and confirm " +
+            "`openshell status` succeeds), or turn the setting off.",
         };
       }
     }

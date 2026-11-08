@@ -137,6 +137,10 @@ async function whichAll(binary: string): Promise<string[]> {
     path.dirname(process.execPath),
     "/opt/homebrew/bin",
     "/usr/local/bin",
+    // The installer can use the OpenShell snap on Linux; /snap/bin is not in
+    // every service's PATH, so probe it explicitly the way the harness
+    // catalogue probes bundled CLI locations.
+    "/snap/bin",
     path.join(process.env.HOME ?? "", ".local/bin"),
     path.join(process.env.HOME ?? "", ".cargo/bin"),
   ];

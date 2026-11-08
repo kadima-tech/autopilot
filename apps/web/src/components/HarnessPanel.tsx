@@ -20,6 +20,7 @@ export function HarnessPanel({ harness }: { harness: HarnessView }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState<Record<string, unknown>>({});
   const [busy, setBusy] = useState<string | null>(null);
+  const [installing, setInstalling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -107,6 +108,31 @@ export function HarnessPanel({ harness }: { harness: HarnessView }) {
   const sandbox = harness.sandbox;
   const accounts = harness.instances ?? [];
 
+  /**
+   * Installing is a runtime action, not a browser one: the runtime owns the
+   * machine that reported the missing sandbox. The control plane waits for its
+   * result, so the button can show the real outcome instead of a hopeful toast.
+   */
+  const installSandbox = async () => {
+    if (!sandbox || installing) return;
+    setInstalling(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await postCommand("sandbox.install", { runtimeId: harness.runtimeId ?? undefined });
+      if (!res.ok) {
+        setError(res.error ?? "OpenShell could not be installed");
+        return;
+      }
+      setNotice(res.result?.message ?? "OpenShell installed.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setInstalling(false);
+      await store.refreshHarnesses();
+    }
+  };
+
   const field = (f: HarnessSettingField, value: unknown, onChange: (v: unknown) => void) => {
     if (f.type === "boolean") {
       return (
@@ -169,7 +195,7 @@ export function HarnessPanel({ harness }: { harness: HarnessView }) {
           {harness.path && <div className="hint mono-small">{harness.path}</div>}
 
           {sandbox && (
-            <div className="harness-meta">
+            <div className="harness-meta" style={{ flexWrap: "wrap" }}>
               <span
                 className={`status-dot ${
                   sandbox.status === "ready" ? "green" : sandbox.status === "broken" ? "amber" : "dim"
@@ -181,6 +207,26 @@ export function HarnessPanel({ harness }: { harness: HarnessView }) {
                 {sandbox.version ? ` · v${sandbox.version}` : ""}
                 {sandbox.status !== "ready" && sandbox.detail ? ` — ${sandbox.detail}` : ""}
               </span>
+              {sandbox.status !== "ready" && harness.runtimeId && (
+                <button
+                  className="btn small"
+                  disabled={installing}
+                  onClick={() => void installSandbox()}
+                  title="Run NVIDIA's official OpenShell installer on the runtime host. It installs the CLI and starts a local gateway."
+                >
+                  {installing ? "Installing…" : "Install OpenShell"}
+                </button>
+              )}
+            </div>
+          )}
+          {sandbox && sandbox.status !== "ready" && (
+            <div className="hint">
+              Installing downloads and runs NVIDIA's official installer
+              (<span className="mono-small">raw.githubusercontent.com/NVIDIA/OpenShell/main/install.sh</span>) on the
+              runtime host and starts its local gateway. It needs Docker or Podman; macOS additionally needs
+              Homebrew, and a Linux package install needs root or passwordless sudo because the runtime has no
+              terminal. Then set <strong>OpenShell image</strong> on the profile before enabling{" "}
+              <strong>Run inside OpenShell</strong>.
             </div>
           )}
 

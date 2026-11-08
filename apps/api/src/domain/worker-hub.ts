@@ -1,7 +1,7 @@
 import type { Server } from "node:http";
 import { randomUUID } from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
-import type { ControlToWorker, EventInput, WorkerToControl } from "@autopilot/contracts";
+import type { ControlToWorker, DetectedSandbox, EventInput, WorkerToControl } from "@autopilot/contracts";
 import { parseEvent } from "@autopilot/contracts";
 import type { Db } from "../db";
 import type { CommandService } from "./commands";
@@ -22,7 +22,15 @@ interface Lease {
   expiresAt: number;
 }
 
+interface SandboxInstallWaiter {
+  runtimeId: string;
+  resolve: (result: { ok: boolean; detail: string }) => void;
+  timer: NodeJS.Timeout;
+}
+
 const HEARTBEAT_MS = 5000;
+/** The installer itself is capped at 15 minutes; leave room for transfer + cleanup. */
+const SANDBOX_INSTALL_TIMEOUT_MS = 20 * 60_000;
 
 /**
  * How many runs one runtime may execute at once.
@@ -52,6 +60,7 @@ export class WorkerHub {
   private sockets = new Map<string, { runtimeId: string; ws: WebSocket; active: number; max: number }>();
   private leases = new Map<string, Lease>();
   private inFlight = new Set<string>();
+  private sandboxInstalls = new Map<string, SandboxInstallWaiter>();
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
   private dispatchPending = false;
@@ -89,6 +98,11 @@ export class WorkerHub {
     this.store.bus.off("message", this.onStoreMessage);
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    for (const pending of this.sandboxInstalls.values()) {
+      clearTimeout(pending.timer);
+      pending.resolve({ ok: false, detail: "The control plane stopped while installing OpenShell." });
+    }
+    this.sandboxInstalls.clear();
     this.wss?.close();
   }
 
@@ -119,6 +133,48 @@ export class WorkerHub {
     if (entry && entry.ws.readyState === WebSocket.OPEN) {
       this.send(entry.ws, { type: "cancel", runId });
     }
+  }
+
+  /**
+   * Ask one runtime to install OpenShell on its host and wait for the outcome.
+   *
+   * The default is the local runtime when it is connected, because that is the
+   * machine the desktop app and `pnpm dev` start. A caller that knows which
+   * runtime reported the harness should pass its id instead.
+   */
+  installSandbox(runtimeId?: string): Promise<{ ok: boolean; detail: string }> {
+    const open = [...this.sockets.values()].filter((entry) => entry.ws.readyState === WebSocket.OPEN);
+    const target = runtimeId
+      ? open.find((entry) => entry.runtimeId === runtimeId)
+      : (open.find((entry) => entry.runtimeId === "rt_local") ?? open[0]);
+    if (!target) {
+      return Promise.resolve({
+        ok: false,
+        detail: runtimeId
+          ? `Runtime ${runtimeId} is not online. Reconnect it and try again.`
+          : "No runtime is online, so there is nothing to install OpenShell on.",
+      });
+    }
+
+    const requestId = randomUUID();
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.sandboxInstalls.delete(requestId);
+        resolve({
+          ok: false,
+          detail: "The runtime did not finish installing OpenShell within 20 minutes.",
+        });
+      }, SANDBOX_INSTALL_TIMEOUT_MS);
+      timer.unref?.();
+      this.sandboxInstalls.set(requestId, { runtimeId: target.runtimeId, resolve, timer });
+      try {
+        this.send(target.ws, { type: "sandbox.install", requestId });
+      } catch (err) {
+        this.sandboxInstalls.delete(requestId);
+        clearTimeout(timer);
+        resolve({ ok: false, detail: err instanceof Error ? err.message : String(err) });
+      }
+    });
   }
 
   private send(ws: WebSocket, msg: ControlToWorker) {
@@ -160,6 +216,23 @@ export class WorkerHub {
           return;
         }
         if (!runtimeId) return;
+
+        if (msg.type === "sandbox.install.result") {
+          const pending = this.sandboxInstalls.get(msg.requestId);
+          if (!pending || pending.runtimeId !== runtimeId) return;
+          this.sandboxInstalls.delete(msg.requestId);
+          clearTimeout(pending.timer);
+          // Persist the fresh report before resolving: the caller often
+          // refreshes the harness panel immediately afterwards, and it must
+          // not race the runtime's next hello.
+          if (msg.sandbox) {
+            // A bookkeeping failure must not swallow the install result.
+            await this.recordSandbox(runtimeId, msg.sandbox).catch(() => undefined);
+            this.store.bus.emit("message", { kind: "runtime" });
+          }
+          pending.resolve({ ok: Boolean(msg.ok), detail: String(msg.detail ?? "") });
+          return;
+        }
 
         if (msg.type === "heartbeat") {
           const lease = this.leases.get(msg.runId);
@@ -206,10 +279,27 @@ export class WorkerHub {
     ws.on("close", async () => {
       if (!runtimeId) return;
       this.sockets.delete(runtimeId);
+      for (const [requestId, pending] of [...this.sandboxInstalls]) {
+        if (pending.runtimeId !== runtimeId) continue;
+        this.sandboxInstalls.delete(requestId);
+        clearTimeout(pending.timer);
+        pending.resolve({ ok: false, detail: "The runtime disconnected while installing OpenShell." });
+      }
       await this.db.rows(`update runtimes set status='offline' where id = $1`, [runtimeId]);
       this.store.bus.emit("message", { kind: "runtime" });
       this.wake();
     });
+  }
+
+  /** Replace just the reported sandbox capability, preserving the rest. */
+  private async recordSandbox(runtimeId: string, sandbox: DetectedSandbox) {
+    const row = await this.db.one<Row>(`select capabilities from runtimes where id = $1`, [runtimeId]);
+    const reported = row?.capabilities;
+    const capabilities = (typeof reported === "string" ? JSON.parse(reported) : reported) ?? {};
+    await this.db.rows(`update runtimes set capabilities = $2::jsonb where id = $1`, [
+      runtimeId,
+      JSON.stringify({ ...capabilities, sandbox }),
+    ]);
   }
 
   private async tick() {
