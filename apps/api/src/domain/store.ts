@@ -12,6 +12,30 @@ export type StreamMessage =
   | { kind: "ready" };
 
 /**
+ * Whether appending this event can change the workstream projection.
+ *
+ * Agent output (messages, tool calls, thinking) is high-volume and does not
+ * affect status or stats. Replaying the whole event log for every token made a
+ * streaming run quadratic; those events are now stream-only. Progress events
+ * are projected only when they carry a step, because that is all `project()`
+ * reads from them.
+ */
+function affectsProjection(event: EventInput): boolean {
+  switch (event.type) {
+    case "agent.message":
+    case "tool.call":
+    case "user.message":
+      return false;
+    case "run.progress": {
+      const payload = event.payload as { step?: unknown; total?: unknown };
+      return typeof payload.step === "number" || typeof payload.total === "number";
+    }
+    default:
+      return true;
+  }
+}
+
+/**
  * C2 — the single write path. Nothing writes state directly; callers append
  * events and the projector derives the rest.
  */
@@ -52,7 +76,7 @@ export class EventStore {
       }
     });
 
-    const view = await refreshWorkstream(this.db, workstreamId);
+    const view = parsed.some(affectsProjection) ? await refreshWorkstream(this.db, workstreamId) : null;
 
     for (const event of stored) this.bus.emit("message", { kind: "event", seq: event.seq, event } satisfies StreamMessage);
     if (view) this.bus.emit("message", { kind: "workstream", workstream: view } satisfies StreamMessage);

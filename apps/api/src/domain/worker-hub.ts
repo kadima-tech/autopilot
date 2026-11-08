@@ -7,7 +7,7 @@ import type { CommandService } from "./commands";
 import { newId } from "./ids";
 import { profilePayload } from "./harness-profiles";
 import type { RepoManager } from "./repo-manager";
-import type { EventStore } from "./store";
+import type { EventStore, StreamMessage } from "./store";
 
 type Row = Record<string, any>;
 
@@ -15,20 +15,19 @@ interface Lease {
   leaseId: string;
   runId: string;
   runtimeId: string;
+  workstreamId: string;
   epoch: number;
   expiresAt: number;
 }
 
 const HEARTBEAT_MS = 5000;
-const LEASE_TTL_MS = 30000;
 
 /**
  * How many runs one runtime may execute at once.
  *
- * The protocol always allowed this: every run gets its own worktree and its own
- * lease, so the control plane never needed a single-flight worker — the gate was
- * a boolean `busy` flag in the dispatcher. Runs on the *same workstream* still
- * serialise, because they share one branch.
+ * Every run already has its own worktree and lease, so a runtime never had to be
+ * single-flight. Runs on the *same workstream* still serialise: they share one
+ * branch and would race the fast-forward back into it.
  */
 function maxConcurrentFor(runtimeCapabilities: Record<string, unknown> | null | undefined): number {
   const advertised = Number(runtimeCapabilities?.maxConcurrent);
@@ -37,6 +36,7 @@ function maxConcurrentFor(runtimeCapabilities: Record<string, unknown> | null | 
   if (Number.isFinite(configured) && configured > 0) return Math.floor(configured);
   return 4;
 }
+const LEASE_TTL_MS = 30000;
 
 /**
  * C3 — the worker protocol.
@@ -51,6 +51,19 @@ export class WorkerHub {
   private leases = new Map<string, Lease>();
   private inFlight = new Set<string>();
   private timer: NodeJS.Timeout | null = null;
+  private ticking = false;
+  private dispatchPending = false;
+  private stopped = false;
+
+  /**
+   * The hub used to poll the database every 400ms, even with nothing queued.
+   * Dispatch is now event-driven: a queued run, a worker connecting, or a
+   * lease finishing wakes it. The only recurring timer is a once-a-second
+   * in-memory lease-expiry check while a lease is actually held.
+   */
+  private readonly onStoreMessage = (msg: StreamMessage) => {
+    if (msg.kind === "event" && msg.event.type === "run.queued") this.wake();
+  };
 
   constructor(
     private db: Db,
@@ -60,14 +73,39 @@ export class WorkerHub {
   ) {}
 
   attach(server: Server) {
+    this.stopped = false;
     this.wss = new WebSocketServer({ server, path: "/api/worker" });
     this.wss.on("connection", (ws) => this.onConnection(ws));
-    this.timer = setInterval(() => void this.tick(), 400);
+    this.store.bus.on("message", this.onStoreMessage);
+    this.wake();
   }
 
   stop() {
-    if (this.timer) clearInterval(this.timer);
+    this.stopped = true;
+    this.store.bus.off("message", this.onStoreMessage);
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
     this.wss?.close();
+  }
+
+  /** Ask for a dispatch pass on the next turn (cheap and idempotent). */
+  wake() {
+    this.dispatchPending = true;
+    this.schedule(0);
+  }
+
+  private schedule(delayMs: number) {
+    if (this.stopped) return;
+    if (this.timer) {
+      // A pending immediate pass already covers a longer delay.
+      if (delayMs > 0) return;
+      clearTimeout(this.timer);
+    }
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.tick();
+    }, delayMs);
+    this.timer.unref?.();
   }
 
   cancelRun(runId: string) {
@@ -106,10 +144,15 @@ export class WorkerHub {
             `update runtimes set status='online', last_seen=now(), host=$2, os=$3, arch=$4, capabilities=$5::jsonb, name=$6 where id=$1`,
             [msg.runtimeId, msg.host, msg.os, msg.arch, JSON.stringify(msg.capabilities), msg.name],
           );
-          const max = maxConcurrentFor(msg.capabilities as Record<string, unknown>);
-          this.sockets.set(msg.runtimeId, { runtimeId: msg.runtimeId, ws, active: 0, max });
+          this.sockets.set(msg.runtimeId, {
+            runtimeId: msg.runtimeId,
+            ws,
+            active: 0,
+            max: maxConcurrentFor(msg.capabilities as Record<string, unknown>),
+          });
           this.send(ws, { type: "hello.ok", runtimeId: msg.runtimeId, heartbeatMs: HEARTBEAT_MS });
           this.store.bus.emit("message", { kind: "runtime" });
+          this.wake();
           return;
         }
         if (!runtimeId) return;
@@ -129,11 +172,10 @@ export class WorkerHub {
             this.send(ws, { type: "error", message: `stale lease epoch for run ${msg.runId}` });
             return;
           }
-          const run = await this.db.one<Row>(`select * from runs where id = $1`, [msg.runId]);
-          if (!run) return;
           const payload = { runId: msg.runId, ...(msg.event.payload as Record<string, unknown>) };
           const event = parseEvent({ type: msg.event.type, payload });
-          await this.store.append(run.workstream_id, [event as EventInput], "worker");
+          // The lease already carries the workstream; no per-event run lookup.
+          await this.store.append(lease.workstreamId, [event as EventInput], "worker");
           return;
         }
 
@@ -149,8 +191,7 @@ export class WorkerHub {
           if (entry) entry.active = Math.max(0, entry.active - 1);
           await this.commands.completeRun(msg.runId, msg.status, msg.summary ?? "", msg.error);
           this.store.bus.emit("message", { kind: "runtime" });
-          // Fill the freed slot immediately rather than waiting for the next tick.
-          void this.dispatch().catch(() => undefined);
+          this.wake();
           return;
         }
       } catch (err) {
@@ -163,12 +204,33 @@ export class WorkerHub {
       this.sockets.delete(runtimeId);
       await this.db.rows(`update runtimes set status='offline' where id = $1`, [runtimeId]);
       this.store.bus.emit("message", { kind: "runtime" });
+      this.wake();
     });
   }
 
   private async tick() {
-    await this.expireLeases();
-    await this.dispatch().catch(() => undefined);
+    if (this.ticking) {
+      this.schedule(10);
+      return;
+    }
+    this.ticking = true;
+    try {
+      if (this.leases.size > 0) await this.expireLeases();
+      if (this.dispatchPending) {
+        this.dispatchPending = false;
+        // Drain every idle worker; stop as soon as the queue or fleet is empty.
+        for (let granted = 0; granted < 10 && (await this.dispatch()); granted += 1) {
+          /* dispatch returns true when it granted a lease */
+        }
+      }
+    } catch {
+      /* a failed pass must not stop the hub; the next wake retries */
+    } finally {
+      this.ticking = false;
+    }
+    if (this.stopped) return;
+    if (this.leases.size > 0) this.schedule(1000);
+    else if (this.dispatchPending) this.schedule(0);
   }
 
   private async expireLeases() {
@@ -182,16 +244,24 @@ export class WorkerHub {
       await this.db.rows(`update runs set status = 'stalled' where id = $1`, [runId]);
       const entry = this.sockets.get(lease.runtimeId);
       if (entry) entry.active = Math.max(0, entry.active - 1);
+      // The worker may be freed now; let this same pass pick up the next run.
+      this.dispatchPending = true;
       await this.store.append(run.workstream_id, [{ type: "run.stalled", payload: { runId, reason: "lease expired — worker stopped heartbeating" } }], "system");
       this.store.bus.emit("message", { kind: "runtime" });
     }
   }
 
-  private async dispatch() {
+  /**
+   * Fill every free slot on every open worker.
+   *
+   * Returns true when at least one run was granted, so the caller can drain in a
+   * loop until the queue or the fleet is empty.
+   */
+  private async dispatch(): Promise<boolean> {
     const open = [...this.sockets.values()].filter(
       (entry) => entry.ws.readyState === WebSocket.OPEN && entry.active < entry.max,
     );
-    if (open.length === 0) return;
+    if (open.length === 0) return false;
 
     // Resolve each worker's adapters once, not once per candidate run.
     const slots: Array<{ entry: (typeof open)[number]; adapters: string[] }> = [];
@@ -201,11 +271,11 @@ export class WorkerHub {
     }
 
     const capacity = slots.reduce((total, slot) => total + (slot.entry.max - slot.entry.active), 0);
-    if (capacity <= 0) return;
+    if (capacity <= 0) return false;
 
     // One run per workstream: two runs on the same branch would race the
-    // fast-forward back into the workstream home, and the later one would
-    // review a tree the other is still writing.
+    // fast-forward back into the workstream home, and the later one would review
+    // a tree the other is still writing.
     const busyWorkstreams = new Set(
       (await this.db.rows<Row>(`select distinct workstream_id from runs where status in ('leased','running')`)).map(
         (row) => String(row.workstream_id),
@@ -250,12 +320,14 @@ export class WorkerHub {
         ]);
         await this.store.append(
           run.workstream_id,
-          [{ type: "run.failed", payload: { runId: run.id, error: `lease failed: ${err instanceof Error ? err.message : err}` } }],
+          [{ type: "run.failed", payload: { runId: run.id, error: `lease failed: ${err instanceof Error ? err.message : String(err)}` } }],
           "system",
         );
       });
       this.inFlight.delete(run.id);
     }
+
+    return started > 0;
   }
 
   private async grant(worker: { runtimeId: string; ws: WebSocket }, run: Row) {
@@ -298,6 +370,7 @@ export class WorkerHub {
       leaseId,
       runId: run.id,
       runtimeId: worker.runtimeId,
+      workstreamId: wsId,
       epoch,
       expiresAt: Date.now() + LEASE_TTL_MS,
     });

@@ -207,6 +207,21 @@ html[data-desktop-platform="darwin"] .topbar { padding-left: 82px; }
 }
 .btn.attention svg { flex: none; }
 
+/* Persistent in-app counterpart to the dock badge / native notification. */
+.btn.attention {
+  color: var(--amber);
+  border-color: #453719;
+  background: #211a0d;
+  font-weight: 600;
+}
+.btn.attention:hover { color: #f0c060; border-color: #5a4720; }
+.btn.attention.urgent {
+  color: #ffb3a6;
+  border-color: #4a2723;
+  background: #241314;
+}
+.btn.attention svg { flex: none; }
+
 .kbd {
   display: inline-flex;
   align-items: center;
