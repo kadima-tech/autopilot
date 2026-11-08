@@ -76,11 +76,7 @@ export class CommandService {
         case "run.message":
           return await this.messageRun(input.payload.runId, input.payload.text, actorId);
         case "workstream.forkTranscript":
-          return await this.forkTranscript(
-            input.payload.workstreamId,
-            input.payload.archiveSource !== false,
-            actorId,
-          );
+          return await this.forkTranscript(input.payload, actorId);
         case "workstream.message":
           return await this.messageWorkstream(
             input.payload.workstreamId,
@@ -740,7 +736,9 @@ export class CommandService {
    * the new workstream's objective, and the old one is closed, so the hand-off is
    * explicit in the UI rather than invisible context loss.
    */
-  private async forkTranscript(workstreamId: string, archiveSource: boolean, actorId: string): Promise<CommandResult> {
+  private async forkTranscript(payload: Record<string, any>, actorId: string): Promise<CommandResult> {
+    const workstreamId = String(payload.workstreamId);
+    const archiveSource = payload.archiveSource !== false;
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
     if (!ws) return { ok: false, error: "Unknown workstream" };
 
@@ -790,14 +788,22 @@ export class CommandService {
       .filter((line) => line !== "")
       .join("\n");
 
+    // Model or harness can be the thing that failed, so both are overridable.
+    const adapter = payload.adapter ?? lastRun?.adapter ?? undefined;
+    const requestedModel = payload.model ?? lastRun?.model ?? undefined;
+    // A model names a provider (`opencode/…`, `scripted/…`); carrying one across a
+    // harness change would silently ask the new harness for something it cannot run.
+    const model = requestedModel && adapter && !requestedModel.startsWith(`${adapter}/`) ? undefined : requestedModel;
+
     const created = await this.createTask(
       {
         projectId: ws.project_id,
         title: `Continue: ${String(ws.title).slice(0, 50)}`,
         objective: transcript,
         risk: "low",
-        adapter: lastRun?.adapter ?? undefined,
-        profileId: lastRun?.profile_id ?? undefined,
+        adapter,
+        model,
+        profileId: payload.profileId ?? lastRun?.profile_id ?? undefined,
       },
       actorId,
     );

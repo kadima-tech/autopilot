@@ -23,6 +23,7 @@ import {
 import { attachmentUrl, fetchChangeRequest, postCommand, relativeTime } from "../lib/api";
 import { changeRequestNoun, mostRestrictiveChange, reviewStateDetail, reviewStateLabel } from "../lib/change";
 import { mergeWorkstreamEvents } from "../lib/events";
+import { readyHarnesses } from "../lib/store";
 import { fetchWorkstreamEventPage, prependOlderEvents } from "../lib/workstreamEvents";
 import { eventLog, store, type UiState } from "../lib/store";
 import { workspaceAction } from "../lib/change";
@@ -114,6 +115,8 @@ export function DetailPane({
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set<string>());
   const [confirmFork, setConfirmFork] = useState(false);
   const [forkBusy, setForkBusy] = useState(false);
+  const [forkAdapter, setForkAdapter] = useState("");
+  const [forkModel, setForkModel] = useState("");
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const allEvents = useSyncExternalStore(eventLog.subscribe, eventLog.getSnapshot);
@@ -347,7 +350,12 @@ export function DetailPane({
   const forkTranscript = async () => {
     setForkBusy(true);
     setActionError(null);
-    const res = await postCommand("workstream.forkTranscript", { workstreamId: workstream.id, archiveSource: true });
+    const res = await postCommand("workstream.forkTranscript", {
+      workstreamId: workstream.id,
+      archiveSource: true,
+      ...(forkAdapter ? { adapter: forkAdapter } : {}),
+      ...(forkModel.trim() ? { model: forkModel.trim() } : {}),
+    });
     setForkBusy(false);
     setConfirmFork(false);
     if (!res.ok) {
@@ -587,6 +595,19 @@ export function DetailPane({
               {archiveBusy ? "Archiving…" : "Archive"}
             </button>
           )}
+          {!runActive && !archived && (
+            <button
+              className="btn"
+              title="Start a new workstream seeded with this workstream's transcript — use it when the harness session can no longer be resumed."
+              onClick={() => {
+                setForkAdapter(String(run?.adapter ?? ""));
+                setForkModel(String(run?.model ?? ""));
+                setConfirmFork(true);
+              }}
+            >
+              Continue in new workstream
+            </button>
+          )}
           {actionLabel && (
             <button
               className="btn primary"
@@ -677,6 +698,74 @@ export function DetailPane({
               <span style={{ flex: 1 }}>{changeError}</span>
             </div>
           )}
+
+        {confirmFork && (
+          <div className="banner fork-banner">
+            <I.IconBranch size={15} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div>
+                <strong>Continue in a new workstream</strong> — this one is closed and the new one starts from its
+                transcript. Pick a different harness or model if that is what failed.
+              </div>
+              <div className="fork-fields">
+                <label>
+                  Harness
+                  <select
+                    value={forkAdapter}
+                    onChange={(e) => {
+                      setForkAdapter(e.target.value);
+                      // The model string belongs to the previous harness.
+                      setForkModel("");
+                    }}
+                  >
+                    <option value="">Same as this run{run?.adapter ? ` (${run.adapter})` : ""}</option>
+                    {readyHarnesses(state).map((harness) => (
+                      <option key={harness.id} value={harness.adapter}>
+                        {harness.name}
+                        {harness.version ? ` v${harness.version}` : ""}
+                      </option>
+                    ))}
+                    <option value="scripted">Scripted (deterministic)</option>
+                  </select>
+                </label>
+                <label>
+                  Model
+                  <input
+                    value={forkModel}
+                    placeholder={run?.model ? `same (${run.model})` : "harness default"}
+                    onChange={(e) => setForkModel(e.target.value)}
+                  />
+                </label>
+              </div>
+            </div>
+            <button className="btn tiny primary" disabled={forkBusy} onClick={() => void forkTranscript()}>
+              {forkBusy ? "Opening…" : "Continue"}
+            </button>
+            <button className="btn tiny" onClick={() => setConfirmFork(false)}>
+              Cancel
+            </button>
+          </div>
+        )}
+
+        {!archived && (run?.status === "failed" || run?.status === "stalled") && !confirmFork && (
+          <div className="banner">
+            <I.IconAlert size={15} />
+            <span style={{ flex: 1 }}>
+              <strong>This run stopped.</strong> If the harness session cannot be resumed, continue in a new
+              workstream seeded with this one's transcript.
+            </span>
+            <button
+              className="btn tiny"
+              onClick={() => {
+                setForkAdapter(String(run?.adapter ?? ""));
+                setForkModel(String(run?.model ?? ""));
+                setConfirmFork(true);
+              }}
+            >
+              Continue in new workstream
+            </button>
+          </div>
+        )}
 
         {!archived && workstream.status === "needs_action" && approval && (
           <div className="banner">

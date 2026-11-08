@@ -369,6 +369,10 @@ export const CommandPayloads = {
     workstreamId: Id,
     /** Close the source workstream once the new one exists. */
     archiveSource: z.boolean().default(true),
+    /** Continue on a different harness/model — often the point of starting over. */
+    adapter: z.string().optional(),
+    model: z.string().optional(),
+    profileId: z.string().optional(),
   }),
   "workstream.message": z.object({
     workstreamId: Id,

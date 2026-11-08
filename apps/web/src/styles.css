@@ -1734,3 +1734,29 @@ a.pr-link:hover { text-decoration: underline; }
   text-transform: uppercase;
   pointer-events: none;
 }
+
+/* Continue-in-new-workstream: pick the harness/model while keeping the transcript. */
+.fork-banner { align-items: flex-start; }
+.fork-fields {
+  display: flex;
+  gap: 12px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.fork-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--dim);
+}
+.fork-fields select,
+.fork-fields input {
+  font-size: 12px;
+  padding: 4px 6px;
+  min-width: 180px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
