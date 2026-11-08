@@ -23,6 +23,23 @@ export async function git(cwd: string, ...args: string[]): Promise<string> {
 }
 
 /**
+ * Stage every change in the worktree except the `.autopilot/` scratch area.
+ *
+ * Git treats an exclude pathspec that names an already-ignored path as an
+ * explicit request to add it — "The following paths are ignored by one of your
+ * .gitignore files" — and exits non-zero. Once attachments put `.autopilot/` in
+ * `.git/info/exclude`, `:(exclude).autopilot` therefore made every run fail at
+ * commit time, surfacing as "Command failed: git add -A -- . :(exclude).autopilot".
+ *
+ * Stage everything, then unstage the scratch directory: a no-op when it was
+ * ignored, and still correct when it was not.
+ */
+export async function stageWorktree(worktree: string): Promise<void> {
+  await git(worktree, "add", "-A", "--", ".");
+  await git(worktree, "rm", "-r", "-f", "--cached", "--ignore-unmatch", "--quiet", "--", ".autopilot");
+}
+
+/**
  * A writable home inside the run's git dir.
  *
  * Every harness wants somewhere to keep state, and none of them should get the
@@ -204,9 +221,8 @@ export async function finalizeRun(
   // `.autopilot/` is the agents' scratch area for sub-worktrees (see the PR
   // skill). It must never end up in the platform's commit, even if an agent
   // forgot to add it to .git/info/exclude.
-  const scratch = ":(exclude).autopilot";
-  await git(ctx.worktree, "add", "-A", "--", ".", scratch);
-  const status = await git(ctx.worktree, "status", "--porcelain", "--", ".", scratch);
+  await stageWorktree(ctx.worktree);
+  const status = await git(ctx.worktree, "status", "--porcelain");
   if (!status) {
     return { summary: options.lastText.slice(0, 400) || options.fallbackSummary };
   }

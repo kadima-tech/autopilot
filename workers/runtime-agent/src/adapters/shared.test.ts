@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { stageWorktree } from "./shared";
+
+/**
+ * Regression: an exclude pathspec that names an ignored path makes `git add`
+ * fail outright.
+ *
+ * Attachments put `.autopilot/` in `.git/info/exclude`, so the old
+ * `git add -A -- . :(exclude).autopilot` failed with "The following paths are
+ * ignored by one of your .gitignore files" — and every run with an attachment
+ * died at commit time.
+ */
+function repo(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "autopilot-stage-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, {
+      cwd: dir,
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "test",
+        GIT_AUTHOR_EMAIL: "test@localhost",
+        GIT_COMMITTER_NAME: "test",
+        GIT_COMMITTER_EMAIL: "test@localhost",
+      },
+      stdio: "pipe",
+    });
+  git("init", "-q", "-b", "main", ".");
+  writeFileSync(path.join(dir, "README.md"), "# base\n");
+  git("add", "-A");
+  git("commit", "-qm", "init");
+  // What the attachment pipeline does: the scratch dir is ignored, not tracked.
+  writeFileSync(path.join(dir, ".git", "info", "exclude"), ".autopilot\n");
+  mkdirSync(path.join(dir, ".autopilot", "attachments"), { recursive: true });
+  writeFileSync(path.join(dir, ".autopilot", "attachments", "screenshot.txt"), "binary-ish\n");
+  return dir;
+}
+
+test("stages work even though .autopilot is ignored", async () => {
+  const dir = repo();
+  writeFileSync(path.join(dir, "feature.txt"), "real change\n");
+
+  await stageWorktree(dir);
+
+  const staged = execFileSync("git", ["diff", "--cached", "--name-only"], { cwd: dir, encoding: "utf8" });
+  assert.match(staged, /feature\.txt/, "the agent's change is staged");
+  assert.doesNotMatch(staged, /\.autopilot/, "scratch stays out of the commit");
+});
+
+test("works when .autopilot is not ignored at all", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "autopilot-stage-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, {
+      cwd: dir,
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "test",
+        GIT_AUTHOR_EMAIL: "test@localhost",
+        GIT_COMMITTER_NAME: "test",
+        GIT_COMMITTER_EMAIL: "test@localhost",
+      },
+      stdio: "pipe",
+    });
+  git("init", "-q", "-b", "main", ".");
+  writeFileSync(path.join(dir, "README.md"), "# base\n");
+  git("add", "-A");
+  git("commit", "-qm", "init");
+
+  mkdirSync(path.join(dir, ".autopilot"), { recursive: true });
+  writeFileSync(path.join(dir, ".autopilot", "scratch.txt"), "scratch\n");
+  writeFileSync(path.join(dir, "feature.txt"), "real change\n");
+
+  await stageWorktree(dir);
+
+  const staged = execFileSync("git", ["diff", "--cached", "--name-only"], { cwd: dir, encoding: "utf8" });
+  assert.match(staged, /feature\.txt/);
+  assert.doesNotMatch(staged, /\.autopilot/, "scratch is unstaged, not committed");
+});
