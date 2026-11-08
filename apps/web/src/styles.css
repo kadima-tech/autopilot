@@ -569,6 +569,85 @@ body.resizing * {
   padding-top: 2px;
   opacity: 0.75;
 }
+
+/* Condensed activity: background work rolls into one line, and every finished
+   burst expands back into its full history. */
+
+.activity-group { margin: 1px 0; }
+
+.activity-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  border-radius: 5px;
+  text-align: left;
+  font-size: 11.5px;
+  color: var(--faint);
+}
+
+.activity-summary:hover { background: var(--panel); color: var(--dim); }
+.activity-summary:hover .activity-latest { color: var(--text); }
+.activity-summary:hover .activity-time { opacity: 1; }
+.activity-summary:focus-visible { outline: 1px solid var(--accent-dim); outline-offset: -1px; }
+
+.activity-chev {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--faint);
+  transition: transform 120ms ease;
+}
+.activity-chev[data-open="true"] { transform: rotate(90deg); }
+
+.activity-glyph { display: grid; place-items: center; flex: none; color: var(--faint); }
+.activity-group[data-live="true"] .activity-glyph { color: var(--accent); }
+
+.activity-text {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.activity-latest {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--dim);
+}
+.activity-group[data-live="true"] .activity-latest { color: var(--text); }
+.activity-meta { flex: none; color: var(--faint); }
+
+.activity-time {
+  flex: none;
+  padding-left: 10px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--faint);
+  opacity: 0.75;
+}
+
+/* Full history, revealed only when the user asks for it. */
+.activity-rows {
+  margin: 1px 0 4px 7px;
+  padding-left: 9px;
+  border-left: 1px solid var(--line-soft);
+}
+
+.activity-running { display: inline-flex; animation: activity-spin 1.1s linear infinite; }
+
+@keyframes activity-spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .activity-running { animation: none; }
+  .activity-chev { transition: none; }
+}
+
 .inline-code {
   font-family: var(--mono);
   font-size: 11.5px;
