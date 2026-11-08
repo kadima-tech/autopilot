@@ -153,11 +153,12 @@ export function ImportProjectsDialog({ open }: Props) {
     const created = Number(res.result?.workstreams ?? 0);
     const repaired = Number(res.result?.repaired ?? 0);
     const history = Number(res.result?.history ?? 0);
+    const messages = Number(res.result?.messages ?? 0);
     const workspaces = created + repaired;
     setNote(
       `Re-synced ${workspaces} workspace${workspaces === 1 ? "" : "s"} — added ${history} history ${
         history === 1 ? "entry" : "entries"
-      }.`,
+      } and ${messages} chat message${messages === 1 ? "" : "s"}.`,
     );
   };
 
@@ -267,9 +268,9 @@ export function ImportProjectsDialog({ open }: Props) {
               </div>
 
               <div className="hint">
-                Each repository becomes a project, and its open Conductor workspaces are imported as workstreams. Its
-                Conductor checkout seeds the first mirror, so importing does not clone every repository from the network.
-                Later, a project can span several repositories.
+                Each repository becomes a project, and its open Conductor workspaces are imported as workstreams with
+                their chat history. Its Conductor checkout seeds the first mirror, so importing does not clone every
+                repository from the network. Later, a project can span several repositories.
               </div>
             </>
           )}
@@ -287,7 +288,7 @@ export function ImportProjectsDialog({ open }: Props) {
               className="btn"
               onClick={() => void resync()}
               disabled={busy || loading || syncing}
-              title="Re-read Conductor and repair imported workspaces' state and history"
+              title="Re-read Conductor and repair imported workspaces' state, history and chat"
             >
               {syncing ? "Re-syncing…" : `Re-sync ${counts?.alreadyImported ?? 0}`}
             </button>

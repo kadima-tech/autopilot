@@ -284,6 +284,205 @@ function openConductorWorkspace(workspace: ConductorWorkspaceSummary): boolean {
   return !workspace.archived && workspace.state.trim().toLowerCase() !== "archived";
 }
 
+/** One message from a Conductor session, before it is adopted into the event log. */
+export interface ConductorChatMessage {
+  id: string;
+  sessionId: string;
+  role: "user" | "assistant";
+  text: string;
+  createdAt: string | null;
+}
+
+function findColumn(columns: Map<string, string>, aliases: string[]): string | null {
+  for (const alias of aliases) {
+    const actual = columns.get(alias.toLowerCase());
+    if (actual) return actual;
+  }
+  return null;
+}
+
+function quoteIdentifier(value: string): string {
+  return `"${value.replace(/"/g, '""')}"`;
+}
+
+function sqlString(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+function chunked<T>(values: T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let index = 0; index < values.length; index += size) chunks.push(values.slice(index, index + size));
+  return chunks;
+}
+
+/**
+ * Turn a Conductor assistant message into the text the user saw.
+ *
+ * Conductor stores harness-native events. Claude wraps assistant text in
+ * `message.content` blocks; Codex uses the same shape, while errors are a
+ * separate object. Tool calls and reasoning are deliberately not chat: they
+ * belong to Activity, and importing them would bury the conversation.
+ */
+export function conductorAssistantText(content: string): string | null {
+  const raw = content.trim();
+  if (!raw) return null;
+
+  let parsed: any;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    // Older rows stored plain text rather than a JSON event.
+    return raw;
+  }
+  if (typeof parsed === "string") return parsed.trim() || null;
+  if (!parsed || typeof parsed !== "object") return raw;
+
+  if (parsed.type === "assistant" && parsed.message) {
+    const blocks = parsed.message.content;
+    if (typeof blocks === "string") return blocks.trim() || null;
+    if (Array.isArray(blocks)) {
+      const parts = blocks
+        .filter((block: any) => block && block.type === "text" && typeof block.text === "string")
+        .map((block: any) => block.text.trim())
+        .filter(Boolean);
+      return parts.length > 0 ? parts.join("\n\n") : null;
+    }
+  }
+
+  if (parsed.type === "error" && typeof parsed.content === "string") {
+    return parsed.content.trim() || null;
+  }
+  return null;
+}
+
+function conductorChatMessage(row: Row): ConductorChatMessage | null {
+  const role = String(row.role ?? "").toLowerCase();
+  if (role !== "user" && role !== "assistant") return null;
+  const raw = row.content == null ? "" : String(row.content);
+  if (!raw.trim()) return null;
+
+  const text = role === "user" ? raw.trim() : conductorAssistantText(raw);
+  if (!text) return null;
+
+  const sessionId = firstText(row.session_id);
+  if (!sessionId) return null;
+
+  return {
+    id: firstText(row.id) ?? `${sessionId}:${String(row.position ?? text.length)}`,
+    sessionId,
+    role,
+    text,
+    createdAt: firstText(row.created_at),
+  };
+}
+
+/**
+ * Read the chat history for the given Conductor workspaces.
+ *
+ * Conductor keeps one row per user prompt and one per assistant event in
+ * `session_messages`. The table has existed for many releases, so the columns
+ * are discovered instead of assumed; unknown shapes simply yield no chat
+ * rather than failing the workspace import. Messages are returned oldest first
+ * and grouped by workspace id.
+ */
+export async function readConductorChatMessages(
+  dbPath: string,
+  workspaceIds: string[],
+): Promise<Map<string, ConductorChatMessage[]>> {
+  const result = new Map<string, ConductorChatMessage[]>();
+  const ids = [...new Set(workspaceIds.filter(Boolean))];
+  if (ids.length === 0) return result;
+
+  const [sessionInfo, messageInfo] = await Promise.all([
+    readSqliteRows(dbPath, "pragma table_info(sessions)"),
+    readSqliteRows(dbPath, "pragma table_info(session_messages)"),
+  ]);
+  const sessionCols = workspaceColumns(sessionInfo);
+  const messageCols = workspaceColumns(messageInfo);
+
+  const sessionIdCol = findColumn(sessionCols, ["id", "session_id", "sessionid"]);
+  const workspaceIdCol = findColumn(sessionCols, [
+    "workspace_id",
+    "workspaceid",
+    "workspace_local_id",
+    "workspacelocalid",
+  ]);
+  const messageSessionCol = findColumn(messageCols, ["session_id", "sessionid"]);
+  const roleCol = findColumn(messageCols, ["role", "sender", "author"]);
+  const contentCol = findColumn(messageCols, ["content", "text", "message"]);
+  if (!sessionIdCol || !workspaceIdCol || !messageSessionCol || !roleCol || !contentCol) return result;
+
+  const messageIdCol = findColumn(messageCols, ["id", "message_id", "messageid"]);
+  const sentAtCol = findColumn(messageCols, ["sent_at", "sentat"]);
+  const createdAtCol = findColumn(messageCols, ["created_at", "createdat"]);
+  const quote = (name: string) => quoteIdentifier(name);
+
+  const sessionId = `s.${quote(sessionIdCol)}`;
+  const workspaceId = `s.${quote(workspaceIdCol)}`;
+  const messageSession = `m.${quote(messageSessionCol)}`;
+  const role = `m.${quote(roleCol)}`;
+  const content = `m.${quote(contentCol)}`;
+  const sentAt = sentAtCol ? `m.${quote(sentAtCol)}` : "null";
+  const createdAt = createdAtCol ? `m.${quote(createdAtCol)}` : "null";
+  const messageId = messageIdCol ? `m.${quote(messageIdCol)}` : "m.rowid";
+
+  const select = [
+    `${workspaceId} as workspace_id`,
+    `${sessionId} as session_id`,
+    `${messageId} as id`,
+    `${role} as role`,
+    `${content} as content`,
+    `${sentAt} as sent_at`,
+    `${createdAt} as created_at`,
+    `${messageId} as position`,
+  ].join(", ");
+
+  // An unsent prompt was never part of the conversation.
+  const sentFilter = sentAtCol ? `and (lower(${role}) <> 'user' or ${sentAt} is not null)` : "";
+  const chatFilter = `and (lower(${role}) = 'user'
+      or (json_valid(${content}) and json_extract(${content}, '$.type') in ('assistant', 'error'))
+      or not json_valid(${content}))`;
+  const orderBy =
+    sentAtCol || createdAtCol ? `order by coalesce(${sentAt}, ${createdAt}) asc, ${messageId} asc` : "";
+
+  for (const chunk of chunked(ids, 200)) {
+    const workspaceList = chunk.map(sqlString).join(", ");
+    const from = `from "session_messages" m
+      join "sessions" s on ${sessionId} = ${messageSession}
+      where ${workspaceId} in (${workspaceList})
+        and lower(${role}) in ('user', 'assistant') ${sentFilter}`;
+    let rows: Row[];
+    try {
+      rows = await readSqliteRows(dbPath, `select ${select} ${from} ${chatFilter} ${orderBy}`);
+    } catch {
+      // JSON1 is present in the SQLite builds Conductor ships. Keep a fallback
+      // for older catalogs; conductorChatMessage still filters non-chat rows.
+      rows = await readSqliteRows(dbPath, `select ${select} ${from} ${orderBy}`);
+    }
+    for (const row of rows) {
+      const workspace = firstText(row.workspace_id);
+      const message = conductorChatMessage(row);
+      if (!workspace || !message) continue;
+      const list = result.get(workspace) ?? [];
+      list.push(message);
+      result.set(workspace, list);
+    }
+  }
+
+  // Rows are read per workspace chunk; normalise the order inside each list
+  // and keep insertion order for equal timestamps.
+  for (const list of result.values()) {
+    const firstSeen = new Map(list.map((message, index) => [message.id, index]));
+    list.sort((a, b) => {
+      const at = a.createdAt ? Date.parse(a.createdAt) : Number.NaN;
+      const bt = b.createdAt ? Date.parse(b.createdAt) : Number.NaN;
+      if (Number.isFinite(at) && Number.isFinite(bt) && at !== bt) return at - bt;
+      return (firstSeen.get(a.id) ?? 0) - (firstSeen.get(b.id) ?? 0);
+    });
+  }
+  return result;
+}
+
 function remoteParts(remoteUrl: string | null): { host: string; path: string } | null {
   if (!remoteUrl) return null;
   const value = remoteUrl.trim().replace(/\.git$/i, "");
@@ -477,14 +676,74 @@ export interface ConductorSyncResult {
   repaired: number;
   /** Import-history events appended to workstreams that had no timeline yet. */
   history: number;
+  /** Chat messages adopted from Conductor into the event log. */
+  messages: number;
 }
 
 /**
- * Append the import event through the event store, so the projection and any
+ * Append import history through the event store, so the projection and any
  * connected clients see the new history immediately. Sync owns the rows; the
  * event store owns the log.
  */
-export type ConductorEventAppender = (workstreamId: string, event: EventInput) => Promise<void>;
+export type ConductorEventAppender = (workstreamId: string, events: EventInput[]) => Promise<void>;
+
+function importEvent(workspace: ConductorWorkspaceSummary, candidate: ConductorProjectCandidate): EventInput {
+  return {
+    type: "workstream.imported",
+    payload: {
+      source: "conductor",
+      workspaceId: workspace.id,
+      workspaceName: workspace.name || workspace.branch || workspace.id,
+      branch: workspace.branch || workspace.id,
+      baseBranch: workspace.baseBranch || candidate.defaultBranch,
+      state: workspace.state,
+    },
+  };
+}
+
+/**
+ * Replay a Conductor chat message as the same event the live chat surfaces
+ * use, so the timeline needs no special case. Imported history has no
+ * Autopilot run, which is why message events allow a missing runId.
+ */
+export function conductorChatEvents(messages: ConductorChatMessage[]): EventInput[] {
+  const events: EventInput[] = [];
+  for (const message of messages) {
+    const text = message.text.trim();
+    if (!text) continue;
+    events.push(
+      message.role === "user"
+        ? {
+            type: "user.message",
+            payload: { text, attachments: [] },
+            createdAt: message.createdAt ?? undefined,
+          }
+        : {
+            type: "agent.message",
+            payload: { text, final: false },
+            createdAt: message.createdAt ?? undefined,
+          },
+    );
+  }
+  return events;
+}
+
+/**
+ * Chat is optional: a catalog that cannot be read, or an old schema without
+ * sessions, must not block importing the workspaces themselves.
+ */
+async function loadConductorChat(workspaceIds: string[]): Promise<Map<string, ConductorChatMessage[]>> {
+  const dbPath = findConductorDb();
+  if (!dbPath) return new Map();
+  try {
+    return await readConductorChatMessages(dbPath, workspaceIds);
+  } catch (err) {
+    console.warn(
+      `[api] could not read Conductor chat history: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return new Map();
+  }
+}
 
 /**
  * Import the open workspaces of already-registered Conductor projects as
@@ -500,13 +759,22 @@ export type ConductorEventAppender = (workstreamId: string, event: EventInput) =
  * were written with the placeholder status `queued` and no events, so they
  * never showed the workspace's history and looked like a stuck run. For any
  * imported workstream with no Autopilot runs we refresh its metadata, move the
- * placeholder state to `imported`, and append a `workstream.imported` event.
- * A branch that already has runs is left alone: its history is anchored to it.
+ * placeholder state to `imported`, append a `workstream.imported` event, and
+ * adopt the Conductor chat transcript. A branch that already has runs is left
+ * alone: its history is anchored to it.
  */
 export async function syncConductorWorkspaces(
   db: Db,
   appendEvent: ConductorEventAppender,
-  options: { candidates?: ConductorProjectCandidate[]; projectIds?: string[] } = {},
+  options: {
+    candidates?: ConductorProjectCandidate[];
+    projectIds?: string[];
+    /**
+     * Chat keyed by Conductor workspace id. Without it the local Conductor
+     * catalog is read; tests pass an empty map to stay hermetic.
+     */
+    chatMessages?: Map<string, ConductorChatMessage[]>;
+  } = {},
 ): Promise<ConductorSyncResult> {
   const projectIds = new Set(options.projectIds ?? []);
   const projectRows = await db.rows<Row>(
@@ -516,26 +784,54 @@ export async function syncConductorWorkspaces(
       where p.external_source = 'conductor' and p.external_id is not null`,
   );
   const targets = projectRows.filter((row) => projectIds.size === 0 || projectIds.has(String(row.id)));
-  if (targets.length === 0) return { projects: 0, workstreams: 0, repaired: 0, history: 0 };
+  if (targets.length === 0) return { projects: 0, workstreams: 0, repaired: 0, history: 0, messages: 0 };
 
   let candidates = options.candidates;
   if (!candidates) {
     const status = await loadConductorImportStatus(db);
-    if (!status.available) return { projects: 0, workstreams: 0, repaired: 0, history: 0 };
+    if (!status.available) return { projects: 0, workstreams: 0, repaired: 0, history: 0, messages: 0 };
     candidates = status.candidates;
   }
   const byExternalId = new Map<string, ConductorProjectCandidate>();
   for (const candidate of candidates ?? []) byExternalId.set(candidate.externalId, candidate);
 
-  const pendingHistory: Array<{
-    workstreamId: string;
-    workspace: ConductorWorkspaceSummary;
-    candidate: ConductorProjectCandidate;
-  }> = [];
+  const targetExternalIds = new Set(targets.map((row) => String(row.external_id)));
+  const workspaceIds: string[] = [];
+  for (const candidate of candidates ?? []) {
+    if (!targetExternalIds.has(candidate.externalId)) continue;
+    for (const workspace of candidate.workspaces ?? []) workspaceIds.push(workspace.id);
+  }
 
+  // Only read transcripts that can actually be adopted. Once a workspace has
+  // runs or already owns imported chat there is nothing to load, which keeps
+  // every boot from scanning the (often multi-gigabyte) Conductor catalog.
+  let chatWorkspaceIds = workspaceIds;
+  if (!options.chatMessages) {
+    const known = await db.rows<Row>(
+      `select w.external_id,
+              exists(select 1 from runs r where r.workstream_id = w.id) as has_runs,
+              exists(select 1 from events e
+                      where e.workstream_id = w.id
+                        and e.actor_id = 'system:conductor'
+                        and e.type in ('user.message', 'agent.message')) as has_imported_chat
+         from workstreams w
+        where w.external_source = 'conductor' and w.external_id is not null`,
+    );
+    const skip = new Set(
+      known
+        .filter((row) => row.has_runs || row.has_imported_chat)
+        .map((row) => String(row.external_id)),
+    );
+    chatWorkspaceIds = workspaceIds.filter((id) => !skip.has(id));
+  }
+  const chatMessages = options.chatMessages ?? (await loadConductorChat([...new Set(chatWorkspaceIds)]));
+
+  const pending: Array<{ workstreamId: string; events: EventInput[] }> = [];
   let projects = 0;
   let workstreams = 0;
   let repaired = 0;
+  let history = 0;
+  let messages = 0;
   await db.tx(async (tx) => {
     for (const project of targets) {
       const candidate = byExternalId.get(String(project.external_id));
@@ -552,7 +848,11 @@ export async function syncConductorWorkspaces(
       const existingRows = await tx.rows<Row>(
         `select w.id, w.external_id, w.title, w.branch, w.base_branch,
                 exists(select 1 from runs r where r.workstream_id = w.id) as has_runs,
-                exists(select 1 from events e where e.workstream_id = w.id) as has_events
+                exists(select 1 from events e where e.workstream_id = w.id) as has_events,
+                exists(select 1 from events e
+                        where e.workstream_id = w.id
+                          and e.actor_id = 'system:conductor'
+                          and e.type in ('user.message', 'agent.message')) as has_imported_chat
            from workstreams w
           where w.project_id = $1 and w.external_source = 'conductor'`,
         [project.id],
@@ -565,6 +865,7 @@ export async function syncConductorWorkspaces(
         const branch = workspace.branch || workspace.id;
         const baseBranch = workspace.baseBranch || candidate.defaultBranch;
         const current = existing.get(workspace.id);
+        const chat = conductorChatEvents(chatMessages.get(workspace.id) ?? []);
 
         // New arrivals follow Conductor: closed workspaces are not adopted.
         // An existing row is still repaired, though — a workspace the user
@@ -575,11 +876,17 @@ export async function syncConductorWorkspaces(
         if (current) {
           const hasRuns = Boolean(current.has_runs);
           const hasEvents = Boolean(current.has_events);
+          const hasImportedChat = Boolean(current.has_imported_chat);
 
+          // A branch that already has runs has its own history; never splice
+          // Conductor's transcript into it.
+          if (hasRuns) continue;
+
+          const events: EventInput[] = [];
           // Only rows exactly as the first importer left them are repaired:
           // no runs and no event log. A row with any activity has real history
           // (and possibly a pending approval); never rewrite that.
-          if (!hasRuns && !hasEvents) {
+          if (!hasEvents) {
             await tx.rows(
               `update workstreams
                   set title = $2,
@@ -591,8 +898,14 @@ export async function syncConductorWorkspaces(
               [current.id, title, branch, baseBranch, workspace.updatedAt],
             );
             repaired += 1;
-            pendingHistory.push({ workstreamId: String(current.id), workspace, candidate });
+            history += 1;
+            events.push(importEvent(workspace, candidate));
           }
+          if (!hasImportedChat && chat.length > 0) {
+            events.push(...chat);
+            messages += chat.length;
+          }
+          if (events.length > 0) pending.push({ workstreamId: String(current.id), events });
           continue;
         }
 
@@ -618,24 +931,17 @@ export async function syncConductorWorkspaces(
         );
         if (inserted.length === 0) continue;
         workstreams += 1;
-        pendingHistory.push({ workstreamId: String(inserted[0]!.id), workspace, candidate });
+        history += 1;
+        messages += chat.length;
+        pending.push({
+          workstreamId: String(inserted[0]!.id),
+          events: [importEvent(workspace, candidate), ...chat],
+        });
       }
     }
   });
 
-  for (const item of pendingHistory) {
-    await appendEvent(item.workstreamId, {
-      type: "workstream.imported",
-      payload: {
-        source: "conductor",
-        workspaceId: item.workspace.id,
-        workspaceName: item.workspace.name || item.workspace.branch || item.workspace.id,
-        branch: item.workspace.branch || item.workspace.id,
-        baseBranch: item.workspace.baseBranch || item.candidate.defaultBranch,
-        state: item.workspace.state,
-      },
-    });
-  }
+  for (const item of pending) await appendEvent(item.workstreamId, item.events);
 
-  return { projects, workstreams, repaired, history: pendingHistory.length };
+  return { projects, workstreams, repaired, history, messages };
 }

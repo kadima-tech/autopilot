@@ -62,6 +62,23 @@ test("the imported event is part of the contract", () => {
   });
 });
 
+test("imported chat events do not need an Autopilot run", () => {
+  // Conductor history predates any run here. The timeline renders these like
+  // any other user/assistant message, so the contract must allow them without
+  // inventing a run id.
+  const user = parseEvent({
+    type: "user.message",
+    payload: { text: "Fix the bug" },
+  });
+  const agent = parseEvent({
+    type: "agent.message",
+    payload: { text: "Fixed it." },
+  });
+
+  assert.deepEqual(user.payload, { text: "Fix the bug", attachments: [] });
+  assert.deepEqual(agent.payload, { text: "Fixed it.", final: false });
+});
+
 test("archive events toggle the projected archived flag", () => {
   const archived = project([queued, event(2, "workstream.archived", { reason: "done with it" })]);
   assert.equal(archived.archived, true);
