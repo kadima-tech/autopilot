@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --port 5180 --strictPort",
     "build": "vite build",
+    "test": "tsx --test test/*.test.tsx",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

@@ -5,6 +5,7 @@ import { eventLog, store, type UiState } from "../lib/store";
 import { AttachmentError, AttachmentStrip, AttachButton, useAttachments } from "./Attachments";
 import { DiffView } from "./DiffView";
 import { Markdown, latestThinkingLine } from "./Markdown";
+import { RunCompletedEvent, runsWithAgentAnswer } from "./RunCompleted";
 import * as I from "./icons";
 
 type Tab = "activity" | "diff" | "plan" | "details";
@@ -33,6 +34,7 @@ function EventIcon({ type }: { type: string }) {
   if (type.startsWith("tool.")) return <I.IconTerminal size={14} />;
   if (type.startsWith("file.")) return <I.IconFile size={14} />;
   if (type.startsWith("approval") || type.startsWith("attention")) return <I.IconShield size={14} />;
+  if (type === "run.completed") return <I.IconCheck size={14} />;
   if (type === "run.failed" || type === "run.stalled") return <I.IconAlert size={14} />;
   if (type === "run.progress") return <I.IconClock size={14} />;
   if (type === "workstream.integrated" || type.startsWith("change.")) return <I.IconBranch size={14} />;
@@ -44,13 +46,19 @@ function EventIcon({ type }: { type: string }) {
  * event only renders itself, and the composer's local state never walks the
  * whole transcript.
  */
-const TimelineRow = memo(function TimelineRow({ event }: { event: StoredEvent }) {
+const TimelineRow = memo(function TimelineRow({
+  event,
+  hasAnswer = false,
+}: {
+  event: StoredEvent;
+  hasAnswer?: boolean;
+}) {
   return (
     <div className="tl-item">
       <div className="tl-gutter">
         <EventIcon type={event.type} />
       </div>
-      <div className="tl-content">{renderEvent(event)}</div>
+      <div className="tl-content">{renderEvent(event, hasAnswer)}</div>
       <span className="tl-time">{clock(event.createdAt)}</span>
     </div>
   );
@@ -82,6 +90,9 @@ export function DetailPane({
     [allEvents, workstreamId],
   );
   const steps = useMemo(() => dedupeSteps(events), [events]);
+  // The completion summary is a capped copy of the streamed answer, so only a
+  // run without an answer should render it as one.
+  const answeredRuns = useMemo(() => runsWithAgentAnswer(events), [events]);
   // Consecutive reasoning events are one collapsible unit. Grouping before
   // render keeps each streaming update as a cheap append instead of a new row.
   const runStreaming = workstream?.status === "running" || workstream?.status === "queued";
@@ -353,7 +364,15 @@ export function DetailPane({
             {events.length === 0 && <div className="hint">Waiting for the first event…</div>}
             {timeline.map((item) =>
               item.kind === "event" ? (
-                <TimelineRow key={item.event.seq} event={item.event} />
+                <TimelineRow
+                  key={item.event.seq}
+                  event={item.event}
+                  hasAnswer={
+                    item.event.type === "run.completed" && item.event.runId
+                      ? answeredRuns.has(item.event.runId)
+                      : false
+                  }
+                />
               ) : (
                 <ActivityGroupRow
                   key={item.id}
@@ -862,7 +881,7 @@ function formatDuration(from: string, to: string): string {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
-function renderEvent(event: StoredEvent) {
+function renderEvent(event: StoredEvent, hasAnswer = false) {
   const p = event.payload as Record<string, any>;
 
   switch (event.type) {
@@ -985,11 +1004,7 @@ function renderEvent(event: StoredEvent) {
         </div>
       );
     case "run.completed":
-      return (
-        <div className="msg agent-answer" style={{ color: "var(--text)" }}>
-          <Markdown text={String(p.summary || "Run completed.")} />
-        </div>
-      );
+      return <RunCompletedEvent event={event} hasAnswer={hasAnswer} />;
     case "run.failed":
       return (
         <div>
