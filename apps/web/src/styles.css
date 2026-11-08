@@ -386,8 +386,7 @@ html[data-desktop-platform="darwin"] .topbar { padding-left: 82px; }
 /* Main                                                                */
 /* ------------------------------------------------------------------ */
 
-.main { display: grid; grid-template-columns: 348px var(--splitter-width) minmax(0, 1fr); min-width: 0; min-height: 0; }
-.main.monitor { grid-template-columns: minmax(0, 1fr); }
+.main { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; min-height: 0; }
 
 .list-pane {
   display: flex;

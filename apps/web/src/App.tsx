@@ -15,9 +15,8 @@ import { clampPaneWidth, PANE_LIMITS } from "./lib/paneLayout";
 import { eventLog, store } from "./lib/store";
 import * as I from "./components/icons";
 
-/** Keep enough room for the workstream list and a readable detail pane. */
+/** Keep enough room for a readable detail pane beside the sidebar. */
 const MIN_MAIN_WIDTH = 420;
-const MIN_DETAIL_WIDTH = 320;
 
 function useElementWidth(ref: RefObject<HTMLElement | null>): number {
   const [width, setWidth] = useState(0);
@@ -51,9 +50,7 @@ function CursorStatus() {
 export function App() {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const bodyRef = useRef<HTMLDivElement | null>(null);
-  const mainRef = useRef<HTMLElement | null>(null);
   const bodyWidth = useElementWidth(bodyRef);
-  const mainWidth = useElementWidth(mainRef);
 
   // A saved width can be too wide for the current window. Clamp it for display
   // (and for the drag range) without discarding the user's preferred size.
@@ -61,12 +58,7 @@ export function App() {
     bodyWidth > 0
       ? clampPaneWidth(bodyWidth - MIN_MAIN_WIDTH, PANE_LIMITS.sidebar.min, PANE_LIMITS.sidebar.max)
       : PANE_LIMITS.sidebar.max;
-  const listMax =
-    mainWidth > 0
-      ? clampPaneWidth(mainWidth - MIN_DETAIL_WIDTH, PANE_LIMITS.list.min, PANE_LIMITS.list.max)
-      : PANE_LIMITS.list.max;
   const sidebarWidth = clampPaneWidth(state.sidebarWidth, PANE_LIMITS.sidebar.min, sidebarMax);
-  const listWidth = clampPaneWidth(state.listWidth, PANE_LIMITS.list.min, listMax);
 
   useEffect(() => {
     store.connect();
@@ -229,29 +221,9 @@ export function App() {
           </>
         )}
 
-        <main
-          className={`main ${state.mode === "monitor" ? "monitor" : ""}`}
-          ref={mainRef}
-          style={
-            state.mode === "focus"
-              ? { gridTemplateColumns: `${listWidth}px var(--splitter-width) minmax(0, 1fr)` }
-              : undefined
-          }
-        >
+        <main className="main">
           {state.mode === "focus" ? (
-            <>
-              <WorkstreamList state={state} workstreams={visible} />
-              <PaneResizer
-                label="Resize workstream list"
-                controls="workstream-list-pane"
-                value={listWidth}
-                min={PANE_LIMITS.list.min}
-                max={listMax}
-                defaultValue={PANE_LIMITS.list.default}
-                onChange={(width) => store.set({ listWidth: width })}
-              />
-              <DetailPane state={state} workstream={selected} onNewTask={() => store.set({ composerOpen: true })} />
-            </>
+            <DetailPane state={state} workstream={selected} onNewTask={() => store.set({ composerOpen: true })} />
           ) : (
             <div style={{ display: "flex", flexDirection: "column", minHeight: 0, minWidth: 0 }}>
               <WorkstreamList state={state} workstreams={visible} wide />
