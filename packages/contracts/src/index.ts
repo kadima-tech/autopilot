@@ -99,6 +99,13 @@ export const EventPayloads = {
     step: z.number().optional(),
     total: z.number().optional(),
   }),
+  // Harness reasoning is kept on its own event rather than folded into
+  // agent.message: the UI treats it as scratchpad context (collapsed, secondary)
+  // while agent.message is the user-facing answer.
+  "agent.thinking": z.object({
+    runId: Id,
+    text: z.string(),
+  }),
   "agent.message": z.object({
     runId: Id,
     text: z.string(),

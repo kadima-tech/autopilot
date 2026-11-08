@@ -63,6 +63,7 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
 
   let lastText = "";
   let lastError = "";
+  let lastThinking = "";
   let toolCalls = 0;
 
   const onLine = (line: string) => {
@@ -89,6 +90,17 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
 
     const item = event.item;
     if (!item) return;
+
+    if (item.type === "reasoning") {
+      // Codex commits reasoning as its own item type. It is scratchpad context,
+      // not the answer, so it gets its own event instead of agent.message.
+      const text = reasoningText(item);
+      if (text && text !== lastThinking) {
+        lastThinking = text;
+        ctx.emit("agent.thinking", { text });
+      }
+      return;
+    }
 
     if (item.type === "agent_message" && (event.type === "item.completed" || event.type === "item.updated")) {
       if (String(item.text ?? "").trim()) {
@@ -128,3 +140,18 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
 
   return finalizeRun(ctx, { lastText, toolCalls, fallbackSummary: "Codex finished without file changes." });
 };
+
+/** Codex reasoning items have carried text and summary in different shapes. */
+function reasoningText(item: any): string {
+  const parts: string[] = [];
+  for (const value of [item.text, item.reasoning, item.summary]) {
+    if (typeof value === "string" && value.trim()) parts.push(value);
+    else if (Array.isArray(value)) {
+      for (const part of value) {
+        if (typeof part === "string" && part.trim()) parts.push(part);
+        else if (typeof part?.text === "string" && part.text.trim()) parts.push(part.text);
+      }
+    }
+  }
+  return parts.join("\n");
+}
