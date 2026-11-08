@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeRequestStatus, StoredEvent, WorkstreamView } from "@autopilot/contracts";
 import { fetchChangeRequest, postCommand, relativeTime } from "../lib/api";
-import type { UiState } from "../lib/store";
+import { store, type UiState } from "../lib/store";
 import { DiffView } from "./DiffView";
 import * as I from "./icons";
 
@@ -65,6 +65,12 @@ export function DetailPane({
     const node = scrollRef.current;
     if (node && tab === "activity") node.scrollTop = node.scrollHeight;
   }, [events.length, tab]);
+
+  // Opening a session (including the one the snapshot selects after a restart)
+  // loads its own transcript instead of relying on the global stream cursor.
+  useEffect(() => {
+    if (workstream) void store.loadWorkstreamEvents(workstream.id);
+  }, [workstream?.id]);
 
   // Mergeability lives on the provider, not in the event log. Read it when a
   // change request is selected so a conflicting PR is disabled before a click.

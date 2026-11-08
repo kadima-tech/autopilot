@@ -102,11 +102,11 @@ export class EventStore {
     }));
   }
 
-  async forWorkstream(workstreamId: string, after = 0): Promise<StoredEvent[]> {
+  async forWorkstream(workstreamId: string, after = 0, limit = 2000): Promise<StoredEvent[]> {
     const rows = await this.db.rows<Record<string, any>>(
       `select seq, workstream_id, run_id, type, payload, actor_id, created_at
-         from events where workstream_id = $1 and seq > $2 order by seq asc limit 2000`,
-      [workstreamId, after],
+         from events where workstream_id = $1 and seq > $2 order by seq asc limit $3`,
+      [workstreamId, after, limit],
     );
     return rows.map((r) => ({
       seq: Number(r.seq),

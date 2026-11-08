@@ -1,4 +1,7 @@
-import type { ChangeRequestStatus } from "@autopilot/contracts";
+import type { ChangeRequestStatus, StoredEvent } from "@autopilot/contracts";
+
+/** Page size for loading a workstream's event history (the API caps it at 2000). */
+export const WORKSTREAM_EVENTS_PAGE = 2000;
 
 export async function postCommand(type: string, payload: unknown): Promise<{ ok: boolean; result?: any; error?: string }> {
   const res = await fetch("/api/commands", {
@@ -23,6 +26,19 @@ export async function fetchChangeRequest(
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
+}
+
+export async function fetchWorkstreamEvents(
+  workstreamId: string,
+  after = 0,
+  limit = WORKSTREAM_EVENTS_PAGE,
+): Promise<StoredEvent[]> {
+  const res = await fetch(
+    `/api/workstreams/${encodeURIComponent(workstreamId)}/events?after=${after}&limit=${limit}`,
+  );
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const json = await res.json().catch(() => ({ events: [] }));
+  return Array.isArray(json.events) ? (json.events as StoredEvent[]) : [];
 }
 
 export interface DiffPayload {
