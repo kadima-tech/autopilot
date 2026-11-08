@@ -180,12 +180,18 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.get(
     "/api/workstreams/:id/events",
     async (
-      req: FastifyRequest<{ Params: { id: string }; Querystring: { after?: string; limit?: string } }>,
+      req: FastifyRequest<{ Params: { id: string }; Querystring: { before?: string; limit?: string } }>,
     ) => {
-      const after = Number(req.query.after ?? 0) || 0;
-      const requested = Number(req.query.limit ?? 2000);
-      const limit = Number.isFinite(requested) ? Math.min(2000, Math.max(1, Math.trunc(requested))) : 2000;
-      return { events: await store.forWorkstream(req.params.id, after, limit) };
+      // The panel starts at the newest events and pages backwards from the
+      // oldest seq it already holds; there is no reason to replay a workstream's
+      // whole history just to render its tail.
+      const rawBefore = req.query.before;
+      const parsedBefore = rawBefore === undefined || rawBefore === "" ? null : Number(rawBefore);
+      const before =
+        parsedBefore !== null && Number.isFinite(parsedBefore) ? Math.max(0, Math.trunc(parsedBefore)) : null;
+      const requested = Number(req.query.limit ?? 500);
+      const limit = Number.isFinite(requested) ? Math.min(2000, Math.max(1, Math.trunc(requested))) : 500;
+      return store.forWorkstreamPage(req.params.id, { before, limit });
     },
   );
 

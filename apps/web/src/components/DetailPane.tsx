@@ -1,4 +1,14 @@
-import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type UIEvent,
+} from "react";
 import {
   changeRequestBlocker,
   changeRequestNumber,
@@ -13,6 +23,7 @@ import {
 import { attachmentUrl, fetchChangeRequest, postCommand, relativeTime } from "../lib/api";
 import { changeRequestNoun, mostRestrictiveChange, reviewStateDetail, reviewStateLabel } from "../lib/change";
 import { mergeWorkstreamEvents } from "../lib/events";
+import { fetchWorkstreamEventPage, prependOlderEvents } from "../lib/workstreamEvents";
 import { eventLog, store, type UiState } from "../lib/store";
 import { AttachmentError, AttachmentStrip, AttachButton, useAttachments } from "./Attachments";
 import { DiffView } from "./DiffView";
@@ -106,27 +117,86 @@ export function DetailPane({
   const hasChangeLink = Boolean(workstream?.prUrl || workstream?.prNumber != null);
 
   // The live log is a bounded global tail, so a quiet or older workstream can
-  // fall out of it entirely. Ask the API for this workstream's own history and
-  // merge it with whatever the stream still holds.
+  // fall out of it entirely. Load the newest page for the selected workstream
+  // and keep older pages on the server until the user scrolls up for them.
   const [history, setHistory] = useState<StoredEvent[]>([]);
+  const [historyHasOlder, setHistoryHasOlder] = useState(false);
+  const [historyLoadingOlder, setHistoryLoadingOlder] = useState(false);
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const historyRequestRef = useRef(0);
+  const historyLoadingOlderRef = useRef(false);
+  const stickToBottomRef = useRef(true);
+  const scrollToBottomRef = useRef(true);
+  const restoreScrollRef = useRef<{
+    node: HTMLDivElement;
+    height: number;
+    top: number;
+    version: number;
+  } | null>(null);
+
   useEffect(() => {
-    if (!workstreamId) {
-      setHistory([]);
-      return;
-    }
-    let cancelled = false;
-    fetch(`/api/workstreams/${workstreamId}/events`)
-      .then((res) => (res.ok ? res.json() : { events: [] }))
-      .then((data: { events?: StoredEvent[] }) => {
-        if (!cancelled) setHistory(data.events ?? []);
+    const requestId = ++historyRequestRef.current;
+    historyLoadingOlderRef.current = false;
+    restoreScrollRef.current = null;
+    setHistory([]);
+    setHistoryHasOlder(false);
+    setHistoryLoadingOlder(false);
+    if (!workstreamId) return;
+
+    fetchWorkstreamEventPage(workstreamId)
+      .then((page) => {
+        if (requestId !== historyRequestRef.current) return;
+        setHistory(page.events);
+        setHistoryHasOlder(page.hasMore);
+        setHistoryVersion((version) => version + 1);
       })
       .catch(() => {
-        if (!cancelled) setHistory([]);
+        if (requestId !== historyRequestRef.current) return;
+        setHistory([]);
+        setHistoryHasOlder(false);
+        setHistoryVersion((version) => version + 1);
       });
+
     return () => {
-      cancelled = true;
+      if (historyRequestRef.current === requestId) historyRequestRef.current++;
     };
   }, [workstreamId]);
+
+  const loadOlder = useCallback(() => {
+    if (!workstreamId || !historyHasOlder || historyLoadingOlderRef.current) return;
+    const oldest = history[0]?.seq;
+    if (oldest === undefined) return;
+
+    const requestId = historyRequestRef.current;
+    const node = scrollRef.current;
+    if (node) {
+      restoreScrollRef.current = {
+        node,
+        height: node.scrollHeight,
+        top: node.scrollTop,
+        version: historyVersion,
+      };
+    }
+    historyLoadingOlderRef.current = true;
+    setHistoryLoadingOlder(true);
+
+    fetchWorkstreamEventPage(workstreamId, { before: oldest })
+      .then((page) => {
+        if (requestId !== historyRequestRef.current) return;
+        setHistory((current) => prependOlderEvents(current, page.events));
+        setHistoryHasOlder(page.hasMore);
+      })
+      .catch(() => {
+        // Keep hasMore so the button (or scrolling up again) can retry.
+        restoreScrollRef.current = null;
+      })
+      .finally(() => {
+        if (requestId !== historyRequestRef.current) return;
+        historyLoadingOlderRef.current = false;
+        setHistoryLoadingOlder(false);
+        setHistoryVersion((version) => version + 1);
+      });
+  }, [workstreamId, historyHasOlder, historyVersion, history]);
 
   const events = useMemo(
     () => mergeWorkstreamEvents(history, allEvents, workstreamId),
@@ -149,12 +219,42 @@ export function DetailPane({
       return next;
     });
   };
-  const liveGroup = timeline.find((item) => item.kind === "group" && item.live);
 
+  // Selecting a workstream (or returning to Activity) starts at the newest
+  // event. While the user reads older events, live arrivals must not yank the
+  // viewport back to the bottom.
   useEffect(() => {
+    if (tab !== "activity") return;
+    stickToBottomRef.current = true;
+    scrollToBottomRef.current = true;
+    restoreScrollRef.current = null;
+  }, [workstreamId, tab]);
+
+  useLayoutEffect(() => {
     const node = scrollRef.current;
-    if (node && tab === "activity") node.scrollTop = node.scrollHeight;
-  }, [events.length, tab]);
+    if (!node || tab !== "activity") return;
+    const restore = restoreScrollRef.current;
+    if (restore && restore.node === node && restore.version !== historyVersion) {
+      node.scrollTop = restore.top + Math.max(0, node.scrollHeight - restore.height);
+      restoreScrollRef.current = null;
+      return;
+    }
+    if (scrollToBottomRef.current || stickToBottomRef.current) {
+      node.scrollTop = node.scrollHeight;
+      scrollToBottomRef.current = false;
+    }
+  }, [historyVersion, events.length, tab, workstreamId]);
+
+  const onActivityScroll = (event: UIEvent<HTMLDivElement>) => {
+    if (tab !== "activity") return;
+    const node = event.currentTarget;
+    const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
+    stickToBottomRef.current = distanceFromBottom <= 48;
+    // A short panel has no scrollbar; the explicit button is the only way to
+    // ask for older events there.
+    if (node.scrollHeight <= node.clientHeight + 1) return;
+    if (node.scrollTop <= 64) void loadOlder();
+  };
 
   // Action feedback belongs to the workstream that produced it, not to every
   // later status tick (a successful merge immediately changes the status).
@@ -442,7 +542,11 @@ export function DetailPane({
         </div>
       </div>
 
-      <div className={tab === "terminal" ? "detail-body terminal-body" : "detail-body"} ref={scrollRef}>
+      <div
+        className={tab === "terminal" ? "detail-body terminal-body" : "detail-body"}
+        ref={scrollRef}
+        onScroll={onActivityScroll}
+      >
         {archived && (
           <div className="banner neutral">
             <I.IconArchive size={15} />
@@ -510,6 +614,16 @@ export function DetailPane({
 
         {tab === "activity" && (
           <div className="timeline">
+            {(historyHasOlder || historyLoadingOlder) && (
+              <button
+                className="timeline-older"
+                disabled={historyLoadingOlder}
+                onClick={() => void loadOlder()}
+                title="Fetch the previous page of this workstream's event history"
+              >
+                {historyLoadingOlder ? "Loading earlier activity…" : "Load earlier activity"}
+              </button>
+            )}
             {events.length === 0 && <div className="hint">Waiting for the first event…</div>}
             {timeline.map((item) =>
               item.kind === "event" ? (

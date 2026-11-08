@@ -188,6 +188,17 @@ class EventLog {
   }
 
   cursor = () => this.lastSeq;
+
+  /**
+   * Jump the replay cursor to a snapshot's watermark without inventing an
+   * event. The stream then starts at exactly the snapshot's horizon instead of
+   * replaying every event since seq 0 on a cold start.
+   */
+  advanceCursor(seq: number) {
+    if (seq <= this.lastSeq) return;
+    this.lastSeq = seq;
+    for (const fn of this.listeners) fn();
+  }
 }
 
 export const eventLog = new EventLog();
@@ -206,7 +217,7 @@ function scheduleFrame(fn: () => void): void {
   else setTimeout(fn, 0);
 }
 
-class Store {
+export class Store {
   state: UiState = initial;
   private listeners = new Set<Listener>();
   private source: EventSource | null = null;
@@ -217,6 +228,8 @@ class Store {
    */
   private pendingFocusId: string | null = null;
   private notifyScheduled = false;
+  /** Invalidates an in-flight snapshot bootstrap when the stream is replaced. */
+  private connectGeneration = 0;
 
   subscribe = (fn: Listener) => {
     this.listeners.add(fn);
@@ -516,11 +529,36 @@ class Store {
     }
   }
 
-  connect() {
-    if (this.source) this.source.close();
-    const source = new EventSource(`/api/stream?cursor=${this.state.cursor}`);
-    this.source = source;
+  async connect() {
+    const generation = ++this.connectGeneration;
+    this.source?.close();
+    this.source = null;
     this.set({ connection: "connecting" });
+
+    // Read the snapshot before opening the stream. On a cold start the cursor
+    // is 0, and asking the stream to replay from there downloads the entire
+    // event log (tens of thousands of events) only for the bounded live tail to
+    // throw most of it away. The snapshot tells us where "now" is, so the
+    // stream can resume from that horizon and every event after it is live.
+    let cursor = this.state.cursor;
+    try {
+      const res = await fetch("/api/snapshot");
+      if (generation !== this.connectGeneration) return;
+      if (res.ok) {
+        const snapshot = (await res.json()) as Snapshot;
+        if (generation !== this.connectGeneration) return;
+        this.applySnapshot(snapshot);
+        eventLog.advanceCursor(snapshot.cursor);
+        cursor = Math.max(cursor, this.state.cursor);
+      }
+    } catch {
+      // Keep the old fallback: replay from the cursor already held (0 on a
+      // genuinely fresh start) so a failed snapshot still produces a stream.
+    }
+    if (generation !== this.connectGeneration) return;
+
+    const source = new EventSource(`/api/stream?cursor=${cursor}`);
+    this.source = source;
 
     source.onopen = () => {
       this.set({ connection: "live", error: null });
@@ -553,6 +591,7 @@ class Store {
   }
 
   disconnect() {
+    this.connectGeneration++;
     this.source?.close();
     this.source = null;
   }
