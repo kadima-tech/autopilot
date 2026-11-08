@@ -148,6 +148,11 @@ run one workbench at a time or start the preview's Vite separately).
 5. **Break the worker.** Stop the worker process mid-run. After 30s the lease expires,
    the run turns *stalled*, and a Retry item appears. Restart the worker: its late
    writes are rejected with `stale lease epoch` — the fencing token doing its job.
+6. **Attach a screenshot.** Drag an image onto the New task objective (or use the
+   attach button), or paste/drop one into the steering composer. The image is stored
+   with the workstream, shown in Activity, materialised into the run's worktree, and
+   listed in the prompt so the harness can open it. Images on a steering message ride
+   along with the follow-up turn.
 
 ## Importing Conductor workspaces
 
@@ -244,6 +249,7 @@ apps/api/src/domain/
   store.ts                the single write path: append events → project → broadcast
   projector.ts            pure fold over the event log (status + attention + stats)
   commands.ts             task.create, approval.resolve, retry, cancel, provider-aware integrate
+  attachments.ts          image validation/storage for tasks and steering messages
   integration.ts          pure merge decision (local-ff / merge-pr / sync-then-merge / refuse)
   repo-manager.ts         bare mirrors, per-run worktrees, explicit fetch + fast-forward integration
   worker-hub.ts           enrollment, leases, fencing, heartbeats, reconciliation

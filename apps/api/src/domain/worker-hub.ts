@@ -382,6 +382,21 @@ export class WorkerHub {
 
     const profile = run.profile_id ? await profilePayload(this.db, run.profile_id) : null;
 
+    // Attachments are part of the work, not UI decoration: the worker needs the
+    // bytes to materialise them for the harness.
+    const attachmentRows = await this.db.rows<Row>(
+      `select id, name, mime_type, size, data from attachments
+        where task_id = $1 order by created_at asc`,
+      [run.task_id],
+    );
+    const attachments = attachmentRows.map((attachment) => ({
+      id: attachment.id,
+      name: attachment.name,
+      mimeType: attachment.mime_type,
+      size: Number(attachment.size),
+      data: attachment.data,
+    }));
+
     const epochRow = await this.db.one<Row>(`select coalesce(max(epoch),0)::int as e from leases where run_id = $1`, [run.id]);
     const epoch = Number(epochRow?.e ?? 0) + 1;
     const leaseId = newId("lease");
@@ -418,7 +433,12 @@ export class WorkerHub {
       workstreamId: wsId,
       adapter: run.adapter,
       model: run.model ?? "",
-      task: { title: run.task_title, objective: run.task_objective, risk: run.task_risk },
+      task: {
+        title: run.task_title,
+        objective: run.task_objective,
+        risk: run.task_risk,
+        attachments,
+      },
       tools,
       // Config travels with the lease, not the run row: the worker materialises
       // it fresh for every attempt.

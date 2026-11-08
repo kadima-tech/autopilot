@@ -106,6 +106,22 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     };
   });
 
+  // Images are referenced by id from the event log, so the timeline can render
+  // them without holding a browser-side object URL that dies on reload.
+  app.get("/api/attachments/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const row = await db.one<Row>(`select id, name, mime_type, data from attachments where id = $1`, [
+      req.params.id,
+    ]);
+    if (!row) return reply.code(404).send({ error: "not found" });
+    const buffer = Buffer.from(String(row.data ?? ""), "base64");
+    if (buffer.length === 0) return reply.code(404).send({ error: "not found" });
+    return reply
+      .header("cache-control", "private, max-age=31536000, immutable")
+      .header("x-content-type-options", "nosniff")
+      .type(String(row.mime_type || "application/octet-stream"))
+      .send(buffer);
+  });
+
   app.get("/api/snapshot", async () => loadSnapshot(db));
 
   app.get("/api/projects", async () => ({ projects: await listProjectViews(db) }));

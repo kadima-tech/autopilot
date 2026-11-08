@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { postCommand } from "../lib/api";
 import { readyHarnesses, store, type UiState } from "../lib/store";
+import { AttachmentError, AttachmentStrip, AttachButton, useAttachments } from "./Attachments";
 
 const AUTO = "auto";
 
@@ -40,6 +41,7 @@ export function NewTaskDialog({ state }: { state: UiState }) {
   const [projectId, setProjectId] = useState(preferredProject);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const attachments = useAttachments();
 
   const close = () => store.set({ composerOpen: false });
 
@@ -60,6 +62,7 @@ export function NewTaskDialog({ state }: { state: UiState }) {
       adapter: harness === AUTO ? undefined : harness,
       model: undefined,
       profileId: profileId || undefined,
+      attachments: attachments.payload(),
     });
     setBusy(false);
     if (!res.ok) {
@@ -96,15 +99,29 @@ export function NewTaskDialog({ state }: { state: UiState }) {
             />
           </div>
 
-          <div className="field">
-            <label htmlFor="task-objective">Objective</label>
+          <div className={`field drop-target ${attachments.dragging ? "drop-active" : ""}`} {...attachments.dropProps}>
+            <div className="field-label-row">
+              <label htmlFor="task-objective">Objective</label>
+              <AttachButton
+                inputRef={attachments.inputRef}
+                onFiles={(files) => void attachments.add(files)}
+                onPick={attachments.openPicker}
+              />
+            </div>
             <textarea
               id="task-objective"
               rows={3}
               value={objective}
-              placeholder="What outcome should the agent produce? Acceptance criteria help."
+              placeholder="What outcome should the agent produce? Acceptance criteria help. Drag images here or attach them for visual context."
               onChange={(e) => setObjective(e.target.value)}
+              onPaste={attachments.onPaste}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void submit();
+              }}
             />
+            <AttachmentStrip items={attachments.items} onRemove={attachments.remove} />
+            <AttachmentError message={attachments.error} />
+            {attachments.dragging && <div className="drop-hint">Drop images to attach</div>}
           </div>
 
           <div className="field-row">

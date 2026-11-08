@@ -1,3 +1,10 @@
+import type { AttachmentData } from "@autopilot/contracts";
+
+/** An attachment as the worker sees it: bytes plus the path it was written to. */
+export interface TaskAttachment extends AttachmentData {
+  path?: string;
+}
+
 export interface AdapterContext {
   worktree: string;
   /** Run-scoped tool access, or null when the repo has no review remote. */
@@ -15,7 +22,7 @@ export interface AdapterContext {
   /** Workstream branch this run branch was forked from. */
   workstreamBranch?: string;
   model: string;
-  task: { title: string; objective: string; risk: string };
+  task: { title: string; objective: string; risk: string; attachments?: TaskAttachment[] };
   emit: (type: string, payload: Record<string, unknown>) => void;
   signal: AbortSignal;
   log: (msg: string) => void;
