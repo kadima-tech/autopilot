@@ -49,8 +49,8 @@ async function main() {
   // The same pass repairs rows written by the first importer, which had no
   // history and a placeholder "queued" state.
   try {
-    const synced = await syncConductorWorkspaces(db, async (workstreamId, event) => {
-      await store.append(workstreamId, [event], "system:conductor");
+    const synced = await syncConductorWorkspaces(db, async (workstreamId, events) => {
+      await store.append(workstreamId, events, "system:conductor");
     });
     if (synced.workstreams > 0 || synced.repaired > 0) {
       console.log(

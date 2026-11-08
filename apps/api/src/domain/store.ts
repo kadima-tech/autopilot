@@ -48,14 +48,17 @@ export class EventStore {
   }
 
   async append(workstreamId: string, inputs: EventInput[], actorId = "local-user"): Promise<StoredEvent[]> {
-    const parsed = inputs.map((input) => parseEvent(input as { type: string; payload: unknown }));
+    const parsed = inputs.map((input) => ({
+      event: parseEvent(input as { type: string; payload: unknown }),
+      createdAt: input.createdAt ?? null,
+    }));
     const stored: StoredEvent[] = [];
 
     await this.db.tx(async (tx) => {
-      for (const event of parsed) {
+      for (const { event, createdAt } of parsed) {
         const row = await tx.one<Record<string, any>>(
-          `insert into events (workstream_id, run_id, type, payload, actor_id)
-           values ($1,$2,$3,$4::jsonb,$5)
+          `insert into events (workstream_id, run_id, type, payload, actor_id, created_at)
+           values ($1,$2,$3,$4::jsonb,$5,coalesce($6::timestamptz, now()))
            returning seq, created_at`,
           [
             workstreamId,
@@ -63,6 +66,7 @@ export class EventStore {
             event.type,
             JSON.stringify(event.payload),
             actorId,
+            createdAt,
           ],
         );
         stored.push({
@@ -77,7 +81,9 @@ export class EventStore {
       }
     });
 
-    const view = parsed.some(affectsProjection) ? await refreshWorkstream(this.db, workstreamId) : null;
+    const view = parsed.some(({ event }) => affectsProjection(event))
+      ? await refreshWorkstream(this.db, workstreamId)
+      : null;
 
     for (const event of stored) this.bus.emit("message", { kind: "event", seq: event.seq, event } satisfies StreamMessage);
     if (view) this.bus.emit("message", { kind: "workstream", workstream: view } satisfies StreamMessage);
@@ -87,19 +93,29 @@ export class EventStore {
 
   /** Append without touching the projection (used for batched internal flows). */
   async appendRaw(workstreamId: string, inputs: EventInput[], actorId = "local-user"): Promise<StoredEvent[]> {
-    const parsed = inputs.map((input) => parseEvent(input as { type: string; payload: unknown }));
+    const parsed = inputs.map((input) => ({
+      event: parseEvent(input as { type: string; payload: unknown }),
+      createdAt: input.createdAt ?? null,
+    }));
     const stored: StoredEvent[] = [];
     await this.db.tx(async (tx) => {
-      for (const event of parsed) {
+      for (const { event, createdAt } of parsed) {
         const row = await tx.one<Record<string, any>>(
-          `insert into events (workstream_id, run_id, type, payload, actor_id)
-           values ($1,$2,$3,$4::jsonb,$5) returning seq, created_at`,
-          [workstreamId, (event.payload as any)?.runId ?? null, event.type, JSON.stringify(event.payload), actorId],
+          `insert into events (workstream_id, run_id, type, payload, actor_id, created_at)
+           values ($1,$2,$3,$4::jsonb,$5,coalesce($6::timestamptz, now())) returning seq, created_at`,
+          [
+            workstreamId,
+            (event as any).runId ?? (event.payload as any)?.runId ?? null,
+            event.type,
+            JSON.stringify(event.payload),
+            actorId,
+            createdAt,
+          ],
         );
         stored.push({
           seq: Number(row!.seq),
           workstreamId,
-          runId: ((event.payload as any)?.runId ?? null) as string | null,
+          runId: ((event as any).runId ?? (event.payload as any)?.runId ?? null) as string | null,
           type: event.type,
           payload: event.payload as Record<string, unknown>,
           actorId,

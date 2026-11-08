@@ -205,7 +205,10 @@ export const EventPayloads = {
     text: z.string(),
   }),
   "agent.message": z.object({
-    runId: Id,
+    // Imported history (for example from Conductor) predates any Autopilot
+    // run, so these two message events allow runId to be absent. Live worker
+    // messages always carry it.
+    runId: Id.optional(),
     text: z.string(),
     final: z.boolean().default(false),
   }),
@@ -253,7 +256,7 @@ export const EventPayloads = {
   "run.failed": z.object({ runId: Id, error: z.string() }),
   "run.stalled": z.object({ runId: Id, reason: z.string().default("lease expired") }),
   "user.message": z.object({
-    runId: Id,
+    runId: Id.optional(),
     text: z.string(),
     attachments: z.array(AttachmentRef).default([]),
   }),
@@ -302,6 +305,12 @@ export type EventInput =
         payload: z.infer<(typeof EventPayloads)[K]>;
         workstreamId?: string;
         runId?: string;
+        /**
+         * Historical timestamp for events adopted from another tool (for
+         * example a Conductor chat transcript). Live events omit it and the
+         * event store stamps them when they are appended.
+         */
+        createdAt?: string;
       };
     }[EventType];
 

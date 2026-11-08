@@ -9,9 +9,11 @@ import {
   buildConductorCandidates,
   normalizeRemoteUrl,
   organizationFromRemote,
+  readConductorChatMessages,
   readConductorRepos,
   readConductorWorkspaces,
   syncConductorWorkspaces,
+  type ConductorChatMessage,
   type ConductorRepoRow,
   type ExistingProjectRow,
 } from "./conductor";
@@ -277,6 +279,130 @@ test("readConductorWorkspaces reads branches and archived state from the live ca
   }
 });
 
+test("readConductorChatMessages reads the conversation and skips non-chat events", async () => {
+  const dir = await mkdtemp(path.join(process.cwd(), ".tmp-conductor-chat-"));
+  const dbPath = path.join(dir, "conductor.db");
+  const database = new DatabaseSync(dbPath);
+  try {
+    database.exec(`
+      create table sessions (
+        id text primary key,
+        workspace_id text
+      );
+      create table session_messages (
+        id text primary key,
+        session_id text,
+        role text,
+        content text,
+        created_at text,
+        sent_at text,
+        cancelled_at text
+      );
+    `);
+    database.prepare(`insert into sessions (id, workspace_id) values (?,?)`).run("s1", "w-open");
+    database.prepare(`insert into sessions (id, workspace_id) values (?,?)`).run("s2", "w-open");
+    database.prepare(`insert into sessions (id, workspace_id) values (?,?)`).run("s3", "w-other");
+    const insert = database.prepare(
+      `insert into session_messages (id, session_id, role, content, created_at, sent_at) values (?,?,?,?,?,?)`,
+    );
+    const assistant = (text: string) =>
+      JSON.stringify({
+        type: "assistant",
+        message: { role: "assistant", content: [{ type: "text", text }] },
+      });
+
+    insert.run("m1", "s1", "user", "Fix the bug", "2026-11-08T10:00:00.000Z", "2026-11-08T10:00:00.000Z");
+    insert.run("m2", "s1", "assistant", assistant("Fixed it."), "2026-11-08T10:01:00.000Z", "2026-11-08T10:01:00.000Z");
+    insert.run(
+      "m3",
+      "s1",
+      "assistant",
+      JSON.stringify({
+        type: "assistant",
+        message: { role: "assistant", content: [{ type: "thinking", thinking: "internal" }] },
+      }),
+      "2026-11-08T10:02:00.000Z",
+      "2026-11-08T10:02:00.000Z",
+    );
+    insert.run(
+      "m4",
+      "s1",
+      "assistant",
+      JSON.stringify({
+        type: "assistant",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "text", text: "First paragraph." },
+            { type: "tool_use", id: "tool-1", name: "Bash", input: {} },
+            { type: "text", text: "Second paragraph." },
+          ],
+        },
+      }),
+      "2026-11-08T10:03:00.000Z",
+      "2026-11-08T10:03:00.000Z",
+    );
+    // Never sent, so it was not part of the conversation.
+    insert.run("m5", "s2", "user", "Draft", "2026-11-08T10:04:00.000Z", null);
+    insert.run(
+      "m6",
+      "s2",
+      "assistant",
+      JSON.stringify({ type: "error", content: "aborted by user" }),
+      "2026-11-08T10:05:00.000Z",
+      "2026-11-08T10:05:00.000Z",
+    );
+    insert.run("m7", "s2", "assistant", "older plain answer", "2026-11-08T10:06:00.000Z", "2026-11-08T10:06:00.000Z");
+    insert.run("m8", "s3", "user", "Other workspace", "2026-11-08T10:07:00.000Z", "2026-11-08T10:07:00.000Z");
+
+    const chat = await readConductorChatMessages(dbPath, ["w-open"]);
+    assert.deepEqual([...chat.keys()], ["w-open"]);
+    assert.deepEqual(
+      chat.get("w-open")?.map((message) => ({
+        id: message.id,
+        role: message.role,
+        text: message.text,
+        createdAt: message.createdAt,
+      })),
+      [
+        {
+          id: "m1",
+          role: "user",
+          text: "Fix the bug",
+          createdAt: "2026-11-08T10:00:00.000Z",
+        },
+        {
+          id: "m2",
+          role: "assistant",
+          text: "Fixed it.",
+          createdAt: "2026-11-08T10:01:00.000Z",
+        },
+        {
+          id: "m4",
+          role: "assistant",
+          text: "First paragraph.\n\nSecond paragraph.",
+          createdAt: "2026-11-08T10:03:00.000Z",
+        },
+        {
+          id: "m6",
+          role: "assistant",
+          text: "aborted by user",
+          createdAt: "2026-11-08T10:05:00.000Z",
+        },
+        {
+          id: "m7",
+          role: "assistant",
+          text: "older plain answer",
+          createdAt: "2026-11-08T10:06:00.000Z",
+        },
+      ],
+    );
+  } finally {
+    database.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 function fakeSyncDb(
   projectRows: Array<Record<string, any>>,
   options: {
@@ -291,6 +417,7 @@ function fakeSyncDb(
       has_runs?: boolean;
     }>;
     events?: Set<string>;
+    importedChat?: Set<string>;
   } = {},
 ) {
   const workstreams = new Map<
@@ -319,6 +446,7 @@ function fakeSyncDb(
     });
   }
   const events = options.events ?? new Set<string>();
+  const importedChat = options.importedChat ?? new Set<string>();
   const inserts: unknown[][] = [];
   const updates: unknown[][] = [];
   const workstreamUpdates: unknown[][] = [];
@@ -340,6 +468,7 @@ function fakeSyncDb(
           base_branch: ws.base_branch,
           has_runs: ws.has_runs,
           has_events: events.has(ws.external_id),
+          has_imported_chat: importedChat.has(ws.external_id),
         }));
     }
     if (sql.includes("update workstreams")) {
@@ -383,15 +512,35 @@ function fakeSyncDb(
     tx: async (fn: (db: Db) => Promise<unknown>) => fn(inner),
   } as Db;
 
-  /** Stand-in for EventStore.append: records the event and its workstream's history. */
-  const appended: Array<{ workstreamId: string; type: string; payload: unknown }> = [];
-  const appendEvent = async (workstreamId: string, event: EventInput) => {
-    appended.push({ workstreamId, type: event.type, payload: event.payload });
+  /** Stand-in for EventStore.append: records the events and the workstream's history. */
+  const appended: Array<{ workstreamId: string; type: string; payload: unknown; createdAt?: string }> = [];
+  const appendEvent = async (workstreamId: string, batch: EventInput[]) => {
     const ws = [...workstreams.values()].find((row) => row.id === workstreamId);
+    for (const event of batch) {
+      appended.push({
+        workstreamId,
+        type: event.type,
+        payload: event.payload,
+        ...(event.createdAt ? { createdAt: event.createdAt } : {}),
+      });
+      if (event.type === "user.message" || event.type === "agent.message") {
+        if (ws) importedChat.add(ws.external_id);
+      }
+    }
     if (ws) events.add(ws.external_id);
   };
 
-  return { db, appendEvent, appended, inserts, updates, workstreamUpdates, workstreams, events };
+  return {
+    db,
+    appendEvent,
+    appended,
+    inserts,
+    updates,
+    workstreamUpdates,
+    workstreams,
+    events,
+    importedChat,
+  };
 }
 
 function syncCandidate(): ConductorProjectCandidate {
@@ -444,8 +593,9 @@ test("syncConductorWorkspaces imports open workspaces idempotently", async () =>
   const first = await syncConductorWorkspaces(fake.db, fake.appendEvent, {
     candidates: [candidate],
     projectIds: ["proj_1"],
+    chatMessages: new Map(),
   });
-  assert.deepEqual(first, { projects: 1, workstreams: 1, repaired: 0, history: 1 });
+  assert.deepEqual(first, { projects: 1, workstreams: 1, repaired: 0, history: 1, messages: 0 });
   assert.equal(fake.inserts.length, 1);
   assert.deepEqual(fake.updates[0], [
     "proj_1",
@@ -484,8 +634,9 @@ test("syncConductorWorkspaces imports open workspaces idempotently", async () =>
   const second = await syncConductorWorkspaces(fake.db, fake.appendEvent, {
     candidates: [candidate],
     projectIds: ["proj_1"],
+    chatMessages: new Map(),
   });
-  assert.deepEqual(second, { projects: 1, workstreams: 0, repaired: 0, history: 0 });
+  assert.deepEqual(second, { projects: 1, workstreams: 0, repaired: 0, history: 0, messages: 0 });
   assert.equal(fake.inserts.length, 1);
   assert.equal(fake.appended.length, 1);
 });
@@ -508,9 +659,10 @@ test("syncConductorWorkspaces repairs workspaces imported before history was rec
   const result = await syncConductorWorkspaces(fake.db, fake.appendEvent, {
     candidates: [candidate],
     projectIds: ["proj_1"],
+    chatMessages: new Map(),
   });
 
-  assert.deepEqual(result, { projects: 1, workstreams: 0, repaired: 1, history: 1 });
+  assert.deepEqual(result, { projects: 1, workstreams: 0, repaired: 1, history: 1, messages: 0 });
   const repaired = fake.workstreams.get("w-open")!;
   assert.equal(repaired.branch, "scroll-to-bottom-btn");
   assert.equal(repaired.status, "imported");
@@ -521,8 +673,9 @@ test("syncConductorWorkspaces repairs workspaces imported before history was rec
   const again = await syncConductorWorkspaces(fake.db, fake.appendEvent, {
     candidates: [candidate],
     projectIds: ["proj_1"],
+    chatMessages: new Map(),
   });
-  assert.deepEqual(again, { projects: 1, workstreams: 0, repaired: 0, history: 0 });
+  assert.deepEqual(again, { projects: 1, workstreams: 0, repaired: 0, history: 0, messages: 0 });
   assert.equal(fake.appended.length, 1);
 });
 
@@ -543,11 +696,15 @@ test("syncConductorWorkspaces never rewrites a branch that already has runs", as
   const result = await syncConductorWorkspaces(fake.db, fake.appendEvent, {
     candidates: [candidate],
     projectIds: ["proj_1"],
+    chatMessages: new Map([
+      ["w-open", [chatMessage(), chatMessage({ id: "m2", role: "assistant", text: "Fixed it." })]],
+    ]),
   });
 
-  assert.deepEqual(result, { projects: 1, workstreams: 0, repaired: 0, history: 0 });
+  assert.deepEqual(result, { projects: 1, workstreams: 0, repaired: 0, history: 0, messages: 0 });
   assert.equal(fake.workstreams.get("w-open")?.branch, "keep-this-branch");
   assert.equal(fake.workstreamUpdates.length, 0);
+  assert.equal(fake.appended.length, 0);
 });
 
 test("syncConductorWorkspaces repairs a row even if Conductor archived the workspace later", async () => {
@@ -570,9 +727,10 @@ test("syncConductorWorkspaces repairs a row even if Conductor archived the works
   const result = await syncConductorWorkspaces(fake.db, fake.appendEvent, {
     candidates: [candidate],
     projectIds: ["proj_1"],
+    chatMessages: new Map(),
   });
 
-  assert.deepEqual(result, { projects: 1, workstreams: 0, repaired: 1, history: 1 });
+  assert.deepEqual(result, { projects: 1, workstreams: 0, repaired: 1, history: 1, messages: 0 });
   assert.equal(fake.workstreams.get("w-archived")?.status, "imported");
   assert.deepEqual(fake.appended[0]?.payload, {
     source: "conductor",
@@ -582,4 +740,107 @@ test("syncConductorWorkspaces repairs a row even if Conductor archived the works
     baseBranch: "main",
     state: "archived",
   });
+});
+
+function chatMessage(overrides: Partial<ConductorChatMessage> = {}): ConductorChatMessage {
+  return {
+    id: "m1",
+    sessionId: "session-1",
+    role: "user",
+    text: "Fix the bug",
+    createdAt: "2026-11-08T10:00:00.000Z",
+    ...overrides,
+  };
+}
+
+test("syncConductorWorkspaces adopts the Conductor chat transcript on import", async () => {
+  const candidate = syncCandidate();
+  const fake = fakeSyncDb([{ id: "proj_1", external_id: "repo-1", repo_id: "repo_1" }]);
+  const chatMessages = new Map<string, ConductorChatMessage[]>([
+    [
+      "w-open",
+      [
+        chatMessage(),
+        chatMessage({
+          id: "m2",
+          role: "assistant",
+          text: "Fixed it.",
+          createdAt: "2026-11-08T10:01:00.000Z",
+        }),
+      ],
+    ],
+  ]);
+
+  const result = await syncConductorWorkspaces(fake.db, fake.appendEvent, {
+    candidates: [candidate],
+    projectIds: ["proj_1"],
+    chatMessages,
+  });
+
+  assert.deepEqual(result, { projects: 1, workstreams: 1, repaired: 0, history: 1, messages: 2 });
+  assert.deepEqual(
+    fake.appended.map((event) => event.type),
+    ["workstream.imported", "user.message", "agent.message"],
+  );
+  assert.deepEqual(fake.appended[1]?.payload, {
+    text: "Fix the bug",
+    attachments: [],
+  });
+  assert.equal(fake.appended[1]?.createdAt, "2026-11-08T10:00:00.000Z");
+  assert.deepEqual(fake.appended[2]?.payload, { text: "Fixed it.", final: false });
+  assert.equal(fake.appended[2]?.createdAt, "2026-11-08T10:01:00.000Z");
+  // The transcript is marked so a restart cannot replay it.
+  assert.equal(fake.importedChat.has("w-open"), true);
+
+  const again = await syncConductorWorkspaces(fake.db, fake.appendEvent, {
+    candidates: [candidate],
+    projectIds: ["proj_1"],
+    chatMessages,
+  });
+  assert.deepEqual(again, { projects: 1, workstreams: 0, repaired: 0, history: 0, messages: 0 });
+  assert.equal(fake.appended.length, 3);
+});
+
+test("syncConductorWorkspaces backfills chat for workspaces imported without it", async () => {
+  const candidate = syncCandidate();
+  const fake = fakeSyncDb([{ id: "proj_1", external_id: "repo-1", repo_id: "repo_1" }], {
+    workstreams: [{ id: "ws_old", external_id: "w-open", branch: "scroll-to-bottom-btn" }],
+    events: new Set(["w-open"]),
+  });
+  const chatMessages = new Map<string, ConductorChatMessage[]>([
+    [
+      "w-open",
+      [
+        chatMessage(),
+        chatMessage({
+          id: "m2",
+          role: "assistant",
+          text: "Fixed it.",
+          createdAt: "2026-11-08T10:01:00.000Z",
+        }),
+      ],
+    ],
+  ]);
+
+  const result = await syncConductorWorkspaces(fake.db, fake.appendEvent, {
+    candidates: [candidate],
+    projectIds: ["proj_1"],
+    chatMessages,
+  });
+
+  // The import event already exists, so only the missing transcript is added.
+  assert.deepEqual(result, { projects: 1, workstreams: 0, repaired: 0, history: 0, messages: 2 });
+  assert.equal(fake.workstreamUpdates.length, 0);
+  assert.deepEqual(
+    fake.appended.map((event) => event.type),
+    ["user.message", "agent.message"],
+  );
+
+  const again = await syncConductorWorkspaces(fake.db, fake.appendEvent, {
+    candidates: [candidate],
+    projectIds: ["proj_1"],
+    chatMessages,
+  });
+  assert.deepEqual(again, { projects: 1, workstreams: 0, repaired: 0, history: 0, messages: 0 });
+  assert.equal(fake.appended.length, 2);
 });

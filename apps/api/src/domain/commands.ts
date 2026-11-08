@@ -754,7 +754,7 @@ export class CommandService {
 
     await this.store.append(
       workstreamId,
-      [{ type: "user.message", payload: { runId: latest?.id ?? "", text, attachments } }],
+      [{ type: "user.message", payload: { runId: latest?.id, text, attachments } }],
       actorId,
     );
 
@@ -1295,8 +1295,8 @@ export class CommandService {
   private async resyncConductorWorkspaces(payload: { projectIds?: string[] }): Promise<CommandResult> {
     const result = await syncConductorWorkspaces(
       this.db,
-      async (workstreamId, event) => {
-        await this.store.append(workstreamId, [event], "system:conductor");
+      async (workstreamId, events) => {
+        await this.store.append(workstreamId, events, "system:conductor");
       },
       { projectIds: payload.projectIds },
     );
@@ -1458,11 +1458,12 @@ export class CommandService {
     // boot sync can finish the job.
     let importedWorkspaces = 0;
     let importedHistory = 0;
+    let importedMessages = 0;
     try {
       const synced = await syncConductorWorkspaces(
         this.db,
-        async (workstreamId, event) => {
-          await this.store.append(workstreamId, [event], "system:conductor");
+        async (workstreamId, events) => {
+          await this.store.append(workstreamId, events, "system:conductor");
         },
         {
           candidates: status.candidates,
@@ -1471,6 +1472,7 @@ export class CommandService {
       );
       importedWorkspaces = synced.workstreams;
       importedHistory = synced.history;
+      importedMessages = synced.messages;
     } catch (err) {
       console.warn(
         `[api] imported Conductor projects but could not import their workspaces: ${
@@ -1490,6 +1492,7 @@ export class CommandService {
         })),
         workstreams: importedWorkspaces,
         history: importedHistory,
+        messages: importedMessages,
         skipped,
         projects: await listProjectViews(this.db),
       },
