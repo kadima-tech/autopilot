@@ -1,7 +1,7 @@
 import type { Server } from "node:http";
 import { randomUUID } from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
-import type { ControlToWorker, DetectedSandbox, EventInput, WorkerToControl } from "@autopilot/contracts";
+import type { AgentToolAccess, ControlToWorker, DetectedSandbox, EventInput, WorkerToControl } from "@autopilot/contracts";
 import { parseEvent } from "@autopilot/contracts";
 import type { Db } from "../db";
 import type { CommandService } from "./commands";
@@ -505,19 +505,21 @@ export class WorkerHub {
       }
     }
 
-    // A run-scoped tool token authorises exactly this lease. It is advertised
-    // only when there is a real review remote; a local mirror has no PR to open.
+    // A run-scoped tool token authorises exactly this lease. The image tool is
+    // always available — a local repository can still produce a screenshot —
+    // while the PR tool is advertised only when there is a real review remote,
+    // so the prompt never promises an action the repository cannot support.
     const toolToken = randomUUID();
-    let tools: { openChangeUrl: string; token: string } | null = null;
+    let openChangeUrl: string | null = null;
     if (repoRow?.remote_url) {
       const provider = await providerForRemote(repoRow.remote_url, repoRow.provider ?? null);
-      if (provider.id !== "local") {
-        tools = {
-          openChangeUrl: `${this.apiBaseUrl}/api/agent/tools/open-change`,
-          token: toolToken,
-        };
-      }
+      if (provider.id !== "local") openChangeUrl = `${this.apiBaseUrl}/api/agent/tools/open-change`;
     }
+    const tools: AgentToolAccess = {
+      openChangeUrl,
+      imageUrl: `${this.apiBaseUrl}/api/agent/tools/attach-image`,
+      token: toolToken,
+    };
 
     const profile = run.profile_id ? await profilePayload(this.db, run.profile_id) : null;
 
@@ -551,7 +553,7 @@ export class WorkerHub {
 
     await this.db.rows(
       `insert into leases (id, run_id, runtime_id, epoch, expires_at, tool_token) values ($1,$2,$3,$4, now() + interval '30 seconds', $5)`,
-      [leaseId, run.id, worker.runtimeId, epoch, tools ? toolToken : null],
+      [leaseId, run.id, worker.runtimeId, epoch, toolToken],
     );
     await this.db.rows(
       `update runs set status = 'leased', runtime_id = $2, branch = $3, worktree_path = $4, base_sha = $5, started_at = coalesce(started_at, now()) where id = $1`,

@@ -153,7 +153,11 @@ run one workbench at a time or start the preview's Vite separately).
    with the workstream, shown in Activity, materialised into the run's worktree, and
    listed in the prompt so the harness can open it. Images on a steering message ride
    along with the follow-up turn.
-7. **Open a terminal.** The *Terminal* tab in the detail pane starts a shell in the
+7. **See what an agent changed.** A run can publish its own screenshots with
+   `autopilot image add shot.png --caption "after"`. Each image appears inline in
+   Activity and the run's screenshots are collected onto the completed-task card, so
+   the visual result is reviewable without opening the app the run was working on.
+8. **Open a terminal.** The *Terminal* tab in the detail pane starts a shell in the
    workstream's own checkout. Add more than one terminal per workspace, switch between
    them, and run the commands or checks you want. The shell survives tab switches and
    page reloads; closing a terminal or quitting the app ends it. This is also the way to
@@ -259,6 +263,7 @@ apps/api/src/domain/
   projector.ts            pure fold over the event log (status + attention + stats)
   commands.ts             task.create, approval.resolve, retry, cancel, provider-aware integrate
   attachments.ts          image validation/storage for tasks and steering messages
+  run-images.ts           collects the screenshots a run published for the completed task
   integration.ts          pure merge decision (local-ff / merge-pr / sync-then-merge / refuse)
   repo-manager.ts         bare mirrors, per-run worktrees, explicit fetch + fast-forward integration
   worker-hub.ts           enrollment, leases, fencing, heartbeats, reconciliation

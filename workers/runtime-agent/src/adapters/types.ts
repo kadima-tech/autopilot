@@ -1,4 +1,4 @@
-import type { AttachmentData } from "@autopilot/contracts";
+import type { AgentToolAccess, AttachmentData } from "@autopilot/contracts";
 
 /** An attachment as the worker sees it: bytes plus the path it was written to. */
 export interface TaskAttachment extends AttachmentData {
@@ -8,8 +8,11 @@ export interface TaskAttachment extends AttachmentData {
 export interface AdapterContext {
   runId: string;
   worktree: string;
-  /** Run-scoped tool access, or null when the repo has no review remote. */
-  tools?: { openChangeUrl: string; token: string } | null;
+  /**
+   * Run-scoped tool access. `openChangeUrl` is null when the repository has no
+   * review remote, but the image tool is always present.
+   */
+  tools?: AgentToolAccess | null;
   /** Imported harness configuration to apply, if the task selected one. */
   profile: {
     configDirEnv: string | null;

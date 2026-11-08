@@ -137,6 +137,10 @@ create table if not exists events (
   created_at     timestamptz not null default now()
 );
 create index if not exists events_workstream_idx on events (workstream_id, seq);
+-- Completion folds the run's published screenshots into run.completed, and the
+-- pull-request tool reads its deferred request by run, so run-scoped reads need
+-- their own index.
+create index if not exists events_run_idx on events (run_id, seq);
 
 create table if not exists attention_items (
   id             text primary key,

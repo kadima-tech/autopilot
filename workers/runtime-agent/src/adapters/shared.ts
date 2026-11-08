@@ -236,8 +236,8 @@ export async function finalizeRun(
  * The rules come first, and claude.ts still sends them as a real system prompt;
  * harnesses with a single message channel get both in one string.
  */
-export { AUTOPILOT_RULES, buildSystemPrompt, buildTaskPrompt } from "./prompt";
-import { AUTOPILOT_RULES } from "./prompt";
+export { AUTOPILOT_RULES, buildSystemPrompt, buildTaskPrompt, IMAGE_TOOL_PROMPT } from "./prompt";
+import { AUTOPILOT_RULES, IMAGE_TOOL_PROMPT } from "./prompt";
 
 export function buildPrompt(ctx: AdapterContext): string {
   return [
@@ -253,6 +253,9 @@ export function buildPrompt(ctx: AdapterContext): string {
       baseBranch: ctx.baseBranch,
       workstreamBranch: ctx.workstreamBranch,
     }),
+    // The pull-request contract above covers `autopilot pr open`; this adds the
+    // screenshot hand-off that is available on every run, including local repos.
+    ...(ctx.tools?.imageUrl ? ["", IMAGE_TOOL_PROMPT] : []),
   ].join("\n");
 }
 

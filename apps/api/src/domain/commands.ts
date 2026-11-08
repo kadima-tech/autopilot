@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
+  MAX_RUN_IMAGES,
   changeRequestNumber,
   type AttachmentRef,
   type ChangeRequestStatus,
   type CommandInput,
   type EventInput,
+  type ImageOutput,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
@@ -23,6 +25,7 @@ import { resolveChangeRequest, type ChangeRequestSource } from "./change-request
 import { createProfile, deleteProfile, importProfile, listProfiles, profilePayload, updateSettings } from "./harness-profiles";
 import { newId } from "./ids";
 import { decideIntegration } from "./integration";
+import { imagesFromEvents } from "./run-images";
 import { parseRepoSlug, providerForRemote } from "./providers";
 import { baseRefFor, type RepoManager } from "./repo-manager";
 import { projectSlug, slugify } from "./slug";
@@ -224,6 +227,105 @@ export class CommandService {
         title,
         draft,
         message: "Pull request details recorded. The platform will open it when the run finishes.",
+      },
+    };
+  }
+
+  /**
+   * Publish a screenshot/image produced during a run.
+   *
+   * This is the server side of the `autopilot image add` tool. Images are
+   * validated and stored exactly like user attachments, then referenced from an
+   * `agent.image` event. Two consumers read that one record: the activity feed
+   * renders it inline, and `completeRun` folds it into `run.completed.images`,
+   * which is the task's visual output.
+   *
+   * It works for every run, including repositories with no review remote, so it
+   * cannot be tied to the pull-request tool token being present for a PR.
+   */
+  async attachImage(input: {
+    token?: string;
+    name?: string;
+    mimeType?: string;
+    data?: string;
+    caption?: string;
+    source?: string;
+  }): Promise<CommandResult> {
+    const token = String(input.token ?? "").trim();
+    if (!token) return { ok: false, error: "Missing run token" };
+
+    const lease = await this.db.one<Row>(
+      `select * from leases
+        where tool_token = $1 and status = 'active' and expires_at > now()
+        order by created_at desc limit 1`,
+      [token],
+    );
+    if (!lease) return { ok: false, error: "This run token is invalid or expired" };
+
+    const run = await this.db.one<Row>(`select * from runs where id = $1`, [lease.run_id]);
+    if (!run) return { ok: false, error: "The run for this token no longer exists" };
+    if (!["leased", "running"].includes(String(run.status))) {
+      return { ok: false, error: "The run has already finished; it cannot publish an image" };
+    }
+
+    const published = await this.db.one<Row>(
+      `select count(*)::int as n from events where run_id = $1 and type = 'agent.image'`,
+      [run.id],
+    );
+    if (Number(published?.n ?? 0) >= MAX_RUN_IMAGES) {
+      return { ok: false, error: `A run can publish at most ${MAX_RUN_IMAGES} images` };
+    }
+
+    let prepared: PreparedAttachment[];
+    try {
+      prepared = prepareAttachments([
+        {
+          name: input.name ?? "screenshot.png",
+          mimeType: input.mimeType ?? "image/png",
+          data: input.data ?? "",
+        },
+      ]);
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+    const attachment = prepared[0];
+    if (!attachment) return { ok: false, error: "No image data was provided" };
+
+    const caption = String(input.caption ?? "").trim().slice(0, 300);
+    const image: ImageOutput = {
+      id: attachment.id,
+      name: attachment.name,
+      mimeType: attachment.mimeType,
+      size: attachment.size,
+      caption,
+    };
+
+    // Deliberately not linked to the task: a retry creates a new run for the
+    // same task, and the lease's input-attachment query is task-scoped. Linking
+    // an output image to the task would feed the agent's own screenshot back to
+    // it as if the user had attached it.
+    await insertAttachments(this.db, prepared, {
+      workstreamId: run.workstream_id,
+      runId: run.id,
+    });
+
+    await this.store.append(
+      run.workstream_id,
+      [
+        {
+          type: "agent.image",
+          payload: { runId: run.id, image, source: String(input.source ?? "agent").slice(0, 40) },
+        },
+      ],
+      "worker",
+    );
+
+    return {
+      ok: true,
+      result: {
+        image,
+        url: `/api/attachments/${encodeURIComponent(image.id)}`,
+        message: "Image published. It appears in the run activity and on the completed task.",
       },
     };
   }
@@ -1663,9 +1765,22 @@ export class CommandService {
       [runId, status, summary ?? "", error ?? integrationError ?? null],
     );
 
+    // Screenshots published during the turn are the visual output of the task,
+    // so the completion event carries them. The bytes already live in the
+    // attachments table; this is only the ordered list of references.
+    const imageRows = await this.db.rows<Row>(
+      `select type, payload from events
+        where run_id = $1 and type = 'agent.image'
+        order by seq asc`,
+      [runId],
+    );
+    const images = imagesFromEvents(
+      imageRows.map((row) => ({ type: String(row.type ?? ""), payload: row.payload })),
+    );
+
     const events: EventInput[] = [];
     if (status === "completed") {
-      events.push({ type: "run.completed", payload: { runId, summary: summary ?? "", diffstat } });
+      events.push({ type: "run.completed", payload: { runId, summary: summary ?? "", diffstat, images } });
     } else if (status === "failed") {
       events.push({ type: "run.failed", payload: { runId, error: error ?? integrationError ?? "Unknown failure" } });
     } else {

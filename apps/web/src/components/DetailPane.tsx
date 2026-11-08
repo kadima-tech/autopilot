@@ -4,6 +4,7 @@ import {
   changeRequestNumber,
   changeRequestReadiness,
   isChangeRequestMergeable,
+  parseImageOutput,
   type AttachmentRef,
   type ChangeRequestStatus,
   type StoredEvent,
@@ -14,6 +15,7 @@ import { changeRequestNoun, mostRestrictiveChange, reviewStateDetail, reviewStat
 import { eventLog, store, type UiState } from "../lib/store";
 import { AttachmentError, AttachmentStrip, AttachButton, useAttachments } from "./Attachments";
 import { DiffView } from "./DiffView";
+import { ImageGallery } from "./ImageGallery";
 import { Markdown, latestThinkingLine } from "./Markdown";
 import { RunCompletedEvent, runsWithAgentAnswer } from "./RunCompleted";
 import { TerminalPane } from "./TerminalPane";
@@ -40,6 +42,7 @@ function clock(iso: string): string {
 
 function EventIcon({ type }: { type: string }) {
   if (type === "agent.thinking") return <I.IconSparkles size={14} />;
+  if (type === "agent.image") return <I.IconImage size={14} />;
   if (type.startsWith("git.")) return <I.IconCommit size={14} />;
   if (type.startsWith("test.")) return <I.IconCheck size={14} />;
   if (type.startsWith("tool.")) return <I.IconTerminal size={14} />;
@@ -1082,6 +1085,20 @@ function renderEvent(event: StoredEvent, hasAnswer = false) {
           <Markdown text={String(p.text ?? "")} />
         </div>
       );
+    case "agent.image": {
+      const image = parseImageOutput(p.image);
+      // A published image is user-facing output, not part of the rolling
+      // activity burst, so it always gets its own row.
+      return image ? (
+        <div className="event-image">
+          <ImageGallery images={[image]} compact />
+        </div>
+      ) : (
+        <div className="event-line">
+          <span className="hint">An image was published, but its reference is unreadable.</span>
+        </div>
+      );
+    }
     case "user.message":
       return (
         <div className="event-line chat-user">

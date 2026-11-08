@@ -26,13 +26,28 @@ These rules are part of the platform contract. They are already decided; do not 
 
 When you finish, give a short summary of what changed, what you verified, and anything still blocked. If the task needs no code change, say so instead of inventing one.`;
 
+/**
+ * Guidance for the run-scoped screenshot tool.
+ *
+ * Shared by every adapter: the combined prompt (used by harnesses with one
+ * message channel) and the task prompt (used where the rules are a real system
+ * prompt) both append it when the run can publish images.
+ */
+export const IMAGE_TOOL_PROMPT = `## Show the visual change
+
+If the task changes a user interface, capture a screenshot and publish it so the user can see the result without opening the app:
+
+    autopilot image add /absolute/path/to/screenshot.png --caption "What this shows"
+
+Publish one image per state worth reviewing (before/after, desktop/mobile). It appears in the run activity and on the completed task.`;
+
 /** The task-specific half of the prompt. Kept separate so it can be sent as the user message. */
 export function buildTaskPrompt(ctx: Pick<AdapterContext, "task" | "tools">): string {
   return [
     ctx.task.title,
     "",
     ctx.task.objective || "Complete the task described above.",
-    ...(ctx.tools
+    ...(ctx.tools?.openChangeUrl
       ? [
           "",
           "## Open the pull request",
@@ -45,6 +60,7 @@ export function buildTaskPrompt(ctx: Pick<AdapterContext, "task" | "tools">): st
           "Do not push, and do not create the pull request with gh/glab — the platform owns git.",
         ]
       : []),
+    ...(ctx.tools?.imageUrl ? ["", IMAGE_TOOL_PROMPT] : []),
   ].join("\n");
 }
 

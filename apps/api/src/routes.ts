@@ -453,15 +453,17 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
    *
    * The worker gives the harness an executable that calls these endpoints with
    * a bearer token minted for its lease. This keeps the capability with the run
-   * instead of pretending the single-user UI session is an agent identity.
+   * instead of pretending the single-user UI session is an agent identity. The
+   * token travels as a bearer header, or in the body for simple clients.
    */
-  const requestOpenChange = async (headers: Record<string, unknown>, body: Record<string, unknown>) => {
+  const runToken = (headers: Record<string, unknown>, body: Record<string, unknown>): string => {
     const header = String(headers.authorization ?? "");
-    const token = header.startsWith("Bearer ")
-      ? header.slice("Bearer ".length).trim()
-      : typeof body.token === "string"
-        ? body.token.trim()
-        : "";
+    if (header.startsWith("Bearer ")) return header.slice("Bearer ".length).trim();
+    return typeof body.token === "string" ? body.token.trim() : "";
+  };
+
+  const requestOpenChange = async (headers: Record<string, unknown>, body: Record<string, unknown>) => {
+    const token = runToken(headers, body);
     const result = await commands.requestChange({
       token,
       title: typeof body.title === "string" ? body.title : undefined,
@@ -483,6 +485,27 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return reply.code(outcome.status).send(outcome.payload);
   };
 
+  /**
+   * Store a screenshot the agent published during the run.
+   *
+   * Unlike the pull-request tool this is available on every run, including a
+   * local repository with no review remote. The response carries the stable
+   * attachment URL, so the CLI can print something useful back to the agent.
+   */
+  const publishImageTool = async (req: FastifyRequest, reply: FastifyReply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await commands.attachImage({
+      token: runToken(req.headers as Record<string, unknown>, body),
+      name: typeof body.name === "string" ? body.name : undefined,
+      mimeType: typeof body.mimeType === "string" ? body.mimeType : undefined,
+      data: typeof body.data === "string" ? body.data : undefined,
+      caption: typeof body.caption === "string" ? body.caption : undefined,
+      source: typeof body.source === "string" ? body.source : undefined,
+    });
+    const status = result.ok ? 200 : /token/i.test(result.error ?? "") ? 401 : 400;
+    return reply.code(status).send(result);
+  };
+
   app.get("/api/agent/tools", async () => ({
     tools: [
       {
@@ -500,10 +523,30 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
           },
         },
       },
+      {
+        name: "publish_image",
+        description:
+          "Publish a screenshot or image produced by this run. It appears in the activity and on the completed task.",
+        method: "POST",
+        endpoint: "/api/agent/tools/attach-image",
+        input: {
+          type: "object",
+          required: ["data"],
+          properties: {
+            name: { type: "string", description: "File name, e.g. checkout-after.png." },
+            mimeType: { type: "string", description: "image/png, image/jpeg, image/gif, image/webp, or image/avif." },
+            data: { type: "string", description: "Base64 payload, optionally as a data URL." },
+            caption: { type: "string", description: "What this image shows, e.g. 'after' or 'mobile checkout'." },
+          },
+        },
+      },
     ],
   }));
 
   app.post("/api/agent/tools/open-change", openChangeTool);
+  app.post("/api/agent/tools/attach-image", publishImageTool);
+  app.post("/api/agent/tools/image", publishImageTool);
+  app.post("/api/agent/tools/screenshot", publishImageTool);
   app.post("/api/agent/tools/open-pull-request", openChangeTool);
   app.post("/api/agent/tools/open-pr", openChangeTool);
   app.post("/api/agent/tools/pr", openChangeTool);
@@ -511,6 +554,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.post("/api/agent/tools", async (req, reply) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const name = String(body.tool ?? body.name ?? "open_pull_request");
+    if (["publish_image", "attach_image", "add_image", "screenshot"].includes(name)) {
+      return publishImageTool(req, reply);
+    }
     if (!["open_pull_request", "open_change", "open_pr", "create_pull_request"].includes(name)) {
       return reply.code(400).send({ ok: false, error: `Unknown tool: ${name}` });
     }
