@@ -9,6 +9,7 @@
     "dev:web": "pnpm --filter @autopilot/web dev",
     "dev:worker": "pnpm --filter @autopilot/runtime-agent dev",
     "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter @autopilot/api test",
     "reset": "node scripts/reset.mjs",
     "shot": "node scripts/shot.mjs",
     "harnesses": "pnpm --filter @autopilot/runtime-agent harnesses"

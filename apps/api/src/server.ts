@@ -2,6 +2,7 @@ import path from "node:path";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import { openDb } from "./db";
+import { AppUpdater } from "./domain/app-update";
 import { CommandService } from "./domain/commands";
 import { RepoManager } from "./domain/repo-manager";
 import { rebuildAllWorkstreams } from "./domain/projector";
@@ -17,7 +18,8 @@ async function main() {
   const db = await openDb();
   const store = new EventStore(db);
   const repos = new RepoManager(DATA_DIR);
-  const commands = new CommandService(db, store, repos);
+  const updates = await AppUpdater.create(DATA_DIR);
+  const commands = new CommandService(db, store, repos, updates);
   const hub = new WorkerHub(db, store, commands, repos);
   commands.attachHub(hub);
 
@@ -27,7 +29,7 @@ async function main() {
 
   const app = Fastify({ logger: false, bodyLimit: 8 * 1024 * 1024 });
   await app.register(cors, { origin: true, exposedHeaders: ["x-idempotency-key"] });
-  registerRoutes(app, { db, store, commands, repos });
+  registerRoutes(app, { db, store, commands, repos, updates });
 
   await app.listen({ port: PORT, host: "127.0.0.1" });
   hub.attach(app.server);

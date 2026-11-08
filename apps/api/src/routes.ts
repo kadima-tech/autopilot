@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { parseCommand } from "@autopilot/contracts";
 import type { Db } from "./db";
 import { toIso } from "./db";
+import type { AppUpdater } from "./domain/app-update";
 import type { CommandService } from "./domain/commands";
 import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
@@ -15,6 +16,7 @@ interface Deps {
   store: EventStore;
   commands: CommandService;
   repos: RepoManager;
+  updates: AppUpdater;
 }
 
 function sseWrite(reply: FastifyReply, payload: string) {
@@ -22,9 +24,13 @@ function sseWrite(reply: FastifyReply, payload: string) {
 }
 
 export function registerRoutes(app: FastifyInstance, deps: Deps) {
-  const { db, store, commands, repos } = deps;
+  const { db, store, commands, repos, updates } = deps;
 
   app.get("/api/health", async () => ({ ok: true, now: new Date().toISOString() }));
+
+  app.get("/api/version", async () => updates.snapshot());
+
+  app.get("/api/updates", async () => updates.check());
 
   app.get("/api/snapshot", async () => loadSnapshot(db));
 

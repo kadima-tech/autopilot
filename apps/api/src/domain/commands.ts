@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { CommandInput, EventInput } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
+import type { AppUpdater } from "./app-update";
 import { createProfile, deleteProfile, importProfile, listProfiles, profilePayload, updateSettings } from "./harness-profiles";
 import { decideIntegration } from "./integration";
 import { parseRepoSlug, providerForRemote } from "./providers";
@@ -41,6 +42,7 @@ export class CommandService {
     private db: Db,
     private store: EventStore,
     private repos: RepoManager,
+    private updates: AppUpdater,
   ) {}
 
   attachHub(hub: CancelSink) {
@@ -68,6 +70,8 @@ export class CommandService {
           return await this.openChange(input.payload, actorId);
         case "project.create":
           return await this.createProject(input.payload);
+        case "app.update":
+          return await this.applyAppUpdate();
         case "harness.profile.import":
           return await this.importHarnessProfile(input.payload);
         case "harness.profile.create": {
@@ -825,6 +829,31 @@ export class CommandService {
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
+  }
+
+  /** Update the running checkout, but never underneath active work. */
+  private async applyAppUpdate(): Promise<CommandResult> {
+    const active = await this.db.one<Row>(
+      `select count(*)::int as n from runs where status in ('queued','leased','running')`,
+    );
+    const count = Number(active?.n ?? 0);
+    if (count > 0) {
+      return {
+        ok: false,
+        error: `A run is active (${count} queued, leased, or running). Wait for it to finish or cancel it before updating.`,
+      };
+    }
+
+    const applied = await this.updates.apply();
+    if (!applied.ok) return { ok: false, error: applied.error ?? "The update could not be applied" };
+    return {
+      ok: true,
+      result: {
+        shaBefore: applied.shaBefore,
+        shaAfter: applied.shaAfter,
+        restarted: applied.restarted,
+      },
+    };
   }
 
   /** Called by the worker hub when a lease finishes. */

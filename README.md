@@ -41,6 +41,30 @@ pnpm shot <url>   # headless screenshot, used for the image above
 
 ---
 
+## Updates
+
+The running process records its commit, branch and start time at boot
+(`GET /api/version`). Every 60s the UI asks `GET /api/updates`, which fetches
+`origin main` and compares the running commit with it. When `origin/main` has
+moved, a small **N commits behind** chip appears in the header; clicking it
+lists the new commit subjects and an **Update & restart** button.
+
+Updating sends the `app.update` command. It refuses while any run is queued,
+leased or running, then fast-forwards the checkout with
+`git pull --ff-only origin main`. `pnpm install --frozen-lockfile` runs only
+when `pnpm-lock.yaml` changed, and a `.data/restart.request` file is written.
+`scripts/dev.mjs` watches that file and restarts the api, worker and web
+children. Command errors, including an active run, stay in the update panel.
+
+Two instances can share one origin: the main instance tracks `origin/main`,
+while a preview instance runs from a separate checkout/worktree on another
+branch. Both see the same update notice, and a preview instance that is ahead
+of `origin/main` stays quiet rather than offering a downgrade. Give each
+instance its own `DATA_DIR` and `PORT` (the dev web port is fixed at 5180, so
+run one workbench at a time or start the preview's Vite separately).
+
+---
+
 ## What to try
 
 1. **Create a task.** `⌘N` (or *New task*). Leave the harness on `Scripted` — it does

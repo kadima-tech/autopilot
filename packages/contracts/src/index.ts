@@ -237,6 +237,7 @@ export const CommandPayloads = {
     remoteUrl: z.string().optional(),
     defaultBranch: z.string().optional(),
   }),
+  "app.update": z.object({}),
 } as const;
 
 export type CommandType = keyof typeof CommandPayloads;

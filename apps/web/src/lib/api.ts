@@ -43,6 +43,36 @@ export async function fetchDiff(runId: string): Promise<DiffPayload> {
   return res.json();
 }
 
+export interface UpdateCommit {
+  sha: string;
+  subject: string;
+  date: string;
+}
+
+export interface UpdateStatus {
+  behind: boolean;
+  currentSha: string;
+  remoteSha: string;
+  commits: UpdateCommit[];
+  error?: string;
+}
+
+export async function fetchUpdates(): Promise<UpdateStatus> {
+  try {
+    const res = await fetch("/api/updates");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } catch (err) {
+    return {
+      behind: false,
+      currentSha: "",
+      remoteSha: "",
+      commits: [],
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 export function relativeTime(iso: string): string {
   const then = new Date(iso).getTime();
   const diff = Date.now() - then;
