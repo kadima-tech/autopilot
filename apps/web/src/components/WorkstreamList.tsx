@@ -1,6 +1,7 @@
 import type { WorkstreamView } from "@autopilot/contracts";
-import { relativeTime } from "../lib/api";
+import { postCommand, relativeTime } from "../lib/api";
 import { store, type UiState } from "../lib/store";
+import * as I from "./icons";
 
 const STATUS_LABEL: Record<string, string> = {
   queued: "Queued",
@@ -22,6 +23,11 @@ interface Props {
 export function WorkstreamList({ state, workstreams, wide }: Props) {
   const projectName = (id: string) => state.projects.find((p) => p.id === id)?.name ?? "—";
 
+  const archive = async (id: string) => {
+    await postCommand("workstream.archive", { workstreamId: id });
+    void store.refreshArchived();
+  };
+
   return (
     <div className="list-pane">
       <div className="list-head">
@@ -40,11 +46,19 @@ export function WorkstreamList({ state, workstreams, wide }: Props) {
         )}
 
         {workstreams.map((ws) => (
-          <button
+          <div
             key={ws.id}
             className="ws-item"
+            role="button"
+            tabIndex={0}
             data-selected={state.selectedId === ws.id}
             onClick={() => store.set({ selectedId: ws.id })}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                store.set({ selectedId: ws.id });
+              }
+            }}
           >
             <div className="ws-top">
               <span className={`pill ${ws.status}`}>{STATUS_LABEL[ws.status] ?? ws.status}</span>
@@ -54,6 +68,19 @@ export function WorkstreamList({ state, workstreams, wide }: Props) {
                   {ws.attentions.length}
                 </span>
               )}
+              <span className="ws-actions">
+                <button
+                  className="btn tiny"
+                  title="Archive this branch — hide it from the lists"
+                  aria-label={`Archive ${ws.title}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    void archive(ws.id);
+                  }}
+                >
+                  <I.IconArchive size={12} />
+                </button>
+              </span>
             </div>
             <div className="ws-meta">
               <span>{projectName(ws.projectId)}</span>
@@ -76,7 +103,7 @@ export function WorkstreamList({ state, workstreams, wide }: Props) {
                 </>
               )}
             </div>
-          </button>
+          </div>
         ))}
       </div>
     </div>

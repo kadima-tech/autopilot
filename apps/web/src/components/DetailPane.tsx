@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeRequestStatus, StoredEvent, WorkstreamView } from "@autopilot/contracts";
 import { fetchChangeRequest, postCommand, relativeTime } from "../lib/api";
-import type { UiState } from "../lib/store";
+import { store, type UiState } from "../lib/store";
 import { DiffView } from "./DiffView";
 import * as I from "./icons";
 
@@ -54,6 +54,7 @@ export function DetailPane({
   const [change, setChange] = useState<ChangeRequestStatus | null>(null);
   const [changeError, setChangeError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [archiveBusy, setArchiveBusy] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const events = useMemo(
@@ -111,6 +112,19 @@ export function DetailPane({
   const approval = workstream.attentions.find((a) => a.kind === "approval");
 
   const runActive = Boolean(run && ["running", "leased", "queued", "pending_approval"].includes(run.status));
+  const archived = workstream.archived;
+
+  const setArchived = async (next: boolean) => {
+    setArchiveBusy(true);
+    setActionError(null);
+    const res = await postCommand(next ? "workstream.archive" : "workstream.unarchive", { workstreamId: workstream.id });
+    setArchiveBusy(false);
+    if (!res.ok) {
+      setActionError(res.error ?? "Could not update the archive.");
+      return;
+    }
+    void store.refreshArchived();
+  };
 
   const send = async () => {
     const text = draft.trim();
@@ -176,17 +190,19 @@ export function DetailPane({
     }
   };
 
-  const actionLabel = approval
-    ? "Approve"
-    : workstream.status === "ready_to_merge"
-      ? mergedByProvider
-        ? "Merged"
-        : mergeLabel
-      : workstream.status === "failed"
-        ? "Retry"
-        : workstream.status === "running"
-          ? "Cancel"
-          : null;
+  const actionLabel = archived
+    ? null
+    : approval
+      ? "Approve"
+      : workstream.status === "ready_to_merge"
+        ? mergedByProvider
+          ? "Merged"
+          : mergeLabel
+        : workstream.status === "failed"
+          ? "Retry"
+          : workstream.status === "running"
+            ? "Cancel"
+            : null;
   const actionDisabled = workstream.status === "ready_to_merge" && Boolean(mergeBlocker || mergedByProvider);
 
   const steps = dedupeSteps(events);
@@ -199,6 +215,7 @@ export function DetailPane({
             <div className="detail-title">{workstream.title}</div>
             <div className="detail-sub">
               <span className={`pill ${workstream.status}`}>{STATUS_LABEL[workstream.status] ?? workstream.status}</span>
+              {archived && <span className="pill archived">Archived</span>}
               <span className="sep">
                 <span className="mono">{workstream.branch}</span>
               </span>
@@ -222,6 +239,27 @@ export function DetailPane({
               )}
             </div>
           </div>
+          {archived ? (
+            <button
+              className="btn"
+              disabled={archiveBusy}
+              title="Restore to the normal lists"
+              onClick={() => void setArchived(false)}
+            >
+              <I.IconRestore size={13} />
+              {archiveBusy ? "Restoring…" : "Restore"}
+            </button>
+          ) : (
+            <button
+              className="btn"
+              disabled={archiveBusy}
+              title="Hide this workstream and its branch from the lists — history is kept"
+              onClick={() => void setArchived(true)}
+            >
+              <I.IconArchive size={13} />
+              {archiveBusy ? "Archiving…" : "Archive"}
+            </button>
+          )}
           {actionLabel && (
             <button
               className="btn primary"
@@ -244,6 +282,18 @@ export function DetailPane({
       </div>
 
       <div className="detail-body" ref={scrollRef}>
+        {archived && (
+          <div className="banner neutral">
+            <I.IconArchive size={15} />
+            <span style={{ flex: 1 }}>
+              This workstream is archived. It is hidden from the lists and its branch is kept in the repository.
+            </span>
+            <button className="btn tiny" disabled={archiveBusy} onClick={() => void setArchived(false)}>
+              Restore
+            </button>
+          </div>
+        )}
+
         {actionError && (
           <div className="banner">
             <I.IconAlert size={15} />
@@ -265,7 +315,7 @@ export function DetailPane({
           </div>
         )}
 
-        {workstream.status === "needs_action" && approval && (
+        {!archived && workstream.status === "needs_action" && approval && (
           <div className="banner">
             <I.IconShield size={15} />
             <span style={{ flex: 1 }}>
@@ -389,28 +439,31 @@ export function DetailPane({
       </div>
 
       {/* Chat is the steering surface: one message = one turn, since the
-          harness CLIs are one-shot rather than interactive. */}
-      <div className="composer">
-        <textarea
-          value={draft}
-          placeholder={runActive ? "Steer this run — sent when the current turn ends…" : "Message the agent…"}
-          rows={2}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              void send();
-            }
-          }}
-        />
-        <div className="composer-actions">
-          {sendNote && <span className="hint">{sendNote}</span>}
-          <span className="grow" />
-          <button className="btn primary" disabled={sending || !draft.trim()} onClick={() => void send()}>
-            {sending ? "Sending…" : "Send"}
-          </button>
+          harness CLIs are one-shot rather than interactive. Archived work is
+          read-only until it is restored. */}
+      {!archived && (
+        <div className="composer">
+          <textarea
+            value={draft}
+            placeholder={runActive ? "Steer this run — sent when the current turn ends…" : "Message the agent…"}
+            rows={2}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+          />
+          <div className="composer-actions">
+            {sendNote && <span className="hint">{sendNote}</span>}
+            <span className="grow" />
+            <button className="btn primary" disabled={sending || !draft.trim()} onClick={() => void send()}>
+              {sending ? "Sending…" : "Send"}
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </section>
   );
 }
@@ -625,6 +678,18 @@ function renderEvent(event: StoredEvent) {
                     <span style={{ color: "var(--green)" }}>
             Merged into <span className="mono">{p.branch}</span>
           </span>
+        </div>
+      );
+    case "workstream.archived":
+      return (
+        <div className="event-line">
+          <span style={{ color: "var(--faint)" }}>Archived · hidden from the lists (branch kept)</span>
+        </div>
+      );
+    case "workstream.unarchived":
+      return (
+        <div className="event-line">
+          <span>Restored to the lists</span>
         </div>
       );
     default:

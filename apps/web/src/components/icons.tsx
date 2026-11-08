@@ -164,3 +164,19 @@ export const IconArrowRight = (p: P) => (
     <path d="M3.2 8h9.2M9.4 5l3 3-3 3" />
   </Svg>
 );
+
+export const IconArchive = (p: P) => (
+  <Svg {...p}>
+    <rect x="2.2" y="3.2" width="11.6" height="3.2" rx="1" />
+    <path d="M3.4 6.4v6.2h9.2V6.4" />
+    <path d="M6.3 9.1h3.4" />
+  </Svg>
+);
+
+export const IconRestore = (p: P) => (
+  <Svg {...p}>
+    <rect x="2.2" y="3.2" width="11.6" height="3.2" rx="1" />
+    <path d="M3.4 6.4v6.2h9.2V6.4" />
+    <path d="M8 11.8V7.8M6.3 9.5 8 7.8l1.7 1.7" />
+  </Svg>
+);
