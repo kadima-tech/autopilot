@@ -65,20 +65,60 @@ function mapAttention(row: Row): AttentionItem {
   };
 }
 
-export async function loadWorkstreamView(db: Db, id: string): Promise<WorkstreamView | null> {
-  const row = await db.one<Row>(`select * from workstreams where id = $1`, [id]);
-  if (!row) return null;
+/**
+ * A workstream view used to cost four queries per row, and the desktop
+ * attention poller asks for a full snapshot every few seconds. These aliases
+ * fold the latest run and its count into the workstream query so a snapshot is
+ * two statements regardless of how many workstreams exist.
+ */
+const LATEST_RUN_COLUMNS = /* sql */ `
+  r.id as latest_run_id,
+  r.task_id as latest_run_task_id,
+  r.attempt as latest_run_attempt,
+  r.status as latest_run_status,
+  r.adapter as latest_run_adapter,
+  r.model as latest_run_model,
+  r.runtime_id as latest_run_runtime_id,
+  r.branch as latest_run_branch,
+  r.worktree_path as latest_run_worktree_path,
+  r.summary as latest_run_summary,
+  r.error as latest_run_error,
+  r.started_at as latest_run_started_at,
+  r.finished_at as latest_run_finished_at,
+  r.created_at as latest_run_created_at
+`;
 
-  const [latest, countRow, attentions] = await Promise.all([
-    db.one<Row>(`select * from runs where workstream_id = $1 order by created_at desc limit 1`, [id]),
-    db.one<Row>(`select count(*)::int as n from runs where workstream_id = $1`, [id]),
-    db.rows<Row>(
-      `select * from attention_items where workstream_id = $1
-        order by case severity when 'urgent' then 0 when 'normal' then 1 else 2 end, created_at asc`,
-      [id],
-    ),
-  ]);
+const WORKSTREAM_SELECT = /* sql */ `
+  select w.*, ${LATEST_RUN_COLUMNS},
+         (select count(*)::int from runs where workstream_id = w.id) as run_count
+    from workstreams w
+    left join lateral (
+      select * from runs where workstream_id = w.id order by created_at desc limit 1
+    ) r on true
+`;
 
+function mapLatestRun(row: Row): RunView | null {
+  if (!row.latest_run_id) return null;
+  return mapRun({
+    id: row.latest_run_id,
+    task_id: row.latest_run_task_id,
+    workstream_id: row.id,
+    attempt: row.latest_run_attempt,
+    status: row.latest_run_status,
+    adapter: row.latest_run_adapter,
+    model: row.latest_run_model,
+    runtime_id: row.latest_run_runtime_id,
+    branch: row.latest_run_branch,
+    worktree_path: row.latest_run_worktree_path,
+    summary: row.latest_run_summary,
+    error: row.latest_run_error,
+    started_at: row.latest_run_started_at,
+    finished_at: row.latest_run_finished_at,
+    created_at: row.latest_run_created_at,
+  });
+}
+
+function mapWorkstreamView(row: Row, attentions: Row[]): WorkstreamView {
   const stats = parseJson(row.stats);
   return {
     id: row.id,
@@ -95,8 +135,8 @@ export async function loadWorkstreamView(db: Db, id: string): Promise<Workstream
     prNumber: row.pr_number == null ? null : Number(row.pr_number),
     prProvider: row.pr_provider ?? null,
     archived: Boolean(row.archived),
-    latestRun: latest ? mapRun(latest) : null,
-    runCount: Number(countRow?.n ?? 0),
+    latestRun: mapLatestRun(row),
+    runCount: Number(row.run_count ?? 0),
     attentions: attentions.map(mapAttention),
     stats: {
       filesChanged: Number(stats.filesChanged ?? 0),
@@ -111,20 +151,45 @@ export async function loadWorkstreamView(db: Db, id: string): Promise<Workstream
   };
 }
 
+/** One query for every attention row the given workstreams own. */
+async function loadAttentions(db: Db, workstreamIds: string[]): Promise<Map<string, Row[]>> {
+  const grouped = new Map<string, Row[]>();
+  if (workstreamIds.length === 0) return grouped;
+  const placeholders = workstreamIds.map((_, index) => `$${index + 1}`).join(", ");
+  const rows = await db.rows<Row>(
+    `select * from attention_items
+      where workstream_id in (${placeholders})
+      order by case severity when 'urgent' then 0 when 'normal' then 1 else 2 end, created_at asc`,
+    workstreamIds,
+  );
+  for (const row of rows) {
+    const list = grouped.get(row.workstream_id) ?? [];
+    list.push(row);
+    grouped.set(row.workstream_id, list);
+  }
+  return grouped;
+}
+
+export async function loadWorkstreamView(db: Db, id: string): Promise<WorkstreamView | null> {
+  const row = await db.one<Row>(`${WORKSTREAM_SELECT} where w.id = $1`, [id]);
+  if (!row) return null;
+  const attentions = await loadAttentions(db, [id]);
+  return mapWorkstreamView(row, attentions.get(id) ?? []);
+}
+
 /**
  * Workstreams for the normal lists exclude archived ones. Pass `archived` to
  * read the archive instead; the two sets are deliberately disjoint.
  */
 export async function listWorkstreamViews(db: Db, archived = false): Promise<WorkstreamView[]> {
-  const rows = await db.rows<Row>(`select id from workstreams where archived = $1 order by updated_at desc`, [
+  const rows = await db.rows<Row>(`${WORKSTREAM_SELECT} where w.archived = $1 order by w.updated_at desc`, [
     archived,
   ]);
-  const views: WorkstreamView[] = [];
-  for (const row of rows) {
-    const view = await loadWorkstreamView(db, row.id);
-    if (view) views.push(view);
-  }
-  return views;
+  const attentions = await loadAttentions(
+    db,
+    rows.map((row) => row.id),
+  );
+  return rows.map((row) => mapWorkstreamView(row, attentions.get(row.id) ?? []));
 }
 
 export async function listProjectViews(db: Db): Promise<ProjectView[]> {

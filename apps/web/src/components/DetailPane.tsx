@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ChangeRequestStatus, StoredEvent, WorkstreamView } from "@autopilot/contracts";
 import { fetchChangeRequest, postCommand, relativeTime } from "../lib/api";
-import { store, type UiState } from "../lib/store";
+import { eventLog, store, type UiState } from "../lib/store";
 import { DiffView } from "./DiffView";
 import { Markdown, latestThinkingLine } from "./Markdown";
 import * as I from "./icons";
@@ -38,6 +38,23 @@ function EventIcon({ type }: { type: string }) {
   return <I.IconChat size={14} />;
 }
 
+/**
+ * One immutable event row. Memoising it is what keeps typing cheap: a new
+ * event only renders itself, and the composer's local state never walks the
+ * whole transcript.
+ */
+const TimelineRow = memo(function TimelineRow({ event }: { event: StoredEvent }) {
+  return (
+    <div className="tl-item">
+      <div className="tl-gutter">
+        <EventIcon type={event.type} />
+      </div>
+      <div className="tl-content">{renderEvent(event)}</div>
+      <span className="tl-time">{clock(event.createdAt)}</span>
+    </div>
+  );
+});
+
 export function DetailPane({
   state,
   workstream,
@@ -48,9 +65,6 @@ export function DetailPane({
   onNewTask: () => void;
 }) {
   const [tab, setTab] = useState<Tab>("activity");
-  const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
-  const [sendNote, setSendNote] = useState<string | null>(null);
   const [prBusy, setPrBusy] = useState(false);
   const [prError, setPrError] = useState<string | null>(null);
   const [change, setChange] = useState<ChangeRequestStatus | null>(null);
@@ -59,11 +73,13 @@ export function DetailPane({
   const [archiveBusy, setArchiveBusy] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
+  const allEvents = useSyncExternalStore(eventLog.subscribe, eventLog.getSnapshot);
+  const workstreamId = workstream?.id ?? null;
   const events = useMemo(
-    () => (workstream ? state.events.filter((e) => e.workstreamId === workstream.id) : []),
-    [state.events, workstream],
+    () => (workstreamId ? allEvents.filter((e) => e.workstreamId === workstreamId) : []),
+    [allEvents, workstreamId],
   );
-
+  const steps = useMemo(() => dedupeSteps(events), [events]);
   // Consecutive reasoning events are one collapsible unit. Grouping before
   // render keeps each streaming update as a cheap append instead of a new row.
   const timeline = useMemo(() => groupTimeline(events), [events]);
@@ -132,21 +148,6 @@ export function DetailPane({
     void store.refreshArchived();
   };
 
-  const send = async () => {
-    const text = draft.trim();
-    if (!text || sending) return;
-    setSending(true);
-    setSendNote(null);
-    const res = await postCommand("workstream.message", { workstreamId: workstream.id, text });
-    setSending(false);
-    if (!res.ok) {
-      setSendNote(res.error ?? "Could not send");
-      return;
-    }
-    setDraft("");
-    setSendNote(res.result?.queued ? "Queued — the agent picks this up when the current turn ends." : null);
-  };
-
   // A change request needs a finished run to review and a provider that can
   // accept one. Everything else is explained rather than hidden.
   const providers = state.providers.filter((p) => p.available && p.capabilities.changeRequests);
@@ -210,8 +211,6 @@ export function DetailPane({
             ? "Cancel"
             : null;
   const actionDisabled = workstream.status === "ready_to_merge" && Boolean(mergeBlocker || mergedByProvider);
-
-  const steps = dedupeSteps(events);
 
   return (
     <section className="detail">
@@ -343,13 +342,8 @@ export function DetailPane({
               item.kind === "thinking" ? (
                 <ThinkingBlock key={`thinking-${item.events[0]!.seq}`} events={item.events} />
               ) : (
-                <div className="tl-item" key={item.event.seq}>
-                  <div className="tl-gutter">
-                    <EventIcon type={item.event.type} />
-                  </div>
-                  <div className="tl-content">{renderEvent(item.event)}</div>
-                  <span className="tl-time">{clock(item.event.createdAt)}</span>
-                </div>
+                // Memoised so a streaming run only re-renders the row that changed.
+                <TimelineRow key={item.event.seq} event={item.event} />
               ),
             )}
           </div>
@@ -450,30 +444,9 @@ export function DetailPane({
 
       {/* Chat is the steering surface: one message = one turn, since the
           harness CLIs are one-shot rather than interactive. Archived work is
-          read-only until it is restored. */}
-      {!archived && (
-        <div className="composer">
-          <textarea
-            value={draft}
-            placeholder={runActive ? "Steer this run — sent when the current turn ends…" : "Message the agent…"}
-            rows={2}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                void send();
-              }
-            }}
-          />
-          <div className="composer-actions">
-            {sendNote && <span className="hint">{sendNote}</span>}
-            <span className="grow" />
-            <button className="btn primary" disabled={sending || !draft.trim()} onClick={() => void send()}>
-              {sending ? "Sending…" : "Send"}
-            </button>
-          </div>
-        </div>
-      )}
+          read-only until it is restored. Composer owns its draft state so a
+          keystroke does not re-render the transcript above. */}
+      {!archived && <Composer workstreamId={workstream.id} runActive={runActive} />}
     </section>
   );
 }
@@ -541,6 +514,51 @@ function ThinkingBlock({ events }: { events: StoredEvent[] }) {
         </div>
       </div>
       <span className="tl-time">{last ? clock(last.createdAt) : ""}</span>
+    </div>
+  );
+}
+
+function Composer({ workstreamId, runActive }: { workstreamId: string; runActive: boolean }) {
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [sendNote, setSendNote] = useState<string | null>(null);
+
+  const send = async () => {
+    const text = draft.trim();
+    if (!text || sending) return;
+    setSending(true);
+    setSendNote(null);
+    const res = await postCommand("workstream.message", { workstreamId, text });
+    setSending(false);
+    if (!res.ok) {
+      setSendNote(res.error ?? "Could not send");
+      return;
+    }
+    setDraft("");
+    setSendNote(res.result?.queued ? "Queued — the agent picks this up when the current turn ends." : null);
+  };
+
+  return (
+    <div className="composer">
+      <textarea
+        value={draft}
+        placeholder={runActive ? "Steer this run — sent when the current turn ends…" : "Message the agent…"}
+        rows={2}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            void send();
+          }
+        }}
+      />
+      <div className="composer-actions">
+        {sendNote && <span className="hint">{sendNote}</span>}
+        <span className="grow" />
+        <button className="btn primary" disabled={sending || !draft.trim()} onClick={() => void send()}>
+          {sending ? "Sending…" : "Send"}
+        </button>
+      </div>
     </div>
   );
 }

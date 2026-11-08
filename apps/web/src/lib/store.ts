@@ -97,7 +97,6 @@ export interface UiState {
   runtimes: RuntimeView[];
   harnesses: HarnessView[];
   providers: ProviderStatus[];
-  events: StoredEvent[];
   connection: "connecting" | "live" | "reconnecting";
   selectedId: string | null;
   projectId: string | "all";
@@ -127,7 +126,6 @@ const initial: UiState = {
   runtimes: [],
   harnesses: [],
   providers: [],
-  events: [],
   connection: "connecting",
   selectedId: null,
   projectId: "all",
@@ -146,11 +144,55 @@ const initial: UiState = {
 
 type Listener = () => void;
 
+const MAX_EVENTS = 4000;
+
+/**
+ * Events live in their own subscription.
+ *
+ * The activity timeline is the only consumer, and a running agent can emit
+ * many events per second. Keeping them out of `UiState` means a new event
+ * re-renders the timeline instead of the whole workbench (sidebar, lists,
+ * toolbar and all).
+ */
+class EventLog {
+  private events: StoredEvent[] = [];
+  private listeners = new Set<Listener>();
+  private lastSeq = 0;
+
+  subscribe = (fn: Listener) => {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  };
+
+  getSnapshot = () => this.events;
+
+  append(event: StoredEvent): boolean {
+    // SSE replays are seq-ordered; an old seq is a duplicate from a reconnect.
+    if (event.seq <= this.lastSeq) return false;
+    this.lastSeq = event.seq;
+    this.events = [...this.events, event];
+    if (this.events.length > MAX_EVENTS) this.events = this.events.slice(-MAX_EVENTS);
+    for (const fn of this.listeners) fn();
+    return true;
+  }
+
+  cursor = () => this.lastSeq;
+}
+
+export const eventLog = new EventLog();
+
 /** Adapters this machine can drive right now: detected, healthy, and implemented. */
 export function readyHarnesses(state: UiState): Array<HarnessView & { adapter: string }> {
   return state.harnesses.filter((h) => h.status === "ready" && h.adapter) as Array<
     HarnessView & { adapter: string }
   >;
+}
+
+function scheduleFrame(fn: () => void): void {
+  // Coalesce bursts of store updates (SSE events often arrive several per
+  // frame) into one React render. Fall back to a task in non-DOM contexts.
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(fn);
+  else setTimeout(fn, 0);
 }
 
 class Store {
@@ -163,6 +205,7 @@ class Store {
    * snapshot's default selection overwrite it.
    */
   private pendingFocusId: string | null = null;
+  private notifyScheduled = false;
 
   subscribe = (fn: Listener) => {
     this.listeners.add(fn);
@@ -171,8 +214,28 @@ class Store {
 
   getSnapshot = () => this.state;
 
+  private scheduleNotify() {
+    if (this.notifyScheduled) return;
+    this.notifyScheduled = true;
+    scheduleFrame(() => {
+      this.notifyScheduled = false;
+      for (const fn of this.listeners) fn();
+    });
+  }
+
   set(patch: Partial<UiState>) {
+    // Local UI updates (typing a filter, opening a panel) should not cause a
+    // render when nothing actually changed.
     const previous = this.state;
+    let changed = false;
+    for (const key of Object.keys(patch) as Array<keyof UiState>) {
+      if (!Object.is(previous[key], patch[key])) {
+        changed = true;
+        break;
+      }
+    }
+    if (!changed) return;
+
     const next = { ...previous, ...patch };
     this.state = next;
     // Widths change continuously while dragging; storing the two numbers is
@@ -180,7 +243,7 @@ class Store {
     if (next.sidebarWidth !== previous.sidebarWidth || next.listWidth !== previous.listWidth) {
       savePaneLayout({ sidebarWidth: next.sidebarWidth, listWidth: next.listWidth });
     }
-    for (const fn of this.listeners) fn();
+    this.scheduleNotify();
   }
 
   project(id: string) {
@@ -277,11 +340,6 @@ class Store {
         if (Array.isArray(body.result?.projects)) this.set({ projects: body.result.projects });
       })
       .catch(() => void this.refreshSnapshot());
-  }
-
-  eventsFor(workstreamId: string | null): StoredEvent[] {
-    if (!workstreamId) return [];
-    return this.state.events.filter((e) => e.workstreamId === workstreamId);
   }
 
   /** Select a workstream and clear any project filter that would hide it. */
@@ -390,9 +448,10 @@ class Store {
   }
 
   appendEvent(event: StoredEvent) {
-    if (this.state.events.some((e) => e.seq === event.seq)) return;
-    const events = [...this.state.events, event].slice(-4000);
-    this.set({ events, cursor: Math.max(this.state.cursor, event.seq) });
+    if (!eventLog.append(event)) return;
+    // Cursor is status-bar information, not a reason to re-render the shell.
+    // Update it in place; the next scheduled render (or the timeline) shows it.
+    if (event.seq > this.state.cursor) this.state = { ...this.state, cursor: event.seq };
   }
 
   /** Adapters this machine can drive right now (harness detected + healthy). */

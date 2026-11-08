@@ -12,7 +12,7 @@ import { UpdateChip } from "./components/UpdateChip";
 import { WorkstreamList } from "./components/WorkstreamList";
 import { desktopBridge } from "./lib/desktop";
 import { clampPaneWidth, PANE_LIMITS } from "./lib/paneLayout";
-import { store } from "./lib/store";
+import { eventLog, store } from "./lib/store";
 import * as I from "./components/icons";
 
 /** Keep enough room for the workstream list and a readable detail pane. */
@@ -40,6 +40,12 @@ function useElementWidth(ref: RefObject<HTMLElement | null>): number {
   }, [ref]);
 
   return width;
+}
+
+/** The cursor is event-stream state, so only this line re-renders with it. */
+function CursorStatus() {
+  const cursor = useSyncExternalStore(eventLog.subscribe, eventLog.cursor);
+  return <span>cursor {cursor}</span>;
 }
 
 export function App() {
@@ -253,7 +259,7 @@ export function App() {
           <span className="dot" />
           {state.connection === "live" ? "live" : state.connection === "connecting" ? "connecting" : "reconnecting"}
         </span>
-        <span>cursor {state.cursor}</span>
+        <CursorStatus />
         <span className="grow" />
         <span>
           {online} runtime{online === 1 ? "" : "s"} online
