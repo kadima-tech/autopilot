@@ -2,7 +2,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { COMMON_HARNESS_SETTINGS, HARNESS_CATALOG, type HarnessProfile, type HarnessSettingField } from "@autopilot/contracts";
 import type { Db } from "../db";
-import { newId } from "./commands";
+import { newId } from "./ids";
 
 /**
  * Harness configuration profiles.

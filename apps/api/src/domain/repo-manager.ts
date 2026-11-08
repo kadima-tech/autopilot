@@ -84,7 +84,7 @@ export class RepoManager {
     return next;
   }
 
-  async ensureMirror(repoId: string, remoteUrl: string): Promise<string> {
+  async ensureMirror(repoId: string, remoteUrl: string | null): Promise<string> {
     const target = this.mirrorPath(repoId);
     return this.withLock(repoId, async () => {
       try {
@@ -93,6 +93,7 @@ export class RepoManager {
       } catch {
         /* not initialised yet */
       }
+      if (!remoteUrl) throw new Error("No remote URL or local source path to clone from");
       await mkdir(path.dirname(target), { recursive: true });
       await git(["clone", "--bare", remoteUrl, target]);
       return target;
@@ -106,6 +107,19 @@ export class RepoManager {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Keep the mirror's `origin` pointing at the real remote.
+   *
+   * Imported Conductor projects are seeded from a local checkout (fast, no
+   * network), but pushes and base-branch fetches must still target the real
+   * GitHub/GitLab repository. The call is idempotent.
+   */
+  async setRemote(repoPath: string, remoteUrl: string): Promise<void> {
+    await this.withLock(repoPath, async () => {
+      await git(["-C", repoPath, "remote", "set-url", "origin", remoteUrl]);
+    });
   }
 
   async revParse(repoPath: string, ref: string): Promise<string> {

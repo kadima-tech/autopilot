@@ -121,14 +121,27 @@ export async function listWorkstreamViews(db: Db): Promise<WorkstreamView[]> {
 }
 
 export async function listProjectViews(db: Db): Promise<ProjectView[]> {
+  // Correlated subqueries keep one row per project even when the repo model
+  // grows to several repositories per project; a join would silently duplicate
+  // tabs as soon as that happens.
   const rows = await db.rows<Row>(
-    `select p.id, p.name, p.slug, r.name as repo_name, r.remote_url as remote_url, r.provider as provider
-       from projects p left join repos r on r.project_id = p.id
-      order by p.created_at asc`,
+    `select p.id, p.name, p.slug, p.organization, p.sort_order,
+            p.external_source, p.workspace_count, p.open_workspace_count, p.last_active_at,
+            (select r.name from repos r where r.project_id = p.id order by r.created_at asc limit 1) as repo_name,
+            (select r.remote_url from repos r where r.project_id = p.id order by r.created_at asc limit 1) as remote_url,
+            (select r.provider from repos r where r.project_id = p.id order by r.created_at asc limit 1) as provider,
+            (select count(*)::int from workstreams w
+              where w.project_id = p.id and w.archived = false
+                and w.status in ('queued','running','needs_action','ready_for_review','ready_to_merge')) as active_workstreams
+       from projects p
+      order by p.sort_order asc, p.created_at asc`,
   );
   return Promise.all(
     rows.map(async (r) => {
       const provider = await providerForRemote(r.remote_url ?? null, r.provider ?? null);
+      const openWorkspaces = Number(r.open_workspace_count ?? 0);
+      const activeWorkstreams = Number(r.active_workstreams ?? 0);
+      const externalSource = r.external_source ?? null;
       return {
         id: r.id,
         name: r.name,
@@ -136,6 +149,14 @@ export async function listProjectViews(db: Db): Promise<ProjectView[]> {
         repoName: r.repo_name ?? null,
         hasRemote: Boolean(r.remote_url),
         provider: provider.id,
+        organization: r.organization ?? null,
+        sortOrder: Number(r.sort_order ?? 0),
+        source: externalSource === "conductor" ? "conductor" : null,
+        active: openWorkspaces > 0 || activeWorkstreams > 0,
+        activeWorkstreams,
+        openWorkspaces,
+        totalWorkspaces: Number(r.workspace_count ?? 0),
+        lastActiveAt: toIso(r.last_active_at),
       };
     }),
   );

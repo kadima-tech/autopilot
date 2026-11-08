@@ -237,6 +237,15 @@ export const CommandPayloads = {
     remoteUrl: z.string().optional(),
     defaultBranch: z.string().optional(),
   }),
+  "project.reorder": z.object({
+    /** The complete tab order. Missing ids are appended in their current order. */
+    projectIds: z.array(Id).min(1),
+  }),
+  "project.importConductor": z.object({
+    /** Specific Conductor repository ids. Omitted imports every available project. */
+    externalIds: z.array(Id).optional(),
+    includeHidden: z.boolean().default(false),
+  }),
   "app.settings.update": z.object({
     autoUpdate: z.boolean().optional(),
   }),
@@ -331,6 +340,65 @@ export interface ProjectView {
   hasRemote: boolean;
   /** Provider that owns the remote: github, gitlab, or local. */
   provider: string | null;
+  /**
+   * Owner/group the repository belongs to (github.com/kadima-tech/… →
+   * "kadima-tech"). Null is the local-only bucket, not "no organisation yet".
+   */
+  organization: string | null;
+  /** Explicit tab order. Lower first; ties fall back to creation time. */
+  sortOrder: number;
+  /** Where this project came from, when it was imported. */
+  source: "conductor" | null;
+  /** Projects with in-flight work or open Conductor workspaces. */
+  active: boolean;
+  activeWorkstreams: number;
+  /** Open/total Conductor workspaces captured at import time. */
+  openWorkspaces: number;
+  totalWorkspaces: number;
+  /** Most recent activity seen in the source workspace catalog. */
+  lastActiveAt: string | null;
+}
+
+/**
+ * A repository discovered in a Conductor installation.
+ *
+ * Conductor calls its worktrees "workspaces"; for now Autopilot treats one
+ * repository as one project, so several Conductor workspaces map to one
+ * candidate. The open count is what makes "actively working on" meaningful
+ * before the user has created any Autopilot workstreams.
+ */
+export interface ConductorProjectCandidate {
+  externalId: string;
+  name: string;
+  slug: string;
+  organization: string | null;
+  remoteUrl: string | null;
+  /** Conductor's main checkout, used to seed the mirror without a network clone. */
+  rootPath: string | null;
+  rootPathExists: boolean;
+  defaultBranch: string;
+  workspaceCount: number;
+  openWorkspaceCount: number;
+  lastActiveAt: string | null;
+  hidden: boolean;
+  available: boolean;
+  alreadyImported: boolean;
+  existingProjectId: string | null;
+  reason: string | null;
+}
+
+export interface ConductorImportStatus {
+  available: boolean;
+  dbPath: string | null;
+  detail: string;
+  candidates: ConductorProjectCandidate[];
+  organizations: string[];
+  counts: {
+    projects: number;
+    openProjects: number;
+    alreadyImported: number;
+  };
+  checkedAt: string;
 }
 
 /** Install-wide preferences, stored in the database so they survive restarts. */

@@ -30,7 +30,14 @@ export function NewTaskDialog({ state }: { state: UiState }) {
   // Profiles belong to a harness; switching harness must not carry a stale one.
   const harnessProfiles =
     harness === AUTO ? [] : (state.harnesses.find((h) => h.adapter === harness)?.profiles ?? []);
-  const [projectId, setProjectId] = useState(state.projects[0]?.id ?? "");
+  // Respect the project filters: when the user has focused on two
+  // organisations, "New task" should not silently default to a hidden one.
+  const projectOptions = store.visibleProjects();
+  const preferredProject =
+    state.projectId !== "all" && projectOptions.some((project) => project.id === state.projectId)
+      ? state.projectId
+      : (projectOptions[0]?.id ?? state.projects[0]?.id ?? "");
+  const [projectId, setProjectId] = useState(preferredProject);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -44,7 +51,7 @@ export function NewTaskDialog({ state }: { state: UiState }) {
     setBusy(true);
     setError(null);
     const res = await postCommand("task.create", {
-      projectId: projectId || state.projects[0]?.id,
+      projectId: projectId || projectOptions[0]?.id || state.projects[0]?.id,
       title: title.trim(),
       objective: objective.trim(),
       risk,
@@ -144,11 +151,11 @@ export function NewTaskDialog({ state }: { state: UiState }) {
             </div>
           )}
 
-          {state.projects.length > 1 && (
+          {projectOptions.length > 1 && (
             <div className="field">
               <label htmlFor="task-project">Project</label>
               <select id="task-project" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-                {state.projects.map((p) => (
+                {projectOptions.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
                   </option>

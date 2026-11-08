@@ -5,10 +5,17 @@ import { toIso } from "./db";
 import type { AppUpdater } from "./domain/app-update";
 import { loadAppSettings, resolveUpdateAction } from "./domain/app-settings";
 import type { CommandService } from "./domain/commands";
+import { loadConductorImportStatus } from "./domain/conductor";
 import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
 import { detectProviders, parseRepoSlug, providerForRemote } from "./domain/providers";
-import { listHarnessViews, loadSnapshot, loadWorkstreamView, listRuntimeViews } from "./domain/views";
+import {
+  listHarnessViews,
+  listProjectViews,
+  listRuntimeViews,
+  loadSnapshot,
+  loadWorkstreamView,
+} from "./domain/views";
 
 type Row = Record<string, any>;
 
@@ -99,6 +106,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   app.get("/api/snapshot", async () => loadSnapshot(db));
+
+  app.get("/api/projects", async () => ({ projects: await listProjectViews(db) }));
+
+  // Conductor's catalog is read on demand, never cached across process starts:
+  // the user can keep working in Conductor while Autopilot is open.
+  app.get("/api/import/conductor", async () => loadConductorImportStatus(db));
 
   app.get("/api/runtimes", async () => ({ runtimes: await listRuntimeViews(db) }));
 

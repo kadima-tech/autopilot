@@ -2,7 +2,9 @@ import { useEffect, useSyncExternalStore } from "react";
 import { CommandPalette } from "./components/CommandPalette";
 import { HarnessPanel } from "./components/HarnessPanel";
 import { DetailPane } from "./components/DetailPane";
+import { ImportProjectsDialog } from "./components/ImportProjectsDialog";
 import { NewTaskDialog } from "./components/NewTaskDialog";
+import { ProjectTabs } from "./components/ProjectTabs";
 import { Sidebar } from "./components/Sidebar";
 import { UpdateChip } from "./components/UpdateChip";
 import { WorkstreamList } from "./components/WorkstreamList";
@@ -35,6 +37,9 @@ export function App() {
       } else if (meta && event.key === "b") {
         event.preventDefault();
         store.set({ sidebarCollapsed: !store.state.sidebarCollapsed });
+      } else if (meta && event.key.toLowerCase() === "i") {
+        event.preventDefault();
+        store.set({ importOpen: !store.state.importOpen });
       } else if (event.key === "Escape") {
         store.set({ paletteOpen: false, composerOpen: false });
       }
@@ -69,22 +74,7 @@ export function App() {
           <img className="brand-logo" src="/logo.webp" alt="Autopilot" />
         </div>
 
-        <nav className="tabs">
-          <button className="tab" data-active={state.projectId === "all"} onClick={() => store.set({ projectId: "all" })}>
-            All Work
-          </button>
-          {state.projects.map((project) => (
-            <button
-              key={project.id}
-              className="tab"
-              data-active={state.projectId === project.id}
-              onClick={() => store.set({ projectId: project.id })}
-            >
-              <span className="dot" />
-              {project.name}
-            </button>
-          ))}
-        </nav>
+        <ProjectTabs state={state} />
 
         <div className="toolbar">
           <div className="segmented" role="group" aria-label="View mode">
@@ -144,6 +134,7 @@ export function App() {
 
       {state.paletteOpen && <CommandPalette state={state} />}
       {state.composerOpen && <NewTaskDialog state={state} />}
+      <ImportProjectsDialog open={state.importOpen} />
       {openHarness ? <HarnessPanel harness={openHarness} /> : null}
       {!state.ready && <div className="centered">Connecting…</div>}
     </div>

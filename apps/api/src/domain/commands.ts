@@ -1,28 +1,18 @@
-import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import type { CommandInput, EventInput } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { AppUpdater } from "./app-update";
 import { saveAppSettings } from "./app-settings";
+import { loadConductorImportStatus, organizationFromRemote } from "./conductor";
 import { createProfile, deleteProfile, importProfile, listProfiles, profilePayload, updateSettings } from "./harness-profiles";
+import { newId } from "./ids";
 import { decideIntegration } from "./integration";
 import { parseRepoSlug, providerForRemote } from "./providers";
 import type { RepoManager } from "./repo-manager";
+import { projectSlug, slugify } from "./slug";
 import type { EventStore } from "./store";
-
-export function newId(prefix: string): string {
-  return `${prefix}_${randomUUID().replace(/-/g, "").slice(0, 10)}`;
-}
-
-export function slugify(input: string): string {
-  return (
-    input
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 40) || "work"
-  );
-}
+import { listProjectViews } from "./views";
 
 export interface CommandResult {
   ok: boolean;
@@ -71,6 +61,10 @@ export class CommandService {
           return await this.openChange(input.payload, actorId);
         case "project.create":
           return await this.createProject(input.payload);
+        case "project.reorder":
+          return await this.reorderProjects(input.payload.projectIds);
+        case "project.importConductor":
+          return await this.importConductorProjects(input.payload);
         case "app.settings.update":
           return await this.saveSettings(input.payload);
         case "app.update":
@@ -108,7 +102,12 @@ export class CommandService {
       projectId,
     ]);
     if (!repo) return { repo: null, repoPath: null };
-    const repoPath = await this.repos.ensureMirror(repo.id, repo.remote_url);
+    // Imported Conductor projects point at the checkout that already has the
+    // objects, so the first task does not re-download the repository. The
+    // remote stays authoritative for pushes and base fetches.
+    const sourcePath = repo.source_path && existsSync(repo.source_path) ? repo.source_path : null;
+    const repoPath = await this.repos.ensureMirror(repo.id, sourcePath ?? repo.remote_url);
+    if (sourcePath && repo.remote_url) await this.repos.setRemote(repoPath, repo.remote_url);
     return { repo, repoPath };
   }
 
@@ -600,6 +599,9 @@ export class CommandService {
     const remoteUrl: string | null = payload.remoteUrl?.trim() || null;
     const provider = await providerForRemote(remoteUrl);
     const defaultBranch = payload.defaultBranch ?? "main";
+    const organization = organizationFromRemote(remoteUrl);
+    const orderRow = await this.db.one<Row>(`select coalesce(max(sort_order), -1) + 1 as next from projects`);
+    const sortOrder = Number(orderRow?.next ?? 0);
 
     let repoPath = this.repos.mirrorPath(repoId);
     if (remoteUrl) {
@@ -612,7 +614,13 @@ export class CommandService {
     }
 
     await this.db.tx(async (tx) => {
-      await tx.rows(`insert into projects (id, name, slug) values ($1,$2,$3)`, [projectId, name, slug]);
+      await tx.rows(`insert into projects (id, name, slug, organization, sort_order) values ($1,$2,$3,$4,$5)`, [
+        projectId,
+        name,
+        slug,
+        organization,
+        sortOrder,
+      ]);
       await tx.rows(
         `insert into repos (id, project_id, name, mirror_path, remote_url, default_branch)
          values ($1,$2,$3,$4,$5,$6)`,
@@ -620,7 +628,171 @@ export class CommandService {
       );
     });
 
-    return { ok: true, result: { projectId, repoId, provider: provider.id, remoteUrl } };
+    return { ok: true, result: { projectId, repoId, provider: provider.id, remoteUrl, organization } };
+  }
+
+  /**
+   * Persist the complete tab order. A filtered UI never gives us a partial
+   * list: it computes one in terms of the full project set, so hidden tabs keep
+   * their relative position instead of jumping around when the filter clears.
+   */
+  private async reorderProjects(projectIds: string[]): Promise<CommandResult> {
+    const rows = await this.db.rows<Row>(
+      `select id from projects order by sort_order asc, created_at asc`,
+    );
+    const existing = rows.map((row) => row.id);
+    const known = new Set(existing);
+    const ordered: string[] = [];
+    for (const id of projectIds) {
+      if (known.has(id) && !ordered.includes(id)) ordered.push(id);
+    }
+    for (const id of existing) {
+      if (!ordered.includes(id)) ordered.push(id);
+    }
+    if (ordered.length === 0) return { ok: false, error: "There are no projects to reorder" };
+
+    await this.db.tx(async (tx) => {
+      for (const [index, id] of ordered.entries()) {
+        await tx.rows(`update projects set sort_order = $2 where id = $1`, [id, index]);
+      }
+    });
+
+    return { ok: true, result: { projects: await listProjectViews(this.db) } };
+  }
+
+  /**
+   * Import repositories from the local Conductor catalog.
+   *
+   * The import is registration, not a clone: Conductor has already checked out
+   * these repositories, so `source_path` lets the first task seed its mirror
+   * locally. That keeps a 30-project import fast and offline. Projects with no
+   * usable local checkout fall back to their remote URL.
+   */
+  private async importConductorProjects(payload: Record<string, any>): Promise<CommandResult> {
+    const status = await loadConductorImportStatus(this.db);
+    if (!status.available) return { ok: false, error: status.detail };
+
+    const requested = Array.isArray(payload.externalIds) ? new Set<string>(payload.externalIds.map(String)) : null;
+    const includeHidden = payload.includeHidden === true;
+    const eligible = status.candidates.filter((candidate) => {
+      if (requested) return requested.has(candidate.externalId) && !candidate.alreadyImported;
+      if (candidate.alreadyImported) return false;
+      if (candidate.hidden && !includeHidden) return false;
+      return candidate.available;
+    });
+
+    if (eligible.length === 0) {
+      const reason = requested
+        ? "The selected repositories are already imported or unavailable."
+        : "No new Conductor repositories are available to import.";
+      return { ok: false, error: reason };
+    }
+
+    const [slugRows, orderRow] = await Promise.all([
+      this.db.rows<Row>(`select slug from projects`),
+      this.db.one<Row>(`select coalesce(max(sort_order), -1) + 1 as next from projects`),
+    ]);
+    const usedSlugs = new Set(slugRows.map((row) => String(row.slug)));
+    let sortOrder = Number(orderRow?.next ?? 0);
+    const skipped: Array<{ externalId: string; name: string; reason: string }> = [];
+    const planned: Array<{
+      projectId: string;
+      repoId: string;
+      candidate: (typeof status.candidates)[number];
+      slug: string;
+    }> = [];
+
+    for (const candidate of status.candidates) {
+      if (requested && requested.has(candidate.externalId)) {
+        if (candidate.alreadyImported) {
+          skipped.push({ externalId: candidate.externalId, name: candidate.name, reason: "Already imported" });
+          continue;
+        }
+        if (!candidate.available) {
+          skipped.push({
+            externalId: candidate.externalId,
+            name: candidate.name,
+            reason: candidate.reason ?? "Repository is unavailable",
+          });
+          continue;
+        }
+      }
+      if (!eligible.includes(candidate)) continue;
+
+      let slug = slugify(candidate.name);
+      if (usedSlugs.has(slug)) slug = projectSlug(candidate.name, candidate.organization);
+      if (usedSlugs.has(slug)) {
+        let suffix = 2;
+        while (usedSlugs.has(`${slug}-${suffix}`)) suffix += 1;
+        slug = `${slug}-${suffix}`;
+      }
+      usedSlugs.add(slug);
+      planned.push({ projectId: newId("proj"), repoId: newId("repo"), candidate, slug });
+    }
+
+    if (planned.length === 0) {
+      return { ok: false, error: "Nothing was imported. The selected repositories are already present." };
+    }
+
+    if (requested) {
+      const known = new Set(status.candidates.map((candidate) => candidate.externalId));
+      for (const id of requested) {
+        if (!known.has(id)) {
+          skipped.push({ externalId: id, name: id, reason: "Not found in the Conductor catalog" });
+        }
+      }
+    }
+
+    await this.db.tx(async (tx) => {
+      for (const item of planned) {
+        const { candidate } = item;
+        await tx.rows(
+          `insert into projects
+             (id, name, slug, organization, sort_order, external_source, external_id,
+              workspace_count, open_workspace_count, last_active_at)
+           values ($1,$2,$3,$4,$5,'conductor',$6,$7,$8,$9)`,
+          [
+            item.projectId,
+            candidate.name,
+            item.slug,
+            candidate.organization,
+            sortOrder,
+            candidate.externalId,
+            candidate.workspaceCount,
+            candidate.openWorkspaceCount,
+            candidate.lastActiveAt,
+          ],
+        );
+        await tx.rows(
+          `insert into repos (id, project_id, name, mirror_path, remote_url, source_path, default_branch)
+           values ($1,$2,$3,$4,$5,$6,$7)`,
+          [
+            item.repoId,
+            item.projectId,
+            candidate.name,
+            this.repos.mirrorPath(item.repoId),
+            candidate.remoteUrl,
+            candidate.rootPath,
+            candidate.defaultBranch,
+          ],
+        );
+        sortOrder += 1;
+      }
+    });
+
+    return {
+      ok: true,
+      result: {
+        imported: planned.map((item) => ({
+          projectId: item.projectId,
+          externalId: item.candidate.externalId,
+          name: item.candidate.name,
+          organization: item.candidate.organization,
+        })),
+        skipped,
+        projects: await listProjectViews(this.db),
+      },
+    };
   }
 
   private changeRequestNumber(ws: Row): number | null {

@@ -4,7 +4,7 @@ import type { ControlToWorker, EventInput, WorkerToControl } from "@autopilot/co
 import { parseEvent } from "@autopilot/contracts";
 import type { Db } from "../db";
 import type { CommandService } from "./commands";
-import { newId } from "./commands";
+import { newId } from "./ids";
 import { profilePayload } from "./harness-profiles";
 import type { RepoManager } from "./repo-manager";
 import type { EventStore } from "./store";
