@@ -2,6 +2,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { parseCommand } from "@autopilot/contracts";
 import type { Db } from "./db";
 import { toIso } from "./db";
+import type { AppUpdater } from "./domain/app-update";
+import { loadAppSettings, resolveUpdateAction } from "./domain/app-settings";
 import type { CommandService } from "./domain/commands";
 import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
@@ -15,6 +17,7 @@ interface Deps {
   store: EventStore;
   commands: CommandService;
   repos: RepoManager;
+  updates: AppUpdater;
 }
 
 function sseWrite(reply: FastifyReply, payload: string) {
@@ -22,9 +25,78 @@ function sseWrite(reply: FastifyReply, payload: string) {
 }
 
 export function registerRoutes(app: FastifyInstance, deps: Deps) {
-  const { db, store, commands, repos } = deps;
+  const { db, store, commands, repos, updates } = deps;
 
   app.get("/api/health", async () => ({ ok: true, now: new Date().toISOString() }));
+
+  app.get("/api/version", async () => updates.snapshot());
+
+  const countActiveRuns = async () => {
+    const row = await db.one<Row>(
+      `select count(*)::int as n from runs where status in ('queued','leased','running')`,
+    );
+    return Number(row?.n ?? 0);
+  };
+
+  app.get("/api/settings", async () => loadAppSettings(db));
+
+  const saveSettings = async (body: unknown, reply: FastifyReply) => {
+    let command;
+    try {
+      command = parseCommand({ type: "app.settings.update", payload: body ?? {} });
+    } catch (err) {
+      return reply.code(400).send({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+    const result = await commands.execute(command, "local-user");
+    if (!result.ok) return reply.code(400).send(result);
+    return result;
+  };
+
+  app.put("/api/settings", async (req: FastifyRequest<{ Body: unknown }>, reply) =>
+    saveSettings(req.body, reply),
+  );
+  app.post("/api/settings", async (req: FastifyRequest<{ Body: unknown }>, reply) =>
+    saveSettings(req.body, reply),
+  );
+
+  /**
+   * The update poll doubles as the automatic-update tick. Applying here keeps
+   * the decision on the server, where it can see active runs, and means an
+   * automatic update never fires as a side effect of a run finishing.
+   */
+  app.get("/api/updates", async () => {
+    const settings = await loadAppSettings(db);
+    let activeRuns = await countActiveRuns();
+    const status = await updates.check();
+    const decision = resolveUpdateAction({
+      autoUpdate: settings.autoUpdate,
+      behind: status.behind,
+      activeRuns,
+    });
+
+    let applied = false;
+    let autoUpdateError: string | undefined;
+
+    if (decision.action === "apply") {
+      const result = await commands.execute({ type: "app.update", payload: {} }, "system:auto-update");
+      applied = result.ok;
+      if (!result.ok) {
+        autoUpdateError = result.error;
+        // A run can be queued between the count and the command's own guard.
+        activeRuns = await countActiveRuns();
+      }
+    }
+
+    return {
+      ...status,
+      behind: applied ? false : status.behind,
+      autoUpdate: settings.autoUpdate,
+      activeRuns,
+      waitingForRun: !applied && settings.autoUpdate && status.behind && activeRuns > 0,
+      applied,
+      ...(autoUpdateError ? { autoUpdateError } : {}),
+    };
+  });
 
   app.get("/api/snapshot", async () => loadSnapshot(db));
 

@@ -41,6 +41,44 @@ pnpm shot <url>   # headless screenshot, used for the image above
 
 ---
 
+## Updates
+
+The running process records its commit, branch and start time at boot
+(`GET /api/version`). Every 60s the UI asks `GET /api/updates`, which fetches
+`origin main` and compares the running commit with it. When `origin/main` has
+moved, a small **N commits behind** chip appears in the header; clicking it
+lists the new commit subjects, an **Update automatically when idle** toggle and
+an **Update & restart** button.
+
+Automatic updates are on by default. The preference is install-wide, not part of
+a harness profile: it lives in the database and is readable at
+`GET /api/settings`. Change it with the `app.settings.update` command (or
+`PUT`/`POST /api/settings`) and `{ "autoUpdate": false }`. The setting is
+persisted before any restart is requested, so it survives the restart.
+
+When `autoUpdate` is true, the update poll itself applies an available update if
+no run is queued, leased or running. No button press is needed, and an active run
+is never interrupted: the panel explains that it is waiting, and a later poll
+tries again. Nothing is queued when a run finishes, so a restart only happens on
+a poll that still sees an update. With `autoUpdate` false, the chip and the
+explicit button behave as before.
+
+Updating sends the `app.update` command. Both the automatic path and the button
+refuse while any run is queued, leased or running, then fast-forward the checkout
+with `git pull --ff-only origin main`. `pnpm install --frozen-lockfile` runs only
+when `pnpm-lock.yaml` changed, and a `.data/restart.request` file is written.
+`scripts/dev.mjs` watches that file and restarts the api, worker and web
+children. Command errors, including an active run, stay in the update panel.
+
+Two instances can share one origin: the main instance tracks `origin/main`,
+while a preview instance runs from a separate checkout/worktree on another
+branch. Both see the same update notice, and a preview instance that is ahead
+of `origin/main` stays quiet rather than offering a downgrade. Give each
+instance its own `DATA_DIR` and `PORT` (the dev web port is fixed at 5180, so
+run one workbench at a time or start the preview's Vite separately).
+
+---
+
 ## What to try
 
 1. **Create a task.** `⌘N` (or *New task*). Leave the harness on `Scripted` — it does

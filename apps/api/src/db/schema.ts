@@ -184,6 +184,14 @@ create table if not exists command_log (
   response         jsonb not null,
   created_at       timestamptz not null default now()
 );
+
+-- Application preferences belong to the install, not to a harness profile.
+-- Values are jsonb so new preferences can be added without a migration.
+create table if not exists app_settings (
+  key         text primary key,
+  value       jsonb not null,
+  updated_at  timestamptz not null default now()
+);
 `;
 
 /**

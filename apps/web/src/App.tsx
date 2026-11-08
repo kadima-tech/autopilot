@@ -4,6 +4,7 @@ import { HarnessPanel } from "./components/HarnessPanel";
 import { DetailPane } from "./components/DetailPane";
 import { NewTaskDialog } from "./components/NewTaskDialog";
 import { Sidebar } from "./components/Sidebar";
+import { UpdateChip } from "./components/UpdateChip";
 import { WorkstreamList } from "./components/WorkstreamList";
 import { store } from "./lib/store";
 import * as I from "./components/icons";
@@ -105,6 +106,8 @@ export function App() {
             <I.IconPlus size={13} />
             New task
           </button>
+
+          <UpdateChip />
         </div>
       </header>
 

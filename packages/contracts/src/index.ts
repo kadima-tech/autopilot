@@ -237,6 +237,10 @@ export const CommandPayloads = {
     remoteUrl: z.string().optional(),
     defaultBranch: z.string().optional(),
   }),
+  "app.settings.update": z.object({
+    autoUpdate: z.boolean().optional(),
+  }),
+  "app.update": z.object({}),
 } as const;
 
 export type CommandType = keyof typeof CommandPayloads;
@@ -327,6 +331,12 @@ export interface ProjectView {
   hasRemote: boolean;
   /** Provider that owns the remote: github, gitlab, or local. */
   provider: string | null;
+}
+
+/** Install-wide preferences, stored in the database so they survive restarts. */
+export interface AppSettings {
+  /** Apply available updates automatically while no run is active. */
+  autoUpdate: boolean;
 }
 
 /* ------------------------------------------------------------------ */

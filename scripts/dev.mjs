@@ -1,9 +1,11 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, watch } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
+const dataDir = path.resolve(root, process.env.DATA_DIR ?? ".data");
+const restartFile = path.join(dataDir, "restart.request");
 
 /**
  * Load .env for the dev stack.
@@ -56,6 +58,8 @@ const childEnv = {
 const children = [];
 const COLORS = { api: "\u001b[36m", worker: "\u001b[35m", web: "\u001b[32m" };
 const RESET = "\u001b[0m";
+let restarting = false;
+let watcher = null;
 
 function start({ name, args, cwd, env }) {
   const child = spawn(nodeBin, args, {
@@ -99,51 +103,123 @@ async function waitForHealth(url, timeoutMs = 45000) {
   return false;
 }
 
+function stopChild(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        /* already gone */
+      }
+      finish();
+    }, 5000);
+    child.once("exit", finish);
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      finish();
+    }
+  });
+}
+
+async function stopAll() {
+  const current = children.splice(0);
+  await Promise.all(current.map(stopChild));
+}
+
+async function startAll() {
+  start({
+    name: "api",
+    args: [path.join(root, "node_modules/tsx/dist/cli.mjs"), "apps/api/src/server.ts"],
+    cwd: root,
+    env: { DATA_DIR: dataDir },
+  });
+
+  const healthy = await waitForHealth("http://127.0.0.1:3001/api/health");
+  if (!healthy) {
+    console.error("[dev] API did not become healthy; aborting");
+    return false;
+  }
+
+  start({
+    name: "worker",
+    args: [path.join(root, "node_modules/tsx/dist/cli.mjs"), "workers/runtime-agent/src/index.ts"],
+    cwd: root,
+    env: { CONTROL_URL: "ws://127.0.0.1:3001/api/worker" },
+  });
+
+  start({
+    name: "web",
+    args: [
+      path.join(root, "apps/web/node_modules/vite/bin/vite.js"),
+      "--port",
+      "5180",
+      "--strictPort",
+      "--host",
+      "127.0.0.1",
+    ],
+    cwd: path.join(root, "apps/web"),
+    env: {},
+  });
+
+  console.log(`[dev] node: ${nodeBin}`);
+  console.log();
+  console.log("  Autopilot");
+  console.log("  ---------------------");
+  console.log("  workbench  http://127.0.0.1:5180");
+  console.log("  api        http://127.0.0.1:3001");
+  console.log("");
+  return true;
+}
+
 const shutdown = () => {
-  for (const child of children) child.kill("SIGTERM");
-  setTimeout(() => process.exit(0), 300);
+  watcher?.close();
+  watcher = null;
+  void stopAll().then(() => process.exit(0));
 };
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
 
-start({
-  name: "api",
-  args: [path.join(root, "node_modules/tsx/dist/cli.mjs"), "apps/api/src/server.ts"],
-  cwd: root,
-  env: { DATA_DIR: path.join(root, ".data") },
-});
+async function checkRestartRequest() {
+  if (restarting || !existsSync(restartFile)) return;
+  restarting = true;
+  try {
+    unlinkSync(restartFile);
+  } catch {
+    /* another event won the race */
+  }
 
-const healthy = await waitForHealth("http://127.0.0.1:3001/api/health");
-if (!healthy) {
-  console.error("[dev] API did not become healthy; aborting");
-  shutdown();
+  console.log("[dev] update requested; restarting api, worker and web");
+  await stopAll();
+  const ready = await startAll();
+  restarting = false;
+  if (!ready) shutdown();
 }
 
-start({
-  name: "worker",
-  args: [path.join(root, "node_modules/tsx/dist/cli.mjs"), "workers/runtime-agent/src/index.ts"],
-  cwd: root,
-  env: { CONTROL_URL: "ws://127.0.0.1:3001/api/worker" },
-});
+mkdirSync(dataDir, { recursive: true });
+// A request left over from before this supervisor started has already been
+// applied by whoever wrote it; drop it instead of restarting the fresh boot.
+if (existsSync(restartFile)) {
+  try {
+    unlinkSync(restartFile);
+  } catch {
+    /* ignore */
+  }
+}
 
-start({
-  name: "web",
-  args: [
-    path.join(root, "apps/web/node_modules/vite/bin/vite.js"),
-    "--port",
-    "5180",
-    "--strictPort",
-    "--host",
-    "127.0.0.1",
-  ],
-  cwd: path.join(root, "apps/web"),
-  env: {},
-});
-
-console.log(`[dev] node: ${nodeBin}`);
-console.log();
-console.log("  Autopilot");
-console.log("  ---------------------");
-console.log("  workbench  http://127.0.0.1:5180");
-console.log("  api        http://127.0.0.1:3001");
-console.log("");
+const ready = await startAll();
+if (ready) {
+  watcher = watch(dataDir, (_event, filename) => {
+    if (String(filename) === "restart.request") void checkRestartRequest();
+  });
+} else {
+  shutdown();
+}
