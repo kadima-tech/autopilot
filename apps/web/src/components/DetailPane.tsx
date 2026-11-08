@@ -411,6 +411,8 @@ export function DetailPane({
             <dd>{workstream.id}</dd>
             <dt>Project</dt>
             <dd>{state.projects.find((p) => p.id === workstream.projectId)?.name ?? workstream.projectId}</dd>
+            <dt>Source</dt>
+            <dd>{workstream.source === "conductor" ? "Imported from Conductor" : "Autopilot"}</dd>
             <dt>Branch</dt>
             <dd>{workstream.branch}</dd>
             <dt>Base</dt>

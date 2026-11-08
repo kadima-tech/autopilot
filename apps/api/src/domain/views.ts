@@ -130,6 +130,7 @@ function mapWorkstreamView(row: Row, attentions: Row[]): WorkstreamView {
     branch: row.branch,
     baseBranch: row.base_branch,
     repoId: row.repo_id ?? null,
+    source: row.external_source === "conductor" ? "conductor" : null,
     createdAt: toIso(row.created_at) ?? new Date().toISOString(),
     updatedAt: toIso(row.updated_at) ?? new Date().toISOString(),
     prUrl: row.pr_url ?? null,

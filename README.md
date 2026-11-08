@@ -159,8 +159,12 @@ run one workbench at a time or start the preview's Vite separately).
 *Import* in the project bar reads the local Conductor catalog
 (`~/Library/Application Support/com.conductor.app/conductor.db`, overridable with
 `CONDUCTOR_DB_PATH`) and offers its repositories as projects. Conductor calls its
-worktrees "workspaces"; one repository becomes one project for now, carrying the open
-and total workspace counts so "actively working on" is useful immediately.
+worktrees "workspaces"; one repository becomes one project, carrying the open
+and total workspace counts so "actively working on" is useful immediately. Each
+open/unarchived Conductor workspace is also imported as an Autopilot workstream,
+so opening the project shows the work that already exists in Conductor instead of
+an empty list. Archived Conductor workspaces stay out of the list, and the sync
+is idempotent across restarts.
 
 Import is registration, not a clone. The project remembers Conductor's checkout, so the
 first task seeds its bare mirror from the local repository and points `origin` at the real

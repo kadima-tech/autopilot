@@ -3,11 +3,15 @@ import { mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
+import type { ConductorProjectCandidate } from "@autopilot/contracts";
+import type { Db } from "../db";
 import {
   buildConductorCandidates,
   normalizeRemoteUrl,
   organizationFromRemote,
   readConductorRepos,
+  readConductorWorkspaces,
+  syncConductorWorkspaces,
   type ConductorRepoRow,
   type ExistingProjectRow,
 } from "./conductor";
@@ -69,6 +73,43 @@ test("buildConductorCandidates carries workspace activity and open counts", () =
   assert.equal(candidate.available, true);
   assert.equal(candidate.alreadyImported, false);
   assert.equal(candidate.reason, null);
+});
+
+test("buildConductorCandidates carries open workspace rows for import", () => {
+  const [candidate] = buildConductorCandidates(
+    [
+      row({
+        workspaces: [
+          {
+            id: "warsaw-v2",
+            repositoryId: "repo-1",
+            name: "warsaw-v2",
+            branch: "scroll-to-bottom-btn",
+            baseBranch: "main",
+            path: "/tmp/admin-ui/warsaw-v2",
+            state: "ready",
+            archived: false,
+            updatedAt: "2026-11-08T01:00:00.000Z",
+          },
+        ],
+      }),
+    ],
+    [],
+    () => true,
+  );
+  assert.ok(candidate);
+  assert.deepEqual(candidate.workspaces, [
+    {
+      id: "warsaw-v2",
+      name: "warsaw-v2",
+      branch: "scroll-to-bottom-btn",
+      baseBranch: "main",
+      path: "/tmp/admin-ui/warsaw-v2",
+      state: "ready",
+      archived: false,
+      updatedAt: "2026-11-08T01:00:00.000Z",
+    },
+  ]);
 });
 
 test("buildConductorCandidates detects imports by external id and by remote spelling", () => {
@@ -157,4 +198,188 @@ test("readConductorRepos reads the live-shaped catalog and aggregates workspaces
     database.close();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("readConductorWorkspaces reads branches and archived state from the live catalog", async () => {
+  const dir = await mkdtemp(path.join(process.cwd(), ".tmp-conductor-ws-"));
+  const dbPath = path.join(dir, "conductor.db");
+  const database = new DatabaseSync(dbPath);
+  try {
+    database.exec(`
+      create table workspaces (
+        local_id text primary key,
+        repository_id text,
+        name text,
+        branch text,
+        base_branch text,
+        path text,
+        state text,
+        DEPRECATED_archived integer default 0,
+        updated_at text
+      );
+    `);
+    const insert = database.prepare(
+      `insert into workspaces
+         (local_id, repository_id, name, branch, base_branch, path, state, DEPRECATED_archived, updated_at)
+       values (?,?,?,?,?,?,?,?,?)`,
+    );
+    insert.run(
+      "warsaw-v2",
+      "r1",
+      "warsaw-v2",
+      "scroll-to-bottom-btn",
+      "main",
+      "/tmp/admin-ui/warsaw-v2",
+      "ready",
+      0,
+      "2026-11-08T01:00:00.000Z",
+    );
+    insert.run(
+      "tokyo",
+      "r1",
+      "tokyo",
+      "old-experiment",
+      "main",
+      "/tmp/admin-ui/tokyo",
+      "archived",
+      0,
+      "2026-11-06T01:00:00.000Z",
+    );
+
+    const rows = await readConductorWorkspaces(dbPath);
+    assert.deepEqual(rows, [
+      {
+        id: "warsaw-v2",
+        repositoryId: "r1",
+        name: "warsaw-v2",
+        branch: "scroll-to-bottom-btn",
+        baseBranch: "main",
+        path: "/tmp/admin-ui/warsaw-v2",
+        state: "ready",
+        archived: false,
+        updatedAt: "2026-11-08T01:00:00.000Z",
+      },
+      {
+        id: "tokyo",
+        repositoryId: "r1",
+        name: "tokyo",
+        branch: "old-experiment",
+        baseBranch: "main",
+        path: "/tmp/admin-ui/tokyo",
+        state: "archived",
+        archived: true,
+        updatedAt: "2026-11-06T01:00:00.000Z",
+      },
+    ]);
+  } finally {
+    database.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+function fakeSyncDb(projectRows: Array<Record<string, any>>) {
+  const inserted = new Set<string>();
+  const inserts: unknown[][] = [];
+  const updates: unknown[][] = [];
+
+  const run = async (sql: string, params: unknown[] = []): Promise<any[]> => {
+    if (sql.includes("from projects p")) return projectRows;
+    if (sql.includes("update projects")) {
+      updates.push(params);
+      return [];
+    }
+    if (sql.includes("insert into workstreams")) {
+      const externalId = String(params[6] ?? "");
+      inserts.push(params);
+      if (inserted.has(externalId)) return [];
+      inserted.add(externalId);
+      return [{ id: params[0] }];
+    }
+    return [];
+  };
+
+  const inner = {
+    rows: run,
+    one: async () => null,
+    exec: async () => {},
+    close: async () => {},
+  } as unknown as Db;
+  const db = {
+    ...inner,
+    tx: async (fn: (db: Db) => Promise<unknown>) => fn(inner),
+  } as Db;
+  return { db, inserts, updates };
+}
+
+test("syncConductorWorkspaces imports open workspaces idempotently", async () => {
+  const candidate: ConductorProjectCandidate = {
+    externalId: "repo-1",
+    name: "admin-ui",
+    slug: "admin-ui",
+    organization: "kadima-tech",
+    remoteUrl: "https://github.com/kadima-tech/admin-ui.git",
+    rootPath: "/tmp/admin-ui",
+    rootPathExists: true,
+    defaultBranch: "main",
+    workspaceCount: 2,
+    openWorkspaceCount: 1,
+    workspaces: [
+      {
+        id: "w-open",
+        name: "warsaw-v2",
+        branch: "scroll-to-bottom-btn",
+        baseBranch: "main",
+        path: "/tmp/admin-ui/warsaw-v2",
+        state: "ready",
+        archived: false,
+        updatedAt: "2026-11-08T01:00:00.000Z",
+      },
+      {
+        id: "w-archived",
+        name: "tokyo",
+        branch: "old-experiment",
+        baseBranch: "main",
+        path: null,
+        state: "archived",
+        archived: true,
+        updatedAt: null,
+      },
+    ],
+    lastActiveAt: "2026-11-08T01:00:00.000Z",
+    hidden: false,
+    available: true,
+    alreadyImported: true,
+    existingProjectId: "proj_1",
+    reason: null,
+  };
+  const fake = fakeSyncDb([{ id: "proj_1", external_id: "repo-1", repo_id: "repo_1" }]);
+
+  const first = await syncConductorWorkspaces(fake.db, {
+    candidates: [candidate],
+    projectIds: ["proj_1"],
+  });
+  assert.deepEqual(first, { projects: 1, workstreams: 1 });
+  assert.equal(fake.inserts.length, 1);
+  assert.deepEqual(fake.updates[0], [
+    "proj_1",
+    2,
+    1,
+    "2026-11-08T01:00:00.000Z",
+  ]);
+  assert.deepEqual(fake.inserts[0]!.slice(1, 7), [
+    "proj_1",
+    "repo_1",
+    "warsaw-v2",
+    "scroll-to-bottom-btn",
+    "main",
+    "w-open",
+  ]);
+
+  // A restart (or a second import) must not duplicate the workspace row.
+  const second = await syncConductorWorkspaces(fake.db, {
+    candidates: [candidate],
+    projectIds: ["proj_1"],
+  });
+  assert.deepEqual(second, { projects: 1, workstreams: 0 });
+  assert.equal(fake.inserts.length, 2);
 });

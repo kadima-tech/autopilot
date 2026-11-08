@@ -56,6 +56,8 @@ create table if not exists workstreams (
   status       text not null default 'queued',
   branch       text not null,
   base_branch  text not null default 'main',
+  external_source text,
+  external_id  text,
   pr_url       text,
   pr_number    integer,
   pr_provider  text,
@@ -241,6 +243,9 @@ export const MIGRATIONS: string[] = [
   `alter table projects add column if not exists open_workspace_count integer not null default 0`,
   `alter table projects add column if not exists last_active_at timestamptz`,
   `alter table repos add column if not exists source_path text`,
+  `alter table workstreams add column if not exists external_source text`,
+  `alter table workstreams add column if not exists external_id text`,
   `create unique index if not exists projects_external_idx on projects (external_source, external_id)`,
+  `create unique index if not exists workstreams_external_idx on workstreams (external_source, external_id)`,
   `alter table leases add column if not exists tool_token text`,
 ];

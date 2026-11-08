@@ -4,6 +4,7 @@ import cors from "@fastify/cors";
 import { openDb } from "./db";
 import { AppUpdater } from "./domain/app-update";
 import { CommandService } from "./domain/commands";
+import { syncConductorWorkspaces } from "./domain/conductor";
 import { RepoManager } from "./domain/repo-manager";
 import { rebuildAllWorkstreams } from "./domain/projector";
 import { EventStore } from "./domain/store";
@@ -27,6 +28,20 @@ async function main() {
   await ensureSeed(db, repos, DATA_DIR);
   const rebuilt = await rebuildAllWorkstreams(db);
   if (rebuilt > 0) console.log(`[api] reconciled ${rebuilt} workstream projection(s) from the event log`);
+
+  // Imported Conductor projects were previously stored with workspace counts
+  // only. Reconcile their open workspaces into workstreams on every boot so an
+  // upgrade fixes projects that were imported before this projection existed.
+  try {
+    const synced = await syncConductorWorkspaces(db);
+    if (synced.workstreams > 0) {
+      console.log(`[api] imported ${synced.workstreams} open Conductor workspace(s)`);
+    }
+  } catch (err) {
+    console.warn(
+      `[api] could not sync Conductor workspaces: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
 
   // Image attachments are sent inline as base64 with the command; the command
   // layer enforces the per-image and total limits.

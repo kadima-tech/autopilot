@@ -2,11 +2,24 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { ConductorImportStatus, ConductorProjectCandidate } from "@autopilot/contracts";
+import type {
+  ConductorImportStatus,
+  ConductorProjectCandidate,
+  ConductorWorkspaceSummary,
+} from "@autopilot/contracts";
 import type { Db } from "../db";
+import { newId } from "./ids";
 import { slugify } from "./slug";
 
 type Row = Record<string, any>;
+
+/**
+ * A Conductor workspace (worktree) as stored in its catalog. `name` is the
+ * directory label, while `branch` is the review unit the user recognises.
+ */
+export interface ConductorWorkspaceRow extends ConductorWorkspaceSummary {
+  repositoryId: string;
+}
 
 /**
  * A repository as Conductor stores it, joined with the workspace counts that
@@ -23,6 +36,8 @@ export interface ConductorRepoRow {
   workspaceCount: number;
   openWorkspaceCount: number;
   lastActiveAt: string | null;
+  /** Attached by loadConductorImportStatus after reading the workspace table. */
+  workspaces?: ConductorWorkspaceRow[];
 }
 
 export interface ExistingProjectRow {
@@ -46,12 +61,12 @@ select
   count(w.local_id)                  as workspace_count,
   coalesce(sum(case
     when w.local_id is not null
-     and coalesce(w.state, 'active') != 'archived'
+     and lower(coalesce(w.state, 'active')) != 'archived'
      and coalesce(w.DEPRECATED_archived, 0) = 0
     then 1 else 0 end), 0)           as open_workspace_count,
   max(case
     when w.local_id is not null
-     and coalesce(w.state, 'active') != 'archived'
+     and lower(coalesce(w.state, 'active')) != 'archived'
      and coalesce(w.DEPRECATED_archived, 0) = 0
     then w.updated_at else null end) as last_active_at
 from repos r
@@ -124,6 +139,14 @@ function readWithSqliteCli(dbPath: string, sql: string): Promise<Row[]> {
   });
 }
 
+async function readSqliteRows(dbPath: string, sql: string): Promise<Row[]> {
+  try {
+    return await readWithNodeSqlite(dbPath, sql);
+  } catch {
+    return await readWithSqliteCli(dbPath, sql);
+  }
+}
+
 /**
  * Read the repository catalog. `node:sqlite` is attempted first; when the live
  * database cannot be opened read-only (WAL/journal permissions are common on
@@ -131,12 +154,7 @@ function readWithSqliteCli(dbPath: string, sql: string): Promise<Row[]> {
  * file. Both paths are read-only.
  */
 export async function readConductorRepos(dbPath: string): Promise<ConductorRepoRow[]> {
-  let rows: Row[];
-  try {
-    rows = await readWithNodeSqlite(dbPath, CATALOG_SQL);
-  } catch {
-    rows = await readWithSqliteCli(dbPath, CATALOG_SQL);
-  }
+  const rows = await readSqliteRows(dbPath, CATALOG_SQL);
 
   return rows.map((row) => ({
     id: String(row.id),
@@ -150,6 +168,119 @@ export async function readConductorRepos(dbPath: string): Promise<ConductorRepoR
     openWorkspaceCount: Number(row.open_workspace_count ?? 0),
     lastActiveAt: row.last_active_at ? String(row.last_active_at) : null,
   }));
+}
+
+function firstText(...values: unknown[]): string | null {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+    if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  }
+  return null;
+}
+
+function workspaceColumns(info: Row[]): Map<string, string> {
+  const columns = new Map<string, string>();
+  for (const column of info) {
+    const name = firstText(column.name);
+    if (name) columns.set(name.toLowerCase(), name);
+  }
+  return columns;
+}
+
+/** Select the first column that exists, aliased to a stable name. */
+function workspaceColumn(
+  columns: Map<string, string>,
+  aliases: string[],
+  alias: string,
+  fallback = "null",
+): string {
+  for (const candidate of aliases) {
+    const actual = columns.get(candidate.toLowerCase());
+    if (actual) return `"${actual.replace(/"/g, '""')}" as ${alias}`;
+  }
+  return `${fallback} as ${alias}`;
+}
+
+/**
+ * Read individual workspaces from Conductor's catalog.
+ *
+ * Conductor's schema has changed across releases, so the columns are discovered
+ * first and only the ones that exist are selected. The required keys are the
+ * workspace id and its repository; everything else has a safe fallback.
+ */
+export async function readConductorWorkspaces(dbPath: string): Promise<ConductorWorkspaceRow[]> {
+  const info = await readSqliteRows(dbPath, "pragma table_info(workspaces)");
+  const columns = workspaceColumns(info);
+  if (columns.size === 0) return [];
+
+  const select = [
+    workspaceColumn(columns, ["local_id", "localid", "workspace_id", "workspaceid", "id"], "local_id"),
+    workspaceColumn(
+      columns,
+      ["repository_id", "repositoryid", "repo_id", "repoid", "repository"],
+      "repository_id",
+    ),
+    workspaceColumn(
+      columns,
+      [
+        "name",
+        "title",
+        "display_name",
+        "displayname",
+        "workspace_name",
+        "workspacename",
+        "directory",
+        "directory_name",
+        "directoryname",
+      ],
+      "name",
+    ),
+    workspaceColumn(columns, ["branch", "branch_name", "branchname", "git_branch", "gitbranch"], "branch"),
+    workspaceColumn(
+      columns,
+      ["base_branch", "basebranch", "base", "base_ref", "baseref", "default_branch", "defaultbranch"],
+      "base_branch",
+    ),
+    workspaceColumn(
+      columns,
+      ["path", "worktree_path", "worktreepath", "directory", "directory_name", "directoryname"],
+      "path",
+    ),
+    workspaceColumn(columns, ["state", "status", "workspace_state", "workspacestate"], "state", "'active'"),
+    workspaceColumn(
+      columns,
+      ["deprecated_archived", "deprecatedarchived", "is_archived", "isarchived", "archived"],
+      "deprecated_archived",
+      "0",
+    ),
+    workspaceColumn(columns, ["updated_at", "updatedat", "last_active_at", "lastactiveat"], "updated_at"),
+  ];
+
+  const rows = await readSqliteRows(dbPath, `select ${select.join(", ")} from workspaces`);
+  return rows.flatMap((row) => {
+    const id = firstText(row.local_id);
+    if (!id) return [];
+    const branch = firstText(row.branch, row.local_id) ?? id;
+    const name = firstText(row.name, branch) ?? id;
+    const state = firstText(row.state) ?? "active";
+    const workspace: ConductorWorkspaceRow = {
+      id,
+      repositoryId: firstText(row.repository_id) ?? "",
+      name,
+      branch,
+      baseBranch: firstText(row.base_branch),
+      path: firstText(row.path),
+      state,
+      archived:
+        Number(row.deprecated_archived ?? 0) !== 0 || state.toLowerCase() === "archived",
+      updatedAt: firstText(row.updated_at),
+    };
+    return [workspace];
+  });
+}
+
+function openConductorWorkspace(workspace: ConductorWorkspaceSummary): boolean {
+  return !workspace.archived && workspace.state.trim().toLowerCase() !== "archived";
 }
 
 function remoteParts(remoteUrl: string | null): { host: string; path: string } | null {
@@ -227,6 +358,16 @@ export function buildConductorCandidates(
           ? "The local checkout is missing; the mirror will be cloned from the remote."
           : null;
     const available = Boolean(row.remoteUrl || pathExists);
+    const workspaces: ConductorWorkspaceSummary[] = (row.workspaces ?? []).map((workspace) => ({
+      id: workspace.id,
+      name: workspace.name,
+      branch: workspace.branch,
+      baseBranch: workspace.baseBranch,
+      path: workspace.path,
+      state: workspace.state,
+      archived: workspace.archived,
+      updatedAt: workspace.updatedAt,
+    }));
 
     return {
       externalId: row.id,
@@ -239,6 +380,7 @@ export function buildConductorCandidates(
       defaultBranch: row.defaultBranch,
       workspaceCount: row.workspaceCount,
       openWorkspaceCount: row.openWorkspaceCount,
+      workspaces,
       lastActiveAt: row.lastActiveAt,
       hidden: row.hidden,
       available,
@@ -276,6 +418,22 @@ export async function loadConductorImportStatus(db: Db): Promise<ConductorImport
     return emptyStatus(dbPath, `Could not read the Conductor database: ${err instanceof Error ? err.message : String(err)}`);
   }
 
+  // A workspace read failing must not hide the repositories that did load;
+  // the counts still come from the repository catalog.
+  let workspaceRows: ConductorWorkspaceRow[] = [];
+  try {
+    workspaceRows = await readConductorWorkspaces(dbPath);
+  } catch {
+    workspaceRows = [];
+  }
+  const workspacesByRepo = new Map<string, ConductorWorkspaceRow[]>();
+  for (const workspace of workspaceRows) {
+    const list = workspacesByRepo.get(workspace.repositoryId) ?? [];
+    list.push(workspace);
+    workspacesByRepo.set(workspace.repositoryId, list);
+  }
+  for (const row of rows) row.workspaces = workspacesByRepo.get(row.id) ?? [];
+
   const existingRows = await db.rows<Row>(
     `select p.id, p.slug, p.organization, p.external_source, p.external_id, r.remote_url
        from projects p
@@ -307,4 +465,86 @@ export async function loadConductorImportStatus(db: Db): Promise<ConductorImport
     counts: { projects: candidates.length, openProjects, alreadyImported: imported },
     checkedAt: new Date().toISOString(),
   };
+}
+
+export interface ConductorSyncResult {
+  projects: number;
+  workstreams: number;
+}
+
+/**
+ * Import the open workspaces of already-registered Conductor projects as
+ * Autopilot workstreams.
+ *
+ * Import is additive and idempotent: a workstream is keyed by
+ * (`conductor`, Conductor local id), so editing a project's counts or opening
+ * the app again cannot duplicate rows. Closed/archived Conductor workspaces are
+ * skipped; a workstream the user archived in Autopilot keeps that decision.
+ */
+export async function syncConductorWorkspaces(
+  db: Db,
+  options: { candidates?: ConductorProjectCandidate[]; projectIds?: string[] } = {},
+): Promise<ConductorSyncResult> {
+  const projectIds = new Set(options.projectIds ?? []);
+  const projectRows = await db.rows<Row>(
+    `select p.id, p.external_id,
+            (select r.id from repos r where r.project_id = p.id order by r.created_at asc limit 1) as repo_id
+       from projects p
+      where p.external_source = 'conductor' and p.external_id is not null`,
+  );
+  const targets = projectRows.filter((row) => projectIds.size === 0 || projectIds.has(String(row.id)));
+  if (targets.length === 0) return { projects: 0, workstreams: 0 };
+
+  let candidates = options.candidates;
+  if (!candidates) {
+    const status = await loadConductorImportStatus(db);
+    if (!status.available) return { projects: 0, workstreams: 0 };
+    candidates = status.candidates;
+  }
+  const byExternalId = new Map<string, ConductorProjectCandidate>();
+  for (const candidate of candidates ?? []) byExternalId.set(candidate.externalId, candidate);
+
+  let projects = 0;
+  let workstreams = 0;
+  await db.tx(async (tx) => {
+    for (const project of targets) {
+      const candidate = byExternalId.get(String(project.external_id));
+      if (!candidate) continue;
+      projects += 1;
+
+      await tx.rows(
+        `update projects
+            set workspace_count = $2, open_workspace_count = $3, last_active_at = $4::timestamptz
+          where id = $1`,
+        [project.id, candidate.workspaceCount, candidate.openWorkspaceCount, candidate.lastActiveAt],
+      );
+
+      for (const workspace of candidate.workspaces ?? []) {
+        if (!openConductorWorkspace(workspace)) continue;
+        const inserted = await tx.rows<Row>(
+          `insert into workstreams
+             (id, project_id, repo_id, title, objective, status, branch, base_branch,
+              external_source, external_id, created_at, updated_at)
+           values ($1,$2,$3,$4,'','queued',$5,$6,'conductor',$7,
+                   coalesce($8::timestamptz, now()), coalesce($9::timestamptz, now()))
+           on conflict (external_source, external_id) do nothing
+           returning id`,
+          [
+            newId("ws"),
+            project.id,
+            project.repo_id ?? null,
+            workspace.name || workspace.branch || workspace.id,
+            workspace.branch || workspace.id,
+            workspace.baseBranch || candidate.defaultBranch,
+            workspace.id,
+            workspace.updatedAt,
+            workspace.updatedAt,
+          ],
+        );
+        if (inserted.length > 0) workstreams += 1;
+      }
+    }
+  });
+
+  return { projects, workstreams };
 }

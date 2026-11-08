@@ -234,8 +234,9 @@ export function ImportProjectsDialog({ open }: Props) {
               </div>
 
               <div className="hint">
-                Each repository becomes a project for now. Its Conductor checkout seeds the first mirror, so importing
-                does not clone every repository from the network. Later, a project can span several repositories.
+                Each repository becomes a project, and its open Conductor workspaces are imported as workstreams. Its
+                Conductor checkout seeds the first mirror, so importing does not clone every repository from the network.
+                Later, a project can span several repositories.
               </div>
             </>
           )}

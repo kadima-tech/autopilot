@@ -12,7 +12,7 @@ import {
   prepareAttachments,
   type PreparedAttachment,
 } from "./attachments";
-import { loadConductorImportStatus, organizationFromRemote } from "./conductor";
+import { loadConductorImportStatus, organizationFromRemote, syncConductorWorkspaces } from "./conductor";
 import { resolveChangeRequest, type ChangeRequestSource } from "./change-request";
 import { createProfile, deleteProfile, importProfile, listProfiles, profilePayload, updateSettings } from "./harness-profiles";
 import { newId } from "./ids";
@@ -1180,6 +1180,25 @@ export class CommandService {
       }
     });
 
+    // Projects and their repository rows are committed; workspace rows are a
+    // separate, idempotent projection of the Conductor catalog. A failure here
+    // must not turn a successful registration into an error, because the next
+    // boot sync can finish the job.
+    let importedWorkspaces = 0;
+    try {
+      const synced = await syncConductorWorkspaces(this.db, {
+        candidates: status.candidates,
+        projectIds: planned.map((item) => item.projectId),
+      });
+      importedWorkspaces = synced.workstreams;
+    } catch (err) {
+      console.warn(
+        `[api] imported Conductor projects but could not import their workspaces: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+
     return {
       ok: true,
       result: {
@@ -1189,6 +1208,7 @@ export class CommandService {
           name: item.candidate.name,
           organization: item.candidate.organization,
         })),
+        workstreams: importedWorkspaces,
         skipped,
         projects: await listProjectViews(this.db),
       },
