@@ -60,3 +60,38 @@ test("a malformed diffstat is omitted instead of rendering NaN", () => {
   assert.equal(runDiffstatLabel({ files: 1, additions: 2 }), null);
   assert.equal(runDiffstatLabel({ files: 1, additions: 2, deletions: 3 }), "1 file, +2 −3");
 });
+
+const images = [
+  { id: "att_before", name: "before.png", mimeType: "image/png", size: 100, caption: "before" },
+  { id: "att_after", name: "after.png", mimeType: "image/png", size: 120, caption: "after" },
+];
+
+test("a completed run renders the screenshots it published", () => {
+  const completed = event("run.completed", { summary: "Done", diffstat, images });
+  const html = renderToStaticMarkup(createElement(RunCompletedEvent, { event: completed, hasAnswer: false }));
+
+  assert.match(html, /2 screenshots/);
+  assert.match(html, /\/api\/attachments\/att_before/);
+  assert.match(html, /\/api\/attachments\/att_after/);
+  assert.match(html, /<figcaption>before<\/figcaption>/);
+});
+
+test("a completed run that streamed its answer still shows the screenshots", () => {
+  const completed = event("run.completed", { summary: truncatedSummary, diffstat, images: [images[0]!] });
+  const html = renderToStaticMarkup(createElement(RunCompletedEvent, { event: completed, hasAnswer: true }));
+
+  assert.match(html, /Run completed/);
+  assert.match(html, /1 screenshot/);
+  assert.match(html, /\/api\/attachments\/att_before/);
+});
+
+test("malformed screenshot references are ignored", () => {
+  const completed = event("run.completed", {
+    summary: "Done",
+    images: [{ id: "att_missing_mime" }, null],
+  });
+  const html = renderToStaticMarkup(createElement(RunCompletedEvent, { event: completed, hasAnswer: false }));
+
+  assert.equal(html.includes("image-gallery"), false);
+  assert.equal(html.includes("screenshot"), false);
+});

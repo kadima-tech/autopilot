@@ -23,6 +23,7 @@ export type StreamMessage =
 function affectsProjection(event: EventInput): boolean {
   switch (event.type) {
     case "agent.message":
+    case "agent.image":
     case "tool.call":
     case "user.message":
       return false;

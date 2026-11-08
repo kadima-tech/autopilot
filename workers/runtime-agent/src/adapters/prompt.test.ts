@@ -23,3 +23,30 @@ test("the rules cover the platform contract", () => {
     assert.match(AUTOPILOT_RULES, new RegExp(phrase, "i"));
   }
 });
+
+const tools = {
+  openChangeUrl: "http://127.0.0.1:3001/api/agent/tools/open-change",
+  imageUrl: "http://127.0.0.1:3001/api/agent/tools/attach-image",
+  token: "run-token",
+};
+
+test("the screenshot tool is advertised even without a review remote", () => {
+  const prompt = buildTaskPrompt({ task, tools: { ...tools, openChangeUrl: null } });
+
+  assert.match(prompt, /autopilot image add/);
+  assert.equal(prompt.includes("autopilot pr open"), false);
+});
+
+test("the pull request and screenshot tools are advertised when both are usable", () => {
+  const prompt = buildTaskPrompt({ task, tools });
+
+  assert.match(prompt, /autopilot pr open/);
+  assert.match(prompt, /autopilot image add/);
+});
+
+test("no run tools means neither hand-off is advertised", () => {
+  const prompt = buildTaskPrompt({ task, tools: null });
+
+  assert.equal(prompt.includes("autopilot image add"), false);
+  assert.equal(prompt.includes("autopilot pr open"), false);
+});

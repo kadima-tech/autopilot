@@ -60,6 +60,48 @@ export interface AttachmentData extends AttachmentRef {
   data: string;
 }
 
+/**
+ * An image produced by an agent run, rather than supplied by the user.
+ *
+ * It is stored exactly like a user attachment (same table, same
+ * `/api/attachments/:id` route) and is referenced by id from the event log. The
+ * caption is what makes a screenshot readable on a completed task: "before",
+ * "after", "mobile checkout" — the image itself cannot say which it is.
+ */
+export const ImageOutput = AttachmentRef.extend({
+  caption: z.string().default(""),
+});
+export type ImageOutput = z.infer<typeof ImageOutput>;
+
+/** A run may publish a gallery's worth of screenshots, but not an unlimited dump. */
+export const MAX_RUN_IMAGES = 12;
+
+/** Read one image reference from an untrusted event payload. */
+export function parseImageOutput(value: unknown): ImageOutput | null {
+  const parsed = ImageOutput.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+/**
+ * Read a gallery of image references from an untrusted event payload.
+ *
+ * Malformed entries are dropped rather than failing the whole run: a completed
+ * task must still render when one screenshot reference is broken, and duplicate
+ * ids must not paint the same image twice.
+ */
+export function parseImageOutputs(value: unknown): ImageOutput[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const images: ImageOutput[] = [];
+  for (const item of value) {
+    const image = parseImageOutput(item);
+    if (!image || seen.has(image.id)) continue;
+    seen.add(image.id);
+    images.push(image);
+  }
+  return images;
+}
+
 /** A browser-supplied image: base64 (optionally a data URL), not yet stored. */
 export const ImageAttachmentInput = z.object({
   name: z.string().min(1).max(200),
@@ -149,6 +191,15 @@ export const EventPayloads = {
     text: z.string(),
     final: z.boolean().default(false),
   }),
+  // A screenshot the agent published while it worked. The bytes live in the
+  // attachments table; this event only carries the reference, so replaying the
+  // log never re-uploads an image or bloats the event payload.
+  "agent.image": z.object({
+    runId: Id,
+    image: ImageOutput,
+    /** Where it came from: the run tool, or a harness-specific capture. */
+    source: z.string().default("agent"),
+  }),
   "tool.call": z.object({
     runId: Id,
     name: z.string(),
@@ -178,6 +229,8 @@ export const EventPayloads = {
     runId: Id,
     summary: z.string().default(""),
     diffstat: diffstat.optional(),
+    /** Screenshots the run published, shown as the task's visual output. */
+    images: z.array(ImageOutput).default([]),
   }),
   "run.failed": z.object({ runId: Id, error: z.string() }),
   "run.stalled": z.object({ runId: Id, reason: z.string().default("lease expired") }),
@@ -1185,8 +1238,13 @@ export interface Snapshot {
  * any harness with a shell can use them, regardless of whether it supports MCP.
  */
 export interface AgentToolAccess {
-  /** Endpoint that accepts a pull-request title and description. */
-  openChangeUrl: string;
+  /**
+   * Endpoint that accepts a pull-request title and description. Null when the
+   * repository has no review remote; the prompt then never advertises a PR.
+   */
+  openChangeUrl: string | null;
+  /** Endpoint that stores a screenshot/image produced by the run. */
+  imageUrl: string;
   /** Bearer token scoped to the current run. */
   token: string;
 }

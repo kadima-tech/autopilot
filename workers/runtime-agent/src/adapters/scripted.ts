@@ -221,10 +221,11 @@ test("${title} passes non-strings through", () => {
   // so it demonstrates the same pull-request tool a real harness gets. Failure
   // to record the copy is not a run failure: the platform still opens the PR
   // from its own defaults.
-  if (ctx.tools) {
-    const response = await fetch(ctx.tools.openChangeUrl, {
+  const openChangeUrl = ctx.tools?.openChangeUrl;
+  if (openChangeUrl) {
+    const response = await fetch(openChangeUrl, {
       method: "POST",
-      headers: { authorization: `Bearer ${ctx.tools.token}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${ctx.tools!.token}`, "content-type": "application/json" },
       body: JSON.stringify({
         title: title,
         body: `## ${title}\n\n${objective}\n\nDeterministic scripted run on \`${ctx.branch}\`.`,
