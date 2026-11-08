@@ -1,0 +1,142 @@
+import { applyProfile } from "../profile";
+import {
+  buildPrompt,
+  extraArgs,
+  failMessage,
+  finalizeRun,
+  listSetting,
+  runHarness,
+  setting,
+  harnessBinary,
+} from "./shared";
+import { isolatedHome, linkInto } from "./shared";
+import path from "node:path";
+import type { Adapter, AdapterContext } from "./types";
+
+/**
+ * Claude Code.
+ *
+ * Non-interactive shape: `claude -p <prompt> --output-format stream-json
+ * --verbose`. The event stream is chat-shaped rather than tool-shaped:
+ * assistant messages carry content blocks, so text and tool calls are two
+ * blocks of one message.
+ *
+ * `--verbose` is not optional: Claude Code refuses stream-json without it.
+ */
+export const runClaude: Adapter = async (ctx: AdapterContext) => {
+  const binary = harnessBinary("claude", "claude");
+  const prompt = buildPrompt(ctx);
+  const permissionMode = setting(ctx, "permissionMode") ?? "acceptEdits";
+  const model = setting(ctx, "model");
+  const allowed = listSetting(ctx, "allowedTools");
+  const disallowed = listSetting(ctx, "disallowedTools");
+
+  const args = ["-p", prompt, "--output-format", "stream-json", "--verbose", "--permission-mode", permissionMode];
+  if (model) args.push("--model", model);
+  if (allowed.length) args.push("--allowedTools", ...allowed);
+  if (disallowed.length) args.push("--disallowedTools", ...disallowed);
+  args.push(...extraArgs(ctx));
+
+  // Claude keeps credentials in its config dir; a profile dir must still carry
+  // the machine's login, so credentials are linked into whichever dir is used.
+  const ambient = process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME ?? "", ".claude");
+  const credentials = [
+    { from: path.join(ambient, ".claude.json") },
+    { from: path.join(ambient, "settings.json") },
+  ];
+  const { home } = await isolatedHome(ctx.worktree, "claude-home", credentials);
+  const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile) : {};
+  const configDir = profileEnv.CLAUDE_CONFIG_DIR ?? home;
+  const linked = await linkInto(configDir, credentials);
+  if (linked.length) ctx.emit("run.progress", { message: `Claude credentials linked: ${linked.join(", ")}` });
+
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...profileEnv,
+    CLAUDE_CONFIG_DIR: configDir,
+    XDG_CACHE_HOME: env_or(process.env.XDG_CACHE_HOME, home),
+    NO_COLOR: "1",
+    CI: "1",
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+  };
+
+  ctx.emit("run.progress", { message: `Starting Claude Code (${model ?? "default model"})`, step: 1, total: 3 });
+
+  let lastText = "";
+  let lastError = "";
+  let toolCalls = 0;
+
+  const onLine = (line: string) => {
+    let event: any;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      return;
+    }
+
+    if (event.type === "system" && event.subtype === "init") {
+      ctx.emit("run.progress", {
+        message: `Claude session ${String(event.session_id ?? "").slice(0, 8)} · ${event.permissionMode ?? permissionMode}`,
+      });
+      return;
+    }
+
+    if (event.type === "assistant") {
+      const blocks = event.message?.content ?? [];
+      for (const block of blocks) {
+        if (block.type === "text" && String(block.text ?? "").trim()) {
+          lastText = String(block.text);
+          ctx.emit("agent.message", { text: lastText });
+        } else if (block.type === "tool_use") {
+          toolCalls += 1;
+          ctx.emit("tool.call", { name: String(block.name ?? "tool"), args: block.input ?? {}, ok: true, output: "" });
+        }
+      }
+      return;
+    }
+
+    if (event.type === "user") {
+      // Tool results come back as user messages; surface failures only.
+      for (const block of event.message?.content ?? []) {
+        if (block.type === "tool_result" && block.is_error) {
+          ctx.emit("tool.call", {
+            name: "tool_result",
+            args: {},
+            ok: false,
+            output: String(block.content ?? "").slice(0, 2000),
+          });
+        }
+      }
+      return;
+    }
+
+    if (event.type === "result") {
+      if (event.is_error || (event.subtype && event.subtype !== "success")) {
+        lastError = String(event.result ?? event.error ?? event.subtype ?? "run failed");
+        ctx.emit("agent.message", { text: `Error: ${lastError}` });
+      } else if (typeof event.result === "string" && event.result.trim()) {
+        lastText = event.result;
+      }
+      return;
+    }
+
+    if (event.type === "error") {
+      lastError = String(event.error?.message ?? event.message ?? "unknown error");
+      ctx.emit("agent.message", { text: `Error: ${lastError}` });
+    }
+  };
+
+  const result = await runHarness({ binary, args, cwd: ctx.worktree, env, signal: ctx.signal, onLine });
+
+  if (result.code !== 0) throw new Error(failMessage(result, "claude", lastError));
+
+  return finalizeRun(ctx, {
+    lastText,
+    toolCalls,
+    fallbackSummary: "Claude Code finished without file changes.",
+  });
+};
+
+function env_or(value: string | undefined, fallback: string): string {
+  return value && value.trim() ? value : fallback;
+}

@@ -1,0 +1,178 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { parseCommand } from "@autopilot/contracts";
+import type { Db } from "./db";
+import { toIso } from "./db";
+import type { CommandService } from "./domain/commands";
+import type { RepoManager } from "./domain/repo-manager";
+import type { EventStore, StreamMessage } from "./domain/store";
+import { detectProviders } from "./domain/providers";
+import { listHarnessViews, loadSnapshot, loadWorkstreamView, listRuntimeViews } from "./domain/views";
+
+type Row = Record<string, any>;
+
+interface Deps {
+  db: Db;
+  store: EventStore;
+  commands: CommandService;
+  repos: RepoManager;
+}
+
+function sseWrite(reply: FastifyReply, payload: string) {
+  reply.raw.write(payload);
+}
+
+export function registerRoutes(app: FastifyInstance, deps: Deps) {
+  const { db, store, commands, repos } = deps;
+
+  app.get("/api/health", async () => ({ ok: true, now: new Date().toISOString() }));
+
+  app.get("/api/snapshot", async () => loadSnapshot(db));
+
+  app.get("/api/runtimes", async () => ({ runtimes: await listRuntimeViews(db) }));
+
+  // Harnesses are detected on each runtime and overlaid onto the platform's
+  // catalogue, so "not installed" is a first-class state rather than a 404.
+  app.get("/api/harnesses", async () => ({ harnesses: await listHarnessViews(db) }));
+
+  // Where changes can go: GitHub, GitLab, or the local mirror. Absence of
+  // credentials is reported, not hidden, so the UI can explain itself.
+  app.get(
+    "/api/providers",
+    async (req: FastifyRequest<{ Querystring: { refresh?: string } }>) => ({
+      providers: await detectProviders(req.query.refresh === "1"),
+    }),
+  );
+
+  app.get("/api/workstreams/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const view = await loadWorkstreamView(db, req.params.id);
+    if (!view) return reply.code(404).send({ error: "not found" });
+    return view;
+  });
+
+  app.get("/api/workstreams/:id/events", async (req: FastifyRequest<{ Params: { id: string }; Querystring: { after?: string } }>) => {
+    const after = Number(req.query.after ?? 0);
+    return { events: await store.forWorkstream(req.params.id, after) };
+  });
+
+  app.get("/api/runs/:id/diff", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const run = await db.one<Row>(`select * from runs where id = $1`, [req.params.id]);
+    if (!run) return reply.code(404).send({ error: "unknown run" });
+    const ws = await db.one<Row>(`select * from workstreams where id = $1`, [run.workstream_id]);
+    if (!ws?.repo_id) return { patch: "", files: 0, additions: 0, deletions: 0, commits: [], note: "no repository" };
+    const repo = await db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]);
+    if (!repo) return { patch: "", files: 0, additions: 0, deletions: 0, commits: [], note: "no repository" };
+
+    const base = run.base_sha ?? ws.base_branch;
+    const head = run.branch ?? ws.branch;
+    const repoPath = repo.mirror_path;
+    try {
+      const hasHead = await repos.hasRef(repoPath, `refs/heads/${head}`);
+      if (!hasHead) return { patch: "", files: 0, additions: 0, deletions: 0, commits: [], base, head };
+      const diff = await repos.diff(repoPath, base, head);
+      const numstat = await repos.diffNumstat(repoPath, base, head);
+      const logOut = await repos.logRange(repoPath, `${base}..${head}`).catch(() => []);
+      return {
+        patch: diff.patch,
+        files: diff.files,
+        additions: diff.additions,
+        deletions: diff.deletions,
+        numstat,
+        commits: logOut,
+        base,
+        head,
+      };
+    } catch (err) {
+      return reply.code(500).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  /**
+   * Durable, resumable event stream. The cursor is a seq, not a timestamp:
+   * reconnect replays from the client's last seq, so a dropped socket costs
+   * nothing but latency.
+   */
+  app.get("/api/stream", async (req: FastifyRequest<{ Querystring: { cursor?: string } }>, reply) => {
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+    res.write("retry: 1000\n\n");
+
+    const headerCursor = Number(req.headers["last-event-id"] ?? 0) || 0;
+    let cursor = Math.max(Number(req.query.cursor ?? 0) || 0, headerCursor);
+
+    const sendEvent = (seq: number, json: string) => {
+      sseWrite(reply, `id: ${seq}\ndata: ${json}\n\n`);
+    };
+
+    // Replay anything the client missed while disconnected.
+    try {
+      const backlog = await store.since(cursor, 1000);
+      for (const event of backlog) {
+        sendEvent(event.seq, JSON.stringify({ kind: "event", seq: event.seq, event }));
+        cursor = event.seq;
+      }
+      const snapshot = await loadSnapshot(db);
+      sseWrite(reply, `data: ${JSON.stringify({ kind: "snapshot", snapshot })}\n\n`);
+    } catch {
+      /* keep the stream alive regardless */
+    }
+
+    const onMessage = (msg: StreamMessage) => {
+      if (msg.kind === "event") {
+        cursor = Math.max(cursor, msg.seq);
+        sseWrite(reply, `id: ${msg.seq}\ndata: ${JSON.stringify(msg)}\n\n`);
+      } else {
+        sseWrite(reply, `data: ${JSON.stringify(msg)}\n\n`);
+      }
+    };
+
+    store.bus.on("message", onMessage);
+    const ping = setInterval(() => sseWrite(reply, `: ping\n\n`), 20000);
+
+    req.raw.on("close", () => {
+      clearInterval(ping);
+      store.bus.off("message", onMessage);
+    });
+  });
+
+  app.post("/api/commands", async (req: FastifyRequest<{ Body: { type: string; payload: unknown } }>, reply) => {
+    const key = (req.headers["x-idempotency-key"] as string | undefined)?.trim();
+    if (key) {
+      const existing = await db.one<Row>(`select response from command_log where idempotency_key = $1`, [key]);
+      if (existing) return existing.response;
+    }
+
+    let command;
+    try {
+      command = parseCommand(req.body);
+    } catch (err) {
+      return reply.code(400).send({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+
+    const result = await commands.execute(command, "local-user");
+    if (key && result.ok) {
+      await db.rows(
+        `insert into command_log (idempotency_key, command, response) values ($1,$2,$3::jsonb)
+         on conflict (idempotency_key) do nothing`,
+        [key, command.type, JSON.stringify(result)],
+      );
+    }
+    if (!result.ok) return reply.code(400).send(result);
+    return result;
+  });
+
+  app.get("/api/debug/leases", async () => {
+    const rows = await db.rows<Row>(`select * from leases order by created_at desc limit 50`);
+    return rows.map((r) => ({ ...r, expires_at: toIso(r.expires_at), created_at: toIso(r.created_at) }));
+  });
+
+  app.get("/api/debug/projection/:id", async (req: FastifyRequest<{ Params: { id: string } }>) => {
+    const events = await store.forWorkstream(req.params.id, 0);
+    return { workstream: await loadWorkstreamView(db, req.params.id), eventCount: events.length };
+  });
+}

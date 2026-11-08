@@ -1,0 +1,252 @@
+import { execFile } from "node:child_process";
+import { mkdir } from "node:fs/promises";
+import path from "node:path";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
+
+async function git(args: string[], cwd?: string): Promise<string> {
+  const { stdout } = await run("git", args, {
+    cwd,
+    maxBuffer: 64 * 1024 * 1024,
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_AUTHOR_NAME: process.env.GIT_AUTHOR_NAME ?? "Autopilot",
+      GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL ?? "agent@localhost",
+      GIT_COMMITTER_NAME: process.env.GIT_COMMITTER_NAME ?? "Autopilot",
+      GIT_COMMITTER_EMAIL: process.env.GIT_COMMITTER_EMAIL ?? "agent@localhost",
+    },
+  });
+  return stdout.trim();
+}
+
+export interface WorktreeSpec {
+  repoPath: string;
+  worktreePath: string;
+  branch: string;
+  baseRef: string;
+}
+
+export interface DiffResult {
+  patch: string;
+  files: number;
+  additions: number;
+  deletions: number;
+}
+
+/**
+ * C7 — worktree-centric workspace model.
+ *
+ * Every unit of parallel work gets its own git worktree, so agents never share
+ * a working copy: no stashing, no checkout races, no dirty-tree contamination.
+ * Commits are the integration currency, and branch topology is decided by the
+ * platform rather than by whatever the harness happens to do internally.
+ *
+ * Layout:
+ *   .data/repos/<repoId>.git                  bare mirror (single source of truth)
+ *   .data/worktrees/<wsId>/home               the workstream's own branch
+ *   .data/worktrees/<wsId>/<runId>            one branch per run attempt
+ */
+export class RepoManager {
+  private locks = new Map<string, Promise<unknown>>();
+  private dataDir: string;
+
+  constructor(dataDir: string) {
+    // Absolute paths matter: git resolves worktree paths relative to the
+    // repository, which is not where the platform's data dir lives.
+    this.dataDir = path.resolve(dataDir);
+  }
+
+  mirrorPath(repoId: string): string {
+    return path.join(this.dataDir, "repos", `${repoId}.git`);
+  }
+
+  homePath(workstreamId: string): string {
+    return path.join(this.dataDir, "worktrees", workstreamId, "home");
+  }
+
+  runPath(workstreamId: string, runId: string): string {
+    return path.join(this.dataDir, "worktrees", workstreamId, "runs", runId);
+  }
+
+  /** Serialise mutations per repo; git's own lock files are not a scheduler. */
+  private withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.locks.get(key) ?? Promise.resolve();
+    const next = prev.then(fn, fn);
+    this.locks.set(
+      key,
+      next.then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
+    return next;
+  }
+
+  async ensureMirror(repoId: string, remoteUrl: string): Promise<string> {
+    const target = this.mirrorPath(repoId);
+    return this.withLock(repoId, async () => {
+      try {
+        await git(["-C", target, "rev-parse", "--git-dir"]);
+        return target;
+      } catch {
+        /* not initialised yet */
+      }
+      await mkdir(path.dirname(target), { recursive: true });
+      await git(["clone", "--bare", remoteUrl, target]);
+      return target;
+    });
+  }
+
+  async hasRef(repoPath: string, ref: string): Promise<boolean> {
+    try {
+      await git(["-C", repoPath, "rev-parse", "--verify", `${ref}^{commit}`]);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async revParse(repoPath: string, ref: string): Promise<string> {
+    return git(["-C", repoPath, "rev-parse", `${ref}^{commit}`]);
+  }
+
+  async createWorktree(spec: WorktreeSpec): Promise<string> {
+    const { repoPath, worktreePath, branch, baseRef } = spec;
+    return this.withLock(repoPath, async () => {
+      await mkdir(path.dirname(worktreePath), { recursive: true });
+      const exists = await this.hasRef(repoPath, `refs/heads/${branch}`);
+      if (exists) {
+        await git(["-C", repoPath, "worktree", "add", "--force", worktreePath, branch]);
+      } else {
+        await git(["-C", repoPath, "worktree", "add", "-b", branch, worktreePath, baseRef]);
+      }
+      return worktreePath;
+    });
+  }
+
+  async removeWorktree(repoPath: string, worktreePath: string): Promise<void> {
+    await this.withLock(repoPath, async () => {
+      try {
+        await git(["-C", repoPath, "worktree", "remove", "--force", worktreePath]);
+      } catch {
+        /* already gone */
+      }
+      try {
+        await git(["-C", repoPath, "worktree", "prune"]);
+      } catch {
+        /* ignore */
+      }
+    });
+  }
+
+  async currentSha(worktreePath: string): Promise<string> {
+    return git(["-C", worktreePath, "rev-parse", "HEAD"]);
+  }
+
+  async currentBranch(worktreePath: string): Promise<string> {
+    return git(["-C", worktreePath, "rev-parse", "--abbrev-ref", "HEAD"]);
+  }
+
+  async commitAll(
+    worktreePath: string,
+    message: string,
+  ): Promise<{ sha: string; subject: string; files: string[] } | null> {
+    await git(["-C", worktreePath, "add", "-A"]);
+    const status = await git(["-C", worktreePath, "status", "--porcelain"]);
+    if (!status) return null;
+    await git(["-C", worktreePath, "commit", "-m", message]);
+    const sha = await git(["-C", worktreePath, "rev-parse", "HEAD"]);
+    const subject = await git(["-C", worktreePath, "log", "-1", "--format=%s"]);
+    const files = (await git(["-C", worktreePath, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD", "HEAD~1"]))
+      .split("\n")
+      .filter(Boolean);
+    return { sha, subject, files };
+  }
+
+  async diff(repoPath: string, base: string, head: string): Promise<DiffResult> {
+    const patch = await git(["-C", repoPath, "diff", "--no-color", `${base}..${head}`]);
+    const shortstat = await git(["-C", repoPath, "diff", "--shortstat", `${base}..${head}`]).catch(() => "");
+    const files = Number(/(\d+) files? changed/.exec(shortstat)?.[1] ?? 0);
+    const additions = Number(/(\d+) insertions?/.exec(shortstat)?.[1] ?? 0);
+    const deletions = Number(/(\d+) deletions?/.exec(shortstat)?.[1] ?? 0);
+    return { patch, files, additions, deletions };
+  }
+
+  async diffNames(repoPath: string, base: string, head: string): Promise<string[]> {
+    const out = await git(["-C", repoPath, "diff", "--name-only", `${base}..${head}`]);
+    return out.split("\n").filter(Boolean);
+  }
+
+  async diffNumstat(repoPath: string, base: string, head: string): Promise<Array<{ path: string; additions: number; deletions: number }>> {
+    const out = await git(["-C", repoPath, "diff", "--numstat", `${base}..${head}`]);
+    return out
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => {
+        const [add, del, file] = line.split("\t");
+        return { path: file ?? "", additions: Number(add) || 0, deletions: Number(del) || 0 };
+      });
+  }
+
+  async logRange(repoPath: string, range: string): Promise<Array<{ sha: string; subject: string }>> {
+    const out = await git(["-C", repoPath, "log", "--format=%H%x00%s", range]);
+    return out
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => {
+        const [sha, subject] = line.split("\u0000");
+        return { sha: sha ?? "", subject: subject ?? "" };
+      });
+  }
+
+  /**
+   * Fast-forward `targetBranch` to `sourceRef` using a compare-and-swap ref
+   * update. If the target moved underneath us, git refuses and we report a
+   * conflict instead of silently rewriting history.
+   */
+  async fastForward(repoPath: string, sourceRef: string, targetBranch: string): Promise<{ sha: string }> {
+    return this.withLock(repoPath, async () => {
+      const sha = await this.revParse(repoPath, sourceRef);
+      let old: string | null = null;
+      try {
+        old = await this.revParse(repoPath, `refs/heads/${targetBranch}`);
+      } catch {
+        old = null;
+      }
+      if (old === sha) return { sha };
+      if (old === null) {
+        await git(["-C", repoPath, "update-ref", `refs/heads/${targetBranch}`, sha]);
+        return { sha };
+      }
+      const canFf = await git(["-C", repoPath, "merge-base", "--is-ancestor", old, sha])
+        .then(() => true)
+        .catch(() => false);
+      if (!canFf) throw new Error(`${targetBranch} has diverged; manual merge required`);
+      await git(["-C", repoPath, "update-ref", `refs/heads/${targetBranch}`, sha, old]);
+      return { sha };
+    });
+  }
+
+  /** Fast-forward inside a live worktree so its index and HEAD stay coherent. */
+  async mergeFastForward(worktreePath: string, sourceRef: string): Promise<{ sha: string }> {
+    await git(["-C", worktreePath, "merge", "--ff-only", sourceRef]);
+    return { sha: await git(["-C", worktreePath, "rev-parse", "HEAD"]) };
+  }
+
+  async worktreeList(repoPath: string): Promise<Array<{ path: string; branch: string; head: string }>> {
+    const out = await git(["-C", repoPath, "worktree", "list", "--porcelain"]);
+    const result: Array<{ path: string; branch: string; head: string }> = [];
+    let current: { path?: string; branch?: string; head?: string } = {};
+    for (const line of out.split("\n")) {
+      if (line.startsWith("worktree ")) {
+        if (current.path) result.push({ path: current.path, branch: current.branch ?? "", head: current.head ?? "" });
+        current = { path: line.slice(9) };
+      } else if (line.startsWith("HEAD ")) current.head = line.slice(5);
+      else if (line.startsWith("branch ")) current.branch = line.slice(7);
+    }
+    if (current.path) result.push({ path: current.path, branch: current.branch ?? "", head: current.head ?? "" });
+    return result;
+  }
+}

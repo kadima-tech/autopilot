@@ -1,0 +1,561 @@
+[Normal] PRODUCT + ENGINEERING BLUEPRINT
+
+# [Title] AI Agent
+Control Center
+[Normal] Self-hosted orchestration with Jev routing, distributed harnesses and a unified project cockpit
+
+<TABLE>
+DEPLOYMENT DECISION Primary infrastructure: existing Raspberry Pi Docker Swarm, operated through Portainer. Dedicated cloud VMs are optional later, not part of the initial baseline. Heavy builds and coding agents run on connected desktop, laptop, or optional remote worker machines.
+</TABLE>
+
+[Normal] Revision 0.3  •  7 November 2026  •  Workbench UX update
+[Small] Status: Proposed architecture and phased implementation plan
+
+# [Heading 1] Executive summary
+[Normal] Build a native-feeling agent workbench that manages outcomes rather than terminal sessions. A Workstream is the primary unit of work: it can own an optional PR, a branch, a task plan, a primary agent and child agents. The interface prioritizes decisions that need attention, then allows the user to monitor or focus on running work. A central control plane tracks projects, issues, workstreams, tasks, agent sessions, remote runtimes, reviews, artifacts, subscriptions and routing decisions.
+[Normal] Initial deployment is explicitly Swarm-first: reuse the Raspberry Pi Docker Swarm and Portainer already in place. Containerize the lightweight control plane and deploy it as a Portainer-managed stack. Add remote worker daemons to machines with enough CPU, RAM, GPU or installed toolchains. The system remains reachable from any device through a secure public endpoint or VPN.
+
+<TABLE>
+NON-NEGOTIABLE ARCHITECTURAL RULE The control plane and execution plane are separate. A Raspberry Pi should not be required to run a large coding agent or production build merely because it hosts the scheduler. Workers initiate outbound authenticated connections; agents continue after web clients disconnect.
+</TABLE>
+
+
+## [Heading 2] What success looks like
+[List Bullet] Create a task from the web UI, phone or an external agent and get a traceable execution record.
+[List Bullet] Automatically choose the appropriate model, effort level, harness, account and worker while preserving manual overrides.
+[List Bullet] Continue a remotely executing task even if the initiating browser or laptop disconnects.
+[List Bullet] See attention items first; browse project-scoped workstreams, agent trees, issues, plans, PRs and previews from one native-feeling workbench.
+[List Bullet] Inspect diffs, tests and live previews before accepting or merging agent work.
+[List Bullet] Run the control plane on owned infrastructure at near-zero incremental hosting cost, with optional cloud expansion later.
+
+## [Heading 2] Contents
+[Small] 1  Product boundaries and reference patterns
+[Small] 2  Architecture and core domains
+[Small] 3  Raspberry Pi / Portainer / Docker Swarm deployment
+[Small] 4  Distributed runtimes and harness adapters
+[Small] 5  Jev routing and model policy
+[Small] 6  Accounts, subscriptions and usage visibility
+[Small] 7  Native workbench UX, project tabs and previews
+[Small] 8  External clients and APIs
+[Small] 9  Security, reliability and observability
+[Small] 10  Stack, repository layout and rollout
+[Small] 11  Economics, cloud migration and success measures
+[Small] 12  References and immediate next actions
+
+# [Heading 1] 1. Product boundaries and reference patterns
+
+## [Heading 2] 1.1 What we are building
+[Normal] A web-powered, native-feeling workbench for heterogeneous AI workers. It owns task state, routing, permissions, scheduling, review and analytics while exposing a desktop-style interface with collapsible navigation, project tabs, a compact workstream list and a resizable detail pane. It does not replace Claude Code, Codex, Grok Build or OpenCode harnesses.
+
+<TABLE>
+Own | Reuse | Defer
+Control plane, task/event model, scheduler | Official harness CLIs / SDKs | A new universal LLM agent loop
+Jev classification + deterministic policy | GitHub issues, branches, PRs and CI | Replacing GitHub or Linear
+Remote runtime registration and previews | Portainer and existing Docker Swarm | Managed Kubernetes
+Unified account/usage UI | Provider-native authentication | Undocumented usage scraping
+REST/MCP delegation | Herdr sessions where appropriate | Universal model API proxy
+</TABLE>
+
+
+## [Heading 2] 1.2 What to learn from other systems
+
+<TABLE>
+Reference | Takeaway
+Herdr | Persistent sessions, remote attach, multi-machine awareness; optional adapter for existing sessions.
+Conductor | Worktree-based parallel workspaces, review-first UX, separation of harness from the workspace.
+Cursor | Remote-agent execution, previews, artifact-based review and browser-accessible work.
+Codex / Claude Code / Grok / OpenCode | Reuse harness capability for tools, context, approvals, subagents and model interaction.
+</TABLE>
+
+[Normal] Integration claims and feature availability are version-dependent. Build an adapter capability matrix and smoke-test each supported harness; never base core correctness on undocumented terminal output formats.
+
+# [Heading 1] 2. Architecture and core domains
+
+## [Heading 2] 2.1 Logical layers
+
+<TABLE>
+Layer | Responsibilities | Where it runs initially
+Clients | Browser / PWA, CLI, external agent integrations | User devices
+Control plane | API, auth, projects, events, scheduler, routing, accounts, notifications | Raspberry Pi Swarm
+State | PostgreSQL, durable job records, event log, artifact metadata | Pi node with reliable SSD/NVMe
+Execution plane | Remote Runtime Agent, workspace, terminal, harness process, tests, previews | Windows/WSL2, macOS, Linux, optional Pi
+Model plane | Hosted APIs and provider-authenticated harness models; optional local GPU models | Provider networks and local GPU PC
+</TABLE>
+
+
+## [Heading 2] 2.2 Task lifecycle
+[Code Small] Intake -> Classify -> Policy filter -> Schedule -> Execute -> Verify -> Review -> Done
+[Code Small] |                |                     |
+[Code Small] +-- Approval     +-- Retry / Escalate ---+
+[Normal] A Task is the desired outcome. A Run is one execution attempt. A Session is the harness conversation/agent state for that run. An agent may create child tasks; those should be visible as a hierarchy even when they use different machines.
+
+## [Heading 2] 2.3 Core objects
+
+<TABLE>
+Entity | Purpose
+Project / Issue | Work backlog, priorities, repositories, dependencies and external source links
+Task / Run / Session | Desired outcome vs attempt vs harness-native continuation
+RoutingDecision | Jev result, eligible candidates, policy reasons, selected route
+Runtime / Capability | Connected machine, toolchains, resources, connectivity and health
+Harness / Model / AccountProfile | Execution mechanism, inference choice, authorized identity and limits
+Workspace / Artifact / PullRequest | Git scope, preview, diff, evidence, external code review
+AttentionItem / UsageRecord | Approvals, blockers, events, cost and availability observations
+Workstream / AgentAssignment | User-visible outcome and its primary agent, child agents, optional PR, branches, task plan and review state
+SavedView / ProjectScope | Persisted status/project filters, open tabs, preferred Monitor or Focus layout and sidebar expansion state
+</TABLE>
+
+
+# [Heading 1] 3. Docker Swarm on the Raspberry Pi cluster
+
+## [Heading 2] 3.1 Starting assumptions
+[Normal] The Raspberry Pi cluster already runs Docker Swarm and is managed with Portainer. Do not spend the first phase provisioning another orchestrator or external hosting. Deploy the new application as one or more Swarm stacks in the existing environment, using the existing reverse proxy, DNS and monitoring stack when suitable.
+
+<TABLE>
+HARDWARE QUALIFICATION STEP Before deployment, inventory each Pi: CPU architecture (aarch64 vs armv7), RAM, OS, Docker version, manager/worker role, storage medium, free space and current load. Build ARM64 container images for all core services. Any unsupported x86-only harness stays on an external worker.
+</TABLE>
+
+
+## [Heading 2] 3.2 Recommended initial services
+
+<TABLE>
+Swarm service | Replicas / storage | Notes
+web | 1–2 / stateless | Static React UI behind existing HTTPS reverse proxy
+api | 1 initially / stateless | Fastify REST + WebSocket/SSE; scale after stateful behaviors tested
+scheduler + Jev router | 1 / durable DB | Logical modules initially colocated with API; no need for extra processes
+postgres | 1 / persistent SSD/NVMe | Pin to storage node; nightly verified backup
+jobs | Embedded PostgreSQL queue | Avoid Redis at MVP unless requirements justify it
+artifacts | Host volume / optional object store | Start with explicit retention and backups; S3 later
+observability | Lightweight metrics and structured logs | Reuse existing monitoring if present
+runtime-agent | Optional / low-load Pi node | Useful for health checks and simple tasks only
+</TABLE>
+
+[Normal] Portainer deploys and updates Swarm stacks, but it does not make local volumes portable. PostgreSQL data must remain on reliable storage and the service must be constrained to that storage node. A replicated Postgres service without coordinated storage/replication is not high availability.
+
+## [Heading 2] 3.3 Placement, storage and networking
+[List Bullet] Label nodes by capability, e.g. control=true, storage=primary, arch=arm64 and lightweight-worker=true. Use Swarm deploy.placement constraints and resource limits.
+[List Bullet] Run PostgreSQL on SSD/NVMe storage rather than relying on a microSD card for database write load; automate backups to a separate machine or NAS and test restoration.
+[List Bullet] Use separate Swarm overlay networks for frontend ingress and internal service traffic; only publish the HTTPS entrypoint.
+[List Bullet] Use Docker Swarm secrets for service credentials where compatible, and limit access to runtime enrollment tokens and API keys.
+[List Bullet] Respect manager quorum. A single-node database or manager still creates a failure domain; report it accurately instead of claiming automatic failover.
+[List Bullet] Supply versioned, multi-architecture container images and cap container memory to prevent the control plane starving other workloads.
+
+## [Heading 2] 3.4 Illustrative Portainer Swarm stack
+[Small] This is a deployment sketch, not a drop-in complete stack. Replace image names, secrets, volumes, network names and existing ingress details.
+[Code Small] version: "3.8"
+[Code Small] services:
+[Code Small] web:
+[Code Small] image: registry.example/agent-center-web:arm64-v0.1
+[Code Small] networks: [frontend]
+[Code Small] deploy:
+[Code Small] replicas: 1
+[Code Small] resources: {limits: {memory: 128M}}
+[Code Small] api:
+[Code Small] image: registry.example/agent-center-api:arm64-v0.1
+[Code Small] networks: [frontend, backend]
+[Code Small] secrets: [db_password, jwt_signing_key]
+[Code Small] deploy:
+[Code Small] replicas: 1
+[Code Small] placement: {constraints: ["node.labels.control == true"]}
+[Code Small] resources: {limits: {memory: 512M}}
+[Code Small] postgres:
+[Code Small] image: postgres:17
+[Code Small] networks: [backend]
+[Code Small] secrets: [db_password]
+[Code Small] volumes: ["/srv/agent-center/postgres:/var/lib/postgresql/data"]
+[Code Small] deploy:
+[Code Small] replicas: 1
+[Code Small] placement: {constraints: ["node.labels.storage == primary"]}
+[Code Small] volumes: {}
+[Code Small] networks:
+[Code Small] frontend: {driver: overlay}
+[Code Small] backend: {driver: overlay, internal: true}
+[Code Small] secrets:
+[Code Small] db_password: {external: true}
+[Code Small] jwt_signing_key: {external: true}
+[Normal] The actual stack must set the PostgreSQL password through a secret-aware entrypoint or POSTGRES_PASSWORD_FILE and configure database connection, health checks, migrations, logging and Portainer ingress integration. Swarm stack deployment differs from local docker compose: do not assume env_file works in docker stack deploy.
+
+## [Heading 2] 3.5 Access from anywhere
+[Normal] Expose the application through HTTPS with strong authentication, or use a private mesh VPN for initial testing. Remote execution machines create outbound, mutually authenticated worker connections to the control plane. The mobile client connects only to the central API, never directly to a developer desktop. Restrict remote terminal and preview access to authorized users.
+
+# [Heading 1] 4. Distributed execution and harness reuse
+
+## [Heading 2] 4.1 Worker classes
+
+<TABLE>
+Worker | Use case | Lifecycle
+Pi lightweight | Health checks, metadata, small text tasks, orchestration helpers | Persistent; tightly resource-limited
+Windows PC / WSL2 | Larger repositories, compilation, Unreal tools, GPU/local models | Persistent, connected when online
+Mac / Linux laptop | Existing local toolchains and authenticated coding harnesses | Opportunistic; disconnect-aware
+Optional cloud Linux VM | Burst capacity, isolation, long-running autonomous builds | Later persistent or ephemeral
+</TABLE>
+
+[Normal] The scheduler selects a machine based on capabilities and availability. It should not place a large build or resource-intensive harness on a Pi merely because the Pi hosts the backend.
+
+## [Heading 2] 4.2 Runtime Agent responsibilities
+[List Bullet] Enroll securely; advertise OS, architecture, CPU, RAM, GPU, installed harnesses, toolchains and profile availability.
+[List Bullet] Receive and acknowledge leased jobs; create isolated Git worktrees or task-specific checkouts.
+[List Bullet] Start, resume, interrupt and stop harness processes; provide terminal and event streams.
+[List Bullet] Run validation checks; collect diffs, logs, test reports and screenshots into artifacts.
+[List Bullet] Publish private preview-port metadata and tunnel traffic back through a controlled proxy.
+[List Bullet] Heartbeat and reconcile after network interruptions; never duplicate a still-running job.
+
+## [Heading 2] 4.3 Harness adapters
+
+<TABLE>
+Harness | First integration approach | Caution
+Codex | App Server over local stdio/Unix socket or SDK | Check version and stability; remote WebSocket may be experimental
+OpenCode | SDK/server API and structured events | Best initial DeepSeek direct worker candidate
+Claude Code | Supported CLI/SDK streaming and native auth | Keep user subscription auth provider-native
+Grok Build | Supported headless mode / CLI streams | Validate custom endpoint and resume behavior
+Herdr | Optional socket/CLI session discovery | Do not make it the core scheduler
+</TABLE>
+
+[Normal] Adapter contract: detect, capabilities, start, resume (if supported), send, interrupt, event stream, observed usage, and usage availability. Translate into normalized platform events while preserving raw event payloads for debugging. Unsupported actions must be surfaced as unsupported rather than silently faked.
+
+## [Heading 2] 4.4 Subagents and task handoff
+[Normal] Distinguish harness-native subagents from platform-managed worker tasks. Associate each with a Workstream and an optional parent agent. A workstream normally has one primary agent and may have a hierarchy of child agents or delegated tasks. Platform-managed tasks remain the reliable scheduling unit; agents may use other models, machines or harnesses without appearing as unrelated sidebar items. Treat parent/child visibility as capability-dependent for native harness subagents.
+[Normal] Use an explicit handoff contract containing objective, acceptance criteria, repo/branch, relevant files, permissions, constraints, existing evidence and budget. Return summary, diff/commit, tests, artifacts, actual usage and unresolved blockers.
+
+# [Heading 1] 5. Jev decision engine and routing policy
+
+## [Heading 2] 5.1 Jev’s role
+[Normal] Jev is a bounded decision service, not the executor and not the security boundary. Use typed decisions such as Choice, Score and Noul to classify task type, complexity, uncertainty, risk, required reasoning and whether task decomposition is warranted. The application then filters valid candidates using deterministic eligibility and permission rules.
+
+## [Heading 2] 5.2 Decision pipeline
+[List Number] Accept task from UI, GitHub webhook, scheduler, MCP or CLI. Normalize objective and project context.
+[List Number] Run Jev classification with allowed labels, not arbitrary free-form model names.
+[List Number] Filter models/harnesses by required capabilities, context size, policy, budget, account authorization, usage availability and suitable worker resources.
+[List Number] Rank eligible routes by strategy: Economy, Balanced or Quality. Include queue time, expected retry risk and predicted cost.
+[List Number] Record chosen route and reasons. Honor explicit task/project override unless disallowed by safety policy.
+[List Number] Execute, validate, and retry or escalate with a structured handoff if necessary.
+
+## [Heading 2] 5.3 Suggested classification schema
+
+<TABLE>
+Field | Options
+Task type | Explore, implement, test, debug, review, research, design, maintenance
+Complexity | Trivial, simple, moderate, complex, expert
+Risk | Low, medium, high, critical
+Effort | Minimal, standard, deep
+Scope | Single file, module, repository, multi-repository
+Decomposition | No / yes
+Urgency | Background, normal, urgent
+Clarification needed | No / yes
+</TABLE>
+
+
+## [Heading 2] 5.4 Initial routing policies
+
+<TABLE>
+Work example | Default candidate | Escalation / validation
+Locate files, summarize code | DeepSeek Flash + OpenCode / low | Require references to repository paths
+Straightforward tests and docs | DeepSeek Flash + OpenCode / medium | Run relevant checks
+Contained refactor | DeepSeek then Sonnet if warranted | Typecheck + diff review
+Complex concurrency debugging | Strong model + Codex/Claude Code / high | Reproducible test and manual review
+Security, infra, migrations | Strong model + human approval | Manual gate before privileged operations
+Architecture design | Strong model / high | Decision record and alternatives
+</TABLE>
+
+[Normal] Store actual result quality and costs so routing eventually optimizes successful task completion, not merely cost per token. Jev confidence scores require calibration using a representative task set; they are not guarantees of correctness.
+
+# [Heading 1] 6. Model, subscription and usage management
+
+## [Heading 2] 6.1 Account profiles
+[Normal] Model, harness and account are separate choices. Allow multiple legitimate provider profiles, API keys and subscription-authenticated profiles. A user can set preferred models, excluded models, default effort levels, per-project restrictions, budget limits and eligible account fallback. Session affinity avoids mid-run identity changes.
+
+<TABLE>
+ACCOUNT ISOLATION AND PROVIDER COMPLIANCE Do not collect or proxy login tokens in ways forbidden by providers, and do not rotate multiple identities to bypass usage limits. Authenticate through each provider’s supported flow. Store credentials worker-side in isolated encrypted/profile-specific stores where possible; hold only non-secret profile metadata centrally.
+</TABLE>
+
+
+## [Heading 2] 6.2 Usage availability
+
+<TABLE>
+Status shown | Data source / confidence
+Available / limited / exhausted / unknown | Official account interface where exposed; otherwise observed errors or local estimate
+API spend | Token usage × current pricing, plus reconciled provider billing
+Subscription reset window | Only if explicitly available from supported interface
+Model/effort eligibility | Harness capability detection + policy
+Concurrency / queue | Observed active sessions and configured limits
+</TABLE>
+
+[Normal] Never manufacture a percentage when an API does not provide one. Show provenance badges such as “provider reported”, “estimated” and “unknown”. Where useful, display both rolling account limits and the platform’s own tracked spending.
+
+## [Heading 2] 6.3 Override precedence
+[Code Small] Task override  >  Project policy  >  Global user policy  >  System default
+[Normal] Support manual selection of model, harness, effort, account and runtime from the task creation dialog, with a clear indication of what Jev would have selected automatically.
+
+# [Heading 1] 7. Native workbench experience
+
+## [Heading 2] 7.1 UX north star: a native workbench, not a SaaS dashboard
+[Normal] Design the web application to feel like a focused desktop development tool: high information density, consistent project context, no oversized KPI cards, no permanently visible infrastructure/usage sidebars, and minimal navigation jumps. The primary question is “What needs me, what is running, and what changed?” The main workflow is workstream → plan/agent activity → diff/test/preview → review/merge.
+[List Bullet] Use an IDE-like layout: collapsible left sidebar, top project tabs and command search, compact workstream list, and resizable detail pane. A three-pane split is optional; the workstream detail can occupy the full central area.
+[List Bullet] Show essential system status in a thin bottom status bar: connected workers, queue health, provider availability and current API spend. Move administration into secondary settings views.
+[List Bullet] Keyboard-first workflows: global command/search palette, new task, next attention item, project-tab switch, Monitor/Focus toggle and expand/collapse a plan. Provide equally accessible mouse/touch controls.
+
+## [Heading 2] 7.2 A Workstream is the navigation object
+[Normal] A Workstream represents an outcome, not merely a process. It groups the user’s objective, project(s), linked issues, plan, execution attempts, agent hierarchy, branch/worktree, artifacts, review decisions, and zero or more PR links. A primary agent is assigned to a workstream; child agents appear nested beneath it, not as independent top-level sidebar entries by default.
+
+<TABLE>
+Object | How it appears in the interface
+Workstream | One row in Running, Queued, Ready for Review or Needs Action; selected row opens its detail pane.
+Primary / child agents | Indented hierarchy inside the expanded workstream; model, harness, runtime and status shown on demand.
+Pull request | Attached deliverable and review state; clicking a PR opens its owning workstream and review tab.
+Non-code outcome | Research, plans, investigations or artifacts stay first-class even when no PR exists.
+Multiple PRs / retries | One workstream may coordinate several PRs or attempts; no duplicate top-level work items.
+</TABLE>
+
+[Normal] Recommendation: encourage a branch and PR for code changes, but do not make PR creation mandatory. Treat external PRs without a managed agent as reviewable workstreams if users choose to import them.
+
+## [Heading 2] 7.3 Collapsible left sidebar: attention first
+[Normal] The sidebar is an actionable navigation surface, not a second overview dashboard. It persists while switching projects. The user can collapse the entire sidebar to an icon rail or expand individual groups; the group expansion state persists per user.
+
+<TABLE>
+Sidebar group | What it contains | Default
+Needs Action | Approval requests, clarification questions, broken checks, review-required PRs and merge conflicts, sorted by urgency. | Expanded, top
+Running | Active workstreams; concise title, state, model and optional parent/child tree. | Expanded
+Ready to Merge / Review | Deliverables with passing checks or outstanding review. | Collapsed unless new
+Queued / Scheduled | Planned or delayed work, including scheduled agent starts. | Collapsed
+Recent | Recently completed or closed workstreams for quick return. | Collapsed
+System utility | Runtimes, models/accounts, routing policy and settings. | Compact footer
+</TABLE>
+
+[Normal] An attention item is actionable rather than informational: each entry has a proposed next action (approve, answer, inspect, retry, merge) and a target workstream. Dismissing an item does not hide critical errors; durable unresolved approval requests remain visible until resolved. The same item should not be duplicated in several lists.
+
+## [Heading 2] 7.4 Project tabs and contextual scope
+[Normal] Project tabs stretch across the top of the main work area. The default tab is All Work; pinned or recently opened projects follow. Project tabs are not separate routes that discard layout state. Switching tabs scopes workstreams, plans, PRs, attention items and search results while preserving the selected Monitor or Focus mode.
+[List Bullet] An explicit scope switch offers This Project / All Projects; filters remain visible so the user never mistakes a scoped list for global state.
+[List Bullet] Global command search (for example Cmd/Ctrl+K) resolves project, workstream, issue, PR, agent, repository and action. Search results identify the item type and project.
+[List Bullet] Projects can be pinned, reordered and closed as tabs. A cross-project task remains visible in each relevant project without duplicating its underlying run.
+
+## [Heading 2] 7.5 Monitor and Focus: two modes on the same data
+
+<TABLE>
+Mode | Primary interface | Best for
+Monitor | One compact, filterable cross-project workstream list with status/owner/model/runtime/project chips and optionally expandable plans. | Triage and watching many autonomous jobs.
+Focus | Resizable workstream list plus a dominant selected detail pane with Plan, Conversation, Changes, Tests, Preview and Details tabs. | Review, intervention, implementation tracking and debugging.
+</TABLE>
+
+[Normal] Use an obvious Monitor / Focus toggle in the top toolbar and a keyboard shortcut. Do not navigate to a separate site-like detail page when a task is selected. A workstream selection should update the main detail pane in place; panes can be resized or hidden for narrower screens.
+
+## [Heading 2] 7.6 Workstream plans and progress
+[Normal] Each workstream can expose a collapsible plan with milestones, ownership, acceptance criteria and validation evidence. In Monitor mode, expand a row inline to reveal the plan; in Focus mode, the Plan tab shows it alongside the parent/child agent tree and evidence.
+[List Bullet] Plan steps can be not started, running, blocked, completed, skipped or failed. Associate relevant tool calls, tests, previews and PR commits with each step.
+[List Bullet] Prefer explicit “3 of 5 steps complete” over a fabricated percent. A percentage is acceptable only when computed from tracked milestones or reported by a harness with provenance.
+[List Bullet] Allow task edits, reordering and approvals only if the current user has permission; edits should produce events and be visible to active agents.
+[List Bullet] Keep current agent output and user input close to the selected workstream; avoid a separate agent chat page for routine interventions.
+
+## [Heading 2] 7.7 Project-specific workspace
+[Normal] A selected project tab opens the same native shell with a contextual project view. Do not repeat global KPIs or persistent infrastructure cards. Show a scoped subset of running workstreams and assigned agents, linked repositories, roadmap milestones, prioritized tickets, PRs, and recent decisions.
+
+<TABLE>
+Project tab | Content
+Overview | Current focus, top blockers, assigned workstreams, upcoming roadmap milestone and attention items.
+Workstreams | Compact status/priority filter and local work list; the same Focus pane as global Monitor.
+Roadmap | Milestones, dependencies, owners, dates and completion evidence; manual priority override.
+Tickets | GitHub-synced issues, prioritized backlog, dependency/blocked state, assignment and task creation.
+PRs | Open/reviewable PRs, checks, diffs, ownership, merge readiness and review comments.
+Repos | Linked repos and branches, sync state, default toolchain, permissions and worktree conventions.
+Activity / Artifacts | Recent execution and review events, plans, screenshots, previews and other deliverables.
+</TABLE>
+
+
+## [Heading 2] 7.8 PR-centric behavior without PR-only navigation
+[Normal] Every code-producing workstream should make its PR prominent: state, check results, files changed, review comments, and next action. A PR row navigates directly to its owning workstream review context. Agent name is secondary metadata because users usually care about the deliverable first.
+[Normal] Avoid enforcing a strict one-agent–one-PR relationship: a parent agent can delegate to subagents without each creating a PR; an investigation can precede a PR; one workstream can produce multiple coordinated PRs. When no PR exists, show the current branch, task goal, plan and next deliverable instead.
+
+## [Heading 2] 7.9 Filtering, triage and saved views
+[Normal] Filtering should be predictable and fast: status, project, priority, account, model, harness, runtime, review readiness, attention type and assignee. Provide one-click presets such as Mine, Needs Review, Running, Blocked and All Work. Filters can be saved as named views; switching project tabs can either scope the current filter or retain All Work explicitly.
+[Normal] Sort options: priority, attention age, last activity, project, started date, and review readiness. A filter chip should always explain why a workstream is present or hidden. Bulk operations must require confirmation for destructive actions.
+
+## [Heading 2] 7.10 Visual language and interaction rules
+[List Bullet] Native app chrome: thin window toolbar, project tab strip, subdued panel boundaries, dense list rows, resizable separators, and no “Good morning” hero heading.
+[List Bullet] Default to dark-neutral and restrained accent colors. Use color for selection, status and alert severity—not as decoration on every card.
+[List Bullet] Collapse navigation groups independently, remember layout preferences, and allow icon-only sidebar mode. Support wide desktop monitors without stretching text across a page.
+[List Bullet] Never make a status pill the only indicator: show labels/icons and accessible text. Support keyboard navigation, focus rings, reduced motion and responsive stacked panes on mobile.
+[List Bullet] Use model/provider and runtime metadata as small chips or a details panel; they should not compete with task titles and required actions.
+
+## [Heading 2] 7.11 Live previews, evidence and approvals
+
+<TABLE>
+Result type | Inline experience
+Web application | Authenticated streamed/live preview with open in new window, screenshot history and device viewport controls.
+Code changes | Changed-file navigator, side-by-side diff, inline comments, branch and PR metadata.
+Tests / checks | Per-test states, failure excerpt, logs, coverage and links back to plan steps.
+Images, GLB, documents | Native preview tab: image zoom, glTF orbit, document viewer and downloadable artifacts.
+Terminal / conversation | On-demand expandable output, prompt entry, tool-call events and permission gate.
+Approval | Prominent Needs Action entry that opens the relevant precise context and records the decision.
+</TABLE>
+
+[Normal] Preview URLs must be private, short-lived and isolated from the control plane. Treat generated content as untrusted. Accessing a PR/preview should not require browsing through several intermediate dashboard pages.
+
+## [Heading 2] 7.12 Interface state and event semantics
+[Normal] Persist: sidebar expanded groups and width, project tabs, selected workstream, Monitor/Focus mode, saved filters, pane sizes and last inspected detail tab. The API owns attention state, run status, PR links and ordered events; the client owns local presentation state. Synchronize workstream lifecycle updates over the existing durable event stream and make reconnect idempotent.
+[Normal] Add a WorkstreamAgent relationship (role: primary/child/reviewer), WorkstreamPR links, WorkstreamProject membership, SavedView, AttentionItem action + severity + resolved_at, and PlanStep evidence. A task/run/session distinction remains unchanged. External harness sessions may initially be read-only if no safe intervention API exists.
+
+## [Heading 2] 7.13 User acceptance scenarios
+[List Number] Open the application and see one prioritized Needs Action list; review a PR or answer an agent without leaving the main workspace.
+[List Number] Toggle Monitor to view all active/queued work; select a workstream to expand its plan, then switch to Focus for conversation, diff and preview.
+[List Number] Select a project tab and see only relevant workstreams, agents, repositories, prioritized tickets, roadmap and PRs; return to All Work instantly.
+[List Number] Expand a primary agent to inspect two DeepSeek child agents under the same workstream; no duplicate top-level entries appear.
+[List Number] Start a non-code research task, track its plan and review artifacts even though no branch or PR is created.
+[List Number] Reconnect from a mobile browser after disconnect; task, attention state and session progress remain consistent.
+
+## [Heading 2] 7.14 Visual reference: hybrid workbench proposal
+[Small] Illustrative UI concept for layout and interaction direction. Labels, numbers, task states and model usage are sample data; the image is not a screenshot of a working implementation.
+[Small] Design priority: attention-driven sidebar + project tabs + Monitor/Focus workstream workspace. Native desktop feel, compact status footer; no permanent dashboard rails.
+
+# [Heading 1] 8. External clients and programmable interfaces
+
+## [Heading 2] 8.1 REST API and events
+[Code Small] POST  /api/tasks             GET   /api/tasks/:id
+[Code Small] POST  /api/routes/resolve    POST  /api/tasks/:id/message
+[Code Small] POST  /api/tasks/:id/cancel  GET   /api/runs/:id/events
+[Code Small] GET   /api/runtimes          GET   /api/accounts/availability
+[Code Small] GET   /api/projects          GET   /api/runs/:id/artifacts
+[Normal] Use idempotency keys on task creation and durable ordered event streams with sequence numbers, cursor resume and RBAC. Clients should connect through the API instead of directly to worker daemons.
+
+## [Heading 2] 8.2 MCP server
+[Normal] Offer route_task, delegate_task, get_task_status, list_running_agents, get_task_result, send_task_message and cancel_task to compatible external clients. Publish a portable “when to delegate” skill for Claude Code, Codex and Grok, but keep scheduling, authorization, and accounting inside the platform.
+
+## [Heading 2] 8.3 Optional model gateway
+[Normal] An OpenAI/Anthropic-compatible model routing endpoint may be useful later for clients that can switch models at request level. It is not the same as delegating an autonomous coding task. Defer until remote task orchestration is mature and protocol compatibility has been validated.
+
+# [Heading 1] 9. Security, reliability and operational controls
+
+## [Heading 2] 9.1 Minimum protections
+[List Bullet] Secure SSO/OIDC user login, RBAC by project and runtime, and short-lived device/worker enrollment credentials.
+[List Bullet] No public worker shells. Use outbound-only authenticated worker connections and private per-task preview tunnels.
+[List Bullet] Secrets remain in Swarm secrets or worker-local vaults; never stream credentials into task logs.
+[List Bullet] Task-specific Git worktrees and restrictive filesystem/network permissions. Use stronger isolation for untrusted tasks.
+[List Bullet] Human approval for destructive operations, production infrastructure, access to sensitive files and repository merges.
+[List Bullet] Tamper-evident audit logs for permissions, routing overrides, accounts, privileged operations and task outcomes.
+[List Bullet] Rate limits, circuit breakers, monthly budgets and per-run spending limits.
+[List Bullet] Idempotent commands, leases, heartbeats and safe reconciliation after worker restart or disconnect.
+
+## [Heading 2] 9.2 Data protection and disaster recovery
+[Normal] Use consistent PostgreSQL backups and separate artifact backups, copied outside the Pi running the primary database. Test an end-to-end restore to a different node. Treat Swarm’s ability to restart a service as distinct from database failover. Define maintenance windows and a clear restore procedure before claiming production readiness.
+
+## [Heading 2] 9.3 Logging and observability
+[Normal] Collect structured API/worker logs, a task event journal, queue depth, task latency, worker health, database disk space, preview uptime and usage/cost estimates. Retain detailed tool streams for a configurable period and redact secrets. Reuse the cluster’s existing monitoring wherever practical.
+
+# [Heading 1] 10. Technology choices and build sequence
+
+## [Heading 2] 10.1 Proposed stack
+
+<TABLE>
+Layer | Default choice | Why
+Web | React + TypeScript + Vite | Responsive, easily served from ARM64 container
+API | TypeScript + Fastify + OpenAPI | Fast iteration, typed contracts
+State / jobs | PostgreSQL + DB-backed queue | Low service count on Pi Swarm
+Events | WebSocket/SSE + persisted sequence | Reconnect from any device
+Worker daemon | TypeScript initially; Rust optional | Ship cross-platform MVP before optimizing daemon
+Portainer deployment | Docker Swarm stack + ARM64 images | Reuses running infrastructure
+Preview / terminal | Reverse proxy + xterm.js + Monaco | Direct in-app review experiences
+GitHub | GitHub App/webhooks | Issues, PRs, CI and review synchronization
+Attention-first | Urgent approvals and failed checks appear without opening a secondary page; one-click context navigation. | 
+Workstream ownership | Parent agent + children and optional PR remain grouped as one outcome; non-PR tasks remain first-class. | 
+Project scoping | All Work / This Project switching correctly scopes work, PRs and attention without losing state. | 
+Monitor / Focus | Expand plan inline, inspect selected workstream, resize panes and return to Monitor without navigation loss. | 
+</TABLE>
+
+
+## [Heading 2] 10.2 Suggested repository structure
+[Code Small] apps/web/                   # React UI
+[Code Small] apps/api/                   # API, scheduler, events
+[Code Small] packages/contracts/         # Typed task, run, event schemas
+[Code Small] packages/router-jev/        # Jev classification + eligibility policy
+[Code Small] packages/harness-adapters/  # codex, opencode, claude, grok, herdr
+[Code Small] packages/integrations/      # GitHub + MCP
+[Code Small] packages/ui/                # Shared UI library
+[Code Small] workers/runtime-agent/      # Cross-platform runtime service
+[Code Small] infra/swarm/                # Portainer stacks and example secrets
+[Code Small] infra/observability/        # Dashboards, alerts, backup scripts
+
+## [Heading 2] 10.3 Delivery phases
+
+<TABLE>
+Phase | Deliverables | Done when
+0. Cluster readiness | Inventory, ARM64 images, Portainer stack, storage/backups, secure ingress | Simple test app deploys and survives a service restart
+1. Remote execution | API, tasks, workstream records, event stream, one external worker, OpenCode + DeepSeek direct; initial workbench shell | Agent finishes after browser disconnect; Monitor lists live workstreams
+2. Harness control | Codex, then Claude/Grok adapters; agent hierarchy, Focus mode, session controls, account profiles | Inspect one workstream across parent/child agents and choose its model/account
+3. Jev router + MCP | Classification, policy, routing reasons, MCP, attention event generation and escalation | External client delegates to remote DeepSeek; blockers surface in Needs Action
+4. Project cockpit | Project tabs, repository membership, roadmap, tickets, PR sync, priority and saved filters | Project tab scopes workstreams; issue -> agent -> tests -> reviewable PR
+5. Previews + multi-runtime | Preview proxy, screenshots, optional Herdr adapter, scheduling | Projects and results visible across machines
+6. Mobile + optimization | PWA polish, notifications, historical routing, optional cloud worker | Review and approve remotely on phone
+</TABLE>
+
+[Normal] Build phases 0–3 as the first cohesive vertical slice, including a usable Monitor/Focus workbench shell and attention-based navigation early—not as a late dashboard feature. A production-grade public SaaS, high availability and automatic cloud provisioning remain out of scope for this first release.
+
+# [Heading 1] 11. Hosting economics, limitations and cloud option
+
+## [Heading 2] 11.1 What is essentially free
+[Normal] Reusing an already-running Docker Swarm and Portainer removes incremental cloud VM rental from the initial hosting bill. Web/API/router/database jobs are comparatively light and can run on ARM64 devices if they have enough memory and SSD storage. Most hosted coding-model inference costs, however, are not eliminated by self-hosting the control plane.
+
+<TABLE>
+Cost component | Initial expectation
+Control plane compute | No additional cloud VM rental; consumes existing Pi resources
+Power / storage / network | Not literally free: incremental electricity, SSD wear, backups and bandwidth
+DeepSeek direct API | Usage-based model charges
+Claude/Codex/Grok subscriptions | Existing plan costs and provider-defined quotas
+Remote desktop/Mac worker | Existing hardware, electricity and uptime requirements
+Optional Google Cloud / other cloud | Pay only if/when added for compute, reliability or scale
+</TABLE>
+
+
+## [Heading 2] 11.2 Why keep cloud support architecturally
+[Normal] The control plane should remain portable. A new worker can register from a Google Cloud VM or other provider without moving the Pi-hosted backend. If reliability or public availability later justifies it, the same container images can be deployed to a cloud host and the database restored or migrated with a planned cutover.
+
+## [Heading 2] 11.3 Triggers for moving or bursting to cloud
+[List Bullet] Repeated Pi outages or insufficient RAM/CPU for control-plane responsiveness.
+[List Bullet] Requirement for unattended 24/7 uptime beyond what home power and internet provide.
+[List Bullet] More simultaneous isolated coding workers than the desktop/Mac can reliably host.
+[List Bullet] Need for VM-grade multi-tenant isolation or regional latency/access requirements.
+[List Bullet] Measured operational cost of self-hosting exceeds modest cloud hosting costs.
+
+## [Heading 2] 11.4 Early success measures
+
+<TABLE>
+Metric | Initial validation target
+Reconnect / persistence | Client disconnect does not end run; resume visibility and events
+Isolation | Parallel edit tasks do not overwrite each other
+Routing quality | >=90% curated low-risk tasks complete without strong-model escalation
+Approval control | All privileged operations require an auditable gate
+Task accounting | Record model, account, cost estimate, runtime and test evidence
+Recovery | Worker outage has visible stalled/unknown state; no duplicate jobs
+Remote preview | Authenticated and accessible from phone browser
+</TABLE>
+
+
+# [Heading 1] 12. Implementation checklist and references
+
+## [Heading 2] 12.1 First engineering backlog
+[List Bullet] Define Workstream, WorkstreamAgent, WorkstreamPR and AttentionItem relationships, including no-PR planning/research tasks.
+[List Bullet] Implement desktop-workbench shell: collapsible sidebar, project tabs, global search, Monitor/Focus toggle, keyboard navigation and persistent filters.
+[List Bullet] Inventory Swarm nodes and current Portainer deployment; identify which node has reliable SSD/NVMe and sufficient RAM.
+[List Bullet] Choose a project domain and ingress method; decide VPN-only vs authenticated internet access for MVP.
+[List Bullet] Create ARM64 CI image builds, a Portainer Swarm stack, secrets and a tested PostgreSQL backup path.
+[List Bullet] Implement Project, Task, Run, Session, Runtime and Event models in Postgres.
+[List Bullet] Build one worker daemon on a non-Pi machine and establish authenticated outbound connection.
+[List Bullet] Connect OpenCode with the direct DeepSeek API; run a small repository exploration and a test-generation task.
+[List Bullet] Implement durable event streaming, browser reconnect and job reconciliation.
+[List Bullet] Add Jev classification with recorded policy outcomes, manual override and a small evaluation set.
+[List Bullet] Expose delegate_task through MCP and add an external client integration.
+[List Bullet] Implement the Monitor/Focus workbench: attention-first sidebar, project tabs, filterable workstreams, expandable plans, result previews, diff/tests and approval prompts.
+
+## [Heading 2] 12.2 Decisions to confirm during implementation
+[List Bullet] Exact Pi node inventory and spare capacity (especially database RAM, SSD/NVMe and manager quorum).
+[List Bullet] Whether the existing cluster has Traefik/Nginx Proxy Manager, VPN and off-node backup storage.
+[List Bullet] Which harnesses and legitimate account profiles are installed on each available machine.
+[List Bullet] Preferred initial repositories and the minimum end-to-end task used for acceptance testing.
+[List Bullet] Privacy policy for storing prompts, code snippets, event logs and artifact retention.
+
+## [Heading 2] 12.3 Selected current technical references
+[Small] Docker Swarm service placement and resource controls: https://docs.docker.com/engine/swarm/services/
+[Small] Docker Swarm networking and overlay networks: https://docs.docker.com/engine/swarm/networking/
+[Small] Portainer: adding stacks: https://docs.portainer.io/user/docker/stacks/add
+[Small] Portainer: installing CE on Swarm: https://docs.portainer.io/start/install-ce/server/swarm/linux
+[Small] Codex App Server integration: https://learn.chatgpt.com/docs/app-server
+[Small] Jev documentation (typed decisions): https://thejevai.com/docs
+[Small] TypeSafe AI router community example: https://github.com/TypeSafeAI/typesafe-router
+[Small] This is a design proposal, not a claim that every described provider, subscription, or harness currently exposes every listed function. Verify the current interfaces, licensing and security constraints when each adapter is implemented.

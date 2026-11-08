@@ -1,0 +1,275 @@
+import { createHash } from "node:crypto";
+import type { AttentionItem, StoredEvent, WorkstreamStatus } from "@autopilot/contracts";
+import type { Db } from "../db";
+import { loadWorkstreamView } from "./views";
+
+export interface DerivedAttention {
+  dedupeKey: string;
+  kind: AttentionItem["kind"];
+  severity: AttentionItem["severity"];
+  title: string;
+  detail: string;
+  action: AttentionItem["action"];
+  approvalId?: string;
+  runId?: string;
+}
+
+export interface WorkstreamStats {
+  filesChanged: number;
+  additions: number;
+  deletions: number;
+  commits: number;
+  testsPassed: number;
+  testsFailed: number;
+  stepsDone: number;
+  stepsTotal: number;
+}
+
+export interface Projection {
+  status: WorkstreamStatus;
+  attentions: DerivedAttention[];
+  stats: WorkstreamStats;
+  /** Opened review request, if any. Derived so a rebuild cannot lose the link. */
+  changeRequest: { provider: string; number: number; url: string } | null;
+}
+
+const emptyStats = (): WorkstreamStats => ({
+  filesChanged: 0,
+  additions: 0,
+  deletions: 0,
+  commits: 0,
+  testsPassed: 0,
+  testsFailed: 0,
+  stepsDone: 0,
+  stepsTotal: 0,
+});
+
+/**
+ * The projector is a pure fold over the event log. Both the live path and a
+ * full rebuild call this same function, which is what makes "the sidebar is
+ * derived state" true rather than aspirational.
+ */
+export function project(events: StoredEvent[]): Projection {
+  const runs = new Map<string, { taskId: string | null; status: string; error?: string }>();
+  const taskRuns = new Map<string, string[]>();
+  const approvals = new Map<string, DerivedAttention>();
+  const resolved = new Set<string>();
+  const stalledReason = new Map<string, string>();
+  const files = new Map<string, { additions: number; deletions: number }>();
+  const commits = new Set<string>();
+  const stats = emptyStats();
+  let integrated = false;
+  // Review state is derived, not stored: a rebuilt projection must recover the
+  // pull request it knows about, exactly like status and stats.
+  let changeRequest: { provider: string; number: number; url: string } | null = null;
+
+  const touchRun = (runId: string, taskId: string | null, status: string) => {
+    const existing = runs.get(runId);
+    if (existing) existing.status = status;
+    else {
+      runs.set(runId, { taskId, status });
+      if (taskId) {
+        const arr = taskRuns.get(taskId) ?? [];
+        arr.push(runId);
+        taskRuns.set(taskId, arr);
+      }
+    }
+  };
+
+  for (const event of events) {
+    const p = event.payload as Record<string, any>;
+    switch (event.type) {
+      case "run.queued":
+        touchRun(p.runId, p.taskId ?? null, "queued");
+        break;
+      case "run.leased":
+        touchRun(p.runId, null, "leased");
+        break;
+      case "run.started":
+        touchRun(p.runId, null, "running");
+        break;
+      case "run.completed":
+        touchRun(p.runId, null, "completed");
+        break;
+      case "run.failed":
+        touchRun(p.runId, null, "failed");
+        break;
+      case "run.cancelled":
+        touchRun(p.runId, null, "cancelled");
+        break;
+      case "run.stalled":
+        touchRun(p.runId, null, "stalled");
+        stalledReason.set(p.runId, String(p.reason ?? "lease expired"));
+        break;
+      case "approval.requested":
+        approvals.set(p.approvalId, {
+          dedupeKey: `approval:${p.approvalId}`,
+          kind: "approval",
+          severity: p.severity ?? "normal",
+          title: p.title,
+          detail: p.detail ?? "",
+          action: "approve",
+          approvalId: p.approvalId,
+          runId: p.runId,
+        });
+        break;
+      case "approval.resolved":
+        approvals.delete(p.approvalId);
+        resolved.add(`approval:${p.approvalId}`);
+        break;
+      case "attention.resolved":
+        resolved.add(p.dedupeKey);
+        break;
+      case "workstream.integrated":
+        integrated = true;
+        break;
+      case "change.opened":
+        changeRequest = { provider: String(p.provider), number: Number(p.number), url: String(p.url) };
+        break;
+      case "file.changed":
+        files.set(p.path, { additions: p.additions ?? 0, deletions: p.deletions ?? 0 });
+        break;
+      case "git.commit":
+        commits.add(p.sha);
+        break;
+      case "test.result":
+        if (p.status === "passed") stats.testsPassed += 1;
+        if (p.status === "failed") stats.testsFailed += 1;
+        break;
+      case "run.progress":
+        if (typeof p.step === "number") stats.stepsDone = Math.max(stats.stepsDone, p.step);
+        if (typeof p.total === "number") stats.stepsTotal = Math.max(stats.stepsTotal, p.total);
+        break;
+      default:
+        break;
+    }
+  }
+
+  // A task's failure only counts while its latest run is the failed one;
+  // queueing a retry clears it without a separate "dismiss" bookkeeping step.
+  const failures: DerivedAttention[] = [];
+  for (const [taskId, runIds] of taskRuns) {
+    const lastId = runIds[runIds.length - 1];
+    const last = runs.get(lastId);
+    if (!last || (last.status !== "failed" && last.status !== "stalled")) continue;
+    const dedupeKey = `run-failed:${lastId}`;
+    if (resolved.has(dedupeKey)) continue;
+    const stalled = last.status === "stalled";
+    failures.push({
+      dedupeKey,
+      kind: "failure",
+      severity: stalled ? "urgent" : "normal",
+      title: stalled ? "Run stalled" : "Run failed",
+      detail: stalled
+        ? `${stalledReason.get(lastId) ?? "The worker stopped responding"}. The run cannot be resumed; retry it.`
+        : (last.error ?? `Task ${taskId} did not complete`),
+      action: "retry",
+      runId: lastId,
+    });
+  }
+
+  const attentions: DerivedAttention[] = [
+    ...[...approvals.values()].filter((a) => !resolved.has(a.dedupeKey)),
+    ...failures,
+  ];
+
+  const list = [...runs.values()];
+  const some = (s: string) => list.some((r) => r.status === s);
+
+  let status: WorkstreamStatus = "queued";
+  if (integrated) status = "done";
+  else if (attentions.length > 0) status = "needs_action";
+  else if (some("running") || some("leased")) status = "running";
+  else if (some("completed")) status = "ready_to_merge";
+  else if (some("queued")) status = "queued";
+  else if (some("cancelled") && !some("completed")) status = "cancelled";
+
+  const totals = [...files.values()].reduce(
+    (acc, f) => ({ additions: acc.additions + f.additions, deletions: acc.deletions + f.deletions }),
+    { additions: 0, deletions: 0 },
+  );
+
+  return {
+    status,
+    attentions,
+    changeRequest,
+    stats: {
+      ...stats,
+      filesChanged: files.size,
+      additions: totals.additions,
+      deletions: totals.deletions,
+      commits: commits.size,
+    },
+  };
+}
+
+export function attentionId(dedupeKey: string): string {
+  return `att_${createHash("sha1").update(dedupeKey).digest("hex").slice(0, 12)}`;
+}
+
+/** Rebuild one workstream's projected state from its event log. */
+export async function refreshWorkstream(db: Db, workstreamId: string) {
+  const events = await db.rows<StoredEvent>(
+    `select seq, workstream_id as "workstreamId", run_id as "runId", type, payload,
+            actor_id as "actorId", created_at as "createdAt"
+       from events where workstream_id = $1 order by seq asc`,
+    [workstreamId],
+  );
+
+  const projection = project(events);
+
+  await db.tx(async (tx) => {
+    await tx.rows(
+      `update workstreams
+          set status = $2, stats = $3::jsonb, updated_at = now(),
+              pr_url = coalesce($4, pr_url),
+              pr_number = coalesce($5, pr_number),
+              pr_provider = coalesce($6, pr_provider)
+        where id = $1`,
+      [
+        workstreamId,
+        projection.status,
+        JSON.stringify(projection.stats),
+        projection.changeRequest?.url ?? null,
+        projection.changeRequest?.number ?? null,
+        projection.changeRequest?.provider ?? null,
+      ],
+    );
+    await tx.rows(`delete from attention_items where workstream_id = $1`, [workstreamId]);
+    for (const item of projection.attentions) {
+      await tx.rows(
+        `insert into attention_items
+           (id, workstream_id, run_id, dedupe_key, kind, severity, title, detail, action, approval_id)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         on conflict (dedupe_key) do update set
+           severity = excluded.severity, title = excluded.title, detail = excluded.detail`,
+        [
+          attentionId(item.dedupeKey),
+          workstreamId,
+          item.runId ?? null,
+          item.dedupeKey,
+          item.kind,
+          item.severity,
+          item.title,
+          item.detail,
+          item.action,
+          item.approvalId ?? null,
+        ],
+      );
+    }
+  });
+
+  return loadWorkstreamView(db, workstreamId);
+}
+
+/**
+ * Rebuild every projection from the event log. Used at boot so a restart
+ * reconciles derived state instead of trusting whatever was last written.
+ */
+export async function rebuildAllWorkstreams(db: Db): Promise<number> {
+  const rows = await db.rows<{ workstream_id: string }>(
+    `select distinct workstream_id from events where workstream_id is not null`,
+  );
+  for (const row of rows) await refreshWorkstream(db, row.workstream_id);
+  return rows.length;
+}

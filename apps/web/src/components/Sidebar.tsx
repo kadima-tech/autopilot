@@ -1,0 +1,335 @@
+import type { AttentionItem, HarnessView, WorkstreamView } from "@autopilot/contracts";
+import type { ReactNode } from "react";
+import { postCommand } from "../lib/api";
+import { store, type GroupKey, type UiState } from "../lib/store";
+import * as I from "./icons";
+
+interface Props {
+  state: UiState;
+  workstreams: WorkstreamView[];
+}
+
+const GROUP_LABEL: Record<GroupKey, string> = {
+  needs_action: "Needs Action",
+  running: "Running",
+  ready: "Ready to Merge",
+  queued: "Queued / Scheduled",
+  recent: "Recent",
+};
+
+/**
+ * A row is a div, not a button: rows contain action buttons, and nested
+ * <button> elements are invalid HTML (the browser drops the inner handler).
+ */
+function Row({
+  selected,
+  attention,
+  onClick,
+  children,
+}: {
+  selected: boolean;
+  attention?: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className="row"
+      role="button"
+      tabIndex={0}
+      data-selected={selected}
+      data-attention={attention}
+      onClick={onClick}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onClick();
+        }
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+function kindIcon(kind: AttentionItem["kind"]) {
+  switch (kind) {
+    case "approval":
+      return <I.IconShield size={15} />;
+    case "failure":
+      return <I.IconAlert size={15} />;
+    case "clarification":
+      return <I.IconChat size={15} />;
+    default:
+      return <I.IconBranch size={15} />;
+  }
+}
+
+/**
+ * Detection results are three-state: a harness can be present and healthy, or
+ * present and broken (half-installed, wrong arch, failing version flag). The
+ * broken case is the one worth surfacing, because it looks installed.
+ */
+function HarnessRow({ harness }: { harness: HarnessView }) {
+  const tone = harness.status === "ready" ? "green" : harness.status === "broken" ? "amber" : "dim";
+  const sub =
+    harness.status === "ready"
+      ? [harness.version ? `v${harness.version}` : null, harness.adapter ? `adapter: ${harness.adapter}` : "no adapter"]
+          .filter(Boolean)
+          .join(" · ")
+      : harness.status === "broken"
+        ? "broken install"
+        : "not installed";
+  return (
+    <div
+      className="harness-row"
+      role="button"
+      tabIndex={0}
+      onClick={() => store.set({ harnessOpen: harness.id })}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") store.set({ harnessOpen: harness.id });
+      }}
+      title={[
+        harness.path,
+        harness.others.length ? `also: ${harness.others.join(", ")}` : null,
+        harness.detail,
+      ]
+        .filter(Boolean)
+        .join("\n")}
+    >
+      <span className={`status-dot ${tone}`} style={{ marginTop: 0 }} />
+      <span className="row-body">
+        <span className="row-title">{harness.name}</span>
+        <span className="row-sub">{sub}</span>
+      </span>
+    </div>
+  );
+}
+
+export function Sidebar({ state, workstreams }: Props) {
+  const projectName = (projectId: string) => state.projects.find((p) => p.id === projectId)?.name ?? "—";
+  const shortModel = (model: string | null) => (model ? model.split("/")[0] : "—");
+
+  const attentionRows: Array<{ ws: WorkstreamView; item: AttentionItem }> = [];
+  for (const ws of workstreams) {
+    for (const item of ws.attentions) attentionRows.push({ ws, item });
+  }
+
+  const running = workstreams.filter((w) => w.status === "running");
+  const ready = workstreams.filter((w) => w.status === "ready_to_merge" || w.status === "ready_for_review");
+  const queued = workstreams.filter((w) => w.status === "queued");
+  const recent = workstreams.filter((w) => w.status === "done" || w.status === "cancelled" || w.status === "failed");
+
+  const online = state.runtimes.filter((r) => r.status === "online").length;
+
+  // Only harnesses that exist on a machine are worth sidebar space; the rest of
+  // the catalogue is summarised in one line.
+  const present = state.harnesses.filter((h) => h.installed);
+  const harnessTotal = state.harnesses.length;
+  const readyCount = state.harnesses.filter((h) => h.status === "ready").length;
+
+  const counts: Record<GroupKey, number> = {
+    needs_action: attentionRows.length,
+    running: running.length,
+    ready: ready.length,
+    queued: queued.length,
+    recent: recent.length,
+  };
+
+  const select = (id: string) => store.set({ selectedId: id });
+
+  const toggle = (key: GroupKey) => {
+    store.set({ groups: { ...state.groups, [key]: !state.groups[key] } });
+  };
+
+  const groupHead = (key: GroupKey) => (
+    <button className="group-head" data-open={state.groups[key]} onClick={() => toggle(key)} aria-expanded={state.groups[key]}>
+      <span className="chev">
+        <I.IconChevron size={13} />
+      </span>
+      <span className="label">{GROUP_LABEL[key]}</span>
+      {counts[key] > 0 && <span className={`count ${key === "needs_action" ? "attention" : ""}`}>{counts[key]}</span>}
+    </button>
+  );
+
+  return (
+    <aside className="sidebar">
+      <div className="sidebar-head">
+        <span className="sidebar-title">Workspace</span>
+        <button className="icon-btn" title="Collapse sidebar (⌘B)" onClick={() => store.set({ sidebarCollapsed: true })}>
+          <I.IconPanel size={15} />
+        </button>
+      </div>
+
+      <div className="search">
+        <I.IconSearch size={14} />
+        <input
+          placeholder="Find anything…"
+          onFocus={() => store.set({ paletteOpen: true })}
+          readOnly
+          aria-label="Search"
+        />
+        <span className="kbd">⌘K</span>
+      </div>
+
+      <div className="sidebar-scroll">
+        <section className="group">
+          {groupHead("needs_action")}
+          {state.groups.needs_action && (
+            <div className="rows">
+              {attentionRows.length === 0 && <div className="empty-note">Nothing needs you right now.</div>}
+              {attentionRows.map(({ ws, item }) => (
+                <Row
+                  key={item.id}
+                  selected={state.selectedId === ws.id}
+                  attention={item.kind}
+                  onClick={() => select(ws.id)}
+                >
+                  <span className={`row-icon ${item.severity === "urgent" ? "danger" : "warn"}`}>
+                    {kindIcon(item.kind)}
+                  </span>
+                  <span className="row-body">
+                    <span className="row-title">{item.kind === "approval" ? "Approve execution" : item.title}</span>
+                    <span className="row-sub">{ws.title}</span>
+                  </span>
+                  <span className="row-actions" onClick={(event) => event.stopPropagation()}>
+                    {item.kind === "approval" && item.approvalId ? (
+                      <>
+                        <button
+                          className="btn tiny primary"
+                          onClick={() => void postCommand("approval.resolve", { approvalId: item.approvalId, decision: "approved" })}
+                        >
+                          Approve
+                        </button>
+                        <button
+                          className="btn tiny danger"
+                          onClick={() => void postCommand("approval.resolve", { approvalId: item.approvalId, decision: "denied" })}
+                        >
+                          Deny
+                        </button>
+                      </>
+                    ) : item.action === "retry" && ws.latestRun ? (
+                      <button className="btn tiny" onClick={() => void postCommand("task.retry", { runId: ws.latestRun!.id })}>
+                        Retry
+                      </button>
+                    ) : null}
+                  </span>
+                </Row>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="group">
+          {groupHead("running")}
+          {state.groups.running && (
+            <div className="rows">
+              {running.length === 0 && <div className="empty-note">No agents running.</div>}
+              {running.map((ws) => (
+                <Row key={ws.id} selected={state.selectedId === ws.id} onClick={() => select(ws.id)}>
+                  <span className="status-dot green" />
+                  <span className="row-body">
+                    <span className="row-title">{ws.title}</span>
+                    <span className="row-sub">
+                      {shortModel(ws.latestRun?.model ?? null)} · {projectName(ws.projectId)}
+                    </span>
+                  </span>
+                </Row>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="group">
+          {groupHead("ready")}
+          {state.groups.ready && (
+            <div className="rows">
+              {ready.length === 0 && <div className="empty-note">Nothing ready to merge.</div>}
+              {ready.map((ws) => (
+                <Row key={ws.id} selected={state.selectedId === ws.id} onClick={() => select(ws.id)}>
+                  <span className="row-icon">
+                    <I.IconBranch size={15} />
+                  </span>
+                  <span className="row-body">
+                    <span className="row-title">{ws.title}</span>
+                    <span className="row-sub">
+                      +{ws.stats.additions} −{ws.stats.deletions} · {ws.stats.commits} commit
+                      {ws.stats.commits === 1 ? "" : "s"}
+                    </span>
+                  </span>
+                </Row>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="group">
+          {groupHead("queued")}
+          {state.groups.queued && (
+            <div className="rows">
+              {queued.length === 0 && <div className="empty-note">Queue is empty.</div>}
+              {queued.map((ws) => (
+                <Row key={ws.id} selected={state.selectedId === ws.id} onClick={() => select(ws.id)}>
+                  <span className="row-icon">
+                    <I.IconClock size={15} />
+                  </span>
+                  <span className="row-body">
+                    <span className="row-title">{ws.title}</span>
+                    <span className="row-sub">{projectName(ws.projectId)}</span>
+                  </span>
+                </Row>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="group">
+          {groupHead("recent")}
+          {state.groups.recent && (
+            <div className="rows">
+              {recent.length === 0 && <div className="empty-note">Nothing completed yet.</div>}
+              {recent.map((ws) => (
+                <Row key={ws.id} selected={state.selectedId === ws.id} onClick={() => select(ws.id)}>
+                  <span className={`status-dot ${ws.status === "done" ? "green" : "dim"}`} />
+                  <span className="row-body">
+                    <span className="row-title">{ws.title}</span>
+                    <span className="row-sub">{ws.status === "done" ? "Merged" : ws.status}</span>
+                  </span>
+                </Row>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {harnessTotal > 0 && (
+          <section className="group harnesses">
+            <div className="group-head static">
+              <span className="chev" />
+              <span className="label">Harnesses</span>
+              <span className="count">{readyCount}</span>
+            </div>
+            <div className="rows">
+              {present.length === 0 && <div className="empty-note">None detected on any runtime.</div>}
+              {present.map((h: HarnessView) => (
+                <HarnessRow key={h.id} harness={h} />
+              ))}
+              {harnessTotal > present.length && (
+                <div className="empty-note">
+                  {harnessTotal - present.length} more supported, not installed
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+      </div>
+
+      <div className="sidebar-foot">
+        <I.IconLayers size={13} />
+        <span className="grow">
+          {online} runtime{online === 1 ? "" : "s"} connected
+        </span>
+        <span className={`status-dot ${online > 0 ? "green" : "dim"}`} style={{ marginTop: 0 }} />
+      </div>
+    </aside>
+  );
+}

@@ -1,0 +1,102 @@
+/**
+ * Repository providers.
+ *
+ * The platform's own git model is provider-agnostic: a bare mirror, worktrees,
+ * and branches. Everything past that — where the mirror came from and where a
+ * change goes for review — belongs to a provider. GitHub is the first
+ * implementation, not the design.
+ *
+ * A provider is optional infrastructure. When none is configured the local
+ * mirror still integrates changes by fast-forward, which is why `local` is a
+ * provider rather than a special case.
+ */
+import type { ProviderCapabilities, ProviderStatus } from "@autopilot/contracts";
+
+export type { ProviderCapabilities, ProviderStatus };
+
+export interface RepoRef {
+  /** `owner/name` on the provider. */
+  slug: string;
+  remoteUrl: string | null;
+}
+
+export interface ChangeRequestInput {
+  repo: RepoRef;
+  head: string;
+  base: string;
+  title: string;
+  body: string;
+  draft?: boolean;
+}
+
+export interface ChangeRequest {
+  number: number;
+  url: string;
+  state: string;
+  provider: string;
+}
+
+export interface RepoProvider {
+  id: string;
+  label: string;
+  /** Probe credentials/config. Must never throw: absence is a normal answer. */
+  detect(): Promise<ProviderStatus>;
+  /** Push `branch` to the provider's remote. Throws with an actionable message. */
+  push(repoPath: string, branch: string, remoteUrl: string): Promise<void>;
+  createChangeRequest(input: ChangeRequestInput): Promise<ChangeRequest>;
+}
+
+/** `git@github.com:owner/name.git` and `https://host/owner/name` → `owner/name`. */
+export function parseRepoSlug(remoteUrl: string | null): string | null {
+  if (!remoteUrl) return null;
+  const trimmed = remoteUrl.trim().replace(/\/+$/, "").replace(/\.git$/, "");
+  const ssh = /^[^@]+@[^:]+:(.+)$/.exec(trimmed);
+  if (ssh?.[1]) return ssh[1];
+  try {
+    const url = new URL(trimmed);
+    const path = url.pathname.replace(/^\/+/, "");
+    return path || null;
+  } catch {
+    return null;
+  }
+}
+
+export function remoteHost(remoteUrl: string | null): string | null {
+  if (!remoteUrl) return null;
+  const ssh = /^[^@]+@([^:]+):/.exec(remoteUrl);
+  if (ssh?.[1]) return ssh[1];
+  try {
+    return new URL(remoteUrl).host || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Runs a CLI command without a shell; resolves with output and exit code. */
+export async function execTool(
+  command: string,
+  args: string[],
+  opts: { cwd?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv } = {},
+): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+  const { execFile } = await import("node:child_process");
+  return new Promise((resolve) => {
+    execFile(
+      command,
+      args,
+      {
+        cwd: opts.cwd,
+        timeout: opts.timeoutMs ?? 30_000,
+        maxBuffer: 16 * 1024 * 1024,
+        env: { ...process.env, ...opts.env, GIT_TERMINAL_PROMPT: "0" },
+      },
+      (err, stdout, stderr) => {
+        const failed = Boolean(err);
+        resolve({
+          ok: !failed,
+          stdout: String(stdout ?? ""),
+          stderr: String(stderr ?? "") || (failed ? String((err as Error).message ?? "") : ""),
+        });
+      },
+    );
+  });
+}

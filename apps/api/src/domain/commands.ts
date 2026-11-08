@@ -1,0 +1,724 @@
+import { randomUUID } from "node:crypto";
+import type { CommandInput, EventInput } from "@autopilot/contracts";
+import type { Db } from "../db";
+import { toIso } from "../db";
+import { createProfile, deleteProfile, importProfile, listProfiles, profilePayload, updateSettings } from "./harness-profiles";
+import { parseRepoSlug, providerForRemote } from "./providers";
+import type { RepoManager } from "./repo-manager";
+import type { EventStore } from "./store";
+
+export function newId(prefix: string): string {
+  return `${prefix}_${randomUUID().replace(/-/g, "").slice(0, 10)}`;
+}
+
+export function slugify(input: string): string {
+  return (
+    input
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40) || "work"
+  );
+}
+
+export interface CommandResult {
+  ok: boolean;
+  result?: Record<string, unknown>;
+  error?: string;
+}
+
+interface CancelSink {
+  cancelRun(runId: string): void;
+}
+
+type Row = Record<string, any>;
+
+export class CommandService {
+  private hub: CancelSink | null = null;
+
+  constructor(
+    private db: Db,
+    private store: EventStore,
+    private repos: RepoManager,
+  ) {}
+
+  attachHub(hub: CancelSink) {
+    this.hub = hub;
+  }
+
+  async execute(input: CommandInput, actorId = "local-user"): Promise<CommandResult> {
+    try {
+      switch (input.type) {
+        case "task.create":
+          return await this.createTask(input.payload, actorId);
+        case "task.retry":
+          return await this.retryTask(input.payload.runId, actorId);
+        case "run.cancel":
+          return await this.cancelRun(input.payload.runId, actorId);
+        case "run.message":
+          return await this.messageRun(input.payload.runId, input.payload.text, actorId);
+        case "workstream.message":
+          return await this.messageWorkstream(input.payload.workstreamId, input.payload.text, actorId);
+        case "approval.resolve":
+          return await this.resolveApproval(input.payload.approvalId, input.payload.decision, input.payload.note, actorId);
+        case "workstream.integrate":
+          return await this.integrate(input.payload.workstreamId, actorId);
+        case "workstream.openChange":
+          return await this.openChange(input.payload, actorId);
+        case "project.create":
+          return await this.createProject(input.payload);
+        case "harness.profile.import":
+          return await this.importHarnessProfile(input.payload);
+        case "harness.profile.create": {
+          const created = await createProfile(this.db, {
+            harnessId: input.payload.harnessId,
+            name: input.payload.name,
+            settings: input.payload.settings,
+          });
+          if (!created.ok) return { ok: false, error: created.error ?? "Could not create the profile" };
+          return { ok: true, result: { profile: created.profile } };
+        }
+        case "harness.profile.update": {
+          const updated = await updateSettings(this.db, input.payload.profileId, input.payload.settings);
+          if (!updated.ok) return { ok: false, error: updated.error ?? "Could not save settings" };
+          return { ok: true, result: { profile: updated.profile } };
+        }
+        case "harness.profile.delete": {
+          const removed = await deleteProfile(this.db, input.payload.profileId);
+          return removed ? { ok: true, result: { profileId: input.payload.profileId } } : { ok: false, error: "Unknown profile" };
+        }
+        default:
+          return { ok: false, error: `Unhandled command: ${(input as any).type}` };
+      }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  private async repoFor(projectId: string): Promise<{ repo: Row | null; repoPath: string | null }> {
+    const repo = await this.db.one<Row>(`select * from repos where project_id = $1 order by created_at asc limit 1`, [
+      projectId,
+    ]);
+    if (!repo) return { repo: null, repoPath: null };
+    const repoPath = await this.repos.ensureMirror(repo.id, repo.remote_url);
+    return { repo, repoPath };
+  }
+
+  /**
+   * Routing is chosen from what the fleet actually reported, not from a
+   * compile-time list. An explicitly requested adapter that no online runtime
+   * can drive fails here with a clear message instead of queueing a run that
+   * can only fail at the worker.
+   */
+  private async chooseRouting(
+    requestedAdapter?: string,
+    requestedModel?: string,
+  ): Promise<{ adapter: string; model: string; reason: string } | { error: string }> {
+    const runtimes = await this.db.rows<Row>(
+      `select name, capabilities from runtimes where status = 'online' order by last_seen desc`,
+    );
+
+    const ready = new Map<string, { runtimeName: string; models: string[] }>();
+    // Harness reports, keyed by harness id *and* adapter id, so a request for
+    // either name gets an accurate explanation.
+    const reported = new Map<string, { status: string; detail: string; hasAdapter: boolean }>();
+    for (const runtime of runtimes) {
+      const caps = (typeof runtime.capabilities === "string"
+        ? JSON.parse(runtime.capabilities)
+        : runtime.capabilities) ?? {};
+      const models: string[] = Array.isArray(caps.models) ? caps.models : [];
+      for (const adapter of Array.isArray(caps.adapters) ? caps.adapters : []) {
+        if (adapter === "scripted") continue;
+        if (!ready.has(adapter)) ready.set(adapter, { runtimeName: runtime.name, models });
+      }
+      for (const harness of Array.isArray(caps.harnesses) ? caps.harnesses : []) {
+        if (!harness?.id) continue;
+        const entry = {
+          status: String(harness.status ?? "missing"),
+          detail: String(harness.detail ?? ""),
+          hasAdapter: Boolean(harness.adapter),
+        };
+        reported.set(harness.id, entry);
+        if (harness.adapter) reported.set(harness.adapter, entry);
+      }
+    }
+
+    const defaultModel = (adapter: string, models: string[]): string =>
+      models.find((m) => m.startsWith(`${adapter}/`)) ?? `${adapter}/default`;
+
+    if (requestedAdapter) {
+      if (requestedAdapter === "scripted") {
+        return { adapter: "scripted", model: requestedModel ?? "scripted/deterministic", reason: "explicitly requested adapter" };
+      }
+      const target = ready.get(requestedAdapter);
+      if (!target) {
+        const seen = reported.get(requestedAdapter);
+        const available = Array.from(ready.keys());
+        const suffix = available.length ? ` (available: ${available.join(", ")})` : "";
+        if (seen?.status === "broken") {
+          return { error: `"${requestedAdapter}" is installed but unusable: ${seen.detail}` };
+        }
+        if (seen?.status === "ready" && !seen.hasAdapter) {
+          return { error: `"${requestedAdapter}" is detected on a runtime, but no adapter drives it yet${suffix}` };
+        }
+        return { error: `"${requestedAdapter}" is not installed on any online runtime${suffix}` };
+      }
+      return {
+        adapter: requestedAdapter,
+        model: requestedModel ?? defaultModel(requestedAdapter, target.models),
+        reason: `requested adapter, detected on ${target.runtimeName}`,
+      };
+    }
+
+    const [firstAdapter, firstTarget] = Array.from(ready.entries())[0] ?? [];
+    if (firstAdapter && firstTarget) {
+      // Prefer a harness over the platform's own test double.
+      const preferred = ready.has("opencode") ? "opencode" : firstAdapter;
+      const target = ready.get(preferred) ?? firstTarget;
+      return {
+        adapter: preferred,
+        model: defaultModel(preferred, target.models),
+        reason: `auto-routed to detected harness on ${target.runtimeName}`,
+      };
+    }
+
+    return { adapter: "scripted", model: "scripted/deterministic", reason: "no harness detected; using scripted adapter" };
+  }
+
+  private async createTask(payload: Record<string, any>, actorId: string): Promise<CommandResult> {
+    const project = await this.db.one<Row>(`select * from projects where id = $1`, [payload.projectId]);
+    if (!project) return { ok: false, error: "Unknown project" };
+
+    const { repo, repoPath } = await this.repoFor(payload.projectId);
+    const workstreamId = newId("ws");
+    const taskId = newId("task");
+    const runId = newId("run");
+    const branch = `agent/${slugify(payload.title)}-${workstreamId.slice(-5)}`;
+    const baseBranch = repo?.default_branch ?? "main";
+    const risk = payload.risk ?? "low";
+    const requiresApproval = payload.requiresApproval ?? (risk === "high" || risk === "critical");
+    const routing = await this.chooseRouting(payload.adapter, payload.model);
+    if ("error" in routing) return { ok: false, error: routing.error };
+    const { adapter, model, reason } = routing;
+
+    // A profile is harness-specific: importing a Claude config and running it
+    // through a different harness must fail here, not produce a confusing run.
+    let profileId: string | null = null;
+    if (payload.profileId) {
+      const profile = await profilePayload(this.db, payload.profileId);
+      if (!profile) return { ok: false, error: "Unknown harness profile" };
+      if (profile.harnessId !== adapter) {
+        return {
+          ok: false,
+          error: `Profile belongs to "${profile.harnessId}" but this task routes to "${adapter}"`,
+        };
+      }
+      profileId = payload.profileId;
+    }
+
+    if (repoPath) {
+      await this.repos.createWorktree({
+        repoPath,
+        worktreePath: this.repos.homePath(workstreamId),
+        branch,
+        baseRef: baseBranch,
+      });
+    }
+
+    await this.db.tx(async (tx) => {
+      await tx.rows(
+        `insert into workstreams (id, project_id, repo_id, title, objective, status, branch, base_branch)
+         values ($1,$2,$3,$4,$5,'queued',$6,$7)`,
+        [workstreamId, payload.projectId, repo?.id ?? null, payload.title, payload.objective ?? "", branch, baseBranch],
+      );
+      await tx.rows(
+        `insert into tasks (id, workstream_id, title, objective, risk, status, requires_approval, routing)
+         values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)`,
+        [
+          taskId,
+          workstreamId,
+          payload.title,
+          payload.objective ?? "",
+          risk,
+          "queued",
+          requiresApproval,
+          JSON.stringify({ adapter, model, policy: "default", reasons: ["single-user default routing"] }),
+        ],
+      );
+      await tx.rows(
+        `insert into runs (id, task_id, workstream_id, attempt, status, adapter, model, profile_id)
+         values ($1,$2,$3,1,$4,$5,$6,$7)`,
+        [runId, taskId, workstreamId, requiresApproval ? "pending_approval" : "queued", adapter, model, profileId],
+      );
+    });
+
+    const events: EventInput[] = [
+      {
+        type: "workstream.created",
+        payload: { projectId: payload.projectId, title: payload.title, goal: payload.objective ?? "", branch, baseBranch, repoId: repo?.id ?? "" },
+      },
+      {
+        type: "task.created",
+        payload: { taskId, title: payload.title, objective: payload.objective ?? "", risk, requiresApproval },
+      },
+      {
+        type: "routing.decided",
+        payload: {
+          taskId,
+          adapter,
+          model,
+          policy: "default",
+          reasons: [
+            ...(requiresApproval ? ["risk gate requires approval"] : []),
+            reason,
+          ],
+          overridden: false,
+        },
+      },
+    ];
+
+    if (requiresApproval) {
+      const approvalId = newId("apv");
+      await this.db.rows(
+        `insert into approvals (id, workstream_id, task_id, run_id, action, scope, status)
+         values ($1,$2,$3,$4,$5,$6::jsonb,'pending')`,
+        [approvalId, workstreamId, taskId, runId, "execute", JSON.stringify({ risk, objective: payload.objective ?? "" })],
+      );
+      events.push({
+        type: "approval.requested",
+        payload: {
+          approvalId,
+          action: "execute",
+          title: `Approve execution: ${payload.title}`,
+          detail: risk === "critical" ? "Production-impacting work requires a human gate." : "High-risk task requires a human gate.",
+          severity: risk === "critical" ? "urgent" : "normal",
+          scope: { risk, objective: payload.objective ?? "" },
+        },
+      });
+    } else {
+      events.push({ type: "run.queued", payload: { runId, taskId, attempt: 1, adapter, model } });
+    }
+
+    await this.store.append(workstreamId, events, actorId);
+
+    return {
+      ok: true,
+      result: { workstreamId, taskId, runId, requiresApproval, branch, adapter, model, profileId },
+    };
+  }
+
+  private async retryTask(runId: string, actorId: string): Promise<CommandResult> {
+    const run = await this.db.one<Row>(`select * from runs where id = $1`, [runId]);
+    if (!run) return { ok: false, error: "Unknown run" };
+    const task = await this.db.one<Row>(`select * from tasks where id = $1`, [run.task_id]);
+    if (!task) return { ok: false, error: "Unknown task" };
+
+    const nextRunId = newId("run");
+    await this.db.rows(
+      `insert into runs (id, task_id, workstream_id, attempt, status, adapter, model)
+       values ($1,$2,$3,$4,'queued',$5,$6)`,
+      [nextRunId, task.id, run.workstream_id, Number(run.attempt ?? 1) + 1, run.adapter, run.model],
+    );
+    await this.store.append(
+      run.workstream_id,
+      [
+        { type: "attention.resolved", payload: { dedupeKey: `run-failed:${runId}`, by: actorId } },
+        {
+          type: "run.queued",
+          payload: { runId: nextRunId, taskId: task.id, attempt: Number(run.attempt ?? 1) + 1, adapter: run.adapter, model: run.model ?? "" },
+        },
+      ],
+      actorId,
+    );
+    return { ok: true, result: { runId: nextRunId } };
+  }
+
+  private async cancelRun(runId: string, actorId: string): Promise<CommandResult> {
+    const run = await this.db.one<Row>(`select * from runs where id = $1`, [runId]);
+    if (!run) return { ok: false, error: "Unknown run" };
+    await this.db.rows(
+      `update runs set status = 'cancelled', finished_at = now() where id = $1 and status not in ('completed','failed','cancelled')`,
+      [runId],
+    );
+    this.hub?.cancelRun(runId);
+    await this.store.append(
+      run.workstream_id,
+      [{ type: "run.cancelled", payload: { runId, reason: "cancelled by user" } }],
+      actorId,
+    );
+    return { ok: true };
+  }
+
+  /**
+   * Chat with an agent.
+   *
+   * Harness CLIs here are one-shot, so a message is not a keystroke: it is the
+   * next turn. If a run is active the message is recorded and picked up when the
+   * run finishes; otherwise it starts a follow-up run on the same workstream,
+   * based on the workstream branch so previous work is in scope.
+   */
+  private async messageWorkstream(workstreamId: string, text: string, actorId: string): Promise<CommandResult> {
+    const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
+    if (!ws) return { ok: false, error: "Unknown workstream" };
+
+    const latest = await this.db.one<Row>(
+      `select * from runs where workstream_id = $1 order by created_at desc limit 1`,
+      [workstreamId],
+    );
+    const active = latest && ["pending_approval", "queued", "leased", "running"].includes(String(latest.status));
+
+    await this.store.append(
+      workstreamId,
+      [{ type: "user.message", payload: { runId: latest?.id ?? "", text } }],
+      actorId,
+    );
+
+    if (active) {
+      return { ok: true, result: { queued: true, workstreamId, note: "Recorded — applies when the current turn ends." } };
+    }
+
+    const started = await this.startContinuation(workstreamId, text, actorId);
+    return started.ok ? { ok: true, result: { ...started.result, queued: false } } : started;
+  }
+
+  /** Start a follow-up run in an existing workstream, reusing its adapter and profile. */
+  private async startContinuation(workstreamId: string, text: string, actorId: string): Promise<CommandResult> {
+    const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
+    if (!ws) return { ok: false, error: "Unknown workstream" };
+
+    const previous = await this.db.one<Row>(
+      `select * from runs where workstream_id = $1 order by created_at desc limit 1`,
+      [workstreamId],
+    );
+
+    const taskId = newId("task");
+    const runId = newId("run");
+    const adapter = previous?.adapter ?? "scripted";
+    const model = previous?.model ?? "scripted/deterministic";
+    const title = text.length > 70 ? `${text.slice(0, 67)}…` : text;
+
+    await this.db.tx(async (tx) => {
+      await tx.rows(
+        `insert into tasks (id, workstream_id, title, objective, risk, status, requires_approval, routing)
+         values ($1,$2,$3,$4,'low','queued',false,$5::jsonb)`,
+        [taskId, workstreamId, title, text, JSON.stringify({ adapter, model, policy: "continuation", reasons: ["follow-up message"] })],
+      );
+      await tx.rows(
+        `insert into runs (id, task_id, workstream_id, attempt, status, adapter, model, profile_id)
+         values ($1,$2,$3,1,'queued',$4,$5,$6)`,
+        [runId, taskId, workstreamId, adapter, model, previous?.profile_id ?? null],
+      );
+    });
+
+    await this.store.append(
+      workstreamId,
+      [
+        { type: "task.created", payload: { taskId, title, objective: text, risk: "low", requiresApproval: false } },
+        { type: "run.queued", payload: { runId, taskId, attempt: 1, adapter, model } },
+      ],
+      actorId,
+    );
+
+    return { ok: true, result: { workstreamId, taskId, runId } };
+  }
+
+  private async messageRun(runId: string, text: string, actorId: string): Promise<CommandResult> {
+    const run = await this.db.one<Row>(`select * from runs where id = $1`, [runId]);
+    if (!run) return { ok: false, error: "Unknown run" };
+    await this.store.append(run.workstream_id, [{ type: "user.message", payload: { runId, text } }], actorId);
+    return { ok: true };
+  }
+
+  private async resolveApproval(
+    approvalId: string,
+    decision: "approved" | "denied",
+    note: string | undefined,
+    actorId: string,
+  ): Promise<CommandResult> {
+    const approval = await this.db.one<Row>(`select * from approvals where id = $1`, [approvalId]);
+    if (!approval) return { ok: false, error: "Unknown approval" };
+    if (approval.status !== "pending") return { ok: false, error: "Approval already resolved" };
+
+    await this.db.rows(
+      `update approvals set status = $2, note = $3, resolved_at = now(), resolved_by = $4 where id = $1`,
+      [approvalId, decision, note ?? null, actorId],
+    );
+
+    const events: EventInput[] = [
+      { type: "approval.resolved", payload: { approvalId, decision, note } },
+    ];
+
+    if (decision === "approved") {
+      await this.db.rows(`update runs set status = 'queued' where id = $1`, [approval.run_id]);
+      events.push({
+        type: "run.queued",
+        payload: {
+          runId: approval.run_id,
+          taskId: approval.task_id,
+          attempt: 1,
+          adapter: "scripted",
+          model: "scripted/deterministic",
+        },
+      });
+    } else {
+      await this.db.rows(`update runs set status = 'cancelled', finished_at = now() where id = $1`, [approval.run_id]);
+      events.push({ type: "run.cancelled", payload: { runId: approval.run_id, reason: "approval denied" } });
+    }
+
+    await this.store.append(approval.workstream_id, events, actorId);
+    return { ok: true };
+  }
+
+  /**
+   * Push the workstream branch and open a reviewable change.
+   *
+   * The branch is pushed from the bare mirror, not from a worktree, so the
+   * reviewed commit is exactly the one the platform committed — there is no
+   * second working copy that could differ.
+   */
+  private async openChange(payload: Record<string, any>, actorId: string): Promise<CommandResult> {
+    const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [payload.workstreamId]);
+    if (!ws) return { ok: false, error: "Unknown workstream" };
+    if (ws.pr_url) return { ok: false, error: `A change request is already open: ${ws.pr_url}` };
+    if (!ws.repo_id) return { ok: false, error: "No repository linked to this workstream" };
+
+    const repo = await this.db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]);
+    if (!repo) return { ok: false, error: "Unknown repository" };
+    if (!repo.remote_url) {
+      return { ok: false, error: "This repository has no remote — add one to open a change request" };
+    }
+
+    const latestRun = await this.db.one<Row>(
+      `select * from runs where workstream_id = $1 order by created_at desc limit 1`,
+      [ws.id],
+    );
+    if (!latestRun || latestRun.status !== "completed") {
+      return { ok: false, error: "The latest run has not completed; there is nothing to review yet" };
+    }
+
+    const provider = await providerForRemote(repo.remote_url, payload.provider ?? repo.provider ?? null);
+    const status = await provider.detect();
+    if (!status.available) return { ok: false, error: `${provider.label} is unavailable: ${status.detail}` };
+    if (!status.capabilities.changeRequests) {
+      return { ok: false, error: `${provider.label} does not support change requests` };
+    }
+
+    const repoPath = this.repos.mirrorPath(repo.id);
+    try {
+      await provider.push(repoPath, ws.branch, repo.remote_url);
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+
+    const stats = (typeof ws.stats === "string" ? JSON.parse(ws.stats) : ws.stats) ?? {};
+    const body =
+      payload.body ??
+      [
+        ws.objective ? `${ws.objective}` : "",
+        "",
+        `**Run:** ${latestRun.summary ?? "completed"}`,
+        `**Diff:** ${stats.filesChanged ?? 0} files, +${stats.additions ?? 0} −${stats.deletions ?? 0}`,
+        `**Branch:** \`${ws.branch}\``,
+        "",
+        "_Opened by Autopilot._",
+      ]
+        .filter((line) => line !== undefined)
+        .join("\n");
+
+    let change;
+    try {
+      change = await provider.createChangeRequest({
+        repo: { slug: parseRepoSlug(repo.remote_url) ?? repo.name, remoteUrl: repo.remote_url },
+        head: ws.branch,
+        base: ws.base_branch,
+        title: payload.title ?? ws.title,
+        body,
+        draft: payload.draft,
+      });
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+
+    await this.store.append(
+      ws.id,
+      [
+        {
+          type: "change.opened",
+          payload: {
+            provider: change.provider,
+            number: change.number,
+            url: change.url,
+            head: ws.branch,
+            base: ws.base_branch,
+          },
+        },
+      ],
+      actorId,
+    );
+
+    return {
+      ok: true,
+      result: { provider: change.provider, number: change.number, url: change.url, branch: ws.branch },
+    };
+  }
+
+  /**
+   * Import an existing harness config directory as a named profile. Re-importing
+   * the same name refreshes the snapshot rather than creating a duplicate.
+   */
+  private async importHarnessProfile(payload: Record<string, any>): Promise<CommandResult> {
+    const result = await importProfile(this.db, {
+      harnessId: payload.harnessId,
+      sourcePath: payload.path,
+      name: payload.name,
+      settings: payload.settings,
+    });
+    if (!result.ok) return { ok: false, error: result.error ?? "Import failed" };
+    return {
+      ok: true,
+      result: { profile: result.profile, skipped: result.skipped ?? 0, truncated: result.truncated ?? false },
+    };
+  }
+
+  /** Register a repository: clone its mirror up front so failures are immediate. */
+  private async createProject(payload: Record<string, any>): Promise<CommandResult> {
+    const name = String(payload.name).trim();
+    const slug = slugify(name);
+    const existing = await this.db.one<Row>(`select id from projects where slug = $1`, [slug]);
+    if (existing) return { ok: false, error: `A project named "${name}" already exists` };
+
+    const projectId = newId("proj");
+    const repoId = newId("repo");
+    const remoteUrl: string | null = payload.remoteUrl?.trim() || null;
+    const provider = await providerForRemote(remoteUrl);
+    const defaultBranch = payload.defaultBranch ?? "main";
+
+    let repoPath = this.repos.mirrorPath(repoId);
+    if (remoteUrl) {
+      try {
+        repoPath = await this.repos.ensureMirror(repoId, remoteUrl);
+      } catch (err) {
+        const detail = err instanceof Error ? err.message.split("\n").slice(-3).join(" ") : String(err);
+        return { ok: false, error: `Could not clone ${remoteUrl}: ${detail}` };
+      }
+    }
+
+    await this.db.tx(async (tx) => {
+      await tx.rows(`insert into projects (id, name, slug) values ($1,$2,$3)`, [projectId, name, slug]);
+      await tx.rows(
+        `insert into repos (id, project_id, name, mirror_path, remote_url, default_branch)
+         values ($1,$2,$3,$4,$5,$6)`,
+        [repoId, projectId, name, repoPath, remoteUrl, defaultBranch],
+      );
+    });
+
+    return { ok: true, result: { projectId, repoId, provider: provider.id, remoteUrl } };
+  }
+
+  private async integrate(workstreamId: string, actorId: string): Promise<CommandResult> {
+    const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
+    if (!ws) return { ok: false, error: "Unknown workstream" };
+    if (!ws.repo_id) return { ok: false, error: "No repository linked to this workstream" };
+    const repo = await this.db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]);
+    if (!repo) return { ok: false, error: "Unknown repository" };
+
+    const repoPath = this.repos.mirrorPath(repo.id);
+    const { sha } = await this.repos.fastForward(repoPath, ws.branch, ws.base_branch);
+
+    await this.store.append(
+      workstreamId,
+      [{ type: "workstream.integrated", payload: { branch: ws.base_branch, sha } }],
+      actorId,
+    );
+    return { ok: true, result: { branch: ws.base_branch, sha } };
+  }
+
+  /** Called by the worker hub when a lease finishes. */
+  async completeRun(
+    runId: string,
+    status: "completed" | "failed" | "cancelled",
+    summary: string,
+    error: string | undefined,
+  ): Promise<void> {
+    const run = await this.db.one<Row>(`select * from runs where id = $1`, [runId]);
+    if (!run) return;
+    const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [run.workstream_id]);
+
+    let integrated = false;
+    let integrationError: string | null = null;
+    let diffstat: { files: number; additions: number; deletions: number } | undefined;
+
+    if (ws?.repo_id && run.branch && status === "completed") {
+      const repo = await this.db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]);
+      if (repo) {
+        const repoPath = this.repos.mirrorPath(repo.id);
+        try {
+          const diff = await this.repos.diff(repoPath, run.base_sha ?? ws.base_branch, run.branch);
+          diffstat = { files: diff.files, additions: diff.additions, deletions: diff.deletions };
+        } catch {
+          /* diff is advisory */
+        }
+        try {
+          await this.repos.mergeFastForward(this.repos.homePath(ws.id), run.branch);
+          integrated = true;
+        } catch (err) {
+          integrationError = err instanceof Error ? err.message : String(err);
+        }
+      }
+    }
+
+    await this.db.rows(
+      `update runs set status = $2, summary = $3, error = $4, finished_at = now() where id = $1`,
+      [runId, status, summary ?? "", error ?? integrationError ?? null],
+    );
+
+    const events: EventInput[] = [];
+    if (status === "completed") {
+      events.push({ type: "run.completed", payload: { runId, summary: summary ?? "", diffstat } });
+    } else if (status === "failed") {
+      events.push({ type: "run.failed", payload: { runId, error: error ?? integrationError ?? "Unknown failure" } });
+    } else {
+      events.push({ type: "run.cancelled", payload: { runId, reason: error ?? "cancelled" } });
+    }
+
+    await this.store.append(run.workstream_id, events, "worker");
+
+    // Messages sent while the agent was working become the next turn, so a
+    // steering comment is never silently dropped.
+    await this.applyQueuedMessages(run);
+  }
+
+  /** Start a follow-up turn for messages recorded after the run began. */
+  private async applyQueuedMessages(run: Row): Promise<void> {
+    const boundary = await this.db.one<Row>(
+      `select min(seq)::int as seq from events where run_id = $1`,
+      [run.id],
+    );
+    const since = Number(boundary?.seq ?? 0);
+    if (!since) return;
+
+    const pending = await this.db.rows<Row>(
+      `select payload from events
+        where workstream_id = $1 and type = 'user.message' and seq > $2
+        order by seq asc`,
+      [run.workstream_id, since],
+    );
+    if (pending.length === 0) return;
+
+    const text = pending
+      .map((row) => String((typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload)?.text ?? ""))
+      .filter(Boolean)
+      .join("\n\n");
+    if (!text) return;
+
+    await this.startContinuation(run.workstream_id, text, "user");
+  }
+
+  async runView(runId: string): Promise<Row | null> {
+    return this.db.one<Row>(`select * from runs where id = $1`, [runId]);
+  }
+
+  async touch(iso: unknown): Promise<string | null> {
+    return toIso(iso);
+  }
+}

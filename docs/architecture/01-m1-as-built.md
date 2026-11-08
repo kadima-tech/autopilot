@@ -1,0 +1,69 @@
+# M1 as built
+
+Mapping between [00-core-components.md](00-core-components.md) and what actually ships
+in M1, plus the decisions that were made while building it.
+
+## Status
+
+| # | Component | State | Notes |
+|---|---|---|---|
+| C1 | Domain & event model | **Done** | task/run/session split, `events` append-only, projections rebuilt by replay |
+| C2 | API + durable stream | **Done** | `POST /api/commands`, SSE with seq cursor, idempotency keys, boot reconcile |
+| C3 | Worker protocol | **Done** | enroll, capabilities, lease, heartbeat, **fencing epoch**, stall detection |
+| C4 | Harness adapter contract | **Done (one adapter verified)** | `scripted` verified end-to-end; `opencode` written, unverified in this environment |
+| C5 | Workstream + attention projection | **Done** | pure `project(events)`, dedupe keys, approval and failure/stall attention |
+| C6 | Workbench shell | **Done** | sidebar groups, project tabs, Monitor/Focus, ⌘K, diff, activity, persisted selection |
+| C7 | Worktree isolation & evidence | **Done** | bare mirror + per-run worktree + branch integration + diff |
+| C8 | Identity & approval gate | **Partial** | gate enforced in the command path; no identity/RBAC yet |
+| C9 | Routing slot | **Stub** | `routing.decided` recorded with a deterministic policy |
+
+Deferred by design: Jev, MCP, project cockpit, PR sync, previews, mobile, multi-account
+usage, Swarm/Portainer deployment.
+
+## Decisions taken during the build
+
+**PGlite instead of Docker Postgres.** The Docker daemon on this machine fails to write
+its containerd metadata store, so `docker compose up` cannot pull images. PGlite is
+Postgres 17 compiled to WASM and persists to `.data/pgdata`. The SQL is unchanged; set
+`DATABASE_URL` and the same schema runs against real Postgres through `pg`.
+
+**Worktree per run, not per workstream.** Git refuses two checkouts of one branch, so
+"multiple agents on one branch" is implemented as many run branches forked from the
+workstream branch and fast-forwarded back on completion. This is the only variant that
+stays correct when runs overlap.
+
+**Platform owns the commit.** Adapters are handed a directory and told not to commit;
+the runtime commits and reports the SHA. That keeps the branch topology independent of
+harness behaviour — which matters because some harnesses create their own worktrees.
+
+**Stalled is a first-class run state.** A lease that expires produces `run.stalled` and
+an urgent *Retry* attention, rather than a silent hang. The resurrected worker is fenced
+off and its writes are rejected (verified).
+
+**Boot rebuilds projections.** `rebuildAllWorkstreams()` replays the log at startup. It
+is cheap now and makes "derived state can be reconstructed" an operational property
+rather than an assertion.
+
+**Approval creates the run row up front.** `task.create` inserts the run in
+`pending_approval`, so a denial cancels a real run (a real event, a real state) instead
+of leaving a dangling task.
+
+## Verified end-to-end
+
+- create → lease → worktree → files written → `node --test` → commit → integrate → `ready_to_merge`
+- merge to main via compare-and-swap ref update; `main` advances
+- high risk → `pending_approval` → approve → run queues → completes
+- high risk → deny → run cancelled, workstream `cancelled`
+- worker frozen mid-run → lease expires → `run.stalled` + Retry attention
+- worker resumed → `stale lease epoch` rejection (fencing)
+- SSE reconnect from an old cursor → full replay, no gaps
+- research task → docs-only change, no code, still a first-class workstream
+
+## Next: M2
+
+1. **Verify the OpenCode adapter** on a machine where it can run, and record its event
+   fixtures as a conformance test.
+2. **Run comments** — the `run.message` command exists; the adapter ignores it. Wire it
+   through so "clarification needed" is a real two-way interaction.
+3. **Lease hand-back** — when a worker restarts, let it re-attach to runs whose worktree
+   it still owns instead of abandoning them.

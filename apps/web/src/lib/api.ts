@@ -1,0 +1,44 @@
+export async function postCommand(type: string, payload: unknown): Promise<{ ok: boolean; result?: any; error?: string }> {
+  const res = await fetch("/api/commands", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-idempotency-key": crypto.randomUUID(),
+    },
+    body: JSON.stringify({ type, payload }),
+  });
+  const json = await res.json().catch(() => ({ ok: false, error: "invalid response" }));
+  return json;
+}
+
+export interface DiffPayload {
+  patch: string;
+  files: number;
+  additions: number;
+  deletions: number;
+  commits: Array<{ sha: string; subject: string }>;
+  numstat?: Array<{ path: string; additions: number; deletions: number }>;
+  base?: string;
+  head?: string;
+  note?: string;
+}
+
+export async function fetchDiff(runId: string): Promise<DiffPayload> {
+  const res = await fetch(`/api/runs/${runId}/diff`);
+  if (!res.ok) return { patch: "", files: 0, additions: 0, deletions: 0, commits: [] };
+  return res.json();
+}
+
+export function relativeTime(iso: string): string {
+  const then = new Date(iso).getTime();
+  const diff = Date.now() - then;
+  if (Number.isNaN(diff)) return "";
+  const s = Math.round(diff / 1000);
+  if (s < 5) return "just now";
+  if (s < 60) return `${s}s ago`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m}m ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h}h ago`;
+  return `${Math.round(h / 24)}d ago`;
+}

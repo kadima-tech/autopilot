@@ -1,0 +1,302 @@
+import type { Server } from "node:http";
+import { WebSocket, WebSocketServer } from "ws";
+import type { ControlToWorker, EventInput, WorkerToControl } from "@autopilot/contracts";
+import { parseEvent } from "@autopilot/contracts";
+import type { Db } from "../db";
+import type { CommandService } from "./commands";
+import { newId } from "./commands";
+import { profilePayload } from "./harness-profiles";
+import type { RepoManager } from "./repo-manager";
+import type { EventStore } from "./store";
+
+type Row = Record<string, any>;
+
+interface Lease {
+  leaseId: string;
+  runId: string;
+  runtimeId: string;
+  epoch: number;
+  expiresAt: number;
+}
+
+const HEARTBEAT_MS = 5000;
+const LEASE_TTL_MS = 30000;
+
+/**
+ * C3 — the worker protocol.
+ *
+ * Lease + fencing token is the core of it: heartbeats alone cannot stop a
+ * resurrected worker from writing, so every write carries the lease epoch and
+ * the control plane rejects anything from a stale one.
+ */
+export class WorkerHub {
+  private wss: WebSocketServer | null = null;
+  private sockets = new Map<string, { runtimeId: string; ws: WebSocket; busy: boolean }>();
+  private leases = new Map<string, Lease>();
+  private inFlight = new Set<string>();
+  private timer: NodeJS.Timeout | null = null;
+
+  constructor(
+    private db: Db,
+    private store: EventStore,
+    private commands: CommandService,
+    private repos: RepoManager,
+  ) {}
+
+  attach(server: Server) {
+    this.wss = new WebSocketServer({ server, path: "/api/worker" });
+    this.wss.on("connection", (ws) => this.onConnection(ws));
+    this.timer = setInterval(() => void this.tick(), 400);
+  }
+
+  stop() {
+    if (this.timer) clearInterval(this.timer);
+    this.wss?.close();
+  }
+
+  cancelRun(runId: string) {
+    const lease = this.leases.get(runId);
+    if (!lease) return;
+    const entry = this.sockets.get(lease.runtimeId);
+    if (entry && entry.ws.readyState === WebSocket.OPEN) {
+      this.send(entry.ws, { type: "cancel", runId });
+    }
+  }
+
+  private send(ws: WebSocket, msg: ControlToWorker) {
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+  }
+
+  private async onConnection(ws: WebSocket) {
+    let runtimeId: string | null = null;
+
+    ws.on("message", async (raw: Buffer) => {
+      let msg: WorkerToControl;
+      try {
+        msg = JSON.parse(String(raw));
+      } catch {
+        return;
+      }
+      try {
+        if (msg.type === "hello") {
+          const runtime = await this.db.one<Row>(`select * from runtimes where id = $1`, [msg.runtimeId]);
+          if (!runtime || runtime.token !== msg.token) {
+            this.send(ws, { type: "error", message: "invalid runtime credentials" });
+            ws.close(4001, "unauthorized");
+            return;
+          }
+          runtimeId = msg.runtimeId;
+          await this.db.rows(
+            `update runtimes set status='online', last_seen=now(), host=$2, os=$3, arch=$4, capabilities=$5::jsonb, name=$6 where id=$1`,
+            [msg.runtimeId, msg.host, msg.os, msg.arch, JSON.stringify(msg.capabilities), msg.name],
+          );
+          this.sockets.set(msg.runtimeId, { runtimeId: msg.runtimeId, ws, busy: false });
+          this.send(ws, { type: "hello.ok", runtimeId: msg.runtimeId, heartbeatMs: HEARTBEAT_MS });
+          this.store.bus.emit("message", { kind: "runtime" });
+          return;
+        }
+        if (!runtimeId) return;
+
+        if (msg.type === "heartbeat") {
+          const lease = this.leases.get(msg.runId);
+          if (!lease || lease.leaseId !== msg.leaseId || lease.epoch !== msg.epoch) return;
+          lease.expiresAt = Date.now() + LEASE_TTL_MS;
+          await this.db.rows(`update leases set expires_at = now() + interval '30 seconds' where id = $1`, [lease.leaseId]);
+          await this.db.rows(`update runtimes set last_seen = now() where id = $1`, [runtimeId]);
+          return;
+        }
+
+        if (msg.type === "event") {
+          const lease = this.leases.get(msg.runId);
+          if (!lease || lease.leaseId !== msg.leaseId || lease.epoch !== msg.epoch || lease.runtimeId !== runtimeId) {
+            this.send(ws, { type: "error", message: `stale lease epoch for run ${msg.runId}` });
+            return;
+          }
+          const run = await this.db.one<Row>(`select * from runs where id = $1`, [msg.runId]);
+          if (!run) return;
+          const payload = { runId: msg.runId, ...(msg.event.payload as Record<string, unknown>) };
+          const event = parseEvent({ type: msg.event.type, payload });
+          await this.store.append(run.workstream_id, [event as EventInput], "worker");
+          return;
+        }
+
+        if (msg.type === "complete") {
+          const lease = this.leases.get(msg.runId);
+          if (!lease || lease.leaseId !== msg.leaseId || lease.epoch !== msg.epoch || lease.runtimeId !== runtimeId) {
+            this.send(ws, { type: "error", message: `stale lease epoch for run ${msg.runId}` });
+            return;
+          }
+          this.leases.delete(msg.runId);
+          await this.db.rows(`update leases set status = 'completed' where id = $1`, [lease.leaseId]);
+          const entry = this.sockets.get(runtimeId);
+          if (entry) entry.busy = false;
+          await this.commands.completeRun(msg.runId, msg.status, msg.summary ?? "", msg.error);
+          this.store.bus.emit("message", { kind: "runtime" });
+          return;
+        }
+      } catch (err) {
+        this.send(ws, { type: "error", message: err instanceof Error ? err.message : String(err) });
+      }
+    });
+
+    ws.on("close", async () => {
+      if (!runtimeId) return;
+      this.sockets.delete(runtimeId);
+      await this.db.rows(`update runtimes set status='offline' where id = $1`, [runtimeId]);
+      this.store.bus.emit("message", { kind: "runtime" });
+    });
+  }
+
+  private async tick() {
+    await this.expireLeases();
+    await this.dispatch().catch(() => undefined);
+  }
+
+  private async expireLeases() {
+    const now = Date.now();
+    for (const [runId, lease] of [...this.leases.entries()]) {
+      if (lease.expiresAt > now) continue;
+      this.leases.delete(runId);
+      const run = await this.db.one<Row>(`select * from runs where id = $1`, [runId]);
+      if (!run || run.status === "completed" || run.status === "failed" || run.status === "cancelled") continue;
+      await this.db.rows(`update leases set status = 'expired' where id = $1`, [lease.leaseId]);
+      await this.db.rows(`update runs set status = 'stalled' where id = $1`, [runId]);
+      const entry = this.sockets.get(lease.runtimeId);
+      if (entry) entry.busy = false;
+      await this.store.append(run.workstream_id, [{ type: "run.stalled", payload: { runId, reason: "lease expired — worker stopped heartbeating" } }], "system");
+      this.store.bus.emit("message", { kind: "runtime" });
+    }
+  }
+
+  private async dispatch() {
+    const worker = [...this.sockets.values()].find((s) => s.ws.readyState === WebSocket.OPEN && !s.busy);
+    if (!worker) return;
+
+    const runtime = await this.db.one<Row>(`select * from runtimes where id = $1`, [worker.runtimeId]);
+    const adapters: string[] = (runtime?.capabilities?.adapters as string[]) ?? [];
+
+    const candidates = await this.db.rows<Row>(
+      `select r.*, w.branch as ws_branch, w.base_branch as ws_base, w.id as ws_id, t.title as task_title,
+              t.objective as task_objective, t.risk as task_risk
+         from runs r
+         join workstreams w on w.id = r.workstream_id
+         join tasks t on t.id = r.task_id
+        where r.status = 'queued'
+        order by r.created_at asc
+        limit 5`,
+    );
+
+    for (const run of candidates) {
+      if (this.inFlight.has(run.id) || this.leases.has(run.id)) continue;
+      if (adapters.length > 0 && !adapters.includes(run.adapter)) continue;
+      this.inFlight.add(run.id);
+      worker.busy = true;
+      try {
+        await this.grant(worker, run);
+      } catch (err) {
+        worker.busy = false;
+        await this.db.rows(`update runs set status = 'failed', error = $2, finished_at = now() where id = $1`, [
+          run.id,
+          err instanceof Error ? err.message : String(err),
+        ]);
+        await this.store.append(
+          run.workstream_id,
+          [{ type: "run.failed", payload: { runId: run.id, error: `lease failed: ${err instanceof Error ? err.message : err}` } }],
+          "system",
+        );
+      } finally {
+        this.inFlight.delete(run.id);
+      }
+      return;
+    }
+  }
+
+  private async grant(worker: { runtimeId: string; ws: WebSocket }, run: Row) {
+    const wsId = run.workstream_id;
+    const shortRun = run.id.slice(-8);
+    const branch = `run/${shortRun}`;
+
+    let worktreePath: string | null = null;
+    let baseSha: string | null = null;
+    const project = await this.db.one<Row>(`select * from workstreams where id = $1`, [wsId]);
+    if (project?.repo_id) {
+      const repo = await this.db.one<Row>(`select * from repos where id = $1`, [project.repo_id]);
+      if (repo) {
+        const repoPath = repo.mirror_path;
+        baseSha = await this.repos.revParse(repoPath, run.ws_branch);
+        worktreePath = await this.repos.createWorktree({
+          repoPath,
+          worktreePath: this.repos.runPath(wsId, run.id),
+          branch,
+          baseRef: baseSha,
+        });
+        await this.db.rows(`insert into worktrees (id, workstream_id, run_id, path, branch, base_ref) values ($1,$2,$3,$4,$5,$6)`, [
+          newId("wt"),
+          wsId,
+          run.id,
+          worktreePath,
+          branch,
+          baseSha,
+        ]);
+      }
+    }
+
+    const profile = run.profile_id ? await profilePayload(this.db, run.profile_id) : null;
+
+    const epochRow = await this.db.one<Row>(`select coalesce(max(epoch),0)::int as e from leases where run_id = $1`, [run.id]);
+    const epoch = Number(epochRow?.e ?? 0) + 1;
+    const leaseId = newId("lease");
+
+    this.leases.set(run.id, {
+      leaseId,
+      runId: run.id,
+      runtimeId: worker.runtimeId,
+      epoch,
+      expiresAt: Date.now() + LEASE_TTL_MS,
+    });
+
+    await this.db.rows(`insert into leases (id, run_id, runtime_id, epoch, expires_at) values ($1,$2,$3,$4, now() + interval '30 seconds')`, [
+      leaseId,
+      run.id,
+      worker.runtimeId,
+      epoch,
+    ]);
+    await this.db.rows(
+      `update runs set status = 'leased', runtime_id = $2, branch = $3, worktree_path = $4, base_sha = $5, started_at = coalesce(started_at, now()) where id = $1`,
+      [run.id, worker.runtimeId, branch, worktreePath, baseSha],
+    );
+
+    await this.store.append(
+      wsId,
+      [{ type: "run.leased", payload: { runId: run.id, runtimeId: worker.runtimeId, epoch, branch, worktree: worktreePath ?? "" } }],
+      "system",
+    );
+
+    this.send(worker.ws, {
+      type: "lease",
+      leaseId,
+      epoch,
+      runId: run.id,
+      workstreamId: wsId,
+      adapter: run.adapter,
+      model: run.model ?? "",
+      task: { title: run.task_title, objective: run.task_objective, risk: run.task_risk },
+      // Config travels with the lease, not the run row: the worker materialises
+      // it fresh for every attempt.
+      profile: profile
+        ? {
+            configDirEnv: profile.configDirEnv,
+            subdir: profile.subdir,
+            files: profile.files,
+            settings: profile.settings ?? {},
+          }
+        : null,
+      workspace: {
+        path: worktreePath ?? "",
+        branch,
+        baseRef: run.ws_branch,
+        repoPath: worktreePath ? this.repos.mirrorPath(project!.repo_id) : "",
+      },
+    });
+  }
+}

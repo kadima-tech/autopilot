@@ -1,0 +1,37 @@
+import { remoteHost, type ChangeRequest, type ChangeRequestInput, type ProviderStatus, type RepoProvider } from "./types";
+
+/**
+ * The local mirror, as a provider.
+ *
+ * Integration without a forge is a fast-forward of `base_branch` inside the
+ * bare mirror — the behaviour the platform already had. Modelling it as a
+ * provider keeps "no remote configured" from becoming a special case in the
+ * command pipeline: the UI can always ask "where does this change go?" and get
+ * an honest answer.
+ */
+class LocalProvider implements RepoProvider {
+  id = "local";
+  label = "Local mirror";
+
+  async detect(): Promise<ProviderStatus> {
+    return {
+      id: this.id,
+      label: this.label,
+      available: true,
+      account: null,
+      host: remoteHost(null),
+      detail: "integrates by fast-forward; no remote or review step",
+      capabilities: { push: false, changeRequests: false },
+    };
+  }
+
+  async push(): Promise<void> {
+    throw new Error("the local mirror has no remote to push to");
+  }
+
+  async createChangeRequest(_input: ChangeRequestInput): Promise<ChangeRequest> {
+    throw new Error("the local mirror has no change requests — use Integrate to fast-forward into the base branch");
+  }
+}
+
+export const local = new LocalProvider();

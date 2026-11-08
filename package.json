@@ -1,0 +1,21 @@
+{
+  "name": "autopilot",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.21.0",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:api": "pnpm --filter @autopilot/api dev",
+    "dev:web": "pnpm --filter @autopilot/web dev",
+    "dev:worker": "pnpm --filter @autopilot/runtime-agent dev",
+    "typecheck": "pnpm -r typecheck",
+    "reset": "node scripts/reset.mjs",
+    "shot": "node scripts/shot.mjs",
+    "harnesses": "pnpm --filter @autopilot/runtime-agent harnesses"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "tsx": "^4.20.6",
+    "typescript": "^5.7.3"
+  }
+}

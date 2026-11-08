@@ -1,0 +1,565 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { StoredEvent, WorkstreamView } from "@autopilot/contracts";
+import { postCommand, relativeTime } from "../lib/api";
+import type { UiState } from "../lib/store";
+import { DiffView } from "./DiffView";
+import * as I from "./icons";
+
+type Tab = "activity" | "diff" | "plan" | "details";
+
+const STATUS_LABEL: Record<string, string> = {
+  queued: "Queued",
+  running: "Running",
+  needs_action: "Needs action",
+  ready_for_review: "Ready for review",
+  ready_to_merge: "Ready to merge",
+  done: "Merged",
+  failed: "Failed",
+  cancelled: "Cancelled",
+};
+
+function clock(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function EventIcon({ type }: { type: string }) {
+  if (type.startsWith("git.")) return <I.IconCommit size={14} />;
+  if (type.startsWith("test.")) return <I.IconCheck size={14} />;
+  if (type.startsWith("tool.")) return <I.IconTerminal size={14} />;
+  if (type.startsWith("file.")) return <I.IconFile size={14} />;
+  if (type.startsWith("approval") || type.startsWith("attention")) return <I.IconShield size={14} />;
+  if (type === "run.failed" || type === "run.stalled") return <I.IconAlert size={14} />;
+  if (type === "run.progress") return <I.IconClock size={14} />;
+  if (type === "workstream.integrated") return <I.IconBranch size={14} />;
+  return <I.IconChat size={14} />;
+}
+
+export function DetailPane({
+  state,
+  workstream,
+  onNewTask,
+}: {
+  state: UiState;
+  workstream: WorkstreamView | null;
+  onNewTask: () => void;
+}) {
+  const [tab, setTab] = useState<Tab>("activity");
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [sendNote, setSendNote] = useState<string | null>(null);
+  const [prBusy, setPrBusy] = useState(false);
+  const [prError, setPrError] = useState<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  const events = useMemo(
+    () => (workstream ? state.events.filter((e) => e.workstreamId === workstream.id) : []),
+    [state.events, workstream],
+  );
+
+  useEffect(() => {
+    const node = scrollRef.current;
+    if (node && tab === "activity") node.scrollTop = node.scrollHeight;
+  }, [events.length, tab]);
+
+  if (!workstream) {
+    return (
+      <section className="detail">
+        <div className="centered">
+          <div style={{ textAlign: "center" }}>
+            <div style={{ marginBottom: 8, color: "var(--dim)" }}>No workstream selected</div>
+            <button className="btn primary" onClick={onNewTask}>
+              New task
+            </button>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  const run = workstream.latestRun;
+  const approval = workstream.attentions.find((a) => a.kind === "approval");
+
+  const runActive = Boolean(run && ["running", "leased", "queued", "pending_approval"].includes(run.status));
+
+  const send = async () => {
+    const text = draft.trim();
+    if (!text || sending) return;
+    setSending(true);
+    setSendNote(null);
+    const res = await postCommand("workstream.message", { workstreamId: workstream.id, text });
+    setSending(false);
+    if (!res.ok) {
+      setSendNote(res.error ?? "Could not send");
+      return;
+    }
+    setDraft("");
+    setSendNote(res.result?.queued ? "Queued — the agent picks this up when the current turn ends." : null);
+  };
+
+  // A change request needs a finished run to review and a provider that can
+  // accept one. Everything else is explained rather than hidden.
+  const providers = state.providers.filter((p) => p.available && p.capabilities.changeRequests);
+  const project = state.projects.find((p) => p.id === workstream.projectId);
+  // A local-path "remote" is the mirror itself: there is nothing to push to.
+  const reviewable = Boolean(project?.hasRemote) && project?.provider !== "local";
+  const canOpenChange =
+    !workstream.prUrl && workstream.status === "ready_to_merge" && providers.length > 0 && reviewable;
+  const changeNoun = providers[0]?.id === "gitlab" ? "merge request" : "pull request";
+  const reviewHint = workstream.prUrl
+    ? ""
+    : workstream.status !== "ready_to_merge"
+      ? "Available once a run completes"
+      : !reviewable
+        ? "No review remote — this repo integrates locally"
+        : "No review provider configured";
+
+  const action = async () => {
+    if (approval?.approvalId) {
+      await postCommand("approval.resolve", { approvalId: approval.approvalId, decision: "approved" });
+      return;
+    }
+    if (workstream.status === "ready_to_merge") {
+      await postCommand("workstream.integrate", { workstreamId: workstream.id });
+      return;
+    }
+    if (run && (workstream.status === "running" || workstream.status === "needs_action")) {
+      await postCommand("run.cancel", { runId: run.id });
+      return;
+    }
+    if (run && workstream.status === "failed") {
+      await postCommand("task.retry", { runId: run.id });
+    }
+  };
+
+  const actionLabel = approval
+    ? "Approve"
+    : workstream.status === "ready_to_merge"
+      ? "Merge to main"
+      : workstream.status === "failed"
+        ? "Retry"
+        : workstream.status === "running"
+          ? "Cancel"
+          : null;
+
+  const steps = dedupeSteps(events);
+
+  return (
+    <section className="detail">
+      <div className="detail-head">
+        <div className="detail-title-row">
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="detail-title">{workstream.title}</div>
+            <div className="detail-sub">
+              <span className={`pill ${workstream.status}`}>{STATUS_LABEL[workstream.status] ?? workstream.status}</span>
+              <span className="sep">
+                <span className="mono">{workstream.branch}</span>
+              </span>
+              {run && (
+                <span className="sep">
+                  {run.adapter} / {run.model}
+                </span>
+              )}
+              {(workstream.stats.filesChanged > 0 || workstream.stats.testsPassed > 0) && (
+                <span className="sep">
+                  {workstream.stats.filesChanged} files{" "}
+                  <span style={{ color: "var(--green)" }}>+{workstream.stats.additions}</span>{" "}
+                  <span style={{ color: "var(--red)" }}>−{workstream.stats.deletions}</span>
+                </span>
+              )}
+              {workstream.stats.testsPassed + workstream.stats.testsFailed > 0 && (
+                <span className="sep">
+                  {workstream.stats.testsPassed} passed
+                  {workstream.stats.testsFailed > 0 ? `, ${workstream.stats.testsFailed} failed` : ""}
+                </span>
+              )}
+            </div>
+          </div>
+          {actionLabel && (
+            <button className="btn primary" onClick={() => void action()}>
+              {actionLabel}
+            </button>
+          )}
+        </div>
+
+        <div className="tabs-strip">
+          {(["activity", "diff", "plan", "details"] as Tab[]).map((t) => (
+            <button key={t} data-active={tab === t} onClick={() => setTab(t)}>
+              {t === "activity" ? "Activity" : t === "diff" ? "Changes" : t === "plan" ? "Plan" : "Details"}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="detail-body" ref={scrollRef}>
+        {workstream.status === "needs_action" && approval && (
+          <div className="banner">
+            <I.IconShield size={15} />
+            <span style={{ flex: 1 }}>
+              <strong>Approval required.</strong> {approval.detail || approval.title}
+            </span>
+            <button className="btn tiny primary" onClick={() => void postCommand("approval.resolve", { approvalId: approval.approvalId!, decision: "approved" })}>
+              Approve
+            </button>
+            <button className="btn tiny danger" onClick={() => void postCommand("approval.resolve", { approvalId: approval.approvalId!, decision: "denied" })}>
+              Deny
+            </button>
+          </div>
+        )}
+
+        {tab === "activity" && (
+          <div className="timeline">
+            {events.length === 0 && <div className="hint">Waiting for the first event…</div>}
+            {events.map((event) => (
+              <div className="tl-item" key={event.seq}>
+                <div className="tl-gutter">
+                  <EventIcon type={event.type} />
+                </div>
+                <div className="tl-content">{renderEvent(event)}</div>
+                <span className="tl-time">{clock(event.createdAt)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {tab === "diff" && <DiffView runId={run?.id ?? null} patchKey={workstream.updatedAt} />}
+
+        {tab === "plan" && (
+          <div>
+            {steps.length === 0 && <div className="hint">No plan recorded yet — the adapter reports steps as it works.</div>}
+            {steps.map((step) => {
+              const done = workstream.status === "ready_to_merge" || workstream.status === "done" || step.index < (workstream.stats.stepsDone ?? 0);
+              return (
+                <div key={step.index} className={`plan-step ${done ? "done" : ""}`}>
+                  <span className="plan-num">{done ? "✓" : step.index}</span>
+                  <span className="plan-text">{step.message}</span>
+                </div>
+              );
+            })}
+            <div style={{ marginTop: 16 }} className="hint">
+              {workstream.stats.stepsDone} of {workstream.stats.stepsTotal || "?"} steps reported complete.
+            </div>
+          </div>
+        )}
+
+        {tab === "details" && (
+          <dl className="kv">
+            <dt>Workstream</dt>
+            <dd>{workstream.id}</dd>
+            <dt>Project</dt>
+            <dd>{state.projects.find((p) => p.id === workstream.projectId)?.name ?? workstream.projectId}</dd>
+            <dt>Branch</dt>
+            <dd>{workstream.branch}</dd>
+            <dt>Base</dt>
+            <dd>{workstream.baseBranch}</dd>
+            <dt>Run</dt>
+            <dd>{run?.id ?? "—"}</dd>
+            <dt>Adapter</dt>
+            <dd>{run?.adapter ?? "—"}</dd>
+            <dt>Model</dt>
+            <dd>{run?.model ?? "—"}</dd>
+            <dt>Runtime</dt>
+            <dd>{run?.runtimeId ?? "—"}</dd>
+            <dt>Worktree</dt>
+            <dd>{run?.worktreePath ?? "—"}</dd>
+            <dt>Attempts</dt>
+            <dd>{workstream.runCount}</dd>
+            <dt>Created</dt>
+            <dd>{relativeTime(workstream.createdAt)}</dd>
+
+            <dt>Review</dt>
+            <dd>
+              {workstream.prUrl ? (
+                <a href={workstream.prUrl} target="_blank" rel="noreferrer" className="pr-link">
+                  {workstream.prProvider === "gitlab" ? "Merge request" : "Pull request"}
+                  {workstream.prNumber ? ` #${workstream.prNumber}` : ""} ↗
+                </a>
+              ) : canOpenChange ? (
+                <button
+                  className="btn"
+                  disabled={prBusy}
+                  onClick={async () => {
+                    setPrBusy(true);
+                    setPrError(null);
+                    const res = await postCommand("workstream.openChange", { workstreamId: workstream.id });
+                    setPrBusy(false);
+                    if (!res.ok) setPrError(res.error ?? "Could not open the change request.");
+                  }}
+                >
+                  {prBusy ? "Opening…" : `Open ${changeNoun}`}
+                </button>
+              ) : (
+                <span className="hint">{reviewHint}</span>
+              )}
+            </dd>
+
+            <dt>Providers</dt>
+            <dd>
+              {state.providers.length === 0
+                ? "—"
+                : state.providers.map((p) => (
+                    <div key={p.id} className="provider-line">
+                      <span className={`status-dot ${p.available ? "green" : "dim"}`} style={{ marginTop: 0 }} />
+                      <span>{p.label}</span>
+                      <span className="hint">{p.available ? (p.account ?? "available") : p.detail}</span>
+                    </div>
+                  ))}
+            </dd>
+
+            {prError && (
+              <dd style={{ gridColumn: "1 / -1" }}>
+                <span className="error-text">{prError}</span>
+              </dd>
+            )}
+          </dl>
+        )}
+      </div>
+
+      {/* Chat is the steering surface: one message = one turn, since the
+          harness CLIs are one-shot rather than interactive. */}
+      <div className="composer">
+        <textarea
+          value={draft}
+          placeholder={runActive ? "Steer this run — sent when the current turn ends…" : "Message the agent…"}
+          rows={2}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              void send();
+            }
+          }}
+        />
+        <div className="composer-actions">
+          {sendNote && <span className="hint">{sendNote}</span>}
+          <span className="grow" />
+          <button className="btn primary" disabled={sending || !draft.trim()} onClick={() => void send()}>
+            {sending ? "Sending…" : "Send"}
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function dedupeSteps(events: StoredEvent[]): Array<{ index: number; message: string }> {
+  const seen = new Map<number, string>();
+  for (const event of events) {
+    if (event.type !== "run.progress") continue;
+    const payload = event.payload as Record<string, any>;
+    const step = Number(payload.step ?? 0);
+    if (!step) continue;
+    seen.set(step, String(payload.message ?? ""));
+  }
+  return [...seen.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([index, message]) => ({ index, message }));
+}
+
+function renderEvent(event: StoredEvent) {
+  const p = event.payload as Record<string, any>;
+
+  switch (event.type) {
+    case "workstream.created":
+      return (
+        <div className="event-line">
+                    <span>
+            Workstream created on <span className="mono">{p.branch}</span>
+          </span>
+        </div>
+      );
+    case "task.created":
+      return (
+        <div className="event-line">
+                    <span>
+            Task created <span style={{ color: "var(--faint)" }}>· {p.risk} risk</span>
+          </span>
+        </div>
+      );
+    case "routing.decided":
+      return (
+        <div className="event-line">
+                    <span>
+            Routed to <span className="mono">{p.adapter}</span> / <span className="mono">{p.model}</span>
+          </span>
+        </div>
+      );
+    case "run.queued":
+      return (
+        <div className="event-line">
+                    <span>Run queued (attempt {p.attempt})</span>
+        </div>
+      );
+    case "run.leased":
+      return (
+        <div className="event-line">
+                    <span>
+            Leased to <span className="mono">{p.runtimeId}</span> · epoch {p.epoch}
+          </span>
+        </div>
+      );
+    case "run.started":
+      return (
+        <div className="event-line">
+                    <span>Run started</span>
+        </div>
+      );
+    case "run.progress":
+      return (
+        <div className="progress-line">
+                    <span>{p.message}</span>
+          {typeof p.step === "number" && typeof p.total === "number" && (
+            <>
+              <span className="progress-bar">
+                <span style={{ width: `${Math.min(100, (p.step / p.total) * 100)}%` }} />
+              </span>
+              <span className="mono">
+                {p.step}/{p.total}
+              </span>
+            </>
+          )}
+        </div>
+      );
+    case "agent.message":
+      return (
+        <div>
+                    <div className="msg"><RichText text={p.text} /></div>
+        </div>
+      );
+    case "user.message":
+      return (
+        <div className="event-line chat-user">
+          <span className="chat-badge">You</span>
+          <span style={{ whiteSpace: "pre-wrap" }}>{String(p.text)}</span>
+        </div>
+      );
+    case "tool.call":
+      return (
+        <div>
+                    <div className="tool-line">
+            <span style={{ color: p.ok ? "var(--green)" : "var(--red)" }}>{p.ok ? "✓" : "✕"}</span>
+            <span>{p.name}</span>
+            {p.output ? <span style={{ color: "var(--faint)" }}>{String(p.output).split("\n").length} lines</span> : null}
+          </div>
+        </div>
+      );
+    case "file.changed":
+      return (
+        <div className="event-line">
+                    <span className="mono">{p.path}</span>
+          <span style={{ color: "var(--green)" }}>+{p.additions}</span>
+          <span style={{ color: "var(--red)" }}>−{p.deletions}</span>
+        </div>
+      );
+    case "git.commit":
+      return (
+        <div>
+                    <span className="commit-line">
+            <I.IconCommit size={13} />
+            <span style={{ color: "var(--faint)" }}>{p.sha.slice(0, 7)}</span>
+            {p.subject}
+          </span>
+        </div>
+      );
+    case "test.result":
+      return (
+        <div>
+                    <div className={`test-line ${p.status}`}>{p.name}</div>
+        </div>
+      );
+    case "run.completed":
+      return (
+        <div>
+                    <div className="msg" style={{ color: "var(--text)" }}>
+            <RichText text={p.summary || "Run completed."} />
+          </div>
+        </div>
+      );
+    case "run.failed":
+      return (
+        <div>
+                    <div className="msg" style={{ color: "var(--red)" }}>
+            {p.error}
+          </div>
+        </div>
+      );
+    case "run.stalled":
+      return (
+        <div>
+                    <div className="msg" style={{ color: "var(--amber)" }}>
+            Stalled: {p.reason}
+          </div>
+        </div>
+      );
+    case "run.cancelled":
+      return (
+        <div className="event-line">
+                    <span>Cancelled {p.reason ? `· ${p.reason}` : ""}</span>
+        </div>
+      );
+    case "approval.requested":
+      return (
+        <div className="event-line">
+                    <span style={{ color: "var(--amber)" }}>{p.title}</span>
+        </div>
+      );
+    case "approval.resolved":
+      return (
+        <div className="event-line">
+                    <span>Approval {p.decision}</span>
+        </div>
+      );
+    case "attention.resolved":
+      return (
+        <div className="event-line">
+                    <span style={{ color: "var(--faint)" }}>Attention resolved · {p.dedupeKey}</span>
+        </div>
+      );
+    case "change.opened":
+      return (
+        <div className="event-line">
+          <span>
+            Opened{" "}
+            <a href={String(p.url)} target="_blank" rel="noreferrer" className="pr-link">
+              {String(p.provider) === "gitlab" ? "merge request" : "pull request"} #{String(p.number)}
+            </a>{" "}
+            <span style={{ color: "var(--faint)" }}>
+              {String(p.head)} → {String(p.base)}
+            </span>
+          </span>
+        </div>
+      );
+    case "workstream.integrated":
+      return (
+        <div className="event-line">
+                    <span style={{ color: "var(--green)" }}>
+            Merged into <span className="mono">{p.branch}</span>
+          </span>
+        </div>
+      );
+    default:
+      return (
+        <div className="event-line">
+                    <span className="mono">{event.type}</span>
+        </div>
+      );
+  }
+}
+
+function RichText({ text }: { text: string }) {
+  const parts = String(text).split(/(`[^`]+`)/g);
+  return (
+    <>
+      {parts.map((part, index) =>
+        part.startsWith("`") && part.endsWith("`") && part.length > 2 ? (
+          <code key={index} className="inline-code">
+            {part.slice(1, -1)}
+          </code>
+        ) : (
+          <span key={index}>{part}</span>
+        ),
+      )}
+    </>
+  );
+}

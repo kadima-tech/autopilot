@@ -1,0 +1,279 @@
+import { useState } from "react";
+import type { HarnessProfile, HarnessSettingField, HarnessView } from "@autopilot/contracts";
+import { postCommand, relativeTime } from "../lib/api";
+import { store } from "../lib/store";
+import * as I from "./icons";
+
+/**
+ * Harness settings.
+ *
+ * Importing is discovery-led: anything already on disk that looks like a config
+ * for this harness is offered as one click, because that is how people actually
+ * keep several identities (one config dir per account). A manual path stays
+ * available for anything detection cannot guess.
+ */
+export function HarnessPanel({ harness }: { harness: HarnessView }) {
+  const [path, setPath] = useState("");
+  const [name, setName] = useState("");
+  const [newName, setNewName] = useState("");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState<Record<string, unknown>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const close = () => store.set({ harnessOpen: null });
+
+  const importFrom = async (source: string, label?: string) => {
+    if (!source.trim()) {
+      setError("A path is required.");
+      return;
+    }
+    setBusy(source);
+    setError(null);
+    setNotice(null);
+    const res = await postCommand("harness.profile.import", {
+      harnessId: harness.id,
+      path: source.trim(),
+      name: label,
+    });
+    setBusy(null);
+    if (!res.ok) {
+      setError(res.error ?? "Import failed");
+      return;
+    }
+    const skipped = Number(res.result?.skipped ?? 0);
+    setNotice(
+      `Imported ${res.result?.profile?.name ?? label ?? source} · ${res.result?.profile?.fileCount ?? 0} files` +
+        (skipped ? ` · ${skipped} skipped` : "") +
+        (res.result?.truncated ? " · truncated by size limits" : ""),
+    );
+    await store.refreshHarnesses();
+  };
+
+  const startEdit = (profile: HarnessProfile) => {
+    setEditing(profile.id);
+    setDraft({ ...profile.settings });
+    setError(null);
+    setNotice(null);
+  };
+
+  const saveSettings = async (profile: HarnessProfile) => {
+    setBusy(profile.id);
+    setError(null);
+    const res = await postCommand("harness.profile.update", { profileId: profile.id, settings: draft });
+    setBusy(null);
+    if (!res.ok) {
+      setError(res.error ?? "Could not save settings");
+      return;
+    }
+    setEditing(null);
+    setNotice(`Saved settings for ${profile.name}`);
+    await store.refreshHarnesses();
+  };
+
+  const createBare = async () => {
+    if (!newName.trim()) {
+      setError("A name is required for a settings-only configuration.");
+      return;
+    }
+    setBusy("new");
+    setError(null);
+    const res = await postCommand("harness.profile.create", { harnessId: harness.id, name: newName.trim() });
+    setBusy(null);
+    if (!res.ok) {
+      setError(res.error ?? "Could not create the configuration");
+      return;
+    }
+    setNewName("");
+    setNotice(`Created ${res.result?.profile?.name} — edit it to set options.`);
+    await store.refreshHarnesses();
+  };
+
+  const remove = async (profile: HarnessProfile) => {
+    setBusy(profile.id);
+    setError(null);
+    const res = await postCommand("harness.profile.delete", { profileId: profile.id });
+    setBusy(null);
+    if (!res.ok) {
+      setError(res.error ?? "Could not remove the profile");
+      return;
+    }
+    await store.refreshHarnesses();
+  };
+
+  const available = harness.configCandidates.filter((c) => !c.alreadyImported);
+
+  const field = (f: HarnessSettingField, value: unknown, onChange: (v: unknown) => void) => {
+    if (f.type === "boolean") {
+      return (
+        <label className="setting-row" key={f.key} title={f.help}>
+          <input type="checkbox" checked={Boolean(value)} onChange={(e) => onChange(e.target.checked)} />
+          <span>
+            <span className="setting-label">{f.label}</span>
+            {f.help && <span className="hint">{f.help}</span>}
+          </span>
+        </label>
+      );
+    }
+    if (f.type === "select") {
+      return (
+        <div className="setting-row" key={f.key} title={f.help}>
+          <span className="setting-label">{f.label}</span>
+          <select value={String(value ?? "")} onChange={(e) => onChange(e.target.value)}>
+            <option value="">(default)</option>
+            {(f.options ?? []).map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </select>
+        </div>
+      );
+    }
+    return (
+      <div className="setting-row" key={f.key} title={f.help}>
+        <span className="setting-label">{f.label}</span>
+        <input
+          type={f.type === "number" ? "number" : "text"}
+          value={String(value ?? "")}
+          placeholder={f.placeholder ?? ""}
+          onChange={(e) => onChange(f.type === "number" ? Number(e.target.value) : e.target.value)}
+        />
+      </div>
+    );
+  };
+
+  return (
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <div className="modal wide" role="dialog" aria-label={`${harness.name} settings`}>
+        <div className="modal-head">
+          <span>{harness.name} — harness settings</span>
+          <button className="icon-btn" onClick={close} aria-label="Close">
+            ×
+          </button>
+        </div>
+
+        <div className="modal-body">
+          <div className="harness-meta">
+            <span className={`status-dot ${harness.status === "ready" ? "green" : harness.status === "broken" ? "amber" : "dim"}`} style={{ marginTop: 0 }} />
+            <span>
+              {harness.status}
+              {harness.version ? ` · v${harness.version}` : ""}
+              {harness.adapter ? ` · adapter: ${harness.adapter}` : " · no adapter yet"}
+            </span>
+          </div>
+          {harness.path && <div className="hint mono-small">{harness.path}</div>}
+
+          <h3 className="section-title">Configurations</h3>
+          {harness.profiles.length === 0 ? (
+            <div className="empty-note">None imported yet.</div>
+          ) : (
+            <div className="profile-list">
+              {harness.profiles.map((profile) => (
+                <div className="profile-row" key={profile.id}>
+                  <span className="row-body">
+                    <span className="row-title">{profile.name}</span>
+                    <span className="row-sub">
+                      {profile.fileCount} files
+                      {profile.configDirEnv ? ` · sets ${profile.configDirEnv}` : " · no config env"}
+                      {profile.sourcePath ? ` · ${profile.sourcePath}` : ""}
+                    </span>
+                  </span>
+                  <span className="hint">{relativeTime(profile.createdAt)}</span>
+                  <button className="btn small" onClick={() => (editing === profile.id ? setEditing(null) : startEdit(profile))}>
+                    {editing === profile.id ? "Close" : "Settings"}
+                  </button>
+                  <button className="icon-btn" disabled={busy === profile.id} onClick={() => void remove(profile)} title="Remove">
+                    <I.IconX size={13} />
+                  </button>
+                  {editing === profile.id && (
+                    <div className="settings-form">
+                      {harness.settingsFields.map((f) =>
+                        field(f, draft[f.key] ?? f.default ?? "", (v) => setDraft({ ...draft, [f.key]: v })),
+                      )}
+                      <div className="settings-actions">
+                        <button className="btn primary" disabled={busy === profile.id} onClick={() => void saveSettings(profile)}>
+                          Save
+                        </button>
+                        <span className="hint">Options are passed to the harness on every run using this configuration.</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <h3 className="section-title">Found on this machine</h3>
+          {available.length === 0 ? (
+            <div className="empty-note">
+              {harness.configCandidates.length > 0 ? "All discovered configs are already imported." : "No configs discovered."}
+            </div>
+          ) : (
+            <div className="profile-list">
+              {available.map((candidate) => (
+                <div className="profile-row" key={candidate.path}>
+                  <span className="row-body">
+                    <span className="row-title">{candidate.label}</span>
+                    <span className="row-sub mono-small">
+                      {candidate.path} · {candidate.files} entries
+                    </span>
+                  </span>
+                  <button className="btn" disabled={busy === candidate.path} onClick={() => void importFrom(candidate.path, candidate.label)}>
+                    {busy === candidate.path ? "Importing…" : "Import"}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <h3 className="section-title">New configuration (settings only)</h3>
+          <div className="field-row">
+            <input
+              value={newName}
+              placeholder="e.g. bypass-permissions"
+              onChange={(e) => setNewName(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && void createBare()}
+            />
+            <button className="btn" disabled={busy === "new"} onClick={() => void createBare()}>
+              Create
+            </button>
+          </div>
+          <div className="hint" style={{ marginTop: 6 }}>
+            Uses the machine's ambient config; only the options below differ. Then set its options.
+          </div>
+
+          <h3 className="section-title">Import another path</h3>
+          <div className="field-row">
+            <input
+              value={path}
+              placeholder="/Users/you/.claude-other"
+              onChange={(e) => setPath(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && void importFrom(path, name || undefined)}
+            />
+            <input
+              value={name}
+              placeholder="Name (optional)"
+              style={{ maxWidth: 180 }}
+              onChange={(e) => setName(e.target.value)}
+            />
+            <button className="btn primary" disabled={busy === path} onClick={() => void importFrom(path, name || undefined)}>
+              Import
+            </button>
+          </div>
+
+          <div className="hint" style={{ marginTop: 10 }}>
+            Only configuration is captured (settings, memory files, agent/skill definitions) — never session
+            data or credential files. A profile is a snapshot: files are copied at import time and delivered per run
+            {harness.profiles[0]?.configDirEnv ? `, with ${harness.profiles[0].configDirEnv} pointed at them` : ""}.
+            Re-importing the same name refreshes it.
+          </div>
+
+          {notice && <div className="notice-text">{notice}</div>}
+          {error && <div className="error-text">{error}</div>}
+        </div>
+      </div>
+    </div>
+  );
+}

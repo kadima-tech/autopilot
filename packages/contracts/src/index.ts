@@ -1,0 +1,819 @@
+import { z } from "zod";
+
+export const Id = z.string().min(1);
+export const Risk = z.enum(["low", "medium", "high", "critical"]);
+export type Risk = z.infer<typeof Risk>;
+
+export const WorkstreamStatus = z.enum([
+  "queued",
+  "running",
+  "needs_action",
+  "ready_for_review",
+  "ready_to_merge",
+  "done",
+  "failed",
+  "cancelled",
+]);
+export type WorkstreamStatus = z.infer<typeof WorkstreamStatus>;
+
+export const RunStatus = z.enum([
+  "pending_approval",
+  "queued",
+  "leased",
+  "running",
+  "completed",
+  "failed",
+  "cancelled",
+  "stalled",
+]);
+export type RunStatus = z.infer<typeof RunStatus>;
+
+export const Severity = z.enum(["urgent", "normal", "low"]);
+export const AttentionAction = z.enum(["approve", "answer", "inspect", "retry", "merge"]);
+
+/* ------------------------------------------------------------------ */
+/* Events                                                              */
+/* ------------------------------------------------------------------ */
+
+const diffstat = z.object({
+  files: z.number(),
+  additions: z.number(),
+  deletions: z.number(),
+});
+
+export const EventPayloads = {
+  "workstream.created": z.object({
+    projectId: Id,
+    title: z.string(),
+    goal: z.string().default(""),
+    branch: z.string(),
+    baseBranch: z.string(),
+    repoId: Id,
+  }),
+  "task.created": z.object({
+    taskId: Id,
+    title: z.string(),
+    objective: z.string().default(""),
+    risk: Risk,
+    requiresApproval: z.boolean().default(false),
+  }),
+  "routing.decided": z.object({
+    taskId: Id,
+    adapter: z.string(),
+    model: z.string(),
+    policy: z.string(),
+    reasons: z.array(z.string()).default([]),
+    overridden: z.boolean().default(false),
+  }),
+  "approval.requested": z.object({
+    approvalId: Id,
+    action: z.string(),
+    title: z.string(),
+    detail: z.string().default(""),
+    severity: Severity.default("normal"),
+    scope: z.record(z.string(), z.unknown()).default({}),
+  }),
+  "approval.resolved": z.object({
+    approvalId: Id,
+    decision: z.enum(["approved", "denied"]),
+    note: z.string().optional(),
+  }),
+  "run.queued": z.object({
+    runId: Id,
+    taskId: Id,
+    attempt: z.number().default(1),
+    adapter: z.string(),
+    model: z.string(),
+  }),
+  "run.leased": z.object({
+    runId: Id,
+    runtimeId: Id,
+    epoch: z.number(),
+    branch: z.string(),
+    worktree: z.string(),
+  }),
+  "run.started": z.object({ runId: Id, adapter: z.string(), model: z.string() }),
+  "run.progress": z.object({
+    runId: Id,
+    message: z.string(),
+    step: z.number().optional(),
+    total: z.number().optional(),
+  }),
+  "agent.message": z.object({
+    runId: Id,
+    text: z.string(),
+    final: z.boolean().default(false),
+  }),
+  "tool.call": z.object({
+    runId: Id,
+    name: z.string(),
+    args: z.record(z.string(), z.unknown()).default({}),
+    ok: z.boolean().default(true),
+    output: z.string().default(""),
+  }),
+  "file.changed": z.object({
+    runId: Id,
+    path: z.string(),
+    additions: z.number().default(0),
+    deletions: z.number().default(0),
+  }),
+  "git.commit": z.object({
+    runId: Id,
+    sha: z.string(),
+    subject: z.string(),
+    branch: z.string(),
+  }),
+  "test.result": z.object({
+    runId: Id,
+    name: z.string(),
+    status: z.enum(["passed", "failed", "skipped"]),
+    detail: z.string().default(""),
+  }),
+  "run.completed": z.object({
+    runId: Id,
+    summary: z.string().default(""),
+    diffstat: diffstat.optional(),
+  }),
+  "run.failed": z.object({ runId: Id, error: z.string() }),
+  "run.stalled": z.object({ runId: Id, reason: z.string().default("lease expired") }),
+  "user.message": z.object({ runId: Id, text: z.string() }),
+  "run.cancelled": z.object({ runId: Id, reason: z.string().default("") }),
+  "workstream.integrated": z.object({
+    branch: z.string(),
+    sha: z.string().default(""),
+  }),
+  "change.opened": z.object({
+    provider: z.string(),
+    number: z.number(),
+    url: z.string(),
+    head: z.string(),
+    base: z.string(),
+  }),
+  "attention.resolved": z.object({
+    dedupeKey: z.string(),
+    by: z.string().optional(),
+  }),
+} as const;
+
+export type EventType = keyof typeof EventPayloads;
+
+export type EventInput =
+  | {
+      [K in EventType]: {
+        type: K;
+        payload: z.infer<(typeof EventPayloads)[K]>;
+        workstreamId?: string;
+        runId?: string;
+      };
+    }[EventType];
+
+export const StoredEvent = z.object({
+  seq: z.number(),
+  workstreamId: z.string().nullable(),
+  runId: z.string().nullable(),
+  type: z.string(),
+  payload: z.record(z.string(), z.unknown()),
+  actorId: z.string(),
+  createdAt: z.string(),
+});
+export type StoredEvent = z.infer<typeof StoredEvent>;
+
+export function parseEvent(input: { type: string; payload: unknown }): EventInput {
+  const schema = (EventPayloads as Record<string, z.ZodTypeAny>)[input.type];
+  if (!schema) throw new Error(`Unknown event type: ${input.type}`);
+  return { type: input.type, payload: schema.parse(input.payload ?? {}) } as EventInput;
+}
+
+/* ------------------------------------------------------------------ */
+/* Commands                                                            */
+/* ------------------------------------------------------------------ */
+
+export const CommandPayloads = {
+  "task.create": z.object({
+    projectId: Id,
+    title: z.string().min(1, "Title is required"),
+    objective: z.string().default(""),
+    risk: Risk.default("low"),
+    adapter: z.string().optional(),
+    model: z.string().optional(),
+    profileId: z.string().optional(),
+    requiresApproval: z.boolean().optional(),
+  }),
+  "task.retry": z.object({ runId: Id }),
+  "run.cancel": z.object({ runId: Id }),
+  "run.message": z.object({ runId: Id, text: z.string().min(1) }),
+  "workstream.message": z.object({ workstreamId: Id, text: z.string().min(1) }),
+  "approval.resolve": z.object({
+    approvalId: Id,
+    decision: z.enum(["approved", "denied"]),
+    note: z.string().optional(),
+  }),
+  "workstream.integrate": z.object({ workstreamId: Id }),
+  "workstream.openChange": z.object({
+    workstreamId: Id,
+    provider: z.string().optional(),
+    title: z.string().optional(),
+    body: z.string().optional(),
+    draft: z.boolean().optional(),
+  }),
+  "harness.profile.import": z.object({
+    harnessId: Id,
+    path: z.string().min(1),
+    name: z.string().optional(),
+    settings: z.record(z.string(), z.unknown()).optional(),
+  }),
+  "harness.profile.delete": z.object({ profileId: Id }),
+  "harness.profile.create": z.object({
+    harnessId: Id,
+    name: z.string().min(1),
+    settings: z.record(z.string(), z.unknown()).optional(),
+  }),
+  "harness.profile.update": z.object({
+    profileId: Id,
+    settings: z.record(z.string(), z.unknown()),
+  }),
+  "project.create": z.object({
+    name: z.string().min(1),
+    remoteUrl: z.string().optional(),
+    defaultBranch: z.string().optional(),
+  }),
+} as const;
+
+export type CommandType = keyof typeof CommandPayloads;
+export type CommandInput =
+  | {
+      [K in CommandType]: {
+        type: K;
+        payload: z.infer<(typeof CommandPayloads)[K]>;
+      };
+    }[CommandType];
+
+export function parseCommand(input: { type: string; payload: unknown }): CommandInput {
+  const schema = (CommandPayloads as Record<string, z.ZodTypeAny>)[input.type];
+  if (!schema) throw new Error(`Unknown command: ${input.type}`);
+  return { type: input.type, payload: schema.parse(input.payload ?? {}) } as CommandInput;
+}
+
+/* ------------------------------------------------------------------ */
+/* Read models                                                         */
+/* ------------------------------------------------------------------ */
+
+export interface AttentionItem {
+  id: string;
+  workstreamId: string;
+  dedupeKey: string;
+  kind: "approval" | "failure" | "review" | "clarification";
+  severity: "urgent" | "normal" | "low";
+  title: string;
+  detail: string;
+  action: "approve" | "answer" | "inspect" | "retry" | "merge";
+  approvalId?: string;
+  createdAt: string;
+}
+
+export interface RunView {
+  id: string;
+  taskId: string;
+  workstreamId: string;
+  attempt: number;
+  status: RunStatus;
+  adapter: string;
+  model: string | null;
+  runtimeId: string | null;
+  branch: string | null;
+  worktreePath: string | null;
+  summary: string | null;
+  error: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  createdAt: string;
+}
+
+export interface WorkstreamView {
+  id: string;
+  projectId: string;
+  title: string;
+  objective: string;
+  status: WorkstreamStatus;
+  branch: string;
+  baseBranch: string;
+  repoId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  prUrl: string | null;
+  prNumber: number | null;
+  prProvider: string | null;
+  latestRun: RunView | null;
+  runCount: number;
+  attentions: AttentionItem[];
+  stats: {
+    filesChanged: number;
+    additions: number;
+    deletions: number;
+    commits: number;
+    testsPassed: number;
+    testsFailed: number;
+    stepsDone: number;
+    stepsTotal: number;
+  };
+}
+
+export interface ProjectView {
+  id: string;
+  name: string;
+  slug: string;
+  repoName: string | null;
+  /** Whether the repository has a remote a provider could push to. */
+  hasRemote: boolean;
+  /** Provider that owns the remote: github, gitlab, or local. */
+  provider: string | null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Harnesses                                                           */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Harnesses are external agent CLIs the platform can drive. Detection is a
+ * property of the *machine*, not of the platform: a runtime probes what is
+ * actually installed and reports it, so routing is chosen from reality rather
+ * than from a hard-coded list compiled into the server.
+ */
+/**
+ * A configuration field a harness understands.
+ *
+ * Rendered generically by the UI, typed here so both the control plane and the
+ * adapter agree on the value without either hard-coding a form.
+ */
+export interface HarnessSettingField {
+  key: string;
+  label: string;
+  type: "text" | "select" | "boolean" | "number";
+  options?: string[];
+  default?: string | number | boolean;
+  help?: string;
+  placeholder?: string;
+}
+
+/** Settings every harness accepts, because Autopilot maps them itself. */
+export const COMMON_HARNESS_SETTINGS: HarnessSettingField[] = [
+  {
+    key: "model",
+    label: "Model",
+    type: "text",
+    placeholder: "harness default",
+    help: "Passed as the harness's model flag; empty uses whatever it is configured with.",
+  },
+  {
+    key: "extraArgs",
+    label: "Extra arguments",
+    type: "text",
+    placeholder: "--verbose",
+    help: "Appended verbatim to the harness command. Escape hatch for anything not modelled here.",
+  },
+];
+
+export interface HarnessSpec {
+  id: string;
+  name: string;
+  /** Executable names to look for on PATH, in order of preference. */
+  binaries: string[];
+  /** Adapter that drives it; null when one is not implemented yet. */
+  adapter: string | null;
+  homepage: string;
+  /** Arguments that print a version, and return non-zero when unusable. */
+  versionArgs: string[];
+  /**
+   * Absolute locations to probe in addition to PATH.
+   *
+   * GUI apps ship their CLI inside the bundle and only link it onto PATH when
+   * the user runs an "install command line tool" step — so a harness can be
+   * genuinely installed and still be invisible to a PATH scan.
+   */
+  extraPaths?: string[];
+  /**
+   * Harness-specific settings, on top of COMMON_HARNESS_SETTINGS.
+   *
+   * These exist because the CLIs genuinely differ: Codex has sandbox modes,
+   * Claude has permission modes, Antigravity has reasoning effort. Pretending a
+   * single form covers them would either hide real controls or expose invented
+   * ones.
+   */
+  settings?: HarnessSettingField[];
+}
+
+export const HARNESS_CATALOG: HarnessSpec[] = [
+  {
+    id: "opencode",
+    name: "OpenCode",
+    binaries: ["opencode"],
+    adapter: "opencode",
+    homepage: "https://opencode.ai",
+    versionArgs: ["--version"],
+    settings: [
+      {
+        key: "agent",
+        label: "Agent",
+        type: "text",
+        placeholder: "build",
+        help: "OpenCode agent to run as (--agent).",
+      },
+    ],
+  },
+  {
+    id: "claude",
+    name: "Claude Code",
+    binaries: ["claude"],
+    adapter: "claude",
+    homepage: "https://claude.com/claude-code",
+    versionArgs: ["--version"],
+    settings: [
+      {
+        key: "permissionMode",
+        label: "Permission mode",
+        type: "select",
+        options: ["acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"],
+        default: "acceptEdits",
+        help: "Claude's own permission presets. Runs are non-interactive, so 'ask' is not offered.",
+      },
+      {
+        key: "allowedTools",
+        label: "Allowed tools",
+        type: "text",
+        placeholder: "Edit,Write,Bash(npm test)",
+        help: "Comma-separated allow rules (--allowedTools).",
+      },
+      {
+        key: "disallowedTools",
+        label: "Disallowed tools",
+        type: "text",
+        placeholder: "Bash(rm:*)",
+        help: "Comma-separated deny rules (--disallowedTools).",
+      },
+    ],
+  },
+  {
+    id: "codex",
+    name: "Codex CLI",
+    binaries: ["codex"],
+    adapter: "codex",
+    homepage: "https://github.com/openai/codex",
+    versionArgs: ["--version"],
+    settings: [
+      {
+        key: "sandbox",
+        label: "Sandbox",
+        type: "select",
+        options: ["workspace-write", "read-only", "danger-full-access"],
+        default: "workspace-write",
+        help: "Codex's sandbox policy (--sandbox). The worktree is the writable root.",
+      },
+      {
+        key: "approvalPolicy",
+        label: "Approvals",
+        type: "select",
+        options: ["never", "on-request", "on-failure", "untrusted"],
+        default: "never",
+        help: "Non-interactive runs cannot answer prompts, so 'never' is the default.",
+      },
+    ],
+  },
+  {
+    id: "antigravity",
+    name: "Antigravity",
+    binaries: ["agy", "antigravity"],
+    adapter: "antigravity",
+    homepage: "https://antigravity.google",
+    versionArgs: ["--version"],
+    settings: [
+      {
+        key: "mode",
+        label: "Execution mode",
+        type: "select",
+        options: ["accept-edits", "plan"],
+        default: "accept-edits",
+        help: "Antigravity's session mode (--mode).",
+      },
+      {
+        key: "effort",
+        label: "Reasoning effort",
+        type: "select",
+        options: ["low", "medium", "high"],
+        default: "medium",
+        help: "Reasoning effort for the session (--effort).",
+      },
+      {
+        key: "skipPermissions",
+        label: "Auto-approve tools",
+        type: "boolean",
+        default: true,
+        help: "Passes --dangerously-skip-permissions. Required for unattended runs.",
+      },
+    ],
+  },
+  {
+    id: "grok",
+    name: "Grok Build",
+    binaries: ["grok"],
+    adapter: "grok",
+    homepage: "https://x.ai",
+    versionArgs: ["--version"],
+    settings: [
+      {
+        key: "alwaysApprove",
+        label: "Auto-approve tools",
+        type: "boolean",
+        default: true,
+        help: "Grok's --always-approve. Off means the run stops at the first approval request.",
+      },
+      {
+        key: "allow",
+        label: "Allow rules",
+        type: "text",
+        placeholder: "Bash(npm test)",
+        help: "Comma-separated permission allow rules (--allow).",
+      },
+    ],
+  },
+  {
+    id: "dsh",
+    name: "DeepSeek Harness",
+    binaries: ["dsh"],
+    adapter: "dsh",
+    homepage: "https://deepseek.com",
+    versionArgs: ["--version"],
+    settings: [
+      {
+        key: "profile",
+        label: "DSH profile",
+        type: "text",
+        default: "headless",
+        help: "Which DSH profile to boot (dsh --profile <name>).",
+      },
+      {
+        key: "permissionMode",
+        label: "Permission mode",
+        type: "select",
+        options: ["workspace-write", "read-only", "danger-full-access"],
+        help: "Passed through to the headless profile (--permission-mode).",
+      },
+      {
+        key: "approvalPolicy",
+        label: "Approvals",
+        type: "select",
+        options: ["never", "ask"],
+        default: "never",
+        help: "Non-interactive runs default to never (--approval-policy).",
+      },
+    ],
+    extraPaths: [
+      "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
+      "~/.local/bin/dsh",
+      "/usr/local/bin/dsh",
+      "/opt/homebrew/bin/dsh",
+    ],
+  },
+  {
+    id: "gemini",
+    name: "Gemini CLI",
+    binaries: ["gemini"],
+    adapter: null,
+    homepage: "https://github.com/google-gemini/gemini-cli",
+    versionArgs: ["--version"],
+  },
+  {
+    id: "cursor-agent",
+    name: "Cursor Agent",
+    binaries: ["cursor-agent"],
+    adapter: null,
+    homepage: "https://cursor.com/cli",
+    versionArgs: ["--version"],
+  },
+  {
+    id: "crush",
+    name: "Crush",
+    binaries: ["crush"],
+    adapter: null,
+    homepage: "https://github.com/charmbracelet/crush",
+    versionArgs: ["--version"],
+  },
+  {
+    id: "amp",
+    name: "Amp",
+    binaries: ["amp"],
+    adapter: null,
+    homepage: "https://ampcode.com",
+    versionArgs: ["--version"],
+  },
+  {
+    id: "aider",
+    name: "Aider",
+    binaries: ["aider"],
+    adapter: null,
+    homepage: "https://aider.chat",
+    versionArgs: ["--version"],
+  },
+  {
+    id: "goose",
+    name: "Goose",
+    binaries: ["goose"],
+    adapter: null,
+    homepage: "https://block.github.io/goose",
+    versionArgs: ["--version"],
+  },
+  {
+    id: "qwen",
+    name: "Qwen Code",
+    binaries: ["qwen"],
+    adapter: null,
+    homepage: "https://github.com/QwenLM/qwen-code",
+    versionArgs: ["--version"],
+  },
+  {
+    id: "droid",
+    name: "Droid",
+    binaries: ["droid"],
+    adapter: null,
+    homepage: "https://factory.ai",
+    versionArgs: ["--version"],
+  },
+];
+
+/**
+ * A harness as observed on one machine. `broken` is a real outcome: a binary
+ * can be on PATH and still fail to start (half-installed, missing platform
+ * payload), and that must be visible rather than silently routed around.
+ */
+export type HarnessStatus = "ready" | "missing" | "broken";
+
+export interface DetectedHarness {
+  id: string;
+  name: string;
+  installed: boolean;
+  status: HarnessStatus;
+  path: string | null;
+  /** Other installations found on PATH, in precedence order. */
+  others: string[];
+  version: string | null;
+  adapter: string | null;
+  detail: string;
+  homepage: string;
+  checkedAt: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Repository providers                                                 */
+/* ------------------------------------------------------------------ */
+
+export interface ProviderCapabilities {
+  /** Can push branches to a remote. */
+  push: boolean;
+  /** Can open reviewable change requests (PR / MR). */
+  changeRequests: boolean;
+}
+
+export interface ProviderStatus {
+  id: string;
+  label: string;
+  available: boolean;
+  /** Who is authenticated, or what is missing. */
+  detail: string;
+  account: string | null;
+  host: string | null;
+  capabilities: ProviderCapabilities;
+}
+
+/**
+ * A config location found on a machine: an existing harness profile the user
+ * could import. `CLAUDE_CONFIG_DIR`-style directories are how these CLIs
+ * already support multiple identities, so importing one is a first-class action
+ * rather than a settings file edit.
+ */
+export interface HarnessConfigCandidate {
+  harnessId: string;
+  path: string;
+  label: string;
+  kind: "dir" | "file";
+  files: number;
+  alreadyImported: boolean;
+}
+
+/**
+ * An imported harness configuration.
+ *
+ * Contents are snapshotted at import time so a run is reproducible even if the
+ * source directory changes, and `configDirEnv` records how the harness is told
+ * to use it (CLAUDE_CONFIG_DIR, XDG_CONFIG_HOME, CODEX_HOME, …).
+ */
+export interface HarnessProfile {
+  id: string;
+  harnessId: string;
+  name: string;
+  sourcePath: string | null;
+  configDirEnv: string | null;
+  fileCount: number;
+  /** Values for this harness's settings fields. */
+  settings: Record<string, unknown>;
+  createdAt: string;
+}
+
+/** A detected harness as the control plane presents it, with provenance. */
+export interface HarnessView extends DetectedHarness {
+  /** Runtime that reported it; null when it is catalogue-only (never seen). */
+  runtimeId: string | null;
+  /** Existing config locations on the reporting machines. */
+  configCandidates: HarnessConfigCandidate[];
+  /** Configurations already imported for this harness. */
+  profiles: HarnessProfile[];
+  /** Fields this harness accepts, common + specific. Drives the settings form. */
+  settingsFields: HarnessSettingField[];
+}
+
+export interface RuntimeView {
+  id: string;
+  name: string;
+  host: string | null;
+  os: string | null;
+  arch: string | null;
+  status: "online" | "offline";
+  lastSeen: string | null;
+  capabilities: Record<string, unknown>;
+  activeRuns: number;
+}
+
+export interface Snapshot {
+  cursor: number;
+  projects: ProjectView[];
+  workstreams: WorkstreamView[];
+  runtimes: RuntimeView[];
+  now: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Worker wire protocol                                                */
+/* ------------------------------------------------------------------ */
+
+export type WorkerHello = {
+  type: "hello";
+  runtimeId: string;
+  token: string;
+  name: string;
+  host: string;
+  os: string;
+  arch: string;
+  capabilities: {
+    adapters: string[];
+    models: string[];
+    cwdWorktrees: boolean;
+    /** Harnesses detected on this machine at registration time. */
+    harnesses?: DetectedHarness[];
+    /** Existing harness config locations found on this machine. */
+    configCandidates?: HarnessConfigCandidate[];
+  };
+};
+
+export type WorkerToControl =
+  | WorkerHello
+  | { type: "heartbeat"; runId: string; leaseId: string; epoch: number }
+  | {
+      type: "event";
+      runId: string;
+      leaseId: string;
+      epoch: number;
+      event: { type: string; payload: unknown };
+    }
+  | {
+      type: "complete";
+      runId: string;
+      leaseId: string;
+      epoch: number;
+      status: "completed" | "failed" | "cancelled";
+      summary?: string;
+      error?: string;
+    };
+
+export type ControlToWorker =
+  | { type: "hello.ok"; runtimeId: string; heartbeatMs: number }
+  | {
+      type: "lease";
+      leaseId: string;
+      epoch: number;
+      runId: string;
+      workstreamId: string;
+      adapter: string;
+      model: string;
+      task: { title: string; objective: string; risk: string };
+      /** Harness configuration to apply for this run, if the task chose one. */
+      profile: {
+        /** Env var the harness reads its config dir from (CLAUDE_CONFIG_DIR, XDG_CONFIG_HOME, …). */
+        configDirEnv: string | null;
+        /** Subdirectory the harness expects inside that config dir, if any. */
+        subdir: string | null;
+        files: Record<string, string>;
+        /** Harness-specific settings resolved for this run. */
+        settings: Record<string, unknown>;
+      } | null;
+      workspace: { path: string; branch: string; baseRef: string; repoPath: string };
+    }
+  | { type: "cancel"; runId: string }
+  | { type: "error"; message: string };

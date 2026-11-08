@@ -1,0 +1,215 @@
+import os from "node:os";
+import WebSocket from "ws";
+import { runAntigravity } from "./adapters/antigravity";
+import { runClaude } from "./adapters/claude";
+import { runCodex } from "./adapters/codex";
+import { runDsh } from "./adapters/dsh";
+import { runGrok } from "./adapters/grok";
+import { runOpenCode } from "./adapters/opencode";
+import { runScripted } from "./adapters/scripted";
+import type { Adapter } from "./adapters/types";
+import { detectConfigCandidates, detectHarnesses, harnessSignature, recordVerifiedBinaries, usableAdapters } from "./harnesses";
+import type { DetectedHarness, HarnessConfigCandidate } from "@autopilot/contracts";
+
+const CONTROL_URL = process.env.CONTROL_URL ?? "ws://127.0.0.1:3001/api/worker";
+const RUNTIME_ID = process.env.RUNTIME_ID ?? "rt_local";
+const TOKEN = process.env.RUNTIME_TOKEN ?? "dev-local-token";
+const NAME = process.env.RUNTIME_NAME ?? `runtime-${os.hostname()}`;
+const HEARTBEAT_MS = 5000;
+
+const adapters: Record<string, Adapter> = {
+  scripted: runScripted,
+  opencode: runOpenCode,
+  claude: runClaude,
+  codex: runCodex,
+  antigravity: runAntigravity,
+  grok: runGrok,
+  dsh: runDsh,
+};
+
+const HARNESS_RESCAN_MS = 45_000;
+
+let socket: WebSocket | null = null;
+const active = new Map<string, AbortController>();
+let lastHarnessSignature = "";
+let lastConfigSignature = "";
+
+function candidatesSignature(candidates: HarnessConfigCandidate[]): string {
+  return candidates.map((c) => `${c.harnessId}:${c.path}:${c.files}`).sort().join("|");
+}
+
+function log(msg: string) {
+  console.log(`[runtime] ${msg}`);
+}
+
+function send(msg: Record<string, unknown>) {
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
+}
+
+async function handleLease(msg: any) {
+  const { runId, leaseId, epoch, adapter, model, task, workspace, profile } = msg;
+  const controller = new AbortController();
+  active.set(runId, controller);
+
+  const heartbeat = setInterval(() => {
+    send({ type: "heartbeat", runId, leaseId, epoch });
+  }, HEARTBEAT_MS);
+
+  const emit = (type: string, payload: Record<string, unknown>) => {
+    send({ type: "event", runId, leaseId, epoch, event: { type, payload } });
+  };
+
+  log(`lease ${runId} adapter=${adapter} worktree=${workspace?.path || "(none)"}`);
+
+  try {
+    const adapterFn = adapters[adapter];
+    if (!adapterFn) throw new Error(`unsupported adapter: ${adapter}`);
+    if (!workspace?.path) throw new Error("control plane did not provide a worktree");
+
+    const result = await adapterFn({
+      worktree: workspace.path,
+      profile: profile ?? null,
+      branch: workspace.branch,
+      model,
+      task,
+      emit,
+      signal: controller.signal,
+      log,
+    });
+
+    send({ type: "complete", runId, leaseId, epoch, status: "completed", summary: result.summary });
+    log(`completed ${runId}`);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    send({
+      type: "complete",
+      runId,
+      leaseId,
+      epoch,
+      status: controller.signal.aborted ? "cancelled" : "failed",
+      error: message,
+    });
+    log(`failed ${runId}: ${message}`);
+  } finally {
+    clearInterval(heartbeat);
+    active.delete(runId);
+  }
+}
+
+function hello(harnesses: DetectedHarness[], configCandidates: unknown[]) {
+  const usable = usableAdapters(harnesses);
+  // `scripted` is always available: it is the platform's own smoke-test double,
+  // not an external harness.
+  const advertised = Array.from(new Set(["scripted", ...usable.filter((a) => a in adapters)]));
+  return {
+    type: "hello",
+    runtimeId: RUNTIME_ID,
+    token: TOKEN,
+    name: NAME,
+    host: os.hostname(),
+    os: process.platform,
+    arch: process.arch,
+    capabilities: {
+      adapters: advertised,
+      models: ["scripted/deterministic", process.env.OPENCODE_MODEL ?? "opencode/big-pickle"],
+      cwdWorktrees: true,
+      harnesses,
+      configCandidates,
+    },
+  };
+}
+
+async function register(force = false) {
+  const [harnesses, configCandidates] = await Promise.all([detectHarnesses(force), detectConfigCandidates()]);
+  lastHarnessSignature = harnessSignature(harnesses);
+  lastConfigSignature = candidatesSignature(configCandidates);
+  recordVerifiedBinaries(harnesses);
+  send(hello(harnesses, configCandidates));
+  const ready = harnesses.filter((h) => h.status === "ready").map((h) => h.name);
+  log(`harnesses: ${ready.length ? ready.join(", ") : "none detected"}`);
+}
+
+function connect() {
+  log(`connecting to ${CONTROL_URL}`);
+  const ws = new WebSocket(CONTROL_URL);
+  socket = ws;
+
+  ws.on("open", () => {
+    log("connected");
+    void register();
+  });
+
+  ws.on("message", (raw) => {
+    let msg: any;
+    try {
+      msg = JSON.parse(String(raw));
+    } catch {
+      return;
+    }
+    switch (msg.type) {
+      case "hello.ok":
+        log(`registered as ${msg.runtimeId}`);
+        break;
+      case "lease":
+        void handleLease(msg);
+        break;
+      case "cancel": {
+        const controller = active.get(msg.runId);
+        if (controller) {
+          log(`cancel requested for ${msg.runId}`);
+          controller.abort();
+        }
+        break;
+      }
+      case "error": {
+        log(`control plane error: ${msg.message}`);
+        const stale = /stale lease epoch for run (\S+)/.exec(String(msg.message));
+        if (stale) {
+          const controller = active.get(stale[1]);
+          if (controller) {
+            log(`abandoning ${stale[1]}: another lease owns this run now`);
+            controller.abort();
+          }
+        }
+        break;
+      }
+    }
+  });
+
+  ws.on("close", () => {
+    log("disconnected, retrying in 2s");
+    socket = null;
+    setTimeout(connect, 2000);
+  });
+
+  ws.on("error", (err) => log(`socket error: ${err.message}`));
+}
+
+process.on("SIGINT", () => {
+  for (const controller of active.values()) controller.abort();
+  socket?.close();
+  process.exit(0);
+});
+
+// Re-probe periodically so a harness installed while the runtime is up joins
+// the pool without a restart. Re-register only when something changed.
+setInterval(() => {
+  void (async () => {
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    try {
+      const [harnesses, configCandidates] = await Promise.all([detectHarnesses(true), detectConfigCandidates()]);
+      const harnessSig = harnessSignature(harnesses);
+      const configSig = candidatesSignature(configCandidates);
+      if (harnessSig === lastHarnessSignature && configSig === lastConfigSignature) return;
+      log("harness set changed; re-registering");
+      lastHarnessSignature = harnessSig;
+      lastConfigSignature = configSig;
+      recordVerifiedBinaries(harnesses);
+      send(hello(harnesses, configCandidates));
+    } catch (err) {
+      log(`harness rescan failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  })();
+}, HARNESS_RESCAN_MS);
+
+connect();

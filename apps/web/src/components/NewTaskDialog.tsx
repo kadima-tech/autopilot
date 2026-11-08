@@ -1,0 +1,179 @@
+import { useState } from "react";
+import { postCommand } from "../lib/api";
+import { readyHarnesses, store, type UiState } from "../lib/store";
+
+const AUTO = "auto";
+
+/**
+ * Harness choices come from detection, not a hard-coded list: a machine without
+ * OpenCode must not be offered OpenCode. The server still fails closed if the
+ * fleet changes between opening this dialog and submitting.
+ */
+function harnessOptions(state: UiState): Array<{ value: string; label: string }> {
+  const options = [{ value: AUTO, label: "Auto — route to a detected harness" }];
+  for (const harness of readyHarnesses(state)) {
+    const version = harness.version ? ` v${harness.version}` : "";
+    options.push({ value: harness.adapter, label: `${harness.name}${version}` });
+  }
+  options.push({ value: "scripted", label: "Scripted (deterministic, no LLM)" });
+  return options;
+}
+
+export function NewTaskDialog({ state }: { state: UiState }) {
+  const [title, setTitle] = useState("");
+  const [objective, setObjective] = useState("");
+  const [risk, setRisk] = useState("low");
+  const [harness, setHarness] = useState(AUTO);
+  const [profileId, setProfileId] = useState("");
+  const options = harnessOptions(state);
+
+  // Profiles belong to a harness; switching harness must not carry a stale one.
+  const harnessProfiles =
+    harness === AUTO ? [] : (state.harnesses.find((h) => h.adapter === harness)?.profiles ?? []);
+  const [projectId, setProjectId] = useState(state.projects[0]?.id ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const close = () => store.set({ composerOpen: false });
+
+  const submit = async () => {
+    if (!title.trim()) {
+      setError("A title is required.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const res = await postCommand("task.create", {
+      projectId: projectId || state.projects[0]?.id,
+      title: title.trim(),
+      objective: objective.trim(),
+      risk,
+      // `auto` and a concrete harness both leave model selection to the
+      // server, which knows what each runtime advertises.
+      adapter: harness === AUTO ? undefined : harness,
+      model: undefined,
+      profileId: profileId || undefined,
+    });
+    setBusy(false);
+    if (!res.ok) {
+      setError(res.error ?? "Could not create the task.");
+      return;
+    }
+    const newId = res.result?.workstreamId;
+    if (newId) store.set({ selectedId: newId });
+    close();
+  };
+
+  return (
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <div className="modal" role="dialog" aria-label="New task">
+        <div className="modal-head">
+          <span>New task</span>
+          <button className="icon-btn" onClick={close} aria-label="Close">
+            ×
+          </button>
+        </div>
+
+        <div className="modal-body">
+          <div className="field">
+            <label htmlFor="task-title">Title</label>
+            <input
+              id="task-title"
+              autoFocus
+              value={title}
+              placeholder="Add note normalisation helper"
+              onChange={(e) => setTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void submit();
+              }}
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="task-objective">Objective</label>
+            <textarea
+              id="task-objective"
+              rows={3}
+              value={objective}
+              placeholder="What outcome should the agent produce? Acceptance criteria help."
+              onChange={(e) => setObjective(e.target.value)}
+            />
+          </div>
+
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="task-risk">Risk</label>
+              <select id="task-risk" value={risk} onChange={(e) => setRisk(e.target.value)}>
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High — requires approval</option>
+                <option value="critical">Critical — requires approval</option>
+              </select>
+            </div>
+
+            <div className="field">
+              <label htmlFor="task-model">Harness</label>
+              <select
+                id="task-model"
+                value={harness}
+                onChange={(e) => {
+                  setHarness(e.target.value);
+                  setProfileId("");
+                }}
+              >
+                {options.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {harnessProfiles.length > 0 && (
+            <div className="field">
+              <label htmlFor="task-profile">Harness config</label>
+              <select id="task-profile" value={profileId} onChange={(e) => setProfileId(e.target.value)}>
+                <option value="">Ambient config (whatever is on the machine)</option>
+                {harnessProfiles.map((profile) => (
+                  <option key={profile.id} value={profile.id}>
+                    {profile.name} ({profile.fileCount} files)
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {state.projects.length > 1 && (
+            <div className="field">
+              <label htmlFor="task-project">Project</label>
+              <select id="task-project" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+                {state.projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="hint">
+            Every run gets its own git worktree and branch. High and critical risk tasks park in Needs Action until
+            approved.
+          </div>
+
+          {error && <div className="banner">{error}</div>}
+        </div>
+
+        <div className="modal-foot">
+          <button className="btn" onClick={close}>
+            Cancel
+          </button>
+          <button className="btn primary" disabled={busy} onClick={() => void submit()}>
+            {busy ? "Creating…" : "Create task"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

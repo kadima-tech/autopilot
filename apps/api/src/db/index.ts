@@ -1,0 +1,143 @@
+import { mkdir } from "node:fs/promises";
+import path from "node:path";
+import { PGlite } from "@electric-sql/pglite";
+import pg from "pg";
+import { MIGRATIONS, SCHEMA } from "./schema";
+
+export interface Db {
+  rows<T = any>(sql: string, params?: unknown[]): Promise<T[]>;
+  one<T = any>(sql: string, params?: unknown[]): Promise<T | null>;
+  exec(sql: string): Promise<void>;
+  tx<T>(fn: (db: Db) => Promise<T>): Promise<T>;
+  close(): Promise<void>;
+}
+
+/**
+ * PGlite is a single WASM instance, so all statements are serialised through
+ * one chain. `tx` hands out an inner handle that bypasses the chain, otherwise
+ * the transaction body would deadlock waiting for its own lock.
+ */
+let chain: Promise<unknown> = Promise.resolve();
+function serialize<T>(fn: () => Promise<T>): Promise<T> {
+  const run = chain.then(fn, fn);
+  chain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+function attachHelpers(base: Omit<Db, "one">): Db {
+  return {
+    ...base,
+    one: async <T>(sql: string, params: unknown[] = []) => {
+      const rows = await base.rows<T>(sql, params);
+      return rows[0] ?? null;
+    },
+  };
+}
+
+async function openPglite(dataDir: string): Promise<Db> {
+  const dir = path.resolve(dataDir);
+  await mkdir(dir, { recursive: true });
+  const client = new PGlite(path.join(dir, "pgdata"));
+  await client.waitReady;
+
+  const rawRows = async <T>(sql: string, params: unknown[] = []) => {
+    const res = await client.query(sql, params as any[]);
+    return res.rows as T[];
+  };
+
+  const db = attachHelpers({
+    rows: <T>(sql: string, params: unknown[] = []) => serialize(() => rawRows<T>(sql, params)),
+    exec: (sql: string) =>
+      serialize(async () => {
+        await client.exec(sql);
+      }),
+    tx: <T>(fn: (db: Db) => Promise<T>) =>
+      serialize(async () => {
+        await client.exec("BEGIN");
+        const inner = attachHelpers({
+          rows: <R>(sql: string, params: unknown[] = []) => rawRows<R>(sql, params),
+          exec: async (sql: string) => {
+            await client.exec(sql);
+          },
+          tx: <R>(f: (d: Db) => Promise<R>) => f(inner),
+          close: async () => {},
+        });
+        try {
+          const result = await fn(inner);
+          await client.exec("COMMIT");
+          return result;
+        } catch (err) {
+          await client.exec("ROLLBACK");
+          throw err;
+        }
+      }),
+    close: async () => {
+      await client.close();
+    },
+  });
+
+  await db.exec(SCHEMA);
+  for (const migration of MIGRATIONS) await db.exec(migration);
+  return db;
+}
+
+async function openPg(url: string): Promise<Db> {
+  const pool = new pg.Pool({ connectionString: url, max: 10 });
+  const db = attachHelpers({
+    rows: async <T>(sql: string, params: unknown[] = []) => {
+      const res = await pool.query(sql, params as any[]);
+      return res.rows as T[];
+    },
+    exec: async (sql: string) => {
+      await pool.query(sql);
+    },
+    tx: async <T>(fn: (db: Db) => Promise<T>) => {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const inner = attachHelpers({
+          rows: async <R>(sql: string, params: unknown[] = []) =>
+            (await client.query(sql, params as any[])).rows as R[],
+          exec: async (sql: string) => {
+            await client.query(sql);
+          },
+          tx: <R>(f: (d: Db) => Promise<R>) => f(inner),
+          close: async () => {},
+        });
+        const result = await fn(inner);
+        await client.query("COMMIT");
+        return result;
+      } catch (err) {
+        await client.query("ROLLBACK");
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+    close: async () => {
+      await pool.end();
+    },
+  });
+
+  await db.exec(SCHEMA);
+  for (const migration of MIGRATIONS) await db.exec(migration);
+  return db;
+}
+
+let singleton: Db | null = null;
+
+export async function openDb(): Promise<Db> {
+  if (singleton) return singleton;
+  const url = process.env.DATABASE_URL?.trim();
+  singleton = url ? await openPg(url) : await openPglite(process.env.DATA_DIR ?? ".data");
+  return singleton;
+}
+
+export function toIso(value: unknown): string | null {
+  if (!value) return null;
+  if (value instanceof Date) return value.toISOString();
+  return String(value);
+}

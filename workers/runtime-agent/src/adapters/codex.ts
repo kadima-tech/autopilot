@@ -1,0 +1,130 @@
+import path from "node:path";
+import { applyProfile } from "../profile";
+import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, isolatedHome, linkInto, runHarness, setting } from "./shared";
+import type { Adapter, AdapterContext } from "./types";
+
+/**
+ * Codex CLI.
+ *
+ * Non-interactive shape: `codex exec --json`. Events are item-based:
+ * `item.completed` wraps `item.type` of agent_message / file_change /
+ * command_execution / mcp_tool_call, so one parser handles all tool kinds.
+ *
+ * `--skip-git-repo-check` matters: the platform hands Codex a worktree that git
+ * knows about, but Codex's own idea of "a repo" is stricter and would otherwise
+ * reject a fresh worktree.
+ */
+export const runCodex: Adapter = async (ctx: AdapterContext) => {
+  const binary = harnessBinary("codex", "codex");
+  const prompt = buildPrompt(ctx);
+  const sandbox = setting(ctx, "sandbox") ?? "workspace-write";
+  const approval = setting(ctx, "approvalPolicy") ?? "never";
+  const model = setting(ctx, "model");
+
+  const args = [
+    "exec",
+    "--json",
+    "--skip-git-repo-check",
+    "-C",
+    ctx.worktree,
+    "-s",
+    sandbox,
+    // Codex reads approvals from config; there is nobody to ask in a run.
+    "-c",
+    `approval_policy="${approval}"`,
+  ];
+  if (model) args.push("-m", model);
+  args.push(...extraArgs(ctx), prompt);
+
+  // Codex keeps auth in CODEX_HOME, so the per-run home links the real one's
+  // credentials through rather than copying them.
+  const ambient = process.env.CODEX_HOME || path.join(process.env.HOME ?? "", ".codex");
+  const credentials = [
+    { from: path.join(ambient, "auth.json") },
+    { from: path.join(ambient, "config.toml") },
+  ];
+  const { home } = await isolatedHome(ctx.worktree, "codex-home", credentials);
+  const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile) : {};
+  // A settings-only profile supplies an empty directory; the login still has to
+  // come from the machine.
+  const codexHome = profileEnv.CODEX_HOME ?? home;
+  const linked = await linkInto(codexHome, credentials);
+  if (linked.length) ctx.emit("run.progress", { message: `Codex credentials linked: ${linked.join(", ")}` });
+
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...profileEnv,
+    CODEX_HOME: codexHome,
+    XDG_CACHE_HOME: process.env.XDG_CACHE_HOME || home,
+    NO_COLOR: "1",
+  };
+
+  ctx.emit("run.progress", { message: `Starting Codex (sandbox: ${sandbox})`, step: 1, total: 3 });
+
+  let lastText = "";
+  let lastError = "";
+  let toolCalls = 0;
+
+  const onLine = (line: string) => {
+    let event: any;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      return;
+    }
+
+    if (event.type === "thread.started") {
+      ctx.emit("run.progress", { message: `Codex thread ${String(event.thread_id ?? "").slice(0, 8)}` });
+      return;
+    }
+    if (event.type === "turn.started") {
+      ctx.emit("run.progress", { message: "Codex turn started" });
+      return;
+    }
+    if (event.type === "error") {
+      lastError = String(event.message ?? event.error?.message ?? "unknown error");
+      ctx.emit("agent.message", { text: `Error: ${lastError}` });
+      return;
+    }
+
+    const item = event.item;
+    if (!item) return;
+
+    if (item.type === "agent_message" && (event.type === "item.completed" || event.type === "item.updated")) {
+      if (String(item.text ?? "").trim()) {
+        lastText = String(item.text);
+        ctx.emit("agent.message", { text: lastText });
+      }
+      return;
+    }
+
+    if (event.type === "item.completed") {
+      if (item.type === "command_execution" || item.type === "mcp_tool_call" || item.type === "web_search") {
+        toolCalls += 1;
+        ctx.emit("tool.call", {
+          name: item.type === "command_execution" ? "shell" : String(item.tool ?? item.type),
+          args: item.arguments ?? { command: item.command ?? "" },
+          ok: item.status !== "failed" && item.exit_code !== 1,
+          output: String(item.aggregated_output ?? item.output ?? "").slice(0, 2000),
+        });
+        return;
+      }
+      if (item.type === "file_change") {
+        for (const change of item.changes ?? []) {
+          ctx.emit("run.progress", { message: `${change.kind ?? "edit"} ${change.path ?? ""}` });
+        }
+        if (item.status === "failed") lastError = "Codex reported a failed file change";
+        return;
+      }
+      if (item.type === "error") {
+        lastError = String(item.message ?? item.text ?? "unknown error");
+        ctx.emit("agent.message", { text: `Error: ${lastError}` });
+      }
+    }
+  };
+
+  const result = await runHarness({ binary, args, cwd: ctx.worktree, env, signal: ctx.signal, onLine });
+  if (result.code !== 0) throw new Error(failMessage(result, "codex", lastError));
+
+  return finalizeRun(ctx, { lastText, toolCalls, fallbackSummary: "Codex finished without file changes." });
+};

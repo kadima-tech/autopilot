@@ -1,0 +1,100 @@
+import path from "node:path";
+import { applyProfile } from "../profile";
+import { buildPrompt, extraArgs, failMessage, finalizeRun, flagSetting, harnessBinary, isolatedHome, linkInto, listSetting, runHarness, setting } from "./shared";
+import type { Adapter, AdapterContext } from "./types";
+
+/**
+ * Grok Build.
+ *
+ * Non-interactive shape: `grok -p <prompt> --output-format streaming-json`.
+ * Unlike the others, Grok takes the working directory as an explicit flag
+ * (`--cwd`) rather than only inheriting it, so both are set.
+ *
+ * Approval is the sharp edge: headless runs cannot answer prompts, so
+ * `--always-approve` defaults on and can be turned off to deliberately stop.
+ */
+export const runGrok: Adapter = async (ctx: AdapterContext) => {
+  const binary = harnessBinary("grok", "grok");
+  const prompt = buildPrompt(ctx);
+  const model = setting(ctx, "model");
+  const allow = listSetting(ctx, "allow");
+
+  const args = ["-p", prompt, "--output-format", "streaming-json", "--cwd", ctx.worktree];
+  if (model) args.push("--model", model);
+  if (flagSetting(ctx, "alwaysApprove")) args.push("--always-approve");
+  for (const rule of allow) args.push("--allow", rule);
+  args.push(...extraArgs(ctx));
+
+  const ambient = process.env.GROK_HOME || path.join(process.env.HOME ?? "", ".grok");
+  const credentials = [
+    { from: path.join(ambient, "auth.json") },
+    { from: path.join(ambient, "config.toml") },
+  ];
+  const { home } = await isolatedHome(ctx.worktree, "grok-home", credentials);
+  const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile) : {};
+  const grokHome = profileEnv.GROK_HOME ?? home;
+  const linked = await linkInto(grokHome, credentials);
+  if (linked.length) ctx.emit("run.progress", { message: `Grok credentials linked: ${linked.join(", ")}` });
+
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...profileEnv,
+    GROK_HOME: grokHome,
+    XDG_CACHE_HOME: process.env.XDG_CACHE_HOME || home,
+    NO_COLOR: "1",
+  };
+
+  ctx.emit("run.progress", { message: `Starting Grok Build (${model ?? "default model"})`, step: 1, total: 3 });
+
+  let lastText = "";
+  let lastError = "";
+  let toolCalls = 0;
+
+  const onLine = (line: string) => {
+    let event: any;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      // streaming-json should always parse; fall back to treating it as text.
+      if (line.trim()) {
+        lastText = line.trim();
+        ctx.emit("agent.message", { text: lastText });
+      }
+      return;
+    }
+
+    const type = String(event.type ?? "");
+
+    if (type === "error") {
+      lastError = String(event.message ?? event.error ?? "unknown error");
+      ctx.emit("agent.message", { text: `Error: ${lastError}` });
+      return;
+    }
+
+    // Tolerant by design: Grok's stream carries message/tool blocks in shapes
+    // that have already changed once, so text and tool content are extracted
+    // structurally rather than by exact event name.
+    const text = event.text ?? event.content ?? event.delta?.text ?? event.message?.text;
+    if (typeof text === "string" && text.trim()) {
+      lastText = text;
+      ctx.emit("agent.message", { text });
+      return;
+    }
+
+    const tool = event.tool ?? event.name ?? event.call?.tool ?? event.message?.tool;
+    if (tool || /tool/i.test(type)) {
+      toolCalls += 1;
+      ctx.emit("tool.call", {
+        name: String(tool ?? "tool"),
+        args: event.arguments ?? event.input ?? event.call?.arguments ?? {},
+        ok: event.status !== "error",
+        output: String(event.output ?? event.result ?? "").slice(0, 2000),
+      });
+    }
+  };
+
+  const result = await runHarness({ binary, args, cwd: ctx.worktree, env, signal: ctx.signal, onLine });
+  if (result.code !== 0) throw new Error(failMessage(result, "grok", lastError));
+
+  return finalizeRun(ctx, { lastText, toolCalls, fallbackSummary: "Grok finished without file changes." });
+};
