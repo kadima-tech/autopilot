@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { AttentionChip } from "./components/AttentionChip";
 import { CommandPalette } from "./components/CommandPalette";
 import { HarnessPanel } from "./components/HarnessPanel";
 import { DetailPane } from "./components/DetailPane";
@@ -6,6 +7,7 @@ import { NewTaskDialog } from "./components/NewTaskDialog";
 import { Sidebar } from "./components/Sidebar";
 import { UpdateChip } from "./components/UpdateChip";
 import { WorkstreamList } from "./components/WorkstreamList";
+import { desktopBridge } from "./lib/desktop";
 import { store } from "./lib/store";
 import * as I from "./components/icons";
 
@@ -15,6 +17,48 @@ export function App() {
   useEffect(() => {
     store.connect();
     return () => store.disconnect();
+  }, []);
+
+  // Native menu commands and notification clicks arrive from the Electron
+  // main process. They share the same store methods as the in-app controls.
+  useEffect(() => {
+    const bridge = desktopBridge();
+    if (!bridge) return;
+    const offOpen = bridge.onOpenWorkstream((id) => store.focusWorkstream(id));
+    const offCommand = bridge.onCommand((command) => {
+      switch (command) {
+        case "new-task":
+          store.set({ composerOpen: true });
+          break;
+        case "search":
+          store.set({ paletteOpen: true });
+          break;
+        case "monitor":
+          store.set({ mode: "monitor" });
+          break;
+        case "focus":
+          store.set({ mode: "focus" });
+          break;
+        case "toggle-sidebar":
+          store.set({ sidebarCollapsed: !store.state.sidebarCollapsed });
+          break;
+        case "attention":
+          store.focusAttention();
+          break;
+      }
+    });
+    // A notification can be clicked while the window is still starting, before
+    // React's subscription exists. `ready()` flushes that pending selection.
+    void bridge
+      .ready()
+      .then((id) => {
+        if (id) store.focusWorkstream(id);
+      })
+      .catch(() => undefined);
+    return () => {
+      offOpen();
+      offCommand();
+    };
   }, []);
 
   useEffect(() => {
@@ -107,6 +151,7 @@ export function App() {
             New task
           </button>
 
+          <AttentionChip state={state} />
           <UpdateChip />
         </div>
       </header>

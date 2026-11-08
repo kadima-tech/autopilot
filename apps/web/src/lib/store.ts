@@ -1,4 +1,5 @@
 import type {
+  AttentionItem,
   HarnessView,
   ProviderStatus,
   ProjectView,
@@ -68,6 +69,12 @@ class Store {
   state: UiState = initial;
   private listeners = new Set<Listener>();
   private source: EventSource | null = null;
+  /**
+   * A native notification can be clicked before the first snapshot arrives.
+   * Remember the request until the workstream exists instead of letting the
+   * snapshot's default selection overwrite it.
+   */
+  private pendingFocusId: string | null = null;
 
   subscribe = (fn: Listener) => {
     this.listeners.add(fn);
@@ -100,23 +107,80 @@ class Store {
     return this.state.events.filter((e) => e.workstreamId === workstreamId);
   }
 
+  /** Select a workstream and clear any project filter that would hide it. */
+  focusWorkstream(id: string) {
+    const ws = this.workstream(id);
+    if (!ws) {
+      this.pendingFocusId = id;
+      return;
+    }
+    this.pendingFocusId = null;
+    this.set({
+      selectedId: id,
+      projectId: this.state.projectId === "all" ? "all" : ws.projectId,
+      mode: "focus",
+    });
+  }
+
+  /** Attention sorted the way the sidebar reads it: urgent, then oldest. */
+  firstAttention(): { workstream: WorkstreamView; item: AttentionItem } | null {
+    const rows: Array<{ workstream: WorkstreamView; item: AttentionItem }> = [];
+    for (const workstream of this.state.workstreams) {
+      for (const item of workstream.attentions) rows.push({ workstream, item });
+    }
+    const rank = { urgent: 0, normal: 1, low: 2 } as const;
+    rows.sort((a, b) => {
+      const bySeverity = rank[a.item.severity] - rank[b.item.severity];
+      if (bySeverity !== 0) return bySeverity;
+      return a.item.createdAt.localeCompare(b.item.createdAt);
+    });
+    return rows[0] ?? null;
+  }
+
+  /** Reveal the Needs Action group and open its most urgent item. */
+  focusAttention(): boolean {
+    const first = this.firstAttention();
+    if (!first) return false;
+    this.set({
+      sidebarCollapsed: false,
+      groups: { ...this.state.groups, needs_action: true },
+    });
+    this.focusWorkstream(first.workstream.id);
+    return true;
+  }
+
   applySnapshot(snapshot: Snapshot) {
-    const stillSelected = this.state.selectedId && snapshot.workstreams.some((w) => w.id === this.state.selectedId);
+    const pending = this.pendingFocusId
+      ? snapshot.workstreams.find((w) => w.id === this.pendingFocusId)
+      : null;
+    if (pending) this.pendingFocusId = null;
+    const stillSelected =
+      !pending && this.state.selectedId && snapshot.workstreams.some((w) => w.id === this.state.selectedId);
     this.set({
       ready: true,
       cursor: Math.max(this.state.cursor, snapshot.cursor),
       projects: snapshot.projects,
       workstreams: snapshot.workstreams,
       runtimes: snapshot.runtimes,
-      selectedId: stillSelected ? this.state.selectedId : (snapshot.workstreams[0]?.id ?? null),
+      projectId: pending ? pending.projectId : this.state.projectId,
+      selectedId: pending
+        ? pending.id
+        : stillSelected
+          ? this.state.selectedId
+          : (snapshot.workstreams[0]?.id ?? null),
     });
   }
 
   upsertWorkstream(ws: WorkstreamView) {
     const rest = this.state.workstreams.filter((w) => w.id !== ws.id);
     const workstreams = [ws, ...rest].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
-    const selectedId = this.state.selectedId ?? ws.id;
-    this.set({ workstreams, selectedId });
+    const pending = this.pendingFocusId === ws.id;
+    if (pending) this.pendingFocusId = null;
+    this.set({
+      workstreams,
+      selectedId: pending ? ws.id : (this.state.selectedId ?? ws.id),
+      projectId: pending && this.state.projectId !== "all" ? ws.projectId : this.state.projectId,
+    });
   }
 
   appendEvent(event: StoredEvent) {
