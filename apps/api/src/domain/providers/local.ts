@@ -46,6 +46,10 @@ class LocalProvider implements RepoProvider {
     throw new Error("the local mirror has no change requests — there is no pull request to read");
   }
 
+  async markChangeRequestReady(_input: { repo: { slug: string; remoteUrl: string | null }; number: number }): Promise<ChangeRequestStatus> {
+    throw new Error("the local mirror has no drafts — there is no pull request to mark ready");
+  }
+
   async mergeChangeRequest(_input: MergeChangeRequestInput): Promise<MergeChangeRequestResult> {
     throw new Error("the local mirror cannot merge a pull request — use Integrate to fast-forward into the base branch");
   }

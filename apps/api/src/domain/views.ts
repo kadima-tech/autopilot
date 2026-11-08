@@ -61,7 +61,10 @@ export function parseStoredChange(value: unknown): ChangeRequestStatus | null {
   ) {
     return null;
   }
-  return record as unknown as ChangeRequestStatus;
+  // Draft tracking was added after the first cached readings. A reading from
+  // before then is not a draft; leaving it undefined would keep every consumer
+  // re-deriving the same default.
+  return { ...record, draft: record.draft === true } as unknown as ChangeRequestStatus;
 }
 
 export function mapRun(row: Row): RunView {

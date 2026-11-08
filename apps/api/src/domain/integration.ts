@@ -24,6 +24,8 @@ export interface IntegrationInput {
   hasChangeRequest: boolean;
   /** Provider-normalized mergeable state, or null when there is no CR. */
   mergeableState: string | null;
+  /** The provider still has the change in draft state. */
+  draft?: boolean;
   /** `refs/heads/<base>` in the bare mirror, or null when it does not exist. */
   localBaseSha: string | null;
   /** `refs/remotes/origin/<base>` after an explicit fetch, or null. */
@@ -36,7 +38,7 @@ export interface IntegrationDecision {
 }
 
 export function decideIntegration(input: IntegrationInput): IntegrationDecision {
-  const { capabilities, hasChangeRequest, mergeableState, localBaseSha, remoteBaseSha } = input;
+  const { capabilities, hasChangeRequest, mergeableState, draft, localBaseSha, remoteBaseSha } = input;
 
   // A linked change request is a promise to merge that PR/MR. A provider that
   // cannot do that must not fall back to moving the mirror and calling it done.
@@ -82,6 +84,13 @@ export function decideIntegration(input: IntegrationInput): IntegrationDecision 
     return {
       action: "sync-merged-pr",
       reason: "The provider reports this change request already merged; advance the local mirror to the merged base instead of merging it again.",
+    };
+  }
+
+  if (draft || state === "draft") {
+    return {
+      action: "refuse",
+      reason: "The change request is still a draft; mark it ready for review before merging.",
     };
   }
 

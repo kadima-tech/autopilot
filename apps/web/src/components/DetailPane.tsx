@@ -3,7 +3,7 @@ import {
   changeRequestBlocker,
   changeRequestNumber,
   changeRequestReadiness,
-  isChangeRequestMergeable,
+  isChangeRequestDraft,
   parseImageOutput,
   type AttachmentRef,
   type ChangeRequestStatus,
@@ -11,7 +11,13 @@ import {
   type WorkstreamView,
 } from "@autopilot/contracts";
 import { attachmentUrl, fetchChangeRequest, postCommand, relativeTime } from "../lib/api";
-import { changeRequestNoun, mostRestrictiveChange, reviewStateDetail, reviewStateLabel } from "../lib/change";
+import {
+  changeRequestNoun,
+  mostRestrictiveChange,
+  reviewStateDetail,
+  reviewStateLabel,
+  workspaceAction,
+} from "../lib/change";
 import { eventLog, store, type UiState } from "../lib/store";
 import { AttachmentError, AttachmentStrip, AttachButton, useAttachments } from "./Attachments";
 import { DiffView } from "./DiffView";
@@ -96,6 +102,7 @@ export function DetailPane({
   const [changeError, setChangeError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNote, setActionNote] = useState<string | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set<string>());
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -210,6 +217,7 @@ export function DetailPane({
 
   const run = workstream.latestRun;
   const approval = workstream.attentions.find((a) => a.kind === "approval");
+  const failure = workstream.attentions.find((a) => a.kind === "failure");
 
   const runActive = Boolean(run && ["running", "leased", "queued", "pending_approval"].includes(run.status));
   const archived = workstream.archived;
@@ -232,10 +240,10 @@ export function DetailPane({
   const project = state.projects.find((p) => p.id === workstream.projectId);
   // A local-path "remote" is the mirror itself: there is nothing to push to.
   const reviewable = Boolean(project?.hasRemote) && project?.provider !== "local";
-  const canOpenChange =
-    !hasChangeLink && workstream.status === "ready_to_merge" && providers.length > 0 && reviewable;
+  const projectProvider = workstream.prProvider ?? project?.provider ?? null;
+  const hasReviewProvider =
+    reviewable && providers.some((provider) => !projectProvider || provider.id === projectProvider);
   const changeNoun = changeRequestNoun(workstream.prProvider ?? providers[0]?.id);
-  const mergeLabel = hasChangeLink ? `Merge ${changeNoun}` : "Merge to main";
   // Prefer the live read; fall back to the server's last polled state so a
   // reopened pane does not briefly claim a blocked PR is mergeable. A `change`
   // left over from the previously selected workstream is ignored by number.
@@ -250,17 +258,19 @@ export function DetailPane({
     workstream.changeRequest ?? null,
   );
   const mergedByProvider = Boolean(liveChange?.merged);
-  const providerMergeable = !hasChangeLink || isChangeRequestMergeable(liveChange);
   const reviewLabel = reviewStateLabel(liveChange, changeNoun);
   const reviewDetail = reviewStateDetail(liveChange, changeNoun);
   const reviewableStatus = workstream.status === "ready_to_merge" || workstream.status === "ready_for_review";
+  const canOpenChange = !hasChangeLink && reviewableStatus && hasReviewProvider;
+  // A draft is not a merge blocker: the actionable next step is "Set ready".
   const mergeBlocker =
-    hasChangeLink && reviewableStatus
-      ? liveChange
-        ? (changeRequestBlocker(liveChange, changeNoun) ??
-          (changeRequestReadiness(liveChange) === "unknown" ? reviewDetail : null))
-        : (changeError ?? `Checking whether this ${changeNoun} can merge…`)
-      : null;
+    hasChangeLink && reviewableStatus && liveChange && !isChangeRequestDraft(liveChange) && !liveChange.merged
+      ? (changeRequestBlocker(liveChange, changeNoun) ??
+        (changeRequestReadiness(liveChange) === "unknown" ? reviewDetail : null))
+      : hasChangeLink && reviewableStatus && !liveChange
+        ? (changeError ?? `Checking whether this ${changeNoun} can merge…`)
+        : null;
+  const draftNotice = isChangeRequestDraft(liveChange) ? reviewDetail : null;
   const statusLabel = reviewableStatus
     ? (reviewLabel ?? (hasChangeLink ? "Checking" : (STATUS_LABEL[workstream.status] ?? workstream.status)))
     : (STATUS_LABEL[workstream.status] ?? workstream.status);
@@ -272,68 +282,121 @@ export function DetailPane({
         ? "No review remote — this repo integrates locally"
         : "No review provider configured";
 
+  const primaryAction = workspaceAction({
+    status: workstream.status,
+    archived,
+    hasApproval: Boolean(approval),
+    hasFailure: Boolean(failure),
+    hasRun: Boolean(run),
+    hasChangeLink,
+    change: liveChange,
+    changeError,
+    noun: changeNoun,
+    hasReviewProvider,
+    canOpenChange,
+  });
+
   const action = async () => {
+    if (!primaryAction || primaryAction.disabled || actionBusy) {
+      if (primaryAction?.title && !primaryAction.disabled) setActionError(primaryAction.title);
+      return;
+    }
     setActionError(null);
     setActionNote(null);
-    if (approval?.approvalId) {
-      const res = await postCommand("approval.resolve", { approvalId: approval.approvalId, decision: "approved" });
-      if (!res.ok) setActionError(res.error ?? "Could not resolve the approval.");
-      return;
-    }
-    if (workstream.status === "ready_to_merge") {
-      // The disabled attribute is the primary guard; this keeps a keyboard or
-      // stale-render click from sending a merge the provider already blocked.
-      if (mergeBlocker) {
-        setActionError(mergeBlocker);
-        return;
+    setActionBusy(true);
+    try {
+      switch (primaryAction.kind) {
+        case "approve": {
+          if (!approval?.approvalId) {
+            setActionError("The approval is no longer available.");
+            return;
+          }
+          const res = await postCommand("approval.resolve", {
+            approvalId: approval.approvalId,
+            decision: "approved",
+          });
+          if (!res.ok) setActionError(res.error ?? "Could not resolve the approval.");
+          return;
+        }
+        case "cancel": {
+          if (!run) return;
+          const res = await postCommand("run.cancel", { runId: run.id });
+          if (!res.ok) setActionError(res.error ?? "Could not cancel the run.");
+          return;
+        }
+        case "retry": {
+          if (!run) return;
+          const res = await postCommand("task.retry", { runId: run.id });
+          if (!res.ok) setActionError(res.error ?? "Could not retry the run.");
+          return;
+        }
+        case "mark-ready": {
+          const res = await postCommand("workstream.markReady", { workstreamId: workstream.id });
+          if (!res.ok) {
+            setActionError(res.error ?? `Could not mark the ${changeNoun} ready.`);
+            return;
+          }
+          setActionNote(res.result?.message ?? `Marked the ${changeNoun} ready for review.`);
+          void store.refreshSnapshot();
+          const refreshed = await fetchChangeRequest(workstream.id);
+          if (refreshed.ok && refreshed.change) setChange(refreshed.change);
+          return;
+        }
+        case "fix-conflicts": {
+          const res = await postCommand("workstream.fixConflicts", { workstreamId: workstream.id });
+          if (!res.ok) {
+            setActionError(res.error ?? "Could not start a conflict-resolution run.");
+            return;
+          }
+          setActionNote(
+            res.result?.queued
+              ? `Queued a run to resolve the conflict with ${workstream.baseBranch}.`
+              : `Started a run to resolve the conflict with ${workstream.baseBranch}.`,
+          );
+          void store.refreshSnapshot();
+          return;
+        }
+        case "open-change": {
+          const res = await postCommand("workstream.openChange", { workstreamId: workstream.id });
+          if (!res.ok) {
+            setActionError(res.error ?? `Could not open the ${changeNoun}.`);
+            return;
+          }
+          setActionNote(`Opened the ${changeNoun}.`);
+          void store.refreshSnapshot();
+          const refreshed = await fetchChangeRequest(workstream.id);
+          if (refreshed.ok && refreshed.change) setChange(refreshed.change);
+          return;
+        }
+        case "sync-merged":
+        case "merge": {
+          const res = await postCommand("workstream.integrate", { workstreamId: workstream.id });
+          if (!res.ok) {
+            setActionError(res.error ?? "Integration failed.");
+            // Re-read mergeability so a provider conflict disables the action
+            // immediately rather than waiting for the next poll.
+            const refreshed = await fetchChangeRequest(workstream.id);
+            if (refreshed.ok && refreshed.change) setChange(refreshed.change);
+            return;
+          }
+          setActionNote(
+            mergedByProvider || primaryAction.kind === "sync-merged"
+              ? `Synced local ${workstream.baseBranch} from the merged ${changeNoun}.`
+              : `Merged into ${workstream.baseBranch}.`,
+          );
+          void store.refreshSnapshot();
+          const refreshed = await fetchChangeRequest(workstream.id);
+          if (refreshed.ok && refreshed.change) setChange(refreshed.change);
+          return;
+        }
       }
-      const res = await postCommand("workstream.integrate", { workstreamId: workstream.id });
-      if (!res.ok) {
-        setActionError(res.error ?? "Integration failed.");
-        // Re-read mergeability so a provider conflict disables the action
-        // immediately rather than waiting for the next poll.
-        const refreshed = await fetchChangeRequest(workstream.id);
-        if (refreshed.ok && refreshed.change) setChange(refreshed.change);
-        return;
-      }
-      setActionNote(
-        mergedByProvider
-          ? `Synced local ${workstream.baseBranch} from the merged ${changeNoun}.`
-          : `Merged into ${workstream.baseBranch}.`,
-      );
-      void store.refreshSnapshot();
-      const refreshed = await fetchChangeRequest(workstream.id);
-      if (refreshed.ok && refreshed.change) setChange(refreshed.change);
-      return;
-    }
-    if (run && (workstream.status === "running" || workstream.status === "needs_action")) {
-      const res = await postCommand("run.cancel", { runId: run.id });
-      if (!res.ok) setActionError(res.error ?? "Could not cancel the run.");
-      return;
-    }
-    if (run && workstream.status === "failed") {
-      const res = await postCommand("task.retry", { runId: run.id });
-      if (!res.ok) setActionError(res.error ?? "Could not retry the run.");
+    } finally {
+      setActionBusy(false);
     }
   };
 
-  const actionLabel = archived
-    ? null
-    : approval
-      ? "Approve"
-      : workstream.status === "ready_to_merge"
-        ? mergedByProvider
-          ? `Sync merged ${changeNoun}`
-          : mergeLabel
-        : workstream.status === "failed"
-          ? "Retry"
-          : workstream.status === "running"
-            ? "Cancel"
-            : null;
-  const actionDisabled =
-    !approval &&
-    workstream.status === "ready_to_merge" &&
-    (Boolean(mergeBlocker) || (!mergedByProvider && !providerMergeable));
+  const actionLabel = primaryAction ? (actionBusy ? `${primaryAction.label}…` : primaryAction.label) : null;
+  const actionDisabled = Boolean(primaryAction?.disabled) || actionBusy;
 
   return (
     <section className="detail">
@@ -392,7 +455,7 @@ export function DetailPane({
             <button
               className="btn primary"
               disabled={actionDisabled}
-              title={mergeBlocker ?? undefined}
+              title={primaryAction?.title ?? mergeBlocker ?? undefined}
               onClick={() => void action()}
             >
               {actionLabel}
@@ -448,6 +511,13 @@ export function DetailPane({
           <div className="banner neutral">
             <I.IconBranch size={15} />
             <span style={{ flex: 1 }}>{reviewDetail}</span>
+          </div>
+        )}
+
+        {!actionError && !actionNote && draftNotice && (
+          <div className="banner neutral">
+            <I.IconBranch size={15} />
+            <span style={{ flex: 1 }}>{draftNotice}</span>
           </div>
         )}
 
@@ -1219,6 +1289,18 @@ function renderEvent(event: StoredEvent, hasAnswer = false) {
             <span style={{ color: "var(--faint)" }}>
               {String(p.head)} → {String(p.base)}
             </span>
+          </span>
+        </div>
+      );
+    case "change.ready":
+      return (
+        <div className="event-line">
+          <span>
+            Marked{" "}
+            <a href={String(p.url)} target="_blank" rel="noreferrer" className="pr-link">
+              {String(p.provider) === "gitlab" ? "merge request" : "pull request"} #{String(p.number)}
+            </a>{" "}
+            ready for review
           </span>
         </div>
       );

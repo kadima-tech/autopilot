@@ -27,6 +27,7 @@ test("an unchanged provider reading does not churn the cached state", () => {
 
 test("a changed review state or head is a real update", () => {
   assert.equal(sameChangeRequest(change(), change({ mergeableState: "blocked" })), false);
+  assert.equal(sameChangeRequest(change(), change({ draft: true })), false);
   assert.equal(
     sameChangeRequest(change(), change({ headSha: "3333333333333333333333333333333333333333" })),
     false,
@@ -39,5 +40,7 @@ test("a legacy or malformed cached value is treated as not read yet", () => {
   assert.equal(parseStoredChange({ provider: "github" }), null);
   assert.equal(parseStoredChange({ provider: "github", mergeableState: "clean" }), null);
   assert.equal(parseStoredChange({ ...change(), merged: "yes" }), null);
-  assert.deepEqual(parseStoredChange(JSON.stringify(change())), change());
+  // Cached readings written before draft tracking default to "not a draft".
+  assert.deepEqual(parseStoredChange(JSON.stringify(change())), { ...change(), draft: false });
+  assert.deepEqual(parseStoredChange(JSON.stringify(change({ draft: true }))), change({ draft: true }));
 });

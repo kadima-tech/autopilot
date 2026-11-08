@@ -67,6 +67,11 @@ export interface RepoProvider {
   createChangeRequest(input: ChangeRequestInput): Promise<ChangeRequest>;
   /** Read live mergeability. A stale local mirror is not evidence of anything. */
   getChangeRequest(repo: RepoRef, number: number): Promise<ChangeRequestStatus>;
+  /**
+   * Take a draft out of draft state so it can be reviewed and merged. Providers
+   * that do not support drafts still implement this as an idempotent read.
+   */
+  markChangeRequestReady(input: { repo: RepoRef; number: number }): Promise<ChangeRequestStatus>;
   /** Merge through the provider. A local fast-forward is not a merge. */
   mergeChangeRequest(input: MergeChangeRequestInput): Promise<MergeChangeRequestResult>;
 }

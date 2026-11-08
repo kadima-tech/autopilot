@@ -140,7 +140,9 @@ run one workbench at a time or start the preview's Vite separately).
 3. **Merge it.** A completed run lands in *Review & Merge* with a diff. With no remote,
    *Merge to main* fast-forwards `main` in the bare mirror; with a GitHub/GitLab remote,
    open a pull request first and the action becomes *Merge pull request* and merges the
-   real PR/MR. Check the local mirror with
+   real PR/MR. The action follows the forge's reading: *Fix conflicts* starts a run to
+   resolve a conflicting PR, *Set ready* publishes a draft, and *Sync merged PR* advances
+   the mirror when the PR was already merged externally. Check the local mirror with
    `git -C .data/repos/repo_notes.git log --oneline main`.
 4. **Trigger the approval gate.** Create a task with risk *High*. It parks in
    *Needs Action* with no run started. Approve it and the run queues; deny it and the
