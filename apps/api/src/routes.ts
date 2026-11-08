@@ -9,6 +9,7 @@ import type { CommandService } from "./domain/commands";
 import { loadConductorImportStatus } from "./domain/conductor";
 import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
+import type { TerminalManager } from "./domain/terminals";
 import { detectProviders } from "./domain/providers";
 import {
   listHarnessViews,
@@ -28,6 +29,7 @@ interface Deps {
   repos: RepoManager;
   updates: AppUpdater;
   changes: ChangeRequestSync;
+  terminals: TerminalManager;
 }
 
 function sseWrite(reply: FastifyReply, payload: string) {
@@ -35,7 +37,7 @@ function sseWrite(reply: FastifyReply, payload: string) {
 }
 
 export function registerRoutes(app: FastifyInstance, deps: Deps) {
-  const { db, store, commands, repos, updates, changes } = deps;
+  const { db, store, commands, repos, updates, changes, terminals } = deps;
 
   app.get("/api/health", async () => ({ ok: true, now: new Date().toISOString() }));
 
@@ -186,6 +188,121 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       return { events: await store.forWorkstream(req.params.id, after, limit) };
     },
   );
+
+  /**
+   * Terminals are live shells in the workstream's checkout, not domain events.
+   * They are listed and created here; output streams over SSE and input is
+   * POSTed (see `/api/terminals/:id/output` and `/api/terminals/:id/input`).
+   */
+  const workstreamExists = async (id: string) =>
+    Boolean(await db.one(`select id from workstreams where id = $1`, [id]));
+
+  app.get("/api/workstreams/:id/terminals", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    if (!(await workstreamExists(req.params.id))) return reply.code(404).send({ error: "not found" });
+    return { terminals: terminals.list(req.params.id) };
+  });
+
+  app.post(
+    "/api/workstreams/:id/terminals",
+    async (
+      req: FastifyRequest<{
+        Params: { id: string };
+        Body: { name?: string; cols?: number; rows?: number };
+      }>,
+      reply,
+    ) => {
+      if (!(await workstreamExists(req.params.id))) return reply.code(404).send({ error: "not found" });
+      const body = req.body as { name?: string; cols?: number; rows?: number } | undefined;
+      const name = body && typeof body.name === "string" ? body.name : undefined;
+      const cols = body && typeof body.cols === "number" && Number.isFinite(body.cols) ? body.cols : undefined;
+      const rows = body && typeof body.rows === "number" && Number.isFinite(body.rows) ? body.rows : undefined;
+      try {
+        const terminal = await terminals.create(req.params.id, { name, cols, rows });
+        return { terminal };
+      } catch (err) {
+        return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+  );
+
+  /**
+   * Output is a resumable SSE stream so it can share HTTP with the rest of the
+   * app. Input is POSTed in small batches by the pane; keeping it out of the
+   * output connection means a dropped stream never eats a keystroke.
+   */
+  app.get("/api/terminals/:id/output", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    reply.hijack();
+    const res = reply.raw;
+    const opened = terminals.subscribe(req.params.id, (message) => {
+      if (res.writableEnded || res.destroyed) return;
+      res.write(`data: ${JSON.stringify(message)}\n\n`);
+      if (message.type === "exit") {
+        // Let the event flush before closing; EventSource would otherwise
+        // reconnect to a terminal that no longer exists.
+        setTimeout(() => {
+          try {
+            res.end();
+          } catch {
+            /* already closed */
+          }
+        }, 0);
+      }
+    });
+
+    if (!opened) {
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "not found" }));
+      return;
+    }
+
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+    res.write(
+      `data: ${JSON.stringify({ type: "snapshot", terminal: opened.terminal, data: opened.data })}\n\n`,
+    );
+
+    // The shell may have exited before this client attached; there will be no
+    // further message, so replay the terminal state and close immediately.
+    if (opened.terminal.status === "exited") {
+      res.write(`data: ${JSON.stringify({ type: "exit", code: opened.terminal.exitCode })}\n\n`);
+      res.end();
+      opened.unsubscribe();
+      return;
+    }
+
+    const ping = setInterval(() => {
+      if (!res.writableEnded && !res.destroyed) res.write(": ping\n\n");
+    }, 20_000);
+
+    req.raw.on("close", () => {
+      clearInterval(ping);
+      opened.unsubscribe();
+    });
+  });
+
+  app.post(
+    "/api/terminals/:id/input",
+    async (
+      req: FastifyRequest<{ Params: { id: string }; Body: { data?: string } }>,
+      reply,
+    ) => {
+      const body = req.body as { data?: string } | undefined;
+      const data = body && typeof body.data === "string" ? body.data : "";
+      if (!data) return reply.code(400).send({ error: "data is required" });
+      if (data.length > 64_000) return reply.code(400).send({ error: "input is too large" });
+      if (!terminals.write(req.params.id, data)) return reply.code(404).send({ error: "not found" });
+      return { ok: true };
+    },
+  );
+
+  app.delete("/api/terminals/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    if (!terminals.close(req.params.id)) return reply.code(404).send({ error: "not found" });
+    return { ok: true };
+  });
 
   const setArchived = async (id: string, archived: boolean, reply: FastifyReply) => {
     const result = await commands.execute(

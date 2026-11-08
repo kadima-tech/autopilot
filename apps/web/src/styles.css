@@ -1551,3 +1551,172 @@ a.pr-link:hover { text-decoration: underline; }
 .image-gallery-item figcaption { font-size: 11px; color: var(--faint); line-height: 1.35; max-width: 260px; }
 
 .composer-actions .grow { flex: 1; }
+
+/* ------------------------------------------------------------------ */
+/* Terminal                                                            */
+/* ------------------------------------------------------------------ */
+
+/* The detail body normally scrolls; the terminal owns its own viewport. */
+.detail-body.terminal-body {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.terminal-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #0a0b0d;
+}
+
+.terminal-tabs {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 7px 8px 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  overflow-x: auto;
+}
+
+.terminal-tabs .grow { flex: 1; }
+
+.terminal-tab {
+  display: flex;
+  align-items: center;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 5px 5px 0 0;
+  white-space: nowrap;
+}
+
+.terminal-tab[data-active="true"] {
+  background: var(--panel-2);
+  border-color: var(--line);
+}
+
+.terminal-tab-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  font-size: 11.5px;
+  color: var(--dim);
+}
+
+.terminal-tab[data-active="true"] .terminal-tab-name { color: var(--text); }
+
+.terminal-tab-close {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-right: 2px;
+  border-radius: 4px;
+  color: var(--faint);
+}
+
+.terminal-tab-close:hover { background: var(--panel-3); color: var(--text); }
+
+.terminal-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+}
+
+.terminal-dot[data-status="exited"] { background: var(--faint); }
+
+.terminal-new {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  color: var(--faint);
+}
+
+.terminal-new:hover { background: var(--panel-3); color: var(--text); }
+
+.terminal-action {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.terminal-action:hover { background: var(--panel-3); color: var(--text); }
+
+.terminal-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.terminal-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.terminal-output {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 12px 14px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre;
+  color: #c8ccd4;
+  cursor: text;
+}
+
+.terminal-line { min-height: 1.45em; }
+.terminal-line span { white-space: pre; }
+
+/* A 1px offscreen caret: the visible output is real DOM text, so it can be
+   selected and copied, while keystrokes still have a focused element. */
+.terminal-input {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  resize: none;
+  opacity: 0;
+}
+
+.terminal-stage:focus-within { outline: 1px solid var(--accent-dim); outline-offset: -1px; }
+
+.terminal-notice {
+  padding: 12px 14px;
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.terminal-error { color: var(--red); }
+
+.terminal-exited {
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--faint);
+  font-size: 10.5px;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+  pointer-events: none;
+}

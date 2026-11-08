@@ -157,6 +157,11 @@ run one workbench at a time or start the preview's Vite separately).
    `autopilot image add shot.png --caption "after"`. Each image appears inline in
    Activity and the run's screenshots are collected onto the completed-task card, so
    the visual result is reviewable without opening the app the run was working on.
+8. **Open a terminal.** The *Terminal* tab in the detail pane starts a shell in the
+   workstream's own checkout. Add more than one terminal per workspace, switch between
+   them, and run the commands or checks you want. The shell survives tab switches and
+   page reloads; closing a terminal or quitting the app ends it. This is also the way to
+   run `claude /login` when a harness sign-in needs a real TTY.
 
 ## Importing Conductor workspaces
 

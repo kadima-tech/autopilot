@@ -1,4 +1,5 @@
-import type { ChangeRequestStatus } from "@autopilot/contracts";
+import type { ChangeRequestStatus, TerminalView } from "@autopilot/contracts";
+import type { TerminalSize } from "./terminal";
 
 /** Stable URL for an image referenced by the event log. */
 export function attachmentUrl(id: string): string {
@@ -40,6 +41,70 @@ export interface DiffPayload {
   base?: string;
   head?: string;
   note?: string;
+}
+
+/** The shells attached to a workstream's checkout. */
+export async function fetchTerminals(
+  workstreamId: string,
+): Promise<{ ok: boolean; terminals: TerminalView[]; error?: string }> {
+  try {
+    const res = await fetch(`/api/workstreams/${workstreamId}/terminals`);
+    const json = await res.json().catch(() => ({}));
+    return {
+      ok: res.ok,
+      terminals: Array.isArray(json.terminals) ? (json.terminals as TerminalView[]) : [],
+      error: typeof json.error === "string" ? json.error : undefined,
+    };
+  } catch (err) {
+    return { ok: false, terminals: [], error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function createTerminal(
+  workstreamId: string,
+  size: TerminalSize,
+): Promise<{ ok: boolean; terminal?: TerminalView; error?: string }> {
+  try {
+    const res = await fetch(`/api/workstreams/${workstreamId}/terminals`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(size),
+    });
+    const json = await res.json().catch(() => ({}));
+    return {
+      ok: res.ok,
+      terminal: json.terminal as TerminalView | undefined,
+      error: typeof json.error === "string" ? json.error : undefined,
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function deleteTerminal(id: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(`/api/terminals/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (res.ok) return { ok: true };
+    const json = await res.json().catch(() => ({}));
+    return { ok: false, error: typeof json.error === "string" ? json.error : `HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** Send a batch of keystrokes to a running terminal. */
+export async function postTerminalInput(id: string, data: string): Promise<boolean> {
+  if (!data) return true;
+  try {
+    const res = await fetch(`/api/terminals/${encodeURIComponent(id)}/input`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ data }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 export async function fetchDiff(runId: string): Promise<DiffPayload> {

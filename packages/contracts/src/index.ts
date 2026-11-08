@@ -436,6 +436,28 @@ export interface RunView {
   createdAt: string;
 }
 
+/**
+ * One shell attached to a workstream's checkout.
+ *
+ * Terminals are live processes, not part of the event log: the read model is
+ * enough to render the tab strip and reconnect to the output stream. `status`
+ * flips to `exited` when the process ends; `exitCode` is null when it was
+ * killed.
+ */
+export interface TerminalView {
+  id: string;
+  workstreamId: string;
+  name: string;
+  cwd: string;
+  shell: string;
+  status: "running" | "exited";
+  exitCode: number | null;
+  cols: number;
+  rows: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface WorkstreamView {
   id: string;
   projectId: string;
