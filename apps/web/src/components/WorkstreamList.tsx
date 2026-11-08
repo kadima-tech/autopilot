@@ -29,7 +29,7 @@ export function WorkstreamList({ state, workstreams, wide }: Props) {
   };
 
   return (
-    <div className="list-pane">
+    <div className="list-pane" id="workstream-list-pane">
       <div className="list-head">
         <span>{state.projectId === "all" ? "All work" : projectName(state.projectId)}</span>
         <span className="grow" />

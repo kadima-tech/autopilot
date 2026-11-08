@@ -15,6 +15,7 @@
   --red: #f2604a;
   --violet: #a98bf5;
   --radius: 6px;
+  --splitter-width: 7px;
   --font: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
   --mono: "SF Mono", "JetBrains Mono", ui-monospace, "Menlo", monospace;
 }
@@ -197,7 +198,7 @@ html[data-desktop-platform="darwin"] .topbar { padding-left: 82px; }
   font-family: var(--mono);
 }
 
-.body { display: grid; grid-template-columns: 296px 1fr; min-height: 0; }
+.body { display: grid; grid-template-columns: 296px var(--splitter-width) minmax(0, 1fr); min-height: 0; }
 
 /* ------------------------------------------------------------------ */
 /* Sidebar                                                             */
@@ -207,7 +208,6 @@ html[data-desktop-platform="darwin"] .topbar { padding-left: 82px; }
   display: flex;
   flex-direction: column;
   background: var(--panel);
-  border-right: 1px solid var(--line);
   min-height: 0;
 }
 
@@ -359,15 +359,55 @@ html[data-desktop-platform="darwin"] .topbar { padding-left: 82px; }
 /* Main                                                                */
 /* ------------------------------------------------------------------ */
 
-.main { display: grid; grid-template-columns: 348px 1fr; min-width: 0; min-height: 0; }
-.main.monitor { grid-template-columns: 1fr; }
+.main { display: grid; grid-template-columns: 348px var(--splitter-width) minmax(0, 1fr); min-width: 0; min-height: 0; }
+.main.monitor { grid-template-columns: minmax(0, 1fr); }
 
 .list-pane {
   display: flex;
   flex-direction: column;
-  border-right: 1px solid var(--line);
   min-height: 0;
   background: var(--bg);
+}
+
+/* Drag the divider itself; the line stays subtle until the pane is hovered,
+   focused from the keyboard, or actively being dragged. */
+.pane-resizer {
+  position: relative;
+  z-index: 1;
+  width: var(--splitter-width);
+  min-width: var(--splitter-width);
+  align-self: stretch;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+  background: transparent;
+}
+
+.pane-resizer::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--line);
+  transition: background 120ms ease, width 120ms ease;
+}
+
+.pane-resizer:hover::before,
+.pane-resizer:focus-visible::before,
+.pane-resizer[data-dragging="true"]::before {
+  width: 2px;
+  background: var(--accent);
+}
+
+.pane-resizer:focus-visible { background: rgba(107, 150, 245, 0.08); }
+
+body.resizing,
+body.resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 
 .list-head {
