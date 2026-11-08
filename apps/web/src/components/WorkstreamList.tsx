@@ -5,8 +5,9 @@ import { store, type UiState } from "../lib/store";
 import * as I from "./icons";
 
 const STATUS_LABEL: Record<string, string> = {
+  backlog: "Backlog",
   queued: "Queued",
-  imported: "Imported",
+  in_progress: "In progress",
   running: "Running",
   needs_action: "Needs action",
   ready_for_review: "Review",
@@ -90,7 +91,7 @@ export function WorkstreamList({ state, workstreams, wide }: Props) {
             <div className="ws-meta">
               <span>{projectName(ws.projectId)}</span>
               <span>·</span>
-              <span>{ws.latestRun?.model?.split("/")[0] ?? "—"}</span>
+              <span>{ws.latestRun?.model?.split("/")[0] ?? ws.importedSession?.model?.split("/")[0] ?? "—"}</span>
               <span>·</span>
               <span>{relativeTime(ws.updatedAt)}</span>
               {!wide && ws.source === "conductor" && (

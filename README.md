@@ -177,12 +177,17 @@ and total workspace counts so "actively working on" is useful immediately. Each
 open/unarchived Conductor workspace is also imported as an Autopilot workstream,
 so opening the project shows the work that already exists in Conductor instead of
 an empty list. An imported workspace records a `workstream.imported` entry in its
-activity and starts in the **Imported** state — it is not "Queued", because no
-Autopilot run is waiting. Its Conductor chat transcript is replayed into the
-timeline as user and assistant messages, so the branch arrives with its history
-rather than a blank activity feed. The first run on the branch takes over the
-state as usual. Archived Conductor workspaces stay out of the list, and the sync
-is idempotent across restarts.
+activity and keeps Conductor's own stage: **Backlog** when nothing has been
+created in the branch yet, **In progress** when it has work, **Ready for review**
+for `in-review`, **Merged/Done** for `done`, and **Cancelled** for `canceled`.
+Its Conductor chat transcript is replayed into the timeline as user and assistant
+messages, and the active session's harness and model are carried over so the
+first follow-up continues with the same tools rather than a cold default. The
+branch's committed and working-tree change summary is read from Conductor's
+checkout, so the list shows what actually changed; the Changes tab reads the
+branch through the imported repository link even before an Autopilot run. The
+first run on the branch takes over the state as usual. Archived Conductor
+workspaces stay out of the list, and the sync is idempotent across restarts.
 
 Projects imported by an older build are repaired by the boot sync: the next
 launch refreshes their workspace counts, fixes their placeholder state and adds

@@ -310,6 +310,23 @@ export function listSetting(ctx: AdapterContext, key: string): string[] {
   return value ? value.split(",").map((part) => part.trim()).filter(Boolean) : [];
 }
 
+/**
+ * The model a harness should run with.
+ *
+ * A profile's explicit setting wins. Otherwise the run/model chosen by routing
+ * (including the one inherited from an imported Conductor session) is used;
+ * the adapter prefix is only an Autopilot convention, so it is stripped before
+ * it reaches the harness. A bare `adapter/default` means "no override".
+ */
+export function harnessModel(ctx: AdapterContext, adapter: string): string | undefined {
+  const configured = setting(ctx, "model");
+  if (configured) return configured;
+  const model = ctx.model?.trim();
+  if (!model) return undefined;
+  if (model === `${adapter}/default`) return undefined;
+  return model.startsWith(`${adapter}/`) ? model.slice(adapter.length + 1) : model;
+}
+
 export function extraArgs(ctx: AdapterContext): string[] {
   const value = setting(ctx, "extraArgs");
   if (!value) return [];

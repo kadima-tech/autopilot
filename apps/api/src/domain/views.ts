@@ -5,6 +5,7 @@ import { providerForRemote } from "./providers";
 import type {
   AttentionItem,
   ChangeRequestStatus,
+  ConductorSessionSummary,
   DetectedHarness,
   HarnessConfigCandidate,
   HarnessInstance,
@@ -127,6 +128,7 @@ const LATEST_RUN_COLUMNS = /* sql */ `
 
 const WORKSTREAM_SELECT = /* sql */ `
   select w.*, ${LATEST_RUN_COLUMNS},
+         (select r.remote_url from repos r where r.id = w.repo_id) as repo_remote_url,
          (select count(*)::int from runs where workstream_id = w.id) as run_count
     from workstreams w
     left join lateral (
@@ -155,6 +157,34 @@ function mapLatestRun(row: Row): RunView | null {
   });
 }
 
+/**
+ * Read the harness/model snapshot of an imported session.
+ *
+ * It is stored as jsonb because it belongs to the source tool, not to an
+ * Autopilot run; a malformed/legacy value is simply absent.
+ */
+export function parseImportedSession(value: unknown): ConductorSessionSummary | null {
+  if (!value) return null;
+  let parsed: unknown = value;
+  if (typeof value === "string") {
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+  const record = parsed as Record<string, unknown>;
+  if (typeof record.id !== "string" || typeof record.harness !== "string") return null;
+  return {
+    id: record.id,
+    harness: record.harness,
+    adapter: typeof record.adapter === "string" ? record.adapter : null,
+    model: typeof record.model === "string" ? record.model : null,
+    sessionId: typeof record.sessionId === "string" ? record.sessionId : null,
+  };
+}
+
 function mapWorkstreamView(row: Row, attentions: Row[]): WorkstreamView {
   const stats = parseJson(row.stats);
   return {
@@ -166,7 +196,9 @@ function mapWorkstreamView(row: Row, attentions: Row[]): WorkstreamView {
     branch: row.branch,
     baseBranch: row.base_branch,
     repoId: row.repo_id ?? null,
+    repoUrl: row.repo_remote_url ?? null,
     source: row.external_source === "conductor" ? "conductor" : null,
+    importedSession: parseImportedSession(row.imported_session),
     createdAt: toIso(row.created_at) ?? new Date().toISOString(),
     updatedAt: toIso(row.updated_at) ?? new Date().toISOString(),
     prUrl: row.pr_url ?? null,
@@ -243,7 +275,7 @@ export async function listProjectViews(db: Db): Promise<ProjectView[]> {
             (select r.provider from repos r where r.project_id = p.id order by r.created_at asc limit 1) as provider,
             (select count(*)::int from workstreams w
               where w.project_id = p.id and w.archived = false
-                and w.status in ('queued','running','needs_action','ready_for_review','ready_to_merge')) as active_workstreams
+                and w.status in ('queued','in_progress','running','needs_action','ready_for_review','ready_to_merge')) as active_workstreams
        from projects p
       order by p.sort_order asc, p.created_at asc`,
   );

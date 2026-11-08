@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { parseCommand } from "@autopilot/contracts";
 import type { Db } from "./db";
@@ -325,6 +326,121 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.post("/api/workstreams/:id/unarchive", async (req: FastifyRequest<{ Params: { id: string } }>, reply) =>
     setArchived(req.params.id, false, reply),
   );
+
+  /**
+   * The branch's changes without a run.
+   *
+   * An imported Conductor workstream has history on disk before Autopilot has
+   * run on it, so the review tab must not say "No run yet". The mirror is
+   * seeded from the local Conductor checkout (or the remote) and the branch is
+   * fetched on demand; a failure is reported as an empty diff with a note,
+   * never as "no changes".
+   */
+  app.get("/api/workstreams/:id/diff", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const ws = await db.one<Row>(`select * from workstreams where id = $1`, [req.params.id]);
+    if (!ws) return reply.code(404).send({ error: "unknown workstream" });
+    const empty = (note: string, base?: string, head?: string) => ({
+      patch: "",
+      files: 0,
+      additions: 0,
+      deletions: 0,
+      commits: [],
+      ...(base ? { base } : {}),
+      ...(head ? { head } : {}),
+      note,
+    });
+    if (!ws.repo_id) return empty("No repository linked to this workstream.");
+    const repo = await db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]);
+    if (!repo) return empty("No repository linked to this workstream.");
+
+    const base = String(ws.base_branch || repo.default_branch || "main");
+    const head = String(ws.branch || "");
+    if (!head) return empty("This workstream has no branch.", base);
+
+    // An imported workstream may still live in Conductor's checkout, including
+    // uncommitted work that a mirror clone cannot see. Read that working tree
+    // directly when it is available.
+    const externalPath =
+      ws.external_path && existsSync(String(ws.external_path)) && existsSync(`${String(ws.external_path)}/.git`)
+        ? String(ws.external_path)
+        : null;
+    if (externalPath) {
+      const baseRef = (await repos.hasRef(externalPath, base)) ? base : "HEAD";
+      try {
+        const diff = await repos.diffWorktree(externalPath, baseRef);
+        const numstat = await repos.diffNumstatWorktree(externalPath, baseRef);
+        const commits = await repos.logRange(externalPath, `${baseRef}..HEAD`).catch(() => []);
+        return {
+          patch: diff.patch,
+          files: diff.files,
+          additions: diff.additions,
+          deletions: diff.deletions,
+          numstat,
+          commits,
+          base,
+          head,
+          ...(baseRef === "HEAD" ? { note: `${base} is not available locally; showing uncommitted changes.` } : {}),
+        };
+      } catch {
+        // Fall through to the mirror; a stale checkout must not hide the branch.
+      }
+    }
+
+    const localSource = repo.source_path && existsSync(repo.source_path) ? String(repo.source_path) : null;
+    const source = localSource ?? (repo.remote_url ? String(repo.remote_url) : null);
+
+    let repoPath = String(repo.mirror_path);
+    try {
+      repoPath = await repos.ensureMirror(String(repo.id), source);
+      if (localSource && repo.remote_url) await repos.setRemote(repoPath, String(repo.remote_url));
+    } catch (err) {
+      return empty(`Could not prepare the repository mirror: ${err instanceof Error ? err.message : String(err)}`, base, head);
+    }
+
+    if (localSource) {
+      // A local Conductor checkout is cheap to refresh and is the branch's
+      // source of truth until Autopilot starts committing to the mirror.
+      await repos.fetchBranch(repoPath, localSource, head).catch(() => undefined);
+    } else if (!(await repos.hasRef(repoPath, `refs/heads/${head}`)) && source) {
+      await repos.fetchBranch(repoPath, source, head).catch(() => undefined);
+    }
+    if (!(await repos.hasRef(repoPath, `refs/heads/${head}`))) {
+      return empty(`The branch ${head} is not available locally yet.`, base, head);
+    }
+
+    let baseRef = `refs/heads/${base}`;
+    if (!(await repos.hasRef(repoPath, baseRef))) {
+      const tracking = `refs/remotes/origin/${base}`;
+      if (await repos.hasRef(repoPath, tracking)) baseRef = tracking;
+      else if (repo.remote_url) {
+        baseRef = await repos
+          .fetchBase(repoPath, String(repo.remote_url), base)
+          .then((fetched) => fetched.ref)
+          .catch(() => baseRef);
+      }
+    }
+    if (!(await repos.hasRef(repoPath, baseRef))) {
+      return empty(`The base branch ${base} is not available locally yet.`, base, head);
+    }
+
+    try {
+      const diff = await repos.diff(repoPath, baseRef, `refs/heads/${head}`);
+      const numstat = await repos.diffNumstat(repoPath, baseRef, `refs/heads/${head}`);
+      const commits = await repos.logRange(repoPath, `${baseRef}..refs/heads/${head}`).catch(() => []);
+      return {
+        patch: diff.patch,
+        files: diff.files,
+        additions: diff.additions,
+        deletions: diff.deletions,
+        numstat,
+        commits,
+        base,
+        head,
+      };
+    } catch (err) {
+      return reply.code(500).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
 
   app.get("/api/runs/:id/diff", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
     const run = await db.one<Row>(`select * from runs where id = $1`, [req.params.id]);

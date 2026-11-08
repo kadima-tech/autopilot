@@ -7,11 +7,13 @@ export const Risk = z.enum(["low", "medium", "high", "critical"]);
 export type Risk = z.infer<typeof Risk>;
 
 export const WorkstreamStatus = z.enum([
+  // Conductor's own backlog state: the branch exists, but no change has been
+  // made in it yet. It is not "queued" because nothing is waiting to start.
+  "backlog",
   "queued",
-  // Adopted from an external tool (Conductor): the branch exists, but no
-  // Autopilot run has happened yet. Distinct from "queued", which promises a
-  // run is waiting to start.
-  "imported",
+  // Work on the branch predates Autopilot (imported from Conductor). Distinct
+  // from "running", which promises an Autopilot run is executing right now.
+  "in_progress",
   "running",
   "needs_action",
   "ready_for_review",
@@ -144,6 +146,25 @@ export const EventPayloads = {
     branch: z.string(),
     baseBranch: z.string(),
     state: z.string().default(""),
+    /** The source tool's status, translated into an Autopilot status. */
+    status: WorkstreamStatus.optional(),
+    /** Change summary of the imported branch, when its checkout could be read. */
+    stats: z
+      .object({
+        filesChanged: z.number().default(0),
+        additions: z.number().default(0),
+        deletions: z.number().default(0),
+      })
+      .optional(),
+    /** Harness/model that produced the imported session. */
+    adapter: z.string().nullable().optional(),
+    harness: z.string().nullable().optional(),
+    model: z.string().nullable().optional(),
+    sessionId: z.string().nullable().optional(),
+    /** Remote URL of the repository, so a linked change request can be read. */
+    remoteUrl: z.string().nullable().optional(),
+    /** Whether the imported checkout had any committed or working-tree change. */
+    hasChanges: z.boolean().optional(),
   }),
   "task.created": z.object({
     taskId: Id,
@@ -527,8 +548,18 @@ export interface WorkstreamView {
   branch: string;
   baseBranch: string;
   repoId: string | null;
+  /** Remote URL of the linked repository, when known. */
+  repoUrl?: string | null;
   /** Where the workstream came from, when it was imported rather than created here. */
   source: "conductor" | null;
+  /**
+   * Harness and model recorded by the source tool for an imported session.
+   *
+   * Autopilot has no run for this workstream yet, so `latestRun` is null; this
+   * is what lets the UI show how the branch was produced and lets the next turn
+   * continue with the same harness and model.
+   */
+  importedSession?: ConductorSessionSummary | null;
   createdAt: string;
   updatedAt: string;
   prUrl: string | null;
@@ -590,6 +621,32 @@ export interface ProjectView {
 }
 
 /**
+ * Harness-native session metadata captured from the source tool.
+ *
+ * `adapter` is the Autopilot adapter that drives the same harness. It is null
+ * when the source used a harness Autopilot cannot run, in which case `harness`
+ * still preserves what the user saw there.
+ */
+export interface ConductorSessionSummary {
+  /** Conductor's session row id. */
+  id: string;
+  /** The harness as Conductor names it (`claude`, `codex`, `acp`, `cursor`, …). */
+  harness: string;
+  /** Autopilot adapter for that harness, when one exists. */
+  adapter: string | null;
+  model: string | null;
+  /** Harness-native conversation id, when Conductor recorded one. */
+  sessionId: string | null;
+}
+
+/** Working-tree change summary read from the imported checkout. */
+export interface ConductorChangeSummary {
+  filesChanged: number;
+  additions: number;
+  deletions: number;
+}
+
+/**
  * One Conductor workspace (a git worktree on its own branch) captured while
  * reading the catalog. Only the open/unarchived rows become Autopilot
  * workstreams at import time.
@@ -603,6 +660,14 @@ export interface ConductorWorkspaceSummary {
   state: string;
   archived: boolean;
   updatedAt: string | null;
+  /** Conductor's own derived or manual status (`backlog`, `in-progress`, …). */
+  status?: string;
+  /** Active/latest harness session for this workspace. */
+  session?: ConductorSessionSummary | null;
+  /** Repository remote, carried on the workspace so the importer can link changes. */
+  remoteUrl?: string | null;
+  /** Change summary when the workspace checkout could be read. */
+  changes?: ConductorChangeSummary | null;
 }
 
 /**

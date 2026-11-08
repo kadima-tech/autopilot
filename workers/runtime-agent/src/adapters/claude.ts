@@ -14,6 +14,7 @@ import {
   runHarness,
   setting,
   harnessBinary,
+  harnessModel,
 } from "./shared";
 import { isolatedHome, linkInto } from "./shared";
 import path from "node:path";
@@ -47,7 +48,7 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
     : configured && NON_INTERACTIVE_PERMISSION_MODES.has(configured)
       ? configured
       : "acceptEdits";
-  const model = setting(ctx, "model");
+  const model = harnessModel(ctx, "claude");
   const allowed = listSetting(ctx, "allowedTools");
   const disallowed = listSetting(ctx, "disallowedTools");
 

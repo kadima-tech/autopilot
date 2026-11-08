@@ -153,6 +153,26 @@ export class RepoManager {
     });
   }
 
+  /**
+   * Copy one branch from a local checkout (or a remote) into the mirror.
+   *
+   * An imported Conductor workstream may have been created after the mirror was
+   * seeded. Fetching the branch is what makes its diff readable before the
+   * first Autopilot run has done any work.
+   */
+  async fetchBranch(repoPath: string, from: string, branch: string): Promise<void> {
+    await this.withLock(repoPath, async () => {
+      await git([
+        "-C",
+        repoPath,
+        "fetch",
+        "--no-tags",
+        from,
+        `+refs/heads/${branch}:refs/heads/${branch}`,
+      ]);
+    });
+  }
+
   async isAncestor(repoPath: string, ancestor: string, descendant: string): Promise<boolean> {
     return git(["-C", repoPath, "merge-base", "--is-ancestor", ancestor, descendant])
       .then(() => true)
@@ -256,6 +276,35 @@ export class RepoManager {
     const additions = Number(/(\d+) insertions?/.exec(shortstat)?.[1] ?? 0);
     const deletions = Number(/(\d+) deletions?/.exec(shortstat)?.[1] ?? 0);
     return { patch, files, additions, deletions };
+  }
+
+  /**
+   * Diff a live checkout against a base ref.
+   *
+   * Unlike `diff(base, head)` this includes the working tree, which is where an
+   * imported Conductor workspace keeps work that was never committed.
+   */
+  async diffWorktree(worktreePath: string, base: string): Promise<DiffResult> {
+    const patch = await git(["-C", worktreePath, "diff", "--no-color", base]);
+    const shortstat = await git(["-C", worktreePath, "diff", "--shortstat", base]).catch(() => "");
+    const files = Number(/(\d+) files? changed/.exec(shortstat)?.[1] ?? 0);
+    const additions = Number(/(\d+) insertions?/.exec(shortstat)?.[1] ?? 0);
+    const deletions = Number(/(\d+) deletions?/.exec(shortstat)?.[1] ?? 0);
+    return { patch, files, additions, deletions };
+  }
+
+  async diffNumstatWorktree(
+    worktreePath: string,
+    base: string,
+  ): Promise<Array<{ path: string; additions: number; deletions: number }>> {
+    const out = await git(["-C", worktreePath, "diff", "--numstat", base]);
+    return out
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => {
+        const [add, del, file] = line.split("\t");
+        return { path: file ?? "", additions: Number(add) || 0, deletions: Number(del) || 0 };
+      });
   }
 
   async diffNames(repoPath: string, base: string, head: string): Promise<string[]> {

@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import type { DiffPayload } from "../lib/api";
-import { fetchDiff } from "../lib/api";
+import { fetchDiff, fetchWorkstreamDiff } from "../lib/api";
 
 interface Props {
   runId: string | null;
+  /** Fallback for imported workstreams, which have no run yet. */
+  workstreamId?: string | null;
   patchKey?: string;
 }
 
@@ -54,18 +56,19 @@ function parsePatch(patch: string): Array<{ path: string; lines: Line[] }> {
   return files.filter((f) => f.lines.some((l) => l.kind === "add" || l.kind === "del"));
 }
 
-export function DiffView({ runId, patchKey }: Props) {
+export function DiffView({ runId, workstreamId, patchKey }: Props) {
   const [data, setData] = useState<DiffPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!runId) {
+    if (!runId && !workstreamId) {
       setData(null);
       return;
     }
     let alive = true;
     setError(null);
-    fetchDiff(runId)
+    const request = runId ? fetchDiff(runId) : fetchWorkstreamDiff(String(workstreamId));
+    request
       .then((payload) => {
         if (alive) setData(payload);
       })
@@ -75,9 +78,9 @@ export function DiffView({ runId, patchKey }: Props) {
     return () => {
       alive = false;
     };
-  }, [runId, patchKey]);
+  }, [runId, workstreamId, patchKey]);
 
-  if (!runId) return <div className="hint">No run yet.</div>;
+  if (!runId && !workstreamId) return <div className="hint">No run yet.</div>;
   if (error) return <div className="hint">Could not load diff: {error}</div>;
   if (!data) return <div className="hint">Loading diff…</div>;
 

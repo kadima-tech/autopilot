@@ -113,6 +113,13 @@ export async function fetchDiff(runId: string): Promise<DiffPayload> {
   return res.json();
 }
 
+/** The branch's changes when no Autopilot run exists yet (imported work). */
+export async function fetchWorkstreamDiff(workstreamId: string): Promise<DiffPayload> {
+  const res = await fetch(`/api/workstreams/${workstreamId}/diff`);
+  if (!res.ok) return { patch: "", files: 0, additions: 0, deletions: 0, commits: [] };
+  return res.json();
+}
+
 export interface UpdateCommit {
   sha: string;
   subject: string;

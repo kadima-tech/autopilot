@@ -124,6 +124,13 @@ function action(overrides: Partial<WorkspaceActionInput> = {}) {
   });
 }
 
+test("imported source statuses do not invent a run action", () => {
+  assert.equal(action({ status: "backlog", hasRun: false }), null);
+  assert.equal(action({ status: "in_progress", hasRun: false }), null);
+  // A real Autopilot run still exposes its cancel action.
+  assert.equal(action({ status: "in_progress", hasRun: true })?.kind, "cancel");
+});
+
 test("a draft is labelled as a draft and offers to be marked ready", () => {
   const draft = change({ draft: true });
 

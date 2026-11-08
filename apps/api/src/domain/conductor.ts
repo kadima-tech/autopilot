@@ -3,10 +3,13 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type {
+  ConductorChangeSummary,
   ConductorImportStatus,
   ConductorProjectCandidate,
+  ConductorSessionSummary,
   ConductorWorkspaceSummary,
   EventInput,
+  WorkstreamStatus,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { newId } from "./ids";
@@ -20,6 +23,8 @@ type Row = Record<string, any>;
  */
 export interface ConductorWorkspaceRow extends ConductorWorkspaceSummary {
   repositoryId: string;
+  /** Conductor's active session for the workspace, when it records one. */
+  activeSessionId?: string | null;
 }
 
 /**
@@ -244,10 +249,22 @@ export async function readConductorWorkspaces(dbPath: string): Promise<Conductor
     ),
     workspaceColumn(
       columns,
-      ["path", "worktree_path", "worktreepath", "directory", "directory_name", "directoryname"],
+      ["path", "workspace_path", "workspacepath", "worktree_path", "worktreepath", "directory", "directory_name", "directoryname"],
       "path",
     ),
     workspaceColumn(columns, ["state", "status", "workspace_state", "workspacestate"], "state", "'active'"),
+    workspaceColumn(
+      columns,
+      ["manual_status", "manualstatus"],
+      "manual_status",
+    ),
+    workspaceColumn(
+      columns,
+      ["derived_status", "derivedstatus", "workspace_status", "workspacestatus"],
+      "derived_status",
+      "'in-progress'",
+    ),
+    workspaceColumn(columns, ["active_session_id", "activesessionid"], "active_session_id"),
     workspaceColumn(
       columns,
       ["deprecated_archived", "deprecatedarchived", "is_archived", "isarchived", "archived"],
@@ -272,6 +289,10 @@ export async function readConductorWorkspaces(dbPath: string): Promise<Conductor
       baseBranch: firstText(row.base_branch),
       path: firstText(row.path),
       state,
+      // A manual status is the user's explicit decision; otherwise Conductor's
+      // derived status is what its own list shows.
+      status: firstText(row.manual_status, row.derived_status, row.status, "in-progress") ?? "in-progress",
+      activeSessionId: firstText(row.active_session_id),
       archived:
         Number(row.deprecated_archived ?? 0) !== 0 || state.toLowerCase() === "archived",
       updatedAt: firstText(row.updated_at),
@@ -282,6 +303,237 @@ export async function readConductorWorkspaces(dbPath: string): Promise<Conductor
 
 function openConductorWorkspace(workspace: ConductorWorkspaceSummary): boolean {
   return !workspace.archived && workspace.state.trim().toLowerCase() !== "archived";
+}
+
+/**
+ * The Autopilot adapter that can drive a Conductor harness.
+ *
+ * Conductor names the harness in `sessions.agent_type`. `acp` is its generic
+ * client protocol; OpenCode is the ACP harness that Autopilot can drive, and
+ * its model carries the `opencode:` provider marker. Cursor has no adapter, so
+ * it is kept for display but cannot be routed to.
+ */
+export function conductorAdapter(harness: string | null, model: string | null): string | null {
+  const name = (harness ?? "").trim().toLowerCase();
+  const provider = (model ?? "").trim().toLowerCase();
+  if (name === "claude" || name === "claude-code" || name === "claudecode") return "claude";
+  if (name === "codex" || name === "codex-cli" || name === "codexcli") return "codex";
+  if (name === "opencode" || name === "open-code" || name === "opencode-cli") return "opencode";
+  if (name === "acp") return provider.startsWith("opencode:") || provider.startsWith("opencode/") ? "opencode" : null;
+  if (name === "grok" || name === "grok-build") return "grok";
+  if (name === "antigravity") return "antigravity";
+  if (name === "dsh" || name === "deepseek" || name === "deepseek-harness") return "dsh";
+  return null;
+}
+
+/** Normalise a Conductor model to the spelling Autopilot's adapters use. */
+export function conductorModel(model: string | null): string | null {
+  const value = model?.trim();
+  if (!value) return null;
+  // Conductor stores `opencode:provider/model`; Autopilot prefixes the adapter
+  // with a slash so the model round-trips through a run row.
+  if (value.toLowerCase().startsWith("opencode:")) return `opencode/${value.slice("opencode:".length)}`;
+  return value;
+}
+
+/** One session row as Conductor stores it, joined back to its workspace. */
+export interface ConductorSessionRow extends ConductorSessionSummary {
+  workspaceId: string;
+}
+
+/**
+ * Read Conductor's sessions so an imported workspace can carry the harness and
+ * model that produced it. Newest first, so choosing the active/last session
+ * does not depend on the catalog's row order.
+ */
+export async function readConductorSessions(
+  dbPath: string,
+  workspaceIds: string[],
+): Promise<ConductorSessionRow[]> {
+  const ids = [...new Set(workspaceIds.filter(Boolean))];
+  if (ids.length === 0) return [];
+
+  const info = await readSqliteRows(dbPath, "pragma table_info(sessions)");
+  const columns = workspaceColumns(info);
+  const idCol = findColumn(columns, ["id", "session_id", "sessionid"]);
+  const workspaceCol = findColumn(columns, [
+    "workspace_id",
+    "workspaceid",
+    "workspace_local_id",
+    "workspacelocalid",
+  ]);
+  if (!idCol || !workspaceCol) return [];
+
+  const modelCol = findColumn(columns, ["model", "model_id", "modelid"]);
+  const harnessCol = findColumn(columns, ["agent_type", "agenttype", "harness", "harness_id", "harnessid"]);
+  const nativeIdCol = findColumn(columns, [
+    "claude_session_id",
+    "claudesessionid",
+    "harness_session_id",
+    "harnesssessionid",
+  ]);
+  const orderCol = findColumn(columns, [
+    "last_message_at",
+    "lastmessageat",
+    "updated_at",
+    "updatedat",
+    "created_at",
+    "createdat",
+  ]);
+
+  const select = [
+    `${quoteIdentifier(workspaceCol)} as workspace_id`,
+    `${quoteIdentifier(idCol)} as id`,
+    `${modelCol ? quoteIdentifier(modelCol) : "null"} as model`,
+    `${harnessCol ? quoteIdentifier(harnessCol) : "null"} as harness`,
+    `${nativeIdCol ? quoteIdentifier(nativeIdCol) : "null"} as native_session_id`,
+  ].join(", ");
+  const order = orderCol ? `order by ${quoteIdentifier(orderCol)} desc` : "";
+
+  const result: ConductorSessionRow[] = [];
+  for (const chunk of chunked(ids, 200)) {
+    const workspaceList = chunk.map(sqlString).join(", ");
+    let rows: Row[];
+    try {
+      rows = await readSqliteRows(
+        dbPath,
+        `select ${select} from "sessions"
+          where ${quoteIdentifier(workspaceCol)} in (${workspaceList})
+          ${order}`,
+      );
+    } catch {
+      // An old catalog without the optional columns still yields the ids.
+      continue;
+    }
+    for (const row of rows) {
+      const workspaceId = firstText(row.workspace_id);
+      const id = firstText(row.id);
+      if (!workspaceId || !id) continue;
+      const harness = firstText(row.harness) ?? "unknown";
+      const model = conductorModel(firstText(row.model));
+      result.push({
+        workspaceId,
+        id,
+        harness,
+        adapter: conductorAdapter(harness, model),
+        model,
+        sessionId: firstText(row.native_session_id),
+      });
+    }
+  }
+  return result;
+}
+
+/** Pick the active session, falling back to the most recent one. */
+export function selectConductorSession(
+  workspace: Pick<ConductorWorkspaceRow, "id" | "activeSessionId">,
+  sessions: ConductorSessionRow[],
+): ConductorSessionSummary | null {
+  const own = sessions.filter((session) => session.workspaceId === workspace.id);
+  if (own.length === 0) return null;
+  const active = workspace.activeSessionId
+    ? own.find((session) => session.id === workspace.activeSessionId)
+    : undefined;
+  const chosen = active ?? own[0]!;
+  return {
+    id: chosen.id,
+    harness: chosen.harness,
+    adapter: chosen.adapter,
+    model: chosen.model,
+    sessionId: chosen.sessionId,
+  };
+}
+
+/** Run one read-only git command against a workspace checkout. */
+export type ConductorGitRunner = (cwd: string, args: string[]) => Promise<string>;
+
+function runConductorGit(cwd: string, args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      "git",
+      ["-C", cwd, ...args],
+      { maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } },
+      (err, stdout) => {
+        if (err) reject(err);
+        else resolve(stdout.trim());
+      },
+    );
+  });
+}
+
+/**
+ * Read the actual change summary from an imported Conductor worktree.
+ *
+ * `git diff <base>` compares the working tree (committed and tracked
+ * uncommitted changes) with the base, which is exactly what Conductor's own
+ * status is based on; `git status` adds untracked files. The read is
+ * best-effort: a missing checkout or an old catalog must not fail the import.
+ */
+export async function readConductorWorkspaceChanges(
+  workspacePath: string | null,
+  baseBranch: string | null,
+  runner: ConductorGitRunner = runConductorGit,
+): Promise<ConductorChangeSummary | null> {
+  if (!workspacePath || !isGitCheckout(workspacePath)) return null;
+  const base = baseBranch?.trim() || null;
+
+  let numstat: string;
+  try {
+    numstat = await runner(workspacePath, ["diff", "--numstat", base ?? "HEAD"]);
+  } catch {
+    // A base branch Conductor no longer has locally is not a failed import.
+    try {
+      numstat = await runner(workspacePath, ["diff", "--numstat", "HEAD"]);
+    } catch {
+      return null;
+    }
+  }
+
+  const status = await runner(workspacePath, ["status", "--porcelain"]).catch(() => "");
+  const files = new Set<string>();
+  let additions = 0;
+  let deletions = 0;
+  for (const line of numstat.split("\n")) {
+    if (!line.trim()) continue;
+    const [added, removed, file] = line.split("\t");
+    if (!file) continue;
+    files.add(file);
+    additions += Number(added) || 0;
+    deletions += Number(removed) || 0;
+  }
+  for (const line of status.split("\n")) {
+    const file = line.slice(3).trim();
+    if (file) files.add(file);
+  }
+
+  return { filesChanged: files.size, additions, deletions };
+}
+
+/**
+ * Translate Conductor's workspace status into an Autopilot one.
+ *
+ * Conductor's list has four stages (backlog, in progress, in review, done) plus
+ * canceled. "Backlog" is also what an in-progress workspace is when its branch
+ * has no change yet: nothing is waiting to run, so "queued" would be a lie.
+ */
+export function conductorWorkstreamStatus(
+  status: string | null | undefined,
+  changes: ConductorChangeSummary | null | undefined,
+): WorkstreamStatus {
+  const value = (status ?? "").trim().toLowerCase().replace(/[\s_]+/g, "-");
+  const hasChanges = changes ? changes.filesChanged > 0 : null;
+
+  if (value === "backlog") return "backlog";
+  if (value === "in-progress" || value === "inprogress" || value === "active" || value === "ready") {
+    return hasChanges === false ? "backlog" : "in_progress";
+  }
+  if (value === "in-review" || value === "inreview" || value === "review") return "ready_for_review";
+  if (value === "done" || value === "completed" || value === "merged") return "done";
+  if (value === "canceled" || value === "cancelled" || value === "cancelled-by-user") return "cancelled";
+  if (value === "queued" || value === "scheduled") return "queued";
+  if (value === "failed" || value === "error") return "failed";
+  // Unknown source vocabulary: fall back to what the checkout actually shows.
+  return hasChanges === false ? "backlog" : "in_progress";
 }
 
 /** One message from a Conductor session, before it is adopted into the event log. */
@@ -567,6 +819,10 @@ export function buildConductorCandidates(
       state: workspace.state,
       archived: workspace.archived,
       updatedAt: workspace.updatedAt,
+      status: workspace.status ?? "in-progress",
+      session: workspace.session ?? null,
+      remoteUrl: row.remoteUrl,
+      changes: workspace.changes ?? null,
     }));
 
     return {
@@ -632,6 +888,23 @@ export async function loadConductorImportStatus(db: Db): Promise<ConductorImport
     list.push(workspace);
     workspacesByRepo.set(workspace.repositoryId, list);
   }
+
+  // Session metadata is what lets an imported branch show its harness/model.
+  // It is optional: an old catalog without a sessions table must still import
+  // the repositories and workspaces themselves.
+  let sessions: ConductorSessionRow[] = [];
+  try {
+    sessions = await readConductorSessions(
+      dbPath,
+      workspaceRows.map((workspace) => workspace.id),
+    );
+  } catch {
+    sessions = [];
+  }
+  for (const workspace of workspaceRows) {
+    workspace.session = selectConductorSession(workspace, sessions);
+  }
+
   for (const row of rows) row.workspaces = workspacesByRepo.get(row.id) ?? [];
 
   const existingRows = await db.rows<Row>(
@@ -688,6 +961,8 @@ export interface ConductorSyncResult {
 export type ConductorEventAppender = (workstreamId: string, events: EventInput[]) => Promise<void>;
 
 function importEvent(workspace: ConductorWorkspaceSummary, candidate: ConductorProjectCandidate): EventInput {
+  const session = workspace.session ?? null;
+  const changes = workspace.changes ?? null;
   return {
     type: "workstream.imported",
     payload: {
@@ -697,8 +972,86 @@ function importEvent(workspace: ConductorWorkspaceSummary, candidate: ConductorP
       branch: workspace.branch || workspace.id,
       baseBranch: workspace.baseBranch || candidate.defaultBranch,
       state: workspace.state,
+      status: conductorWorkstreamStatus(workspace.status, changes),
+      ...(changes
+        ? {
+            stats: {
+              filesChanged: changes.filesChanged,
+              additions: changes.additions,
+              deletions: changes.deletions,
+            },
+          }
+        : {}),
+      adapter: session?.adapter ?? null,
+      harness: session?.harness ?? null,
+      model: session?.model ?? null,
+      sessionId: session?.sessionId ?? null,
+      remoteUrl: workspace.remoteUrl ?? candidate.remoteUrl,
+      ...(changes ? { hasChanges: changes.filesChanged > 0 } : {}),
     },
   };
+}
+
+function importedSessionJson(session: ConductorSessionSummary | null | undefined): string | null {
+  if (!session) return null;
+  return JSON.stringify({
+    id: session.id,
+    harness: session.harness,
+    adapter: session.adapter,
+    model: session.model,
+    sessionId: session.sessionId,
+  });
+}
+
+function importedStatsJson(changes: ConductorChangeSummary | null | undefined): string {
+  return JSON.stringify({
+    filesChanged: changes?.filesChanged ?? 0,
+    additions: changes?.additions ?? 0,
+    deletions: changes?.deletions ?? 0,
+  });
+}
+
+function sameImportedSession(current: unknown, next: string | null): boolean {
+  const parse = (value: unknown): Row | null => {
+    if (value == null) return null;
+    try {
+      const parsed = typeof value === "string" ? JSON.parse(value) : value;
+      return parsed && typeof parsed === "object" ? (parsed as Row) : null;
+    } catch {
+      return null;
+    }
+  };
+  const left = parse(current);
+  const right = parse(next);
+  if (!left || !right) return left === right;
+  // Compare fields, not JSON text: jsonb does not preserve key order, so a
+  // round-tripped object would otherwise look different on every boot.
+  return (
+    String(left.id ?? "") === String(right.id ?? "") &&
+    String(left.harness ?? "") === String(right.harness ?? "") &&
+    (left.adapter ?? null) === (right.adapter ?? null) &&
+    (left.model ?? null) === (right.model ?? null) &&
+    (left.sessionId ?? null) === (right.sessionId ?? null)
+  );
+}
+
+function sameImportedStats(
+  current: unknown,
+  changes: ConductorChangeSummary | null | undefined,
+): boolean {
+  let value: Row = {};
+  if (current != null) {
+    try {
+      value = typeof current === "string" ? JSON.parse(current) : (current as Row);
+    } catch {
+      return false;
+    }
+  }
+  return (
+    Number(value.filesChanged ?? 0) === (changes?.filesChanged ?? 0) &&
+    Number(value.additions ?? 0) === (changes?.additions ?? 0) &&
+    Number(value.deletions ?? 0) === (changes?.deletions ?? 0)
+  );
 }
 
 /**
@@ -758,10 +1111,11 @@ async function loadConductorChat(workspaceIds: string[]): Promise<Map<string, Co
  * Sync also repairs rows imported before the projection existed. Those rows
  * were written with the placeholder status `queued` and no events, so they
  * never showed the workspace's history and looked like a stuck run. For any
- * imported workstream with no Autopilot runs we refresh its metadata, move the
- * placeholder state to `imported`, append a `workstream.imported` event, and
- * adopt the Conductor chat transcript. A branch that already has runs is left
- * alone: its history is anchored to it.
+ * imported workstream with no Autopilot runs we refresh its metadata, translate
+ * Conductor's status (backlog / in progress / in review / done / canceled), keep
+ * the harness/model of the active session, append a `workstream.imported`
+ * event, and adopt the Conductor chat transcript. A branch that already has
+ * runs is left alone: its history is anchored to it.
  */
 export async function syncConductorWorkspaces(
   db: Db,
@@ -774,6 +1128,12 @@ export async function syncConductorWorkspaces(
      * catalog is read; tests pass an empty map to stay hermetic.
      */
     chatMessages?: Map<string, ConductorChatMessage[]>;
+    /** Active session keyed by workspace id. Missing entries stay sessionless. */
+    sessions?: Map<string, ConductorSessionSummary | null>;
+    /** Change summary keyed by workspace id. Missing entries are read from git. */
+    workspaceChanges?: Map<string, ConductorChangeSummary | null>;
+    /** Read the local checkouts for change summaries. Tests can turn it off. */
+    readChanges?: boolean;
   } = {},
 ): Promise<ConductorSyncResult> {
   const projectIds = new Set(options.projectIds ?? []);
@@ -800,6 +1160,45 @@ export async function syncConductorWorkspaces(
   for (const candidate of candidates ?? []) {
     if (!targetExternalIds.has(candidate.externalId)) continue;
     for (const workspace of candidate.workspaces ?? []) workspaceIds.push(workspace.id);
+  }
+
+  // The import dialog attaches the active session from Conductor. A bare
+  // candidate list (tests, or an older caller) simply has no session metadata;
+  // that must not turn into a catalog read or a failed import.
+  const sessions =
+    options.sessions ??
+    new Map<string, ConductorSessionSummary | null>(
+      (candidates ?? []).flatMap((candidate) =>
+        (candidate.workspaces ?? [])
+          .filter((workspace) => workspace.session != null)
+          .map((workspace) => [workspace.id, workspace.session ?? null] as const),
+      ),
+    );
+
+  // Change summaries are what distinguish Conductor's "in progress" from
+  // "backlog": a workspace with no commits and no working-tree changes has not
+  // started yet. Read them once, before the transaction, and only for visible
+  // workspaces.
+  const workspaceChanges = new Map<string, ConductorChangeSummary | null>(options.workspaceChanges ?? []);
+  if (options.readChanges !== false) {
+    for (const candidate of candidates ?? []) {
+      if (!targetExternalIds.has(candidate.externalId)) continue;
+      for (const workspace of candidate.workspaces ?? []) {
+        if (workspaceChanges.has(workspace.id)) continue;
+        if (workspace.changes !== undefined) {
+          workspaceChanges.set(workspace.id, workspace.changes);
+          continue;
+        }
+        if (!openConductorWorkspace(workspace)) {
+          workspaceChanges.set(workspace.id, null);
+          continue;
+        }
+        workspaceChanges.set(
+          workspace.id,
+          await readConductorWorkspaceChanges(workspace.path, workspace.baseBranch || candidate.defaultBranch),
+        );
+      }
+    }
   }
 
   // Only read transcripts that can actually be adopted. Once a workspace has
@@ -845,8 +1244,22 @@ export async function syncConductorWorkspaces(
         [project.id, candidate.workspaceCount, candidate.openWorkspaceCount, candidate.lastActiveAt],
       );
 
+      // The repository link is what lets the provider answer "what changed?"
+      // for an imported branch. Keep the remote/source path current without
+      // overwriting a value that is already set.
+      if (project.repo_id) {
+        await tx.rows(
+          `update repos
+              set remote_url = coalesce(nullif($2, ''), remote_url),
+                  source_path = coalesce(nullif($3, ''), source_path)
+            where id = $1`,
+          [project.repo_id, candidate.remoteUrl, candidate.rootPath],
+        );
+      }
+
       const existingRows = await tx.rows<Row>(
-        `select w.id, w.external_id, w.title, w.branch, w.base_branch,
+        `select w.id, w.external_id, w.title, w.branch, w.base_branch, w.status, w.stats,
+                w.imported_session, w.external_path,
                 exists(select 1 from runs r where r.workstream_id = w.id) as has_runs,
                 exists(select 1 from events e where e.workstream_id = w.id) as has_events,
                 exists(select 1 from events e
@@ -866,6 +1279,12 @@ export async function syncConductorWorkspaces(
         const baseBranch = workspace.baseBranch || candidate.defaultBranch;
         const current = existing.get(workspace.id);
         const chat = conductorChatEvents(chatMessages.get(workspace.id) ?? []);
+        const session = sessions.get(workspace.id) ?? workspace.session ?? null;
+        const changes = workspaceChanges.get(workspace.id) ?? workspace.changes ?? null;
+        const effective: ConductorWorkspaceSummary = { ...workspace, session, changes };
+        const event = importEvent(effective, candidate);
+        const status = conductorWorkstreamStatus(workspace.status, changes);
+        const sessionJson = importedSessionJson(session);
 
         // New arrivals follow Conductor: closed workspaces are not adopted.
         // An existing row is still repaired, though — a workspace the user
@@ -886,20 +1305,45 @@ export async function syncConductorWorkspaces(
           // Only rows exactly as the first importer left them are repaired:
           // no runs and no event log. A row with any activity has real history
           // (and possibly a pending approval); never rewrite that.
-          if (!hasEvents) {
+          const metadataChanged =
+            String(current.title ?? "") !== title ||
+            String(current.branch ?? "") !== branch ||
+            String(current.base_branch ?? "") !== baseBranch ||
+            String(current.external_path ?? "") !== String(workspace.path ?? "");
+          const statusChanged = String(current.status ?? "") !== status;
+          const statsChanged = !sameImportedStats(current.stats, changes);
+          const sessionChanged = !sameImportedSession(current.imported_session, sessionJson);
+          const needsRepair = !hasEvents || statusChanged || statsChanged || sessionChanged;
+
+          if (needsRepair || metadataChanged) {
             await tx.rows(
               `update workstreams
                   set title = $2,
                       branch = $3,
                       base_branch = $4,
-                      status = 'imported',
-                      updated_at = coalesce($5::timestamptz, now())
+                      status = $5,
+                      stats = $6::jsonb,
+                      imported_session = $7::jsonb,
+                      external_path = $8,
+                      updated_at = coalesce($9::timestamptz, now())
                 where id = $1`,
-              [current.id, title, branch, baseBranch, workspace.updatedAt],
+              [
+                current.id,
+                title,
+                branch,
+                baseBranch,
+                status,
+                importedStatsJson(changes),
+                sessionJson,
+                workspace.path,
+                workspace.updatedAt,
+              ],
             );
-            repaired += 1;
+          }
+          if (needsRepair) {
+            if (!hasEvents) repaired += 1;
             history += 1;
-            events.push(importEvent(workspace, candidate));
+            events.push(event);
           }
           if (!hasImportedChat && chat.length > 0) {
             events.push(...chat);
@@ -912,9 +1356,9 @@ export async function syncConductorWorkspaces(
         const inserted = await tx.rows<Row>(
           `insert into workstreams
              (id, project_id, repo_id, title, objective, status, branch, base_branch,
-              external_source, external_id, created_at, updated_at)
-           values ($1,$2,$3,$4,'','imported',$5,$6,'conductor',$7,
-                   coalesce($8::timestamptz, now()), coalesce($9::timestamptz, now()))
+              external_source, external_id, imported_session, external_path, stats, created_at, updated_at)
+           values ($1,$2,$3,$4,'',$5,$6,$7,'conductor',$8,$9::jsonb,$10,$11::jsonb,
+                   coalesce($12::timestamptz, now()), coalesce($13::timestamptz, now()))
            on conflict (external_source, external_id) do nothing
            returning id`,
           [
@@ -922,9 +1366,13 @@ export async function syncConductorWorkspaces(
             project.id,
             project.repo_id ?? null,
             title,
+            status,
             branch,
             baseBranch,
             workspace.id,
+            sessionJson,
+            workspace.path,
+            importedStatsJson(changes),
             workspace.updatedAt,
             workspace.updatedAt,
           ],
@@ -935,7 +1383,7 @@ export async function syncConductorWorkspaces(
         messages += chat.length;
         pending.push({
           workstreamId: String(inserted[0]!.id),
-          events: [importEvent(workspace, candidate), ...chat],
+          events: [event, ...chat],
         });
       }
     }

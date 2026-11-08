@@ -1,6 +1,6 @@
 import path from "node:path";
 import { agentToolEnv } from "../tools";
-import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, runHarness, sessionHome, setting } from "./shared";
+import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, harnessModel, runHarness, sessionHome, setting } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
 /**
@@ -19,7 +19,7 @@ export const runAntigravity: Adapter = async (ctx: AdapterContext) => {
   const prompt = buildPrompt(ctx);
   const mode = setting(ctx, "mode") ?? "accept-edits";
   const effort = setting(ctx, "effort") ?? "medium";
-  const model = setting(ctx, "model");
+  const model = harnessModel(ctx, "antigravity");
 
   // agy creates a log directory under the user's home on startup, which dies on
   // read-only homes; pointing it at the run's state dir removes that failure mode.

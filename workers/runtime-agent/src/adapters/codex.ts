@@ -4,7 +4,7 @@ import { openshellEnabled } from "../openshell";
 import { applyProfile } from "../profile";
 import { agentToolEnv } from "../tools";
 import { probeSandboxBackend, sandboxFallbackAllowed } from "../sandbox";
-import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, isolatedHome, linkInto, runHarness, setting } from "./shared";
+import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, harnessModel, isolatedHome, linkInto, runHarness, setting } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
 /**
@@ -41,7 +41,7 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
   if (approval !== "never") {
     ctx.log(`codex: ignoring configured approval policy "${approval}"; approvals are decided by Autopilot`);
   }
-  const model = setting(ctx, "model");
+  const model = harnessModel(ctx, "codex");
 
   const args = [
     "exec",

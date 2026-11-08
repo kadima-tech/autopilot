@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import type { AttentionItem, StoredEvent, WorkstreamStatus } from "@autopilot/contracts";
+import type { AttentionItem, StoredEvent } from "@autopilot/contracts";
+import { WorkstreamStatus } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { loadWorkstreamView } from "./views";
 
@@ -70,8 +71,12 @@ export function project(events: StoredEvent[]): Projection {
   let archived = false;
   let archivedChanged = false;
   // Adoption from an external tool is a fallback state only: as soon as a run
-  // exists, the run lifecycle below decides the workstream's state.
+  // exists, the run lifecycle below decides the workstream's state. The source
+  // status travels on the import event, so a rebuilt projection recovers it
+  // instead of collapsing every adopted branch into one placeholder state.
   let imported = false;
+  let importedStatus: WorkstreamStatus | null = null;
+  let importedStats: Partial<WorkstreamStats> | null = null;
   // Review state is derived, not stored: a rebuilt projection must recover the
   // pull request it knows about, exactly like status and stats.
   let changeRequest: { provider: string; number: number; url: string } | null = null;
@@ -138,6 +143,13 @@ export function project(events: StoredEvent[]): Projection {
         break;
       case "workstream.imported":
         imported = true;
+        if (typeof p.status === "string") {
+          const parsed = WorkstreamStatus.safeParse(p.status);
+          importedStatus = parsed.success ? parsed.data : null;
+        }
+        if (p.stats && typeof p.stats === "object") {
+          importedStats = p.stats as Partial<WorkstreamStats>;
+        }
         break;
       case "workstream.archived":
         archived = true;
@@ -210,10 +222,11 @@ export function project(events: StoredEvent[]): Projection {
   // follow-up also wins over an earlier completed turn: the branch may already
   // be mergeable, but the workstream's actual state is the run waiting to start.
   //
-  // With no run at all, an imported workstream is "imported", not "queued":
-  // nothing is waiting to start, and claiming otherwise made adopted Conductor
-  // branches look like a stuck queue.
-  let status: WorkstreamStatus = imported ? "imported" : "queued";
+  // With no run at all, an imported workstream keeps the source tool's status
+  // (backlog, in progress, in review, done, canceled). Older import events
+  // predate this field; in progress is the honest fallback because the branch
+  // already exists and may already contain work.
+  let status: WorkstreamStatus = imported ? (importedStatus ?? "in_progress") : "queued";
   if (integrated) status = "done";
   else if (attentions.length > 0) status = "needs_action";
   else if (some("running") || some("leased")) status = "running";
@@ -226,6 +239,13 @@ export function project(events: StoredEvent[]): Projection {
     { additions: 0, deletions: 0 },
   );
 
+  // Imported branches have no file events until Autopilot runs on them. The
+  // change summary read from the source checkout is the baseline; live events
+  // replace it the moment they exist.
+  const importedFiles = Number(importedStats?.filesChanged ?? 0);
+  const importedAdditions = Number(importedStats?.additions ?? 0);
+  const importedDeletions = Number(importedStats?.deletions ?? 0);
+
   return {
     status,
     archived,
@@ -234,9 +254,9 @@ export function project(events: StoredEvent[]): Projection {
     changeRequest,
     stats: {
       ...stats,
-      filesChanged: files.size,
-      additions: totals.additions,
-      deletions: totals.deletions,
+      filesChanged: files.size > 0 ? files.size : importedFiles,
+      additions: files.size > 0 ? totals.additions : importedAdditions,
+      deletions: files.size > 0 ? totals.deletions : importedDeletions,
       commits: commits.size,
     },
   };

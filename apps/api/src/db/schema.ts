@@ -62,6 +62,8 @@ create table if not exists workstreams (
   pr_number    integer,
   pr_provider  text,
   pr_status    jsonb,
+  imported_session jsonb,
+  external_path text,
   stats        jsonb not null default '{}'::jsonb,
   archived     boolean not null default false,
   created_at   timestamptz not null default now(),
@@ -256,4 +258,12 @@ export const MIGRATIONS: string[] = [
   // Last provider reading for a linked change request. Mergeability is external
   // state, so it is cached rather than derived from the event log.
   `alter table workstreams add column if not exists pr_status jsonb`,
+  // The harness/model of a session adopted from an external tool (Conductor).
+  // A workstream has no run yet in that case, so the session cannot live on the
+  // run row; it is read for display and for the next turn's routing.
+  `alter table workstreams add column if not exists imported_session jsonb`,
+  // The source tool's checkout for an imported workstream. Its working tree
+  // holds changes that were never committed, so the diff view must read it
+  // directly rather than pretending an empty mirror branch is the whole story.
+  `alter table workstreams add column if not exists external_path text`,
 ];

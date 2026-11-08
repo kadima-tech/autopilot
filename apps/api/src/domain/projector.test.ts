@@ -24,7 +24,7 @@ const queued = event(1, "run.queued", {
   model: "scripted/deterministic",
 });
 
-test("an imported workstream is idle until Autopilot runs on it", () => {
+test("an imported workstream keeps its source status until Autopilot runs on it", () => {
   const imported = event(1, "workstream.imported", {
     source: "conductor",
     workspaceId: "warsaw-v2",
@@ -32,10 +32,27 @@ test("an imported workstream is idle until Autopilot runs on it", () => {
     branch: "scroll-to-bottom-btn",
     baseBranch: "main",
     state: "ready",
+    status: "backlog",
+    stats: { filesChanged: 0, additions: 0, deletions: 0 },
   });
 
   // No run is waiting, so the workstream must not claim to be queued.
-  assert.equal(project([imported]).status, "imported");
+  assert.equal(project([imported]).status, "backlog");
+  assert.equal(project([imported]).stats.filesChanged, 0);
+
+  const inReview = event(2, "workstream.imported", {
+    source: "conductor",
+    workspaceId: "warsaw-v2",
+    workspaceName: "warsaw-v2",
+    branch: "scroll-to-bottom-btn",
+    baseBranch: "main",
+    state: "ready",
+    status: "ready_for_review",
+    stats: { filesChanged: 3, additions: 12, deletions: 4 },
+  });
+  assert.equal(project([inReview]).status, "ready_for_review");
+  assert.equal(project([inReview]).stats.filesChanged, 3);
+  assert.equal(project([inReview]).stats.additions, 12);
 
   // A run on the adopted branch takes over the state as usual.
   assert.equal(project([imported, queued]).status, "queued");
