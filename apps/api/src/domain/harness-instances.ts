@@ -137,22 +137,38 @@ export function buildHarnessInstances(
     instances.push(instance);
   };
 
+  // Reported rows are kept separately from what is displayed: a settings-only
+  // profile still inherits the ambient account's plan even when the ambient row
+  // itself is not shown.
+  const reportedRows: HarnessInstance[] = [];
   for (const raw of Array.isArray(reported) ? reported : []) {
     const instance = safeInstance(raw, harness);
     if (!instance) continue;
     const profile = instance.configPath ? byPath.get(pathKey(instance.configPath) ?? "") : undefined;
     if (profile) usedProfiles.add(profile.id);
-    push({
+    reportedRows.push({
       ...instance,
       name: profile?.name ?? instance.name,
       profileId: profile?.id ?? instance.profileId ?? null,
     });
   }
 
+  if (profiles.length === 0) {
+    // Nothing has been imported yet, so every detected config is the user's
+    // actual configuration and is worth a row (including the allowance).
+    for (const instance of reportedRows) push(instance);
+  } else {
+    // Once at least one instance is enabled, only enabled instances are
+    // relevant. Discovered-but-unimported directories move to the import list.
+    for (const instance of reportedRows) {
+      if (instance.profileId) push(instance);
+    }
+  }
+
   // Older runtimes do not report instances at all. Keep the ambient row
   // visible (and visibly lacking data) rather than dropping the harness from
   // the UI; settings-only profiles below can then inherit from it.
-  if (instances.length === 0 && harness.installed) {
+  if (instances.length === 0 && profiles.length === 0 && harness.installed) {
     push({
       id: `${harness.id}:ambient`,
       harnessId: harness.id,
@@ -174,9 +190,9 @@ export function buildHarnessInstances(
     const source =
       // Runtime reports put the ambient/default instance first, before variants.
       profile.sourcePath === null
-        ? instances[0]
+        ? reportedRows[0]
         : key
-          ? instances.find((instance) => pathKey(instance.configPath) === key)
+          ? reportedRows.find((instance) => pathKey(instance.configPath) === key)
           : undefined;
     push({
       id: `${harness.id}:profile:${profile.id}`,

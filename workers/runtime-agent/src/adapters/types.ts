@@ -16,6 +16,8 @@ export interface AdapterContext {
     subdir: string | null;
     files: Record<string, string>;
     settings: Record<string, unknown>;
+    /** Live config directory this profile was imported from, when known. */
+    sourcePath: string | null;
   } | null;
   branch: string;
   /** Branch the workstream will merge into (main, master, …). */

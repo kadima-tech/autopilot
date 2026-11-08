@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { openshellEnabled } from "../openshell";
 import { applyProfile } from "../profile";
@@ -46,12 +47,17 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
   args.push(...extraArgs(ctx), prompt);
 
   // Codex keeps auth in CODEX_HOME, so the per-run home links the real one's
-  // credentials through rather than copying them.
+  // credentials through rather than copying them. An imported profile must use
+  // the auth from the directory it snapshotted, not the ambient one.
   const ambient = process.env.CODEX_HOME || path.join(process.env.HOME ?? "", ".codex");
-  const credentials = [
-    { from: path.join(ambient, "auth.json") },
-    { from: path.join(ambient, "config.toml") },
-  ];
+  const profileSource = ctx.profile?.sourcePath;
+  const credentialSource = profileSource && existsSync(profileSource) ? profileSource : ambient;
+  const credentials = ctx.profile
+    ? [{ from: path.join(credentialSource, "auth.json") }]
+    : [
+        { from: path.join(credentialSource, "auth.json") },
+        { from: path.join(credentialSource, "config.toml") },
+      ];
   const { home } = await isolatedHome(ctx.worktree, "codex-home", credentials);
   const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile) : {};
   const toolEnv = await agentToolEnv(ctx);

@@ -1,4 +1,7 @@
+import { existsSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { applyProfile } from "../profile";
+import { claudeAppStateFile, claudeCredentialBlob } from "../claude-credentials";
 import { openshellEnabled } from "../openshell";
 import { agentToolEnv } from "../tools";
 import {
@@ -57,12 +60,20 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
   if (disallowed.length) args.push("--disallowedTools", ...disallowed);
   args.push(...extraArgs(ctx));
 
-  // Claude keeps credentials in its config dir; a profile dir must still carry
-  // the machine's login, so credentials are linked into whichever dir is used.
+  // Claude keeps credentials and account state in its config dir. A profile
+  // must use the sign-in that belongs to the directory it was imported from,
+  // not the machine's ambient `~/.claude` login — otherwise selecting a work
+  // profile silently runs as the personal account.
   const ambient = process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME ?? "", ".claude");
+  // A profile imported on another machine has no local source directory; fall
+  // back to the ambient login rather than starting a run with no sign-in.
+  const profileSource = ctx.profile?.sourcePath;
+  const credentialSource = profileSource && existsSync(profileSource) ? profileSource : ambient;
   const credentials = [
-    { from: path.join(ambient, ".claude.json") },
-    { from: path.join(ambient, "settings.json") },
+    { from: claudeAppStateFile(credentialSource) },
+    // The snapshot already carries settings.json when it came from a profile;
+    // only a settings-only (or no-profile) run inherits the ambient one.
+    ...(ctx.profile?.sourcePath ? [] : [{ from: path.join(credentialSource, "settings.json") }]),
   ];
   const { home } = await isolatedHome(ctx.worktree, "claude-home", credentials);
   const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile) : {};
@@ -70,6 +81,14 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
   const configDir = profileEnv.CLAUDE_CONFIG_DIR ?? home;
   const linked = await linkInto(configDir, credentials);
   if (linked.length) ctx.emit("run.progress", { message: `Claude credentials linked: ${linked.join(", ")}` });
+
+  // On macOS the login lives in the keychain, keyed by the source config dir,
+  // and cannot be symlinked. Materialise this directory's own credential blob
+  // into the run directory so Claude reads the right account.
+  const credentialBlob = await claudeCredentialBlob(credentialSource);
+  if (credentialBlob) {
+    await writeFile(path.join(configDir, ".credentials.json"), credentialBlob, { mode: 0o600 }).catch(() => undefined);
+  }
 
   const env: NodeJS.ProcessEnv = {
     ...process.env,

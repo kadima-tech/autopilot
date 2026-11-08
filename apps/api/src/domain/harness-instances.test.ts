@@ -69,16 +69,33 @@ test("a profile takes the name and identity of the detected instance it points a
   assert.equal(rows[0].usage.windows[0].usedPercent, 42);
 });
 
+test("a profile inherits the allowance of its own config, not the ambient default", () => {
+  const ambient = instance({
+    id: "rt_local:claude:/Users/me/.claude",
+    name: "Default",
+    configPath: "/Users/me/.claude",
+    account: "personal@example.com",
+    usage: usage({ subscription: "pro", plan: "Claude Pro" }),
+  });
+  const work = instance({ usage: usage({ subscription: "max", plan: "Claude Max" }) });
+
+  const rows = buildHarnessInstances(harness, [ambient, work], [profile()]);
+
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, "rt_local:claude:/Users/me/.claude-work");
+  assert.equal(rows[0].account, "work@example.com");
+  assert.equal(rows[0].usage.plan, "Claude Max");
+});
+
 test("an imported config the runtime has not reported still appears, without inventing usage", () => {
   const rows = buildHarnessInstances(harness, [], [profile({ sourcePath: "/Users/me/.claude-old" })]);
 
-  // The ambient row remains, and the imported config is added next to it.
-  assert.equal(rows.length, 2);
-  assert.equal(rows[0].name, "Default");
-  assert.equal(rows[1].profileId, "prof_work");
-  assert.equal(rows[1].configPath, "/Users/me/.claude-old");
-  assert.equal(rows[1].usage.status, "unavailable");
-  assert.equal(rows[1].usage.windows.length, 0);
+  // Only the enabled instance is shown; the ambient row is not an enabled config.
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].profileId, "prof_work");
+  assert.equal(rows[0].configPath, "/Users/me/.claude-old");
+  assert.equal(rows[0].usage.status, "unavailable");
+  assert.equal(rows[0].usage.windows.length, 0);
 });
 
 test("a settings-only profile shows the ambient account's plan and allowance", () => {
@@ -98,12 +115,43 @@ test("a settings-only profile shows the ambient account's plan and allowance", (
 
   const rows = buildHarnessInstances(harness, [ambient], [settingsOnly]);
 
-  assert.equal(rows.length, 2);
-  assert.equal(rows[0].name, "Default");
-  assert.equal(rows[1].name, "Fast mode");
-  assert.equal(rows[1].profileId, "prof_fast");
-  assert.equal(rows[1].account, "personal@example.com");
-  assert.equal(rows[1].usage.plan, "Claude Pro");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].name, "Fast mode");
+  assert.equal(rows[0].profileId, "prof_fast");
+  assert.equal(rows[0].account, "personal@example.com");
+  assert.equal(rows[0].usage.plan, "Claude Pro");
+});
+
+test("unimported detected configs are hidden once an instance is enabled", () => {
+  const personal = instance({
+    id: "rt_local:claude:/Users/me/.claude",
+    name: "Default",
+    configPath: "/Users/me/.claude",
+    account: "personal@example.com",
+  });
+  const work = instance({ id: "rt_local:claude:/Users/me/.claude-work" });
+
+  const rows = buildHarnessInstances(harness, [personal, work], [profile()]);
+
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, "rt_local:claude:/Users/me/.claude-work");
+  assert.equal(rows[0].profileId, "prof_work");
+});
+
+test("with no enabled instances every detected config stays visible", () => {
+  const personal = instance({
+    id: "rt_local:claude:/Users/me/.claude",
+    name: "Default",
+    configPath: "/Users/me/.claude",
+  });
+  const work = instance({ id: "rt_local:claude:/Users/me/.claude-work" });
+
+  const rows = buildHarnessInstances(harness, [personal, work], []);
+
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    ["rt_local:claude:/Users/me/.claude", "rt_local:claude:/Users/me/.claude-work"],
+  );
 });
 
 test("an installed harness with no instance report keeps a labelled default row", () => {

@@ -380,6 +380,8 @@ export async function profilePayload(
   files: Record<string, string>;
   settings: Record<string, unknown>;
   harnessId: string;
+  /** Live config directory the snapshot came from; credentials are linked from here. */
+  sourcePath: string | null;
 } | null> {
   const row = await db.one<any>(`select * from harness_profiles where id = $1`, [profileId]);
   if (!row) return null;
@@ -390,5 +392,6 @@ export async function profilePayload(
     files: config.files ?? {},
     settings: typeof row.settings === "string" ? JSON.parse(row.settings) : (row.settings ?? {}),
     harnessId: row.harness_id,
+    sourcePath: row.source_path ?? null,
   };
 }

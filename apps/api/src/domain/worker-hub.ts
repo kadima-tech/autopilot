@@ -448,6 +448,7 @@ export class WorkerHub {
             subdir: profile.subdir,
             files: profile.files,
             settings: profile.settings ?? {},
+            sourcePath: profile.sourcePath,
           }
         : null,
       workspace: {

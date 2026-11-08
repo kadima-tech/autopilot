@@ -432,15 +432,21 @@ environment variables, security notes and limitations.
 
 ### Harness accounts and allowances
 
-A harness row is an **instance**, not an installation. Each config directory a CLI
-can run as is detected and shown separately, so two Claude accounts appear as two
-rows (`Default`, `work`, …) with their own plan and usage instead of one opaque
-"Claude Code" row. Imported profiles are matched to the instance they snapshot;
-an unimported config still appears (marked as such) so its allowance is visible
-before you import it.
+A harness row is an **instance**, not an installation. Each enabled config directory
+is shown separately, so two Claude accounts appear as two rows (`Default`, `work`, …)
+with their own plan and usage instead of one opaque "Claude Code" row. An imported
+profile becomes the instance: it can be edited or removed in place. Until an
+instance is enabled the detected ambient/variant configs are shown; afterwards only
+the enabled set is displayed, and further directories stay in the panel's **Add an
+instance** list.
 
 Usage comes from the harness's own local sign-in, which is the only place that
-already knows the answer:
+already knows the answer. Each row reads the credentials belonging to its own
+config directory: `<dir>/.credentials.json` on Linux/Windows, and on macOS the
+per-directory keychain item Claude Code stores (`Claude Code-credentials` for
+`~/.claude`, `Claude Code-credentials-<sha256(dir)[:8]>` otherwise). Runs using an
+imported profile link that same directory's credentials into the run, so selecting
+a work profile cannot silently use the personal login.
 
 | Harness | Subscription | Allowance |
 |---|---|---|
@@ -453,8 +459,8 @@ Probes are read-only and cached for five minutes. Tokens never leave the runtime
 only the normalized allowance numbers (and the account label the harness already
 stores) are sent to the control plane. A refresh that fails keeps the last known
 meters and marks them `stale` instead of blanking the display. On macOS, Claude's
-OAuth token is read from the login keychain when it is not in the config
-directory; set `AUTOPILOT_USAGE_KEYCHAIN=0` to disable that fallback. The sidebar
+OAuth token is read from the login keychain item matching that config directory;
+set `AUTOPILOT_USAGE_KEYCHAIN=0` to use only `.credentials.json`. The sidebar
 renders the compact meters; clicking a row opens the full breakdown with reset
 times and provenance.
 
