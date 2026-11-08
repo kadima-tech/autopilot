@@ -9,6 +9,7 @@ import { syncConductorWorkspaces } from "./domain/conductor";
 import { RepoManager } from "./domain/repo-manager";
 import { rebuildAllWorkstreams } from "./domain/projector";
 import { EventStore } from "./domain/store";
+import { TerminalManager } from "./domain/terminals";
 import { WorkerHub } from "./domain/worker-hub";
 import { registerRoutes } from "./routes";
 import { ensureSeed } from "./seed";
@@ -58,9 +59,10 @@ async function main() {
 
   // Image attachments are sent inline as base64 with the command; the command
   // layer enforces the per-image and total limits.
+  const terminals = new TerminalManager(repos);
   const app = Fastify({ logger: false, bodyLimit: 24 * 1024 * 1024 });
   await app.register(cors, { origin: true, exposedHeaders: ["x-idempotency-key"] });
-  registerRoutes(app, { db, store, commands, repos, updates, changes });
+  registerRoutes(app, { db, store, commands, repos, updates, changes, terminals });
 
   await app.listen({ port: PORT, host: "127.0.0.1" });
   hub.attach(app.server);
@@ -74,6 +76,7 @@ async function main() {
 
   const shutdown = async () => {
     changes.stop();
+    terminals.closeAll();
     hub.stop();
     await app.close();
     await db.close();

@@ -16,9 +16,10 @@ import { AttachmentError, AttachmentStrip, AttachButton, useAttachments } from "
 import { DiffView } from "./DiffView";
 import { Markdown, latestThinkingLine } from "./Markdown";
 import { RunCompletedEvent, runsWithAgentAnswer } from "./RunCompleted";
+import { TerminalPane } from "./TerminalPane";
 import * as I from "./icons";
 
-type Tab = "activity" | "diff" | "plan" | "details";
+type Tab = "activity" | "diff" | "plan" | "terminal" | "details";
 
 const STATUS_LABEL: Record<string, string> = {
   queued: "Queued",
@@ -395,15 +396,23 @@ export function DetailPane({
         </div>
 
         <div className="tabs-strip">
-          {(["activity", "diff", "plan", "details"] as Tab[]).map((t) => (
+          {(["activity", "diff", "plan", "terminal", "details"] as Tab[]).map((t) => (
             <button key={t} data-active={tab === t} onClick={() => setTab(t)}>
-              {t === "activity" ? "Activity" : t === "diff" ? "Changes" : t === "plan" ? "Plan" : "Details"}
+              {t === "activity"
+                ? "Activity"
+                : t === "diff"
+                  ? "Changes"
+                  : t === "plan"
+                    ? "Plan"
+                    : t === "terminal"
+                      ? "Terminal"
+                      : "Details"}
             </button>
           ))}
         </div>
       </div>
 
-      <div className="detail-body" ref={scrollRef}>
+      <div className={tab === "terminal" ? "detail-body terminal-body" : "detail-body"} ref={scrollRef}>
         {archived && (
           <div className="banner neutral">
             <I.IconArchive size={15} />
@@ -496,6 +505,8 @@ export function DetailPane({
         )}
 
         {tab === "diff" && <DiffView runId={run?.id ?? null} patchKey={workstream.updatedAt} />}
+
+        {tab === "terminal" && <TerminalPane workstreamId={workstream.id} />}
 
         {tab === "plan" && (
           <div>

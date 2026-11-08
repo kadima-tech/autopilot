@@ -153,6 +153,11 @@ run one workbench at a time or start the preview's Vite separately).
    with the workstream, shown in Activity, materialised into the run's worktree, and
    listed in the prompt so the harness can open it. Images on a steering message ride
    along with the follow-up turn.
+7. **Open a terminal.** The *Terminal* tab in the detail pane starts a shell in the
+   workstream's own checkout. Add more than one terminal per workspace, switch between
+   them, and run the commands or checks you want. The shell survives tab switches and
+   page reloads; closing a terminal or quitting the app ends it. This is also the way to
+   run `claude /login` when a harness sign-in needs a real TTY.
 
 ## Importing Conductor workspaces
 
