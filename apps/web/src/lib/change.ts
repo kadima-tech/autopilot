@@ -1,0 +1,101 @@
+import {
+  changeRequestReadiness,
+  type ChangeRequestReadiness,
+  type ChangeRequestStatus,
+  type WorkstreamView,
+} from "@autopilot/contracts";
+
+const REVIEW_PRIORITY: Record<ChangeRequestReadiness, number> = {
+  merged: 5,
+  conflict: 4,
+  blocked: 4,
+  unknown: 3,
+  ready: 1,
+};
+
+/**
+ * Keep the safer of two provider readings.
+ *
+ * The detail pane and the server poll can be in flight at the same time; a
+ * late-arriving older answer must not turn a merged/blocked PR green again.
+ */
+export function mostRestrictiveChange(
+  left: ChangeRequestStatus | null | undefined,
+  right: ChangeRequestStatus | null | undefined,
+): ChangeRequestStatus | null {
+  if (!left) return right ?? null;
+  if (!right) return left;
+  const leftRank = REVIEW_PRIORITY[changeRequestReadiness(left)];
+  const rightRank = REVIEW_PRIORITY[changeRequestReadiness(right)];
+  return leftRank >= rightRank ? left : right;
+}
+
+/** GitLab calls it a merge request; everything else here calls it a pull request. */
+export function changeRequestNoun(provider: string | null | undefined): "merge request" | "pull request" {
+  return provider === "gitlab" ? "merge request" : "pull request";
+}
+
+/**
+ * A short, provider-aware label for the review state.
+ *
+ * "Ready" is never inferred from run completion: when the forge has not
+ * answered yet the label is "Checking", and a conflict/blocker is named
+ * instead of being shown as mergeable.
+ */
+export function reviewStateLabel(
+  change: ChangeRequestStatus | null | undefined,
+  _noun: string,
+): string | null {
+  if (!change) return null;
+  switch (changeRequestReadiness(change)) {
+    case "merged":
+      return "Merged";
+    case "conflict":
+      return "Conflicts";
+    case "blocked":
+      return "Blocked";
+    case "ready":
+      return "Ready";
+    case "unknown":
+      return "Checking";
+    default:
+      return "Checking";
+  }
+}
+
+/**
+ * The review label for a list/sidebar row. Null means the normal status label
+ * should be used: either the workstream has no linked change request, or it is
+ * still queued/running and that state is more important than review.
+ */
+export function workstreamReviewLabel(workstream: WorkstreamView): string | null {
+  if (workstream.status === "done") return "Merged";
+  if (workstream.status !== "ready_to_merge" && workstream.status !== "ready_for_review") return null;
+  if (!workstream.prUrl && workstream.prNumber == null) return null;
+  // A linked change request with no cached reading is unknown, never "ready":
+  // the server has not confirmed mergeability yet.
+  if (!workstream.changeRequest) return "Checking";
+  return reviewStateLabel(workstream.changeRequest, changeRequestNoun(workstream.prProvider));
+}
+
+/** The provider-side detail shown under the status pill. */
+export function reviewStateDetail(
+  change: ChangeRequestStatus | null | undefined,
+  noun: string,
+): string | null {
+  if (!change) return null;
+  switch (changeRequestReadiness(change)) {
+    case "merged":
+      return `This ${noun} is already merged on ${change.provider}. Sync the local base to finish.`;
+    case "conflict":
+      return `This ${noun} conflicts on ${change.provider}. Resolve the conflict before merging.`;
+    case "blocked":
+      return `This ${noun} is blocked on ${change.provider} (state: ${change.mergeableState}).`;
+    case "ready":
+      return null;
+    case "unknown":
+      return `Waiting for ${change.provider} to report whether this ${noun} can merge.`;
+    default:
+      return null;
+  }
+}

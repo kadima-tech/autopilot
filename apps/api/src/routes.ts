@@ -4,11 +4,12 @@ import type { Db } from "./db";
 import { toIso } from "./db";
 import type { AppUpdater } from "./domain/app-update";
 import { loadAppSettings, resolveUpdateAction } from "./domain/app-settings";
+import type { ChangeRequestSync } from "./domain/change-sync";
 import type { CommandService } from "./domain/commands";
 import { loadConductorImportStatus } from "./domain/conductor";
 import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
-import { detectProviders, parseRepoSlug, providerForRemote } from "./domain/providers";
+import { detectProviders } from "./domain/providers";
 import {
   listHarnessViews,
   listProjectViews,
@@ -26,6 +27,7 @@ interface Deps {
   commands: CommandService;
   repos: RepoManager;
   updates: AppUpdater;
+  changes: ChangeRequestSync;
 }
 
 function sseWrite(reply: FastifyReply, payload: string) {
@@ -33,7 +35,7 @@ function sseWrite(reply: FastifyReply, payload: string) {
 }
 
 export function registerRoutes(app: FastifyInstance, deps: Deps) {
-  const { db, store, commands, repos, updates } = deps;
+  const { db, store, commands, repos, updates, changes } = deps;
 
   app.get("/api/health", async () => ({ ok: true, now: new Date().toISOString() }));
 
@@ -163,39 +165,14 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
    * Live change-request state. Mergeability is provider state, not event state,
    * so it is read on demand instead of being projected from the log. A failure
    * here is reported verbatim; it must never be mistaken for "mergeable".
+   *
+   * The read is cached on the workstream and broadcast to every client, so an
+   * open detail pane and a stale sidebar converge on the same answer.
    */
   app.get("/api/workstreams/:id/change", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    const ws = await db.one<Row>(`select * from workstreams where id = $1`, [req.params.id]);
-    if (!ws) return reply.code(404).send({ error: "not found" });
-    if (!ws.pr_url && ws.pr_number == null) return reply.code(404).send({ error: "no change request linked" });
-
-    const repo = ws.repo_id ? await db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]) : null;
-    if (!repo) return reply.code(404).send({ error: "unknown repository" });
-
-    const match = /(?:pulls|merge_requests)\/(\d+)/.exec(String(ws.pr_url ?? ""));
-    const number = ws.pr_number != null ? Number(ws.pr_number) : match?.[1] ? Number(match[1]) : null;
-    if (!number || !Number.isFinite(number)) {
-      return reply.code(400).send({ error: "The change request number is missing; re-open the change request." });
-    }
-
-    const provider = await providerForRemote(repo.remote_url ?? null, ws.pr_provider ?? repo.provider ?? null);
-    const status = await provider.detect();
-    if (!status.available) {
-      return reply.code(400).send({ error: `${provider.label} is unavailable: ${status.detail}` });
-    }
-    if (!status.capabilities.changeRequests) {
-      return reply.code(400).send({ error: `${provider.label} does not support change requests` });
-    }
-
-    try {
-      const change = await provider.getChangeRequest(
-        { slug: parseRepoSlug(repo.remote_url ?? null) ?? repo.name, remoteUrl: repo.remote_url ?? null },
-        number,
-      );
-      return { change };
-    } catch (err) {
-      return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
-    }
+    const result = await changes.read(req.params.id);
+    if (!result.ok) return reply.code(result.code ?? 400).send({ error: result.error ?? "could not read change request" });
+    return { change: result.change };
   });
 
   app.get(

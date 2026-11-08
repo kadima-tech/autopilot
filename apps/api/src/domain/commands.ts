@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import type { AttachmentRef, CommandInput, EventInput } from "@autopilot/contracts";
+import {
+  changeRequestNumber,
+  type AttachmentRef,
+  type ChangeRequestStatus,
+  type CommandInput,
+  type EventInput,
+} from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { AppUpdater } from "./app-update";
@@ -1223,15 +1229,6 @@ export class CommandService {
     };
   }
 
-  private changeRequestNumber(ws: Row): number | null {
-    if (ws.pr_number != null) {
-      const number = Number(ws.pr_number);
-      if (Number.isFinite(number) && number > 0) return number;
-    }
-    const match = /(?:pulls|merge_requests)\/(\d+)/.exec(String(ws.pr_url ?? ""));
-    return match ? Number(match[1]) : null;
-  }
-
   /**
    * Read a change request's mergeability once the provider has settled.
    *
@@ -1253,6 +1250,103 @@ export class CommandService {
       change = await provider.getChangeRequest(repoRef, number);
     }
     return change;
+  }
+
+  /**
+   * Advance the local base when the forge reports the change request merged.
+   *
+   * Merging is the provider's decision; syncing the mirror is ours. This is
+   * also what makes the merge button useful when a PR was merged in the browser:
+   * the workstream finishes instead of sitting on "Ready to merge" forever.
+   * The fast-forward is compare-and-swap, so local commits that never reached
+   * origin are reported rather than discarded.
+   */
+  async reconcileMergedChange(
+    workstreamId: string,
+    actorId = "provider-sync",
+    change?: ChangeRequestStatus | null,
+  ): Promise<CommandResult> {
+    const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
+    if (!ws) return { ok: false, error: "Unknown workstream" };
+    if (ws.status === "done") {
+      return { ok: true, result: { branch: ws.base_branch, action: "already-done" } };
+    }
+    const active = await this.db.one<Row>(
+      `select count(*)::int as n from runs where workstream_id = $1 and status in ('queued','leased','running')`,
+      [workstreamId],
+    );
+    if (Number(active?.n ?? 0) > 0) {
+      return {
+        ok: false,
+        error: "A run is still active; wait for it to finish before syncing the merged change request.",
+      };
+    }
+    if (!ws.repo_id) return { ok: false, error: "No repository linked to this workstream" };
+
+    const repo = await this.db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]);
+    if (!repo) return { ok: false, error: "Unknown repository" };
+    if (!repo.remote_url) return { ok: false, error: "This repository has no remote to sync from" };
+
+    const repoPath = this.repos.mirrorPath(repo.id);
+    try {
+      // Fetch before touching the mirror: the merge commit exists only on the
+      // provider, so the local base must be read from origin rather than guessed.
+      const fetched = await this.repos.fetchBase(repoPath, repo.remote_url, ws.base_branch);
+      // A forge can report `merged` a moment before the base ref it returns has
+      // advanced. `baseSha` is the pre-merge base, so equality means there is
+      // nothing to fast-forward yet; do not mark the workstream done early.
+      if (change?.baseSha && fetched.sha === change.baseSha) {
+        return {
+          ok: false,
+          error: `${change.provider} reports the change request merged, but origin/${ws.base_branch} has not advanced yet; retrying shortly.`,
+        };
+      }
+      // Belt and braces for providers that do not expose a useful base sha:
+      // the fetched base must contain the provider's merge commit.
+      if (
+        change?.mergeCommitSha &&
+        !(await this.repos.isAncestor(repoPath, change.mergeCommitSha, fetched.sha))
+      ) {
+        return {
+          ok: false,
+          error: `${change.provider} reports the change request merged, but origin/${ws.base_branch} does not contain the merge commit yet; retrying shortly.`,
+        };
+      }
+      await this.repos.fastForward(repoPath, fetched.sha, ws.base_branch);
+      const localAfter = await this.repos.revParse(repoPath, `refs/heads/${ws.base_branch}`);
+      if (!localAfter || localAfter !== fetched.sha) {
+        return {
+          ok: false,
+          error: `The provider merged, but the local ${ws.base_branch} mirror did not advance to ${fetched.sha}.`,
+        };
+      }
+
+      if (change) {
+        const mergedStatus: ChangeRequestStatus = {
+          ...change,
+          state: change.provider === "gitlab" ? "merged" : "closed",
+          merged: true,
+          mergeable: true,
+          mergeableState: "merged",
+        };
+        await this.db.rows(`update workstreams set pr_status = $2::jsonb where id = $1`, [
+          ws.id,
+          JSON.stringify(mergedStatus),
+        ]);
+      }
+
+      await this.store.append(
+        ws.id,
+        [{ type: "workstream.integrated", payload: { branch: ws.base_branch, sha: fetched.sha } }],
+        actorId,
+      );
+      return {
+        ok: true,
+        result: { branch: ws.base_branch, sha: fetched.sha, action: "sync-merged-pr" },
+      };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
   }
 
   /**
@@ -1280,7 +1374,7 @@ export class CommandService {
 
     const capabilities = providerStatus.capabilities;
     const hasChangeRequest = Boolean(ws.pr_url || ws.pr_number);
-    const prNumber = this.changeRequestNumber(ws);
+    const prNumber = changeRequestNumber(ws.pr_number, ws.pr_url);
     const repoRef = { slug: parseRepoSlug(repo.remote_url ?? null) ?? repo.name, remoteUrl: repo.remote_url ?? null };
     const repoPath = this.repos.mirrorPath(repo.id);
 
@@ -1321,19 +1415,23 @@ export class CommandService {
       if (!repo.remote_url) return { ok: false, error: "This repository has no remote to push the workstream branch to" };
 
       // The PR must point at current work: a later turn must not be reviewed
-      // through a stale head. Push before asking the provider for mergeability.
+      // through a stale head. Read once before pushing so a change the provider
+      // already merged is synced instead of pushed to a dead head branch.
       try {
-        await provider.push(repoPath, ws.branch, repo.remote_url, ws.branch);
-        // GitHub (and GitLab) recompute mergeability asynchronously after a ref
-        // update and answer null in the meantime. Reading once right after our
-        // own push would report "unknown" for a PR that is plainly conflicting,
-        // so wait for the provider to settle before deciding.
-        let settled = (await this.readSettledChange(provider, repoRef, prNumber)) as ChangeState;
-        // A change request opened from another head branch is still ours to
-        // update; push there and re-read instead of merging stale code.
-        if (settled.headBranch && settled.headBranch !== ws.branch) {
-          await provider.push(repoPath, ws.branch, repo.remote_url, settled.headBranch);
+        let settled = (await provider.getChangeRequest(repoRef, prNumber)) as ChangeState;
+        if (!settled.merged) {
+          await provider.push(repoPath, ws.branch, repo.remote_url, ws.branch);
+          // GitHub (and GitLab) recompute mergeability asynchronously after a
+          // ref update and answer null in the meantime. Reading once right after
+          // our own push would report "unknown" for a PR that is plainly
+          // conflicting, so wait for the provider to settle before deciding.
           settled = (await this.readSettledChange(provider, repoRef, prNumber)) as ChangeState;
+          // A change request opened from another head branch is still ours to
+          // update; push there and re-read instead of merging stale code.
+          if (settled.headBranch && settled.headBranch !== ws.branch) {
+            await provider.push(repoPath, ws.branch, repo.remote_url, settled.headBranch);
+            settled = (await this.readSettledChange(provider, repoRef, prNumber)) as ChangeState;
+          }
         }
         change = settled;
       } catch (err) {
@@ -1349,6 +1447,10 @@ export class CommandService {
       remoteBaseSha,
     });
     if (decision.action === "refuse") return { ok: false, error: decision.reason };
+
+    if (decision.action === "sync-merged-pr") {
+      return this.reconcileMergedChange(workstreamId, actorId, change);
+    }
 
     if (decision.action === "local-fast-forward") {
       const before = localBaseSha;
@@ -1419,6 +1521,22 @@ export class CommandService {
           error: `The provider merged, but the local ${ws.base_branch} mirror did not advance to the merged sha.`,
         };
       }
+
+      // Cache the provider's own verdict before the projection broadcasts the
+      // workstream as done, so every view keeps showing "merged" rather than
+      // the pre-merge "clean" it was reading a moment ago.
+      const mergedStatus: ChangeRequestStatus = {
+        ...change,
+        state: change.provider === "gitlab" ? "merged" : "closed",
+        merged: true,
+        mergeable: true,
+        mergeableState: "merged",
+        mergeCommitSha: merged.sha ?? targetAfter,
+      };
+      await this.db.rows(`update workstreams set pr_status = $2::jsonb where id = $1`, [
+        ws.id,
+        JSON.stringify(mergedStatus),
+      ]);
 
       await this.store.append(
         workstreamId,

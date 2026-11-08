@@ -1,6 +1,7 @@
 import type { AttentionItem, HarnessInstance, HarnessView, WorkstreamView } from "@autopilot/contracts";
 import type { ReactNode } from "react";
 import { postCommand } from "../lib/api";
+import { workstreamReviewLabel } from "../lib/change";
 import { needsSignIn } from "../lib/harness";
 import { store, type GroupKey, type UiState } from "../lib/store";
 import { UsageMeter } from "./HarnessUsage";
@@ -14,7 +15,7 @@ interface Props {
 const GROUP_LABEL: Record<GroupKey, string> = {
   needs_action: "Needs Action",
   running: "Running",
-  ready: "Ready to Merge",
+  ready: "Review & Merge",
   queued: "Queued / Scheduled",
   recent: "Recent",
   archived: "Archived",
@@ -291,7 +292,7 @@ export function Sidebar({ state, workstreams }: Props) {
           {groupHead("ready")}
           {state.groups.ready && (
             <div className="rows">
-              {ready.length === 0 && <div className="empty-note">Nothing ready to merge.</div>}
+              {ready.length === 0 && <div className="empty-note">Nothing ready to review or merge.</div>}
               {ready.map((ws) => (
                 <Row key={ws.id} selected={state.selectedId === ws.id} onClick={() => select(ws.id)}>
                   <span className="row-icon">
@@ -300,7 +301,9 @@ export function Sidebar({ state, workstreams }: Props) {
                   <span className="row-body">
                     <span className="row-title">{ws.title}</span>
                     <span className="row-sub">
-                      +{ws.stats.additions} −{ws.stats.deletions} · {ws.stats.commits} commit
+                      {workstreamReviewLabel(ws) ??
+                        (ws.status === "ready_for_review" ? "Ready for review" : "Ready to merge")}{" "}
+                      · +{ws.stats.additions} −{ws.stats.deletions} · {ws.stats.commits} commit
                       {ws.stats.commits === 1 ? "" : "s"}
                     </span>
                   </span>

@@ -1,4 +1,5 @@
 import type { ProviderCapabilities } from "./providers/types";
+import { isConflictingMergeState, isMergeableMergeState } from "@autopilot/contracts";
 
 /**
  * Integration is a decision, not a git command.
@@ -8,7 +9,13 @@ import type { ProviderCapabilities } from "./providers/types";
  * the provider did not perform" can be tested without a provider, a network or
  * a repository.
  */
-export type IntegrationAction = "local-fast-forward" | "merge-pr" | "sync-then-merge-pr" | "refuse";
+export type IntegrationAction =
+  | "local-fast-forward"
+  | "merge-pr"
+  | "sync-then-merge-pr"
+  /** The forge already merged it: advance the mirror instead of merging again. */
+  | "sync-merged-pr"
+  | "refuse";
 
 export interface IntegrationInput {
   /** What the selected provider can actually do. */
@@ -27,9 +34,6 @@ export interface IntegrationDecision {
   action: IntegrationAction;
   reason: string;
 }
-
-const CONFLICT_STATES = new Set(["conflicting", "dirty", "cannot_be_merged", "conflict"]);
-const MERGEABLE_STATES = new Set(["mergeable", "clean", "can_be_merged", "unstable", "behind", "has_hooks"]);
 
 export function decideIntegration(input: IntegrationInput): IntegrationDecision {
   const { capabilities, hasChangeRequest, mergeableState, localBaseSha, remoteBaseSha } = input;
@@ -76,19 +80,19 @@ export function decideIntegration(input: IntegrationInput): IntegrationDecision 
   const state = (mergeableState ?? "unknown").toLowerCase();
   if (state === "merged") {
     return {
-      action: "refuse",
-      reason: "The provider reports this change request already merged. Sync the mirror instead of merging it again.",
+      action: "sync-merged-pr",
+      reason: "The provider reports this change request already merged; advance the local mirror to the merged base instead of merging it again.",
     };
   }
 
-  if (CONFLICT_STATES.has(state)) {
+  if (isConflictingMergeState(state)) {
     return {
       action: "refuse",
       reason: "The change request is conflicting on the provider; resolve the conflict before merging.",
     };
   }
 
-  if (!MERGEABLE_STATES.has(state)) {
+  if (!isMergeableMergeState(state)) {
     return {
       action: "refuse",
       reason: `The change request is not mergeable (state: ${state}); resolve it on the provider before merging.`,

@@ -3,6 +3,7 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import { openDb } from "./db";
 import { AppUpdater } from "./domain/app-update";
+import { ChangeRequestSync } from "./domain/change-sync";
 import { CommandService } from "./domain/commands";
 import { syncConductorWorkspaces } from "./domain/conductor";
 import { RepoManager } from "./domain/repo-manager";
@@ -21,6 +22,12 @@ async function main() {
   const repos = new RepoManager(DATA_DIR);
   const updates = await AppUpdater.create(DATA_DIR);
   const commands = new CommandService(db, store, repos, updates);
+  const changes = new ChangeRequestSync(db, store, {
+    onMerged: async (workstreamId, change) => {
+      const result = await commands.reconcileMergedChange(workstreamId, "provider-sync", change);
+      if (!result.ok) throw new Error(result.error ?? "could not sync the merged change request");
+    },
+  });
   const apiBaseUrl = process.env.AUTOPILOT_API_URL ?? `http://127.0.0.1:${PORT}`;
   const hub = new WorkerHub(db, store, commands, repos, apiBaseUrl);
   commands.attachHub(hub);
@@ -47,15 +54,20 @@ async function main() {
   // layer enforces the per-image and total limits.
   const app = Fastify({ logger: false, bodyLimit: 24 * 1024 * 1024 });
   await app.register(cors, { origin: true, exposedHeaders: ["x-idempotency-key"] });
-  registerRoutes(app, { db, store, commands, repos, updates });
+  registerRoutes(app, { db, store, commands, repos, updates, changes });
 
   await app.listen({ port: PORT, host: "127.0.0.1" });
   hub.attach(app.server);
+
+  // Mergeability is forge state. Poll it after listening so startup is never
+  // blocked on a slow provider, and let the broadcast refresh every client.
+  changes.start();
 
   console.log(`[api] listening on http://127.0.0.1:${PORT}`);
   console.log(`[api] data dir ${DATA_DIR}`);
 
   const shutdown = async () => {
+    changes.stop();
     hub.stop();
     await app.close();
     await db.close();

@@ -4,6 +4,7 @@ import { listProfiles, settingFields } from "./harness-profiles";
 import { providerForRemote } from "./providers";
 import type {
   AttentionItem,
+  ChangeRequestStatus,
   DetectedHarness,
   HarnessConfigCandidate,
   HarnessInstance,
@@ -29,6 +30,38 @@ function parseJson(value: unknown): any {
     }
   }
   return value;
+}
+
+/**
+ * The cached provider reading for a linked change request.
+ *
+ * It lives in `pr_status` rather than the event log because mergeability is
+ * external state: a pattern of reviews and checks can change without anything
+ * happening inside Autopilot. A malformed/legacy value is treated as "not read
+ * yet", never as mergeable.
+ */
+export function parseStoredChange(value: unknown): ChangeRequestStatus | null {
+  if (!value) return null;
+  let parsed: unknown = value;
+  if (typeof value === "string") {
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+  const record = parsed as Record<string, unknown>;
+  if (
+    typeof record.provider !== "string" ||
+    typeof record.number !== "number" ||
+    typeof record.state !== "string" ||
+    typeof record.merged !== "boolean" ||
+    typeof record.mergeableState !== "string"
+  ) {
+    return null;
+  }
+  return record as unknown as ChangeRequestStatus;
 }
 
 export function mapRun(row: Row): RunView {
@@ -136,6 +169,7 @@ function mapWorkstreamView(row: Row, attentions: Row[]): WorkstreamView {
     prUrl: row.pr_url ?? null,
     prNumber: row.pr_number == null ? null : Number(row.pr_number),
     prProvider: row.pr_provider ?? null,
+    changeRequest: parseStoredChange(row.pr_status),
     archived: Boolean(row.archived),
     latestRun: mapLatestRun(row),
     runCount: Number(row.run_count ?? 0),
