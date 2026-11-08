@@ -386,6 +386,8 @@ export interface WorkstreamView {
   branch: string;
   baseBranch: string;
   repoId: string | null;
+  /** Where the workstream came from, when it was imported rather than created here. */
+  source: "conductor" | null;
   createdAt: string;
   updatedAt: string;
   prUrl: string | null;
@@ -429,11 +431,27 @@ export interface ProjectView {
   /** Projects with in-flight work or open Conductor workspaces. */
   active: boolean;
   activeWorkstreams: number;
-  /** Open/total Conductor workspaces captured at import time. */
+  /** Open/total Conductor workspaces, refreshed on import and boot sync. */
   openWorkspaces: number;
   totalWorkspaces: number;
   /** Most recent activity seen in the source workspace catalog. */
   lastActiveAt: string | null;
+}
+
+/**
+ * One Conductor workspace (a git worktree on its own branch) captured while
+ * reading the catalog. Only the open/unarchived rows become Autopilot
+ * workstreams at import time.
+ */
+export interface ConductorWorkspaceSummary {
+  id: string;
+  name: string;
+  branch: string;
+  baseBranch: string | null;
+  path: string | null;
+  state: string;
+  archived: boolean;
+  updatedAt: string | null;
 }
 
 /**
@@ -456,6 +474,8 @@ export interface ConductorProjectCandidate {
   defaultBranch: string;
   workspaceCount: number;
   openWorkspaceCount: number;
+  /** Individual workspaces, so import can create a workstream per open one. */
+  workspaces: ConductorWorkspaceSummary[];
   lastActiveAt: string | null;
   hidden: boolean;
   available: boolean;

@@ -63,6 +63,7 @@ export function WorkstreamList({ state, workstreams, wide }: Props) {
             <div className="ws-top">
               <span className={`pill ${ws.status}`}>{STATUS_LABEL[ws.status] ?? ws.status}</span>
               <span className="ws-title">{ws.title}</span>
+              {ws.source === "conductor" && <span className="tag">conductor</span>}
               {ws.attentions.length > 0 && (
                 <span className="count attention" style={{ minWidth: 18 }}>
                   {ws.attentions.length}
@@ -88,6 +89,12 @@ export function WorkstreamList({ state, workstreams, wide }: Props) {
               <span>{ws.latestRun?.model?.split("/")[0] ?? "—"}</span>
               <span>·</span>
               <span>{relativeTime(ws.updatedAt)}</span>
+              {!wide && ws.source === "conductor" && (
+                <>
+                  <span>·</span>
+                  <span className="mono">{ws.branch}</span>
+                </>
+              )}
               {wide && (
                 <>
                   <span>·</span>
