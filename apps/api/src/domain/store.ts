@@ -11,6 +11,27 @@ export type StreamMessage =
   | { kind: "runtime" }
   | { kind: "ready" };
 
+export interface WorkstreamEventPage {
+  /** Oldest first, so a backwards page can be prepended as-is. */
+  events: StoredEvent[];
+  /** True when events older than `events[0]` still exist. */
+  hasMore: boolean;
+}
+
+const EVENT_COLUMNS = `seq, workstream_id, run_id, type, payload, actor_id, created_at`;
+
+function mapEventRow(row: Record<string, any>): StoredEvent {
+  return {
+    seq: Number(row.seq),
+    workstreamId: row.workstream_id,
+    runId: row.run_id,
+    type: row.type,
+    payload: row.payload ?? {},
+    actorId: row.actor_id,
+    createdAt: toIso(row.created_at)!,
+  };
+}
+
 /**
  * Whether appending this event can change the workstream projection.
  *
@@ -128,35 +149,50 @@ export class EventStore {
 
   async since(cursor: number, limit = 500): Promise<StoredEvent[]> {
     const rows = await this.db.rows<Record<string, any>>(
-      `select seq, workstream_id, run_id, type, payload, actor_id, created_at
+      `select ${EVENT_COLUMNS}
          from events where seq > $1 order by seq asc limit $2`,
       [cursor, limit],
     );
-    return rows.map((r) => ({
-      seq: Number(r.seq),
-      workstreamId: r.workstream_id,
-      runId: r.run_id,
-      type: r.type,
-      payload: r.payload ?? {},
-      actorId: r.actor_id,
-      createdAt: toIso(r.created_at)!,
-    }));
+    return rows.map(mapEventRow);
   }
 
   async forWorkstream(workstreamId: string, after = 0, limit = 2000): Promise<StoredEvent[]> {
     const rows = await this.db.rows<Record<string, any>>(
-      `select seq, workstream_id, run_id, type, payload, actor_id, created_at
+      `select ${EVENT_COLUMNS}
          from events where workstream_id = $1 and seq > $2 order by seq asc limit $3`,
       [workstreamId, after, limit],
     );
-    return rows.map((r) => ({
-      seq: Number(r.seq),
-      workstreamId: r.workstream_id,
-      runId: r.run_id,
-      type: r.type,
-      payload: r.payload ?? {},
-      actorId: r.actor_id,
-      createdAt: toIso(r.created_at)!,
-    }));
+    return rows.map(mapEventRow);
+  }
+
+  /**
+   * A bounded page of one workstream's events, read backwards from the newest.
+   *
+   * The activity panel only needs the newest events, so `before` pages towards
+   * older history instead of replaying the whole workstream. The extra row
+   * tells the caller whether an older page exists without a second count.
+   */
+  async forWorkstreamPage(
+    workstreamId: string,
+    options: { before?: number | null; limit?: number } = {},
+  ): Promise<WorkstreamEventPage> {
+    const limit = Math.max(1, Math.min(2000, Math.trunc(options.limit ?? 500)));
+    const before = options.before ?? null;
+    const rows =
+      before === null
+        ? await this.db.rows<Record<string, any>>(
+            `select ${EVENT_COLUMNS}
+               from events where workstream_id = $1 order by seq desc limit $2`,
+            [workstreamId, limit + 1],
+          )
+        : await this.db.rows<Record<string, any>>(
+            `select ${EVENT_COLUMNS}
+               from events where workstream_id = $1 and seq < $2 order by seq desc limit $3`,
+            [workstreamId, before, limit + 1],
+          );
+
+    const hasMore = rows.length > limit;
+    const page = hasMore ? rows.slice(0, limit) : rows;
+    return { events: page.reverse().map(mapEventRow), hasMore };
   }
 }
