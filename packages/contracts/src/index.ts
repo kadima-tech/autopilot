@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export * from "./pr-skill";
+
 export const Id = z.string().min(1);
 export const Risk = z.enum(["low", "medium", "high", "critical"]);
 export type Risk = z.infer<typeof Risk>;
@@ -980,7 +982,16 @@ export type ControlToWorker =
         /** Harness-specific settings resolved for this run. */
         settings: Record<string, unknown>;
       } | null;
-      workspace: { path: string; branch: string; baseRef: string; repoPath: string };
+      workspace: {
+        path: string;
+        /** The run branch this worktree is on. */
+        branch: string;
+        /** The workstream branch this run branch was forked from. */
+        baseRef: string;
+        /** The branch the workstream will merge into (main, master, …). */
+        baseBranch: string;
+        repoPath: string;
+      };
     }
   | { type: "cancel"; runId: string }
   | { type: "error"; message: string };

@@ -249,8 +249,9 @@ apps/api/src/domain/
   worker-hub.ts           enrollment, leases, fencing, heartbeats, reconciliation
   views.ts                read models
 apps/web/src/             workbench shell (sidebar, Monitor/Focus, diff, activity)
-packages/contracts/       zod schemas shared by api, worker and web
-workers/runtime-agent/    runtime daemon + adapters (scripted, opencode)
+packages/contracts/       zod schemas + the portable PR skill shared by api and worker
+workers/runtime-agent/    runtime daemon + adapters (scripted, opencode, …)
+skills/pull-request/      the checked-in agent contract for branches and PRs
 ```
 
 Five rules hold the thing together:
@@ -289,12 +290,54 @@ This is the part the design is built around.
   branch first, asks the provider for live mergeability, merges the PR/MR through the
   provider, fetches the real base branch, and only then advances the local mirror. A
   conflicting or blocked PR is never reported as merged.
+* A new workstream is created from the latest base — `origin/<base>` after an
+  explicit fetch when a remote exists, the mirror's own branch otherwise — never
+  from a stale local branch. If that fetch fails, task creation is refused rather
+  than starting on history the reviewer cannot see.
+* The rules that go with this topology are delivered to every LLM adapter in its
+  prompt and checked in as [`skills/pull-request/SKILL.md`](skills/pull-request/SKILL.md):
+  start from the freshest base, give subagents their own worktrees, verify the
+  change, and treat the PR as done only when it is pushed, open and conflict-free.
 * Worktrees are registered in the `worktrees` table, so a run's workspace is always
   attributable.
 
 Git refuses to check the same branch out twice, so "many agents on one branch" is
 implemented as *many run branches forked from one workstream branch*. That is the only
 model that stays correct under concurrency; anything else serialises or corrupts.
+
+### Pull request contract
+
+Every LLM adapter receives the same contract, so "what does done mean?" no longer
+depends on which harness happened to run. It is defined once in
+`packages/contracts/src/pr-skill.ts`, composed into the prompt by
+`buildPrompt()`, and mirrored at
+[`skills/pull-request/SKILL.md`](skills/pull-request/SKILL.md) for tools that
+discover repository instructions. A `node:test` suite fails if the two drift.
+
+The agent owns the change, the evidence and the PR text. The platform owns git:
+it commits the worktree, pushes the branch and opens the pull request. An agent
+that runs `git commit`, `git push` or `gh pr create` is violating the contract,
+not helping. If the run provides the `autopilot pr open` hand-off, it is used
+once as the final action; otherwise the agent ends with the same title and body.
+
+Work is done only when all of these hold:
+
+- [ ] the change is complete, scoped and inside the worktree;
+- [ ] the platform has committed it and pushed the branch to the remote;
+- [ ] the PR/MR is open against the correct base branch;
+- [ ] the PR has no merge conflicts with the latest base;
+- [ ] required checks are green, or every failure is explained as pre-existing;
+- [ ] the description says what changed, why, how it was verified and what risk
+      remains;
+- [ ] the diff contains no secrets and no unrelated files.
+
+`workstream.openChange` enforces the conflict part before it pushes: it fetches
+the base and runs a `git merge-tree` check (git 2.38+), refusing to open a PR
+from a branch that would conflict. Merging is always a human decision; agents
+may not merge or weaken a check to make a PR look green.
+
+See [docs/architecture/02-pr-skill.md](docs/architecture/02-pr-skill.md) for the
+sources and the full delivery path.
 
 ### Harness detection
 

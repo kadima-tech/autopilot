@@ -71,6 +71,8 @@ async function handleLease(msg: any) {
       tools: tools ?? null,
       profile: profile ?? null,
       branch: workspace.branch,
+      baseBranch: workspace.baseBranch,
+      workstreamBranch: workspace.baseRef,
       model,
       task,
       emit,
