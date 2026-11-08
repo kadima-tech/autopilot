@@ -14,6 +14,7 @@ interface Props {
 const GROUP_LABEL: Record<GroupKey, string> = {
   needs_action: "Needs Action",
   running: "Running",
+  imported: "Imported",
   ready: "Ready to Merge",
   queued: "Queued / Scheduled",
   recent: "Recent",
@@ -142,6 +143,7 @@ export function Sidebar({ state, workstreams }: Props) {
   }
 
   const running = workstreams.filter((w) => w.status === "running");
+  const imported = workstreams.filter((w) => w.status === "imported");
   const ready = workstreams.filter((w) => w.status === "ready_to_merge" || w.status === "ready_for_review");
   const queued = workstreams.filter((w) => w.status === "queued");
   const recent = workstreams.filter((w) => w.status === "done" || w.status === "cancelled" || w.status === "failed");
@@ -164,6 +166,7 @@ export function Sidebar({ state, workstreams }: Props) {
   const counts: Record<GroupKey, number> = {
     needs_action: attentionRows.length,
     running: running.length,
+    imported: imported.length,
     ready: ready.length,
     queued: queued.length,
     recent: recent.length,
@@ -279,6 +282,28 @@ export function Sidebar({ state, workstreams }: Props) {
                     <span className="row-title">{ws.title}</span>
                     <span className="row-sub">
                       {shortModel(ws.latestRun?.model ?? null)} · {projectName(ws.projectId)}
+                    </span>
+                  </span>
+                </Row>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="group">
+          {groupHead("imported")}
+          {state.groups.imported && (
+            <div className="rows">
+              {imported.length === 0 && <div className="empty-note">Nothing imported.</div>}
+              {imported.map((ws) => (
+                <Row key={ws.id} selected={state.selectedId === ws.id} onClick={() => select(ws.id)}>
+                  <span className="row-icon">
+                    <I.IconLayers size={15} />
+                  </span>
+                  <span className="row-body">
+                    <span className="row-title">{ws.title}</span>
+                    <span className="row-sub">
+                      From Conductor · <span className="mono">{ws.branch}</span>
                     </span>
                   </span>
                 </Row>

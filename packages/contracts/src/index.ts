@@ -8,6 +8,10 @@ export type Risk = z.infer<typeof Risk>;
 
 export const WorkstreamStatus = z.enum([
   "queued",
+  // Adopted from an external tool (Conductor): the branch exists, but no
+  // Autopilot run has happened yet. Distinct from "queued", which promises a
+  // run is waiting to start.
+  "imported",
   "running",
   "needs_action",
   "ready_for_review",
@@ -86,6 +90,18 @@ export const EventPayloads = {
     branch: z.string(),
     baseBranch: z.string(),
     repoId: Id,
+  }),
+  // Recorded when an existing external workspace becomes an Autopilot
+  // workstream. It is the workstream's history: the source state at adoption
+  // time, so an imported branch has a timeline entry even though Autopilot has
+  // never run on it.
+  "workstream.imported": z.object({
+    source: z.string(),
+    workspaceId: z.string(),
+    workspaceName: z.string().default(""),
+    branch: z.string(),
+    baseBranch: z.string(),
+    state: z.string().default(""),
   }),
   "task.created": z.object({
     taskId: Id,
@@ -320,6 +336,12 @@ export const CommandPayloads = {
     /** Specific Conductor repository ids. Omitted imports every available project. */
     externalIds: z.array(Id).optional(),
     includeHidden: z.boolean().default(false),
+  }),
+  // Re-read the catalog and reconcile projects that were imported earlier:
+  // refresh their counts, repair stale workstream metadata/state and backfill
+  // the import history that the first importer did not record.
+  "project.syncConductor": z.object({
+    projectIds: z.array(Id).optional(),
   }),
   "app.settings.update": z.object({
     autoUpdate: z.boolean().optional(),

@@ -163,8 +163,16 @@ worktrees "workspaces"; one repository becomes one project, carrying the open
 and total workspace counts so "actively working on" is useful immediately. Each
 open/unarchived Conductor workspace is also imported as an Autopilot workstream,
 so opening the project shows the work that already exists in Conductor instead of
-an empty list. Archived Conductor workspaces stay out of the list, and the sync
-is idempotent across restarts.
+an empty list. An imported workspace records a `workstream.imported` entry in its
+activity and starts in the **Imported** state — it is not "Queued", because no
+Autopilot run is waiting. The first run on the branch takes over the state as
+usual. Archived Conductor workspaces stay out of the list, and the sync is
+idempotent across restarts.
+
+Projects imported by an older build are repaired by the boot sync: the next
+launch refreshes their workspace counts, fixes their placeholder state and adds
+the missing import history. The **Re-sync** button in the import dialog runs the
+same repair on demand, for projects registered before this behaviour existed.
 
 Import is registration, not a clone. The project remembers Conductor's checkout, so the
 first task seeds its bare mirror from the local repository and points `origin` at the real

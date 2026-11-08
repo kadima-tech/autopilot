@@ -12,6 +12,7 @@ type Tab = "activity" | "diff" | "plan" | "details";
 
 const STATUS_LABEL: Record<string, string> = {
   queued: "Queued",
+  imported: "Imported",
   running: "Running",
   needs_action: "Needs action",
   ready_for_review: "Ready for review",
@@ -29,6 +30,7 @@ function clock(iso: string): string {
 
 function EventIcon({ type }: { type: string }) {
   if (type === "agent.thinking") return <I.IconSparkles size={14} />;
+  if (type === "workstream.imported") return <I.IconLayers size={14} />;
   if (type.startsWith("git.")) return <I.IconCommit size={14} />;
   if (type.startsWith("test.")) return <I.IconCheck size={14} />;
   if (type.startsWith("tool.")) return <I.IconTerminal size={14} />;
@@ -892,6 +894,17 @@ function renderEvent(event: StoredEvent, hasAnswer = false) {
         <div className="event-line">
                     <span>
             Workstream created on <span className="mono">{p.branch}</span>
+          </span>
+        </div>
+      );
+    case "workstream.imported":
+      return (
+        <div className="event-line">
+          <span>
+            Imported from <span className="mono">{String(p.source)}</span> workspace{" "}
+            <span className="mono">{String(p.workspaceName || p.workspaceId)}</span> on{" "}
+            <span className="mono">{String(p.branch)}</span>
+            {p.state ? <span style={{ color: "var(--faint)" }}> · state: {String(p.state)}</span> : null}
           </span>
         </div>
       );

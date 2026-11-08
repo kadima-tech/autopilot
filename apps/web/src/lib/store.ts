@@ -10,7 +10,7 @@ import type {
 } from "@autopilot/contracts";
 import { loadPaneLayout, savePaneLayout } from "./paneLayout";
 
-export type GroupKey = "needs_action" | "running" | "ready" | "queued" | "recent" | "archived";
+export type GroupKey = "needs_action" | "running" | "imported" | "ready" | "queued" | "recent" | "archived";
 
 /**
  * Project tab filters are view preferences, not domain state: they live in the
@@ -133,7 +133,15 @@ const initial: UiState = {
   projectId: "all",
   projectFilters: loadProjectFilters(),
   mode: "focus",
-  groups: { needs_action: true, running: true, ready: false, queued: false, recent: false, archived: false },
+  groups: {
+    needs_action: true,
+    running: true,
+    imported: true,
+    ready: false,
+    queued: false,
+    recent: false,
+    archived: false,
+  },
   harnessesOpen: false,
   paletteOpen: false,
   sidebarCollapsed: false,

@@ -5,6 +5,7 @@ import * as I from "./icons";
 
 const STATUS_LABEL: Record<string, string> = {
   queued: "Queued",
+  imported: "Imported",
   running: "Running",
   needs_action: "Needs action",
   ready_for_review: "Review",

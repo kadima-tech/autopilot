@@ -83,6 +83,8 @@ export class CommandService {
           return await this.reorderProjects(input.payload.projectIds);
         case "project.importConductor":
           return await this.importConductorProjects(input.payload);
+        case "project.syncConductor":
+          return await this.resyncConductorWorkspaces(input.payload);
         case "app.settings.update":
           return await this.saveSettings(input.payload);
         case "app.update":
@@ -1185,12 +1187,20 @@ export class CommandService {
     // must not turn a successful registration into an error, because the next
     // boot sync can finish the job.
     let importedWorkspaces = 0;
+    let importedHistory = 0;
     try {
-      const synced = await syncConductorWorkspaces(this.db, {
-        candidates: status.candidates,
-        projectIds: planned.map((item) => item.projectId),
-      });
+      const synced = await syncConductorWorkspaces(
+        this.db,
+        async (workstreamId, event) => {
+          await this.store.append(workstreamId, [event], "system:conductor");
+        },
+        {
+          candidates: status.candidates,
+          projectIds: planned.map((item) => item.projectId),
+        },
+      );
       importedWorkspaces = synced.workstreams;
+      importedHistory = synced.history;
     } catch (err) {
       console.warn(
         `[api] imported Conductor projects but could not import their workspaces: ${
@@ -1209,10 +1219,29 @@ export class CommandService {
           organization: item.candidate.organization,
         })),
         workstreams: importedWorkspaces,
+        history: importedHistory,
         skipped,
         projects: await listProjectViews(this.db),
       },
     };
+  }
+
+  /**
+   * Re-read the Conductor catalog and reconcile every imported project.
+   *
+   * This is the explicit form of the boot sync: refresh counts, repair the
+   * placeholder state/history of workspaces imported by an older build, and
+   * pick up Conductor workspaces opened since. No restart required.
+   */
+  private async resyncConductorWorkspaces(payload: { projectIds?: string[] }): Promise<CommandResult> {
+    const result = await syncConductorWorkspaces(
+      this.db,
+      async (workstreamId, event) => {
+        await this.store.append(workstreamId, [event], "system:conductor");
+      },
+      { projectIds: payload.projectIds },
+    );
+    return { ok: true, result: { ...result } };
   }
 
   private changeRequestNumber(ws: Row): number | null {
