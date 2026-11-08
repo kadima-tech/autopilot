@@ -1,5 +1,6 @@
 {
   "name": "@autopilot/desktop",
+  "productName": "Autopilot",
   "version": "0.0.0",
   "private": true,
   "description": "Native desktop shell for the Autopilot workbench",
