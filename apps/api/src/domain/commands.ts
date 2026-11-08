@@ -1034,6 +1034,24 @@ export class CommandService {
   }
 
   /**
+   * Re-read the Conductor catalog and reconcile every imported project.
+   *
+   * This is the explicit form of the boot sync: refresh counts, repair the
+   * placeholder state/history of workspaces imported by an older build, and
+   * pick up Conductor workspaces opened since. No restart required.
+   */
+  private async resyncConductorWorkspaces(payload: { projectIds?: string[] }): Promise<CommandResult> {
+    const result = await syncConductorWorkspaces(
+      this.db,
+      async (workstreamId, event) => {
+        await this.store.append(workstreamId, [event], "system:conductor");
+      },
+      { projectIds: payload.projectIds },
+    );
+    return { ok: true, result: { ...result } };
+  }
+
+  /**
    * Persist the complete tab order. A filtered UI never gives us a partial
    * list: it computes one in terms of the full project set, so hidden tabs keep
    * their relative position instead of jumping around when the filter clears.
@@ -1224,24 +1242,6 @@ export class CommandService {
         projects: await listProjectViews(this.db),
       },
     };
-  }
-
-  /**
-   * Re-read the Conductor catalog and reconcile every imported project.
-   *
-   * This is the explicit form of the boot sync: refresh counts, repair the
-   * placeholder state/history of workspaces imported by an older build, and
-   * pick up Conductor workspaces opened since. No restart required.
-   */
-  private async resyncConductorWorkspaces(payload: { projectIds?: string[] }): Promise<CommandResult> {
-    const result = await syncConductorWorkspaces(
-      this.db,
-      async (workstreamId, event) => {
-        await this.store.append(workstreamId, [event], "system:conductor");
-      },
-      { projectIds: payload.projectIds },
-    );
-    return { ok: true, result: { ...result } };
   }
 
   private changeRequestNumber(ws: Row): number | null {

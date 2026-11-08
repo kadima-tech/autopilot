@@ -153,12 +153,14 @@ that function is unit-tested with duplicate-producing event sequences.
 ### C6 — Workbench shell
 
 From the proposed sidebar: `Needs Action` (expanded, actionable, sorted by urgency) →
-`Running` (green state dot, `title` / `model · project`) → `Imported` (branches adopted
-from Conductor, with no Autopilot run yet) → `Ready to Merge` → `Queued /
+`Running` (green state dot, `title` / `model · project`) → `Ready to Merge` → `Queued /
 Scheduled` → `Recent`, with a compact footer (`N runtimes connected`). Note the mock's row
 grammar already encodes two decisions worth keeping: **status is a dot plus a label, never
 color alone**, and **model and project are secondary metadata on the row** — so project
 context is visible without switching tabs.
+
+Branches adopted from Conductor appear in their own `Imported` group between `Running`
+and the review group, because no Autopilot run has happened on them yet.
 
 The frame is fixed early because every other component renders *into* it. It should be
 built against the live event stream from the first commit, even with one fake workstream —

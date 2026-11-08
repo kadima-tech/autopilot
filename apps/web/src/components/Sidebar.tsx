@@ -14,11 +14,11 @@ interface Props {
 const GROUP_LABEL: Record<GroupKey, string> = {
   needs_action: "Needs Action",
   running: "Running",
-  imported: "Imported",
   ready: "Ready to Merge",
   queued: "Queued / Scheduled",
   recent: "Recent",
   archived: "Archived",
+  imported: "Imported",
 };
 
 /**
