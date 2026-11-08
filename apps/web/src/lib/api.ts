@@ -1,3 +1,5 @@
+import type { ChangeRequestStatus } from "@autopilot/contracts";
+
 export async function postCommand(type: string, payload: unknown): Promise<{ ok: boolean; result?: any; error?: string }> {
   const res = await fetch("/api/commands", {
     method: "POST",
@@ -9,6 +11,18 @@ export async function postCommand(type: string, payload: unknown): Promise<{ ok:
   });
   const json = await res.json().catch(() => ({ ok: false, error: "invalid response" }));
   return json;
+}
+
+export async function fetchChangeRequest(
+  workstreamId: string,
+): Promise<{ ok: boolean; change?: ChangeRequestStatus; error?: string }> {
+  try {
+    const res = await fetch(`/api/workstreams/${workstreamId}/change`);
+    const json = await res.json().catch(() => ({ error: "invalid response" }));
+    return { ok: res.ok, change: json.change, error: json.error };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 export interface DiffPayload {

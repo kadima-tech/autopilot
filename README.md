@@ -35,6 +35,7 @@ Other commands:
 ```sh
 pnpm reset        # wipe .data (database, repos, worktrees) and start fresh
 pnpm typecheck    # tsc across all packages
+pnpm --filter @autopilot/api test   # node:test suites for pure domain logic
 pnpm shot <url>   # headless screenshot, used for the image above
 ```
 
@@ -49,8 +50,10 @@ pnpm shot <url>   # headless screenshot, used for the image above
    git -C .data/repos/repo_notes.git worktree list
    ```
    Every run gets its own worktree and branch. Nothing is staged in a shared checkout.
-3. **Merge it.** A completed run lands in *Ready to Merge* with a diff. *Merge to main*
-   fast-forwards `main` in the bare mirror — check with
+3. **Merge it.** A completed run lands in *Ready to Merge* with a diff. With no remote,
+   *Merge to main* fast-forwards `main` in the bare mirror; with a GitHub/GitLab remote,
+   open a pull request first and the action becomes *Merge pull request* and merges the
+   real PR/MR. Check the local mirror with
    `git -C .data/repos/repo_notes.git log --oneline main`.
 4. **Trigger the approval gate.** Create a task with risk *High*. It parks in
    *Needs Action* with no run started. Approve it and the run queues; deny it and the
@@ -68,8 +71,9 @@ apps/api/src/db/          schema + PGlite/pg driver
 apps/api/src/domain/
   store.ts                the single write path: append events → project → broadcast
   projector.ts            pure fold over the event log (status + attention + stats)
-  commands.ts             task.create, approval.resolve, retry, cancel, integrate
-  repo-manager.ts         bare mirrors, per-run worktrees, fast-forward integration
+  commands.ts             task.create, approval.resolve, retry, cancel, provider-aware integrate
+  integration.ts          pure merge decision (local-ff / merge-pr / sync-then-merge / refuse)
+  repo-manager.ts         bare mirrors, per-run worktrees, explicit fetch + fast-forward integration
   worker-hub.ts           enrollment, leases, fencing, heartbeats, reconciliation
   views.ts                read models
 apps/web/src/             workbench shell (sidebar, Monitor/Focus, diff, activity)
@@ -105,9 +109,14 @@ This is the part the design is built around.
 * The platform — not the harness — decides the branch and makes the commit. Harnesses
   that manage worktrees internally still operate in the directory we hand them, so the
   PR stays a single clean branch.
-* On completion the run branch is fast-forwarded into the workstream branch, and
-  *Merge to main* fast-forwards `main` with a compare-and-swap ref update. If `main`
-  moved underneath it, the merge fails loudly instead of rewriting history.
+* On completion the run branch is fast-forwarded into the workstream branch. With no
+  review provider, *Merge to main* fast-forwards the mirror's base branch with a
+  compare-and-swap ref update. If the mirror's base moved underneath it, the merge
+  fails loudly instead of rewriting history.
+* With a GitHub or GitLab remote, *Merge pull request* pushes the current workstream
+  branch first, asks the provider for live mergeability, merges the PR/MR through the
+  provider, fetches the real base branch, and only then advances the local mirror. A
+  conflicting or blocked PR is never reported as merged.
 * Worktrees are registered in the `worktrees` table, so a run's workspace is always
   attributable.
 
@@ -223,6 +232,17 @@ bare mirror** (never a worktree, so what is reviewed is exactly what was committ
 opens the PR/MR. The review link is derived from the event log, so a rebuild cannot lose
 it.
 
+Integration is provider-aware. A bare mirror has no `origin/*` refs, so the base branch
+is fetched with an explicit refspec (`+refs/heads/main:refs/remotes/origin/main`) before
+any comparison. If a change request exists, the workstream branch is pushed to its head
+first, then `getChangeRequest` reads live `mergeable` / `mergeable_state` (GitHub) or
+`merge_status` / `detailed_merge_status` (GitLab). Only a mergeable change request is
+merged, via `PUT .../merge`; the mirror is updated to the fetched merged sha, and the
+workstream is marked integrated only when the target branch actually advanced. A remote
+repository with no change request is refused with "open a pull request first"; the local
+provider keeps the fast-forward path. The decision itself lives in the pure
+`domain/integration.ts`, with `node:test` coverage for conflict and behind-remote cases.
+
 Credentials are detected, never assumed: a missing token is reported in the UI as
 "no credentials — set GITLAB_TOKEN…" rather than failing at push time.
 
@@ -242,8 +262,9 @@ Honest list, so nothing here is mistaken for finished work.
   enforced in the command path; identity is not.
 * **No Jev / routing model.** `routing.decided` is emitted with a deterministic policy.
   The record shape is in place; the classifier is not.
-* **No PR status sync yet.** Autopilot records that it opened a change request; it does
-  not yet track review comments or merges (needs webhooks or polling).
+* **Change-request state is read on demand.** Mergeability is fetched when a change
+  request is selected or integrated; review comments, checks and external merges are not
+  yet streamed via webhooks or polling.
 * **No previews, MCP, or mobile.** Deliberately deferred — see
   [docs/architecture/00-core-components.md](docs/architecture/00-core-components.md).
 * **Single worker, concurrency 1.** The protocol supports more; the hub dispatches to

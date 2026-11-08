@@ -1,4 +1,15 @@
-import { execTool, parseRepoSlug, remoteHost, type ChangeRequest, type ChangeRequestInput, type ProviderStatus, type RepoProvider } from "./types";
+import {
+  execTool,
+  parseRepoSlug,
+  remoteHost,
+  type ChangeRequest,
+  type ChangeRequestInput,
+  type ChangeRequestStatus,
+  type MergeChangeRequestInput,
+  type MergeChangeRequestResult,
+  type ProviderStatus,
+  type RepoProvider,
+} from "./types";
 
 /**
  * GitLab.
@@ -43,8 +54,8 @@ class GitLabProvider implements RepoProvider {
     return { ...base, available: true, account: user.username ?? "unknown", detail: `authenticated as ${user.username ?? "unknown"}` };
   }
 
-  async push(repoPath: string, branch: string, remoteUrl: string): Promise<void> {
-    const result = await execTool("git", ["-C", repoPath, "push", remoteUrl, `${branch}:${branch}`], { timeoutMs: 120_000 });
+  async push(repoPath: string, branch: string, remoteUrl: string, targetBranch = branch): Promise<void> {
+    const result = await execTool("git", ["-C", repoPath, "push", remoteUrl, `${branch}:${targetBranch}`], { timeoutMs: 120_000 });
     if (!result.ok) {
       throw new Error(`git push failed: ${(result.stderr || result.stdout).split("\n").filter(Boolean).slice(-3).join(" ")}`);
     }
@@ -87,6 +98,90 @@ class GitLabProvider implements RepoProvider {
       provider: this.id,
     };
   }
+
+  async getChangeRequest(repo: { slug: string; remoteUrl: string | null }, number: number): Promise<ChangeRequestStatus> {
+    const slug = parseRepoSlug(repo.remoteUrl) ?? repo.slug;
+    const token = await this.token();
+    if (!token) throw new Error("GitLab is not authenticated");
+
+    const projectPath = encodeURIComponent(slug);
+    const res = await fetch(`${this.baseUrl}/api/v4/projects/${projectPath}/merge_requests/${number}`, {
+      headers: { "private-token": token },
+    });
+    const payload = (await res.json().catch(() => ({}))) as GitLabMergeRequest;
+    if (!res.ok) {
+      throw new Error(`GitLab could not read merge request !${number}: ${payload.message ?? payload.error ?? `HTTP ${res.status}`}`);
+    }
+
+    const merged = payload.state === "merged";
+    return {
+      provider: this.id,
+      number: Number(payload.iid ?? number),
+      url: String(payload.web_url ?? ""),
+      state: String(payload.state ?? "unknown"),
+      merged,
+      mergeable: merged ? true : payload.merge_status === "can_be_merged" ? true : payload.merge_status === "cannot_be_merged" ? false : null,
+      mergeableState: gitlabMergeableState(payload, merged),
+      headBranch: payload.source_branch ?? null,
+      headSha: payload.sha ?? null,
+      baseSha: payload.diff_refs?.base_sha ?? null,
+      mergeCommitSha: payload.merge_commit_sha ?? null,
+    };
+  }
+
+  async mergeChangeRequest(input: MergeChangeRequestInput): Promise<MergeChangeRequestResult> {
+    const slug = parseRepoSlug(input.repo.remoteUrl) ?? input.repo.slug;
+    const token = await this.token();
+    if (!token) throw new Error("GitLab is not authenticated");
+
+    const projectPath = encodeURIComponent(slug);
+    const res = await fetch(`${this.baseUrl}/api/v4/projects/${projectPath}/merge_requests/${input.number}/merge`, {
+      method: "PUT",
+      headers: { "private-token": token, "content-type": "application/json" },
+      body: JSON.stringify({
+        should_remove_source_branch: false,
+        ...(input.sha ? { sha: input.sha } : {}),
+      }),
+    });
+
+    const payload = (await res.json().catch(() => ({}))) as GitLabMergeRequest & { message?: string; error?: string };
+    if (!res.ok || (payload.state && payload.state !== "merged" && payload.state !== "locked")) {
+      throw new Error(
+        `GitLab refused to merge merge request !${input.number}: ${payload.message ?? payload.error ?? `HTTP ${res.status}`}`,
+      );
+    }
+
+    return {
+      merged: true,
+      sha: payload.merge_commit_sha ?? payload.sha ?? null,
+      message: payload.state === "merged" ? "merged" : "merge accepted",
+    };
+  }
+}
+
+interface GitLabMergeRequest {
+  iid?: number;
+  web_url?: string;
+  state?: string;
+  merge_status?: string | null;
+  detailed_merge_status?: string | null;
+  has_conflicts?: boolean;
+  source_branch?: string;
+  sha?: string | null;
+  merge_commit_sha?: string | null;
+  diff_refs?: { base_sha?: string | null };
+  message?: string;
+  error?: string;
+}
+
+function gitlabMergeableState(mr: GitLabMergeRequest, merged: boolean): string {
+  if (merged) return "merged";
+  const detailed = (mr.detailed_merge_status ?? "").toLowerCase();
+  const raw = (mr.merge_status ?? "").toLowerCase();
+  if (mr.has_conflicts || detailed === "conflict" || raw === "cannot_be_merged") return "conflicting";
+  if (detailed === "mergeable" || raw === "can_be_merged") return "mergeable";
+  if (raw === "unchecked" || raw === "checking" || raw === "cannot_be_merged_recheck") return "unknown";
+  return detailed || raw || "unknown";
 }
 
 export const gitlab = new GitLabProvider();

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { StoredEvent, WorkstreamView } from "@autopilot/contracts";
-import { postCommand, relativeTime } from "../lib/api";
+import type { ChangeRequestStatus, StoredEvent, WorkstreamView } from "@autopilot/contracts";
+import { fetchChangeRequest, postCommand, relativeTime } from "../lib/api";
 import type { UiState } from "../lib/store";
 import { DiffView } from "./DiffView";
 import * as I from "./icons";
@@ -51,6 +51,9 @@ export function DetailPane({
   const [sendNote, setSendNote] = useState<string | null>(null);
   const [prBusy, setPrBusy] = useState(false);
   const [prError, setPrError] = useState<string | null>(null);
+  const [change, setChange] = useState<ChangeRequestStatus | null>(null);
+  const [changeError, setChangeError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const events = useMemo(
@@ -62,6 +65,32 @@ export function DetailPane({
     const node = scrollRef.current;
     if (node && tab === "activity") node.scrollTop = node.scrollHeight;
   }, [events.length, tab]);
+
+  // Mergeability lives on the provider, not in the event log. Read it when a
+  // change request is selected so a conflicting PR is disabled before a click.
+  useEffect(() => {
+    let cancelled = false;
+    setActionError(null);
+    if (!workstream?.prUrl) {
+      setChange(null);
+      setChangeError(null);
+      return;
+    }
+    setChangeError(null);
+    void fetchChangeRequest(workstream.id).then((result) => {
+      if (cancelled) return;
+      if (result.ok && result.change) {
+        setChange(result.change);
+        setChangeError(null);
+      } else {
+        setChange(null);
+        setChangeError(result.error ?? "Could not read the change request from the provider.");
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [workstream?.id, workstream?.prUrl, workstream?.status]);
 
   if (!workstream) {
     return (
@@ -106,7 +135,10 @@ export function DetailPane({
   const reviewable = Boolean(project?.hasRemote) && project?.provider !== "local";
   const canOpenChange =
     !workstream.prUrl && workstream.status === "ready_to_merge" && providers.length > 0 && reviewable;
-  const changeNoun = providers[0]?.id === "gitlab" ? "merge request" : "pull request";
+  const changeNoun = (workstream.prProvider ?? providers[0]?.id) === "gitlab" ? "merge request" : "pull request";
+  const mergeLabel = workstream.prUrl ? `Merge ${changeNoun}` : "Merge to main";
+  const mergeBlocker = change ? changeRequestBlocker(change, changeNoun) : null;
+  const mergedByProvider = Boolean(change?.merged);
   const reviewHint = workstream.prUrl
     ? ""
     : workstream.status !== "ready_to_merge"
@@ -116,32 +148,46 @@ export function DetailPane({
         : "No review provider configured";
 
   const action = async () => {
+    setActionError(null);
     if (approval?.approvalId) {
-      await postCommand("approval.resolve", { approvalId: approval.approvalId, decision: "approved" });
+      const res = await postCommand("approval.resolve", { approvalId: approval.approvalId, decision: "approved" });
+      if (!res.ok) setActionError(res.error ?? "Could not resolve the approval.");
       return;
     }
     if (workstream.status === "ready_to_merge") {
-      await postCommand("workstream.integrate", { workstreamId: workstream.id });
+      const res = await postCommand("workstream.integrate", { workstreamId: workstream.id });
+      if (!res.ok) {
+        setActionError(res.error ?? "Integration failed.");
+        // Re-read mergeability so a provider conflict disables the action
+        // immediately rather than waiting for the next selection.
+        const refreshed = await fetchChangeRequest(workstream.id);
+        if (refreshed.ok && refreshed.change) setChange(refreshed.change);
+      }
       return;
     }
     if (run && (workstream.status === "running" || workstream.status === "needs_action")) {
-      await postCommand("run.cancel", { runId: run.id });
+      const res = await postCommand("run.cancel", { runId: run.id });
+      if (!res.ok) setActionError(res.error ?? "Could not cancel the run.");
       return;
     }
     if (run && workstream.status === "failed") {
-      await postCommand("task.retry", { runId: run.id });
+      const res = await postCommand("task.retry", { runId: run.id });
+      if (!res.ok) setActionError(res.error ?? "Could not retry the run.");
     }
   };
 
   const actionLabel = approval
     ? "Approve"
     : workstream.status === "ready_to_merge"
-      ? "Merge to main"
+      ? mergedByProvider
+        ? "Merged"
+        : mergeLabel
       : workstream.status === "failed"
         ? "Retry"
         : workstream.status === "running"
           ? "Cancel"
           : null;
+  const actionDisabled = workstream.status === "ready_to_merge" && Boolean(mergeBlocker || mergedByProvider);
 
   const steps = dedupeSteps(events);
 
@@ -177,7 +223,12 @@ export function DetailPane({
             </div>
           </div>
           {actionLabel && (
-            <button className="btn primary" onClick={() => void action()}>
+            <button
+              className="btn primary"
+              disabled={actionDisabled}
+              title={mergeBlocker ?? undefined}
+              onClick={() => void action()}
+            >
               {actionLabel}
             </button>
           )}
@@ -193,6 +244,27 @@ export function DetailPane({
       </div>
 
       <div className="detail-body" ref={scrollRef}>
+        {actionError && (
+          <div className="banner">
+            <I.IconAlert size={15} />
+            <span style={{ flex: 1 }}>{actionError}</span>
+          </div>
+        )}
+
+        {!actionError && mergeBlocker && (
+          <div className="banner">
+            <I.IconAlert size={15} />
+            <span style={{ flex: 1 }}>{mergeBlocker}</span>
+          </div>
+        )}
+
+        {!actionError && !mergeBlocker && changeError && (
+          <div className="banner">
+            <I.IconAlert size={15} />
+            <span style={{ flex: 1 }}>{changeError}</span>
+          </div>
+        )}
+
         {workstream.status === "needs_action" && approval && (
           <div className="banner">
             <I.IconShield size={15} />
@@ -341,6 +413,23 @@ export function DetailPane({
       </div>
     </section>
   );
+}
+
+function changeRequestBlocker(change: ChangeRequestStatus, noun: string): string | null {
+  if (change.merged) return null;
+  const state = (change.mergeableState || "unknown").toLowerCase();
+  const conflict = ["conflicting", "dirty", "cannot_be_merged", "conflict"].includes(state);
+  if (conflict) {
+    return `This ${noun} is conflicting on ${change.provider}; resolve the conflict before merging.`;
+  }
+  if (change.mergeable === false && state !== "unknown") {
+    return `This ${noun} is not mergeable on ${change.provider} (state: ${state}).`;
+  }
+  const mergeable = ["mergeable", "clean", "can_be_merged", "unstable", "behind", "has_hooks"];
+  if (!mergeable.includes(state) && state !== "unknown") {
+    return `This ${noun} is not mergeable on ${change.provider} (state: ${state}).`;
+  }
+  return null;
 }
 
 function dedupeSteps(events: StoredEvent[]): Array<{ index: number; message: string }> {

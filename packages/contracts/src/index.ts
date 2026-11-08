@@ -700,6 +700,29 @@ export interface ProviderStatus {
 }
 
 /**
+ * The provider's view of a change request.
+ *
+ * `mergeableState` is normalized by the provider rather than exposed raw: the
+ * UI and the integration decision must agree on what "conflicting" means even
+ * though GitHub calls it `dirty` and GitLab calls it `cannot_be_merged`.
+ */
+export interface ChangeRequestStatus {
+  provider: string;
+  number: number;
+  url: string;
+  /** Provider lifecycle state: open/opened/closed/merged, verbatim. */
+  state: string;
+  merged: boolean;
+  mergeable: boolean | null;
+  /** mergeable | conflicting | blocked | behind | unstable | draft | unknown | merged */
+  mergeableState: string;
+  headBranch: string | null;
+  headSha: string | null;
+  baseSha: string | null;
+  mergeCommitSha: string | null;
+}
+
+/**
  * A config location found on a machine: an existing harness profile the user
  * could import. `CLAUDE_CONFIG_DIR`-style directories are how these CLIs
  * already support multiple identities, so importing one is a first-class action

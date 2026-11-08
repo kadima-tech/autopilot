@@ -3,6 +3,7 @@ import type { CommandInput, EventInput } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { createProfile, deleteProfile, importProfile, listProfiles, profilePayload, updateSettings } from "./harness-profiles";
+import { decideIntegration } from "./integration";
 import { parseRepoSlug, providerForRemote } from "./providers";
 import type { RepoManager } from "./repo-manager";
 import type { EventStore } from "./store";
@@ -615,6 +616,25 @@ export class CommandService {
     return { ok: true, result: { projectId, repoId, provider: provider.id, remoteUrl } };
   }
 
+  private changeRequestNumber(ws: Row): number | null {
+    if (ws.pr_number != null) {
+      const number = Number(ws.pr_number);
+      if (Number.isFinite(number) && number > 0) return number;
+    }
+    const match = /(?:pulls|merge_requests)\/(\d+)/.exec(String(ws.pr_url ?? ""));
+    return match ? Number(match[1]) : null;
+  }
+
+  /**
+   * Integration is where the platform either changes the real target branch or
+   * says why it could not.
+   *
+   * A bare mirror clone has no `origin/*` refs, so the base branch is fetched
+   * with an explicit refspec before any comparison. With a change request, the
+   * workstream branch is pushed first (extra turns must not leave the PR stale),
+   * live mergeability is read from the provider, and only a provider-confirmed
+   * merge advances the mirror. The local provider keeps the fast-forward path.
+   */
   private async integrate(workstreamId: string, actorId: string): Promise<CommandResult> {
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
     if (!ws) return { ok: false, error: "Unknown workstream" };
@@ -622,15 +642,160 @@ export class CommandService {
     const repo = await this.db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]);
     if (!repo) return { ok: false, error: "Unknown repository" };
 
-    const repoPath = this.repos.mirrorPath(repo.id);
-    const { sha } = await this.repos.fastForward(repoPath, ws.branch, ws.base_branch);
+    const provider = await providerForRemote(repo.remote_url ?? null, ws.pr_provider ?? repo.provider ?? null);
+    const providerStatus = await provider.detect();
+    if (!providerStatus.available) {
+      return { ok: false, error: `${provider.label} is unavailable: ${providerStatus.detail}` };
+    }
 
-    await this.store.append(
-      workstreamId,
-      [{ type: "workstream.integrated", payload: { branch: ws.base_branch, sha } }],
-      actorId,
-    );
-    return { ok: true, result: { branch: ws.base_branch, sha } };
+    const capabilities = providerStatus.capabilities;
+    const hasChangeRequest = Boolean(ws.pr_url || ws.pr_number);
+    const prNumber = this.changeRequestNumber(ws);
+    const repoRef = { slug: parseRepoSlug(repo.remote_url ?? null) ?? repo.name, remoteUrl: repo.remote_url ?? null };
+    const repoPath = this.repos.mirrorPath(repo.id);
+
+    let remoteBaseSha: string | null = null;
+    let localBaseSha: string | null = null;
+
+    // Fetch before comparing anything. A stale mirror is not evidence that the
+    // real base branch is where the review is.
+    if (capabilities.changeRequests) {
+      if (!repo.remote_url) return { ok: false, error: "This repository has a review provider but no remote URL to fetch" };
+      try {
+        remoteBaseSha = (await this.repos.fetchBase(repoPath, repo.remote_url, ws.base_branch)).sha;
+      } catch (err) {
+        return {
+          ok: false,
+          error: `Could not fetch origin/${ws.base_branch}: ${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+    }
+
+    try {
+      localBaseSha = (await this.repos.hasRef(repoPath, `refs/heads/${ws.base_branch}`))
+        ? await this.repos.revParse(repoPath, `refs/heads/${ws.base_branch}`)
+        : null;
+    } catch (err) {
+      return { ok: false, error: `Could not read local ${ws.base_branch}: ${err instanceof Error ? err.message : String(err)}` };
+    }
+
+    let change = null as Awaited<ReturnType<typeof provider.getChangeRequest>> | null;
+    if (hasChangeRequest && capabilities.changeRequests) {
+      if (prNumber === null) {
+        return {
+          ok: false,
+          error: "This workstream has a change request link but no PR/MR number. Re-open the change request so it can be read from the provider.",
+        };
+      }
+      if (!repo.remote_url) return { ok: false, error: "This repository has no remote to push the workstream branch to" };
+
+      // The PR must point at current work: a later turn must not be reviewed
+      // through a stale head. Push before asking the provider for mergeability.
+      try {
+        await provider.push(repoPath, ws.branch, repo.remote_url, ws.branch);
+        change = await provider.getChangeRequest(repoRef, prNumber);
+        // A change request opened from another head branch is still ours to
+        // update; push there and re-read instead of merging stale code.
+        if (change.headBranch && change.headBranch !== ws.branch) {
+          await provider.push(repoPath, ws.branch, repo.remote_url, change.headBranch);
+          change = await provider.getChangeRequest(repoRef, prNumber);
+        }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+
+    const decision = decideIntegration({
+      capabilities,
+      hasChangeRequest,
+      mergeableState: change?.mergeableState ?? null,
+      localBaseSha,
+      remoteBaseSha,
+    });
+    if (decision.action === "refuse") return { ok: false, error: decision.reason };
+
+    if (decision.action === "local-fast-forward") {
+      const before = localBaseSha;
+      try {
+        await this.repos.fastForward(repoPath, ws.branch, ws.base_branch);
+        const after = await this.repos.revParse(repoPath, `refs/heads/${ws.base_branch}`);
+        if (!after || after === before) {
+          return { ok: false, error: `${ws.base_branch} did not advance; nothing was integrated.` };
+        }
+        await this.store.append(
+          workstreamId,
+          [{ type: "workstream.integrated", payload: { branch: ws.base_branch, sha: after } }],
+          actorId,
+        );
+        return { ok: true, result: { branch: ws.base_branch, sha: after, action: decision.action } };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+
+    // Provider merge path. The provider is the only authority on whether the
+    // real pull request merged; the mirror is updated only after that answer.
+    if (!change || prNumber === null) {
+      return { ok: false, error: "The change request could not be read from the provider; refusing to merge." };
+    }
+
+    try {
+      if (decision.action === "sync-then-merge-pr" && remoteBaseSha && localBaseSha !== remoteBaseSha) {
+        if (localBaseSha) {
+          const canSync = await this.repos.isAncestor(repoPath, localBaseSha, remoteBaseSha);
+          if (!canSync) {
+            return {
+              ok: false,
+              error: `Local ${ws.base_branch} has commits that are not on origin/${ws.base_branch}; reconcile them before merging (refusing to discard local work).`,
+            };
+          }
+        }
+        await this.repos.fastForward(repoPath, remoteBaseSha, ws.base_branch);
+        localBaseSha = remoteBaseSha;
+      }
+
+      const merged = await provider.mergeChangeRequest({
+        repo: repoRef,
+        number: prNumber,
+        sha: change.headSha,
+      });
+      if (!merged.merged) {
+        return { ok: false, error: `${provider.label} did not merge the change request: ${merged.message}` };
+      }
+
+      // The merge commit exists only on the provider; fetch it before touching
+      // the mirror, then require the target branch to have actually moved.
+      if (!repo.remote_url) return { ok: false, error: "The repository remote disappeared during integration" };
+      const afterFetch = await this.repos.fetchBase(repoPath, repo.remote_url, ws.base_branch);
+      const targetAfter = afterFetch.sha;
+      if (!targetAfter || targetAfter === remoteBaseSha) {
+        return {
+          ok: false,
+          error: `${provider.label} reported a merge, but origin/${ws.base_branch} did not advance. The local mirror was not changed.`,
+        };
+      }
+
+      await this.repos.fastForward(repoPath, targetAfter, ws.base_branch);
+      const localAfter = await this.repos.revParse(repoPath, `refs/heads/${ws.base_branch}`);
+      if (!localAfter || localAfter !== targetAfter) {
+        return {
+          ok: false,
+          error: `The provider merged, but the local ${ws.base_branch} mirror did not advance to the merged sha.`,
+        };
+      }
+
+      await this.store.append(
+        workstreamId,
+        [{ type: "workstream.integrated", payload: { branch: ws.base_branch, sha: targetAfter } }],
+        actorId,
+      );
+      return {
+        ok: true,
+        result: { branch: ws.base_branch, sha: targetAfter, mergedSha: merged.sha ?? targetAfter, action: decision.action },
+      };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
   }
 
   /** Called by the worker hub when a lease finishes. */

@@ -112,6 +112,28 @@ export class RepoManager {
     return git(["-C", repoPath, "rev-parse", `${ref}^{commit}`]);
   }
 
+  /**
+   * Fetch one base branch into an explicit tracking ref.
+   *
+   * `git clone --bare` does not create `refs/remotes/origin/*`, so a plain
+   * `git fetch origin main` is not enough to compare a bare mirror with its
+   * remote. The refspec makes the fetched sha addressable without relying on
+   * FETCH_HEAD, which another concurrent fetch could overwrite.
+   */
+  async fetchBase(repoPath: string, remoteUrl: string, baseBranch: string): Promise<{ sha: string; ref: string }> {
+    const ref = `refs/remotes/origin/${baseBranch}`;
+    return this.withLock(repoPath, async () => {
+      await git(["-C", repoPath, "fetch", "--no-tags", remoteUrl, `+refs/heads/${baseBranch}:${ref}`]);
+      return { sha: await git(["-C", repoPath, "rev-parse", `${ref}^{commit}`]), ref };
+    });
+  }
+
+  async isAncestor(repoPath: string, ancestor: string, descendant: string): Promise<boolean> {
+    return git(["-C", repoPath, "merge-base", "--is-ancestor", ancestor, descendant])
+      .then(() => true)
+      .catch(() => false);
+  }
+
   async createWorktree(spec: WorktreeSpec): Promise<string> {
     const { repoPath, worktreePath, branch, baseRef } = spec;
     return this.withLock(repoPath, async () => {
