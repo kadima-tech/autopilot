@@ -55,6 +55,14 @@ rather than an assertion.
 `pending_approval`, so a denial cancels a real run (a real event, a real state) instead
 of leaving a dangling task.
 
+**The platform, not the harness, owns approval.** A headless harness cannot answer its
+own permission prompt, and a blanket "allow everything" flag is not an approval
+policy. So the harnesses are started non-interactively (Codex and DeepSeek Harness
+`approval_policy=never`, Antigravity `--dangerously-skip-permissions`, Grok
+`--always-approve`) and the Autopilot approval record is the only thing that can move a
+`pending_approval` run into the queue. The gate follows a task through retries and
+follow-up runs, and a request cannot switch it off for high or critical risk.
+
 **The desktop shell supervises the dev stack, it does not fork the platform.**
 `pnpm app` starts `scripts/dev.mjs` as one child and loads the existing Vite
 workbench. That keeps the update flow, hot reload, and data directory identical

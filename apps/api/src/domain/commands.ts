@@ -19,6 +19,7 @@ import {
   type PreparedAttachment,
 } from "./attachments";
 import { loadConductorImportStatus, organizationFromRemote, syncConductorWorkspaces } from "./conductor";
+import { approvalGatesRun, continuationRequiresApproval, requiresExecutionApproval } from "./approvals";
 import { resolveChangeRequest, type ChangeRequestSource } from "./change-request";
 import { createProfile, deleteProfile, importProfile, listProfiles, profilePayload, updateSettings } from "./harness-profiles";
 import { newId } from "./ids";
@@ -344,7 +345,9 @@ export class CommandService {
     const branch = `agent/${slugify(payload.title)}-${workstreamId.slice(-5)}`;
     const baseBranch = repo?.default_branch ?? "main";
     const risk = payload.risk ?? "low";
-    const requiresApproval = payload.requiresApproval ?? (risk === "high" || risk === "critical");
+    // The client may ask for an approval on any risk, but cannot turn the
+    // high/critical gate off: that decision belongs to the platform.
+    const requiresApproval = requiresExecutionApproval(String(risk), payload.requiresApproval);
     const routing = await this.chooseRouting(payload.adapter, payload.model);
     if ("error" in routing) return { ok: false, error: routing.error };
     const { adapter, model, reason } = routing;
@@ -474,23 +477,16 @@ export class CommandService {
     ];
 
     if (requiresApproval) {
-      const approvalId = newId("apv");
-      await this.db.rows(
-        `insert into approvals (id, workstream_id, task_id, run_id, action, scope, status)
-         values ($1,$2,$3,$4,$5,$6::jsonb,'pending')`,
-        [approvalId, workstreamId, taskId, runId, "execute", JSON.stringify({ risk, objective: payload.objective ?? "" })],
+      events.push(
+        await this.requestExecutionApproval({
+          workstreamId,
+          taskId,
+          runId,
+          risk: String(risk),
+          title: payload.title,
+          objective: payload.objective ?? "",
+        }),
       );
-      events.push({
-        type: "approval.requested",
-        payload: {
-          approvalId,
-          action: "execute",
-          title: `Approve execution: ${payload.title}`,
-          detail: risk === "critical" ? "Production-impacting work requires a human gate." : "High-risk task requires a human gate.",
-          severity: risk === "critical" ? "urgent" : "normal",
-          scope: { risk, objective: payload.objective ?? "" },
-        },
-      });
     } else {
       events.push({ type: "run.queued", payload: { runId, taskId, attempt: 1, adapter, model } });
     }
@@ -503,6 +499,50 @@ export class CommandService {
     };
   }
 
+  /**
+   * Record an execution approval and return the event that opens it.
+   *
+   * The run row is already parked in `pending_approval`. This record — not a
+   * harness prompt — is the only thing that can move it to `queued`, which is
+   * what makes the gate real on replay as well as in the UI.
+   */
+  private async requestExecutionApproval(input: {
+    workstreamId: string;
+    taskId: string;
+    runId: string;
+    risk: string;
+    title: string;
+    objective: string;
+  }): Promise<EventInput> {
+    const approvalId = newId("apv");
+    await this.db.rows(
+      `insert into approvals (id, workstream_id, task_id, run_id, action, scope, status)
+       values ($1,$2,$3,$4,'execute',$5::jsonb,'pending')`,
+      [
+        approvalId,
+        input.workstreamId,
+        input.taskId,
+        input.runId,
+        JSON.stringify({ risk: input.risk, objective: input.objective }),
+      ],
+    );
+    return {
+      type: "approval.requested",
+      payload: {
+        approvalId,
+        runId: input.runId,
+        action: "execute",
+        title: `Approve execution: ${input.title}`,
+        detail:
+          input.risk === "critical"
+            ? "Production-impacting work requires a human gate."
+            : "High-risk task requires a human gate.",
+        severity: input.risk === "critical" ? "urgent" : "normal",
+        scope: { risk: input.risk, objective: input.objective },
+      },
+    };
+  }
+
   private async retryTask(runId: string, actorId: string): Promise<CommandResult> {
     const run = await this.db.one<Row>(`select * from runs where id = $1`, [runId]);
     if (!run) return { ok: false, error: "Unknown run" };
@@ -510,22 +550,45 @@ export class CommandService {
     if (!task) return { ok: false, error: "Unknown task" };
 
     const nextRunId = newId("run");
+    const attempt = Number(run.attempt ?? 1) + 1;
+    // A retry is another execution of the same task, so it must pass the same
+    // gate as the first attempt instead of slipping straight into the queue.
+    const requiresApproval = continuationRequiresApproval(task);
     await this.db.rows(
       `insert into runs (id, task_id, workstream_id, attempt, status, adapter, model)
-       values ($1,$2,$3,$4,'queued',$5,$6)`,
-      [nextRunId, task.id, run.workstream_id, Number(run.attempt ?? 1) + 1, run.adapter, run.model],
-    );
-    await this.store.append(
-      run.workstream_id,
+       values ($1,$2,$3,$4,$5,$6,$7)`,
       [
-        { type: "attention.resolved", payload: { dedupeKey: `run-failed:${runId}`, by: actorId } },
-        {
-          type: "run.queued",
-          payload: { runId: nextRunId, taskId: task.id, attempt: Number(run.attempt ?? 1) + 1, adapter: run.adapter, model: run.model ?? "" },
-        },
+        nextRunId,
+        task.id,
+        run.workstream_id,
+        attempt,
+        requiresApproval ? "pending_approval" : "queued",
+        run.adapter,
+        run.model,
       ],
-      actorId,
     );
+
+    const events: EventInput[] = [
+      { type: "attention.resolved", payload: { dedupeKey: `run-failed:${runId}`, by: actorId } },
+    ];
+    if (requiresApproval) {
+      events.push(
+        await this.requestExecutionApproval({
+          workstreamId: run.workstream_id,
+          taskId: task.id,
+          runId: nextRunId,
+          risk: String(task.risk ?? "low"),
+          title: String(task.title ?? ""),
+          objective: String(task.objective ?? ""),
+        }),
+      );
+    } else {
+      events.push({
+        type: "run.queued",
+        payload: { runId: nextRunId, taskId: task.id, attempt, adapter: run.adapter, model: run.model ?? "" },
+      });
+    }
+    await this.store.append(run.workstream_id, events, actorId);
     return { ok: true, result: { runId: nextRunId } };
   }
 
@@ -641,24 +704,47 @@ export class CommandService {
       `select * from runs where workstream_id = $1 order by created_at desc limit 1`,
       [workstreamId],
     );
+    const previousTask = previous
+      ? await this.db.one<Row>(`select * from tasks where id = $1`, [previous.task_id])
+      : null;
 
     const taskId = newId("task");
     const runId = newId("run");
     const adapter = previous?.adapter ?? "scripted";
     const model = previous?.model ?? "scripted/deterministic";
+    // A follow-up is still work on the same risky branch: inherit the gate so a
+    // steering message cannot turn a high-risk task into an ungated run.
+    const risk = previousTask?.risk ?? "low";
+    const requiresApproval = continuationRequiresApproval(previousTask);
     const label = text || `${attachments.length} attached image${attachments.length === 1 ? "" : "s"}`;
     const title = label.length > 70 ? `${label.slice(0, 67)}…` : label;
 
     await this.db.tx(async (tx) => {
       await tx.rows(
         `insert into tasks (id, workstream_id, title, objective, risk, status, requires_approval, routing)
-         values ($1,$2,$3,$4,'low','queued',false,$5::jsonb)`,
-        [taskId, workstreamId, title, text, JSON.stringify({ adapter, model, policy: "continuation", reasons: ["follow-up message"] })],
+         values ($1,$2,$3,$4,$5,'queued',$6,$7::jsonb)`,
+        [
+          taskId,
+          workstreamId,
+          title,
+          text,
+          risk,
+          requiresApproval,
+          JSON.stringify({ adapter, model, policy: "continuation", reasons: ["follow-up message"] }),
+        ],
       );
       await tx.rows(
         `insert into runs (id, task_id, workstream_id, attempt, status, adapter, model, profile_id)
-         values ($1,$2,$3,1,'queued',$4,$5,$6)`,
-        [runId, taskId, workstreamId, adapter, model, previous?.profile_id ?? null],
+         values ($1,$2,$3,1,$4,$5,$6,$7)`,
+        [
+          runId,
+          taskId,
+          workstreamId,
+          requiresApproval ? "pending_approval" : "queued",
+          adapter,
+          model,
+          previous?.profile_id ?? null,
+        ],
       );
       if (attachments.length) {
         await linkAttachments(
@@ -669,22 +755,32 @@ export class CommandService {
       }
     });
 
-    await this.store.append(
-      workstreamId,
-      [
-        // The user.message above already carries these images; repeating them
-        // here would render the same screenshot twice in Activity. The DB link
-        // is what the worker actually reads.
-        {
-          type: "task.created",
-          payload: { taskId, title, objective: text, risk: "low", requiresApproval: false, attachments: [] },
-        },
-        { type: "run.queued", payload: { runId, taskId, attempt: 1, adapter, model } },
-      ],
-      actorId,
-    );
+    const events: EventInput[] = [
+      // The user.message above already carries these images; repeating them
+      // here would render the same screenshot twice in Activity. The DB link
+      // is what the worker actually reads.
+      {
+        type: "task.created",
+        payload: { taskId, title, objective: text, risk, requiresApproval, attachments: [] },
+      },
+    ];
+    if (requiresApproval) {
+      events.push(
+        await this.requestExecutionApproval({
+          workstreamId,
+          taskId,
+          runId,
+          risk: String(risk),
+          title,
+          objective: text,
+        }),
+      );
+    } else {
+      events.push({ type: "run.queued", payload: { runId, taskId, attempt: 1, adapter, model } });
+    }
+    await this.store.append(workstreamId, events, actorId);
 
-    return { ok: true, result: { workstreamId, taskId, runId } };
+    return { ok: true, result: { workstreamId, taskId, runId, requiresApproval } };
   }
 
   private async messageRun(runId: string, text: string, actorId: string): Promise<CommandResult> {
@@ -708,6 +804,17 @@ export class CommandService {
     if (!approval) return { ok: false, error: "Unknown approval" };
     if (approval.status !== "pending") return { ok: false, error: "Approval already resolved" };
 
+    // Only execution approvals own a run. Other approval scopes record their
+    // decision here without queueing or cancelling unrelated work.
+    const gatesRun = approvalGatesRun(approval.action);
+    const run = gatesRun && approval.run_id
+      ? await this.db.one<Row>(`select * from runs where id = $1`, [approval.run_id])
+      : null;
+    if (gatesRun && !run) return { ok: false, error: "The run for this approval no longer exists" };
+    if (gatesRun && run && !["pending_approval", "queued"].includes(String(run.status))) {
+      return { ok: false, error: "The run is no longer waiting for approval" };
+    }
+
     await this.db.rows(
       `update approvals set status = $2, note = $3, resolved_at = now(), resolved_by = $4 where id = $1`,
       [approvalId, decision, note ?? null, actorId],
@@ -717,21 +824,27 @@ export class CommandService {
       { type: "approval.resolved", payload: { approvalId, decision, note } },
     ];
 
-    if (decision === "approved") {
-      await this.db.rows(`update runs set status = 'queued' where id = $1`, [approval.run_id]);
-      events.push({
-        type: "run.queued",
-        payload: {
-          runId: approval.run_id,
-          taskId: approval.task_id,
-          attempt: 1,
-          adapter: "scripted",
-          model: "scripted/deterministic",
-        },
-      });
-    } else {
-      await this.db.rows(`update runs set status = 'cancelled', finished_at = now() where id = $1`, [approval.run_id]);
-      events.push({ type: "run.cancelled", payload: { runId: approval.run_id, reason: "approval denied" } });
+    if (gatesRun && run) {
+      if (decision === "approved") {
+        await this.db.rows(`update runs set status = 'queued' where id = $1`, [approval.run_id]);
+        events.push({
+          type: "run.queued",
+          payload: {
+            runId: approval.run_id,
+            taskId: approval.task_id,
+            attempt: Number(run.attempt ?? 1),
+            // The run row, not a hard-coded adapter: an approved Claude or
+            // Codex run must dispatch to the harness the task actually chose.
+            adapter: String(run.adapter),
+            model: String(run.model ?? ""),
+          },
+        });
+      } else {
+        await this.db.rows(`update runs set status = 'cancelled', finished_at = now() where id = $1`, [
+          approval.run_id,
+        ]);
+        events.push({ type: "run.cancelled", payload: { runId: approval.run_id, reason: "approval denied" } });
+      }
     }
 
     await this.store.append(approval.workstream_id, events, actorId);

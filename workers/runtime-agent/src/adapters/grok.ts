@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { applyProfile } from "../profile";
 import { agentToolEnv } from "../tools";
-import { buildPrompt, extraArgs, failMessage, finalizeRun, flagSetting, harnessBinary, isolatedHome, linkInto, listSetting, runHarness, setting } from "./shared";
+import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, isolatedHome, linkInto, listSetting, runHarness, setting } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
 /**
@@ -12,8 +12,10 @@ import type { Adapter, AdapterContext } from "./types";
  * Unlike the others, Grok takes the working directory as an explicit flag
  * (`--cwd`) rather than only inheriting it, so both are set.
  *
- * Approval is the sharp edge: headless runs cannot answer prompts, so
- * `--always-approve` defaults on and can be turned off to deliberately stop.
+ * Approval is the sharp edge: headless runs cannot answer prompts, and
+ * Autopilot's gate has already decided the run may execute, so
+ * `--always-approve` is always passed. Approvals belong to the platform, not to
+ * a per-harness setting that can silently stall a run.
  */
 export const runGrok: Adapter = async (ctx: AdapterContext) => {
   const binary = harnessBinary("grok", "grok");
@@ -21,9 +23,8 @@ export const runGrok: Adapter = async (ctx: AdapterContext) => {
   const model = setting(ctx, "model");
   const allow = listSetting(ctx, "allow");
 
-  const args = ["-p", prompt, "--output-format", "streaming-json", "--cwd", ctx.worktree];
+  const args = ["-p", prompt, "--output-format", "streaming-json", "--cwd", ctx.worktree, "--always-approve"];
   if (model) args.push("--model", model);
-  if (flagSetting(ctx, "alwaysApprove")) args.push("--always-approve");
   for (const rule of allow) args.push("--allow", rule);
   args.push(...extraArgs(ctx));
 

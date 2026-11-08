@@ -695,7 +695,9 @@ function Composer({ workstreamId, runActive }: { workstreamId: string; runActive
         ? "Interrupting this turn — your message becomes the next one, and any work already done is kept."
         : res.result?.queued
           ? "Queued — the agent picks this up when the current turn ends."
-          : null,
+          : res.result?.requiresApproval
+            ? "Sent — this follow-up needs your approval before it starts."
+            : null,
     );
   };
 

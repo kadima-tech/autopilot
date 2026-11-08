@@ -105,6 +105,8 @@ export const EventPayloads = {
   }),
   "approval.requested": z.object({
     approvalId: Id,
+    /** The run this approval gates, when it gates one. */
+    runId: Id.optional(),
     action: z.string(),
     title: z.string(),
     detail: z.string().default(""),
@@ -651,9 +653,9 @@ export const HARNESS_CATALOG: HarnessSpec[] = [
         key: "permissionMode",
         label: "Permission mode",
         type: "select",
-        options: ["acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"],
+        options: ["acceptEdits", "bypassPermissions", "dontAsk", "plan"],
         default: "acceptEdits",
-        help: "Claude's own permission presets. Runs are non-interactive, so 'ask' is not offered.",
+        help: "Claude's tool policy. Approval is decided by Autopilot before the run; interactive presets that would stop for a prompt are not offered.",
       },
       {
         key: "allowedTools",
@@ -685,15 +687,7 @@ export const HARNESS_CATALOG: HarnessSpec[] = [
         type: "select",
         options: ["workspace-write", "read-only", "danger-full-access"],
         default: "workspace-write",
-        help: "Codex's sandbox policy (--sandbox). The worktree is the writable root.",
-      },
-      {
-        key: "approvalPolicy",
-        label: "Approvals",
-        type: "select",
-        options: ["never", "on-request", "on-failure", "untrusted"],
-        default: "never",
-        help: "Non-interactive runs cannot answer prompts, so 'never' is the default.",
+        help: "Codex's sandbox policy (--sandbox). The worktree is the writable root. Approval is handled by Autopilot before the run, so Codex always runs with approval_policy=never.",
       },
     ],
   },
@@ -721,13 +715,6 @@ export const HARNESS_CATALOG: HarnessSpec[] = [
         default: "medium",
         help: "Reasoning effort for the session (--effort).",
       },
-      {
-        key: "skipPermissions",
-        label: "Auto-approve tools",
-        type: "boolean",
-        default: true,
-        help: "Passes --dangerously-skip-permissions. Required for unattended runs.",
-      },
     ],
   },
   {
@@ -739,18 +726,11 @@ export const HARNESS_CATALOG: HarnessSpec[] = [
     versionArgs: ["--version"],
     settings: [
       {
-        key: "alwaysApprove",
-        label: "Auto-approve tools",
-        type: "boolean",
-        default: true,
-        help: "Grok's --always-approve. Off means the run stops at the first approval request.",
-      },
-      {
         key: "allow",
         label: "Allow rules",
         type: "text",
         placeholder: "Bash(npm test)",
-        help: "Comma-separated permission allow rules (--allow).",
+        help: "Comma-separated permission allow rules (--allow). Approval is handled by Autopilot, so Grok always runs with --always-approve.",
       },
     ],
   },
@@ -790,15 +770,7 @@ export const HARNESS_CATALOG: HarnessSpec[] = [
         label: "Permission mode",
         type: "select",
         options: ["workspace-write", "read-only", "danger-full-access"],
-        help: "Passed through to the headless profile (--permission-mode).",
-      },
-      {
-        key: "approvalPolicy",
-        label: "Approvals",
-        type: "select",
-        options: ["never", "ask"],
-        default: "never",
-        help: "Non-interactive runs default to never (--approval-policy).",
+        help: "Passed through to the headless profile (--permission-mode). DSH always runs with --approval-policy never; Autopilot owns the approval gate.",
       },
     ],
     extraPaths: [

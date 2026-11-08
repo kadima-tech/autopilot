@@ -95,9 +95,23 @@ test("a retry of the failed task clears the failure attention", () => {
   assert.equal(projection.status, "queued");
 });
 
+test("an approval event keeps the run it gates after parsing", () => {
+  const parsed = parseEvent({
+    type: "approval.requested",
+    payload: {
+      approvalId: "apv_test",
+      runId: "run_test",
+      action: "execute",
+      title: "Approve execution: risky task",
+    },
+  });
+  assert.equal((parsed.payload as Record<string, unknown>).runId, "run_test");
+});
+
 test("resolving an approval returns the workstream to its run state", () => {
   const approvalRequested = event(2, "approval.requested", {
     approvalId: "apv_test",
+    runId: "run_test",
     action: "execute",
     title: "Approve execution: risky task",
     detail: "",
@@ -109,6 +123,7 @@ test("resolving an approval returns the workstream to its run state", () => {
   assert.equal(pending.status, "needs_action");
   assert.equal(pending.attentions.length, 1);
   assert.equal(pending.attentions[0]?.kind, "approval");
+  assert.equal(pending.attentions[0]?.runId, "run_test");
 
   const approved = project([
     queued,

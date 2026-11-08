@@ -163,11 +163,32 @@ export function settingFields(harnessId: string): HarnessSettingField[] {
 }
 
 /**
+ * Approval fields that moved to the platform.
+ *
+ * They are no longer catalog fields, but a profile imported before the move
+ * still carries them. Dropping them on save is the migration: rejecting them
+ * would make every existing profile unsaveable.
+ */
+const REMOVED_SETTINGS = new Set(["approvalPolicy", "skipPermissions", "alwaysApprove"]);
+
+/**
+ * Removed values for a field that still exists.
+ *
+ * Claude's interactive presets (`manual`, `auto`) cannot work in a headless run
+ * and are no longer offered. An old profile that carries one is migrated to the
+ * field's non-interactive default instead of failing validation.
+ */
+const REMOVED_SETTING_VALUES: Record<string, Set<string>> = {
+  permissionMode: new Set(["manual", "auto"]),
+};
+
+/**
  * Validate and coerce settings against the harness's own schema.
  *
  * Unknown keys are rejected rather than dropped: a typo in a settings key would
  * otherwise silently do nothing, which is the worst failure mode for a config
- * screen.
+ * screen. The exception is keys that used to exist and were deliberately
+ * removed — an old profile must still be saveable.
  */
 export function resolveSettings(
   harnessId: string,
@@ -195,12 +216,17 @@ export function resolveSettings(
     }
     const text = String(raw);
     if (field.type === "select" && field.options && !field.options.includes(text)) {
+      if (REMOVED_SETTING_VALUES[field.key]?.has(text)) {
+        if (field.default !== undefined) settings[field.key] = field.default;
+        continue;
+      }
       return { ok: false, error: `${field.label} must be one of: ${field.options.join(", ")}` };
     }
     settings[field.key] = text;
   }
 
   for (const key of Object.keys(input ?? {})) {
+    if (REMOVED_SETTINGS.has(key)) continue;
     if (!known.has(key)) {
       return {
         ok: false,

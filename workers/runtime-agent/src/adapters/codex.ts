@@ -23,7 +23,6 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
   // OpenShell is the boundary, so Codex's own sandbox is redundant and is the
   // part that breaks `bash` on machines without a usable sandbox backend.
   const sandbox = openshellEnabled(ctx) ? "danger-full-access" : (setting(ctx, "sandbox") ?? "workspace-write");
-  const approval = setting(ctx, "approvalPolicy") ?? "never";
   const model = setting(ctx, "model");
 
   const args = [
@@ -34,9 +33,10 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
     ctx.worktree,
     "-s",
     sandbox,
-    // Codex reads approvals from config; there is nobody to ask in a run.
+    // Autopilot's approval gate has already decided this run may execute. A
+    // Codex approval request would only stall a headless run, so it never asks.
     "-c",
-    `approval_policy="${approval}"`,
+    'approval_policy="never"',
   ];
   if (model) args.push("-m", model);
   // Codex can attach images natively, which is more reliable than asking it to

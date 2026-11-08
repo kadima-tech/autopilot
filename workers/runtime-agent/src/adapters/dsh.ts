@@ -68,11 +68,12 @@ export const runDsh: Adapter = async (ctx: AdapterContext) => {
   const permissionMode = openshellEnabled(ctx)
     ? "danger-full-access"
     : setting(ctx, "permissionMode");
-  const approvalPolicy = setting(ctx, "approvalPolicy");
 
   const args = ["--profile", profile, "--json", "--add-dir", ctx.worktree];
   if (permissionMode) args.push("--permission-mode", permissionMode);
-  if (approvalPolicy) args.push("--approval-policy", approvalPolicy);
+  // The platform has already approved this run. DSH must never stop to ask,
+  // because there is no interactive person attached to a headless run.
+  args.push("--approval-policy", "never");
   args.push(...extraArgs(ctx), prompt);
 
   // Unlike the other harnesses, DSH is *not* isolated per run.
