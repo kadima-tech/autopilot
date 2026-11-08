@@ -431,6 +431,12 @@ a policy with an explicit model/source/registry allowlist, uploads the worktree,
 execs the harness, downloads the working tree, and leaves `.git` alone so the
 platform still owns the commit.
 
+When the harness panel shows OpenShell as `missing` or `broken`, **Install
+OpenShell** runs NVIDIA's official installer on the runtime that reported the
+harness and starts its local gateway. The installer's environment is filtered so
+the runtime's model keys are not handed to a downloaded script, and installation
+never happens automatically. Unsupported hosts are rejected before download.
+
 See [docs/openshell.md](docs/openshell.md) for the run pipeline, setup,
 environment variables, security notes and limitations.
 
@@ -605,8 +611,14 @@ checkout only, pass extra Chromium flags with
 `AUTOPILOT_ELECTRON_ARGS="--no-sandbox" pnpm app`.
 
 
+**An agent says Bash is unavailable.** That is usually the harness's own sandbox
+failing to start, not Autopilot. Enable **Run inside OpenShell** on the profile (the
+harness can then run with its internal sandbox off, because OpenShell enforces the
+boundary), or install OpenShell from the harness panel first.
+
 **OpenShell reports `broken`.** `openshell status` is the source of truth; the harness
 settings panel shows its detail, and `pnpm harnesses` prints it. Common causes are no
 gateway running, Docker older than 28, or an Intel Mac (OpenShell supports Apple Silicon
-and Linux). A sandbox run also needs an image that contains the harness — see
+and Linux). **Install OpenShell** in that panel runs the official installer again; a
+sandbox run also needs an image that contains the harness — see
 [docs/openshell.md](docs/openshell.md).

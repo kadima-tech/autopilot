@@ -325,6 +325,10 @@ export const CommandPayloads = {
     autoUpdate: z.boolean().optional(),
   }),
   "app.update": z.object({}),
+  "sandbox.install": z.object({
+    /** Runtime that should install the sandbox. Defaults to the local runtime. */
+    runtimeId: Id.optional(),
+  }),
 } as const;
 
 export type CommandType = keyof typeof CommandPayloads;
@@ -1138,6 +1142,14 @@ export type WorkerToControl =
   | WorkerHello
   | { type: "heartbeat"; runId: string; leaseId: string; epoch: number }
   | {
+      type: "sandbox.install.result";
+      requestId: string;
+      ok: boolean;
+      detail: string;
+      /** Post-install detection, so the control plane updates without waiting for a rescan. */
+      sandbox?: DetectedSandbox | null;
+    }
+  | {
       type: "event";
       runId: string;
       leaseId: string;
@@ -1156,6 +1168,17 @@ export type WorkerToControl =
 
 export type ControlToWorker =
   | { type: "hello.ok"; runtimeId: string; heartbeatMs: number }
+  | {
+      /**
+       * Ask a runtime to install the sandbox runtime on its host.
+       *
+       * This is deliberately a control message, not part of a run lease:
+       * installation is a machine capability and must work while the runtime is
+       * idle (which is exactly when a user is setting the machine up).
+       */
+      type: "sandbox.install";
+      requestId: string;
+    }
   | {
       type: "lease";
       leaseId: string;

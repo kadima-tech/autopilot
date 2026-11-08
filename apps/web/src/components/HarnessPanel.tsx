@@ -321,6 +321,7 @@ export function HarnessPanel({ harness }: { harness: HarnessView }) {
         </div>
 
         <div className="modal-body">
+          <OpenShellInstall harness={harness} />
           <div className="harness-meta">
             <span className={`status-dot ${harness.status === "ready" ? "green" : harness.status === "broken" ? "amber" : "dim"}`} style={{ marginTop: 0 }} />
             <span>
@@ -437,6 +438,64 @@ export function HarnessPanel({ harness }: { harness: HarnessView }) {
           {error && <div className="error-text">{error}</div>}
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * The one action the harness panel cannot perform itself: installing OpenShell
+ * on the machine that reported the harness. It is a separate component so the
+ * panel keeps its mainline layout; it renders nothing unless there is a sandbox
+ * to fix on a reachable runtime.
+ */
+function OpenShellInstall({ harness }: { harness: HarnessView }) {
+  const [installing, setInstalling] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const sandbox = harness.sandbox;
+  if (!sandbox || sandbox.status === "ready" || !harness.runtimeId) return null;
+
+  const install = async () => {
+    setInstalling(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await postCommand("sandbox.install", { runtimeId: harness.runtimeId ?? undefined });
+      if (!res.ok) {
+        setError(res.error ?? "OpenShell could not be installed");
+        return;
+      }
+      setNotice(res.result?.message ?? "OpenShell installed.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setInstalling(false);
+      await store.refreshHarnesses();
+    }
+  };
+
+  return (
+    <div className="harness-problem">
+      <div className="hint">
+        OpenShell is {sandbox.status}
+        {sandbox.detail ? `: ${sandbox.detail}` : "."} Installing runs NVIDIA's official installer on the runtime
+        host and starts its local gateway. It needs Docker or Podman; macOS additionally needs Homebrew, and a
+        Linux package install needs root or passwordless sudo because the runtime has no terminal. Then set{" "}
+        <strong>OpenShell image</strong> on the profile before enabling <strong>Run inside OpenShell</strong>.
+      </div>
+      <div className="instance-actions">
+        <button
+          className="btn small"
+          disabled={installing}
+          onClick={() => void install()}
+          title="Run NVIDIA's official OpenShell installer on the runtime host. It installs the CLI and starts a local gateway."
+        >
+          {installing ? "Installing…" : "Install OpenShell"}
+        </button>
+      </div>
+      {notice && <div className="notice-text">{notice}</div>}
+      {error && <div className="error-text">{error}</div>}
     </div>
   );
 }
