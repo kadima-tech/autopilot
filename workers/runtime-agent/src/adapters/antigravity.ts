@@ -54,6 +54,14 @@ export const runAntigravity: Adapter = async (ctx: AdapterContext) => {
         ctx.emit("agent.message", { text: `Error: ${lastError}` });
         return;
       }
+      const reasoning =
+        event.reasoning ??
+        event.thinking ??
+        (/reason|think|thought/i.test(type) ? (event.text ?? event.content ?? event.message?.text) : undefined);
+      if (typeof reasoning === "string" && reasoning.trim()) {
+        ctx.emit("agent.thinking", { text: reasoning });
+        return;
+      }
       const text = event.text ?? event.content ?? event.message?.text;
       if (typeof text === "string" && text.trim()) {
         lastText = text;

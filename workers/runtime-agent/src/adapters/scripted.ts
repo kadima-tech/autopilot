@@ -75,6 +75,9 @@ export const runScripted: Adapter = async (ctx: AdapterContext) => {
     ok: true,
     output: fileList.slice(0, 40).join("\n"),
   });
+  emit("agent.thinking", {
+    text: `The repository has ${fileList.length} tracked files. I should inspect the existing layout before deciding what to change.`,
+  });
   emit("agent.message", {
     text: `Working in \`${ctx.branch}\`. The repository has ${fileList.length} tracked files. Objective: ${objective}`,
   });
@@ -83,6 +86,11 @@ export const runScripted: Adapter = async (ctx: AdapterContext) => {
   progress("Planning the change");
 
   const isResearch = /research|investigate|explore|analyse|analyze/i.test(title + " " + objective);
+  emit("agent.thinking", {
+    text: isResearch
+      ? "This is a research task, so the deliverable is a summary rather than code changes."
+      : "I'll add the smallest implementation that covers the objective, with a focused test to prove it.",
+  });
 
   const noteBody = [
     `# ${title}`,

@@ -27,6 +27,14 @@ export interface WorkstreamStats {
 
 export interface Projection {
   status: WorkstreamStatus;
+  /** Whether the workstream is hidden from the normal lists. */
+  archived: boolean;
+  /**
+   * Whether the log actually contains an archive decision. When it does not,
+   * the stored flag is preserved: databases from before this event existed
+   * must not be silently unarchived by a rebuild.
+   */
+  archivedChanged: boolean;
   attentions: DerivedAttention[];
   stats: WorkstreamStats;
   /** Opened review request, if any. Derived so a rebuild cannot lose the link. */
@@ -59,6 +67,8 @@ export function project(events: StoredEvent[]): Projection {
   const commits = new Set<string>();
   const stats = emptyStats();
   let integrated = false;
+  let archived = false;
+  let archivedChanged = false;
   // Review state is derived, not stored: a rebuilt projection must recover the
   // pull request it knows about, exactly like status and stats.
   let changeRequest: { provider: string; number: number; url: string } | null = null;
@@ -122,6 +132,14 @@ export function project(events: StoredEvent[]): Projection {
         break;
       case "workstream.integrated":
         integrated = true;
+        break;
+      case "workstream.archived":
+        archived = true;
+        archivedChanged = true;
+        break;
+      case "workstream.unarchived":
+        archived = false;
+        archivedChanged = true;
         break;
       case "change.opened":
         changeRequest = { provider: String(p.provider), number: Number(p.number), url: String(p.url) };
@@ -191,6 +209,8 @@ export function project(events: StoredEvent[]): Projection {
 
   return {
     status,
+    archived,
+    archivedChanged,
     attentions,
     changeRequest,
     stats: {
@@ -224,7 +244,8 @@ export async function refreshWorkstream(db: Db, workstreamId: string) {
           set status = $2, stats = $3::jsonb, updated_at = now(),
               pr_url = coalesce($4, pr_url),
               pr_number = coalesce($5, pr_number),
-              pr_provider = coalesce($6, pr_provider)
+              pr_provider = coalesce($6, pr_provider),
+              archived = case when $7 then $8 else archived end
         where id = $1`,
       [
         workstreamId,
@@ -233,6 +254,8 @@ export async function refreshWorkstream(db: Db, workstreamId: string) {
         projection.changeRequest?.url ?? null,
         projection.changeRequest?.number ?? null,
         projection.changeRequest?.provider ?? null,
+        projection.archivedChanged,
+        projection.archived,
       ],
     );
     await tx.rows(`delete from attention_items where workstream_id = $1`, [workstreamId]);

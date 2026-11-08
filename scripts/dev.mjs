@@ -5,7 +5,7 @@ import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
 const dataDir = path.resolve(root, process.env.DATA_DIR ?? ".data");
-// Ports are configurable so the desktop app (and a second preview instance)
+// Ports are configurable so the desktop app — or a second preview instance —
 // can choose a free pair: PORT=3002 DATA_DIR=.data-test WEB_PORT=5181 pnpm dev
 const apiPort = Number(process.env.PORT ?? 3001);
 const webPort = Number(process.env.WEB_PORT ?? 5180);

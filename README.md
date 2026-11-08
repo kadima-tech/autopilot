@@ -151,6 +151,27 @@ run one workbench at a time or start the preview's Vite separately).
 
 ---
 
+## Archiving work
+
+Finished or abandoned workstreams can be archived instead of deleted. Archiving
+removes the workstream and its branch from every normal list (sidebar groups,
+Work/Monitor lists, ⌘K) while keeping the event log, runs, git worktree and branch
+intact. Use the archive button on a list row or in the detail header; the archived
+item moves to the **Archived** section in the sidebar, where it can be selected or
+restored.
+
+```sh
+curl -X POST localhost:3001/api/workstreams/<id>/archive
+curl -X POST localhost:3001/api/workstreams/<id>/unarchive
+curl -s 'localhost:3001/api/workstreams?archived=1'
+```
+
+The equivalent commands are `workstream.archive` and `workstream.unarchive`, and
+`workstream.archived` / `workstream.unarchived` events keep the flag derivable from
+the log on replay.
+
+---
+
 ## Architecture
 
 ```

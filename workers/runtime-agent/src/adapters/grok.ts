@@ -73,7 +73,15 @@ export const runGrok: Adapter = async (ctx: AdapterContext) => {
 
     // Tolerant by design: Grok's stream carries message/tool blocks in shapes
     // that have already changed once, so text and tool content are extracted
-    // structurally rather than by exact event name.
+    // structurally rather than by exact event name. Reasoning is separate from
+    // the answer wherever the stream names it.
+    const reasoning =
+      event.reasoning ?? event.thinking ?? (/reason|think|thought/i.test(type) ? (event.text ?? event.content ?? event.delta?.text) : undefined);
+    if (typeof reasoning === "string" && reasoning.trim()) {
+      ctx.emit("agent.thinking", { text: reasoning });
+      return;
+    }
+
     const text = event.text ?? event.content ?? event.delta?.text ?? event.message?.text;
     if (typeof text === "string" && text.trim()) {
       lastText = text;

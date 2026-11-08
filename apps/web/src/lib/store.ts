@@ -9,13 +9,15 @@ import type {
   WorkstreamView,
 } from "@autopilot/contracts";
 
-export type GroupKey = "needs_action" | "running" | "ready" | "queued" | "recent";
+export type GroupKey = "needs_action" | "running" | "ready" | "queued" | "recent" | "archived";
 
 export interface UiState {
   ready: boolean;
   cursor: number;
   projects: ProjectView[];
   workstreams: WorkstreamView[];
+  archived: WorkstreamView[];
+  archivedLoaded: boolean;
   runtimes: RuntimeView[];
   harnesses: HarnessView[];
   providers: ProviderStatus[];
@@ -39,6 +41,8 @@ const initial: UiState = {
   cursor: 0,
   projects: [],
   workstreams: [],
+  archived: [],
+  archivedLoaded: false,
   runtimes: [],
   harnesses: [],
   providers: [],
@@ -47,7 +51,7 @@ const initial: UiState = {
   selectedId: null,
   projectId: "all",
   mode: "focus",
-  groups: { needs_action: true, running: true, ready: false, queued: false, recent: false },
+  groups: { needs_action: true, running: true, ready: false, queued: false, recent: false, archived: false },
   paletteOpen: false,
   sidebarCollapsed: false,
   composerOpen: false,
@@ -94,7 +98,11 @@ class Store {
 
   workstream(id: string | null) {
     if (!id) return null;
-    return this.state.workstreams.find((w) => w.id === id) ?? null;
+    return (
+      this.state.workstreams.find((w) => w.id === id) ??
+      this.state.archived.find((w) => w.id === id) ??
+      null
+    );
   }
 
   visibleWorkstreams(): WorkstreamView[] {
@@ -173,11 +181,21 @@ class Store {
 
   upsertWorkstream(ws: WorkstreamView) {
     const rest = this.state.workstreams.filter((w) => w.id !== ws.id);
+    const archivedRest = this.state.archived.filter((w) => w.id !== ws.id);
+
+    if (ws.archived) {
+      const archived = [ws, ...archivedRest].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+      const selectedId = this.state.selectedId === ws.id ? (rest[0]?.id ?? null) : this.state.selectedId;
+      this.set({ workstreams: rest, archived, selectedId });
+      return;
+    }
+
     const workstreams = [ws, ...rest].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
     const pending = this.pendingFocusId === ws.id;
     if (pending) this.pendingFocusId = null;
     this.set({
       workstreams,
+      archived: archivedRest,
       selectedId: pending ? ws.id : (this.state.selectedId ?? ws.id),
       projectId: pending && this.state.projectId !== "all" ? ws.projectId : this.state.projectId,
     });
@@ -229,6 +247,17 @@ class Store {
     }
   }
 
+  /** Archived workstreams are not in the snapshot; load them on demand. */
+  async refreshArchived() {
+    try {
+      const res = await fetch("/api/workstreams?archived=1");
+      const data = await res.json();
+      this.set({ archived: data.workstreams ?? [], archivedLoaded: true });
+    } catch {
+      /* ignore */
+    }
+  }
+
   connect() {
     if (this.source) this.source.close();
     const source = new EventSource(`/api/stream?cursor=${this.state.cursor}`);
@@ -239,6 +268,7 @@ class Store {
       this.set({ connection: "live", error: null });
       void this.refreshHarnesses();
       void this.refreshProviders();
+      void this.refreshArchived();
     };
 
     source.onerror = () => {

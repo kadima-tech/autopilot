@@ -106,6 +106,7 @@ export const runDsh: Adapter = async (ctx: AdapterContext) => {
   let lastText = "";
   let lastError = "";
   let toolCalls = 0;
+  const toolNames = new Map<string, string>();
 
   const onLine = (line: string) => {
     let event: any;
@@ -122,14 +123,55 @@ export const runDsh: Adapter = async (ctx: AdapterContext) => {
       case "status":
         ctx.emit("run.progress", { message: `DSH ${String(event.phase ?? "working")}` });
         return;
+      case "thinking": {
+        // DSH projects committed model reasoning as `thinking`; it is not the
+        // answer and must never be rendered as one.
+        const text = String(event.text ?? "");
+        if (text.trim()) ctx.emit("agent.thinking", { text });
+        return;
+      }
+      case "text": {
+        const text = String(event.text ?? "");
+        if (text.trim()) {
+          lastText = text;
+          ctx.emit("agent.message", { text });
+        }
+        return;
+      }
+      case "tool_call": {
+        toolCalls += 1;
+        const name = String(event.tool ?? event.name ?? "tool");
+        if (typeof event.callId === "string") toolNames.set(event.callId, name);
+        ctx.emit("tool.call", {
+          name,
+          args: asRecord(event.input ?? event.arguments),
+          ok: true,
+          output: "",
+        });
+        return;
+      }
+      case "tool_result": {
+        const name = toolNames.get(String(event.callId ?? "")) ?? "tool";
+        const status = String(event.status ?? "completed");
+        ctx.emit("tool.call", {
+          name,
+          args: {},
+          ok: status !== "error",
+          output: String(event.result ?? event.output ?? "").slice(0, 2000),
+        });
+        return;
+      }
       case "final": {
         const kind = String(event.reason?.kind ?? "");
         if (kind === "error") {
           lastError = String(event.reason?.error?.message ?? "run failed");
           ctx.emit("agent.message", { text: `Error: ${lastError}` });
         } else if (typeof event.text === "string" && event.text.trim()) {
+          // `text` events already carried the streamed answer; only emit the
+          // terminal answer when it adds something (e.g. the uncapped tail).
+          const duplicate = event.text === lastText;
           lastText = event.text;
-          ctx.emit("agent.message", { text: lastText });
+          if (!duplicate) ctx.emit("agent.message", { text: lastText, final: true });
         }
         return;
       }
@@ -145,7 +187,7 @@ export const runDsh: Adapter = async (ctx: AdapterContext) => {
           toolCalls += 1;
           ctx.emit("tool.call", {
             name: String(event.tool?.name ?? event.tool ?? event.name ?? "tool"),
-            args: event.tool?.input ?? event.arguments ?? {},
+            args: asRecord(event.input ?? event.tool?.input ?? event.arguments),
             ok: event.status !== "error",
             output: String(event.output ?? "").slice(0, 2000),
           });
@@ -159,3 +201,8 @@ export const runDsh: Adapter = async (ctx: AdapterContext) => {
 
   return finalizeRun(ctx, { lastText, toolCalls, fallbackSummary: "DeepSeek Harness finished without file changes." });
 };
+
+/** Tool arguments must be an object: the event contract rejects scalars. */
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}

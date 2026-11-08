@@ -67,6 +67,10 @@ export class CommandService {
           return await this.resolveApproval(input.payload.approvalId, input.payload.decision, input.payload.note, actorId);
         case "workstream.integrate":
           return await this.integrate(input.payload.workstreamId, actorId);
+        case "workstream.archive":
+          return await this.setArchived(input.payload.workstreamId, true, actorId);
+        case "workstream.unarchive":
+          return await this.setArchived(input.payload.workstreamId, false, actorId);
         case "workstream.openChange":
           return await this.openChange(input.payload, actorId);
         case "project.create":
@@ -475,6 +479,31 @@ export class CommandService {
 
     await this.store.append(approval.workstream_id, events, actorId);
     return { ok: true };
+  }
+
+  /**
+   * Hide a workstream (and its branch) from the normal lists.
+   *
+   * This is intentionally not a delete: the event log, branch, worktree and
+   * runs stay intact, so archiving is reversible and history remains readable
+   * from the archive.
+   */
+  private async setArchived(workstreamId: string, archived: boolean, actorId: string): Promise<CommandResult> {
+    const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
+    if (!ws) return { ok: false, error: "Unknown workstream" };
+
+    await this.store.append(
+      workstreamId,
+      [
+        {
+          type: archived ? "workstream.archived" : "workstream.unarchived",
+          payload: { reason: archived ? "archived by user" : "restored by user" },
+        },
+      ],
+      actorId,
+    );
+
+    return { ok: true, result: { workstreamId, archived, branch: ws.branch } };
   }
 
   /**

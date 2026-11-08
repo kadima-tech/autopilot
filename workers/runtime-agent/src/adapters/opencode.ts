@@ -123,6 +123,14 @@ export const runOpenCode: Adapter = async (ctx: AdapterContext) => {
     const type = String(evt.type ?? "");
     const part = evt.part;
 
+    if (type === "reasoning" || part?.type === "reasoning") {
+      // OpenCode keeps model reasoning in a separate part; it is context for
+      // the user, not the answer, so it must not be merged into agent.message.
+      const text = part?.text ?? "";
+      if (text.trim()) ctx.emit("agent.thinking", { text });
+      return;
+    }
+
     if (type === "text") {
       const text = part?.text ?? "";
       if (text.trim()) {
