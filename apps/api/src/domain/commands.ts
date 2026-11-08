@@ -626,6 +626,29 @@ export class CommandService {
   }
 
   /**
+   * Read a change request's mergeability once the provider has settled.
+   *
+   * Forges report `mergeable: null` while they recompute the merge after a push.
+   * Treating that as "unknown, refuse" is safe but useless; waiting a few seconds
+   * turns it into the real answer (conflicting, mergeable, unstable…).
+   */
+  private async readSettledChange(
+    provider: { getChangeRequest: (repo: any, number: number) => Promise<any> },
+    repoRef: { slug: string; remoteUrl: string | null },
+    number: number,
+    attempts = 6,
+    delayMs = 1000,
+  ): Promise<any> {
+    let change: any = await provider.getChangeRequest(repoRef, number);
+    for (let attempt = 1; attempt < attempts; attempt += 1) {
+      if (change?.mergeableState && change.mergeableState !== "unknown") return change;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      change = await provider.getChangeRequest(repoRef, number);
+    }
+    return change;
+  }
+
+  /**
    * Integration is where the platform either changes the real target branch or
    * says why it could not.
    *
@@ -679,7 +702,8 @@ export class CommandService {
       return { ok: false, error: `Could not read local ${ws.base_branch}: ${err instanceof Error ? err.message : String(err)}` };
     }
 
-    let change = null as Awaited<ReturnType<typeof provider.getChangeRequest>> | null;
+    type ChangeState = Awaited<ReturnType<typeof provider.getChangeRequest>>;
+    let change: ChangeState | null = null;
     if (hasChangeRequest && capabilities.changeRequests) {
       if (prNumber === null) {
         return {
@@ -693,13 +717,18 @@ export class CommandService {
       // through a stale head. Push before asking the provider for mergeability.
       try {
         await provider.push(repoPath, ws.branch, repo.remote_url, ws.branch);
-        change = await provider.getChangeRequest(repoRef, prNumber);
+        // GitHub (and GitLab) recompute mergeability asynchronously after a ref
+        // update and answer null in the meantime. Reading once right after our
+        // own push would report "unknown" for a PR that is plainly conflicting,
+        // so wait for the provider to settle before deciding.
+        let settled = (await this.readSettledChange(provider, repoRef, prNumber)) as ChangeState;
         // A change request opened from another head branch is still ours to
         // update; push there and re-read instead of merging stale code.
-        if (change.headBranch && change.headBranch !== ws.branch) {
-          await provider.push(repoPath, ws.branch, repo.remote_url, change.headBranch);
-          change = await provider.getChangeRequest(repoRef, prNumber);
+        if (settled.headBranch && settled.headBranch !== ws.branch) {
+          await provider.push(repoPath, ws.branch, repo.remote_url, settled.headBranch);
+          settled = (await this.readSettledChange(provider, repoRef, prNumber)) as ChangeState;
         }
+        change = settled;
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
