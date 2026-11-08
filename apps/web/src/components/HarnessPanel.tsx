@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { HarnessProfile, HarnessSettingField, HarnessView } from "@autopilot/contracts";
 import { postCommand, relativeTime } from "../lib/api";
 import { store } from "../lib/store";
+import { allowanceLabel, UsageDetails, UsageMeter, usageSummary } from "./HarnessUsage";
 import * as I from "./icons";
 
 /**
@@ -104,6 +105,7 @@ export function HarnessPanel({ harness }: { harness: HarnessView }) {
 
   const available = harness.configCandidates.filter((c) => !c.alreadyImported);
   const sandbox = harness.sandbox;
+  const accounts = harness.instances ?? [];
 
   const field = (f: HarnessSettingField, value: unknown, onChange: (v: unknown) => void) => {
     if (f.type === "boolean") {
@@ -182,12 +184,49 @@ export function HarnessPanel({ harness }: { harness: HarnessView }) {
             </div>
           )}
 
+          <h3 className="section-title">Accounts & allowances</h3>
+          {accounts.length === 0 ? (
+            <div className="empty-note">No accounts reported by the runtime yet.</div>
+          ) : (
+            <div className="instance-list">
+              {accounts.map((instance) => {
+                const plan = instance.usage.plan ?? instance.usage.subscription;
+                return (
+                  <div className="instance-card" key={instance.id}>
+                    <div className="instance-head">
+                      <span className="row-title">{instance.name}</span>
+                      {plan && <span className="plan-badge">{plan}</span>}
+                      <span className="instance-tag">{allowanceLabel(instance.usage)}</span>
+                      {instance.profileId ? (
+                        <span className="instance-tag">imported</span>
+                      ) : instance.configPath ? (
+                        <span className="instance-tag">not imported</span>
+                      ) : null}
+                      <span className="instance-spacer" />
+                      {instance.account && <span className="hint">{instance.account}</span>}
+                    </div>
+                    <div className="hint mono-small">{instance.configPath ?? "Ambient configuration"}</div>
+                    <UsageDetails usage={instance.usage} />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <div className="hint" style={{ marginTop: 8 }}>
+            Usage is read from the harness's own local sign-in (Claude OAuth, Codex ChatGPT, API keys) and
+            refreshed with the runtime. Tokens stay on this machine; only the allowance numbers are reported
+            to the control plane.
+          </div>
+
           <h3 className="section-title">Configurations</h3>
           {harness.profiles.length === 0 ? (
             <div className="empty-note">None imported yet.</div>
           ) : (
             <div className="profile-list">
-              {harness.profiles.map((profile) => (
+              {harness.profiles.map((profile) => {
+                const usageInstance = accounts.find((instance) => instance.profileId === profile.id);
+                const summary = usageInstance ? usageSummary(usageInstance.usage) : "";
+                return (
                 <div className="profile-row" key={profile.id}>
                   <span className="row-body">
                     <span className="row-title">{profile.name}</span>
@@ -195,7 +234,9 @@ export function HarnessPanel({ harness }: { harness: HarnessView }) {
                       {profile.fileCount} files
                       {profile.configDirEnv ? ` · sets ${profile.configDirEnv}` : " · no config env"}
                       {profile.sourcePath ? ` · ${profile.sourcePath}` : ""}
+                      {summary ? ` · ${summary}` : ""}
                     </span>
+                    {usageInstance && <UsageMeter usage={usageInstance.usage} compact />}
                   </span>
                   <span className="hint">{relativeTime(profile.createdAt)}</span>
                   <button className="btn small" onClick={() => (editing === profile.id ? setEditing(null) : startEdit(profile))}>
@@ -218,7 +259,8 @@ export function HarnessPanel({ harness }: { harness: HarnessView }) {
                     </div>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
 

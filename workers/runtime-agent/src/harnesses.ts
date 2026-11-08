@@ -245,17 +245,13 @@ export async function detectConfigCandidates(): Promise<HarnessConfigCandidate[]
 
     for (const dir of layout.dirs) {
       const base = path.join(home, dir);
-      let isDir = false;
-      try {
-        isDir = (await stat(base)).isDirectory();
-      } catch {
-        continue;
-      }
-      if (!isDir) continue;
-
       const parent = path.dirname(base);
-      const prefix = `${path.basename(base)}-`;
+      const baseName = path.basename(base);
+      const prefix = `${baseName}-`;
+
       // Variants in the same parent directory: ~/.claude-work, ~/.claude-personal.
+      // The variant scan does not require the default directory to exist — a
+      // machine may only ever have used a second Claude account.
       let variants: string[] = [];
       try {
         variants = (await readdir(parent)).filter((name) => name.startsWith(prefix));
@@ -263,19 +259,32 @@ export async function detectConfigCandidates(): Promise<HarnessConfigCandidate[]
         /* ignore */
       }
 
-      for (const [index, name] of [path.basename(base), ...variants].entries()) {
+      const names: string[] = [];
+      try {
+        if ((await stat(base)).isDirectory()) names.push(baseName);
+      } catch {
+        /* ignore */
+      }
+      for (const name of variants) {
         const full = path.join(parent, name);
-        if (index > 0) {
-          try {
-            if (!(await stat(full)).isDirectory()) continue;
-          } catch {
-            continue;
-          }
+        try {
+          if ((await stat(full)).isDirectory()) names.push(name);
+        } catch {
+          /* ignore */
         }
+      }
+
+      // Default first, then variants alphabetically so the sidebar is stable.
+      names.sort((a, b) => (a === baseName ? -1 : b === baseName ? 1 : a.localeCompare(b)));
+
+      for (const name of names) {
+        const full = path.join(parent, name);
         candidates.push({
           harnessId: spec.id,
           path: full,
-          label: name,
+          // "Default" / "work" reads better than ".claude" / ".claude-work",
+          // and it matches the instance name the sidebar uses.
+          label: name === baseName ? "Default" : name.slice(prefix.length) || name,
           kind: "dir",
           files: await countEntries(full),
           alreadyImported: false,

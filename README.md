@@ -430,6 +430,34 @@ platform still owns the commit.
 See [docs/openshell.md](docs/openshell.md) for the run pipeline, setup,
 environment variables, security notes and limitations.
 
+### Harness accounts and allowances
+
+A harness row is an **instance**, not an installation. Each config directory a CLI
+can run as is detected and shown separately, so two Claude accounts appear as two
+rows (`Default`, `work`, …) with their own plan and usage instead of one opaque
+"Claude Code" row. Imported profiles are matched to the instance they snapshot;
+an unimported config still appears (marked as such) so its allowance is visible
+before you import it.
+
+Usage comes from the harness's own local sign-in, which is the only place that
+already knows the answer:
+
+| Harness | Subscription | Allowance |
+|---|---|---|
+| Claude Code | `subscriptionType` from OAuth credentials | 5-hour + weekly windows, plus optional extra-usage credits |
+| Codex CLI | `plan_type` from the ChatGPT usage endpoint | 5-hour + weekly windows, plus credit balance / unlimited |
+| DeepSeek Harness (API key) | `api` | total pay-as-you-go balance from `DEEPSEEK_API_KEY` |
+| Other detected harnesses | — | reported as "not available" rather than guessed |
+
+Probes are read-only and cached for five minutes. Tokens never leave the runtime:
+only the normalized allowance numbers (and the account label the harness already
+stores) are sent to the control plane. A refresh that fails keeps the last known
+meters and marks them `stale` instead of blanking the display. On macOS, Claude's
+OAuth token is read from the login keychain when it is not in the config
+directory; set `AUTOPILOT_USAGE_KEYCHAIN=0` to disable that fallback. The sidebar
+renders the compact meters; clicking a row opens the full breakdown with reset
+times and provenance.
+
 ### Adapters
 
 One adapter per harness; all of them share the same contract (platform owns the

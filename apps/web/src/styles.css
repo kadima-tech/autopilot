@@ -995,6 +995,103 @@ body.resizing * {
 .harness-row .row-sub { font-size: 11px; }
 .harnesses .count { font-variant-numeric: tabular-nums; }
 
+/* Harness instances: one row per account/config, with its own allowance. */
+.harness-group { display: flex; flex-direction: column; }
+.harness-group-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px 2px 14px;
+}
+.harness-group-name {
+  flex: 1;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.harness-row.nested { padding-left: 24px; }
+.harness-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.harness-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.plan-badge {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel-3);
+  color: var(--dim);
+  font-size: 9.5px;
+  line-height: 15px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.instance-tag {
+  flex: none;
+  padding: 0 4px;
+  border: 1px dashed var(--line);
+  border-radius: 999px;
+  color: var(--faint);
+  font-size: 9.5px;
+  line-height: 14px;
+}
+
+.usage-meter { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; margin-top: 3px; }
+.usage-window { display: inline-flex; align-items: center; gap: 4px; color: var(--faint); font-size: 10.5px; white-space: nowrap; }
+.usage-track {
+  display: inline-block;
+  flex: none;
+  width: 32px;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--panel-3);
+  overflow: hidden;
+}
+.usage-fill { display: block; height: 100%; border-radius: 4px; background: var(--green); }
+.usage-fill.amber { background: var(--amber); }
+.usage-fill.red { background: var(--red); }
+.usage-fill.dim { background: var(--faint); }
+.usage-value { color: var(--dim); font-variant-numeric: tabular-nums; }
+.usage-stale {
+  padding: 0 4px;
+  border: 1px solid #3a2d13;
+  border-radius: 999px;
+  color: var(--amber);
+  font-size: 9.5px;
+}
+.usage-note {
+  display: block;
+  margin-top: 2px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+.usage-note.usage-error { color: var(--amber); }
+
+.instance-list { display: flex; flex-direction: column; gap: 6px; }
+.instance-card {
+  padding: 9px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 7px;
+  background: var(--panel-2);
+}
+.instance-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.instance-head .row-title { font-size: 12.5px; }
+.instance-spacer { flex: 1; min-width: 4px; }
+.instance-card .mono-small { margin-top: 3px; }
+.instance-card .usage-note { white-space: normal; }
+
+.usage-details { display: flex; flex-direction: column; gap: 5px; margin-top: 7px; }
+.usage-detail-row { display: flex; align-items: center; gap: 8px; color: var(--faint); font-size: 11px; }
+.usage-detail-row .usage-label { flex: none; width: 110px; color: var(--dim); }
+.usage-detail-row .usage-track { width: 90px; height: 5px; }
+.usage-detail-row .usage-reset { margin-left: auto; color: var(--faint); font-size: 10.5px; }
+
 /* Review + provider lines in the details panel. */
 a.pr-link { color: var(--blue, #4c9aff); text-decoration: none; }
 a.pr-link:hover { text-decoration: underline; }

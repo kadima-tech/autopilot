@@ -1,11 +1,12 @@
 import { HARNESS_CATALOG } from "@autopilot/contracts";
+import { buildHarnessInstances } from "./harness-instances";
 import { listProfiles, settingFields } from "./harness-profiles";
 import { providerForRemote } from "./providers";
 import type {
   AttentionItem,
   DetectedHarness,
   HarnessConfigCandidate,
-  HarnessProfile,
+  HarnessInstance,
   HarnessView,
   ProjectView,
   RunView,
@@ -282,6 +283,7 @@ export async function listHarnessViews(db: Db): Promise<HarnessView[]> {
       runtimeId: null,
       configCandidates: [],
       profiles: profiles.filter((p) => p.harnessId === spec.id),
+      instances: [],
       settingsFields: settingFields(spec.id),
       sandbox: null,
     });
@@ -291,6 +293,8 @@ export async function listHarnessViews(db: Db): Promise<HarnessView[]> {
     const reported = (runtime.capabilities?.harnesses as DetectedHarness[] | undefined) ?? [];
     const found = (runtime.capabilities?.configCandidates as HarnessConfigCandidate[] | undefined) ?? [];
     const sandbox = (runtime.capabilities?.sandbox as HarnessView["sandbox"]) ?? null;
+    const rawInstances = runtime.capabilities?.instances;
+    const detectedInstances = Array.isArray(rawInstances) ? (rawInstances as HarnessInstance[]) : [];
     for (const candidate of found) {
       const list = candidatesById.get(candidate.harnessId) ?? [];
       if (!list.some((existing) => existing.path === candidate.path)) list.push(candidate);
@@ -299,12 +303,28 @@ export async function listHarnessViews(db: Db): Promise<HarnessView[]> {
     for (const harness of reported) {
       const existing = byId.get(harness.id);
       const currentRank = existing && existing.runtimeId ? (STATUS_RANK[existing.status] ?? 0) : 0;
+      const instances = detectedInstances
+        .filter((instance) => instance && instance.harnessId === harness.id)
+        .map((instance) =>
+          runtime.status !== "online" && instance.usage?.status === "ok"
+            ? {
+                ...instance,
+                usage: {
+                  ...instance.usage,
+                  stale: true,
+                  detail:
+                    instance.usage.detail ?? "The runtime is offline; showing the last reported allowance.",
+                },
+              }
+            : instance,
+        );
       if (!existing) {
         byId.set(harness.id, {
           ...harness,
           runtimeId: runtime.id,
           configCandidates: [],
           profiles: profiles.filter((p) => p.harnessId === harness.id),
+          instances,
           settingsFields: settingFields(harness.id),
           sandbox,
         });
@@ -316,6 +336,7 @@ export async function listHarnessViews(db: Db): Promise<HarnessView[]> {
           runtimeId: runtime.id,
           configCandidates: [],
           profiles: profiles.filter((p) => p.harnessId === harness.id),
+          instances,
           settingsFields: settingFields(harness.id),
           sandbox,
         });
@@ -323,12 +344,13 @@ export async function listHarnessViews(db: Db): Promise<HarnessView[]> {
     }
   }
 
-  for (const [id, candidates] of candidatesById) {
-    const view = byId.get(id);
-    if (!view) continue;
+  for (const [id, view] of byId) {
+    const harnessProfiles = profiles.filter((profile) => profile.harnessId === id);
     byId.set(id, {
       ...view,
-      configCandidates: candidates.map((candidate) => ({
+      profiles: harnessProfiles,
+      instances: buildHarnessInstances(view, view.instances, harnessProfiles),
+      configCandidates: (candidatesById.get(id) ?? []).map((candidate) => ({
         ...candidate,
         alreadyImported: importedPaths.has(candidate.path),
       })),

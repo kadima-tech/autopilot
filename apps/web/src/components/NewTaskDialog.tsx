@@ -2,6 +2,7 @@ import { useState } from "react";
 import { postCommand } from "../lib/api";
 import { readyHarnesses, store, type UiState } from "../lib/store";
 import { AttachmentError, AttachmentStrip, AttachButton, useAttachments } from "./Attachments";
+import { usageSummary } from "./HarnessUsage";
 
 const AUTO = "auto";
 
@@ -29,8 +30,8 @@ export function NewTaskDialog({ state }: { state: UiState }) {
   const options = harnessOptions(state);
 
   // Profiles belong to a harness; switching harness must not carry a stale one.
-  const harnessProfiles =
-    harness === AUTO ? [] : (state.harnesses.find((h) => h.adapter === harness)?.profiles ?? []);
+  const harnessView = harness === AUTO ? null : (state.harnesses.find((h) => h.adapter === harness) ?? null);
+  const harnessProfiles = harnessView?.profiles ?? [];
   // Respect the project filters: when the user has focused on two
   // organisations, "New task" should not silently default to a hidden one.
   const projectOptions = store.visibleProjects();
@@ -159,11 +160,16 @@ export function NewTaskDialog({ state }: { state: UiState }) {
               <label htmlFor="task-profile">Harness config</label>
               <select id="task-profile" value={profileId} onChange={(e) => setProfileId(e.target.value)}>
                 <option value="">Ambient config (whatever is on the machine)</option>
-                {harnessProfiles.map((profile) => (
-                  <option key={profile.id} value={profile.id}>
-                    {profile.name} ({profile.fileCount} files)
-                  </option>
-                ))}
+                {harnessProfiles.map((profile) => {
+                  const instance = (harnessView?.instances ?? []).find((row) => row.profileId === profile.id);
+                  const summary = instance ? usageSummary(instance.usage) : "";
+                  return (
+                    <option key={profile.id} value={profile.id}>
+                      {profile.name}
+                      {summary ? ` — ${summary}` : ""} ({profile.fileCount} files)
+                    </option>
+                  );
+                })}
               </select>
             </div>
           )}
