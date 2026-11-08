@@ -12,6 +12,7 @@ import {
 } from "@autopilot/contracts";
 import { attachmentUrl, fetchChangeRequest, postCommand, relativeTime } from "../lib/api";
 import { changeRequestNoun, mostRestrictiveChange, reviewStateDetail, reviewStateLabel } from "../lib/change";
+import { mergeWorkstreamEvents } from "../lib/events";
 import { eventLog, store, type UiState } from "../lib/store";
 import { AttachmentError, AttachmentStrip, AttachButton, useAttachments } from "./Attachments";
 import { DiffView } from "./DiffView";
@@ -103,9 +104,33 @@ export function DetailPane({
   const allEvents = useSyncExternalStore(eventLog.subscribe, eventLog.getSnapshot);
   const workstreamId = workstream?.id ?? null;
   const hasChangeLink = Boolean(workstream?.prUrl || workstream?.prNumber != null);
+
+  // The live log is a bounded global tail, so a quiet or older workstream can
+  // fall out of it entirely. Ask the API for this workstream's own history and
+  // merge it with whatever the stream still holds.
+  const [history, setHistory] = useState<StoredEvent[]>([]);
+  useEffect(() => {
+    if (!workstreamId) {
+      setHistory([]);
+      return;
+    }
+    let cancelled = false;
+    fetch(`/api/workstreams/${workstreamId}/events`)
+      .then((res) => (res.ok ? res.json() : { events: [] }))
+      .then((data: { events?: StoredEvent[] }) => {
+        if (!cancelled) setHistory(data.events ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setHistory([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workstreamId]);
+
   const events = useMemo(
-    () => (workstreamId ? allEvents.filter((e) => e.workstreamId === workstreamId) : []),
-    [allEvents, workstreamId],
+    () => mergeWorkstreamEvents(history, allEvents, workstreamId),
+    [history, allEvents, workstreamId],
   );
   const steps = useMemo(() => dedupeSteps(events), [events]);
   // The completion summary is a capped copy of the streamed answer, so only a
