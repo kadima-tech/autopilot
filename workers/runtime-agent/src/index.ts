@@ -53,7 +53,7 @@ function send(msg: Record<string, unknown>) {
 }
 
 async function handleLease(msg: any) {
-  const { runId, leaseId, epoch, adapter, model, task, workspace, profile, tools } = msg;
+  const { runId, workstreamId, leaseId, epoch, adapter, model, task, workspace, profile, tools, resumeSessionId } = msg;
   const controller = new AbortController();
   active.set(runId, controller);
 
@@ -74,8 +74,10 @@ async function handleLease(msg: any) {
 
     const result = await adapterFn({
       runId,
+      workstreamId,
       worktree: workspace.path,
       tools: tools ?? null,
+      resumeSessionId: resumeSessionId ?? null,
       profile: profile ?? null,
       branch: workspace.branch,
       baseBranch: workspace.baseBranch,

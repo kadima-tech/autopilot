@@ -7,12 +7,16 @@ export interface TaskAttachment extends AttachmentData {
 
 export interface AdapterContext {
   runId: string;
+  /** Workstream this run belongs to; harness state is scoped to it. */
+  workstreamId?: string;
   worktree: string;
   /**
    * Run-scoped tool access. `openChangeUrl` is null when the repository has no
    * review remote, but the image tool is always present.
    */
   tools?: AgentToolAccess | null;
+  /** Harness conversation to continue, when the workstream has one. */
+  resumeSessionId?: string | null;
   /** Imported harness configuration to apply, if the task selected one. */
   profile: {
     configDirEnv: string | null;

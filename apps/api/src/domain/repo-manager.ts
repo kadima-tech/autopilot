@@ -188,6 +188,43 @@ export class RepoManager {
     });
   }
 
+  /**
+   * Put a workstream's worktree on its branch, at the branch tip, clean.
+   *
+   * Every turn of a workstream runs in the same worktree — harness sessions are
+   * keyed by working directory, and a stable path is what makes continuation
+   * possible. This also guarantees a turn starts from committed state rather
+   * than whatever a failed attempt left behind.
+   */
+  async resetTo(repoPath: string, worktreePath: string, branch: string): Promise<void> {
+    return this.withLock(repoPath, async () => {
+      await mkdir(path.dirname(worktreePath), { recursive: true });
+
+      let present = false;
+      try {
+        await git(["-C", worktreePath, "rev-parse", "--git-dir"]);
+        present = true;
+      } catch {
+        present = false;
+      }
+
+      if (!present) {
+        const exists = await this.hasRef(repoPath, `refs/heads/${branch}`);
+        if (exists) {
+          await git(["-C", repoPath, "worktree", "add", "--force", worktreePath, branch]);
+        } else {
+          await git(["-C", repoPath, "worktree", "add", "-b", branch, worktreePath, "HEAD"]);
+        }
+      }
+
+      await git(["-C", worktreePath, "checkout", "--force", branch]);
+      await git(["-C", worktreePath, "reset", "--hard", "HEAD"]);
+      // Untracked leftovers from a failed attempt belong to that attempt. Ignored
+      // paths (the .autopilot scratch area) are deliberately left alone.
+      await git(["-C", worktreePath, "clean", "-fd", "--quiet"]);
+    });
+  }
+
   async currentSha(worktreePath: string): Promise<string> {
     return git(["-C", worktreePath, "rev-parse", "HEAD"]);
   }

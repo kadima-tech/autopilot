@@ -45,6 +45,8 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
 
   const args = [
     "exec",
+    // `resume` continues a thread; everything else about the invocation is the same.
+    ...(ctx.resumeSessionId ? ["resume", ctx.resumeSessionId] : []),
     "--json",
     "--skip-git-repo-check",
     "-C",
@@ -76,7 +78,7 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
         { from: path.join(credentialSource, "auth.json") },
         { from: path.join(credentialSource, "config.toml") },
       ];
-  const { home } = await isolatedHome(ctx.worktree, "codex-home", credentials);
+  const { home } = await isolatedHome(ctx, "codex-home", credentials);
   const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile) : {};
   const toolEnv = await agentToolEnv(ctx);
   // A settings-only profile supplies an empty directory; the login still has to
@@ -110,7 +112,11 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
     }
 
     if (event.type === "thread.started") {
-      ctx.emit("run.progress", { message: `Codex thread ${String(event.thread_id ?? "").slice(0, 8)}` });
+      const sessionId = String(event.thread_id ?? "");
+      if (sessionId) {
+        ctx.emit("session.started", { sessionId, resumable: true, resumed: Boolean(ctx.resumeSessionId) });
+      }
+      ctx.emit("run.progress", { message: `Codex thread ${sessionId.slice(0, 8)}` });
       return;
     }
     if (event.type === "turn.started") {

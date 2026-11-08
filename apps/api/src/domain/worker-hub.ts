@@ -253,6 +253,15 @@ export class WorkerHub {
           const event = parseEvent({ type: msg.event.type, payload });
           // The lease already carries the workstream; no per-event run lookup.
           await this.store.append(lease.workstreamId, [event as EventInput], "worker");
+          if (msg.event.type === "session.started") {
+            const reported = msg.event.payload as { sessionId?: string; resumable?: boolean };
+            // Persisted here, not derived: it is harness state, and the next run
+            // on this workstream needs it before it starts.
+            await this.db.rows(
+              `insert into sessions (id, run_id, harness_session_id, resumable) values ($1,$2,$3,$4)`,
+              [newId("sess"), msg.runId, String(reported.sessionId ?? ""), reported.resumable !== false],
+            );
+          }
           return;
         }
 
@@ -427,7 +436,7 @@ export class WorkerHub {
 
     const candidates = await this.db.rows<Row>(
       `select r.*, w.branch as ws_branch, w.base_branch as ws_base, w.id as ws_id, t.title as task_title,
-              t.objective as task_objective, t.risk as task_risk
+              t.objective as task_objective, t.risk as task_risk, t.routing as task_routing
          from runs r
          join workstreams w on w.id = r.workstream_id
          join tasks t on t.id = r.task_id
@@ -476,7 +485,14 @@ export class WorkerHub {
   private async grant(worker: { runtimeId: string; ws: WebSocket }, run: Row) {
     const wsId = run.workstream_id;
     const shortRun = run.id.slice(-8);
-    const branch = `run/${shortRun}`;
+
+    // Every run in a workstream works in that workstream's own worktree, on its
+    // branch. Harnesses key their sessions by working directory — DSH refuses to
+    // resume "a session recorded in <other path>" — so a per-run worktree makes
+    // continuation impossible. Runs on one workstream are already serialised, so
+    // there is nothing to isolate by directory; the branch remains the unit.
+    void shortRun;
+    const branch = run.ws_branch;
 
     let worktreePath: string | null = null;
     let baseSha: string | null = null;
@@ -488,12 +504,10 @@ export class WorkerHub {
         repoRow = repo;
         const repoPath = repo.mirror_path;
         baseSha = await this.repos.revParse(repoPath, run.ws_branch);
-        worktreePath = await this.repos.createWorktree({
-          repoPath,
-          worktreePath: this.repos.runPath(wsId, run.id),
-          branch,
-          baseRef: baseSha,
-        });
+        worktreePath = this.repos.homePath(wsId);
+        // Start each turn from the branch tip, not from whatever a failed or
+        // interrupted attempt left in the working copy.
+        await this.repos.resetTo(repoPath, worktreePath, run.ws_branch);
         await this.db.rows(`insert into worktrees (id, workstream_id, run_id, path, branch, base_ref) values ($1,$2,$3,$4,$5,$6)`, [
           newId("wt"),
           wsId,
@@ -520,6 +534,21 @@ export class WorkerHub {
       imageUrl: `${this.apiBaseUrl}/api/agent/tools/attach-image`,
       token: toolToken,
     };
+
+    // Resume only a session this workstream produced with the same adapter: a
+    // session from another harness or another branch would be worse than a cold
+    // start, because the agent would reason about a conversation that is not
+    // this work.
+    const resumable = await this.db.one<Row>(
+      `select s.harness_session_id as session_id
+         from sessions s
+         join runs r on r.id = s.run_id
+        where r.workstream_id = $1 and r.adapter = $2 and s.resumable = true
+        order by s.created_at desc
+        limit 1`,
+      [wsId, run.adapter],
+    );
+    const resumeSessionId: string | null = resumable?.session_id ?? null;
 
     const profile = run.profile_id ? await profilePayload(this.db, run.profile_id) : null;
 
@@ -581,6 +610,7 @@ export class WorkerHub {
         attachments,
       },
       tools,
+      resumeSessionId,
       // Config travels with the lease, not the run row: the worker materialises
       // it fresh for every attempt.
       profile: profile

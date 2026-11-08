@@ -308,12 +308,18 @@ This is the part the design is built around.
 ```
 .data/repos/<repoId>.git                  bare mirror — the only shared object store
 .data/worktrees/<wsId>/home               the workstream branch  (agent/<slug>-<id>)
-.data/worktrees/<wsId>/runs/<runId>       one branch per attempt (run/<runId>)
 ```
 
-* Each run works in its **own worktree**, branched from the workstream branch. Two
-  agents can therefore work on one repository simultaneously without touching each
-  other's checkout — no stashing, no checkout races, no dirty-tree bleed.
+* A workstream has **one worktree**, and every run in it works there, on the workstream
+  branch. Different workstreams still get different worktrees, so agents working on the
+  same repository never share a checkout — no stashing, no checkout races, no dirty-tree
+  bleed. Runs on one workstream are serialised, so there is nothing to isolate by
+  directory.
+* Turns of one workstream intentionally share a path: harness sessions are keyed by
+  working directory, so a per-run worktree made continuation impossible — DSH refuses to
+  resume "a session recorded in <another path>".
+* Each turn starts from the branch tip (`reset --hard` plus a clean of untracked files),
+  so a failed attempt cannot leak into the next one.
 * The platform — not the harness — decides the branch and makes the commit. Harnesses
   that manage worktrees internally still operate in the directory we hand them, so the
   PR stays a single clean branch.
@@ -550,6 +556,26 @@ Three rules the adapters follow:
 Per-harness settings (permission modes, sandbox policy, reasoning effort, …) are
 declared in the harness catalogue and rendered generically; see
 `HarnessSettingField`.
+
+### Sessions and continuation
+
+Each turn is a new harness process, so continuity has to be arranged rather than
+assumed.
+
+* **Sessions are resumed by default.** The runtime records the harness-native session id
+  (`session.started`, persisted in the `sessions` table) and hands the latest one for the
+  same workstream *and the same adapter* to the next run. Claude resumes with `--resume`,
+  Codex with `exec resume`, OpenCode with `--session`, DSH with `--session-id`, and all
+  six harnesses expose a flag for it. The run reports whether it resumed.
+* **Only same-workstream, same-adapter sessions are reused.** A session from another
+  branch or another harness would have the agent reasoning about work that is not this
+  work — worse than a cold start.
+* **When a session cannot be resumed**, the UI offers *Continue in new workstream*: it
+  closes the current workstream and opens a new one whose objective is a transcript —
+  original objective, recent conversation, what each run reported, and the commits made.
+  The hand-off is visible on purpose; silently dropping context is the failure this
+  avoids.
+* Grok and Antigravity have no resume support wired yet; they start fresh each turn.
 
 ### Repository providers
 

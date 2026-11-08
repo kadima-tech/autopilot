@@ -176,6 +176,15 @@ export const EventPayloads = {
     decision: z.enum(["approved", "denied"]),
     note: z.string().optional(),
   }),
+  "session.started": z.object({
+    runId: Id,
+    /** Harness-native conversation id, resumable on the same adapter. */
+    sessionId: z.string().min(1),
+    /** False when the harness reports an id it cannot resume. */
+    resumable: z.boolean().default(true),
+    /** True when this run adopted an earlier session. */
+    resumed: z.boolean().default(false),
+  }),
   "run.queued": z.object({
     runId: Id,
     taskId: Id,
@@ -356,6 +365,11 @@ export const CommandPayloads = {
   "run.cancel": z.object({ runId: Id }),
   "run.message": z.object({ runId: Id, text: z.string().min(1) }),
   // A message may be image-only: the text is optional when an image is attached.
+  "workstream.forkTranscript": z.object({
+    workstreamId: Id,
+    /** Close the source workstream once the new one exists. */
+    archiveSource: z.boolean().default(true),
+  }),
   "workstream.message": z.object({
     workstreamId: Id,
     text: z.string().default(""),
@@ -1381,6 +1395,11 @@ export type ControlToWorker =
         /** Images travel with the work, so a worker does not need to call back. */
         attachments?: AttachmentData[];
       };
+      /**
+       * A harness conversation to continue, from the previous run on this
+       * workstream with the same adapter. Null means start a fresh session.
+       */
+      resumeSessionId?: string | null;
       /**
        * Tools the harness may call while it works. Null when the repository has
        * no review remote, so the prompt never advertises an impossible action.

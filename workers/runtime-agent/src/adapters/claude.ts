@@ -54,6 +54,8 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
   const args = [
     "-p",
     prompt,
+    // `--resume` continues that conversation; without it Claude starts fresh.
+    ...(ctx.resumeSessionId ? ["--resume", ctx.resumeSessionId] : []),
     "--append-system-prompt",
     systemPrompt,
     "--output-format",
@@ -82,7 +84,7 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
     // only a settings-only (or no-profile) run inherits the ambient one.
     ...(ctx.profile?.sourcePath ? [] : [{ from: path.join(credentialSource, "settings.json") }]),
   ];
-  const { home } = await isolatedHome(ctx.worktree, "claude-home", credentials);
+  const { home } = await isolatedHome(ctx, "claude-home", credentials);
   const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile) : {};
   const toolEnv = await agentToolEnv(ctx);
   const configDir = profileEnv.CLAUDE_CONFIG_DIR ?? home;
@@ -123,8 +125,12 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
     }
 
     if (event.type === "system" && event.subtype === "init") {
+      const sessionId = String(event.session_id ?? "");
+      if (sessionId) {
+        ctx.emit("session.started", { sessionId, resumable: true, resumed: Boolean(ctx.resumeSessionId) });
+      }
       ctx.emit("run.progress", {
-        message: `Claude session ${String(event.session_id ?? "").slice(0, 8)} · ${event.permissionMode ?? permissionMode}`,
+        message: `Claude session ${sessionId.slice(0, 8)} · ${event.permissionMode ?? permissionMode}`,
       });
       return;
     }

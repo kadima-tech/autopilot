@@ -75,6 +75,12 @@ export class CommandService {
           return await this.cancelRun(input.payload.runId, actorId);
         case "run.message":
           return await this.messageRun(input.payload.runId, input.payload.text, actorId);
+        case "workstream.forkTranscript":
+          return await this.forkTranscript(
+            input.payload.workstreamId,
+            input.payload.archiveSource !== false,
+            actorId,
+          );
         case "workstream.message":
           return await this.messageWorkstream(
             input.payload.workstreamId,
@@ -725,6 +731,92 @@ export class CommandService {
    * run finishes; otherwise it starts a follow-up run on the same workstream,
    * based on the workstream branch so previous work is in scope.
    */
+  /**
+   * Start a new workstream from an old one's transcript.
+   *
+   * A harness session can be gone — cleared, or recorded for a different
+   * directory — and a cold start in the same workstream would silently drop
+   * everything the agent already learned. Instead the transcript is written into
+   * the new workstream's objective, and the old one is closed, so the hand-off is
+   * explicit in the UI rather than invisible context loss.
+   */
+  private async forkTranscript(workstreamId: string, archiveSource: boolean, actorId: string): Promise<CommandResult> {
+    const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
+    if (!ws) return { ok: false, error: "Unknown workstream" };
+
+    const events = await this.db.rows<Row>(
+      `select type, payload from events where workstream_id = $1 order by seq asc`,
+      [workstreamId],
+    );
+
+    const messages: string[] = [];
+    const summaries: string[] = [];
+    const commits: string[] = [];
+    for (const row of events) {
+      const payload = typeof row.payload === "string" ? JSON.parse(row.payload) : (row.payload ?? {});
+      if (row.type === "user.message" && payload.text) messages.push(String(payload.text));
+      if (row.type === "run.completed" && payload.summary) summaries.push(String(payload.summary));
+      if (row.type === "git.commit" && payload.sha) {
+        commits.push(`${String(payload.sha).slice(0, 7)} ${String(payload.subject ?? "")}`.trim());
+      }
+    }
+
+    const lastRun = await this.db.one<Row>(
+      `select adapter, model, profile_id from runs where workstream_id = $1 order by created_at desc limit 1`,
+      [workstreamId],
+    );
+
+    const transcript = [
+      `# Continuing from "${ws.title}"`,
+      "",
+      "The previous workstream was closed without a resumable harness session. This is",
+      "what happened there, so you do not have to rediscover it.",
+      "",
+      "## Original objective",
+      ws.objective || "(none recorded)",
+      "",
+      messages.length ? "## Conversation" : "",
+      ...messages.slice(-20).map((text) => `- User: ${text}`),
+      "",
+      summaries.length ? "## What the agent reported" : "",
+      ...summaries.slice(-10).map((text) => `- ${text}`),
+      "",
+      commits.length ? "## Commits on the branch" : "",
+      ...commits.slice(-20).map((line) => `- ${line}`),
+      "",
+      `The previous branch was \`${ws.branch}\`, targeting \`${ws.base_branch}\`.`,
+      "Continue the work from here.",
+    ]
+      .filter((line) => line !== "")
+      .join("\n");
+
+    const created = await this.createTask(
+      {
+        projectId: ws.project_id,
+        title: `Continue: ${String(ws.title).slice(0, 50)}`,
+        objective: transcript,
+        risk: "low",
+        adapter: lastRun?.adapter ?? undefined,
+        profileId: lastRun?.profile_id ?? undefined,
+      },
+      actorId,
+    );
+    if (!created.ok) return created;
+
+    if (archiveSource) {
+      await this.setArchived(workstreamId, true, actorId);
+    }
+
+    return {
+      ok: true,
+      result: {
+        ...created.result,
+        from: workstreamId,
+        archivedSource: archiveSource,
+      },
+    };
+  }
+
   private async messageWorkstream(
     workstreamId: string,
     textInput: string,

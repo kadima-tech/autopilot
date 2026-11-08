@@ -38,7 +38,7 @@ export const runGrok: Adapter = async (ctx: AdapterContext) => {
         { from: path.join(credentialSource, "auth.json") },
         { from: path.join(credentialSource, "config.toml") },
       ];
-  const { home } = await isolatedHome(ctx.worktree, "grok-home", credentials);
+  const { home } = await isolatedHome(ctx, "grok-home", credentials);
   const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile) : {};
   const toolEnv = await agentToolEnv(ctx);
   const grokHome = profileEnv.GROK_HOME ?? home;

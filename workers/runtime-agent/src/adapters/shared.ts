@@ -23,6 +23,23 @@ export async function git(cwd: string, ...args: string[]): Promise<string> {
 }
 
 /**
+ * A harness home that survives across the runs of one workstream.
+ *
+ * Harness sessions live in their own state directories, so a per-run home means
+ * the conversation is unrecoverable by the next turn — the harness reports an id
+ * that no longer exists and resumption fails. Anchor on the *common* git dir so
+ * every run worktree of the workstream resolves to the same place.
+ */
+export async function sessionHome(ctx: AdapterContext, name: string): Promise<string> {
+  const raw = await git(ctx.worktree, "rev-parse", "--git-common-dir");
+  const commonDir = path.isAbsolute(raw) ? raw : path.resolve(ctx.worktree, raw);
+  const scope = String(ctx.workstreamId ?? ctx.runId).replace(/[^A-Za-z0-9_-]/g, "");
+  const dir = path.join(commonDir, "autopilot", "workstreams", scope, name);
+  await mkdir(dir, { recursive: true });
+  return dir;
+}
+
+/**
  * Stage every change in the worktree except the `.autopilot/` scratch area.
  *
  * Git treats an exclude pathspec that names an already-ignored path as an
@@ -65,11 +82,11 @@ export async function stateHome(worktree: string, name: string): Promise<string>
  * user's credentials, and a token refresh still writes through to the original.
  */
 export async function isolatedHome(
-  worktree: string,
+  ctx: AdapterContext,
   name: string,
   links: Array<{ from: string; as?: string }>,
 ): Promise<{ home: string; linked: string[] }> {
-  const home = await stateHome(worktree, name);
+  const home = await sessionHome(ctx, name);
   const linked = await linkInto(home, links);
   return { home, linked };
 }

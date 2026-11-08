@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { openshellEnabled } from "../openshell";
 import { agentToolEnv } from "../tools";import { probeSandboxBackend, sandboxFallbackAllowed } from "../sandbox";
-import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, runHarness, setting } from "./shared";
+import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, runHarness, sessionHome, setting } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
 /**
@@ -88,6 +88,8 @@ export const runDsh: Adapter = async (ctx: AdapterContext) => {
   }
 
   const args = ["--profile", profile, "--json", "--add-dir", ctx.worktree];
+  // Continue the workstream's own conversation when there is one.
+  if (ctx.resumeSessionId) args.push("--session-id", ctx.resumeSessionId);
   if (permissionMode) args.push("--permission-mode", permissionMode);
   // The platform has already approved this run. DSH must never stop to ask,
   // because there is no interactive person attached to a headless run.
@@ -109,7 +111,7 @@ export const runDsh: Adapter = async (ctx: AdapterContext) => {
   let home: string;
   if (hasApiKey) {
     const { stateHome } = await import("./shared");
-    home = await stateHome(ctx.worktree, "dsh-home");
+    home = await sessionHome(ctx, "dsh-home");
   } else {
     home = process.env.DSH_HOME || path.join(process.env.HOME ?? "", ".dsh");
   }
@@ -141,9 +143,14 @@ export const runDsh: Adapter = async (ctx: AdapterContext) => {
     }
 
     switch (event.type) {
-      case "session":
-        ctx.emit("run.progress", { message: `DSH session ${String(event.sessionId ?? "").slice(0, 18)}` });
+      case "session": {
+        const sessionId = String(event.sessionId ?? "");
+        if (sessionId) {
+          ctx.emit("session.started", { sessionId, resumable: true, resumed: Boolean(ctx.resumeSessionId) });
+        }
+        ctx.emit("run.progress", { message: `DSH session ${sessionId.slice(0, 18)}` });
         return;
+      }
       case "status":
         ctx.emit("run.progress", { message: `DSH ${String(event.phase ?? "working")}` });
         return;

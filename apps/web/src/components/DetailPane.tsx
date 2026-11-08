@@ -112,6 +112,8 @@ export function DetailPane({
   const [actionBusy, setActionBusy] = useState(false);
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set<string>());
+  const [confirmFork, setConfirmFork] = useState(false);
+  const [forkBusy, setForkBusy] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const allEvents = useSyncExternalStore(eventLog.subscribe, eventLog.getSnapshot);
@@ -341,6 +343,20 @@ export function DetailPane({
 
   const runActive = Boolean(run && ["running", "leased", "queued", "pending_approval"].includes(run.status));
   const archived = workstream.archived;
+
+  const forkTranscript = async () => {
+    setForkBusy(true);
+    setActionError(null);
+    const res = await postCommand("workstream.forkTranscript", { workstreamId: workstream.id, archiveSource: true });
+    setForkBusy(false);
+    setConfirmFork(false);
+    if (!res.ok) {
+      setActionError(res.error ?? "Could not start a new workstream from this transcript.");
+      return;
+    }
+    const next = res.result?.workstreamId;
+    if (next) store.set({ selectedId: String(next) });
+  };
 
   const setArchived = async (next: boolean) => {
     setArchiveBusy(true);

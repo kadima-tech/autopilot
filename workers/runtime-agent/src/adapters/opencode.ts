@@ -4,7 +4,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { applyProfile } from "../profile";
 import { agentToolEnv } from "../tools";
-import { buildPrompt, finalizeRun, harnessBinary, runHarness } from "./shared";import type { Adapter, AdapterContext } from "./types";
+import { buildPrompt, finalizeRun, harnessBinary, runHarness, sessionHome } from "./shared";import type { Adapter, AdapterContext } from "./types";
 
 const run = promisify(execFile);
 
@@ -33,9 +33,10 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
  * reclaimed with the worktree. Model credentials live in the config dir, which
  * we deliberately leave alone.
  */
-async function stateHome(worktree: string): Promise<string> {
-  const gitDir = await git(worktree, "rev-parse", "--absolute-git-dir");
-  const home = path.join(gitDir, "autopilot", "opencode-home");
+async function stateHome(ctx: AdapterContext): Promise<string> {
+  // Workstream-scoped: OpenCode keeps its sessions in XDG_DATA_HOME, so a
+  // per-run directory would make the next turn's `--session <id>` unresolvable.
+  const home = await sessionHome(ctx, "opencode-home");
   await mkdir(path.join(home, "data"), { recursive: true });
   await mkdir(path.join(home, "cache"), { recursive: true });
   await mkdir(path.join(home, "state"), { recursive: true });
@@ -80,7 +81,7 @@ export const runOpenCode: Adapter = async (ctx: AdapterContext) => {
   const model = ctx.model?.includes("/") ? ctx.model : process.env.OPENCODE_MODEL ?? "opencode/big-pickle";
   const prompt = buildPrompt(ctx);
 
-  const home = await stateHome(ctx.worktree);
+  const home = await stateHome(ctx);
   ctx.emit("run.progress", { message: `Starting OpenCode (${model})`, step: 1, total: 3 });
 
   // An imported profile wins over the ambient config: that is the point of
@@ -107,9 +108,16 @@ export const runOpenCode: Adapter = async (ctx: AdapterContext) => {
   let lastText = "";
   let toolCalls = 0;
 
+  let reportedSession = false;
   const onEvent = (evt: OpenCodeEvent) => {
     const type = String(evt.type ?? "");
     const part = evt.part;
+
+    const sessionId = (evt as unknown as { sessionID?: string }).sessionID;
+    if (!reportedSession && sessionId) {
+      reportedSession = true;
+      ctx.emit("session.started", { sessionId, resumable: true, resumed: Boolean(ctx.resumeSessionId) });
+    }
 
     if (type === "reasoning" || part?.type === "reasoning") {
       // OpenCode keeps model reasoning in a separate part; it is context for
@@ -169,7 +177,17 @@ export const runOpenCode: Adapter = async (ctx: AdapterContext) => {
 
   const result = await runHarness({
     binary,
-    args: ["run", "--format", "json", "--dir", ctx.worktree, "-m", model, prompt],
+    args: [
+      "run",
+      "--format",
+      "json",
+      "--dir",
+      ctx.worktree,
+      "-m",
+      model,
+      ...(ctx.resumeSessionId ? ["--session", ctx.resumeSessionId] : []),
+      prompt,
+    ],
     cwd: ctx.worktree,
     env,
     signal: ctx.signal,
