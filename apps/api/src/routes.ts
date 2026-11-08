@@ -198,10 +198,17 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     }
   });
 
-  app.get("/api/workstreams/:id/events", async (req: FastifyRequest<{ Params: { id: string }; Querystring: { after?: string } }>) => {
-    const after = Number(req.query.after ?? 0);
-    return { events: await store.forWorkstream(req.params.id, after) };
-  });
+  app.get(
+    "/api/workstreams/:id/events",
+    async (
+      req: FastifyRequest<{ Params: { id: string }; Querystring: { after?: string; limit?: string } }>,
+    ) => {
+      const after = Number(req.query.after ?? 0) || 0;
+      const requested = Number(req.query.limit ?? 2000);
+      const limit = Number.isFinite(requested) ? Math.min(2000, Math.max(1, Math.trunc(requested))) : 2000;
+      return { events: await store.forWorkstream(req.params.id, after, limit) };
+    },
+  );
 
   const setArchived = async (id: string, archived: boolean, reply: FastifyReply) => {
     const result = await commands.execute(
@@ -274,35 +281,77 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       sseWrite(reply, `id: ${seq}\ndata: ${json}\n\n`);
     };
 
-    // Replay anything the client missed while disconnected.
-    try {
-      const backlog = await store.since(cursor, 1000);
-      for (const event of backlog) {
-        sendEvent(event.seq, JSON.stringify({ kind: "event", seq: event.seq, event }));
-        cursor = event.seq;
-      }
-      const snapshot = await loadSnapshot(db);
-      sseWrite(reply, `data: ${JSON.stringify({ kind: "snapshot", snapshot })}\n\n`);
-    } catch {
-      /* keep the stream alive regardless */
-    }
+    // Subscribe before replaying and buffer live messages, so an event that
+    // lands while history is being read cannot overtake it or fall into the
+    // gap between the backlog query and the subscription.
+    let replaying = true;
+    const pending: StreamMessage[] = [];
 
     const onMessage = (msg: StreamMessage) => {
+      if (replaying) {
+        pending.push(msg);
+        return;
+      }
       if (msg.kind === "event") {
         cursor = Math.max(cursor, msg.seq);
-        sseWrite(reply, `id: ${msg.seq}\ndata: ${JSON.stringify(msg)}\n\n`);
+        sendEvent(msg.seq, JSON.stringify(msg));
       } else {
         sseWrite(reply, `data: ${JSON.stringify(msg)}\n\n`);
       }
     };
 
     store.bus.on("message", onMessage);
-    const ping = setInterval(() => sseWrite(reply, `: ping\n\n`), 20000);
+
+    let closed = false;
+    const ping = setInterval(() => {
+      if (!closed) sseWrite(reply, `: ping\n\n`);
+    }, 20000);
 
     req.raw.on("close", () => {
+      closed = true;
       clearInterval(ping);
       store.bus.off("message", onMessage);
     });
+
+    // Replay anything the client missed while disconnected. Page through the
+    // whole backlog: a single capped query skipped every event after the first
+    // page, which left recent workstreams with an empty activity feed after a
+    // restart.
+    try {
+      for (;;) {
+        if (closed) return;
+        const backlog = await store.since(cursor, 1000);
+        if (closed) return;
+        for (const event of backlog) {
+          sendEvent(event.seq, JSON.stringify({ kind: "event", seq: event.seq, event }));
+          cursor = event.seq;
+        }
+        if (backlog.length < 1000) break;
+        // Give live traffic a chance to drain between pages.
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      const snapshot = await loadSnapshot(db);
+      sseWrite(reply, `data: ${JSON.stringify({ kind: "snapshot", snapshot })}\n\n`);
+    } catch {
+      /* keep the stream alive regardless */
+    } finally {
+      replaying = false;
+    }
+
+    if (closed) return;
+
+    // Deliver messages that arrived during replay. Events at or before the
+    // cursor were already replayed; other message kinds are idempotent hints.
+    for (const msg of pending) {
+      if (msg.kind === "event") {
+        if (msg.seq <= cursor) continue;
+        cursor = msg.seq;
+        sendEvent(msg.seq, JSON.stringify(msg));
+      } else {
+        sseWrite(reply, `data: ${JSON.stringify(msg)}\n\n`);
+      }
+    }
+    pending.length = 0;
   });
 
   /**
