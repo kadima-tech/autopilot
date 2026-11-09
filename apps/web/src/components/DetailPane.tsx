@@ -410,11 +410,12 @@ export function DetailPane({
       ...(forkModel.trim() ? { model: forkModel.trim() } : {}),
     });
     setForkBusy(false);
-    setConfirmFork(false);
     if (!res.ok) {
+      // Keep the dialog open so the reason is visible; closing it hides the failure.
       setActionError(res.error ?? "Could not start a new workstream from this transcript.");
       return;
     }
+    setConfirmFork(false);
     const next = res.result?.workstreamId;
     if (next) store.set({ selectedId: String(next) });
   };
@@ -759,16 +760,18 @@ export function DetailPane({
           )}
 
         {confirmFork && (
-          <div className="banner fork-banner">
-            <I.IconBranch size={15} />
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div>
-                <strong>Continue in a new workstream</strong> — this one is closed and the new one starts from its
-                transcript. Pick a different harness or model if that is what failed.
+          <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setConfirmFork(false)}>
+            <div className="modal fork-modal">
+              <div className="modal-head">
+                <strong>Continue in a new workstream</strong>
               </div>
-              <div className="fork-fields">
-                <label>
-                  Harness
+              <div className="modal-body">
+                <p className="fork-note">
+                  This workstream is closed and a new one opens with its transcript as the starting brief. Pick a
+                  different harness or model if that is what failed.
+                </p>
+                <label className="fork-field">
+                  <span>Harness</span>
                   <select
                     value={forkAdapter}
                     onChange={(e) => {
@@ -787,22 +790,25 @@ export function DetailPane({
                     <option value="scripted">Scripted (deterministic)</option>
                   </select>
                 </label>
-                <label>
-                  Model
+                <label className="fork-field">
+                  <span>Model</span>
                   <input
                     value={forkModel}
-                    placeholder={sessionModel ? `same (${sessionModel})` : "harness default"}
+                    placeholder={run?.model ? `same (${run.model})` : "harness default"}
                     onChange={(e) => setForkModel(e.target.value)}
                   />
                 </label>
+                {actionError && <div className="error-text">{actionError}</div>}
+              </div>
+              <div className="modal-foot">
+                <button className="btn" onClick={() => setConfirmFork(false)}>
+                  Cancel
+                </button>
+                <button className="btn primary" disabled={forkBusy} onClick={() => void forkTranscript()}>
+                  {forkBusy ? "Opening…" : "Continue"}
+                </button>
               </div>
             </div>
-            <button className="btn tiny primary" disabled={forkBusy} onClick={() => void forkTranscript()}>
-              {forkBusy ? "Opening…" : "Continue"}
-            </button>
-            <button className="btn tiny" onClick={() => setConfirmFork(false)}>
-              Cancel
-            </button>
           </div>
         )}
 
