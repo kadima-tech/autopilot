@@ -121,6 +121,14 @@ export const IconRefresh = (p: P) => (
   </Svg>
 );
 
+/** Project settings: the container above repositories, tasks and config. */
+export const IconSettings = (p: P) => (
+  <Svg {...p}>
+    <circle cx="8" cy="8" r="2.2" />
+    <path d="M8 1.9v1.4M8 12.7v1.4M1.9 8h1.4M12.7 8h1.4M3.7 3.7l1 1M11.3 11.3l1 1M12.3 3.7l-1 1M4.7 11.3l-1 1" />
+  </Svg>
+);
+
 export const IconPanel = (p: P) => (
   <Svg {...p}>
     <rect x="2.2" y="3.2" width="11.6" height="9.6" rx="1.6" />

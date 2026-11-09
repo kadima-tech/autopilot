@@ -422,9 +422,34 @@ export function parseEvent(input: { type: string; payload: unknown }): EventInpu
 /* Commands                                                            */
 /* ------------------------------------------------------------------ */
 
+/**
+ * A repository a project should own.
+ *
+ * Repositories are a first-class part of a project rather than a synonym for
+ * it: one project can contain several checkouts (an app, a service, shared
+ * infrastructure), each with its own remote and default branch. A repository
+ * without a remote is still valid; it simply integrates locally.
+ */
+export const RepositoryInput = z.object({
+  name: z.string().trim().optional(),
+  remoteUrl: z.string().trim().optional(),
+  defaultBranch: z.string().trim().optional(),
+  /** Existing checkout to seed the mirror from instead of cloning the remote. */
+  sourcePath: z.string().trim().optional(),
+});
+export type RepositoryInput = z.infer<typeof RepositoryInput>;
+
 export const CommandPayloads = {
   "task.create": z.object({
     projectId: Id,
+    /**
+     * Repository inside the project to work in.
+     *
+     * A project can own several repositories, so the choice cannot be inferred
+     * once there is more than one. Omitted keeps the historical behaviour of
+     * using the project's first repository.
+     */
+    repoId: Id.optional(),
     title: z.string().min(1, "Title is required"),
     objective: z.string().default(""),
     risk: Risk.default("low"),
@@ -499,8 +524,41 @@ export const CommandPayloads = {
   }),
   "project.create": z.object({
     name: z.string().min(1),
-    remoteUrl: z.string().optional(),
-    defaultBranch: z.string().optional(),
+    description: z.string().default(""),
+    /** Project-level settings; free-form so new capabilities can be added. */
+    configuration: z.record(z.string(), z.unknown()).default({}),
+    /**
+     * The first repository, supplied either as a nested object or with the
+     * legacy flat fields the old "one repository == one project" form used.
+     */
+    repository: RepositoryInput.optional(),
+    repositories: z.array(RepositoryInput).default([]),
+    remoteUrl: z.string().trim().optional(),
+    defaultBranch: z.string().trim().optional(),
+    sourcePath: z.string().trim().optional(),
+  }),
+  "project.update": z.object({
+    projectId: Id,
+    name: z.string().min(1).optional(),
+    description: z.string().optional(),
+    configuration: z.record(z.string(), z.unknown()).optional(),
+  }),
+  /** Attach another repository to an existing project. */
+  "project.addRepository": z.object({
+    projectId: Id,
+    repository: RepositoryInput.optional(),
+    name: z.string().trim().optional(),
+    remoteUrl: z.string().trim().optional(),
+    defaultBranch: z.string().trim().optional(),
+    sourcePath: z.string().trim().optional(),
+  }),
+  /**
+   * Detach a repository. A repository with workstreams is kept: deleting it
+   * would silently orphan branches and history.
+   */
+  "project.removeRepository": z.object({
+    projectId: Id,
+    repoId: Id,
   }),
   "project.reorder": z.object({
     /** The complete tab order. Missing ids are appended in their current order. */
@@ -659,8 +717,12 @@ export interface WorkstreamView {
   branch: string;
   baseBranch: string;
   repoId: string | null;
+  /** Repository name inside the project, when the workstream is linked. */
+  repoName?: string | null;
   /** Remote URL of the linked repository, when known. */
   repoUrl?: string | null;
+  /** Provider that owns the linked repository, when known. */
+  repoProvider?: string | null;
   /** Where the workstream came from, when it was imported rather than created here. */
   source: "conductor" | null;
   /**
@@ -761,17 +823,51 @@ export interface ProjectTaskView {
   };
 }
 
+/**
+ * One repository inside a project.
+ *
+ * A project is no longer defined by a repository: it owns a collection of
+ * them. The workstream still targets exactly one repository, which is why this
+ * read model carries the counts per repository as well as provider metadata.
+ */
+export interface ProjectRepositoryView {
+  id: string;
+  name: string;
+  remoteUrl: string | null;
+  hasRemote: boolean;
+  /** Provider that owns the remote: github, gitlab, or local. */
+  provider: string;
+  /** Owner/group parsed from the remote, when one exists. */
+  organization: string | null;
+  defaultBranch: string;
+  sortOrder: number;
+  /** Non-archived workstreams working in this repository. */
+  workstreamCount: number;
+  activeWorkstreams: number;
+}
+
 export interface ProjectView {
   id: string;
   name: string;
   slug: string;
+  /** Optional project-level description, independent of any repository. */
+  description?: string;
+  /**
+   * Every repository that belongs to this project, in display order.
+   *
+   * Optional in the type so older cached/serialized snapshots (and tests) that
+   * predate the multi-repository model still parse; the API always returns it.
+   */
+  repositories?: ProjectRepositoryView[];
+  repositoryCount?: number;
+  /** Primary repository name, kept for the one-repository call sites. */
   repoName: string | null;
-  /** Whether the repository has a remote a provider could push to. */
+  /** Whether any repository has a remote a provider could push to. */
   hasRemote: boolean;
-  /** Provider that owns the remote: github, gitlab, or local. */
+  /** Provider of the primary repository: github, gitlab, or local. */
   provider: string | null;
   /**
-   * Owner/group the repository belongs to (github.com/kadima-tech/… →
+   * Owner/group the primary repository belongs to (github.com/kadima-tech/… →
    * "kadima-tech"). Null is the local-only bucket, not "no organisation yet".
    */
   organization: string | null;
@@ -782,11 +878,23 @@ export interface ProjectView {
   /** Projects with in-flight work or open Conductor workspaces. */
   active: boolean;
   activeWorkstreams: number;
+  /** Planning tasks attached to this project. */
+  taskCount?: number;
+  /**
+   * Project-level configuration, currently free-form.
+   *
+   * It lives on the project rather than on a repository so settings that apply
+   * to the whole combination (conventions, harness defaults, future metadata)
+   * have a home that is not an arbitrary repository row.
+   */
+  configuration?: Record<string, unknown>;
   /** Open/total Conductor workspaces, refreshed on import and boot sync. */
   openWorkspaces: number;
   totalWorkspaces: number;
   /** Most recent activity seen in the source workspace catalog. */
   lastActiveAt: string | null;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 /**

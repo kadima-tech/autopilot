@@ -407,9 +407,14 @@ export function DetailPane({
   // accept one. Everything else is explained rather than hidden.
   const providers = state.providers.filter((p) => p.available && p.capabilities.changeRequests);
   const project = state.projects.find((p) => p.id === workstream.projectId);
+  // Reviewability belongs to the workstream's repository, not to the project as
+  // a whole: a multi-repository project can contain local-only checkouts.
+  const repoProvider = workstream.repoProvider ?? project?.provider ?? null;
+  const linkedRemote =
+    workstream.repoUrl === undefined ? Boolean(project?.hasRemote) : Boolean(workstream.repoUrl);
   // A local-path "remote" is the mirror itself: there is nothing to push to.
-  const reviewable = Boolean(project?.hasRemote) && project?.provider !== "local";
-  const projectProvider = workstream.prProvider ?? project?.provider ?? null;
+  const reviewable = linkedRemote && repoProvider !== "local";
+  const projectProvider = workstream.prProvider ?? repoProvider;
   const hasReviewProvider =
     reviewable && providers.some((provider) => !projectProvider || provider.id === projectProvider);
   const changeNoun = changeRequestNoun(workstream.prProvider ?? providers[0]?.id);
@@ -877,11 +882,13 @@ export function DetailPane({
             <dd>{state.projects.find((p) => p.id === workstream.projectId)?.name ?? workstream.projectId}</dd>
             <dt>Repository</dt>
             <dd>
+              {workstream.repoName ? <span>{workstream.repoName}</span> : null}
+              {workstream.repoName && workstream.repoUrl ? " · " : null}
               {workstream.repoUrl ? (
                 <a href={workstream.repoUrl} target="_blank" rel="noreferrer" className="pr-link">
                   {workstream.repoUrl} ↗
                 </a>
-              ) : (
+              ) : workstream.repoName ? null : (
                 "—"
               )}
             </dd>

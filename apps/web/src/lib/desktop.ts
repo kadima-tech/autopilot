@@ -1,5 +1,6 @@
 export type DesktopCommand =
   | "new-task"
+  | "new-project"
   | "import-projects"
   | "search"
   | "toggle-sidebar"

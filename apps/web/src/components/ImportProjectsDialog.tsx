@@ -17,9 +17,11 @@ function candidateLabel(candidate: ConductorProjectCandidate): string {
 }
 
 /**
- * Import is repository-level on purpose: Conductor's workspaces are worktrees,
- * and Autopilot's project is the repository. The open-workspace count is carried
- * over so "actively working on" is useful immediately, before any Autopilot run.
+ * Import is repository-level in the catalog, but the result is a project with
+ * one repository. Conductor's workspaces are worktrees; the project is the
+ * container that can gain more repositories later. The open-workspace count is
+ * carried over so "actively working on" is useful immediately, before any
+ * Autopilot run.
  */
 export function ImportProjectsDialog({ open }: Props) {
   const [status, setStatus] = useState<ConductorImportStatus | null>(null);

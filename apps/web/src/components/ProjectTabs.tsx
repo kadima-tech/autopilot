@@ -78,6 +78,8 @@ export function ProjectTabs({ state }: { state: UiState }) {
 
         {visible.map((project) => {
           const organization = project.organization ?? "Local";
+          const repositories = project.repositories ?? [];
+          const repositoryCount = project.repositoryCount ?? repositories.length;
           return (
             <button
               key={project.id}
@@ -121,6 +123,11 @@ export function ProjectTabs({ state }: { state: UiState }) {
               }}
               title={[
                 organization,
+                repositoryCount > 0
+                  ? `${repositoryCount} repositor${repositoryCount === 1 ? "y" : "ies"}: ${repositories
+                      .map((repo) => repo.name)
+                      .join(", ")}`
+                  : "No repositories yet",
                 project.source === "conductor"
                   ? `${project.openWorkspaces} open / ${project.totalWorkspaces} Conductor workspaces`
                   : null,
@@ -141,6 +148,24 @@ export function ProjectTabs({ state }: { state: UiState }) {
       </nav>
 
       <div className="project-controls">
+        {state.projectId !== "all" ? (
+          <button
+            className="btn project-manage-btn"
+            onClick={() => store.set({ projectDialogOpen: true, projectManageId: state.projectId })}
+            title="Manage this project and its repositories"
+            aria-label="Manage project"
+          >
+            <I.IconSettings size={13} />
+          </button>
+        ) : null}
+        <button
+          className="btn project-new-btn"
+          onClick={() => store.set({ projectDialogOpen: true, projectManageId: null })}
+          title="Create a project"
+          aria-label="New project"
+        >
+          <I.IconPlus size={13} />
+        </button>
         <button
           className="btn project-filter-btn"
           data-active={activeFilterCount > 0}

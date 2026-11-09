@@ -167,6 +167,58 @@ run one workbench at a time or start the preview's Vite separately).
    page reloads; closing a terminal or quitting the app ends it. This is also the way to
    run `claude /login` when a harness sign-in needs a real TTY.
 
+## Projects and repositories
+
+A **project** is the container above the engineering work. It owns one or more
+**repositories**, its planning tasks, and project-level configuration. A repository is
+where a workstream checks out and commits; it is no longer the identity of the project.
+This matters as soon as one product spans an app, a service and shared infrastructure:
+the planning board should be able to hold tasks for all of them without creating three
+unrelated project tabs.
+
+The **+** button in the project bar (or *File → New Project…*, `⌘⇧N`) opens the project
+dialog. Name the project and, optionally, give it its first repository. A project can be
+created before any checkout exists; add repositories later from the gear button in the
+project bar. Adding a repository clones its bare mirror up front, so an unreachable remote
+fails in the dialog instead of on the first task. A repository that already has
+workstreams cannot be removed until that work is archived or moved, because its branches
+and runs must keep resolving.
+
+When a project has more than one repository, the new-task composer asks which one to work
+in. `task.create` therefore accepts an optional `repoId`; omitting it keeps the old
+behaviour of using the project's first repository. Workstreams record both `projectId` and
+`repoId`, so a single project can have concurrent work in several checkouts without
+sharing a worktree or branch.
+
+The project read model exposes the whole collection:
+
+```sh
+curl -s localhost:3001/api/projects
+curl -s localhost:3001/api/projects/<projectId>
+```
+
+Each project carries `repositories` (id, name, remote, provider, default branch,
+workstream counts), `repositoryCount`, `taskCount` and free-form `configuration`.
+The mutations are ordinary commands:
+
+```sh
+curl -X POST localhost:3001/api/commands -H 'content-type: application/json' -d '{
+  "type": "project.create",
+  "payload": {
+    "name": "Checkout",
+    "description": "Storefront and its API",
+    "repositories": [{ "name": "web", "remoteUrl": "git@github.com:acme/web.git" }]
+  }
+}'
+curl -X POST localhost:3001/api/commands -H 'content-type: application/json' -d '{
+  "type": "project.addRepository",
+  "payload": { "projectId": "proj_…", "name": "api", "remoteUrl": "git@github.com:acme/api.git" }
+}'
+```
+
+`project.update` changes the name, description or configuration;
+`project.removeRepository` detaches a repository that has no workstreams.
+
 ## Planning board
 
 The **Planning** switch in the top bar opens the project-management level above the
@@ -198,8 +250,10 @@ sync can adopt an existing task instead of creating a parallel one.
 *File → Import Projects…* (or `⌘I`) reads the local Conductor catalog
 (`~/Library/Application Support/com.conductor.app/conductor.db`, overridable with
 `CONDUCTOR_DB_PATH`) and offers its repositories as projects. Conductor calls its
-worktrees "workspaces"; one repository becomes one project, carrying the open
-and total workspace counts so "actively working on" is useful immediately. Each
+worktrees "workspaces"; the import creates one project per repository, carrying the
+open and total workspace counts so "actively working on" is useful immediately. The
+project is still a container: once imported, more repositories can be attached from the
+project settings. Each
 open/unarchived Conductor workspace is also imported as an Autopilot workstream,
 so opening the project shows the work that already exists in Conductor instead of
 an empty list. An imported workspace records a `workstream.imported` entry in its
