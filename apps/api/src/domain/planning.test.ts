@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
+import { PLANNING_CONTEXT_MAX_LINE_LENGTH } from "@autopilot/contracts";
 import { SCHEMA, MIGRATIONS } from "../db/schema";
 import type { Db } from "../db";
 import { PlanningService } from "./planning";
@@ -175,4 +176,25 @@ test('tool progress retains meaningful intent without shell labels or command ar
  const progress=(await f.service.detail(f.conversation.id)).events.filter(e=>e.type==='agent.progress');
  assert.equal(progress.length,1);assert.equal(progress[0].payload.message,'Reviewing project context');
  assert.doesNotMatch(JSON.stringify(progress),/secret|bash/);
+});
+
+test('a planning lease carries the complete snapshot without harness line truncation',async t=>{
+ const f=await fixture();t.after(f.close);
+ const planRun='p'.repeat(28000),planTail='END-OF-PLAN';
+ await f.service.tool(f.token,{tool:'plan',input:{body:`## Plan\n${planRun}\n${planTail}`,expectedRevision:0,summary:'Long plan'}});
+ await f.service.cancel(f.conversation.id);
+ // Earlier transcript entries still use their 4,000-character bound.
+ await f.db.rows(`insert into planning_events(conversation_id,turn_id,type,payload) values($1,$2,'agent.message',$3::jsonb)`,[f.conversation.id,f.lease.runId,JSON.stringify({text:'a'.repeat(10000)})]);
+ const messageRun='u'.repeat(25000),messageTail='END-OF-MESSAGE';
+ await f.service.message(f.conversation.id,{text:`${messageRun}\n${messageTail}`,requestId:'snapshot'});
+ const objective=(await f.service.lease('rt',['codex']))!.task.objective;
+ assert.doesNotMatch(objective,/line truncated|characters truncated/);
+ assert.ok(objective.split('\n').every(line=>line.length<=PLANNING_CONTEXT_MAX_LINE_LENGTH));
+ const flat=objective.replace(/\n/g,'');
+ assert.ok(flat.includes(planRun),'the full plan body survives');
+ assert.ok(flat.includes(planTail));
+ assert.ok(flat.includes(messageRun),'the latest message keeps its 30,000-character bound');
+ assert.ok(flat.includes(messageTail));
+ assert.ok(flat.includes('a'.repeat(4000))&&!flat.includes('a'.repeat(4001)),'older messages keep their 4,000-character bound');
+ for(const field of ['plan','recentPlanning','project','settings','taskCount','tasks','workstreams','observedAt'])assert.match(objective,new RegExp(`"${field}"`),`snapshot keeps ${field}`);
 });
