@@ -12,6 +12,7 @@ import { postCommand, relativeTime } from "../lib/api";
 import { readyHarnesses, store, type UiState } from "../lib/store";
 import { LinearIntegrationPanel } from "./LinearIntegrationPanel";
 import { ProjectStageBadge } from "./ProjectStageBadge";
+import { usageSummary } from "./HarnessUsage";
 import * as I from "./icons";
 
 export type ProjectDetailTab =
@@ -52,6 +53,16 @@ function statusTone(status: WorkstreamStatus): string {
     default:
       return "dim";
   }
+}
+
+/** Stable comparison of the account assignments for the harnesses in view. */
+function accountKey(accounts: Record<string, string>, adapters: string[]): string {
+  const visible = new Set(adapters);
+  return Object.entries(accounts)
+    .filter(([adapter]) => visible.has(adapter))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([adapter, profileId]) => `${adapter}=${profileId}`)
+    .join("\u0000");
 }
 
 function Metric({ label, value, hint }: { label: string; value: number | string; hint?: string }) {
@@ -110,6 +121,7 @@ export function ProjectDetail({
     projectId: string;
     allowed: string[];
     defaultHarness: string;
+    accounts: Record<string, string>;
   } | null>(null);
   const [harnessBusy, setHarnessBusy] = useState(false);
   const [harnessError, setHarnessError] = useState<string | null>(null);
@@ -138,6 +150,7 @@ export function ProjectDetail({
           projectId: project.id,
           allowed: Array.from(new Set(initialAllowed)),
           defaultHarness: harnessPolicy.defaultHarness ?? "",
+          accounts: { ...harnessPolicy.harnessAccounts },
         };
   const allowedHarnessSet = new Set(activeHarnessDraft.allowed);
   const configuredHarness =
@@ -149,9 +162,14 @@ export function ProjectDetail({
   const draftSorted = Array.from(allowedHarnessSet).sort();
   const harnessPolicyDirty =
     initialSorted.join("\u0000") !== draftSorted.join("\u0000") ||
-    (activeHarnessDraft.defaultHarness || "") !== (harnessPolicy.defaultHarness ?? "");
+    (activeHarnessDraft.defaultHarness || "") !== (harnessPolicy.defaultHarness ?? "") ||
+    accountKey(activeHarnessDraft.accounts, initialSorted) !== accountKey(harnessPolicy.harnessAccounts, initialSorted);
 
-  const updateHarnessDraft = (patch: { allowed?: string[]; defaultHarness?: string }) => {
+  const updateHarnessDraft = (patch: {
+    allowed?: string[];
+    defaultHarness?: string;
+    accounts?: Record<string, string>;
+  }) => {
     setHarnessDraft({ ...activeHarnessDraft, ...patch });
   };
 
@@ -159,10 +177,20 @@ export function ProjectDetail({
     const allowed = checked
       ? Array.from(new Set([...activeHarnessDraft.allowed, adapter]))
       : activeHarnessDraft.allowed.filter((entry) => entry !== adapter);
+    const accounts = { ...activeHarnessDraft.accounts };
+    if (!checked) delete accounts[adapter];
     updateHarnessDraft({
       allowed,
+      accounts,
       defaultHarness: !checked && activeHarnessDraft.defaultHarness === adapter ? "" : activeHarnessDraft.defaultHarness,
     });
+  };
+
+  const updateHarnessAccount = (adapter: string, profileId: string) => {
+    const accounts = { ...activeHarnessDraft.accounts };
+    if (profileId) accounts[adapter] = profileId;
+    else delete accounts[adapter];
+    updateHarnessDraft({ accounts });
   };
 
   const saveHarnessPolicy = async () => {
@@ -179,16 +207,28 @@ export function ProjectDetail({
       activeHarnessDraft.defaultHarness && allowed.includes(activeHarnessDraft.defaultHarness)
         ? activeHarnessDraft.defaultHarness
         : null;
+    // Keep an account only while its harness is allowed and the profile still
+    // exists. An offline harness is the exception: its profiles cannot be
+    // checked from here, so a temporary outage must not erase the assignment.
+    const accounts: Record<string, string> = {};
+    for (const [adapter, profileId] of Object.entries(activeHarnessDraft.accounts)) {
+      if (!allowed.includes(adapter)) continue;
+      const detected = harnesses.find((harness) => harness.adapter === adapter);
+      if (detected && !detected.profiles.some((profile) => profile.id === profileId)) continue;
+      accounts[adapter] = profileId;
+    }
     const configuration: Record<string, unknown> = {
       ...(project.configuration ?? {}),
       allowedHarnesses: allowed,
       defaultHarness,
+      harnessAccounts: accounts,
     };
     // Canonical keys only; the aliases above are accepted on read for older
     // configs so a save migrates them.
     delete configuration.harnesses;
     delete configuration.allowedAdapters;
     delete configuration.defaultAdapter;
+    delete configuration.accounts;
 
     setHarnessBusy(true);
     setHarnessError(null);
@@ -199,8 +239,8 @@ export function ProjectDetail({
       setHarnessError(res.error ?? "Could not save the harness assignment.");
       return;
     }
-    setHarnessDraft({ projectId: project.id, allowed, defaultHarness: defaultHarness ?? "" });
-    setHarnessNote("Harness assignment saved.");
+    setHarnessDraft({ projectId: project.id, allowed, defaultHarness: defaultHarness ?? "", accounts });
+    setHarnessNote("Harness and account assignment saved.");
     await store.refreshSnapshot();
   };
 
@@ -449,7 +489,7 @@ export function ProjectDetail({
                     <button
                       className="btn tiny"
                       disabled={harnessBusy}
-                      onClick={() => updateHarnessDraft({ allowed: [], defaultHarness: "" })}
+                      onClick={() => updateHarnessDraft({ allowed: [], defaultHarness: "", accounts: {} })}
                     >
                       Clear
                     </button>
@@ -465,21 +505,27 @@ export function ProjectDetail({
                 <div className="project-facet-grid">
                   {harnesses.map((harness) => {
                     const allowed = allowedHarnessSet.has(harness.adapter);
+                    const assignedAccount = activeHarnessDraft.accounts[harness.adapter] ?? "";
+                    const accountMissing =
+                      assignedAccount !== "" &&
+                      !harness.profiles.some((profile) => profile.id === assignedAccount);
                     return (
-                      <label
+                      <div
                         className="project-facet-card project-harness-card"
                         key={harness.id}
                         data-configured={configuredHarness === harness.adapter}
                         data-allowed={allowed}
                       >
                         <span className="project-facet-title">
-                          <input
-                            type="checkbox"
-                            checked={allowed}
-                            aria-label={`Allow ${harness.name} for this project`}
-                            onChange={(event) => toggleHarness(harness.adapter, event.target.checked)}
-                          />
-                          {harness.name}
+                          <label className="project-harness-toggle">
+                            <input
+                              type="checkbox"
+                              checked={allowed}
+                              aria-label={`Allow ${harness.name} for this project`}
+                              onChange={(event) => toggleHarness(harness.adapter, event.target.checked)}
+                            />
+                            <span>{harness.name}</span>
+                          </label>
                           {configuredHarness === harness.adapter ? <span className="tag">project default</span> : null}
                           {!allowed ? <span className="tag muted">not allowed</span> : null}
                         </span>
@@ -492,7 +538,31 @@ export function ProjectDetail({
                           {harness.profiles.length} config{harness.profiles.length === 1 ? "" : "s"} ·{" "}
                           {harness.instances.length} account{harness.instances.length === 1 ? "" : "s"}
                         </span>
-                      </label>
+                        {allowed && harness.profiles.length > 0 ? (
+                          <label className="project-harness-account">
+                            <span className="project-facet-meta">Account for this project</span>
+                            <select
+                              aria-label={`Account for ${harness.name} in this project`}
+                              value={accountMissing ? "" : assignedAccount}
+                              disabled={harnessBusy}
+                              onChange={(event) => updateHarnessAccount(harness.adapter, event.target.value)}
+                            >
+                              <option value="">Ambient — whatever is signed in</option>
+                              {harness.profiles.map((profile) => {
+                                const instance = harness.instances.find((row) => row.profileId === profile.id);
+                                const summary = usageSummary(instance?.usage);
+                                return (
+                                  <option key={profile.id} value={profile.id}>
+                                    {profile.name}
+                                    {summary ? ` — ${summary}` : ""}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          </label>
+                        ) : null}
+                        {accountMissing ? <span className="tag muted">assigned account is missing</span> : null}
+                      </div>
                     );
                   })}
                 </div>
@@ -549,7 +619,9 @@ export function ProjectDetail({
                 Only assigned harnesses are offered in the new-task composer for this project, and{" "}
                 <span className="mono">task.create</span> rejects any other harness. Auto-routing starts with
                 the project default, then falls back to another assigned harness detected on an online
-                runtime.
+                runtime. When a harness has an account selected here, new tasks that route to it use that
+                imported config instead of whatever is signed in ambiently; a worker can still pick a
+                different account for one task.
               </p>
             </section>
           </div>

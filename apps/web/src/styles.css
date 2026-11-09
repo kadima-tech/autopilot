@@ -2872,8 +2872,11 @@ a.pr-link:hover { text-decoration: underline; }
 .project-facet-title { display: flex; align-items: center; gap: 6px; color: var(--text); font-size: 12px; font-weight: 600; }
 .project-facet-sub { color: var(--dim); font-size: 10.5px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; }
 .project-facet-meta { color: var(--faint); font-size: 10px; }
-.project-harness-card { cursor: pointer; }
+.project-harness-card { cursor: default; }
 .project-harness-card[data-allowed="false"] { opacity: 0.62; }
+.project-harness-toggle { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.project-harness-account { display: flex; flex-direction: column; gap: 3px; margin-top: 3px; }
+.project-harness-account select { width: 100%; }
 .project-harness-card input[type="checkbox"] {
   width: auto;
   flex: none;

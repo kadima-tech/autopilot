@@ -1150,10 +1150,16 @@ export interface ProjectIntegrationView {
  * narrowed the fleet yet, so it keeps using every harness a runtime reports.
  * An explicit array — including an empty one — is the project's policy and is
  * enforced when a task is created.
+ *
+ * `harnessAccounts` pins an imported account (a harness profile) per adapter,
+ * so two projects can route the same harness through different signed-in
+ * identities. The map is keyed by the adapter — matching `allowedHarnesses` —
+ * because a project assigns one account per harness.
  */
 export interface ProjectHarnessPolicy {
   allowedHarnesses: string[] | null;
   defaultHarness: string | null;
+  harnessAccounts: Record<string, string>;
 }
 
 function projectConfiguration(configuration: unknown): Record<string, unknown> {
@@ -1180,19 +1186,41 @@ function stringList(value: unknown): string[] | null {
 }
 
 /**
+ * Read a per-harness account assignment map.
+ *
+ * Only string values survive: a malformed entry is ignored rather than
+ * disabling the project's whole harness policy. The `accounts` alias keeps a
+ * hand-edited config readable; saves write `harnessAccounts`.
+ */
+function stringMap(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const result: Record<string, string> = {};
+  for (const [rawKey, rawValue] of Object.entries(value)) {
+    const adapter = rawKey.trim();
+    if (!adapter || typeof rawValue !== "string") continue;
+    const profileId = rawValue.trim();
+    if (profileId) result[adapter] = profileId;
+  }
+  return result;
+}
+
+/**
  * Read the harness policy out of a project's free-form configuration.
  *
  * The old and alternate keys are accepted on read so a project created by an
  * earlier client (or a hand-edited config) still gets the expected assignment;
- * saves always write the canonical `allowedHarnesses`/`defaultHarness` pair.
+ * saves always write the canonical `allowedHarnesses`/`defaultHarness` pair and
+ * the `harnessAccounts` map.
  */
 export function projectHarnessPolicy(configuration: unknown): ProjectHarnessPolicy {
   const config = projectConfiguration(configuration);
   const rawAllowed = config.allowedHarnesses ?? config.harnesses ?? config.allowedAdapters;
   const rawDefault = config.defaultHarness ?? config.defaultAdapter;
+  const rawAccounts = config.harnessAccounts ?? config.accounts;
   return {
     allowedHarnesses: stringList(rawAllowed),
     defaultHarness: typeof rawDefault === "string" && rawDefault.trim() ? rawDefault.trim() : null,
+    harnessAccounts: stringMap(rawAccounts),
   };
 }
 
@@ -1206,6 +1234,17 @@ export function projectHarnessPolicy(configuration: unknown): ProjectHarnessPoli
 export function projectAllowsHarness(policy: ProjectHarnessPolicy, adapter: string): boolean {
   if (adapter === "scripted") return true;
   return policy.allowedHarnesses === null || policy.allowedHarnesses.includes(adapter);
+}
+
+/**
+ * The imported account (profile id) this project pins for an adapter.
+ *
+ * Null means the project has no per-account assignment and the runner keeps its
+ * existing behaviour: the task's own profile when one was chosen, otherwise the
+ * ambient config on the machine.
+ */
+export function projectHarnessAccount(policy: ProjectHarnessPolicy, adapter: string): string | null {
+  return policy.harnessAccounts?.[adapter] ?? null;
 }
 
 export interface ProjectView {

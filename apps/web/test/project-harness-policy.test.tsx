@@ -4,7 +4,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   projectAllowsHarness,
+  projectHarnessAccount,
   projectHarnessPolicy,
+  type HarnessInstance,
+  type HarnessProfile,
   type HarnessView,
   type ProjectView,
 } from "@autopilot/contracts";
@@ -12,7 +15,12 @@ import { NewTaskDialog } from "../src/components/NewTaskDialog";
 import { ProjectDetail } from "../src/components/ProjectDetail";
 import { store, type UiState } from "../src/lib/store";
 
-function harness(id: string, name: string, adapter: string): HarnessView {
+function harness(
+  id: string,
+  name: string,
+  adapter: string,
+  overrides: Partial<HarnessView> = {},
+): HarnessView {
   return {
     id,
     name,
@@ -31,6 +39,42 @@ function harness(id: string, name: string, adapter: string): HarnessView {
     instances: [],
     settingsFields: [],
     sandbox: null,
+    ...overrides,
+  };
+}
+
+function profile(id: string, harnessId: string, name: string): HarnessProfile {
+  return {
+    id,
+    harnessId,
+    name,
+    sourcePath: `/Users/me/.${harnessId}-${id}`,
+    configDirEnv: null,
+    fileCount: 3,
+    settings: {},
+    createdAt: "2026-11-09T10:00:00.000Z",
+  };
+}
+
+function instance(harnessId: string, profileId: string, name: string): HarnessInstance {
+  return {
+    id: `${harnessId}:profile:${profileId}`,
+    harnessId,
+    runtimeId: "runtime_1",
+    name,
+    account: "me@work.test",
+    configPath: `/Users/me/.${harnessId}-${profileId}`,
+    profileId,
+    usage: {
+      status: "ok",
+      allowance: "windowed",
+      subscription: "max",
+      plan: "Claude Max",
+      windows: [],
+      stale: false,
+      detail: null,
+      fetchedAt: "2026-11-09T10:00:00.000Z",
+    },
   };
 }
 
@@ -121,20 +165,31 @@ function state(overrides: Partial<UiState> = {}): UiState {
 }
 
 test("the project harness policy distinguishes unrestricted from an empty assignment", () => {
-  assert.deepEqual(projectHarnessPolicy(undefined), { allowedHarnesses: null, defaultHarness: null });
-  assert.deepEqual(projectHarnessPolicy({}), { allowedHarnesses: null, defaultHarness: null });
+  assert.deepEqual(projectHarnessPolicy(undefined), {
+    allowedHarnesses: null,
+    defaultHarness: null,
+    harnessAccounts: {},
+  });
+  assert.deepEqual(projectHarnessPolicy({}), {
+    allowedHarnesses: null,
+    defaultHarness: null,
+    harnessAccounts: {},
+  });
   assert.deepEqual(projectHarnessPolicy({ allowedHarnesses: [] }), {
     allowedHarnesses: [],
     defaultHarness: null,
+    harnessAccounts: {},
   });
   assert.deepEqual(projectHarnessPolicy({ allowedHarnesses: ["claude", "claude", " codex "] }), {
     allowedHarnesses: ["claude", "codex"],
     defaultHarness: null,
+    harnessAccounts: {},
   });
   // Older clients wrote `harnesses`; it is read but saved canonically.
   assert.deepEqual(projectHarnessPolicy({ harnesses: ["opencode"], defaultAdapter: "opencode" }), {
     allowedHarnesses: ["opencode"],
     defaultHarness: "opencode",
+    harnessAccounts: {},
   });
 
   const unrestricted = projectHarnessPolicy({});
@@ -144,6 +199,20 @@ test("the project harness policy distinguishes unrestricted from an empty assign
   assert.equal(projectAllowsHarness(restricted, "codex"), false);
   // The deterministic adapter is not an external harness and stays available.
   assert.equal(projectAllowsHarness(restricted, "scripted"), true);
+});
+
+test("the project harness policy reads per-harness account assignments", () => {
+  const policy = projectHarnessPolicy({
+    harnessAccounts: { claude: " prof_work ", codex: "  ", " ": "prof_ignored", grok: 42 },
+  });
+  assert.deepEqual(policy.harnessAccounts, { claude: "prof_work" });
+  assert.equal(projectHarnessAccount(policy, "claude"), "prof_work");
+  assert.equal(projectHarnessAccount(policy, "codex"), null);
+
+  // The `accounts` alias keeps a hand-edited config readable.
+  assert.deepEqual(projectHarnessPolicy({ accounts: { codex: "prof_codex" } }).harnessAccounts, {
+    codex: "prof_codex",
+  });
 });
 
 test("the project harness tab assigns harnesses and shows the project default", () => {
@@ -199,4 +268,59 @@ test("a project with no assigned harnesses says so in the composer", () => {
   assert.equal(html.includes(">Claude Code v1.0.0<"), false);
   assert.equal(html.includes(">Codex v1.0.0<"), false);
   assert.match(html, /This project has no harness assigned yet/);
+});
+
+test("the project harness tab can pin an account per harness", () => {
+  const work = profile("prof_work", "claude", "Work account");
+  const view = state({
+    harnesses: [
+      harness("claude", "Claude Code", "claude", {
+        profiles: [work],
+        instances: [instance("claude", "prof_work", "Work account")],
+      }),
+      harness("codex", "Codex", "codex"),
+    ],
+  });
+  const configured = project({
+    configuration: {
+      allowedHarnesses: ["claude", "codex"],
+      defaultHarness: "claude",
+      harnessAccounts: { claude: "prof_work" },
+    },
+  });
+  const html = renderToStaticMarkup(
+    createElement(ProjectDetail, { state: view, project: configured, initialTab: "harnesses" }),
+  );
+
+  assert.match(html, /Account for Claude Code in this project/);
+  assert.match(html, /<option value="prof_work" selected="">Work account/);
+  // Only Claude has an imported account, so Codex has no account picker.
+  assert.equal((html.match(/Account for .* in this project/g) ?? []).length, 1);
+});
+
+test("the new-task composer starts on the project's account for the harness", () => {
+  const work = profile("prof_work", "claude", "Work account");
+  const configured = project({
+    configuration: {
+      allowedHarnesses: ["claude"],
+      defaultHarness: "claude",
+      harnessAccounts: { claude: "prof_work" },
+    },
+  });
+  const view = state({
+    projects: [configured],
+    harnesses: [
+      harness("claude", "Claude Code", "claude", {
+        profiles: [work],
+        instances: [instance("claude", "prof_work", "Work account")],
+      }),
+    ],
+  });
+  store.state = view;
+  const html = renderToStaticMarkup(createElement(NewTaskDialog, { state: view }));
+
+  assert.match(html, /id="task-profile"/);
+  assert.match(html, /<option value="prof_work" selected="">Work account/);
+  assert.match(html, /This project assigns this account to Claude Code\./);
+  assert.match(html, /<option value="">Ambient config \(whatever is on the machine\)<\/option>/);
 });

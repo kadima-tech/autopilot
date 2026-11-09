@@ -34,7 +34,7 @@ function serviceWithRuntimes(runtimes: unknown[]): CommandService {
 function choose(
   service: CommandService,
   requestedAdapter: string | undefined,
-  policy: ProjectHarnessPolicy,
+  policy: Partial<ProjectHarnessPolicy>,
 ): Promise<Route> {
   const privateService = service as unknown as {
     chooseRouting(
@@ -43,10 +43,19 @@ function choose(
       policy?: ProjectHarnessPolicy,
     ): Promise<Route>;
   };
-  return privateService.chooseRouting(requestedAdapter, undefined, policy);
+  return privateService.chooseRouting(requestedAdapter, undefined, {
+    allowedHarnesses: null,
+    defaultHarness: null,
+    harnessAccounts: {},
+    ...policy,
+  });
 }
 
-const unrestricted: ProjectHarnessPolicy = { allowedHarnesses: null, defaultHarness: null };
+const unrestricted: ProjectHarnessPolicy = {
+  allowedHarnesses: null,
+  defaultHarness: null,
+  harnessAccounts: {},
+};
 
 test("auto-routing only considers harnesses assigned to the project", async () => {
   const service = serviceWithRuntimes([runtime(["opencode", "claude"])]);

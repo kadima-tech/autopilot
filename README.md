@@ -255,9 +255,11 @@ management surface:
   assigning a repository from another project.
 * **Harnesses**, **Integrations**, **Rules** and **Skills** are the extension points for
   project-level policy. The Harnesses tab assigns which detected harnesses the project
-  may use and picks its default; the new-task composer and `task.create` both honour
-  that assignment. Forge providers are read from the runtime snapshot, and rules and
-  skills will land in these panels without changing the page shell.
+  may use, picks its default, and can pin an imported account per harness (for example a
+  work Claude subscription for one project and a personal one for another); the new-task
+  composer and `task.create` both honour that assignment. Forge providers are read from
+  the runtime snapshot, and rules and skills will land in these panels without changing
+  the page shell.
 * **Project settings** edits the name, description, stage and repository collection.
 
 The stage is stored on the project row (`stage`, defaulting to `active` for existing
@@ -679,6 +681,13 @@ per-directory keychain item Claude Code stores (`Claude Code-credentials` for
 `~/.claude`, `Claude Code-credentials-<sha256(dir)[:8]>` otherwise). Runs using an
 imported profile link that same directory's credentials into the run, so selecting
 a work profile cannot silently use the personal login.
+
+A project can pin one imported account per harness on its **Harnesses** tab. Tasks
+that route to that harness start on the pinned account, even when the caller did not
+send a `profileId`; `task.create` rejects a task when the pinned profile has been
+deleted or belongs to another harness instead of falling back to the ambient
+sign-in. An explicit per-task account still wins, and retries keep the account the
+task was created with.
 
 | Harness | Subscription | Allowance |
 |---|---|---|
