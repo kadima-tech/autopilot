@@ -233,6 +233,8 @@ export interface UiState {
   harnessOpen: string | null;
   error: string | null;
   banner: string | null;
+  /** A board operation that failed and was rolled back; shown on the board. */
+  boardError: string | null;
 }
 
 const initial: UiState = {
@@ -282,6 +284,7 @@ const initial: UiState = {
   harnessOpen: null,
   error: null,
   banner: null,
+  boardError: null,
 };
 
 type Listener = () => void;
@@ -643,18 +646,21 @@ export class Store {
    * Move a card to a column and position.
    *
    * The list is updated before the request so a drag does not snap back while
-   * the round trip finishes. A rejected command re-reads the board, which is
-   * the only safe recovery when another window changed the same column.
+   * the round trip finishes. A rejected command restores the pre-move board and
+   * reports why, so a failure never leaves a status on screen that the server
+   * refused. The read-back that follows is the safe recovery when another
+   * window changed the same column.
    */
-  reorderProjectTask(
+  async reorderProjectTask(
     taskId: string,
     status: ProjectTaskStatus,
     beforeId?: string | null,
     afterId?: string | null,
-  ) {
+  ): Promise<{ ok: boolean; error?: string }> {
     const moving = this.projectTask(taskId);
-    if (!moving) return;
+    if (!moving) return { ok: false, error: "Unknown planning task" };
 
+    const previousTasks = this.state.projectTasks;
     const destination = this.state.projectTasks
       .filter((task) => task.status === status && task.id !== taskId)
       .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt));
@@ -674,30 +680,40 @@ export class Store {
       }
       return task;
     });
-    this.set({ projectTasks: sortProjectTasks(next) });
+    this.set({ projectTasks: sortProjectTasks(next), boardError: null });
 
-    void fetch("/api/commands", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-idempotency-key": crypto.randomUUID() },
-      body: JSON.stringify({ type: "projectTask.reorder", payload: { taskId, status, taskIds: ordered } }),
-    })
-      .then(async (res) => {
-        const body = await res.json().catch(() => null);
-        if (!res.ok || !body?.ok) {
-          await this.refreshProjectTasks();
-          return;
-        }
-        const result = body.result ?? {};
-        if (typeof result.startError === "string" && result.startError) {
-          this.set({ banner: result.startError });
-        } else if (result.started === true) {
-          this.set({ banner: "Ticket claimed and an agent was started for this card." });
-        }
-        // The command updates the board through SSE, but re-reading makes the
-        // new workstream/assignee visible even if that hint is missed.
+    const restore = (message: string) => this.set({ projectTasks: previousTasks, boardError: message });
+
+    try {
+      const res = await fetch("/api/commands", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-idempotency-key": crypto.randomUUID() },
+        body: JSON.stringify({ type: "projectTask.reorder", payload: { taskId, status, taskIds: ordered } }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body?.ok) {
+        const detail =
+          typeof body?.error === "string" && body.error ? body.error : "The board changed before the move was saved.";
+        restore(`Could not move the card. ${detail}`);
         await this.refreshProjectTasks();
-      })
-      .catch(() => void this.refreshProjectTasks());
+        return { ok: false, error: detail };
+      }
+      const result = body.result ?? {};
+      if (typeof result.startError === "string" && result.startError) {
+        this.set({ banner: result.startError });
+      } else if (result.started === true) {
+        this.set({ banner: "Ticket claimed and an agent was started for this card." });
+      }
+      // The command updates the board through SSE, but re-reading makes the
+      // new workstream/assignee visible even if that hint is missed.
+      await this.refreshProjectTasks();
+      return { ok: true };
+    } catch {
+      const message = "Could not save the move. The board was restored.";
+      restore(message);
+      await this.refreshProjectTasks();
+      return { ok: false, error: message };
+    }
   }
 
   /** Refresh the board when a running workstream changes its result. */
