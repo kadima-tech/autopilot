@@ -179,7 +179,7 @@ export class CommandService {
           return result;
         }
         case "projectTask.update": {
-          const result = await this.updateProjectTask(input.payload);
+          const result = await this.updateProjectTask(input.payload, !actorId.startsWith("planning:"));
           if (result.ok) this.boardChanged();
           return result;
         }
@@ -2156,7 +2156,7 @@ export class CommandService {
     };
   }
 
-  private async updateProjectTask(payload: Record<string, any>): Promise<CommandResult> {
+  private async updateProjectTask(payload: Record<string, any>, allowAutoStart = true): Promise<CommandResult> {
     const task = await this.db.one<Row>(`select * from project_tasks where id = $1`, [payload.taskId]);
     if (!task) return { ok: false, error: "Unknown planning task" };
 
@@ -2229,7 +2229,7 @@ export class CommandService {
     // starts work. The sync engine writes the same column without calling this
     // method, which is what keeps an external Linear move from starting a run.
     const start =
-      status === "in_progress" && previousStatus !== "in_progress"
+      allowAutoStart && status === "in_progress" && previousStatus !== "in_progress"
         ? await this.autoStartProjectTask(payload.taskId)
         : null;
 
@@ -3132,7 +3132,7 @@ export class CommandService {
   /** Update the running checkout, but never underneath active work. */
   private async applyAppUpdate(): Promise<CommandResult> {
     const active = await this.db.one<Row>(
-      `select count(*)::int as n from runs where status in ('queued','leased','running')`,
+      `select ((select count(*) from runs where status in ('queued','leased','running')) + (select count(*) from planning_turns where status in ('queued','running')))::int as n`,
     );
     const count = Number(active?.n ?? 0);
     if (count > 0) {

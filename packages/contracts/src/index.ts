@@ -2171,6 +2171,8 @@ export interface Snapshot {
  * any harness with a shell can use them, regardless of whether it supports MCP.
  */
 export interface AgentToolAccess {
+  /** Project-scoped PM tools; never available to code runs. */
+  planningUrl?: string;
   /**
    * Endpoint that accepts a pull-request title and description. Null when the
    * repository has no review remote; the prompt then never advertises a PR.
@@ -2208,6 +2210,9 @@ export type WorkerHello = {
 };
 
 export type WorkerToControl =
+  | { type: "planning.heartbeat"; runId: string; leaseId: string; epoch: number }
+  | { type: "planning.event"; runId: string; leaseId: string; epoch: number; event: { type: string; payload: unknown } }
+  | { type: "planning.complete"; runId: string; leaseId: string; epoch: number; status: "completed" | "failed" | "cancelled"; summary?: string; error?: string }
   | WorkerHello
   | { type: "heartbeat"; runId: string; leaseId: string; epoch: number }
   | {
@@ -2250,6 +2255,8 @@ export type ControlToWorker =
     }
   | {
       type: "lease";
+      /** PM turns have a scratch directory, no code branch, and no git finalization. */
+      purpose?: "planning";
       leaseId: string;
       epoch: number;
       runId: string;
@@ -2296,3 +2303,5 @@ export type ControlToWorker =
     }
   | { type: "cancel"; runId: string }
   | { type: "error"; message: string };
+
+export * from "./planning";

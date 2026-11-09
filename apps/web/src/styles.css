@@ -2942,3 +2942,94 @@ a.pr-link:hover { text-decoration: underline; }
   cursor: pointer;
 }
 .board-more:hover { border-color: var(--accent); color: var(--text); }
+
+
+/* Planning project room: the Engineering shell and type scale, without a sidebar. */
+.planning-room { display:grid; min-width:0; min-height:0; overflow:hidden; }
+.planning-conversation { display:flex; flex-direction:column; min-width:0; min-height:0; position:relative; }
+.planning-conversation .detail-title { display:flex; align-items:center; gap:8px; }
+.planning-conversation .detail-sub { flex-wrap:wrap; }
+.planning-policy { font-size:11.5px; color:var(--dim); padding:0; }
+.planning-policy:hover { color:var(--text); }
+.planning-transcript { flex:1; min-height:0; overflow:auto; padding:20px; }
+.planning-user-message { font-size:12.5px; line-height:1.55; margin:0 0 22px 38px; padding:10px 12px; border:1px solid var(--line); border-radius:6px; background:var(--panel-2); overflow-wrap:anywhere; }
+.planning-agent-message { margin-bottom:22px; overflow-wrap:anywhere; }
+.planning-message-label { display:block; font-size:10px; color:var(--faint); letter-spacing:.4px; margin-bottom:9px; }
+.planning-welcome { max-width:600px; margin:25px auto; }
+.planning-welcome h2 { font-size:16px; margin-bottom:10px; }
+.planning-welcome p { color:var(--dim); line-height:1.6; }
+.planning-prompts { display:flex; flex-wrap:wrap; gap:7px; margin:17px 0; }
+.planning-composer { padding:12px 20px; background:var(--panel); border-top:1px solid var(--line); }
+.planning-composer textarea { width:100%; min-height:62px; max-height:200px; resize:vertical; font-size:12.5px; line-height:1.55; }
+.planning-composer>div { display:flex; align-items:center; gap:8px; margin-top:8px; flex-wrap:wrap; }
+.planning-composer .hint { font-size:10px; }
+.planning-context { min-width:0; min-height:0; overflow:auto; background:var(--panel); }
+.planning-context>header { position:sticky; top:0; background:var(--panel); z-index:1; padding:14px 14px 0; border-bottom:1px solid var(--line); }
+.planning-context>header strong { font-size:12.5px; }
+.planning-context>header .tabs-strip { margin-top:7px; }
+.planning-context>header .tabs-strip button { font-size:11.5px; padding-left:8px; padding-right:8px; }
+.planning-focus-reason { display:flex; align-items:flex-start; gap:7px; padding:10px 14px; font-size:11px; line-height:1.5; color:var(--dim); background:var(--panel-2); border-bottom:1px solid var(--line); }
+.planning-focus-reason svg { flex:none; margin-top:2px; color:var(--accent); }
+.planning-focus-suggestion { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:9px 20px; border-bottom:1px solid var(--line); font-size:11.5px; color:var(--dim); }
+.planning-focus-link,.planning-action-link { display:flex; align-items:center; gap:7px; text-align:left; font-size:11.5px; line-height:1.5; color:var(--accent); padding:6px 0; margin-bottom:9px; }
+.planning-action-link { color:var(--dim); }
+.planning-progress { display:flex; gap:8px; align-items:center; font-size:11.5px; color:var(--dim); margin:15px 0; }
+.planning-error { display:flex; align-items:center; gap:8px; padding:10px 15px; font-size:12px; line-height:1.5; color:var(--red); background:#281b1a; overflow-wrap:anywhere; }
+.planning-actions { padding:13px; }
+.planning-actions>article { border:1px solid var(--line); border-radius:6px; margin-bottom:12px; padding:12px; overflow-wrap:anywhere; }
+.planning-actions>article[data-focused=true],.planning-worker-list>article[data-focused=true] { border-color:var(--accent); background:var(--panel-2); }
+.planning-actions>article>strong { display:block; font-size:12.5px; margin:9px 0; line-height:1.5; }
+.planning-actions>article>p { font-size:11.5px; line-height:1.6; color:var(--dim); margin:8px 0; }
+.planning-actions article>.row { flex-wrap:wrap; }
+.planning-actions details { margin:10px 0; font-size:11.5px; }
+.planning-actions summary,.planning-context-summary summary { cursor:pointer; color:var(--dim); margin-bottom:8px; }
+.planning-context-summary { padding:0 14px 14px; font-size:11.5px; }
+.planning-history { position:absolute; top:57px; left:20px; z-index:5; width:min(320px,calc(100% - 40px)); max-height:70%; overflow:auto; background:var(--panel-2); border:1px solid var(--line); border-radius:6px; padding:10px; box-shadow:0 12px 35px #0008; }
+.planning-history>.row { padding:3px 0 8px; }
+.planning-history>button:not(.btn) { display:flex; width:100%; justify-content:space-between; gap:10px; text-align:left; padding:9px 7px; font-size:12px; border-radius:4px; }
+.planning-history>button:hover,.planning-history>button[data-active=true] { background:var(--panel-3); }
+.planning-history small { color:var(--faint); white-space:nowrap; font-size:10px; }
+.planning-history>.btn { margin-top:9px; }
+.planning-activity>div { border-bottom:1px solid var(--line-soft); padding:10px 0; display:flex; flex-direction:column; gap:5px; font-size:12px; }
+.planning-activity small,.planning-activity time { color:var(--faint); font-size:10.5px; }
+.planning-mini-board,.planning-worker-list,.planning-task-context { padding:14px; }
+.planning-mini-board>section { border-top:1px solid var(--line-soft); margin-top:14px; padding-top:12px; }
+.planning-mini-board h3 { display:flex; align-items:center; gap:7px; font-size:12px; margin-bottom:8px; }
+.planning-mini-board section>button { display:block; width:100%; text-align:left; padding:10px; background:var(--panel-2); border:1px solid var(--line); border-radius:5px; margin:7px 0; }
+.planning-mini-board strong { font-size:12px; font-weight:500; }
+.planning-mini-board small { display:block; margin-top:5px; font-size:10.5px; color:var(--faint); }
+.planning-worker-list>article,.planning-task-context>article { border:1px solid var(--line); padding:12px; border-radius:5px; margin-bottom:12px; }
+.planning-worker-list article>strong { display:block; font-size:12.5px; margin:10px 0; line-height:1.5; }
+.planning-worker-attention { color:var(--amber); font-size:11.5px; line-height:1.5; }
+.planning-task-context h2 { font-size:15px; line-height:1.5; margin:14px 0; }
+.planning-task-context h3 { margin:20px 0 10px; font-size:12px; }
+.planning-task-context>.row { flex-wrap:wrap; margin:12px 0; }
+.planning-modal { max-width:600px; }
+.planning-modal .modal-body>input { width:100%; margin:8px 0 12px; }
+.planning-modal p { line-height:1.6; }
+.planning-policy-option { display:flex; gap:10px; align-items:flex-start; padding:13px 0; border-bottom:1px solid var(--line); }
+.planning-policy-option input { margin-top:3px; }
+.planning-policy-option strong { font-size:12.5px; }
+.planning-policy-option small { display:block; margin-top:6px; color:var(--dim); font-size:11.5px; line-height:1.6; }
+.planning-project-picker { display:flex; flex-direction:column; align-items:center; justify-content:center; padding:30px; min-height:0; overflow:auto; }
+.planning-project-picker>svg { color:var(--faint); }
+.planning-project-picker h2 { font-size:18px; margin:15px 0 8px; }
+.planning-project-picker p { color:var(--dim); text-align:center; line-height:1.6; }
+.planning-project-picker>div { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; max-width:700px; margin:20px 0; }
+.planning-board-expanded { display:flex; flex-direction:column; min-height:0; overflow:hidden; }
+.planning-board-expanded>.btn { align-self:flex-start; margin:10px 16px; }
+.planning-board-expanded>.board-view { flex:1; min-height:0; }
+@media(max-width:760px) {
+  .planning-room { display:flex!important; flex-direction:column; overflow:auto; }
+  .planning-conversation { flex:none; min-height:500px; height:70vh; }
+  .planning-room>.pane-resizer { display:none; }
+  .planning-context { min-height:320px; max-height:65vh; border-top:1px solid var(--line); flex:none; }
+  .planning-composer { padding:12px 14px; }
+  .planning-transcript { padding:16px 14px; }
+}
+
+.planning-room .grow { flex:1; min-width:0; }
+.planning-room .row { display:flex; align-items:center; gap:8px; width:auto; padding:0; border:0; text-align:initial; }
+.planning-room .row:hover { background:none; }
+
+.planning-history-page { display:flex; align-items:center; gap:10px; margin-bottom:12px; }

@@ -32,6 +32,11 @@ export async function git(cwd: string, ...args: string[]): Promise<string> {
  * every run worktree of the workstream resolves to the same place.
  */
 export async function sessionHome(ctx: AdapterContext, name: string): Promise<string> {
+  if (ctx.purpose === "planning") {
+    const dir = path.join(ctx.worktree, ".autopilot", name);
+    await mkdir(dir, { recursive: true });
+    return dir;
+  }
   const raw = await git(ctx.worktree, "rev-parse", "--git-common-dir");
   const commonDir = path.isAbsolute(raw) ? raw : path.resolve(ctx.worktree, raw);
   const scope = String(ctx.workstreamId ?? ctx.runId).replace(/[^A-Za-z0-9_-]/g, "");
@@ -229,6 +234,7 @@ export async function finalizeRun(
   ctx: AdapterContext,
   options: { lastText: string; toolCalls: number; fallbackSummary: string },
 ): Promise<AdapterResult> {
+  if (ctx.purpose === "planning") return { summary: options.lastText || options.fallbackSummary };
   ctx.emit("run.progress", { message: "Committing harness changes", step: 2, total: 3 });
 
   // `.autopilot/` is the agents' scratch area for sub-worktrees (see the PR
@@ -266,9 +272,10 @@ export async function finalizeRun(
  * harnesses with a single message channel get both in one string.
  */
 export { AUTOPILOT_RULES, buildSystemPrompt, buildTaskPrompt, IMAGE_TOOL_PROMPT } from "./prompt";
-import { AUTOPILOT_RULES, IMAGE_TOOL_PROMPT } from "./prompt";
+import { AUTOPILOT_RULES, IMAGE_TOOL_PROMPT, buildPlanningPrompt } from "./prompt";
 
 export function buildPrompt(ctx: AdapterContext): string {
+  if (ctx.purpose === "planning") return buildPlanningPrompt(ctx);
   return [
     AUTOPILOT_RULES,
     "",

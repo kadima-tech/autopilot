@@ -38,7 +38,7 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
   const prompt = buildTaskPrompt(ctx);
   // Claude can take the Autopilot rules as a real system prompt, so the task
   // message stays clean and the rules still lead the session.
-  const systemPrompt = buildSystemPrompt();
+  const systemPrompt = buildSystemPrompt(ctx);
   // Approvals are decided by the control plane before the run starts. A stored
   // profile may still carry an old interactive preset (manual/auto); ignore it
   // rather than queueing a run that can only stop for a prompt nobody can see.
@@ -86,7 +86,7 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
     ...(ctx.profile?.sourcePath ? [] : [{ from: path.join(credentialSource, "settings.json") }]),
   ];
   const { home } = await isolatedHome(ctx, "claude-home", credentials);
-  const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile) : {};
+  const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile, ctx.purpose) : {};
   const toolEnv = await agentToolEnv(ctx);
   const configDir = profileEnv.CLAUDE_CONFIG_DIR ?? home;
   const linked = await linkInto(configDir, credentials);

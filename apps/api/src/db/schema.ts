@@ -313,6 +313,34 @@ create table if not exists app_settings (
   value       jsonb not null,
   updated_at  timestamptz not null default now()
 );
+
+-- PM conversations are planning state, never code branches or pull requests.
+create table if not exists planning_conversations (
+ id text primary key, project_id text not null references projects(id) on delete cascade,
+ title text not null, created_at timestamptz not null default now(), updated_at timestamptz not null default now()
+);
+create index if not exists planning_conversations_project on planning_conversations(project_id, updated_at);
+create table if not exists planning_turns (
+ id text primary key, conversation_id text not null references planning_conversations(id) on delete cascade,
+ request_key text not null, status text not null default 'queued', adapter text not null, model text not null,
+ runtime_id text, lease_id text, token text, epoch integer not null default 0, expires_at timestamptz,
+ error text, created_at timestamptz not null default now(), finished_at timestamptz,
+ unique(conversation_id,request_key)
+);
+create unique index if not exists planning_one_active_turn on planning_turns(conversation_id) where status in ('queued','running');
+create table if not exists planning_events (
+ seq bigserial primary key, conversation_id text not null references planning_conversations(id) on delete cascade,
+ turn_id text references planning_turns(id), type text not null, payload jsonb not null,
+ created_at timestamptz not null default now()
+);
+create index if not exists planning_events_conversation on planning_events(conversation_id,seq);
+create table if not exists planning_actions (
+ id text primary key, conversation_id text not null references planning_conversations(id) on delete cascade,
+ turn_id text not null references planning_turns(id), request_key text not null,
+ action jsonb not null, reason text not null, expected_updated_at timestamptz,
+ status text not null default 'pending', result jsonb, created_at timestamptz not null default now(),
+ unique(conversation_id,request_key)
+);
 `;
 
 /**

@@ -14,6 +14,8 @@ import { TerminalManager } from "./domain/terminals";
 import { WorkerHub } from "./domain/worker-hub";
 import { registerRoutes } from "./routes";
 import { ensureSeed } from "./seed";
+import { PlanningService } from "./domain/planning";
+import { registerPlanningRoutes } from "./planning-routes";
 
 const DATA_DIR = path.resolve(process.env.DATA_DIR ?? ".data");
 const PORT = Number(process.env.PORT ?? 3001);
@@ -31,7 +33,9 @@ async function main() {
     },
   });
   const apiBaseUrl = process.env.AUTOPILOT_API_URL ?? `http://127.0.0.1:${PORT}`;
-  const hub = new WorkerHub(db, store, commands, repos, apiBaseUrl);
+  const planning = new PlanningService(db, store, commands, DATA_DIR, apiBaseUrl);
+  await planning.recover();
+  const hub = new WorkerHub(db, store, commands, repos, apiBaseUrl, planning);
   commands.attachHub(hub);
 
   // No worker can survive a platform restart: every lease was in memory. Close
@@ -70,6 +74,7 @@ async function main() {
   const app = Fastify({ logger: false, bodyLimit: 24 * 1024 * 1024 });
   await app.register(cors, { origin: true, exposedHeaders: ["x-idempotency-key"] });
   registerRoutes(app, { db, store, commands, repos, updates, changes, terminals });
+  registerPlanningRoutes(app, planning, hub);
 
   await app.listen({ port: PORT, host: "127.0.0.1" });
   hub.attach(app.server);

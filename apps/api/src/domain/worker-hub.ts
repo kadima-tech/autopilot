@@ -1,5 +1,6 @@
 import type { Server } from "node:http";
 import { randomUUID } from "node:crypto";
+import type { PlanningService } from "./planning";
 import { WebSocket, WebSocketServer } from "ws";
 import type { AgentToolAccess, ControlToWorker, DetectedSandbox, EventInput, WorkerToControl } from "@autopilot/contracts";
 import { parseEvent } from "@autopilot/contracts";
@@ -73,7 +74,7 @@ export class WorkerHub {
    * in-memory lease-expiry check while a lease is actually held.
    */
   private readonly onStoreMessage = (msg: StreamMessage) => {
-    if (msg.kind === "event" && msg.event.type === "run.queued") this.wake();
+    if ((msg.kind === "event" && msg.event.type === "run.queued") || msg.kind === "planning") this.wake();
   };
 
   constructor(
@@ -83,6 +84,7 @@ export class WorkerHub {
     private repos: RepoManager,
     /** Base URL a worker on this machine can reach the control plane on. */
     private apiBaseUrl = process.env.AUTOPILOT_API_URL ?? "http://127.0.0.1:3001",
+    private planning?: PlanningService,
   ) {}
 
   attach(server: Server) {
@@ -124,6 +126,14 @@ export class WorkerHub {
       void this.tick();
     }, delayMs);
     this.timer.unref?.();
+  }
+
+  cancelPlanningRun(runId: string, runtimeId: string | null) {
+    if (runtimeId) {
+      const entry = this.sockets.get(runtimeId);
+      if (entry) { this.send(entry.ws, { type: "cancel", runId }); entry.active = Math.max(0, entry.active - 1); }
+    }
+    this.wake();
   }
 
   cancelRun(runId: string) {
@@ -210,7 +220,7 @@ export class WorkerHub {
           this.sockets.set(msg.runtimeId, {
             runtimeId: msg.runtimeId,
             ws,
-            active: existing?.active ?? 0,
+            active: existing?.active ?? (this.planning?.activeForRuntime(msg.runtimeId) ?? 0),
             max: maxConcurrentFor(msg.capabilities as Record<string, unknown>),
           });
           this.send(ws, { type: "hello.ok", runtimeId: msg.runtimeId, heartbeatMs: HEARTBEAT_MS });
@@ -271,6 +281,16 @@ export class WorkerHub {
           lease.expiresAt = Date.now() + LEASE_TTL_MS;
           await this.db.rows(`update leases set expires_at = now() + interval '60 seconds' where id = $1`, [lease.leaseId]);
           await this.db.rows(`update runtimes set last_seen = now() where id = $1`, [runtimeId]);
+          return;
+        }
+
+        if (msg.type === "planning.heartbeat" || msg.type === "planning.event" || msg.type === "planning.complete") {
+          if (!runtimeId || !this.planning) throw new Error("PM runtime is not registered");
+          if (await this.planning.handle(runtimeId, msg)) {
+            const entry = this.sockets.get(runtimeId);
+            if (entry) entry.active = Math.max(0, entry.active - 1);
+            this.wake();
+          }
           return;
         }
 
@@ -363,6 +383,11 @@ export class WorkerHub {
     this.ticking = true;
     try {
       if (this.leases.size > 0) await this.expireLeases();
+      for (const runtimeId of await this.planning?.expire() ?? []) {
+        const entry = this.sockets.get(runtimeId);
+        if (entry) entry.active = Math.max(0, entry.active - 1);
+        this.dispatchPending = true;
+      }
       if (this.dispatchPending) {
         this.dispatchPending = false;
         // Drain every idle worker; stop as soon as the queue or fleet is empty.
@@ -376,7 +401,7 @@ export class WorkerHub {
       this.ticking = false;
     }
     if (this.stopped) return;
-    if (this.leases.size > 0) this.schedule(1000);
+    if (this.leases.size > 0 || this.planning?.activeCount) this.schedule(1000);
     else if (this.dispatchPending) this.schedule(0);
   }
 
@@ -447,8 +472,15 @@ export class WorkerHub {
       slots.push({ entry, adapters: (runtime?.capabilities?.adapters as string[]) ?? [] });
     }
 
+    // PM turns use the same advertised runtime slots as engineering work.
+    let planningStarted = false;
+    for (const { entry, adapters } of slots) {
+      if (entry.active >= entry.max || !this.planning) continue;
+      const lease = await this.planning.lease(entry.runtimeId, adapters);
+      if (lease) { entry.active += 1; this.send(entry.ws, lease); planningStarted = true; }
+    }
     const capacity = slots.reduce((total, slot) => total + (slot.entry.max - slot.entry.active), 0);
-    if (capacity <= 0) return false;
+    if (capacity <= 0) return planningStarted;
 
     // One run per workstream: two runs on the same branch would race the
     // fast-forward back into the workstream home, and the later one would review
@@ -504,7 +536,7 @@ export class WorkerHub {
       this.inFlight.delete(run.id);
     }
 
-    return started > 0;
+    return started > 0 || planningStarted;
   }
 
   private async grant(worker: { runtimeId: string; ws: WebSocket }, run: Row) {

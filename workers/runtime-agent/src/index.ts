@@ -1,4 +1,6 @@
 import os from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import WebSocket from "ws";
 import { runAntigravity } from "./adapters/antigravity";
 import { runClaude } from "./adapters/claude";
@@ -55,18 +57,17 @@ function send(msg: Record<string, unknown>) {
 
 async function handleLease(msg: any) {
   const { runId, workstreamId, leaseId, epoch, adapter, model, task, workspace, profile, tools, resumeSessionId } = msg;
+  const planning = msg.purpose === "planning";
   const controller = new AbortController();
   active.set(runId, controller);
 
   const heartbeat = setInterval(() => {
-    send({ type: "heartbeat", runId, leaseId, epoch });
+    send({ type: planning ? "planning.heartbeat" : "heartbeat", runId, leaseId, epoch });
   }, HEARTBEAT_MS);
 
   const emit = (type: string, payload: Record<string, unknown>) => {
-    // Bound the payload before it crosses the socket: a harness can put a whole
-    // build log or file into one tool result, and serialising that twice (once
-    // here, once in the control plane) is avoidable memory pressure.
-    send({ type: "event", runId, leaseId, epoch, event: { type, payload: capEventPayload(type, payload) } });
+    // Preserve the worker's bounded event transport for PM and code runs alike.
+    send({ type: planning ? "planning.event" : "event", runId, leaseId, epoch, event: { type, payload: capEventPayload(type, payload) } });
   };
 
   log(`lease ${runId} adapter=${adapter} worktree=${workspace?.path || "(none)"}`);
@@ -76,7 +77,15 @@ async function handleLease(msg: any) {
     if (!adapterFn) throw new Error(`unsupported adapter: ${adapter}`);
     if (!workspace?.path) throw new Error("control plane did not provide a worktree");
 
+    let adapterTask=task;
+    if (planning) {
+      await mkdir(workspace.path, { recursive: true });
+      const contextPath=path.join(workspace.path,"project-context.txt");
+      await writeFile(contextPath,task.objective,{encoding:"utf8",mode:0o600});
+      adapterTask={...task,objective:`Read ${contextPath} for the current project snapshot and conversation. Respond to the latest user message. Use the planning tools for live context, board changes, and panel focus. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.`};
+    }
     const result = await adapterFn({
+      purpose: planning ? "planning" : undefined,
       runId,
       workstreamId,
       worktree: workspace.path,
@@ -87,18 +96,18 @@ async function handleLease(msg: any) {
       baseBranch: workspace.baseBranch,
       workstreamBranch: workspace.baseRef,
       model,
-      task,
+      task: adapterTask,
       emit,
       signal: controller.signal,
       log,
     });
 
-    send({ type: "complete", runId, leaseId, epoch, status: "completed", summary: result.summary });
+    send({ type: planning ? "planning.complete" : "complete", runId, leaseId, epoch, status: "completed", summary: result.summary });
     log(`completed ${runId}`);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     send({
-      type: "complete",
+      type: planning ? "planning.complete" : "complete",
       runId,
       leaseId,
       epoch,
