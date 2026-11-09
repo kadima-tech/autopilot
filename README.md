@@ -178,12 +178,12 @@ unrelated project tabs.
 
 The **+** button in the project bar (or *File → New Project…*, `⌘⇧N`) opens the project
 dialog. Name the project and, optionally, give it its first repository. A project can be
-created before any checkout exists; the gear button in the project bar opens its
-**project overview**, where repositories can be added, assigned or removed. Adding a
+created before any checkout exists; the gear button in the project bar opens
+**project settings**, where repositories can be added, assigned or removed. Adding a
 repository clones its bare mirror up front, so an unreachable remote fails in the dialog
 instead of on the first task.
 
-An existing repository can be **assigned** to another project from that overview. This is
+An existing repository can be **assigned** to another project from that manager. This is
 the retrospective path for work imported one-project-per-repository: move the checkouts
 that belong to one product into the same project instead of cloning them again. The
 repository's workstreams move with it; a planning link that only existed in the old
@@ -204,7 +204,7 @@ curl -s localhost:3001/api/projects
 curl -s localhost:3001/api/projects/<projectId>
 ```
 
-Each project carries `repositories` (id, name, remote, provider, default branch,
+Each project carries `stage`, `repositories` (id, name, remote, provider, default branch,
 workstream counts), `repositoryCount`, `taskCount` and free-form `configuration`.
 The mutations are ordinary commands:
 
@@ -214,6 +214,7 @@ curl -X POST localhost:3001/api/commands -H 'content-type: application/json' -d 
   "payload": {
     "name": "Checkout",
     "description": "Storefront and its API",
+    "stage": "planning",
     "repositories": [{ "name": "web", "remoteUrl": "git@github.com:acme/web.git" }]
   }
 }'
@@ -227,9 +228,38 @@ curl -X POST localhost:3001/api/commands -H 'content-type: application/json' -d 
 }'
 ```
 
-`project.update` changes the name, description or configuration;
+`project.update` changes the name, description, stage or configuration;
 `project.assignRepository` moves an existing repository and its workstreams into the
 project; `project.removeRepository` detaches a repository that has no workstreams.
+
+## Projects portfolio
+
+The **Projects** switch in the top bar is the portfolio page: every project, not just
+the one selected in the engineering tabs. Projects are grouped by lifecycle stage —
+**Concept → Planning → Active → Maintenance → Paused → Archived** — so an idea, a product
+in flight and a maintenance-only service stay visibly different kinds of work. The
+header summarises repositories, active workstreams and planning tasks; the search box
+matches project names, descriptions, organisations and repository names; the stage chips
+filter the list.
+
+Clicking a card opens the project detail page inside the same view. Its header carries
+the stage, description, repository/task/workstream metrics and the ways into the rest of
+the app (*Open planning*, *Open engineering*, *New task*). The tabs are the project's
+management surface:
+
+* **Overview** shows the about panel, planning tasks and recent workstreams.
+* **Repositories** lists the checkouts and opens the full repository manager, including
+  assigning a repository from another project.
+* **Harnesses**, **Integrations**, **Rules** and **Skills** are the extension points for
+  project-level policy. Harnesses and forge providers are already read from the runtime
+  snapshot; per-project defaults, rules and skills will land in these panels without
+  changing the page shell.
+* **Project settings** edits the name, description, stage and repository collection.
+
+The stage is stored on the project row (`stage`, defaulting to `active` for existing
+projects) and is independent of planning-task and workstream status. The desktop
+**View** menu exposes the three pages directly: `⌘1` Engineering, `⌘2` Planning,
+`⌘3` Projects.
 
 ## Planning board
 

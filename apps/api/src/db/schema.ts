@@ -19,6 +19,9 @@ create table if not exists projects (
   name        text not null,
   slug        text not null unique,
   description text not null default '',
+  -- Lifecycle stage shown on the portfolio page. Task/workstream statuses are
+  -- execution state; this describes the project itself.
+  stage       text not null default 'active',
   organization text,
   sort_order  integer not null default 0,
   -- Project-level settings that are not tied to one repository. jsonb keeps
@@ -293,6 +296,8 @@ export const MIGRATIONS: string[] = [
   // A project is the container above repositories; these columns describe the
   // container itself rather than whichever repository used to stand in for it.
   `alter table projects add column if not exists description text not null default ''`,
+  // Existing projects are ongoing, so the default preserves what users saw.
+  `alter table projects add column if not exists stage text not null default 'active'`,
   `alter table projects add column if not exists configuration jsonb not null default '{}'::jsonb`,
   `alter table projects add column if not exists updated_at timestamptz not null default now()`,
   // Repositories are ordered within a project and can be added after creation.

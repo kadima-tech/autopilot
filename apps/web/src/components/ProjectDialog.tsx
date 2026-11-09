@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { PROJECT_STAGES, PROJECT_STAGE_LABELS, type ProjectStage } from "@autopilot/contracts";
 import { postCommand } from "../lib/api";
 import { store, type UiState } from "../lib/store";
 import * as I from "./icons";
@@ -45,6 +46,7 @@ export function ProjectDialog({ state }: Props) {
 
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [stage, setStage] = useState<ProjectStage>("planning");
   const [firstRepo, setFirstRepo] = useState<RepoDraft>(EMPTY_REPO);
   const [newRepo, setNewRepo] = useState<RepoDraft>(EMPTY_REPO);
   const [assignRepoId, setAssignRepoId] = useState("");
@@ -61,10 +63,12 @@ export function ProjectDialog({ state }: Props) {
     if (managing) {
       setName(managing.name);
       setDescription(managing.description ?? "");
+      setStage(managing.stage);
       setFirstRepo(EMPTY_REPO);
     } else {
       setName("");
       setDescription("");
+      setStage("planning");
       setFirstRepo(EMPTY_REPO);
     }
     // Reset only when the dialog opens or switches to another project; a
@@ -99,6 +103,7 @@ export function ProjectDialog({ state }: Props) {
     const res = await postCommand("project.create", {
       name: name.trim(),
       description: description.trim(),
+      stage,
       repositories: hasRepo ? [repoPayload(firstRepo)] : [],
     });
     setBusy(false);
@@ -109,7 +114,10 @@ export function ProjectDialog({ state }: Props) {
     await refresh();
     const projectId = res.result?.projectId;
     if (typeof projectId === "string" && store.visibleProjects().some((project) => project.id === projectId)) {
-      store.set({ projectId });
+      store.set({
+        projectId,
+        ...(store.state.view === "projects" ? { projectDetailId: projectId } : {}),
+      });
     }
     close();
   };
@@ -126,6 +134,7 @@ export function ProjectDialog({ state }: Props) {
       projectId: managing.id,
       name: name.trim(),
       description: description.trim(),
+      stage,
     });
     setBusy(false);
     if (!res.ok) {
@@ -222,7 +231,7 @@ export function ProjectDialog({ state }: Props) {
     <div className="overlay" onMouseDown={(event) => event.target === event.currentTarget && close()}>
       <div className="modal wide project-modal" role="dialog" aria-label={managing ? "Manage project" : "New project"}>
         <div className="modal-head">
-          <span>{managing ? `Project overview · ${managing.name}` : "New project"}</span>
+          <span>{managing ? `Project settings · ${managing.name}` : "New project"}</span>
           <button className="icon-btn" onClick={close} disabled={busy} aria-label="Close">
             <I.IconX size={14} />
           </button>
@@ -257,6 +266,25 @@ export function ProjectDialog({ state }: Props) {
               placeholder="What this project is for, and what its repositories have in common."
               onChange={(event) => setDescription(event.target.value)}
             />
+          </div>
+
+          <div className="field">
+            <label htmlFor="project-stage">Stage</label>
+            <select
+              id="project-stage"
+              value={stage}
+              onChange={(event) => setStage(event.target.value as ProjectStage)}
+            >
+              {PROJECT_STAGES.map((candidate) => (
+                <option key={candidate} value={candidate}>
+                  {PROJECT_STAGE_LABELS[candidate]}
+                </option>
+              ))}
+            </select>
+            <span className="hint">
+              Stage describes the project itself; planning tasks and workstreams keep their own execution
+              state.
+            </span>
           </div>
 
           {managing ? (

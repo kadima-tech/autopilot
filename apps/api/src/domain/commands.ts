@@ -40,7 +40,7 @@ import { parseRepoSlug, providerForRemote } from "./providers";
 import { baseRefFor, type RepoManager } from "./repo-manager";
 import { projectSlug, slugify } from "./slug";
 import type { EventStore } from "./store";
-import { listProjectViews, loadProjectView, parseImportedSession } from "./views";
+import { listProjectViews, loadProjectView, parseImportedSession, projectStageFrom } from "./views";
 
 export interface CommandResult {
   ok: boolean;
@@ -1555,15 +1555,17 @@ export class CommandService {
     }
 
     const organization = organizationFromRemote(prepared[0]?.remote_url ?? null);
+    const stage = projectStageFrom(payload.stage ?? "active");
     await this.db.tx(async (tx) => {
       await tx.rows(
-        `insert into projects (id, name, slug, description, organization, sort_order, configuration)
-         values ($1,$2,$3,$4,$5,$6,$7::jsonb)`,
+        `insert into projects (id, name, slug, description, stage, organization, sort_order, configuration)
+         values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)`,
         [
           projectId,
           name,
           slug,
           String(payload.description ?? ""),
+          stage,
           organization,
           sortOrder,
           JSON.stringify(payload.configuration ?? {}),
@@ -1609,6 +1611,7 @@ export class CommandService {
     const name = payload.name === undefined ? project.name : String(payload.name).trim();
     if (!name) return { ok: false, error: "A project name is required" };
     const description = payload.description === undefined ? project.description ?? "" : String(payload.description);
+    const stage = payload.stage === undefined ? projectStageFrom(project.stage) : projectStageFrom(payload.stage);
     // jsonb is returned as an object by the current drivers, but an older row
     // (or a driver configured differently) can hand back the raw JSON string.
     let configuration = payload.configuration;
@@ -1626,9 +1629,9 @@ export class CommandService {
     try {
       await this.db.rows(
         `update projects
-            set name = $2, description = $3, configuration = $4::jsonb, updated_at = now()
+            set name = $2, description = $3, stage = $4, configuration = $5::jsonb, updated_at = now()
           where id = $1`,
-        [payload.projectId, name, description, JSON.stringify(configuration)],
+        [payload.projectId, name, description, stage, JSON.stringify(configuration)],
       );
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };

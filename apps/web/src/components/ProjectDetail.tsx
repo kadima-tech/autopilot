@@ -1,0 +1,516 @@
+import { useState } from "react";
+import {
+  PROJECT_STAGE_LABELS,
+  type ProjectTaskView,
+  type ProjectView,
+  type WorkstreamStatus,
+  type WorkstreamView,
+} from "@autopilot/contracts";
+import { relativeTime } from "../lib/api";
+import { readyHarnesses, store, type UiState } from "../lib/store";
+import { ProjectStageBadge } from "./ProjectStageBadge";
+import * as I from "./icons";
+
+export type ProjectDetailTab =
+  | "overview"
+  | "repositories"
+  | "harnesses"
+  | "integrations"
+  | "rules"
+  | "skills";
+
+const TABS: Array<{ id: ProjectDetailTab; label: string; icon: (props: { size?: number }) => React.ReactNode }> = [
+  { id: "overview", label: "Overview", icon: (props) => <I.IconLayers {...props} /> },
+  { id: "repositories", label: "Repositories", icon: (props) => <I.IconBranch {...props} /> },
+  { id: "harnesses", label: "Harnesses", icon: (props) => <I.IconSettings {...props} /> },
+  { id: "integrations", label: "Integrations", icon: (props) => <I.IconShield {...props} /> },
+  { id: "rules", label: "Rules", icon: (props) => <I.IconShield {...props} /> },
+  { id: "skills", label: "Skills", icon: (props) => <I.IconSparkles {...props} /> },
+];
+
+function statusLabel(status: WorkstreamStatus): string {
+  return status.replace(/_/g, " ");
+}
+
+function statusTone(status: WorkstreamStatus): string {
+  switch (status) {
+    case "done":
+    case "running":
+      return "green";
+    case "needs_action":
+    case "failed":
+      return "red";
+    case "ready_for_review":
+    case "ready_to_merge":
+      return "violet";
+    case "in_progress":
+    case "queued":
+      return "amber";
+    default:
+      return "dim";
+  }
+}
+
+function Metric({ label, value, hint }: { label: string; value: number | string; hint?: string }) {
+  return (
+    <div className="project-detail-metric">
+      <span className="project-detail-metric-value">{value}</span>
+      <span className="project-detail-metric-label">{label}</span>
+      {hint ? <span className="project-detail-metric-hint">{hint}</span> : null}
+    </div>
+  );
+}
+
+function TaskRow({ task }: { task: ProjectTaskView }) {
+  return (
+    <button
+      className="project-detail-row"
+      onClick={() => store.set({ projectTaskEditId: task.id, projectTaskNew: false })}
+    >
+      <span className={`status-dot ${task.progress.needsAction > 0 ? "red" : task.status === "done" ? "green" : "dim"}`} />
+      <span className="project-detail-row-title">{task.title}</span>
+      <span className="project-detail-row-meta">{task.status.replace(/_/g, " ")}</span>
+      <I.IconChevronRight size={11} />
+    </button>
+  );
+}
+
+function WorkstreamRow({ workstream }: { workstream: WorkstreamView }) {
+  return (
+    <button
+      className="project-detail-row"
+      onClick={() => {
+        store.focusProject(workstream.projectId);
+        store.set({ selectedId: workstream.id });
+      }}
+    >
+      <span className={`status-dot ${statusTone(workstream.status)}`} />
+      <span className="project-detail-row-title">{workstream.title}</span>
+      <span className="project-detail-row-meta">{statusLabel(workstream.status)}</span>
+      <span className="project-detail-row-meta">{relativeTime(workstream.updatedAt)}</span>
+      <I.IconChevronRight size={11} />
+    </button>
+  );
+}
+
+export function ProjectDetail({
+  state,
+  project,
+  initialTab = "overview",
+}: {
+  state: UiState;
+  project: ProjectView;
+  initialTab?: ProjectDetailTab;
+}) {
+  const [tab, setTab] = useState<ProjectDetailTab>(initialTab);
+  const repositories = project.repositories ?? [];
+  const tasks = state.projectTasks
+    .filter((task) => task.projectId === project.id)
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt));
+  const workstreams = state.workstreams
+    .filter((workstream) => workstream.projectId === project.id)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const harnesses = readyHarnesses(state);
+  const configuredHarness =
+    typeof project.configuration?.defaultHarness === "string" ? project.configuration.defaultHarness : null;
+  const activity = project.lastActiveAt ?? project.updatedAt ?? project.createdAt ?? null;
+  const defaultBranches = Array.from(new Set(repositories.map((repo) => repo.defaultBranch)));
+
+  const openBoard = () => {
+    store.set({
+      view: "board",
+      boardFilters: { projectIds: [project.id], query: "" },
+    });
+    if (!state.projectTasksLoaded) void store.refreshProjectTasks();
+  };
+
+  return (
+    <div className="project-detail">
+      <button className="btn tiny project-detail-back" onClick={() => store.closeProject()}>
+        <I.IconChevron size={11} style={{ transform: "rotate(90deg)" }} />
+        All projects
+      </button>
+
+      <div className="project-detail-hero">
+        <div className="project-detail-heading">
+          <div className="project-detail-eyebrow">
+            <ProjectStageBadge stage={project.stage} />
+            <span>{project.organization ?? "Local"}</span>
+            {project.source === "conductor" ? <span className="tag">imported</span> : null}
+          </div>
+          <h1 className="project-detail-title">{project.name}</h1>
+          <p className="project-detail-description">
+            {project.description?.trim() || "No description yet. Project settings is the place to capture what this container is for."}
+          </p>
+          <div className="project-detail-actions">
+            <button
+              className="btn"
+              onClick={() => store.set({ projectDialogOpen: true, projectManageId: project.id })}
+            >
+              <I.IconSettings size={12} />
+              Project settings
+            </button>
+            <button className="btn" onClick={openBoard}>
+              <I.IconLayers size={12} />
+              Open planning
+            </button>
+            <button className="btn" onClick={() => store.focusProject(project.id)}>
+              <I.IconBranch size={12} />
+              Open engineering
+            </button>
+            <button
+              className="btn primary"
+              onClick={() => store.set({ composerOpen: true, composerTaskId: null, projectId: project.id })}
+            >
+              <I.IconPlus size={12} />
+              New task
+            </button>
+          </div>
+        </div>
+
+        <div className="project-detail-metrics">
+          <Metric label="repositories" value={repositories.length} />
+          <Metric label="planning tasks" value={project.taskCount ?? tasks.length} />
+          <Metric label="active workstreams" value={project.activeWorkstreams} />
+          <Metric label="last activity" value={activity ? relativeTime(activity) : "—"} />
+        </div>
+      </div>
+
+      <div className="project-detail-tabs" role="tablist" aria-label="Project sections">
+        {TABS.map((entry) => {
+          const Icon = entry.icon;
+          const count =
+            entry.id === "repositories"
+              ? repositories.length
+              : entry.id === "harnesses"
+                ? harnesses.length
+                : entry.id === "integrations"
+                  ? state.providers.length
+                  : null;
+          return (
+            <button
+              key={entry.id}
+              role="tab"
+              aria-selected={tab === entry.id}
+              data-active={tab === entry.id}
+              className="project-detail-tab"
+              onClick={() => setTab(entry.id)}
+            >
+              <Icon size={12} />
+              {entry.label}
+              {count !== null ? <span className="count">{count}</span> : null}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="project-detail-body" role="tabpanel">
+        {tab === "overview" ? (
+          <div className="project-detail-columns">
+            <section className="project-detail-panel">
+              <div className="project-detail-panel-head">
+                <span>About</span>
+              </div>
+              <div className="project-detail-about">
+                <p>{project.description?.trim() || "This project has no description yet."}</p>
+                <dl>
+                  <div>
+                    <dt>Stage</dt>
+                    <dd>{PROJECT_STAGE_LABELS[project.stage]}</dd>
+                  </div>
+                  <div>
+                    <dt>Source</dt>
+                    <dd>{project.source === "conductor" ? "Imported from Conductor" : "Created in Autopilot"}</dd>
+                  </div>
+                  <div>
+                    <dt>Workspaces</dt>
+                    <dd>
+                      {project.openWorkspaces} open · {project.totalWorkspaces} total
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Configuration keys</dt>
+                    <dd>{Object.keys(project.configuration ?? {}).length || "None yet"}</dd>
+                  </div>
+                </dl>
+              </div>
+            </section>
+
+            <section className="project-detail-panel">
+              <div className="project-detail-panel-head">
+                <span>Planning tasks</span>
+                <span className="count">{tasks.length}</span>
+                <span className="grow" />
+                <button className="btn tiny" onClick={openBoard}>
+                  Open board
+                </button>
+              </div>
+              {!state.projectTasksLoaded ? (
+                <div className="empty-note">Loading planning tasks…</div>
+              ) : tasks.length === 0 ? (
+                <div className="project-detail-empty">No planning tasks yet. Capture intent on the planning board.</div>
+              ) : (
+                <div className="project-detail-rows">
+                  {tasks.slice(0, 6).map((task) => (
+                    <TaskRow key={task.id} task={task} />
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="project-detail-panel project-detail-panel-wide">
+              <div className="project-detail-panel-head">
+                <span>Recent workstreams</span>
+                <span className="count">{workstreams.length}</span>
+                <span className="grow" />
+                <button className="btn tiny" onClick={() => store.focusProject(project.id)}>
+                  Open engineering
+                </button>
+              </div>
+              {workstreams.length === 0 ? (
+                <div className="project-detail-empty">
+                  No workstreams yet. Start one with New task, or spawn from a planning task.
+                </div>
+              ) : (
+                <div className="project-detail-rows">
+                  {workstreams.slice(0, 8).map((workstream) => (
+                    <WorkstreamRow key={workstream.id} workstream={workstream} />
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        ) : null}
+
+        {tab === "repositories" ? (
+          <div className="project-detail-columns">
+            <section className="project-detail-panel project-detail-panel-wide">
+              <div className="project-detail-panel-head">
+                <span>Repositories</span>
+                <span className="count">{repositories.length}</span>
+                <span className="grow" />
+                <button
+                  className="btn tiny"
+                  onClick={() => store.set({ projectDialogOpen: true, projectManageId: project.id })}
+                >
+                  <I.IconPlus size={11} />
+                  Manage repositories
+                </button>
+              </div>
+              {repositories.length === 0 ? (
+                <div className="project-detail-empty">
+                  This project has no checkout yet. Add one or assign a repository from another project in
+                  project settings.
+                </div>
+              ) : (
+                <div className="project-detail-repos">
+                  {repositories.map((repo) => (
+                    <div className="project-detail-repo" key={repo.id}>
+                      <span className="row-icon">
+                        <I.IconBranch size={14} />
+                      </span>
+                      <span className="project-detail-repo-body">
+                        <span className="project-detail-repo-name">{repo.name}</span>
+                        <span className="project-detail-repo-sub">
+                          {repo.remoteUrl ?? "Local only — no remote"} · base{" "}
+                          <span className="mono">{repo.defaultBranch}</span>
+                        </span>
+                        <span className="project-detail-repo-meta">
+                          {repo.provider} · {repo.workstreamCount} workstream
+                          {repo.workstreamCount === 1 ? "" : "s"}
+                          {repo.activeWorkstreams > 0 ? ` · ${repo.activeWorkstreams} active` : ""}
+                        </span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+            <section className="project-detail-panel project-detail-note">
+              <div className="project-detail-panel-head">
+                <span>Ownership</span>
+              </div>
+              <p>
+                A repository belongs to exactly one project. Assigning an existing checkout moves its
+                workstreams with it, which is how a plan that started as several imported projects becomes
+                one container.
+              </p>
+            </section>
+          </div>
+        ) : null}
+
+        {tab === "harnesses" ? (
+          <div className="project-detail-columns">
+            <section className="project-detail-panel project-detail-panel-wide">
+              <div className="project-detail-panel-head">
+                <span>Harnesses available to this project</span>
+                <span className="count">{harnesses.length}</span>
+              </div>
+              {harnesses.length === 0 ? (
+                <div className="project-detail-empty">
+                  No harness is detected and ready on this machine. Install or sign in to one from the
+                  harness panel; project-level assignment will appear here.
+                </div>
+              ) : (
+                <div className="project-facet-grid">
+                  {harnesses.map((harness) => (
+                    <div
+                      className="project-facet-card"
+                      key={harness.id}
+                      data-configured={configuredHarness === harness.adapter}
+                    >
+                      <div className="project-facet-title">
+                        {harness.name}
+                        {configuredHarness === harness.adapter ? <span className="tag">project default</span> : null}
+                      </div>
+                      <div className="project-facet-sub">
+                        {harness.adapter}
+                        {harness.version ? ` v${harness.version}` : ""}
+                        {harness.runtimeId ? ` · ${harness.runtimeId}` : ""}
+                      </div>
+                      <div className="project-facet-meta">
+                        {harness.profiles.length} config{harness.profiles.length === 1 ? "" : "s"} ·{" "}
+                        {harness.instances.length} account{harness.instances.length === 1 ? "" : "s"}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+            <section className="project-detail-panel project-detail-note">
+              <div className="project-detail-panel-head">
+                <span>Project harness policy</span>
+              </div>
+              <p>
+                This is the home for a project default harness and config profile. Until that policy exists,
+                the new-task composer keeps offering the ambient fleet.
+              </p>
+            </section>
+          </div>
+        ) : null}
+
+        {tab === "integrations" ? (
+          <div className="project-detail-columns">
+            <section className="project-detail-panel project-detail-panel-wide">
+              <div className="project-detail-panel-head">
+                <span>Forge integrations</span>
+                <span className="count">{state.providers.length}</span>
+              </div>
+              {state.providers.length === 0 ? (
+                <div className="project-detail-empty">No provider status has been read yet.</div>
+              ) : (
+                <div className="project-facet-grid">
+                  {state.providers.map((provider) => (
+                    <div className="project-facet-card" key={provider.id} data-configured={provider.available}>
+                      <div className="project-facet-title">
+                        {provider.label}
+                        <span className={`tag ${provider.available ? "" : "muted"}`}>
+                          {provider.available ? "connected" : "unavailable"}
+                        </span>
+                      </div>
+                      <div className="project-facet-sub">{provider.detail}</div>
+                      <div className="project-facet-meta">
+                        {provider.capabilities.push ? "push" : "no push"} ·{" "}
+                        {provider.capabilities.changeRequests ? "change requests" : "no change requests"}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+            <section className="project-detail-panel project-detail-note">
+              <div className="project-detail-panel-head">
+                <span>Repository links</span>
+              </div>
+              {repositories.length === 0 ? (
+                <p>Add a repository before linking a forge integration.</p>
+              ) : (
+                <div className="project-detail-link-list">
+                  {repositories.map((repo) => (
+                    <div key={repo.id}>
+                      <span>{repo.name}</span>
+                      <span className={repo.hasRemote ? "green" : "faint"}>
+                        {repo.hasRemote ? repo.provider : "local"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        ) : null}
+
+        {tab === "rules" ? (
+          <div className="project-detail-columns">
+            <section className="project-detail-panel project-detail-panel-wide">
+              <div className="project-detail-panel-head">
+                <span>Project guardrails</span>
+              </div>
+              <div className="project-rule-list">
+                <div>
+                  <I.IconShield size={13} />
+                  <span>
+                    <strong>Risk gate</strong>
+                    <span className="hint">Medium risk and above needs approval before a run starts.</span>
+                  </span>
+                </div>
+                <div>
+                  <I.IconSparkles size={13} />
+                  <span>
+                    <strong>Pull request contract</strong>
+                    <span className="hint">
+                      Runs commit only in their own worktree and hand the PR title/description to the platform.
+                    </span>
+                  </span>
+                </div>
+                <div>
+                  <I.IconBranch size={13} />
+                  <span>
+                    <strong>Default bases</strong>
+                    <span className="hint">
+                      {defaultBranches.length > 0 ? defaultBranches.join(", ") : "No repository yet"} — used
+                      for the first branch unless a task overrides it.
+                    </span>
+                  </span>
+                </div>
+              </div>
+            </section>
+            <section className="project-detail-panel project-detail-note">
+              <div className="project-detail-panel-head">
+                <span>Project-specific rules</span>
+              </div>
+              <p>
+                Per-project instructions, protected paths and conventions will sit here. The platform-wide
+                gates above already apply to every run.
+              </p>
+            </section>
+          </div>
+        ) : null}
+
+        {tab === "skills" ? (
+          <div className="project-detail-columns">
+            <section className="project-detail-panel project-detail-panel-wide">
+              <div className="project-detail-panel-head">
+                <span>Project skills</span>
+                <span className="count">0</span>
+              </div>
+              <div className="project-detail-empty">
+                No project-specific skills yet. This is where reusable instructions for this product will be
+                attached, so a run can discover them without repeating context in every objective.
+              </div>
+            </section>
+            <section className="project-detail-panel project-detail-note">
+              <div className="project-detail-panel-head">
+                <span>How skills will work</span>
+              </div>
+              <p>
+                Skills stay attached to the project container, alongside its repositories and rules. A run
+                inherits them from the project it belongs to, not from a global install.
+              </p>
+            </section>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}

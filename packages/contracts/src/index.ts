@@ -50,6 +50,43 @@ export const PROJECT_TASK_STATUSES: ProjectTaskStatus[] = [
 ];
 
 /**
+ * The lifecycle stage of a project in the portfolio.
+ *
+ * This is not the status of its planning tasks or workstreams: those describe
+ * execution. The stage describes whether the project is still an idea, being
+ * shaped, actively built, maintained, or parked. The projects page groups the
+ * whole portfolio by it.
+ */
+export const ProjectStage = z.enum([
+  "concept",
+  "planning",
+  "active",
+  "maintenance",
+  "paused",
+  "archived",
+]);
+export type ProjectStage = z.infer<typeof ProjectStage>;
+
+/** Portfolio order: early ideas first, dormant projects last. */
+export const PROJECT_STAGES: ProjectStage[] = [
+  "concept",
+  "planning",
+  "active",
+  "maintenance",
+  "paused",
+  "archived",
+];
+
+export const PROJECT_STAGE_LABELS: Record<ProjectStage, string> = {
+  concept: "Concept",
+  planning: "Planning",
+  active: "Active",
+  maintenance: "Maintenance",
+  paused: "Paused",
+  archived: "Archived",
+};
+
+/**
  * Move one id inside a complete ordered list.
  *
  * Drag and drop produces a target neighbour rather than a numeric index, so the
@@ -525,6 +562,8 @@ export const CommandPayloads = {
   "project.create": z.object({
     name: z.string().min(1),
     description: z.string().default(""),
+    /** Lifecycle stage in the portfolio. Existing callers keep an active project. */
+    stage: ProjectStage.default("active"),
     /** Project-level settings; free-form so new capabilities can be added. */
     configuration: z.record(z.string(), z.unknown()).default({}),
     /**
@@ -541,6 +580,7 @@ export const CommandPayloads = {
     projectId: Id,
     name: z.string().min(1).optional(),
     description: z.string().optional(),
+    stage: ProjectStage.optional(),
     configuration: z.record(z.string(), z.unknown()).optional(),
   }),
   /** Attach another repository to an existing project. */
@@ -861,6 +901,8 @@ export interface ProjectView {
   id: string;
   name: string;
   slug: string;
+  /** Lifecycle stage in the portfolio. */
+  stage: ProjectStage;
   /** Optional project-level description, independent of any repository. */
   description?: string;
   /**

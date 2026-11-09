@@ -15,6 +15,7 @@ function projectRow(overrides: Record<string, unknown> = {}) {
     name: "Checkout",
     slug: "checkout",
     description: "The storefront and its API",
+    stage: "active",
     organization: null,
     sort_order: 0,
     configuration: JSON.stringify({ conventions: "trunk" }),
@@ -74,6 +75,7 @@ test("a project exposes every repository it owns, in order", async () => {
   const project = views[0]!;
   assert.equal(project.name, "Checkout");
   assert.equal(project.description, "The storefront and its API");
+  assert.equal(project.stage, "active");
   assert.equal(project.repositoryCount, 2);
   assert.deepEqual(
     project.repositories?.map((repo) => repo.name),
@@ -157,6 +159,30 @@ test("adding a repository and choosing one for a task are first-class commands",
   assert.equal(task.type, "task.create");
   if (task.type !== "task.create") return;
   assert.equal(task.payload.repoId, "repo_api");
+});
+
+test("a project carries a lifecycle stage independent of its work", () => {
+  const created = parseCommand({
+    type: "project.create",
+    payload: { name: "Idea", stage: "concept" },
+  });
+  assert.equal(created.type, "project.create");
+  if (created.type !== "project.create") return;
+  assert.equal(created.payload.stage, "concept");
+
+  const updated = parseCommand({
+    type: "project.update",
+    payload: { projectId: "proj_1", stage: "maintenance" },
+  });
+  assert.equal(updated.type, "project.update");
+  if (updated.type !== "project.update") return;
+  assert.equal(updated.payload.stage, "maintenance");
+
+  // Existing clients did not send a stage; they keep the old active behaviour.
+  const legacy = parseCommand({ type: "project.create", payload: { name: "Legacy" } });
+  assert.equal(legacy.type, "project.create");
+  if (legacy.type !== "project.create") return;
+  assert.equal(legacy.payload.stage, "active");
 });
 
 test("project creation normalises nested, legacy and array repository payloads", () => {
@@ -329,6 +355,30 @@ test("assigning a repository into a project that already has its remote is refus
   assert.match(result.error ?? "", /already part of this project/);
   const repo = await db.rows<{ project_id: string }>(`select project_id from repos where id = 'repo_web'`);
   assert.equal(repo[0]?.project_id, "proj_web");
+
+  await db.close();
+});
+
+test("the project stage is persisted and updated through the command service", async () => {
+  const db = await testDb();
+  const commands = commandService(db);
+
+  const created = await commands.execute({
+    type: "project.create",
+    payload: { name: "Concept", stage: "concept", description: "A thought" },
+  } as any);
+  assert.equal(created.ok, true);
+  const projectId = String(created.result?.projectId);
+  const inserted = await db.rows<{ stage: string }>(`select stage from projects where id = $1`, [projectId]);
+  assert.equal(inserted[0]?.stage, "concept");
+
+  const updated = await commands.execute({
+    type: "project.update",
+    payload: { projectId, stage: "maintenance" },
+  } as any);
+  assert.equal(updated.ok, true);
+  const saved = await db.rows<{ stage: string }>(`select stage from projects where id = $1`, [projectId]);
+  assert.equal(saved[0]?.stage, "maintenance");
 
   await db.close();
 });

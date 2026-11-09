@@ -1,4 +1,4 @@
-import { HARNESS_CATALOG } from "@autopilot/contracts";
+import { HARNESS_CATALOG, PROJECT_STAGES } from "@autopilot/contracts";
 import { buildHarnessInstances } from "./harness-instances";
 import { listProfiles, settingFields } from "./harness-profiles";
 import { providerForRemote } from "./providers";
@@ -11,6 +11,7 @@ import type {
   HarnessInstance,
   HarnessView,
   ProjectRepositoryView,
+  ProjectStage,
   ProjectView,
   RunView,
   RuntimeView,
@@ -22,6 +23,11 @@ import { toIso } from "../db";
 import { organizationFromRemote } from "./conductor";
 
 type Row = Record<string, any>;
+
+/** Unknown/legacy values degrade to the stage existing projects had. */
+export function projectStageFrom(value: unknown): ProjectStage {
+  return PROJECT_STAGES.includes(value as ProjectStage) ? (value as ProjectStage) : "active";
+}
 
 function parseJson(value: unknown): any {
   if (value == null) return {};
@@ -312,7 +318,7 @@ export async function listProjectViews(db: Db, projectIds: string[] = []): Promi
   const params = scoped ? projectIds : [];
 
   const projectRows = await db.rows<Row>(
-    `select p.id, p.name, p.slug, p.description, p.configuration, p.created_at, p.updated_at,
+    `select p.id, p.name, p.slug, p.description, p.stage, p.configuration, p.created_at, p.updated_at,
             p.organization, p.sort_order,
             p.external_source, p.workspace_count, p.open_workspace_count, p.last_active_at,
             (select r.name from repos r where r.project_id = p.id order by r.created_at asc limit 1) as repo_name,
@@ -383,6 +389,7 @@ export async function listProjectViews(db: Db, projectIds: string[] = []): Promi
         id: r.id,
         name: r.name,
         slug: r.slug,
+        stage: projectStageFrom(r.stage),
         description: r.description ?? "",
         repositories,
         repositoryCount: repositories.length,
