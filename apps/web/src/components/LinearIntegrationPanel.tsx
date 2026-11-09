@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ProjectView } from "@autopilot/contracts";
+import { projectTaskDelivery, type ProjectView } from "@autopilot/contracts";
 import { postCommand } from "../lib/api";
 import { store } from "../lib/store";
 import * as I from "./icons";
@@ -14,6 +14,10 @@ import * as I from "./icons";
  */
 export function LinearIntegrationPanel({ project }: { project: ProjectView }) {
   const linear = project.integrations?.find((integration) => integration.provider === "linear") ?? null;
+  const delivery = projectTaskDelivery(
+    { externalSource: "linear" },
+    project.integrations ?? [],
+  );
   const linearConfig = (linear?.config ?? {}) as Record<string, unknown>;
 
   const [apiKey, setApiKey] = useState("");
@@ -160,6 +164,10 @@ export function LinearIntegrationPanel({ project }: { project: ProjectView }) {
         Two-way ticket sync: Linear issues appear on this project&apos;s board, and edits here push back.
         Moving a card to In Progress in our planner claims the ticket and starts an agent; a status change
         made in Linear updates the card but never starts one.
+      </div>
+      <div className="hint">
+        <strong>Delivery source of truth:</strong> {delivery.label}
+        {delivery.reason ? ` — ${delivery.reason}` : ""}
       </div>
 
       <div className="field-row">

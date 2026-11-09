@@ -1,14 +1,17 @@
 import type {
   ImageOutput,
+  ProjectIntegrationView,
   ProjectTaskStatus,
   ProjectTaskSummary,
   ProjectTaskView,
   ProjectTaskWorkstreamView,
   WorkstreamView,
 } from "@autopilot/contracts";
-import { PROJECT_TASK_STATUSES, parseImageOutputs } from "@autopilot/contracts";
+import { PROJECT_TASK_STATUSES, parseImageOutputs, projectTaskDelivery } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
+import { integrationDriver } from "./integration-providers";
+import { mapProjectIntegrationView } from "./project-integrations";
 import { listWorkstreamsForProjectTasks } from "./views";
 
 type Row = Record<string, any>;
@@ -139,9 +142,39 @@ function taskExternalState(row: Row): ProjectTaskView["externalState"] {
   };
 }
 
+/**
+ * Project integrations for the tasks on screen.
+ *
+ * Delivery mode depends on the connection's enabled/configured/status fields,
+ * so the board batches this once instead of reading per card.
+ */
+async function loadIntegrationsForProjects(
+  db: Db,
+  projectIds: string[],
+): Promise<Map<string, ProjectIntegrationView[]>> {
+  const byProject = new Map<string, ProjectIntegrationView[]>();
+  if (projectIds.length === 0) return byProject;
+  const placeholders = projectIds.map((_, index) => `$${index + 1}`).join(", ");
+  const rows = await db.rows<Row>(
+    `select * from project_integrations
+      where project_id in (${placeholders})
+      order by created_at asc`,
+    projectIds,
+  );
+  for (const row of rows) {
+    const projectId = String(row.project_id);
+    const view = mapProjectIntegrationView(row, integrationDriver(String(row.provider)));
+    const list = byProject.get(projectId) ?? [];
+    list.push(view);
+    byProject.set(projectId, list);
+  }
+  return byProject;
+}
+
 function mapTask(
   row: Row,
   workstreams: ProjectTaskWorkstreamView[],
+  integrations: ProjectIntegrationView[] = [],
 ): ProjectTaskView {
   const stats = workstreams.reduce(
     (acc, ws) => ({
@@ -176,6 +209,10 @@ function mapTask(
     externalState: taskExternalState(row),
     assignee: taskAssignee(row),
     sync: taskSync(row),
+    delivery: projectTaskDelivery(
+      { externalSource: row.external_source ?? null },
+      integrations,
+    ),
     createdAt: toIso(row.created_at) ?? new Date().toISOString(),
     updatedAt: toIso(row.updated_at) ?? new Date().toISOString(),
     workstreams,
@@ -197,8 +234,12 @@ function mapTask(
  * The objective dwarfs everything else a card needs (megabytes across a real
  * planner), so it is dropped here and read with the task itself when opened.
  */
-function mapTaskSummary(row: Row, workstreams: ProjectTaskWorkstreamView[]): ProjectTaskSummary {
-  const { objective: _objective, ...summary } = mapTask(row, workstreams);
+function mapTaskSummary(
+  row: Row,
+  workstreams: ProjectTaskWorkstreamView[],
+  integrations: ProjectIntegrationView[] = [],
+): ProjectTaskSummary {
+  const { objective: _objective, ...summary } = mapTask(row, workstreams, integrations);
   return summary;
 }
 
@@ -206,7 +247,10 @@ function mapTaskSummary(row: Row, workstreams: ProjectTaskWorkstreamView[]): Pro
 export async function getProjectTaskView(db: Db, id: string): Promise<ProjectTaskView | null> {
   const row = await db.one<Row>(`select * from project_tasks where id = $1`, [id]);
   if (!row) return null;
-  const workstreams = await listWorkstreamsForProjectTasks(db, [id]);
+  const [workstreams, integrations] = await Promise.all([
+    listWorkstreamsForProjectTasks(db, [id]),
+    loadIntegrationsForProjects(db, [String(row.project_id)]),
+  ]);
   const results = await loadRunResults(
     db,
     workstreams.map((ws) => ws.id),
@@ -216,6 +260,7 @@ export async function getProjectTaskView(db: Db, id: string): Promise<ProjectTas
     workstreams
       .filter((ws) => ws.projectTaskId === id)
       .map((ws) => mapWorkstream(ws, results.get(ws.id))),
+    integrations.get(String(row.project_id)) ?? [],
   );
 }
 
@@ -236,10 +281,14 @@ export async function listProjectTaskViews(db: Db, projectIds: string[] = []): P
   );
   if (rows.length === 0) return [];
 
-  const workstreams = await listWorkstreamsForProjectTasks(
-    db,
-    rows.map((row) => row.id),
-  );
+  const projectIdsForKey = Array.from(new Set(rows.map((row) => String(row.project_id))));
+  const [workstreams, integrations] = await Promise.all([
+    listWorkstreamsForProjectTasks(
+      db,
+      rows.map((row) => row.id),
+    ),
+    loadIntegrationsForProjects(db, projectIdsForKey),
+  ]);
   const results = await loadRunResults(
     db,
     workstreams.map((ws) => ws.id),
@@ -255,7 +304,13 @@ export async function listProjectTaskViews(db: Db, projectIds: string[] = []): P
   }
 
   return rows
-    .map((row) => mapTaskSummary(row, byTask.get(row.id) ?? []))
+    .map((row) =>
+      mapTaskSummary(
+        row,
+        byTask.get(row.id) ?? [],
+        integrations.get(String(row.project_id)) ?? [],
+      ),
+    )
     .sort((a, b) => {
       const byStatus = (STATUS_RANK.get(a.status) ?? 0) - (STATUS_RANK.get(b.status) ?? 0);
       if (byStatus !== 0) return byStatus;

@@ -48,6 +48,13 @@ function githubTask(overrides: Partial<ProjectTaskSummary> = {}): ProjectTaskSum
     externalState: { id: "open", name: "Open", type: "open" },
     assignee: null,
     sync: { provider: "github", lastSyncedAt: now, pending: false, error: null },
+    delivery: {
+      source: "github",
+      label: "GitHub Issues",
+      provider: "github",
+      active: true,
+      reason: null,
+    },
     createdAt: now,
     updatedAt: now,
     workstreams: [],
@@ -143,6 +150,43 @@ test("an authorized connection with no repository asks for one instead of accept
   assert.match(html, /Search the repositories/);
   assert.doesNotMatch(html, /placeholder="owner\/name"/);
   assert.doesNotMatch(html, /gho_/);
+});
+
+test("a local card and an unconnected project show Platform as the delivery source", () => {
+  const task = githubTask({
+    externalSource: null,
+    externalId: null,
+    externalIdentifier: null,
+    externalNumber: null,
+    externalUrl: null,
+    externalState: null,
+    sync: null,
+    delivery: {
+      source: "platform",
+      label: "Platform",
+      provider: null,
+      active: false,
+      reason: "No issue tracker is configured; the Autopilot board is the source of truth.",
+    },
+  });
+  const page = renderToStaticMarkup(
+    createElement(ProjectTaskDetail, {
+      state: {
+        projects: [project()],
+        projectTasks: [task],
+        projectTasksLoaded: true,
+        projectTaskDetailId: task.id,
+        projectTasksFull: {},
+      } as any,
+    }),
+  );
+  assert.match(page, />Platform</);
+  assert.match(page, /No issue tracker is configured/);
+
+  const panel = renderToStaticMarkup(
+    createElement(GithubIntegrationPanel, { project: project() }),
+  );
+  assert.match(panel, /Delivery source of truth:<\/strong> Platform/);
 });
 
 test("a GitHub-backed task shows its issue chip on the detail page", () => {

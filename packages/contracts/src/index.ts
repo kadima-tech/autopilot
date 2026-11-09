@@ -1179,6 +1179,12 @@ export interface ProjectTaskView {
     pending: boolean;
     error: string | null;
   } | null;
+  /**
+   * Which delivery state currently owns this card. `platform` means the local
+   * board is authoritative because no tracker is configured, the connection is
+   * disabled/unconfigured, or its last sync failed.
+   */
+  delivery: ProjectTaskDelivery;
   createdAt: string;
   updatedAt: string;
   /** Newest activity first. */
@@ -1208,6 +1214,135 @@ export interface ProjectTaskView {
  * itself, when one is opened, not with every card.
  */
 export type ProjectTaskSummary = Omit<ProjectTaskView, "objective">;
+
+/**
+ * Why a planning task's status is where it is.
+ *
+ * A tracker is authoritative only while its project-scoped connection is
+ * enabled, configured and not reporting a failure. Otherwise the Autopilot
+ * board is the source of truth; the read model says so explicitly instead of
+ * pretending a broken integration is still driving the card.
+ */
+export type DeliverySource = "platform" | ProjectIntegrationProvider;
+
+export interface ProjectTaskDelivery {
+  /** Who currently owns delivery-state changes for this task. */
+  source: DeliverySource;
+  /** Short label for the active source: "Platform", "Linear", "GitHub Issues". */
+  label: string;
+  /** The tracker this task belongs to (or would be exported to), when known. */
+  provider: ProjectIntegrationProvider | null;
+  /** True only while a configured tracker is actually driving this task. */
+  active: boolean;
+  /** Why the platform is authoritative; null while a tracker is active. */
+  reason: string | null;
+}
+
+const DELIVERY_PROVIDER_LABELS: Record<ProjectIntegrationProvider, string> = {
+  linear: "Linear",
+  github: "GitHub Issues",
+};
+
+function deliveryProvider(value: string | null | undefined): ProjectIntegrationProvider | null {
+  return value === "linear" || value === "github" ? value : null;
+}
+
+function trackerUsable(integration: ProjectIntegrationView): boolean {
+  return integration.enabled && integration.configured && integration.status.state !== "error";
+}
+
+function unavailableReason(
+  provider: ProjectIntegrationProvider,
+  integration: ProjectIntegrationView | undefined,
+): string {
+  const label = DELIVERY_PROVIDER_LABELS[provider];
+  if (!integration) {
+    return `No ${label} connection is configured for this project; the Autopilot board is the source of truth.`;
+  }
+  if (!integration.enabled) {
+    return `The ${label} connection is disabled; the Autopilot board is the source of truth.`;
+  }
+  if (!integration.configured) {
+    return `The ${label} connection is not configured; the Autopilot board is the source of truth.`;
+  }
+  const detail = integration.status.message ? `: ${integration.status.message}` : "";
+  return `The ${label} connection is not usable${detail}; the Autopilot board is the source of truth.`;
+}
+
+/**
+ * Which delivery state wins right now.
+ *
+ * The platform is deliberately the fallback, not an error: a project with no
+ * tracker, a disabled connection or an unusable credential keeps a fully
+ * editable local board. Only a task linked to a working tracker hands status
+ * ownership to that provider.
+ */
+export function projectTaskDelivery(
+  task: { externalSource: string | null },
+  integrations: ProjectIntegrationView[],
+): ProjectTaskDelivery {
+  const external = deliveryProvider(task.externalSource);
+  if (task.externalSource && !external) {
+    return {
+      source: "platform",
+      label: "Platform",
+      provider: null,
+      active: false,
+      reason: `"${task.externalSource}" is not a supported tracker; the Autopilot board is the source of truth.`,
+    };
+  }
+
+  if (external) {
+    const integration = integrations.find((candidate) => candidate.provider === external);
+    if (integration && trackerUsable(integration)) {
+      return {
+        source: external,
+        label: DELIVERY_PROVIDER_LABELS[external],
+        provider: external,
+        active: true,
+        reason: null,
+      };
+    }
+    return {
+      source: "platform",
+      label: "Platform",
+      provider: external,
+      active: false,
+      reason: unavailableReason(external, integration),
+    };
+  }
+
+  const usable = integrations.filter(trackerUsable);
+  if (usable.length === 1) {
+    return {
+      source: "platform",
+      label: "Platform",
+      provider: usable[0]!.provider,
+      active: false,
+      reason: `No ticket is linked yet; the Autopilot board is the source of truth until ${DELIVERY_PROVIDER_LABELS[usable[0]!.provider]} adopts this card.`,
+    };
+  }
+  if (usable.length > 1) {
+    return {
+      source: "platform",
+      label: "Platform",
+      provider: null,
+      active: false,
+      reason:
+        "More than one tracker is configured and this card has no ticket; the Autopilot board is the source of truth.",
+    };
+  }
+  return {
+    source: "platform",
+    label: "Platform",
+    provider: null,
+    active: false,
+    reason:
+      integrations.length > 0
+        ? "The configured tracker connection is not usable; the Autopilot board is the source of truth."
+        : "No issue tracker is configured; the Autopilot board is the source of truth.",
+  };
+}
 
 /**
  * One repository inside a project.

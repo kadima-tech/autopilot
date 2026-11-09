@@ -40,10 +40,15 @@ import { createProfile, deleteProfile, importProfile, listProfiles, profilePaylo
 import { newId } from "./ids";
 import { decideIntegration } from "./integration";
 import {
+  advanceProjectTaskForDelivery,
+  isPartialDelivery,
+  ticketForProjectTask,
+  withDeliveryTicket,
+} from "./delivery";
+import {
   claimGithubTask,
   githubIssueBranch,
   parseGithubConfig,
-  withGithubIssueClosingReference,
   type GithubIssueRef,
 } from "./github";
 import { integrationDriver } from "./integration-providers";
@@ -1092,6 +1097,10 @@ export class CommandService {
         // Continue in the same repository, not whichever happens to be first
         // in a multi-repository project.
         repoId: ws.repo_id ?? undefined,
+        // A continued workstream still delivers the same planning ticket. Losing
+        // this link detached PR #57/#59 from their cards and left those tickets
+        // stranded in In Progress even after the work merged.
+        projectTaskId: ws.project_task_id ?? undefined,
         title: `Continue: ${String(ws.title).slice(0, 50)}`,
         objective: transcript,
         risk: "low",
@@ -1506,35 +1515,19 @@ export class CommandService {
       stats,
     };
     let draft = resolveChangeRequest(source, payload);
-    // Pair the PR with its GitHub issue. The closing keyword makes a merge
-    // close the issue in the same repository; a cross-repository issue keeps a
-    // fully-qualified reference so the link still resolves.
+    // Pair the PR with its planning ticket. The title/body carry the ticket
+    // reference and the provider-native closing phrase, so a merge closes a
+    // GitHub issue or moves a Linear ticket to its completed state. Partial
+    // work (another workstream on the same card is still open) uses the
+    // non-closing phrase instead.
     if (ws.project_task_id) {
-      const task = await this.db.one<Row>(
-        `select external_source, external_number, external_identifier, external_metadata
-           from project_tasks where id = $1`,
-        [String(ws.project_task_id)],
-      );
-      if (task?.external_source === "github") {
-        const metadata = parseJson(task.external_metadata) as Record<string, any>;
-        const repoMeta =
-          metadata.repository && typeof metadata.repository === "object"
-            ? (metadata.repository as Record<string, any>)
-            : {};
-        const match = /^([^/]+)\/([^#]+)#(\d+)$/.exec(String(task.external_identifier ?? ""));
-        const owner = String(repoMeta.owner ?? metadata.owner ?? match?.[1] ?? "").trim();
-        const repoName = String(repoMeta.repo ?? metadata.repo ?? match?.[2] ?? "").trim();
-        const number = Number(task.external_number ?? metadata.number ?? match?.[3] ?? 0);
-        if (owner && repoName && Number.isFinite(number) && number > 0) {
-          draft = {
-            ...draft,
-            body: withGithubIssueClosingReference(
-              draft.body,
-              { owner, repo: repoName, number },
-              parseRepoSlug(repo.remote_url),
-            ),
-          };
-        }
+      const task = await this.db.one<Row>(`select * from project_tasks where id = $1`, [
+        String(ws.project_task_id),
+      ]);
+      const ticket = task ? ticketForProjectTask(task, parseRepoSlug(repo.remote_url)) : null;
+      if (ticket) {
+        const partial = await isPartialDelivery(this.db, ws.id, String(ws.project_task_id));
+        draft = withDeliveryTicket(draft, ticket, partial);
       }
     }
 
@@ -1568,6 +1561,12 @@ export class CommandService {
       ],
       actorId,
     );
+
+    // Opening a review is delivery progress, not completion: the card moves to
+    // In Review and waits for the provider-confirmed merge.
+    if (await advanceProjectTaskForDelivery(this.db, ws.project_task_id, "in_review")) {
+      this.boardChanged();
+    }
 
     return {
       ok: true,
@@ -2856,6 +2855,10 @@ export class CommandService {
         [{ type: "workstream.integrated", payload: { branch: ws.base_branch, sha: fetched.sha } }],
         actorId,
       );
+      // The provider confirmed the merge; only now does the ticket become Done.
+      if (await advanceProjectTaskForDelivery(this.db, ws.project_task_id, "done")) {
+        this.boardChanged();
+      }
       return {
         ok: true,
         result: { branch: ws.base_branch, sha: fetched.sha, action: "sync-merged-pr" },
@@ -3104,6 +3107,11 @@ export class CommandService {
           [{ type: "workstream.integrated", payload: { branch: ws.base_branch, sha: after } }],
           actorId,
         );
+        // The local mirror is the delivery target when no forge is configured;
+        // this explicit integrate is the equivalent of a provider-confirmed merge.
+        if (await advanceProjectTaskForDelivery(this.db, ws.project_task_id, "done")) {
+          this.boardChanged();
+        }
         return { ok: true, result: { branch: ws.base_branch, sha: after, action: decision.action } };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -3183,6 +3191,9 @@ export class CommandService {
         [{ type: "workstream.integrated", payload: { branch: ws.base_branch, sha: targetAfter } }],
         actorId,
       );
+      if (await advanceProjectTaskForDelivery(this.db, ws.project_task_id, "done")) {
+        this.boardChanged();
+      }
       return {
         ok: true,
         result: { branch: ws.base_branch, sha: targetAfter, mergedSha: merged.sha ?? targetAfter, action: decision.action },
