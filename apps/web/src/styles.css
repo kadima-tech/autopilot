@@ -2875,8 +2875,7 @@ a.pr-link:hover { text-decoration: underline; }
 .project-harness-card { cursor: default; }
 .project-harness-card[data-allowed="false"] { opacity: 0.62; }
 .project-harness-toggle { display: flex; align-items: center; gap: 6px; cursor: pointer; }
-.project-harness-account { display: flex; flex-direction: column; gap: 3px; margin-top: 3px; }
-.project-harness-account select { width: 100%; }
+.project-harness-card .project-facet-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-harness-card input[type="checkbox"] {
   width: auto;
   flex: none;

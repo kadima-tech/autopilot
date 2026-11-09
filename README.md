@@ -682,12 +682,12 @@ per-directory keychain item Claude Code stores (`Claude Code-credentials` for
 imported profile link that same directory's credentials into the run, so selecting
 a work profile cannot silently use the personal login.
 
-A project can pin one imported account per harness on its **Harnesses** tab. Tasks
-that route to that harness start on the pinned account, even when the caller did not
-send a `profileId`; `task.create` rejects a task when the pinned profile has been
-deleted or belongs to another harness instead of falling back to the ambient
-sign-in. An explicit per-task account still wins, and retries keep the account the
-task was created with.
+A project can pin one imported account per harness by selecting its instance on the
+project's **Harnesses** tab. Tasks that route to that harness start on the pinned
+account, even when the caller did not send a `profileId`; `task.create` rejects a
+task when the pinned profile has been deleted or belongs to another harness instead
+of falling back to the ambient sign-in. An explicit per-task account still wins, and
+retries keep the account the task was created with.
 
 | Harness | Subscription | Allowance |
 |---|---|---|

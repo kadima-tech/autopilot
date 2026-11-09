@@ -215,7 +215,7 @@ test("the project harness policy reads per-harness account assignments", () => {
   });
 });
 
-test("the project harness tab assigns harnesses and shows the project default", () => {
+test("the project harness tab lists instances and shows the project default", () => {
   const view = state();
   const configured = project({
     configuration: { allowedHarnesses: ["claude"], defaultHarness: "claude" },
@@ -224,18 +224,19 @@ test("the project harness tab assigns harnesses and shows the project default", 
     createElement(ProjectDetail, { state: view, project: configured, initialTab: "harnesses" }),
   );
 
-  assert.match(html, /Harnesses available to this project/);
-  assert.match(html, /Allow Claude Code for this project/);
-  assert.match(html, /Allow Codex for this project/);
+  assert.match(html, /Harness instances available to this project/);
+  assert.match(html, /Assign Claude Code ambient config to this project/);
+  assert.match(html, /Assign Codex ambient config to this project/);
   assert.match(html, /data-allowed="true"/);
   assert.match(html, /data-allowed="false"/);
-  assert.match(html, /project default/);
+  assert.match(html, /class="tag">default<\/span>/);
   assert.match(html, /Project default harness/);
+  assert.match(html, /Enable all harnesses/);
   assert.match(html, /Save harness assignment/);
-  assert.match(html, /1 of 2 detected harnesses assigned to this project/);
+  assert.match(html, /1 of 2 detected instances assigned to this project/);
 });
 
-test("a project with no assignment keeps every detected harness available", () => {
+test("a project with no assignment keeps every detected instance available", () => {
   const view = state();
   const html = renderToStaticMarkup(
     createElement(ProjectDetail, { state: view, project: project(), initialTab: "harnesses" }),
@@ -243,7 +244,7 @@ test("a project with no assignment keeps every detected harness available", () =
 
   assert.equal((html.match(/data-allowed="true"/g) ?? []).length, 2);
   assert.equal((html.match(/data-allowed="false"/g) ?? []).length, 0);
-  assert.match(html, /2 of 2 detected harnesses assigned to this project/);
+  assert.match(html, /2 of 2 detected instances assigned to this project/);
 });
 
 test("the new-task composer only offers harnesses assigned to the project", () => {
@@ -270,7 +271,7 @@ test("a project with no assigned harnesses says so in the composer", () => {
   assert.match(html, /This project has no harness assigned yet/);
 });
 
-test("the project harness tab can pin an account per harness", () => {
+test("the project harness tab pins an account by selecting its instance", () => {
   const work = profile("prof_work", "claude", "Work account");
   const view = state({
     harnesses: [
@@ -292,10 +293,49 @@ test("the project harness tab can pin an account per harness", () => {
     createElement(ProjectDetail, { state: view, project: configured, initialTab: "harnesses" }),
   );
 
-  assert.match(html, /Account for Claude Code in this project/);
-  assert.match(html, /<option value="prof_work" selected="">Work account/);
-  // Only Claude has an imported account, so Codex has no account picker.
-  assert.equal((html.match(/Account for .* in this project/g) ?? []).length, 1);
+  // The imported account is its own card, with no account dropdown left.
+  assert.match(html, /Assign Claude Code Work account to this project/);
+  assert.match(html, /Assign Claude Code ambient config to this project/);
+  assert.match(html, /data-allowed="true" data-account="prof_work"/);
+  assert.match(html, /data-account="prof_work"/);
+  assert.equal(html.includes("Account for Claude Code in this project"), false);
+  assert.equal(html.includes("project-harness-account"), false);
+  // Work is selected for Claude, Codex keeps its ambient instance, and the
+  // synthesized Claude ambient row is not selected.
+  assert.match(html, /2 of 3 detected instances assigned to this project/);
+});
+
+test("every imported account is displayed as a selectable instance", () => {
+  const work = profile("prof_work", "claude", "Work account");
+  const personal = profile("prof_personal", "claude", "Personal account");
+  const view = state({
+    harnesses: [
+      harness("claude", "Claude Code", "claude", {
+        profiles: [work, personal],
+        instances: [
+          instance("claude", "prof_work", "Work account"),
+          instance("claude", "prof_personal", "Personal account"),
+        ],
+      }),
+    ],
+  });
+  const configured = project({
+    configuration: {
+      allowedHarnesses: ["claude"],
+      defaultHarness: "claude",
+      harnessAccounts: { claude: "prof_work" },
+    },
+  });
+  const html = renderToStaticMarkup(
+    createElement(ProjectDetail, { state: view, project: configured, initialTab: "harnesses" }),
+  );
+
+  assert.match(html, /Assign Claude Code Work account to this project/);
+  assert.match(html, /Assign Claude Code Personal account to this project/);
+  assert.match(html, /data-account="prof_work"/);
+  assert.match(html, /data-account="prof_personal"/);
+  assert.equal((html.match(/data-allowed="true"/g) ?? []).length, 1);
+  assert.match(html, /1 of 3 detected instances assigned to this project/);
 });
 
 test("the new-task composer starts on the project's account for the harness", () => {
