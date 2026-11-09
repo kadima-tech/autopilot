@@ -52,7 +52,7 @@ import { parseRepoSlug, providerForRemote } from "./providers";
 import { baseRefFor, type RepoManager } from "./repo-manager";
 import { projectSlug, slugify } from "./slug";
 import type { EventStore } from "./store";
-import { listProjectViews, loadProjectView, parseImportedSession } from "./views";
+import { listProjectViews, loadProjectView, parseImportedSession, projectStageFrom } from "./views";
 
 export interface CommandResult {
   ok: boolean;
@@ -163,6 +163,8 @@ export class CommandService {
           return await this.updateProject(input.payload);
         case "project.addRepository":
           return await this.addRepository(input.payload);
+        case "project.assignRepository":
+          return await this.assignRepository(input.payload);
         case "project.removeRepository":
           return await this.removeRepository(input.payload);
         case "project.reorder":
@@ -1585,15 +1587,17 @@ export class CommandService {
     }
 
     const organization = organizationFromRemote(prepared[0]?.remote_url ?? null);
+    const stage = projectStageFrom(payload.stage ?? "active");
     await this.db.tx(async (tx) => {
       await tx.rows(
-        `insert into projects (id, name, slug, description, organization, sort_order, configuration)
-         values ($1,$2,$3,$4,$5,$6,$7::jsonb)`,
+        `insert into projects (id, name, slug, description, stage, organization, sort_order, configuration)
+         values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)`,
         [
           projectId,
           name,
           slug,
           String(payload.description ?? ""),
+          stage,
           organization,
           sortOrder,
           JSON.stringify(payload.configuration ?? {}),
@@ -1639,6 +1643,7 @@ export class CommandService {
     const name = payload.name === undefined ? project.name : String(payload.name).trim();
     if (!name) return { ok: false, error: "A project name is required" };
     const description = payload.description === undefined ? project.description ?? "" : String(payload.description);
+    const stage = payload.stage === undefined ? projectStageFrom(project.stage) : projectStageFrom(payload.stage);
     // jsonb is returned as an object by the current drivers, but an older row
     // (or a driver configured differently) can hand back the raw JSON string.
     let configuration = payload.configuration;
@@ -1656,9 +1661,9 @@ export class CommandService {
     try {
       await this.db.rows(
         `update projects
-            set name = $2, description = $3, configuration = $4::jsonb, updated_at = now()
+            set name = $2, description = $3, stage = $4, configuration = $5::jsonb, updated_at = now()
           where id = $1`,
-        [payload.projectId, name, description, JSON.stringify(configuration)],
+        [payload.projectId, name, description, stage, JSON.stringify(configuration)],
       );
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -1736,6 +1741,135 @@ export class CommandService {
     return {
       ok: true,
       result: { projectId: payload.projectId, repoId: repo.id, project: await loadProjectView(this.db, payload.projectId) },
+    };
+  }
+
+  /**
+   * Attach a repository that already exists in another project.
+   *
+   * Import creates one project per repository, so a product that spans several
+   * checkouts can start as several tabs. Rather than cloning each checkout
+   * again, assignment moves the repository row and the workstreams that use it.
+   * A planning link that belonged to the old project is cleared: leaving it
+   * would point a task at work now owned by a different project.
+   */
+  private async assignRepository(payload: Record<string, any>): Promise<CommandResult> {
+    const target = await this.db.one<Row>(`select id, name from projects where id = $1`, [payload.projectId]);
+    if (!target) return { ok: false, error: "Unknown project" };
+    const repo = await this.db.one<Row>(`select * from repos where id = $1`, [payload.repoId]);
+    if (!repo) return { ok: false, error: "Unknown repository" };
+    if (repo.project_id === payload.projectId) {
+      return { ok: false, error: "That repository is already part of this project" };
+    }
+    const source = await this.db.one<Row>(
+      `select id, name, external_source from projects where id = $1`,
+      [repo.project_id],
+    );
+
+    const normalized = normalizeRemoteUrl(repo.remote_url ?? null);
+    if (normalized) {
+      const siblings = await this.db.rows<Row>(
+        `select id, remote_url from repos where project_id = $1`,
+        [payload.projectId],
+      );
+      if (siblings.some((row) => normalizeRemoteUrl(row.remote_url) === normalized)) {
+        return { ok: false, error: `The repository ${repo.remote_url} is already part of this project` };
+      }
+    }
+
+    const targetState = await this.db.one<Row>(
+      `select coalesce(max(sort_order), -1) + 1 as next, count(*)::int as total
+         from repos where project_id = $1`,
+      [payload.projectId],
+    );
+    const nextOrder = Number(targetState?.next ?? 0);
+    const emptyTarget = Number(targetState?.total ?? 0) === 0;
+    const moved = await this.db.one<Row>(
+      `select count(*)::int as n from workstreams where repo_id = $1`,
+      [repo.id],
+    );
+    const detached = await this.db.one<Row>(
+      `select count(*)::int as n
+         from workstreams w
+        where w.repo_id = $1 and w.project_task_id is not null
+          and not exists (
+            select 1 from project_tasks t
+             where t.id = w.project_task_id and t.project_id = $2
+          )`,
+      [repo.id, payload.projectId],
+    );
+    const organization = organizationFromRemote(repo.remote_url ?? null);
+    let sourceProjectRemoved = false;
+
+    try {
+      await this.db.tx(async (tx) => {
+        await tx.rows(
+          `update repos
+              set project_id = $2, sort_order = $3, updated_at = now()
+            where id = $1`,
+          [repo.id, payload.projectId, nextOrder],
+        );
+        await tx.rows(
+          `update workstreams w
+              set project_id = $2,
+                  project_task_id = case
+                    when w.project_task_id is null then null
+                    when exists (
+                      select 1 from project_tasks t
+                       where t.id = w.project_task_id and t.project_id = $2
+                    ) then w.project_task_id
+                    else null
+                  end
+            where w.repo_id = $1`,
+          [repo.id, payload.projectId],
+        );
+
+        // A project created empty has no organisation of its own yet; the
+        // first repository assigned to it supplies the group its tab uses.
+        if (emptyTarget) {
+          await tx.rows(
+            `update projects set organization = coalesce($2, organization), updated_at = now() where id = $1`,
+            [payload.projectId, organization],
+          );
+        }
+
+        // Imported projects are placeholder containers created one-per-repo.
+        // When the last repository and its work have moved away, remove the
+        // dead tab. A project the user created is left alone even when empty.
+        if (source?.external_source === "conductor") {
+          const remaining = await tx.one<Row>(
+            `select
+               (select count(*)::int from repos where project_id = $1) as repos,
+               (select count(*)::int from project_tasks where project_id = $1) as tasks,
+               (select count(*)::int from workstreams where project_id = $1) as workstreams`,
+            [source.id],
+          );
+          if (
+            Number(remaining?.repos ?? 0) === 0 &&
+            Number(remaining?.tasks ?? 0) === 0 &&
+            Number(remaining?.workstreams ?? 0) === 0
+          ) {
+            await tx.rows(`delete from projects where id = $1`, [source.id]);
+            sourceProjectRemoved = true;
+          }
+        }
+      });
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+
+    this.projectsChanged();
+    return {
+      ok: true,
+      result: {
+        projectId: payload.projectId,
+        repoId: repo.id,
+        sourceProjectId: repo.project_id,
+        sourceProjectRemoved,
+        movedWorkstreams: Number(moved?.n ?? 0),
+        clearedPlanningLinks: Number(detached?.n ?? 0),
+        project: await loadProjectView(this.db, payload.projectId),
+      },
     };
   }
 

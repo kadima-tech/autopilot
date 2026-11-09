@@ -10,6 +10,7 @@ import { ProjectDialog } from "./components/ProjectDialog";
 import { ProjectTabs } from "./components/ProjectTabs";
 import { ProjectTaskBoard } from "./components/ProjectTaskBoard";
 import { ProjectTaskDialog } from "./components/ProjectTaskDialog";
+import { ProjectsView } from "./components/ProjectsView";
 import { Sidebar } from "./components/Sidebar";
 import { UpdateChip } from "./components/UpdateChip";
 import { desktopBridge } from "./lib/desktop";
@@ -93,6 +94,16 @@ export function App() {
           break;
         case "toggle-sidebar":
           store.set({ sidebarCollapsed: !store.state.sidebarCollapsed });
+          break;
+        case "show-engineering":
+          store.set({ view: "workspace" });
+          break;
+        case "show-planning":
+          store.set({ view: "board", projectDetailId: null });
+          if (!store.state.projectTasksLoaded) void store.refreshProjectTasks();
+          break;
+        case "show-projects":
+          store.set({ view: "projects", projectDetailId: null });
           break;
         case "attention":
           store.focusAttention();
@@ -188,12 +199,20 @@ export function App() {
 
         {state.view === "workspace" ? (
           <ProjectTabs state={state} />
-        ) : (
+        ) : state.view === "board" ? (
           <div className="board-topbar">
             <I.IconLayers size={14} />
             <span className="board-topbar-title">Planning</span>
             <span className="board-topbar-sub">
               {boardTaskCount} task{boardTaskCount === 1 ? "" : "s"}
+            </span>
+          </div>
+        ) : (
+          <div className="board-topbar">
+            <I.IconLayers size={14} />
+            <span className="board-topbar-title">Projects</span>
+            <span className="board-topbar-sub">
+              {state.projects.length} project{state.projects.length === 1 ? "" : "s"}
             </span>
           </div>
         )}
@@ -215,11 +234,20 @@ export function App() {
               data-active={state.view === "board"}
               title="Project management board"
               onClick={() => {
-                store.set({ view: "board" });
+                store.set({ view: "board", projectDetailId: null });
                 if (!store.state.projectTasksLoaded) void store.refreshProjectTasks();
               }}
             >
               Planning
+            </button>
+            <button
+              role="tab"
+              aria-selected={state.view === "projects"}
+              data-active={state.view === "projects"}
+              title="Portfolio of projects"
+              onClick={() => store.set({ view: "projects", projectDetailId: null })}
+            >
+              Projects
             </button>
           </div>
           <AttentionChip state={state} />
@@ -228,6 +256,8 @@ export function App() {
 
       {state.view === "board" ? (
         <ProjectTaskBoard state={state} />
+      ) : state.view === "projects" ? (
+        <ProjectsView state={state} />
       ) : (
         <div
           className="body"

@@ -1,6 +1,7 @@
 import type {
   AttentionItem,
   HarnessView,
+  ProjectStage,
   ProjectTaskStatus,
   ProjectTaskView,
   ProviderStatus,
@@ -189,12 +190,16 @@ export interface UiState {
   harnesses: HarnessView[];
   providers: ProviderStatus[];
   connection: "connecting" | "live" | "reconnecting";
-  /** Engineering (detail view) or Planning (kanban). */
-  view: "workspace" | "board";
+  /** Engineering, Planning, or the portfolio of projects. */
+  view: "workspace" | "board" | "projects";
   selectedId: string | null;
   projectId: string | "all";
   projectFilters: ProjectFilters;
   boardFilters: BoardFilters;
+  /** Project opened from the portfolio; null shows every project. */
+  projectDetailId?: string | null;
+  projectQuery?: string;
+  projectStage?: ProjectStage | "all";
   groups: Record<GroupKey, boolean>;
   /** Harness section is pinned to the bottom of the sidebar and starts closed. */
   harnessesOpen: boolean;
@@ -239,6 +244,9 @@ const initial: UiState = {
   projectId: "all",
   projectFilters: loadProjectFilters(),
   boardFilters: loadBoardFilters(),
+  projectDetailId: null,
+  projectQuery: "",
+  projectStage: "all",
   groups: {
     needs_action: true,
     running: true,
@@ -412,6 +420,29 @@ export class Store {
   projectTask(id: string | null) {
     if (!id) return null;
     return this.state.projectTasks.find((task) => task.id === id) ?? null;
+  }
+
+  /** Open one project in the portfolio without leaving the projects page. */
+  openProject(id: string) {
+    this.set({ view: "projects", projectDetailId: id });
+  }
+
+  closeProject() {
+    this.set({ projectDetailId: null });
+  }
+
+  /**
+   * Open a project in Engineering, revealing it when the tab filters would
+   * hide it. The portfolio is unfiltered, so its "Open engineering" action must
+   * not silently land on an empty list.
+   */
+  focusProject(id: string) {
+    const visible = this.visibleProjects().some((project) => project.id === id);
+    this.set({
+      view: "workspace",
+      projectId: id,
+      ...(visible ? {} : { projectFilters: DEFAULT_PROJECT_FILTERS }),
+    });
   }
 
   /** Planning tasks after the board's own project + text filters. */
@@ -662,6 +693,8 @@ export class Store {
       this.state.projectId === "all" || visible.some((project) => project.id === this.state.projectId);
     const stillSelected =
       !pending && this.state.selectedId && snapshot.workstreams.some((w) => w.id === this.state.selectedId);
+    const detailStillExists =
+      !this.state.projectDetailId || snapshot.projects.some((project) => project.id === this.state.projectDetailId);
     this.set({
       ready: true,
       cursor: Math.max(this.state.cursor, snapshot.cursor),
@@ -678,6 +711,7 @@ export class Store {
         : stillSelected
           ? this.state.selectedId
           : (snapshot.workstreams[0]?.id ?? null),
+      projectDetailId: detailStillExists ? this.state.projectDetailId : null,
     });
   }
 

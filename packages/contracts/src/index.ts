@@ -50,25 +50,41 @@ export const PROJECT_TASK_STATUSES: ProjectTaskStatus[] = [
 ];
 
 /**
- * Providers that can be attached to a project.
+ * The lifecycle stage of a project in the portfolio.
  *
- * Integrations are project-scoped, so this list is intentionally small: each
- * provider owns its own config schema and sync driver. Linear is the first;
- * GitHub Issues can be added without changing the project or task model.
+ * This is not the status of its planning tasks or workstreams: those describe
+ * execution. The stage describes whether the project is still an idea, being
+ * shaped, actively built, maintained, or parked. The projects page groups the
+ * whole portfolio by it.
  */
-export const ProjectIntegrationProvider = z.enum(["linear"]);
-export type ProjectIntegrationProvider = z.infer<typeof ProjectIntegrationProvider>;
+export const ProjectStage = z.enum([
+  "concept",
+  "planning",
+  "active",
+  "maintenance",
+  "paused",
+  "archived",
+]);
+export type ProjectStage = z.infer<typeof ProjectStage>;
 
-/** A provider-neutral assignee captured on a planning task. */
-export interface ProjectTaskAssignee {
-  /** Provider user id (Linear user id for an imported ticket). */
-  id: string | null;
-  name: string;
-  email: string | null;
-}
+/** Portfolio order: early ideas first, dormant projects last. */
+export const PROJECT_STAGES: ProjectStage[] = [
+  "concept",
+  "planning",
+  "active",
+  "maintenance",
+  "paused",
+  "archived",
+];
 
-/** Where the task's latest state came from. */
-export type ProjectTaskSource = "local" | "linear";
+export const PROJECT_STAGE_LABELS: Record<ProjectStage, string> = {
+  concept: "Concept",
+  planning: "Planning",
+  active: "Active",
+  maintenance: "Maintenance",
+  paused: "Paused",
+  archived: "Archived",
+};
 
 /**
  * Move one id inside a complete ordered list.
@@ -96,6 +112,27 @@ export function reorderProjectTaskIds(
   rest.splice(index, 0, movingId);
   return rest;
 }
+
+/**
+ * Providers that can be attached to a project.
+ *
+ * Integrations are project-scoped, so this list is intentionally small: each
+ * provider owns its own config schema and sync driver. Linear is the first;
+ * GitHub Issues can be added without changing the project or task model.
+ */
+export const ProjectIntegrationProvider = z.enum(["linear"]);
+export type ProjectIntegrationProvider = z.infer<typeof ProjectIntegrationProvider>;
+
+/** A provider-neutral assignee captured on a planning task. */
+export interface ProjectTaskAssignee {
+  /** Provider user id (Linear user id for an imported ticket). */
+  id: string | null;
+  name: string;
+  email: string | null;
+}
+
+/** Where the task's latest state came from. */
+export type ProjectTaskSource = "local" | "linear";
 
 export const RunStatus = z.enum([
   "pending_approval",
@@ -546,6 +583,8 @@ export const CommandPayloads = {
   "project.create": z.object({
     name: z.string().min(1),
     description: z.string().default(""),
+    /** Lifecycle stage in the portfolio. Existing callers keep an active project. */
+    stage: ProjectStage.default("active"),
     /** Project-level settings; free-form so new capabilities can be added. */
     configuration: z.record(z.string(), z.unknown()).default({}),
     /**
@@ -562,6 +601,7 @@ export const CommandPayloads = {
     projectId: Id,
     name: z.string().min(1).optional(),
     description: z.string().optional(),
+    stage: ProjectStage.optional(),
     configuration: z.record(z.string(), z.unknown()).optional(),
   }),
   /** Attach another repository to an existing project. */
@@ -572,6 +612,17 @@ export const CommandPayloads = {
     remoteUrl: z.string().trim().optional(),
     defaultBranch: z.string().trim().optional(),
     sourcePath: z.string().trim().optional(),
+  }),
+  /**
+   * Attach a repository that already exists in another project.
+   *
+   * Importing a multi-repository product can leave one project per checkout.
+   * Assigning the repository row (rather than cloning it again) lets the user
+   * group those checkouts after the fact; the workstreams follow the repository.
+   */
+  "project.assignRepository": z.object({
+    projectId: Id,
+    repoId: Id,
   }),
   /**
    * Detach a repository. A repository with workstreams is kept: deleting it
@@ -966,6 +1017,8 @@ export interface ProjectView {
   id: string;
   name: string;
   slug: string;
+  /** Lifecycle stage in the portfolio. */
+  stage: ProjectStage;
   /** Optional project-level description, independent of any repository. */
   description?: string;
   /**

@@ -38,7 +38,16 @@ if (LOCAL_ROOT) {
   app.setPath("userData", path.join(LOCAL_ROOT, ".data", "desktop"));
 }
 
-type DesktopCommand = "new-task" | "new-project" | "import-projects" | "search" | "toggle-sidebar" | "attention";
+type DesktopCommand =
+  | "new-task"
+  | "new-project"
+  | "import-projects"
+  | "search"
+  | "toggle-sidebar"
+  | "show-engineering"
+  | "show-planning"
+  | "show-projects"
+  | "attention";
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -621,6 +630,22 @@ function buildApplicationMenu(): void {
     label: "View",
     submenu: [
       {
+        label: "Engineering",
+        accelerator: "CommandOrControl+1",
+        click: () => sendCommand("show-engineering"),
+      },
+      {
+        label: "Planning",
+        accelerator: "CommandOrControl+2",
+        click: () => sendCommand("show-planning"),
+      },
+      {
+        label: "Projects",
+        accelerator: "CommandOrControl+3",
+        click: () => sendCommand("show-projects"),
+      },
+      { type: "separator" },
+      {
         label: "Toggle Sidebar",
         accelerator: "CommandOrControl+B",
         click: () => sendCommand("toggle-sidebar"),
@@ -657,6 +682,9 @@ function buildApplicationMenu(): void {
             message: "Keyboard shortcuts",
             detail: [
               "⌘⇧A / Ctrl+Shift+A   Show or hide Autopilot from anywhere",
+              "⌘1                   Engineering view",
+              "⌘2                   Planning view",
+              "⌘3                   Projects view",
               "⌘N                   New task",
               "⌘I                   Import projects from Conductor",
               "⌘K                   Search",

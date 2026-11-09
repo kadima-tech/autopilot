@@ -27,7 +27,13 @@ export function CommandPalette({ state }: { state: UiState }) {
         id: "all-work",
         label: "All Work",
         type: "Project",
-        run: () => store.set({ paletteOpen: false, projectId: "all" }),
+        run: () => store.set({ paletteOpen: false, view: "workspace", projectId: "all" }),
+      },
+      {
+        id: "all-projects",
+        label: "Projects overview",
+        type: "View",
+        run: () => store.set({ paletteOpen: false, view: "projects", projectDetailId: null }),
       },
     ];
 
@@ -35,7 +41,12 @@ export function CommandPalette({ state }: { state: UiState }) {
       id: `project-${p.id}`,
       label: p.name,
       type: "Project",
-      run: () => store.set({ paletteOpen: false, projectId: p.id }),
+      run: () =>
+        store.set({
+          paletteOpen: false,
+          projectId: p.id,
+          ...(store.state.view === "projects" ? { projectDetailId: p.id } : {}),
+        }),
     }));
 
     const workstreams: Item[] = state.workstreams.map((w) => ({
@@ -43,7 +54,7 @@ export function CommandPalette({ state }: { state: UiState }) {
       label: w.title,
       type: "Workstream",
       run: () => {
-        store.set({ paletteOpen: false, selectedId: w.id });
+        store.set({ paletteOpen: false, view: "workspace", selectedId: w.id, projectId: w.projectId });
       },
     }));
 
