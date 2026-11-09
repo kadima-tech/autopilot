@@ -1,4 +1,13 @@
-# Design review flow v1
+# Design review flow v1 (archived)
+
+> **Archived.** v1 exposed design as a project-level review record. Design is now
+> feature-scoped: a feature ticket's `Needs design` flag creates a real design
+> ticket on the same board, and the review is owned by that ticket. The v1
+> records are backfilled into design tickets at boot and the old read routes
+> still resolve them. See [`docs/design-tickets.md`](../design-tickets.md) for
+> the current model. The self-review artifacts in
+> [`design-self-review/`](./design-self-review/) are kept as the historical
+> proof of the v1 loop.
 
 A design review is a project-level, versioned control-plane record. It can be
 started from the project **Design** tab or from any planning ticket; both
@@ -70,7 +79,7 @@ silently replaced by built-in prompts.
 
 `pnpm design:self-review` executes the same commands against an in-memory
 control plane and writes the fixed artifacts to
-[`docs/design-self-review/`](./design-self-review/):
+[`docs/archive/design-self-review/`](./design-self-review/):
 
 - `brief.md`, `critique.md`, `directions.md`, `spec.md`, `handoff.md`
 - `run.json` — harness choice/reason per version, gate decisions, pinned spec,

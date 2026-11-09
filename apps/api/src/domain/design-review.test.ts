@@ -90,6 +90,7 @@ async function start(
     type: "design.review.start",
     payload: {
       projectId: "proj_1",
+      projectTaskId: "ptask_source",
       title: "Design the checkout review surface",
       brief: [
         "# Checkout review",
@@ -164,9 +165,17 @@ test("the three human gates enforce stage order and hand off exactly one ticket"
   await seed(db, { withTask: true });
   const commands = service(db);
 
-  const started = await start(commands, { projectTaskId: "ptask_source" });
+  const started = await start(commands);
   const review = reviewOf(started);
-  assert.equal(review.projectTaskId, "ptask_source");
+  assert.notEqual(review.projectTaskId, "ptask_source", "the review belongs to the design ticket");
+  assert.equal(review.designForTaskId, "ptask_source");
+  const designTicket = await db.one<any>(`select kind, design_for_task_id, status from project_tasks where id = $1`, [
+    review.projectTaskId,
+  ]);
+  assert.equal(designTicket?.kind, "design");
+  assert.equal(designTicket?.design_for_task_id, "ptask_source");
+  const featureTicket = await db.one<any>(`select needs_design from project_tasks where id = 'ptask_source'`);
+  assert.equal(featureTicket?.needs_design, true);
   assert.equal(review.status, "in_progress");
   assert.equal(review.stage, "brief");
   assert.equal(review.awaitingGate, null);
@@ -201,78 +210,71 @@ test("the three human gates enforce stage order and hand off exactly one ticket"
   const spec = versionOf(await run(commands, review.id, "spec"));
   assert.equal(spec.artifact.format, "markdown");
   const g3 = reviewOf(await gate(commands, review.id, "g3", spec.id));
-  assert.equal(g3.status, "approved");
+  assert.equal(g3.status, "handed_off", "G3 pins the spec and hands off in one approval");
   assert.equal(g3.pinnedSpecVersionId, spec.id);
-
-  const handoff = await run(commands, review.id, "handoff");
-  const handedOff = reviewOf(handoff);
-  assert.equal(handedOff.status, "handed_off");
-  assert.ok(handedOff.handoffProjectTaskId);
-  assert.match(handedOff.pinnedSpec.artifact.body, /Pin/);
+  assert.equal(g3.handoffProjectTaskId, "ptask_source", "the linked feature is the implementation ticket");
+  assert.match(g3.pinnedSpec.artifact.body, /Pin/);
+  assert.ok(g3.handoffVersionId);
+  const handoffVersion = g3.versions.find((version: any) => version.stage === "handoff");
+  assert.equal(handoffVersion.artifact.meta.pinnedSpecVersionId, spec.id);
 
   const again = await run(commands, review.id, "handoff");
   assert.equal(again.ok, false);
   assert.match(again.error ?? "", /already been handed off|handed off/i);
 
-  const ticketRows = await db.rows(`select id, status, title, objective from project_tasks order by created_at asc`);
-  assert.equal(ticketRows.length, 2);
+  const ticketRows = await db.rows(`select id, status, title, objective, kind, design_spec_version_id from project_tasks order by created_at asc`);
+  assert.equal(ticketRows.length, 2, "no duplicate implementation ticket is created");
   const source = ticketRows.find((row: any) => row.id === "ptask_source");
-  assert.equal(source?.status, "backlog", "the review must not change the source ticket status");
-  const implementation = ticketRows.find((row: any) => row.id === handedOff.handoffProjectTaskId);
-  assert.equal(implementation?.status, "backlog");
-  assert.match(String(implementation?.title), /Implement design/);
-  assert.match(String(implementation?.objective), /Pinned spec/);
+  assert.equal(source?.status, "backlog", "the design approval does not move the feature ticket");
+  assert.equal(source?.kind, "feature");
+  assert.equal(source?.design_spec_version_id, spec.id);
+  assert.match(String(source?.objective), /Pinned design spec/);
+  const designRow = ticketRows.find((row: any) => row.kind === "design");
+  assert.equal(designRow?.status, "done", "the design ticket reaches done");
 
   const workstreams = await db.rows(`select id from workstreams`);
   const runs = await db.rows(`select id from runs`);
   assert.equal(workstreams.length, 0, "handoff must not start a worker");
   assert.equal(runs.length, 0, "handoff must not start a worker");
 
-  const approved = handedOff.gates.filter((entry: any) => entry.decision === "approved");
+  const approved = g3.gates.filter((entry: any) => entry.decision === "approved");
   assert.deepEqual(
     approved.map((entry: any) => entry.gate).sort(),
     ["g1", "g2", "g3"],
   );
 });
 
-test("re-running a stage creates a new version and leaves the G3 pin immutable", async (t) => {
+test("a Spec rerun after G3 cannot move the pinned spec", async (t) => {
   const { db, client } = await makeDb();
   t.after(async () => client.close());
-  await seed(db);
+  await seed(db, { withTask: true });
   const commands = service(db);
 
   const { reviewId, spec } = await advanceToSpec(db, commands);
   const pinned = reviewOf(await gate(commands, reviewId, "g3", spec.id));
   assert.equal(pinned.pinnedSpecVersionId, spec.id);
+  assert.equal(pinned.status, "handed_off");
 
-  const draft = versionOf(await run(commands, reviewId, "spec"));
-  assert.equal(draft.version, 2);
-  assert.equal(draft.status, "draft");
-  assert.notEqual(draft.id, spec.id);
+  const rerun = await run(commands, reviewId, "spec");
+  assert.equal(rerun.ok, false, "a handed-off review cannot produce a new draft");
+  assert.match(rerun.error ?? "", /handed off/i);
 
-  const afterDraft = await loadDesignReviewView(db, reviewId);
-  assert.equal(afterDraft?.pinnedSpecVersionId, spec.id);
-  assert.equal(afterDraft?.pinnedSpec?.version, 1);
-  assert.equal(afterDraft?.pinnedSpec?.artifact.body, spec.artifact.body, "the approved artifact must not be edited");
-  assert.equal(afterDraft?.stageVersions.spec.length, 2);
-  assert.deepEqual(
-    afterDraft?.stageVersions.spec.map((version) => `${version.version}:${version.status}`),
-    ["1:approved", "2:draft"],
-  );
+  const after = await loadDesignReviewView(db, reviewId);
+  assert.equal(after?.pinnedSpecVersionId, spec.id);
+  assert.equal(after?.pinnedSpec?.version, 1);
+  assert.equal(after?.pinnedSpec?.artifact.body, spec.artifact.body, "the approved artifact must not be edited");
+  assert.equal(after?.stageVersions.spec.length, 1, "no new draft was inserted");
 
-  const handoff = reviewOf(await run(commands, reviewId, "handoff"));
-  const handoffVersion = handoff.versions.find((version: any) => version.stage === "handoff");
-  assert.equal(handoffVersion.artifact.meta.pinnedSpecVersionId, spec.id);
-  const ticket = await db.one<any>(`select objective from project_tasks where id = $1`, [
-    handoff.handoffProjectTaskId,
-  ]);
+  const handoffVersion = after?.versions.find((version) => version.stage === "handoff");
+  assert.equal(handoffVersion?.artifact.meta?.pinnedSpecVersionId, spec.id);
+  const ticket = await db.one<any>(`select objective from project_tasks where id = 'ptask_source'`);
   assert.match(String(ticket?.objective), /version 1/);
 });
 
 test("modes and harnesses are offered only when a ready, allowed harness qualifies", async (t) => {
   const { db, client } = await makeDb();
   t.after(async () => client.close());
-  await seed(db, { adapters: [] });
+  await seed(db, { adapters: [], withTask: true });
   const commands = service(db);
 
   const noHarness = await start(commands);
@@ -343,7 +345,7 @@ test("modes and harnesses are offered only when a ready, allowed harness qualifi
 test("unregistered and unrunnable packs are never faked", async (t) => {
   const { db, client } = await makeDb();
   t.after(async () => client.close());
-  await seed(db);
+  await seed(db, { withTask: true });
   const commands = service(db);
 
   const { loadDesignCapabilities } = await import("./design-review");
@@ -404,14 +406,23 @@ test("reviews are attached to a project and ticket without creating a board colu
   const review = reviewOf(started);
   const summaries = await listDesignReviewSummaries(db, { projectTaskId: "ptask_source" });
   assert.equal(summaries.length, 1);
-  assert.equal(summaries[0]?.projectTaskId, "ptask_source");
+  assert.equal(summaries[0]?.designForTaskId, "ptask_source");
+  assert.notEqual(summaries[0]?.projectTaskId, "ptask_source", "the summary is owned by the design ticket");
   assert.equal(summaries[0]?.status, "in_progress");
   assert.equal(summaries[0]?.packName, null);
 
   const source = await db.one<any>(`select status from project_tasks where id = 'ptask_source'`);
   assert.equal(source?.status, "backlog");
-  const columns = await db.rows<any>(`select status from project_tasks`);
-  assert.deepEqual(columns.map((row) => row.status), ["backlog"], "the review does not invent a board column");
+  const columns = await db.rows<any>(`select status, kind from project_tasks order by created_at asc`);
+  assert.deepEqual(
+    columns.map((row) => row.status),
+    ["backlog", "backlog"],
+    "the design ticket uses the existing backlog column",
+  );
+  assert.deepEqual(
+    columns.map((row) => row.kind),
+    ["feature", "design"],
+  );
 
   assert.equal(DESIGN_MODE_DEFINITIONS.length, 3);
   assert.ok(review.versions.length === 0);

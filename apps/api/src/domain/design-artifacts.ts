@@ -3,7 +3,9 @@ import {
   designModeLabel,
   type DesignArtifact,
   type DesignArtifactFormat,
+  type DesignContext,
   type DesignDirectionVariant,
+  type DesignIntent,
   type DesignOutputMode,
   type DesignSkillPack,
   type DesignStage,
@@ -17,6 +19,9 @@ type ReviewForArtifact = {
   brief: string;
   mode: DesignOutputMode;
   packId: string | null;
+  intent: DesignIntent;
+  designContext: DesignContext;
+  designForTaskId: string | null;
 };
 
 export interface DesignStageContext {
@@ -86,9 +91,17 @@ function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
+function intentLabel(context: DesignStageContext): string {
+  return context.review.intent === "iteration" ? "Iteration" : "New feature";
+}
+
+function contextBullets(values: string[], fallback: string): string {
+  return values.length > 0 ? values.map((value) => `- ${value}`).join("\n") : fallback;
+}
+
 function reviewPrefix(context: DesignStageContext) {
   const pack = context.pack ? ` · pack: ${context.pack.name}` : " · built-in prompts";
-  return `_${designModeLabel(context.review.mode)}${pack} · version ${context.versionNumber}_`;
+  return `_${intentLabel(context)} · ${designModeLabel(context.review.mode)}${pack} · version ${context.versionNumber}_`;
 }
 
 function briefArtifact(context: DesignStageContext): DesignArtifact {
@@ -112,6 +125,34 @@ function briefArtifact(context: DesignStageContext): DesignArtifact {
     "## What this review must decide",
     "",
     `The design for **${context.review.title}** must settle the user-facing shape and behaviour before implementation starts. This brief is the G1 artifact: approved here, it becomes immutable.`,
+    "",
+    "## Intent",
+    "",
+    context.review.intent === "iteration"
+      ? "**Iteration.** Improve the built surface without regressing what already works."
+      : "**New feature.** Shape a new surface from the idea and the patterns already in the product.",
+    "",
+    "## Current surface and evidence",
+    "",
+    context.review.intent === "iteration"
+      ? [
+          context.review.designContext.route
+            ? `- Route: \`${context.review.designContext.route}\``
+            : "- Route: not supplied yet.",
+          "- Components in scope:",
+          contextBullets(context.review.designContext.components, "  - Not supplied yet."),
+          "- Screens/states today:",
+          contextBullets(context.review.designContext.screens, "  - Not supplied yet."),
+          "- Evidence from the built UI:",
+          context.review.designContext.evidence || "  - No evidence supplied yet.",
+        ].join("\n")
+      : [
+          "- Existing patterns to reuse:",
+          contextBullets(context.review.designContext.patterns, "  - Reuse the planning ticket and board patterns."),
+          context.review.designContext.route
+            ? `- Entry point: \`${context.review.designContext.route}\``
+            : "- Entry point: the feature ticket that requested this design.",
+        ].join("\n"),
     "",
     "## Success criteria",
     "",
@@ -195,6 +236,36 @@ function critiqueArtifact(context: DesignStageContext): DesignArtifact {
   const risks = section(sections, "risk", "assumption", "constraint");
   const questions = section(sections, "question", "open");
   const packCritique = context.pack?.prompts.critique;
+  const intentFindings =
+    context.review.intent === "iteration"
+      ? [
+          "### Blocker — evidence is thin",
+          "",
+          context.review.designContext.evidence
+            ? `The critique must be evidenced by the built UI. Recorded evidence: ${truncate(context.review.designContext.evidence, 900)}`
+            : "No evidence from the built UI was supplied. The critique must name what is missing (screenshots, analytics, review notes) rather than guess at usage.",
+          "",
+          "### Blocker — the change can regress what stays",
+          "",
+          `The iteration touches ${context.review.designContext.route ? `\`${context.review.designContext.route}\`` : "an unrecorded route"} and ${context.review.designContext.components.length > 0 ? context.review.designContext.components.join(", ") : "unrecorded components"}. The Spec must separate **changes** from **stays** and name the regression test for each unchanged behaviour.`,
+          "",
+          "### Follow-up — pattern drift",
+          "",
+          "An iteration is where a local patch quietly becomes a second pattern. Name the existing pattern this change extends and the one it must not fork.",
+        ]
+      : [
+          "### Blocker — missing states and edge cases",
+          "",
+          "The new surface must design empty, zero, loading, error, long-content and keyboard-only states. A happy path alone is not a complete brief.",
+          "",
+          "### Blocker — pattern conflict",
+          "",
+          "Name the existing pattern this feature reuses. If it needs a new navigation, card or dialog shape, the conflict with the current product must be decided before G2.",
+          "",
+          "### Follow-up — evidence gap",
+          "",
+          "A new feature has no built-UI evidence yet. The brief must state which assumption the first implementation should test.",
+        ];
   const body = [
     `# Critique — ${context.review.title}`,
     "",
@@ -202,9 +273,13 @@ function critiqueArtifact(context: DesignStageContext): DesignArtifact {
     "",
     "## Adversarial read",
     "",
-    "The brief is treated as incomplete on purpose. The critique is about the idea, not the author.",
+    context.review.intent === "iteration"
+      ? "The brief is treated as incomplete on purpose. This critique is evidence-based: it reads the built route, components and screens before accepting the change."
+      : "The brief is treated as incomplete on purpose. This critique attacks the idea, its missing states and its conflicts with existing patterns.",
     "",
     "## Findings",
+    "",
+    ...intentFindings,
     "",
     "### Blocker — the entry point can be read as a second app",
     "",
@@ -407,33 +482,33 @@ function specAnnotations(context: DesignStageContext, direction: DesignDirection
   return [
     {
       id: "A1",
-      target: "Project header",
-      note: `Design tab for ${context.review.projectId}; review list is the index, not a second app.`,
+      target: "Feature ticket",
+      note: `Needs design on ${context.review.designForTaskId ?? "the feature ticket"} creates one linked design ticket on the same board.`,
     },
     {
       id: "A2",
+      target: "Design ticket",
+      note: "Same statuses and columns as any ticket. Its stage and pending gate are shown on the card and detail.",
+    },
+    {
+      id: "A3",
       target: "Stage rail",
       note: "Brief → Critique → Directions → Spec → Handoff, with G1/G2/G3 gate markers and version counts.",
     },
     {
-      id: "A3",
+      id: "A4",
       target: "Artifact panel",
       note: `Renders the ${designModeLabel(context.review.mode)} for the selected stage/version.`,
     },
     {
-      id: "A4",
+      id: "A5",
       target: "Gate bar",
       note: "Only the pending gate is actionable. Approved versions are labelled and immutable.",
     },
     {
-      id: "A5",
-      target: "Ticket entry",
-      note: "Start design review from any ticket; the review resolves to the same project Design record.",
-    },
-    {
       id: "A6",
-      target: "Handoff",
-      note: "Creates exactly one planning ticket and never starts a worker.",
+      target: "G3 handoff",
+      note: "Pins the spec, attaches it to the linked implementation ticket, marks the design ticket done and never starts a worker.",
     },
     {
       id: "A7",
@@ -470,7 +545,28 @@ function specMarkdown(context: DesignStageContext, direction: DesignDirectionVar
     "",
     "## Scope",
     "",
-    `Build the ${context.review.title} surface as one project-level Design entry plus a ticket action. The surface owns the review record, stage artifacts, gate decisions, version history and the pinned spec. It does not own implementation.`,
+    context.review.intent === "iteration"
+      ? `Iterate on ${context.review.title} inside the existing route/components. The pinned spec is the change contract for that built surface.`
+      : `Build the ${context.review.title} surface as one feature-scoped design. The ticket that requested it is the implementation ticket; the design ticket owns the loop.`,
+    "",
+    context.review.intent === "iteration" ? "## Changes vs stays" : "## Existing patterns reused",
+    "",
+    context.review.intent === "iteration"
+      ? [
+          "- **Changes:**",
+          contextBullets(context.review.designContext.screens, "  - The screens named in the brief."),
+          "- **Stays:**",
+          contextBullets(context.review.designContext.patterns, "  - Existing routes, permissions and keyboard paths."),
+          context.review.designContext.evidence
+            ? `- **Evidence:** ${truncate(context.review.designContext.evidence, 1200)}`
+            : "- **Evidence:** to be attached before G3.",
+        ].join("\n")
+      : [
+          contextBullets(context.review.designContext.patterns, "- Planning card, ticket detail and stage rail patterns."),
+          context.review.designContext.route
+            ? `- Entry: \`${context.review.designContext.route}\``
+            : "- Entry: the feature ticket that requested this design.",
+        ].join("\n"),
     "",
     "## Layout and flow",
     "",

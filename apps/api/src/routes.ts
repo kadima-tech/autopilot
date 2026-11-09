@@ -158,16 +158,19 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     },
   );
 
-  /** Reviews attached to a project or to one ticket. */
+  /** Reviews attached to a project, a design ticket or the feature it serves. */
   app.get(
     "/api/design/reviews",
     async (
-      req: FastifyRequest<{ Querystring: { projectId?: string; projectTaskId?: string } }>,
+      req: FastifyRequest<{
+        Querystring: { projectId?: string; projectTaskId?: string; designForTaskId?: string };
+      }>,
     ) => {
       return {
         reviews: await listDesignReviewSummaries(db, {
           projectId: req.query.projectId?.trim() || undefined,
           projectTaskId: req.query.projectTaskId?.trim() || undefined,
+          designForTaskId: req.query.designForTaskId?.trim() || undefined,
         }),
       };
     },

@@ -13,6 +13,7 @@ import type {
   WorkstreamView,
 } from "@autopilot/contracts";
 import { PROJECT_TASK_STATUSES, reorderProjectTaskIds } from "@autopilot/contracts";
+import { postCommand } from "./api";
 import { loadPaneLayout, savePaneLayout } from "./paneLayout";
 
 export type GroupKey =
@@ -170,7 +171,7 @@ export function filterProjectTasks(
     if (selected.size > 0 && !selected.has(task.projectId)) return false;
     if (!needle) return true;
     // The objective is not part of the board payload; search covers what is here.
-    return `${task.title} ${projectName(task.projectId)} ${task.workstreams
+    return `${task.title} ${task.kind} ${projectName(task.projectId)} ${task.designForTaskTitle ?? ""} ${task.workstreams
       .map((ws) => ws.title)
       .join(" ")}`
       .toLowerCase()
@@ -207,8 +208,6 @@ export interface UiState {
   projectDetailId?: string | null;
   /** Section to open when the project detail route mounts. */
   projectDetailTab?: "overview" | "design" | "repositories" | "harnesses" | "integrations" | "rules" | "skills";
-  /** Review to focus when the project Design surface opens. */
-  designReviewFocusId?: string | null;
   projectQuery?: string;
   projectStage?: ProjectStage | "all";
   groups: Record<GroupKey, boolean>;
@@ -262,7 +261,6 @@ const initial: UiState = {
   boardFilters: loadBoardFilters(),
   projectDetailId: null,
   projectDetailTab: "overview",
-  designReviewFocusId: null,
   projectQuery: "",
   projectStage: "all",
   groups: {
@@ -575,19 +573,7 @@ export class Store {
 
   /** Open one project in the portfolio without leaving the projects page. */
   openProject(id: string) {
-    this.set({ view: "projects", projectDetailId: id, projectDetailTab: "overview", designReviewFocusId: null });
-  }
-
-  /** Open a design review in the one project Design surface. */
-  openDesignReview(projectId: string, reviewId: string) {
-    this.set({
-      view: "projects",
-      projectDetailId: projectId,
-      projectTaskDetailId: null,
-      projectTaskEditId: null,
-      projectDetailTab: "design",
-      designReviewFocusId: reviewId,
-    });
+    this.set({ view: "projects", projectDetailId: id, projectDetailTab: "overview" });
   }
 
   closeProject() {
@@ -730,6 +716,35 @@ export class Store {
       const message = "Could not save the move. The board was restored.";
       restore(message);
       await this.refreshProjectTasks();
+      return { ok: false, error: message };
+    }
+  }
+
+  /**
+   * Start the next design stage for a design ticket.
+   *
+   * This is the explicit human start action. It never spawns a worker: the
+   * server runs the design loop and pauses at the next human gate.
+   */
+  async startDesignTicket(taskId: string, harness?: string): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const res = await postCommand("design.ticket.start", {
+        taskId,
+        ...(harness ? { harness } : {}),
+      });
+      if (!res.ok) {
+        this.set({ boardError: res.error ?? "The design ticket could not be started." });
+        await this.refreshProjectTasks();
+        await this.loadProjectTask(taskId);
+        return { ok: false, error: res.error };
+      }
+      this.invalidateProjectTask(taskId);
+      await this.refreshProjectTasks();
+      await this.loadProjectTask(taskId);
+      return { ok: true };
+    } catch {
+      const message = "Could not start the design ticket.";
+      this.set({ boardError: message });
       return { ok: false, error: message };
     }
   }

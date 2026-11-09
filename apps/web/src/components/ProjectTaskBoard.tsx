@@ -68,6 +68,14 @@ function sourceLabel(task: ProjectTaskSummary): string {
   return ticket ? `${provider} · ${ticket}` : provider;
 }
 
+/** The design loop state is shown on the same card as board status. */
+function designLabel(task: ProjectTaskSummary): string | null {
+  if (task.kind !== "design") return null;
+  if (!task.design) return "Design · not started";
+  const gate = task.design.awaitingGate ? ` · ${task.design.awaitingGate.toUpperCase()} pending` : "";
+  return `Design · ${task.design.stage}${gate}`;
+}
+
 /** Result images are per workstream; show each image once on the card. */
 function cardImages(task: ProjectTaskSummary): ImageOutput[] {
   const seen = new Set<string>();
@@ -221,6 +229,7 @@ function ProjectTaskCard({
 
       <div className="board-card-meta">
         <span>{projectName(state, task.projectId)}</span>
+        {task.kind === "design" ? <span className="tag board-kind design">Design</span> : null}
         {task.delivery.source !== "platform" && task.externalSource ? (
           <a
             className="tag board-source"
@@ -260,7 +269,11 @@ function ProjectTaskCard({
             ↻ sync
           </span>
         ) : null}
-        {task.progress.total > 0 ? (
+        {task.kind === "design" ? (
+          <span className="faint" title="Design stage and pending human gate">
+            {designLabel(task)}
+          </span>
+        ) : task.progress.total > 0 ? (
           <span title={`${done} of ${task.progress.total} workstreams merged`}>
             {done}/{task.progress.total} sub-tasks
           </span>
@@ -305,15 +318,19 @@ function ProjectTaskCard({
           </span>
           <button
             className="btn tiny board-spawn"
-            disabled={task.status === "cancelled"}
-            title="Spawn a worker agent for this task"
+            disabled={task.status === "cancelled" || (task.kind === "design" && task.status === "done")}
+            title={
+              task.kind === "design"
+                ? "Run the next design stage; it pauses at the next human gate and never starts a worker"
+                : "Spawn a worker agent for this task"
+            }
             onClick={(event) => {
               event.stopPropagation();
               onSpawn();
             }}
           >
             <I.IconPlay size={11} />
-            Spawn
+            {task.kind === "design" ? (task.status === "done" ? "Design done" : "Start design") : "Spawn"}
           </button>
         </div>
       ) : null}
@@ -379,8 +396,13 @@ export function ProjectTaskBoard({
   const openNew = (status: ProjectTaskStatus) =>
     store.set({ projectTaskNew: true, projectTaskNewStatus: status, projectTaskEditId: null });
 
-  const spawn = (task: ProjectTaskSummary) =>
+  const spawn = (task: ProjectTaskSummary) => {
+    if (task.kind === "design") {
+      void store.startDesignTicket(task.id);
+      return;
+    }
     store.set({ composerOpen: true, composerTaskId: task.id, projectTaskEditId: null });
+  };
 
   const move = (task: ProjectTaskSummary, direction: -1 | 1) => {
     const column = grouped.get(task.status) ?? [];

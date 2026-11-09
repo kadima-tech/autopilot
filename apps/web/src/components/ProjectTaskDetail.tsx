@@ -3,7 +3,7 @@ import type { ProjectTaskStatus, ProjectTaskSummary, WorkstreamStatus } from "@a
 import { relativeTime } from "../lib/api";
 import { store, type UiState } from "../lib/store";
 import { ImageGallery } from "./ImageGallery";
-import { TicketDesignReviews } from "./TicketDesignReviews";
+import { DesignTicketPanel, FeatureDesignPanel } from "./DesignTicketPanel";
 import { Markdown } from "./Markdown";
 import * as I from "./icons";
 
@@ -130,6 +130,7 @@ export function ProjectTaskDetail({ state }: { state: UiState }) {
         <div className="task-page-heading">
           <div className="task-page-eyebrow">
             <span className={`pill ${task.status}`}>{STATUS_LABEL[task.status]}</span>
+            <span className="tag board-kind">{task.kind === "design" ? "Design ticket" : "Feature"}</span>
             <span>{project}</span>
             {task.delivery.source !== "platform" && task.externalSource ? (
               <span className="tag board-source" title={`Delivery source: ${task.delivery.label}`}>
@@ -168,14 +169,30 @@ export function ProjectTaskDetail({ state }: { state: UiState }) {
               <I.IconSettings size={12} />
               Edit task
             </button>
-            <button
-              className="btn primary"
-              disabled={task.status === "cancelled"}
-              onClick={() => store.set({ composerOpen: true, composerTaskId: task.id })}
-            >
-              <I.IconPlay size={12} />
-              Spawn worker
-            </button>
+            {task.kind === "design" ? (
+              <button
+                className="btn primary"
+                disabled={task.status === "done" || task.status === "cancelled" || Boolean(task.design?.awaitingGate)}
+                title={
+                  task.design?.awaitingGate
+                    ? "Decide the pending design gate first"
+                    : "Run the next design stage; it never starts a worker"
+                }
+                onClick={() => void store.startDesignTicket(task.id)}
+              >
+                <I.IconPlay size={12} />
+                Start design
+              </button>
+            ) : (
+              <button
+                className="btn primary"
+                disabled={task.status === "cancelled"}
+                onClick={() => store.set({ composerOpen: true, composerTaskId: task.id })}
+              >
+                <I.IconPlay size={12} />
+                Spawn worker
+              </button>
+            )}
             <button
               className="btn"
               onClick={() =>
@@ -247,13 +264,19 @@ export function ProjectTaskDetail({ state }: { state: UiState }) {
             )}
           </section>
 
-          <TicketDesignReviews
-            projectId={task.projectId}
-            taskId={task.id}
-            taskTitle={task.title}
-            objective={objective}
-          />
+          {fullTask ? (
+            task.kind === "design" ? (
+              <DesignTicketPanel task={fullTask} />
+            ) : (
+              <FeatureDesignPanel task={fullTask} />
+            )
+          ) : (
+            <section className="task-page-panel">
+              <div className="empty-note">Loading design state…</div>
+            </section>
+          )}
 
+          {task.kind !== "design" ? (
           <section className="task-page-panel">
             <div className="task-page-panel-head">
               <span>Workstreams</span>
@@ -329,6 +352,17 @@ export function ProjectTaskDetail({ state }: { state: UiState }) {
               </div>
             )}
           </section>
+          ) : (
+            <section className="task-page-panel">
+              <div className="task-page-panel-head">
+                <span>Execution</span>
+              </div>
+              <div className="task-page-empty">
+                This design ticket never starts a worker. Its output is the pinned spec attached to the
+                feature ticket when G3 is approved.
+              </div>
+            </section>
+          )}
         </div>
 
         <aside className="task-page-side">
@@ -343,6 +377,30 @@ export function ProjectTaskDetail({ state }: { state: UiState }) {
                   <span className={`pill ${task.status}`}>{STATUS_LABEL[task.status]}</span>
                 </dd>
               </div>
+              <div>
+                <dt>Kind</dt>
+                <dd>{task.kind === "design" ? "Design ticket" : "Feature"}</dd>
+              </div>
+              {task.designForTaskId ? (
+                <div>
+                  <dt>Design for</dt>
+                  <dd>
+                    <button className="btn tiny" onClick={() => store.openProjectTask(task.designForTaskId!)}>
+                      {task.designForTaskTitle ?? "Feature ticket"}
+                    </button>
+                  </dd>
+                </div>
+              ) : null}
+              {task.designTicket ? (
+                <div>
+                  <dt>Design ticket</dt>
+                  <dd>
+                    <button className="btn tiny" onClick={() => store.openProjectTask(task.designTicket!.id)}>
+                      {task.designTicket.title}
+                    </button>
+                  </dd>
+                </div>
+              ) : null}
               <div>
                 <dt>Project</dt>
                 <dd>{project}</dd>
