@@ -30,11 +30,18 @@ export function LinearIntegrationPanel({ project }: { project: ProjectView }) {
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
 
-  // Reset the form when the project or the connection changes, not on every
-  // snapshot refresh: a background sync must not wipe what the user is typing.
+  // Switching projects clears a result banner from the previous project
+  // without touching the form fields below.
   useEffect(() => {
     setError(null);
     setNote(null);
+  }, [project.id]);
+
+  // Reset the form when the project or the connection changes, not on every
+  // snapshot refresh: a background sync must not wipe what the user is typing.
+  // This deliberately does not clear the note, so "saved" survives the refresh
+  // that creates the connection and changes its id.
+  useEffect(() => {
     setApiKey("");
     const integration = project.integrations?.find((item) => item.provider === "linear") ?? null;
     const config = (integration?.config ?? {}) as Record<string, unknown>;
