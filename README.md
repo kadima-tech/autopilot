@@ -351,7 +351,9 @@ Planning tasks carry `external_source`, `external_id`, `external_identifier`,
 `external_number` and `external_url`. Those columns are intentionally on the same row as
 local tasks, so a tracker sync adopts an existing task instead of creating a parallel one.
 
-## Linear integration
+## Tracker integrations
+
+### Linear
 
 Each project can have its own **Linear** connection. Open the project's
 *Integrations* tab and fill in the Linear team UUID and API key (or set
@@ -381,9 +383,25 @@ The planner is the authority for starting work:
   with `conflictPolicy: "remote"`). A local change that has not been pushed is marked with
   `↻ sync` on the card.
 
-The connection is polled in the background (default every 60s; set
-`AUTOPILOT_LINEAR_SYNC_MS`, or `0` to disable) and can be run on demand with **Sync now**.
-The commands are `project.integration.save`, `project.integration.delete` and
+### GitHub Issues
+
+A project can also connect one GitHub repository on the same *Integrations* tab.
+Fill in `owner/name` and a token (or set `GITHUB_TOKEN`); the token scopes,
+polling cap, excluded labels and branch/PR pairing rules are documented in
+[docs/github-issues.md](docs/github-issues.md). Pull requests returned by the
+issues API are skipped, as are issues carrying an excluded label.
+
+GitHub Issues is two-way like Linear, but GitHub only has open/closed state:
+`Done` closes as completed, `Cancelled` closes as not planned, and every other
+column maps to open. Moving a card to *In Progress* claims the issue by assigning
+it first. A GitHub-backed task gets an issue-numbered branch
+(`agent/gh-42-…`) and its pull request body gets `Closes #42` (or
+`Closes owner/repo#42` across repositories), so merging closes the issue.
+
+Both trackers are polled in the background (default every 60s; set
+`AUTOPILOT_TRACKER_SYNC_MS`, the legacy `AUTOPILOT_LINEAR_SYNC_MS`, or `0` to disable)
+and can be run on demand with **Sync now**. The commands are
+`project.integration.save`, `project.integration.delete` and
 `project.integration.sync`; `projectTask.assign` assigns a card directly. Credentials are
 stored on the project integration row and never returned to the browser.
 
@@ -902,11 +920,12 @@ Honest list, so nothing here is mistaken for finished work.
   poll). The answer is cached on the workstream and broadcast over SSE, so the
   list, sidebar and detail pane cannot disagree about whether a PR can merge.
   Webhooks are still not implemented.
-* **Linear is the first tracker integration.** Project-scoped Linear sync exists
-  (two-way, with ticket keys, descriptions, states and assignees); GitHub Issues is
-  not implemented yet. Linear is polled rather than webhooked. Board movement is
-  explicit: moving to *In Progress* claims a Linear ticket and starts one agent,
-  and external moves never start work.
+* **Trackers are polled, not webhooked.** Project-scoped two-way sync exists for
+  Linear and GitHub Issues (ticket keys, descriptions, states, assignees and
+  claim/close). GitHub Issues syncs one repository per connection, skips pull
+  requests and excluded labels, and caps one pass at 1,000 issues by default.
+  Board movement is explicit: moving to *In Progress* claims the ticket and starts
+  one agent, and external moves never start work.
 * **No previews, MCP, or mobile.** Deliberately deferred — see
   [docs/architecture/00-core-components.md](docs/architecture/00-core-components.md).
 * **Concurrency is per-runtime capacity, not a queue.** A runtime advertises

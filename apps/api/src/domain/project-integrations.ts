@@ -94,6 +94,7 @@ export function mergeIntegrationConfig(
 
 export function defaultIntegrationName(provider: string): string {
   if (provider === "linear") return "Linear";
+  if (provider === "github") return "GitHub Issues";
   return provider.charAt(0).toUpperCase() + provider.slice(1);
 }
 

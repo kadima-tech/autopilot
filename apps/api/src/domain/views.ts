@@ -21,7 +21,7 @@ import type {
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { organizationFromRemote } from "./conductor";
-import { linearIntegrationDriver } from "./linear";
+import { integrationDriver } from "./integration-providers";
 import { listProjectIntegrationViews } from "./project-integrations";
 
 type Row = Record<string, any>;
@@ -387,9 +387,7 @@ export async function listProjectViews(db: Db, projectIds: string[] = []): Promi
       const primaryProvider =
         primary?.provider ?? (await providerForRemote(r.remote_url ?? null, r.provider ?? null)).id;
       const externalSource = r.external_source ?? null;
-      const integrations = await listProjectIntegrationViews(db, String(r.id), (provider) =>
-        provider === "linear" ? linearIntegrationDriver : undefined,
-      );
+      const integrations = await listProjectIntegrationViews(db, String(r.id), integrationDriver);
       return {
         id: r.id,
         name: r.name,

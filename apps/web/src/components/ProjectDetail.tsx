@@ -12,6 +12,7 @@ import {
 } from "@autopilot/contracts";
 import { postCommand, relativeTime } from "../lib/api";
 import { readyHarnesses, store, type UiState } from "../lib/store";
+import { GithubIntegrationPanel } from "./GithubIntegrationPanel";
 import { LinearIntegrationPanel } from "./LinearIntegrationPanel";
 import { ProjectStageBadge } from "./ProjectStageBadge";
 import { usageSummary } from "./HarnessUsage";
@@ -678,6 +679,9 @@ export function ProjectDetail({
           <div className="project-detail-columns">
             <section className="project-detail-panel project-detail-panel-wide">
               <LinearIntegrationPanel project={project} />
+            </section>
+            <section className="project-detail-panel project-detail-panel-wide">
+              <GithubIntegrationPanel project={project} />
             </section>
             <section className="project-detail-panel project-detail-panel-wide">
               <div className="project-detail-panel-head">

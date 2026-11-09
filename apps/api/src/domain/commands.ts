@@ -13,6 +13,7 @@ import {
   type EventInput,
   type ImageOutput,
   type ProjectHarnessPolicy,
+  type ProjectIntegrationProvider,
   type ProjectTaskStatus,
   type RepositoryInput,
 } from "@autopilot/contracts";
@@ -39,11 +40,15 @@ import { createProfile, deleteProfile, importProfile, listProfiles, profilePaylo
 import { newId } from "./ids";
 import { decideIntegration } from "./integration";
 import {
-  claimLinearTask,
-  linearIntegrationDriver,
-  parseLinearConfig,
-  syncLinearProject,
-} from "./linear";
+  claimGithubTask,
+  githubIssueBranch,
+  parseGithubConfig,
+  withGithubIssueClosingReference,
+  type GithubIssueRef,
+} from "./github";
+import { integrationDriver } from "./integration-providers";
+import { syncProjectIntegrations as syncIntegrationsForProject } from "./integration-sync";
+import { claimLinearTask, parseLinearConfig } from "./linear";
 import { listProjectTaskViews } from "./project-tasks";
 import {
   deleteProjectIntegration,
@@ -620,6 +625,9 @@ export class CommandService {
     let title = String(payload.title ?? "");
     let objective = String(payload.objective ?? "");
     let projectTaskId: string | null = payload.projectTaskId ?? null;
+    // A GitHub-backed task carries its issue identity into the branch and the
+    // workstream row so a PR can be paired back to the issue.
+    let taskIssue: GithubIssueRef | null = null;
 
     // A planning task supplies the project and the initial copy. The objective
     // stays a request field because a task is often split into several
@@ -633,6 +641,19 @@ export class CommandService {
       }
       title = title.trim() || String(projectTask.title ?? "");
       objective = objective.trim() || String(projectTask.objective ?? "");
+      if (projectTask.external_source === "github") {
+        const metadata = parseJson(projectTask.external_metadata) as Record<string, any>;
+        const repoMeta = metadata.repository && typeof metadata.repository === "object"
+          ? (metadata.repository as Record<string, any>)
+          : {};
+        const match = /^([^/]+)\/([^#]+)#(\d+)$/.exec(String(projectTask.external_identifier ?? ""));
+        const owner = String(repoMeta.owner ?? metadata.owner ?? match?.[1] ?? "").trim();
+        const repo = String(repoMeta.repo ?? metadata.repo ?? match?.[2] ?? "").trim();
+        const number = Number(projectTask.external_number ?? metadata.number ?? match?.[3] ?? 0);
+        if (owner && repo && Number.isFinite(number) && number > 0) {
+          taskIssue = { owner, repo, number };
+        }
+      }
     } else {
       projectTaskId = null;
     }
@@ -662,7 +683,9 @@ export class CommandService {
     const workstreamId = newId("ws");
     const taskId = newId("task");
     const runId = newId("run");
-    const branch = `agent/${slugify(title)}-${workstreamId.slice(-5)}`;
+    const branch = taskIssue
+      ? githubIssueBranch(title, workstreamId, taskIssue)
+      : `agent/${slugify(title)}-${workstreamId.slice(-5)}`;
     const baseBranch = repo?.default_branch ?? "main";
     const risk = payload.risk ?? "low";
     // The client may ask for an approval on any risk, but cannot turn the
@@ -754,8 +777,10 @@ export class CommandService {
 
     await this.db.tx(async (tx) => {
       await tx.rows(
-        `insert into workstreams (id, project_id, project_task_id, repo_id, title, objective, status, branch, base_branch)
-         values ($1,$2,$3,$4,$5,$6,'queued',$7,$8)`,
+        `insert into workstreams
+           (id, project_id, project_task_id, repo_id, title, objective, status, branch, base_branch,
+            external_source, external_id)
+         values ($1,$2,$3,$4,$5,$6,'queued',$7,$8,$9,$10)`,
         [
           workstreamId,
           projectId,
@@ -765,6 +790,8 @@ export class CommandService {
           objective,
           branch,
           baseBranch,
+          taskIssue ? "github" : null,
+          taskIssue ? `${taskIssue.owner}/${taskIssue.repo}#${taskIssue.number}` : null,
         ],
       );
       await tx.rows(
@@ -1478,7 +1505,38 @@ export class CommandService {
       branch: ws.branch,
       stats,
     };
-    const draft = resolveChangeRequest(source, payload);
+    let draft = resolveChangeRequest(source, payload);
+    // Pair the PR with its GitHub issue. The closing keyword makes a merge
+    // close the issue in the same repository; a cross-repository issue keeps a
+    // fully-qualified reference so the link still resolves.
+    if (ws.project_task_id) {
+      const task = await this.db.one<Row>(
+        `select external_source, external_number, external_identifier, external_metadata
+           from project_tasks where id = $1`,
+        [String(ws.project_task_id)],
+      );
+      if (task?.external_source === "github") {
+        const metadata = parseJson(task.external_metadata) as Record<string, any>;
+        const repoMeta =
+          metadata.repository && typeof metadata.repository === "object"
+            ? (metadata.repository as Record<string, any>)
+            : {};
+        const match = /^([^/]+)\/([^#]+)#(\d+)$/.exec(String(task.external_identifier ?? ""));
+        const owner = String(repoMeta.owner ?? metadata.owner ?? match?.[1] ?? "").trim();
+        const repoName = String(repoMeta.repo ?? metadata.repo ?? match?.[2] ?? "").trim();
+        const number = Number(task.external_number ?? metadata.number ?? match?.[3] ?? 0);
+        if (owner && repoName && Number.isFinite(number) && number > 0) {
+          draft = {
+            ...draft,
+            body: withGithubIssueClosingReference(
+              draft.body,
+              { owner, repo: repoName, number },
+              parseRepoSlug(repo.remote_url),
+            ),
+          };
+        }
+      }
+    }
 
     let change;
     try {
@@ -2335,30 +2393,40 @@ export class CommandService {
       return { started: false, workstreamId: undefined, error: undefined };
     }
 
+    const tracker = task.external_source === "github" ? "github" : "linear";
     const integration = await this.db.one<Row>(
       `select * from project_integrations
-        where project_id = $1 and provider = 'linear' and enabled = true
+        where project_id = $1 and provider = $2 and enabled = true
         order by created_at asc limit 1`,
-      [String(task.project_id)],
+      [String(task.project_id), tracker],
     );
     if (integration) {
-      const config = parseLinearConfig(integration.config);
-      if (config.autoStart === false) {
+      const autoStart =
+        tracker === "github"
+          ? parseGithubConfig(integration.config).autoStart
+          : parseLinearConfig(integration.config).autoStart;
+      if (autoStart === false) {
         return {
           started: false,
-          error: "Automatic start is disabled for this project's Linear integration.",
+          error: `Automatic start is disabled for this project's ${
+            tracker === "github" ? "GitHub Issues" : "Linear"
+          } integration.`,
         };
       }
     }
 
     // Claim before starting. For a tracker-backed ticket this is the strict
     // assignment rule: an unclaimed ticket must not silently run as if it were
-    // ours. A purely local card has nothing to claim.
-    const claim = await claimLinearTask(this.db, taskId, {
-      notify: () => this.boardChanged(),
-    });
+    // ours. A purely local card has nothing to claim, and keeps the existing
+    // Linear no-op path.
+    const claim =
+      tracker === "github"
+        ? await claimGithubTask(this.db, taskId, { notify: () => this.boardChanged() })
+        : await claimLinearTask(this.db, taskId, { notify: () => this.boardChanged() });
     if (!claim.ok && claim.required) {
-      const error = claim.error ?? "The Linear ticket could not be claimed.";
+      const error =
+        claim.error ??
+        `${tracker === "github" ? "The GitHub issue" : "The Linear ticket"} could not be claimed.`;
       await this.recordProjectTaskStartError(taskId, error);
       return { started: false, error };
     }
@@ -2429,11 +2497,12 @@ export class CommandService {
 
   private async saveProjectIntegration(payload: Record<string, any>): Promise<CommandResult> {
     const provider = String(payload.provider ?? "linear");
-    const driver = provider === "linear" ? linearIntegrationDriver : null;
+    const driver = integrationDriver(provider);
     if (!driver) return { ok: false, error: `Unsupported integration provider: ${provider}` };
     try {
-      // Validate now, even if the connection is incomplete: a malformed state
-      // map should be a visible save error rather than a failed sync later.
+      // Validate now, even if the connection is incomplete: a malformed
+      // repository or state map should be a visible save error rather than a
+      // failed sync later.
       driver.parseConfig(payload.config ?? {});
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -2442,7 +2511,7 @@ export class CommandService {
     const saved = await persistProjectIntegration(this.db, {
       projectId: String(payload.projectId),
       ...(payload.integrationId ? { integrationId: String(payload.integrationId) } : {}),
-      provider: provider as "linear",
+      provider: provider as ProjectIntegrationProvider,
       ...(payload.name ? { name: String(payload.name) } : {}),
       enabled: payload.enabled !== false,
       config: payload.config ?? {},
@@ -2471,12 +2540,12 @@ export class CommandService {
   }
 
   private async syncProjectIntegrations(payload: Record<string, any>): Promise<CommandResult> {
-    const result = await syncLinearProject(this.db, String(payload.projectId), {
+    const result = await syncIntegrationsForProject(this.db, String(payload.projectId), {
       ...(payload.integrationId ? { integrationId: String(payload.integrationId) } : {}),
       notify: () => this.boardChanged(),
     });
     if (result.integrations.length === 0 && result.errors.length === 0) {
-      return { ok: false, error: "No enabled Linear integration is configured for this project." };
+      return { ok: false, error: "No enabled integration is configured for this project." };
     }
     this.projectsChanged();
     this.boardChanged();

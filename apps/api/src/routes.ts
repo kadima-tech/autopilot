@@ -9,7 +9,7 @@ import type { ChangeRequestSync } from "./domain/change-sync";
 import type { CommandService } from "./domain/commands";
 import { loadConductorImportStatus } from "./domain/conductor";
 import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
-import { linearIntegrationDriver } from "./domain/linear";
+import { integrationDriver } from "./domain/integration-providers";
 import { listProjectIntegrationViews } from "./domain/project-integrations";
 import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
@@ -160,9 +160,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       const project = await db.one<Row>(`select id from projects where id = $1`, [req.params.id]);
       if (!project) return reply.code(404).send({ error: "not found" });
       return {
-        integrations: await listProjectIntegrationViews(db, req.params.id, (provider) =>
-          provider === "linear" ? linearIntegrationDriver : undefined,
-        ),
+        integrations: await listProjectIntegrationViews(db, req.params.id, integrationDriver),
       };
     },
   );

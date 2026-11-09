@@ -119,10 +119,10 @@ export function reorderProjectTaskIds(
  * Providers that can be attached to a project.
  *
  * Integrations are project-scoped, so this list is intentionally small: each
- * provider owns its own config schema and sync driver. Linear is the first;
- * GitHub Issues can be added without changing the project or task model.
+ * provider owns its own config schema and sync driver. The project and task
+ * model is provider-neutral, so a tracker is added by registering a driver.
  */
-export const ProjectIntegrationProvider = z.enum(["linear"]);
+export const ProjectIntegrationProvider = z.enum(["linear", "github"]);
 export type ProjectIntegrationProvider = z.infer<typeof ProjectIntegrationProvider>;
 
 /** A provider-neutral assignee captured on a planning task. */
@@ -134,7 +134,7 @@ export interface ProjectTaskAssignee {
 }
 
 /** Where the task's latest state came from. */
-export type ProjectTaskSource = "local" | "linear";
+export type ProjectTaskSource = "local" | "linear" | "github";
 
 export const RunStatus = z.enum([
   "pending_approval",
