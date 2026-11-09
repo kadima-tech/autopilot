@@ -7,3 +7,7 @@ dist/
 .DS_Store
 apps/web/dist/
 .pnpm-store/
+
+# Tauri build output and generated IDE schemas
+apps/tauri/src-tauri/target/
+apps/tauri/src-tauri/gen/
