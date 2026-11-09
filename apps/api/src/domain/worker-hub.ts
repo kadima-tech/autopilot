@@ -46,7 +46,7 @@ function maxConcurrentFor(runtimeCapabilities: Record<string, unknown> | null | 
   if (Number.isFinite(configured) && configured > 0) return Math.floor(configured);
   return 4;
 }
-const LEASE_TTL_MS = 30000;
+const LEASE_TTL_MS = 60000;
 
 /**
  * C3 — the worker protocol.
@@ -204,13 +204,44 @@ export class WorkerHub {
             `update runtimes set status='online', last_seen=now(), host=$2, os=$3, arch=$4, capabilities=$5::jsonb, name=$6 where id=$1`,
             [msg.runtimeId, msg.host, msg.os, msg.arch, JSON.stringify(msg.capabilities), msg.name],
           );
+          // A worker re-registers on rescan and after a reconnect. Keep its
+          // in-flight count: resetting to 0 would over-admit work.
+          const existing = this.sockets.get(msg.runtimeId);
           this.sockets.set(msg.runtimeId, {
             runtimeId: msg.runtimeId,
             ws,
-            active: 0,
+            active: existing?.active ?? 0,
             max: maxConcurrentFor(msg.capabilities as Record<string, unknown>),
           });
           this.send(ws, { type: "hello.ok", runtimeId: msg.runtimeId, heartbeatMs: HEARTBEAT_MS });
+
+          // Re-adopt runs this runtime is still executing. A reconnect can arrive
+          // after the socket blipped while the adapters kept working; without
+          // this, their next event would be rejected as a stale lease and the
+          // work would be thrown away.
+          const inFlight = await this.db.rows<Row>(
+            `select l.id as lease_id, l.run_id, l.epoch, r.workstream_id
+               from leases l
+               join runs r on r.id = l.run_id
+              where l.runtime_id = $1 and l.status = 'active' and l.expires_at > now()
+                and r.status in ('leased','running')`,
+            [msg.runtimeId],
+          );
+          for (const row of inFlight) {
+            if (this.leases.has(String(row.run_id))) continue;
+            this.leases.set(String(row.run_id), {
+              leaseId: String(row.lease_id),
+              runId: String(row.run_id),
+              runtimeId: msg.runtimeId,
+              workstreamId: String(row.workstream_id),
+              epoch: Number(row.epoch),
+              expiresAt: Date.now() + LEASE_TTL_MS,
+            });
+          }
+          if (inFlight.length > 0) {
+            console.warn(`[api] worker ${msg.runtimeId} re-adopted ${inFlight.length} in-flight run(s)`);
+          }
+
           this.store.bus.emit("message", { kind: "runtime" });
           this.wake();
           return;
@@ -238,7 +269,7 @@ export class WorkerHub {
           const lease = this.leases.get(msg.runId);
           if (!lease || lease.leaseId !== msg.leaseId || lease.epoch !== msg.epoch) return;
           lease.expiresAt = Date.now() + LEASE_TTL_MS;
-          await this.db.rows(`update leases set expires_at = now() + interval '30 seconds' where id = $1`, [lease.leaseId]);
+          await this.db.rows(`update leases set expires_at = now() + interval '60 seconds' where id = $1`, [lease.leaseId]);
           await this.db.rows(`update runtimes set last_seen = now() where id = $1`, [runtimeId]);
           return;
         }
@@ -249,6 +280,9 @@ export class WorkerHub {
             this.send(ws, { type: "error", message: `stale lease epoch for run ${msg.runId}` });
             return;
           }
+          // A streaming run is alive even if its heartbeat timer is late; renew on
+          // any traffic so a busy worker is not declared dead mid-run.
+          lease.expiresAt = Date.now() + LEASE_TTL_MS;
           const payload = { runId: msg.runId, ...(msg.event.payload as Record<string, unknown>) };
           const event = parseEvent({ type: msg.event.type, payload });
           // The lease already carries the workstream; no per-event run lookup.
@@ -295,24 +329,15 @@ export class WorkerHub {
         pending.resolve({ ok: false, detail: "The runtime disconnected while installing OpenShell." });
       }
       await this.db.rows(`update runtimes set status='offline' where id = $1`, [runtimeId]);
-      // A worker that goes away cannot be executing its leases. Waiting for the
-      // TTL would leave the UI claiming work is happening.
+      // A dropped socket is not a dead worker: sockets blip, and a reconnecting
+      // worker is usually still running its adapters. Keep the leases and let the
+      // TTL decide — a reconnect re-adopts them (see the hello handler), and only
+      // a worker that stays away long enough loses its runs.
       const owned = [...this.leases.values()].filter((lease) => lease.runtimeId === runtimeId);
-      for (const lease of owned) {
-        this.leases.delete(lease.runId);
-        await this.db.rows(`update leases set status='expired' where id = $1`, [lease.leaseId]);
-        await this.db.rows(`update runs set status='stalled', error=$2, finished_at=now() where id=$1`, [
-          lease.runId,
-          "the worker disconnected",
-        ]);
-        const run = await this.db.one<Row>(`select workstream_id from runs where id = $1`, [lease.runId]);
-        if (run) {
-          await this.store.append(
-            run.workstream_id,
-            [{ type: "run.stalled", payload: { runId: lease.runId, reason: "the worker disconnected" } }],
-            "system",
-          );
-        }
+      if (owned.length > 0) {
+        console.warn(
+          `[api] worker ${runtimeId} disconnected with ${owned.length} run(s) in flight; keeping leases for ${Math.round(LEASE_TTL_MS / 1000)}s`,
+        );
       }
       this.store.bus.emit("message", { kind: "runtime" });
       this.wake();
