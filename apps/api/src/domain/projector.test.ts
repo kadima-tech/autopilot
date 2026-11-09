@@ -58,6 +58,28 @@ test("an imported workstream keeps its source status until Autopilot runs on it"
   assert.equal(project([imported, queued]).status, "queued");
 });
 
+test("an imported branch with work is running, including legacy in_progress events", () => {
+  const imported = event(1, "workstream.imported", {
+    source: "conductor",
+    workspaceId: "warsaw-v2",
+    workspaceName: "warsaw-v2",
+    branch: "scroll-to-bottom-btn",
+    baseBranch: "main",
+    state: "ready",
+    status: "running",
+    stats: { filesChanged: 2, additions: 10, deletions: 1 },
+  });
+  assert.equal(project([imported]).status, "running");
+
+  // Import events written before "running" absorbed "in_progress" still replay
+  // as a live state instead of losing the workstream's status.
+  const legacy = {
+    ...imported,
+    payload: { ...imported.payload, status: "in_progress" },
+  };
+  assert.equal(project([legacy]).status, "running");
+});
+
 test("the imported event is part of the contract", () => {
   const parsed = parseEvent({
     type: "workstream.imported",

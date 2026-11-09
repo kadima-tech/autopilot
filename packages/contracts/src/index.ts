@@ -11,9 +11,8 @@ export const WorkstreamStatus = z.enum([
   // made in it yet. It is not "queued" because nothing is waiting to start.
   "backlog",
   "queued",
-  // Work on the branch predates Autopilot (imported from Conductor). Distinct
-  // from "running", which promises an Autopilot run is executing right now.
-  "in_progress",
+  // Work is moving: either an Autopilot run is executing right now, or an
+  // imported branch already has changes from its source tool.
   "running",
   "needs_action",
   "ready_for_review",

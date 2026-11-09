@@ -223,10 +223,11 @@ export function project(events: StoredEvent[]): Projection {
   // be mergeable, but the workstream's actual state is the run waiting to start.
   //
   // With no run at all, an imported workstream keeps the source tool's status
-  // (backlog, in progress, in review, done, canceled). Older import events
-  // predate this field; in progress is the honest fallback because the branch
-  // already exists and may already contain work.
-  let status: WorkstreamStatus = imported ? (importedStatus ?? "in_progress") : "queued";
+  // (backlog, running, in review, done, canceled). Older import events may
+  // carry a status the enum no longer knows (the retired "in_progress");
+  // running is the honest fallback because the branch already exists and may
+  // already contain work.
+  let status: WorkstreamStatus = imported ? (importedStatus ?? "running") : "queued";
   if (integrated) status = "done";
   else if (attentions.length > 0) status = "needs_action";
   else if (some("running") || some("leased")) status = "running";

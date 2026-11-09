@@ -266,4 +266,8 @@ export const MIGRATIONS: string[] = [
   // holds changes that were never committed, so the diff view must read it
   // directly rather than pretending an empty mirror branch is the whole story.
   `alter table workstreams add column if not exists external_path text`,
+  // "Running" absorbed the retired "in_progress" state. Normalize rows written
+  // before the projection rebuild replays their import events, so no legacy row
+  // is stranded outside every status filter.
+  `update workstreams set status = 'running' where status = 'in_progress'`,
 ];
