@@ -40,7 +40,10 @@ start. Delegation is a separate action, rechecks active work, honors project
 harness/accounts and the existing risk gate, and refuses duplicate work on an
 active task. PM action application is serialized. A proposal records the task's
 version; a tracker/human edit makes it stale instead of being overwritten.
-Request keys make repeated messages and applied actions idempotent.
+Request keys make repeated messages and applied board actions idempotent. A
+worker-start proposal is live only until its worker starts: approving it again
+is refused, and a newer proposal for the same ticket supersedes the old card
+without deleting its audit row.
 
 ## Agent tools
 

@@ -18,6 +18,13 @@ export const messageSchema = z.object({ text: z.string().trim().min(1).max(30000
 export const toolSchema = z.object({ tool: z.enum(["context", "focus", "action", "plan"]), input: z.unknown().optional() });
 const actionRequest = z.object({ requestKey: keySchema, reason: z.string().trim().min(1).max(2000), action: PlanningActionSchema });
 
+/** A workstream in one of these states still owns its ticket. */
+const ACTIVE_WORKSTREAM_STATUSES = ["queued", "running", "in_progress", "needs_action", "ready_for_review", "ready_to_merge"];
+const ACTIVE_WORKSTREAM_SQL = ACTIVE_WORKSTREAM_STATUSES.map(status => `'${status}'`).join(",");
+const SUPERSEDED_BY_NEWER = "Replaced by a newer worker-start proposal for this ticket.";
+const ALREADY_STARTED = "This ticket already has an active worker, so this proposal can no longer start one.";
+const STALE_PROPOSAL = "This task changed after the proposal. Ask the PM to refresh its plan before applying it.";
+
 /**
  * Render the full per-turn snapshot the PM reads from its scratch file.
  *
@@ -45,10 +52,130 @@ export class PlanningService {
   private active = new Map<string, string>();
   private actionBusy = new Set<string>();
   private actionQueue: Promise<void> = Promise.resolve();
+  private proposalQueue: Promise<void> = Promise.resolve();
   constructor(private db: Db, private store: EventStore, private commands: CommandService, private dataDir: string, private apiUrl: string) {}
   get activeCount() { return this.active.size; }
   activeForRuntime(id: string) { return [...this.active.values()].filter(runtimeId=>runtimeId===id).length; }
   private changed(projectId: string, conversationId: string) { this.store.bus.emit("message", { kind: "planning", projectId, conversationId }); }
+  /** Worker-start proposals are written one at a time, like their applications. */
+  private async serializeProposal<T>(fn: () => Promise<T>): Promise<T> {
+    const previous = this.proposalQueue;
+    let release!: () => void;
+    this.proposalQueue = new Promise<void>(resolve => { release = resolve; });
+    await previous;
+    try { return await fn(); } finally { release(); }
+  }
+  /**
+   * Mark a pending proposal as no longer live.
+   *
+   * The row and its `action.proposed` event stay in history; only the live
+   * status changes. Every transition is guarded by `status='pending'`, so two
+   * readers that reconcile the same duplicate emit one event, not two.
+   */
+  private async supersedeAction(id: string, reason: string, supersededBy?: string) {
+    const a = await this.db.one<Row>(
+      `update planning_actions set status='superseded', result=$2::jsonb
+        where id=$1 and status='pending'
+        returning conversation_id,turn_id,action,reason`,
+      [id, JSON.stringify({ ok: false, error: reason, supersededBy: supersededBy ?? null })],
+    );
+    if (!a) return false;
+    const c = await this.conversation(a.conversation_id);
+    await this.event(c, a.turn_id, "action.superseded", {
+      actionId: id,
+      action: object(a.action),
+      reason: a.reason,
+      supersededBy: supersededBy ?? null,
+      message: reason,
+    });
+    this.changed(c.project_id, c.id);
+    return true;
+  }
+  private async taskHasActiveWork(taskId: string) {
+    return Boolean(await this.db.one(
+      `select id from workstreams
+        where project_task_id=$1 and archived=false and status in (${ACTIVE_WORKSTREAM_SQL}) limit 1`,
+      [taskId],
+    ));
+  }
+  private async pendingDelegates(projectId?: string) {
+    return this.db.rows<Row>(
+      `select a.id,a.conversation_id,a.turn_id,a.action,a.reason,a.created_at,c.project_id
+         from planning_actions a join planning_conversations c on c.id=a.conversation_id
+        where a.status='pending' and a.action->>'kind'='delegate'${projectId ? " and c.project_id=$1" : ""}
+        order by a.action->>'taskId',a.created_at desc,a.id desc`,
+      projectId ? [projectId] : [],
+    );
+  }
+  private async activeTaskIds(projectId: string) {
+    const rows = await this.db.rows<Row>(
+      `select distinct project_task_id from workstreams
+        where project_id=$1 and archived=false and project_task_id is not null
+          and status in (${ACTIVE_WORKSTREAM_SQL})`,
+      [projectId],
+    );
+    return new Set(rows.map(row => String(row.project_task_id)));
+  }
+  private async supersedeTaskDelegates(taskId: string, reason: string, supersededBy?: string) {
+    const rows = await this.db.rows<Row>(
+      `select id from planning_actions
+        where status='pending' and action->>'kind'='delegate' and action->>'taskId'=$1`,
+      [taskId],
+    );
+    for (const row of rows) await this.supersedeAction(String(row.id), reason, supersededBy);
+  }
+  /** The task moved after the proposal, so the version it recorded is stale. */
+  private async supersedeStaleDelegates(projectId?: string) {
+    const rows = await this.db.rows<Row>(
+      `select a.id
+         from planning_actions a join planning_conversations c on c.id=a.conversation_id
+         join project_tasks t on t.id=a.action->>'taskId'
+        where a.status='pending' and a.action->>'kind'='delegate'
+          and a.expected_updated_at is not null and a.expected_updated_at <> t.updated_at
+          ${projectId ? "and c.project_id=$1" : ""}`,
+      projectId ? [projectId] : [],
+    );
+    for (const row of rows) await this.supersedeAction(String(row.id), STALE_PROPOSAL);
+  }
+  /**
+   * Resolve proposals that are no longer live before they are read.
+   *
+   * A worker can start outside Planning (composer, board, another conversation),
+   * and older builds left duplicate pending rows behind. Reconciling on read
+   * makes both cases disappear from the live decision panel without deleting
+   * their audit trail.
+   */
+  private async reconcileDelegations(projectId?: string) {
+    await this.supersedeStaleDelegates(projectId);
+    const pending = await this.pendingDelegates(projectId);
+    if (!pending.length) return;
+    const active = new Map<string, Set<string>>();
+    for (const id of new Set(pending.map(row => String(row.project_id)))) {
+      active.set(id, await this.activeTaskIds(id));
+    }
+    const liveByTask = new Map<string, string>();
+    for (const row of pending) {
+      const taskId = String(object(row.action).taskId ?? "");
+      if (!taskId) continue;
+      if (active.get(String(row.project_id))?.has(taskId)) {
+        // All proposals for a started ticket are dead, including the newest.
+        await this.supersedeAction(String(row.id), ALREADY_STARTED);
+        continue;
+      }
+      const live = liveByTask.get(taskId);
+      if (live) await this.supersedeAction(String(row.id), SUPERSEDED_BY_NEWER, live);
+      else liveByTask.set(taskId, String(row.id));
+    }
+  }
+  private actionNotLiveError(status: string, result: unknown) {
+    const message = object(result).error;
+    if (typeof message === "string" && message.trim()) return new Error(message);
+    if (status === "applying") return new Error("This action is already being applied.");
+    if (status === "applied") return new Error("This worker-start proposal was already applied, so it cannot start another worker.");
+    if (status === "dismissed") return new Error("This proposal was dismissed and can no longer be approved.");
+    if (status === "failed") return new Error("This proposal could not be applied; prepare a new action.");
+    return new Error("This proposal is no longer live; refresh the decision panel.");
+  }
   private async conversation(id: string, db = this.db) {
     const c = await db.one<Row>(`select * from planning_conversations where id=$1`, [id]);
     if (!c) throw new Error("Conversation not found");
@@ -87,6 +214,7 @@ export class PlanningService {
   }
   async detail(id: string, before?: number): Promise<PlanningDetail> {
     const c = await this.conversation(id);
+    await this.reconcileDelegations(c.project_id);
     const page = await this.db.rows<Row>(`select * from planning_events where conversation_id=$1 and ($2::bigint is null or seq<$2) order by seq desc limit 101`,[id,before??null]);
     const events: Row[]=[];let bytes=0;
     for(const event of page.slice(0,100)){const size=JSON.stringify(event.payload).length*2;if(bytes+size>1_000_000&&events.length)break;events.unshift(event);bytes+=size;}
@@ -129,10 +257,12 @@ export class PlanningService {
   async context(projectId: string) {
     const project = await loadProjectView(this.db,projectId);
     if (!project) throw new Error("Project not found");
+    await this.reconcileDelegations(projectId);
     const tasks = await listProjectTaskViews(this.db,[projectId]);
     const workstreams = (await listWorkstreamViews(this.db)).filter(w=>w.projectId===projectId&&!w.archived);
     const recentPlanning = await this.db.rows<Row>(`select e.type,e.payload from planning_events e join planning_conversations c on c.id=e.conversation_id where c.project_id=$1 and e.type in ('user.message','action.result') order by e.seq desc limit 30`,[projectId]);
-    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:JSON.stringify(event.payload).slice(0,1200)})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings:await this.settings(projectId),taskCount:tasks.length,tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,externalIdentifier:task.externalIdentifier,externalState:task.externalState,progress:task.progress})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions})),observedAt:new Date().toISOString()};
+    const pendingActions = await this.db.rows<Row>(`select a.id,a.action,a.reason,a.created_at from planning_actions a join planning_conversations c on c.id=a.conversation_id where c.project_id=$1 and a.status='pending' order by a.created_at desc limit 20`,[projectId]);
+    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:JSON.stringify(event.payload).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings:await this.settings(projectId),taskCount:tasks.length,tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,externalIdentifier:task.externalIdentifier,externalState:task.externalState,progress:task.progress})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions})),observedAt:new Date().toISOString()};
   }
   /** Called by the normal runtime dispatcher; PM turns share its capacity. */
   async lease(runtimeId: string, adapters: string[]): Promise<Extract<ControlToWorker,{type:"lease"}> | null> {
@@ -259,15 +389,47 @@ export class PlanningService {
     let task:Row|null=null;
     if("taskId" in input.action) task=await this.taskInProject(input.action.taskId,t.project_id);
     if(input.action.kind==="delegate" && input.action.repoId && !(await this.db.one(`select id from repos where id=$1 and project_id=$2`,[input.action.repoId,t.project_id])))throw new Error("Repository does not belong to this project");
+    if(input.action.kind==="delegate") return await this.proposeDelegation(t,c,input,task!);
     const actionId=newId("paction");
-    await this.db.rows(`insert into planning_actions(id,conversation_id,turn_id,request_key,action,reason,expected_updated_at) values($1,$2,$3,$4,$5::jsonb,$6,(select updated_at from project_tasks where id=$7))`,[actionId,c.id,t.id,input.requestKey,JSON.stringify(input.action),input.reason,task?.id??null]);
+    await this.db.rows(`insert into planning_actions(id,conversation_id,turn_id,request_key,action,reason,expected_updated_at,project_task_id) values($1,$2,$3,$4,$5::jsonb,$6,(select updated_at from project_tasks where id=$7),$7)`,[actionId,c.id,t.id,input.requestKey,JSON.stringify(input.action),input.reason,task?.id??null]);
     await this.event(c,t.id,"action.proposed",{actionId,reason:input.reason,action:input.action});
     const settings=await this.settings(t.project_id);
-    const automatic=settings.autonomy==="delegate" || (settings.autonomy==="board"&&input.action.kind!=="delegate");
+    const automatic=settings.autonomy==="delegate" || settings.autonomy==="board";
     const outcome=automatic?await this.applyAction(actionId):null;
     if(!automatic) await this.event(c,t.id,"panel.focus",{panel:"decision",actionId,reason:input.reason});
     this.changed(t.project_id,c.id);
     return {ok:true,result:{actionId,status:automatic?(outcome?.ok?"applied":"failed"):"pending",outcome,message:automatic?"Action result is in outcome.":"Waiting for human approval; no change applied."}};
+  }
+  /**
+   * Create one worker-start proposal and resolve anything it replaces.
+   *
+   * A ticket already has an active worker: the request is refused instead of
+   * adding a card that could never be approved. Otherwise the newest proposal
+   * wins and older pending proposals are retained as superseded audit rows.
+   */
+  private async proposeDelegation(t: Row, c: Row, input: { requestKey: string; reason: string; action: PlanningActionInput }, task: Row) {
+    return this.serializeProposal(async () => {
+      // A retry of the same PM tool call must return the original action.
+      const existing = await this.db.one<Row>(`select id,status,result from planning_actions where conversation_id=$1 and request_key=$2`, [c.id, input.requestKey]);
+      if (existing) return { ok: true, result: existing };
+      await this.reconcileDelegations(String(t.project_id));
+      if (await this.taskHasActiveWork(String(task.id))) throw new Error(ALREADY_STARTED);
+      const actionId = newId("paction");
+      await this.supersedeTaskDelegates(String(task.id), SUPERSEDED_BY_NEWER);
+      await this.db.rows(
+        `insert into planning_actions(id,conversation_id,turn_id,request_key,action,reason,expected_updated_at,project_task_id)
+         values($1,$2,$3,$4,$5::jsonb,$6,(select updated_at from project_tasks where id=$7),$7)`,
+        [actionId, c.id, t.id, input.requestKey, JSON.stringify(input.action), input.reason, task.id],
+      );
+      await this.event(c, t.id, "action.proposed", { actionId, reason: input.reason, action: input.action });
+      const settings = await this.settings(t.project_id);
+      // Board autonomy still requires explicit human approval; only Delegate is automatic.
+      const automatic = settings.autonomy === "delegate";
+      const outcome = automatic ? await this.applyAction(actionId) : null;
+      if (!automatic) await this.event(c, t.id, "panel.focus", { panel: "decision", actionId, reason: input.reason });
+      this.changed(t.project_id, c.id);
+      return { ok: true, result: { actionId, status: automatic ? (outcome?.ok ? "applied" : "failed") : "pending", outcome, message: automatic ? "Action result is in outcome." : "Waiting for human approval; no change applied." } };
+    });
   }
   async applyAction(id:string) {
     // Board mutations/delegations serialize, so concurrent PM turns cannot both pass the worker-limit check.
@@ -281,10 +443,25 @@ export class PlanningService {
     if(this.actionBusy.has(id))throw new Error("Action is already being applied");
     this.actionBusy.add(id);
     try {
-      const a=await this.db.one<Row>(`select a.*,c.project_id from planning_actions a join planning_conversations c on c.id=a.conversation_id where a.id=$1`,[id]);
+      let a=await this.db.one<Row>(`select a.*,c.project_id from planning_actions a join planning_conversations c on c.id=a.conversation_id where a.id=$1`,[id]);
       if(!a)throw new Error("Action not found");
-      if(a.status!=="pending")return {ok:a.status==="applied",result:a.result};
-      const action=PlanningActionSchema.parse(object(a.action));
+      let action=PlanningActionSchema.parse(object(a.action));
+      if(a.status!=="pending") {
+        // Board actions are idempotent, but a worker start is not: approving an
+        // applied worker-start proposal again must say so instead of pretending
+        // a second worker was or will be started.
+        if(a.status==="applied"&&action.kind!=="delegate") return {ok:true,result:a.result};
+        throw this.actionNotLiveError(a.status,a.result);
+      }
+      if(action.kind==="delegate") {
+        // Resolve an older duplicate before applying it: only the newest pending
+        // proposal for a ticket is live.
+        await this.reconcileDelegations(a.project_id);
+        a=await this.db.one<Row>(`select a.*,c.project_id from planning_actions a join planning_conversations c on c.id=a.conversation_id where a.id=$1`,[id]);
+        if(!a)throw new Error("Action not found");
+        if(a.status!=="pending")throw this.actionNotLiveError(a.status,a.result);
+        action=PlanningActionSchema.parse(object(a.action));
+      }
       let task:Row|null=null;
       if("taskId" in action) {
         task=await this.taskInProject(action.taskId,a.project_id);
@@ -292,10 +469,16 @@ export class PlanningService {
       }
       if(action.kind==="delegate") {
         if(task!.status==="cancelled"||task!.status==="done")throw new Error("Reopen this task before starting a worker.");
+        // A ticket already owned by a live workstream can never start a second
+        // worker. Resolve the proposal first so it stops looking actionable.
+        if(await this.taskHasActiveWork(action.taskId)) {
+          await this.supersedeAction(id,ALREADY_STARTED);
+          await this.supersedeTaskDelegates(action.taskId,ALREADY_STARTED);
+          throw new Error(ALREADY_STARTED);
+        }
         const settings=await this.settings(a.project_id);
         const active=await this.db.one<Row>(`select count(*)::int as n from runs r join workstreams w on w.id=r.workstream_id where w.project_id=$1 and r.status in ('queued','leased','running','pending_approval')`,[a.project_id]);
         if(Number(active?.n??0)>=settings.maxWorkers)throw new Error("Project worker limit reached. Wait for running work to finish.");
-        if(await this.db.one(`select id from workstreams where project_task_id=$1 and status in ('queued','running','needs_action') and archived=false`,[action.taskId]))throw new Error("This task already has active work. Open its worker instead of starting a duplicate.");
       }
       const claimed=await this.db.one(`update planning_actions set status='applying' where id=$1 and status='pending' returning id`,[id]);
       if(!claimed)throw new Error("Action was already processed");
@@ -307,11 +490,17 @@ export class PlanningService {
       await this.db.rows(`update planning_actions set status=$2,result=$3::jsonb where id=$1`,[id,result.ok?"applied":"failed",JSON.stringify(result)]);
       const c=await this.conversation(a.conversation_id);
       await this.event(c,a.turn_id,"action.result",{actionId:id,action,reason:a.reason,...result});
+      // Even if an older build missed supersession at proposal time, the first
+      // successful start makes every sibling proposal dead.
+      if(action.kind==="delegate" && result.ok) await this.supersedeTaskDelegates(action.taskId, ALREADY_STARTED);
       this.changed(a.project_id,c.id);
       return result;
     } finally {this.actionBusy.delete(id);}
   }
   async dismiss(id:string) {
+    const current=await this.db.one<Row>(`select status,result from planning_actions where id=$1`,[id]);
+    if(!current)throw new Error("Pending action not found");
+    if(current.status!=="pending")throw this.actionNotLiveError(current.status,current.result);
     const a=await this.db.one<Row>(`update planning_actions set status='dismissed' where id=$1 and status='pending' returning conversation_id,turn_id,action,reason`,[id]);
     if(!a)throw new Error("Pending action not found");
     const c=await this.conversation(a.conversation_id);

@@ -343,6 +343,7 @@ create table if not exists planning_actions (
  id text primary key, conversation_id text not null references planning_conversations(id) on delete cascade,
  turn_id text not null references planning_turns(id), request_key text not null,
  action jsonb not null, reason text not null, expected_updated_at timestamptz,
+ project_task_id text,
  status text not null default 'pending', result jsonb, created_at timestamptz not null default now(),
  unique(conversation_id,request_key)
 );
@@ -444,4 +445,34 @@ export const MIGRATIONS: string[] = [
   `create index if not exists project_integrations_project_idx on project_integrations (project_id, provider)`,
   `create unique index if not exists project_integrations_project_provider_name_idx
      on project_integrations (project_id, provider, name)`,
+  // One live worker-start proposal per ticket. The column is denormalized from
+  // the action JSON so reconciliation and apply checks can use an index; rows
+  // stay behind when superseded so the decision history is not erased.
+  `alter table planning_actions add column if not exists project_task_id text`,
+  `update planning_actions set project_task_id = action->>'taskId'
+     where project_task_id is null and action ? 'taskId'`,
+  `create index if not exists planning_actions_task_idx on planning_actions (project_task_id, status)`,
+  // Normalize duplicates that predate the supersession rule. A later read
+  // reconciliation repeats this for rows inserted by an older build.
+  `update planning_actions a set status = 'superseded',
+     result = coalesce(a.result, '{}'::jsonb) || jsonb_build_object(
+       'ok', false,
+       'error', 'Replaced by a newer worker-start proposal for this ticket.')
+     where a.status = 'pending' and a.action->>'kind' = 'delegate' and exists (
+       select 1 from planning_actions b
+        where b.status = 'pending' and b.action->>'kind' = 'delegate'
+          and b.action->>'taskId' = a.action->>'taskId'
+          and (b.created_at > a.created_at or (b.created_at = a.created_at and b.id > a.id))
+     )`,
+  // A proposal for a ticket that already has live work can never start another
+  // worker, so it is resolved rather than shown as an actionable duplicate.
+  `update planning_actions a set status = 'superseded',
+     result = coalesce(a.result, '{}'::jsonb) || jsonb_build_object(
+       'ok', false,
+       'error', 'This ticket already has an active worker, so this proposal can no longer start one.')
+     where a.status = 'pending' and a.action->>'kind' = 'delegate' and exists (
+       select 1 from workstreams w
+        where w.project_task_id = a.action->>'taskId' and w.archived = false
+          and w.status in ('queued','running','in_progress','needs_action','ready_for_review','ready_to_merge')
+     )`,
 ];

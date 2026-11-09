@@ -26,7 +26,8 @@ export const PlanningActionSchema = z.discriminatedUnion("kind", [
 export type PlanningActionInput = z.infer<typeof PlanningActionSchema>;
 export interface PlanningConversation { id: string; projectId: string; title: string; updatedAt: string }
 export interface PlanningEvent { seq: number; turnId: string | null; type: string; payload: Record<string, any>; createdAt: string }
-export interface PlanningAction { id: string; conversationId: string; action: PlanningActionInput; reason: string; status: "pending" | "applying" | "applied" | "failed" | "dismissed"; result: Record<string, any> | null; createdAt: string }
+/** A superseded proposal is retained for audit, but is never live or approvable. */
+export interface PlanningAction { id: string; conversationId: string; action: PlanningActionInput; reason: string; status: "pending" | "applying" | "applied" | "failed" | "dismissed" | "superseded"; result: Record<string, any> | null; createdAt: string }
 export interface PlanningTurn { id: string; status: "queued" | "running" | "completed" | "failed" | "cancelled"; adapter: string; error: string | null }
 export interface PlanningPlan { body: string; revision: number; updatedAt: string }
 export interface PlanningDetail { plan: PlanningPlan | null; conversation: PlanningConversation; events: PlanningEvent[]; hasMoreEvents?: boolean; actions: PlanningAction[]; turn: PlanningTurn | null; settings: PlanningSettings }
