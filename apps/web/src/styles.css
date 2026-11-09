@@ -1355,17 +1355,12 @@ a.pr-link:hover { text-decoration: underline; }
 .project-repo-add-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .project-repo-add-foot .hint { flex: 1; }
 
-/* Project integrations are per project, so the connection sits next to the
-   repositories rather than in global settings. */
+/* Project integrations are per project, so the connection sits on the
+   project's Integrations tab rather than in the settings dialog. */
 .project-integration {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  margin-top: 8px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel-2);
 }
 .project-integration > .hint { line-height: 1.45; }
 .project-integration-toggles { display: flex; flex-direction: column; gap: 8px; }

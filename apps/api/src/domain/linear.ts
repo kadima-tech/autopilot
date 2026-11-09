@@ -281,10 +281,18 @@ export function createLinearClient(config: LinearConfig, fetchImpl: FetchLike): 
       }));
     },
     async issues(teamId, options = {}) {
-      const max = Math.max(1, Math.min(2000, options.max ?? 500));
+      // Linear paginates with an opaque cursor. There is no documented cap on
+      // the total number of issues for a team, so default to every page. A
+      // caller can still pass a finite max when it deliberately wants a slice.
+      const requestedMax =
+        typeof options.max === "number" && Number.isFinite(options.max)
+          ? Math.max(1, Math.floor(options.max))
+          : Number.POSITIVE_INFINITY;
       const issues: LinearIssue[] = [];
       let after: string | null = null;
-      const pageSize = Math.min(100, max);
+      // Linear accepts at most 250 per page; 100 keeps individual responses
+      // small without multiplying round trips unnecessarily.
+      const pageSize = Math.min(100, requestedMax);
       for (;;) {
         const data: any = await query(
           /* graphql */ `query TeamIssues($teamId: ID!, $after: String, $first: Int!) {
@@ -302,13 +310,13 @@ export function createLinearClient(config: LinearConfig, fetchImpl: FetchLike): 
         );
         const nodes = data?.issues?.nodes ?? [];
         for (const node of nodes) issues.push(mapLinearIssue(node));
-        if (issues.length >= max) break;
+        if (issues.length >= requestedMax) break;
         if (!data?.issues?.pageInfo?.hasNextPage) break;
         const cursor = data.issues.pageInfo.endCursor;
         if (!cursor || cursor === after) break;
         after = String(cursor);
       }
-      return issues.slice(0, max);
+      return Number.isFinite(requestedMax) ? issues.slice(0, requestedMax) : issues;
     },
     async updateIssue(issueId, input) {
       const data = await query<{ issueUpdate: { success: boolean; issue: any } }>(
@@ -722,7 +730,7 @@ export async function syncLinearIntegration(
   const summary = emptySummary(integrationId, String(row.project_id));
   const [states, issues, viewer] = await Promise.all([
     client.workflowStates(teamId),
-    client.issues(teamId, { max: options.maxIssues ?? 500 }),
+    client.issues(teamId, options.maxIssues === undefined ? {} : { max: options.maxIssues }),
     config.assigneeId ? Promise.resolve(null) : client.viewer().catch(() => null),
   ]);
   const claimAssigneeId = config.assigneeId ?? viewer?.id ?? null;

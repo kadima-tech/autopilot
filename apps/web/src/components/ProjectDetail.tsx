@@ -8,6 +8,7 @@ import {
 } from "@autopilot/contracts";
 import { relativeTime } from "../lib/api";
 import { readyHarnesses, store, type UiState } from "../lib/store";
+import { LinearIntegrationPanel } from "./LinearIntegrationPanel";
 import { ProjectStageBadge } from "./ProjectStageBadge";
 import * as I from "./icons";
 
@@ -185,7 +186,7 @@ export function ProjectDetail({
               : entry.id === "harnesses"
                 ? harnesses.length
                 : entry.id === "integrations"
-                  ? state.providers.length
+                  ? state.providers.length + (project.integrations?.length ?? 0)
                   : null;
           return (
             <button
@@ -391,6 +392,9 @@ export function ProjectDetail({
 
         {tab === "integrations" ? (
           <div className="project-detail-columns">
+            <section className="project-detail-panel project-detail-panel-wide">
+              <LinearIntegrationPanel project={project} />
+            </section>
             <section className="project-detail-panel project-detail-panel-wide">
               <div className="project-detail-panel-head">
                 <span>Forge integrations</span>
