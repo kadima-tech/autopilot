@@ -1085,6 +1085,15 @@ export interface ProjectTaskView {
 }
 
 /**
+ * What a board card renders.
+ *
+ * The objective is often kilobytes (imported tickets carry whole descriptions),
+ * and a planner can hold thousands of tasks — so it is fetched with the task
+ * itself, when one is opened, not with every card.
+ */
+export type ProjectTaskSummary = Omit<ProjectTaskView, "objective">;
+
+/**
  * One repository inside a project.
  *
  * A project is no longer defined by a repository: it owns a collection of

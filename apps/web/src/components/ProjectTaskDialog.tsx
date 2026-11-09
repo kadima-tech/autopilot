@@ -42,10 +42,20 @@ export function ProjectTaskDialog({ state }: { state: UiState }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const fullTask = editing ? (state.projectTasksFull?.[editing.id] ?? null) : null;
+  useEffect(() => {
+    if (editing) void store.loadProjectTask(editing.id);
+  }, [editing?.id]);
+
+  useEffect(() => {
+    if (fullTask) setObjective(fullTask.objective);
+  }, [fullTask?.objective]);
+
   useEffect(() => {
     if (editing) {
       setTitle(editing.title);
-      setObjective(editing.objective);
+      // Cleared here; the full task (with its objective) arrives from the loader.
+      setObjective("");
       setProjectId(editing.projectId);
       setStatus(editing.status);
       setAssigneeId(editing.assignee?.id ?? "");

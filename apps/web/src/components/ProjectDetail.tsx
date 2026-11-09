@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   PROJECT_STAGE_LABELS,
   projectHarnessPolicy,
+  type ProjectTaskSummary,
   type ProjectTaskView,
   type ProjectView,
   type WorkstreamStatus,
@@ -63,7 +64,7 @@ function Metric({ label, value, hint }: { label: string; value: number | string;
   );
 }
 
-function TaskRow({ task }: { task: ProjectTaskView }) {
+function TaskRow({ task }: { task: ProjectTaskSummary }) {
   return (
     <button
       className="project-detail-row"

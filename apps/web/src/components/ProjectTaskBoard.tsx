@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-
-/** Cards rendered per column before "Show more". */
-const COLUMN_PAGE = 30;
 import {
   PROJECT_TASK_STATUSES,
   type ImageOutput,
   type ProjectTaskStatus,
+  type ProjectTaskSummary,
   type ProjectTaskView,
   type WorkstreamStatus,
 } from "@autopilot/contracts";
 import { store, filterProjectTasks, type UiState } from "../lib/store";
 import { ImageGallery } from "./ImageGallery";
 import * as I from "./icons";
+
+/** Cards rendered per column before "Show more". */
+const COLUMN_PAGE = 30;
 
 const COLUMNS: Array<{ status: ProjectTaskStatus; label: string; empty: string }> = [
   { status: "backlog", label: "Backlog", empty: "Ideas and unplanned work" },
@@ -55,14 +56,14 @@ function assigneeInitials(name: string): string {
   return `${parts[0]![0] ?? ""}${parts.at(-1)![0] ?? ""}`.toUpperCase();
 }
 
-function sourceLabel(task: ProjectTaskView): string {
+function sourceLabel(task: ProjectTaskSummary): string {
   const provider = task.externalSource === "linear" ? "Linear" : task.externalSource ?? "External";
   const ticket = task.externalIdentifier ?? (task.externalNumber ? `#${task.externalNumber}` : null);
   return ticket ? `${provider} · ${ticket}` : provider;
 }
 
 /** Result images are per workstream; show each image once on the card. */
-function cardImages(task: ProjectTaskView): ImageOutput[] {
+function cardImages(task: ProjectTaskSummary): ImageOutput[] {
   const seen = new Set<string>();
   const images: ImageOutput[] = [];
   for (const ws of task.workstreams) {
@@ -75,7 +76,7 @@ function cardImages(task: ProjectTaskView): ImageOutput[] {
   return images.slice(0, 3);
 }
 
-function resultSummary(task: ProjectTaskView): string | null {
+function resultSummary(task: ProjectTaskSummary): string | null {
   for (const ws of task.workstreams) {
     if (ws.resultSummary) return ws.resultSummary;
   }
@@ -98,8 +99,8 @@ function ProjectTaskCard({
   onMoveDown,
 }: {
   state: UiState;
-  task: ProjectTaskView;
-  columnTasks: ProjectTaskView[];
+  task: ProjectTaskSummary;
+  columnTasks: ProjectTaskSummary[];
   dragging: boolean;
   dropTarget: "before" | "after" | null;
   onOpen: () => void;
@@ -285,7 +286,7 @@ export function ProjectTaskBoard({ state }: { state: UiState }) {
 
   const tasks = filterProjectTasks(state.projectTasks, state.projects, state.boardFilters);
   const grouped = useMemo(() => {
-    const map = new Map<ProjectTaskStatus, ProjectTaskView[]>();
+    const map = new Map<ProjectTaskStatus, ProjectTaskSummary[]>();
     for (const status of PROJECT_TASK_STATUSES) map.set(status, []);
     for (const task of tasks) {
       const list = map.get(task.status) ?? [];
@@ -320,10 +321,10 @@ export function ProjectTaskBoard({ state }: { state: UiState }) {
   const openNew = (status: ProjectTaskStatus) =>
     store.set({ projectTaskNew: true, projectTaskNewStatus: status, projectTaskEditId: null });
 
-  const spawn = (task: ProjectTaskView) =>
+  const spawn = (task: ProjectTaskSummary) =>
     store.set({ composerOpen: true, composerTaskId: task.id, projectTaskEditId: null });
 
-  const move = (task: ProjectTaskView, direction: -1 | 1) => {
+  const move = (task: ProjectTaskSummary, direction: -1 | 1) => {
     const column = grouped.get(task.status) ?? [];
     const index = column.findIndex((item) => item.id === task.id);
     const neighbour = column[index + direction];

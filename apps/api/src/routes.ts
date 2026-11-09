@@ -8,7 +8,7 @@ import { loadAppSettings, resolveUpdateAction } from "./domain/app-settings";
 import type { ChangeRequestSync } from "./domain/change-sync";
 import type { CommandService } from "./domain/commands";
 import { loadConductorImportStatus } from "./domain/conductor";
-import { listProjectTaskViews } from "./domain/project-tasks";
+import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
 import { linearIntegrationDriver } from "./domain/linear";
 import { listProjectIntegrationViews } from "./domain/project-integrations";
 import type { RepoManager } from "./domain/repo-manager";
@@ -201,6 +201,17 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       return { tasks: await listProjectTaskViews(db, [...ids]) };
     },
   );
+
+  /**
+   * One task with everything the detail view needs. The list endpoint omits the
+   * objective, so opening a task reads it here instead of shipping every
+   * objective with the board.
+   */
+  app.get("/api/project-tasks/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const task = await getProjectTaskView(db, req.params.id);
+    if (!task) return reply.code(404).send({ ok: false, error: "Unknown task" });
+    return { task };
+  });
 
   // Conductor's catalog is read on demand, never cached across process starts:
   // the user can keep working in Conductor while Autopilot is open.

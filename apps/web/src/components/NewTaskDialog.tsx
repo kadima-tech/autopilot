@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   projectHarnessPolicy,
   type ProjectHarnessPolicy,
+  type ProjectTaskSummary,
   type ProjectTaskView,
   type ProjectView,
 } from "@autopilot/contracts";
@@ -54,10 +55,12 @@ export function NewTaskDialog({
   projectTask = null,
 }: {
   state: UiState;
-  projectTask?: ProjectTaskView | null;
+  projectTask?: ProjectTaskView | ProjectTaskSummary | null;
 }) {
   const [title, setTitle] = useState(projectTask?.title ?? "");
-  const [objective, setObjective] = useState(projectTask?.objective ?? "");
+  const seededObjective =
+    projectTask && "objective" in projectTask ? projectTask.objective : "";
+  const [objective, setObjective] = useState(seededObjective);
   const [risk, setRisk] = useState("low");
   // Respect the project filters: when the user has focused on two
   // organisations, "New task" should not silently default to a hidden one. An

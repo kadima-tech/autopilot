@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import type { ProjectTaskStatus, ProjectTaskView, WorkstreamStatus } from "@autopilot/contracts";
+import type { ProjectTaskStatus, ProjectTaskSummary, WorkstreamStatus } from "@autopilot/contracts";
 import { relativeTime } from "../lib/api";
 import { store, type UiState } from "../lib/store";
 import { ImageGallery } from "./ImageGallery";
@@ -48,13 +48,13 @@ function assigneeInitials(name: string): string {
   return `${parts[0]![0] ?? ""}${parts.at(-1)![0] ?? ""}`.toUpperCase();
 }
 
-function sourceLabel(task: ProjectTaskView): string {
+function sourceLabel(task: ProjectTaskSummary): string {
   const provider = task.externalSource === "linear" ? "Linear" : task.externalSource ?? "External";
   const ticket = task.externalIdentifier ?? (task.externalNumber ? `#${task.externalNumber}` : null);
   return ticket ? `${provider} · ${ticket}` : provider;
 }
 
-function openWorkstream(task: ProjectTaskView, workstreamId: string) {
+function openWorkstream(task: ProjectTaskSummary, workstreamId: string) {
   store.set({
     view: "workspace",
     projectId: task.projectId,
@@ -80,6 +80,15 @@ export function ProjectTaskDetail({ state }: { state: UiState }) {
   useEffect(() => {
     if (!state.projectTasksLoaded) void store.refreshProjectTasks();
   }, [state.projectTasksLoaded]);
+
+  // The board carries only what a card renders; the body of the task is read
+  // here, when it is actually shown.
+  const fullTask = task ? (state.projectTasksFull?.[task.id] ?? null) : null;
+  useEffect(() => {
+    if (task) void store.loadProjectTask(task.id);
+  }, [task?.id]);
+
+  const objective = fullTask?.objective ?? "";
 
   if (!task) {
     return (
@@ -211,9 +220,9 @@ export function ProjectTaskDetail({ state }: { state: UiState }) {
                 Updated {relativeTime(task.updatedAt)}
               </span>
             </div>
-            {task.objective.trim() ? (
+            {objective.trim() ? (
               <div className="task-page-objective">
-                <Markdown text={task.objective} />
+                <Markdown text={objective} />
               </div>
             ) : (
               <div className="task-page-empty">

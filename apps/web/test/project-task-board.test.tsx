@@ -218,7 +218,13 @@ test("a task detail is a full page that shows the objective, tracker metadata an
     assignee: { id: "user-1", name: "Ada Lovelace", email: "ada@example.com" },
     sync: { provider: "linear", lastSyncedAt: "2026-11-08T10:00:00.000Z", pending: false, error: null },
   });
-  const view = state({ projectTaskDetailId: planning.id, projectTasks: [planning] });
+  // The detail page reads the full task (objective) separately from the board's
+  // summary, so the cache stands in for the fetch that happens on open.
+  const view = state({
+    projectTaskDetailId: planning.id,
+    projectTasks: [planning],
+    projectTasksFull: { [planning.id]: planning },
+  });
   const html = renderToStaticMarkup(createElement(ProjectTaskDetail, { state: view }));
 
   assert.match(html, /Planning board/);

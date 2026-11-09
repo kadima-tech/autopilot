@@ -1,6 +1,7 @@
 import type {
   ImageOutput,
   ProjectTaskStatus,
+  ProjectTaskSummary,
   ProjectTaskView,
   ProjectTaskWorkstreamView,
   WorkstreamView,
@@ -191,12 +192,40 @@ function mapTask(
 }
 
 /**
+ * The board's projection of a task.
+ *
+ * The objective dwarfs everything else a card needs (megabytes across a real
+ * planner), so it is dropped here and read with the task itself when opened.
+ */
+function mapTaskSummary(row: Row, workstreams: ProjectTaskWorkstreamView[]): ProjectTaskSummary {
+  const { objective: _objective, ...summary } = mapTask(row, workstreams);
+  return summary;
+}
+
+/** One task with everything the detail view shows. */
+export async function getProjectTaskView(db: Db, id: string): Promise<ProjectTaskView | null> {
+  const row = await db.one<Row>(`select * from project_tasks where id = $1`, [id]);
+  if (!row) return null;
+  const workstreams = await listWorkstreamsForProjectTasks(db, [id]);
+  const results = await loadRunResults(
+    db,
+    workstreams.map((ws) => ws.id),
+  );
+  return mapTask(
+    row,
+    workstreams
+      .filter((ws) => ws.projectTaskId === id)
+      .map((ws) => mapWorkstream(ws, results.get(ws.id))),
+  );
+}
+
+/**
  * Every planning task the board should show, optionally scoped to projects.
  *
  * Ordering is deliberately the same on the server and in the browser: status
  * column, then explicit priority, then creation time as a stable tie-break.
  */
-export async function listProjectTaskViews(db: Db, projectIds: string[] = []): Promise<ProjectTaskView[]> {
+export async function listProjectTaskViews(db: Db, projectIds: string[] = []): Promise<ProjectTaskSummary[]> {
   const scoped = projectIds.length > 0;
   const placeholders = projectIds.map((_, index) => `$${index + 1}`).join(", ");
   const rows = await db.rows<Row>(
@@ -226,7 +255,7 @@ export async function listProjectTaskViews(db: Db, projectIds: string[] = []): P
   }
 
   return rows
-    .map((row) => mapTask(row, byTask.get(row.id) ?? []))
+    .map((row) => mapTaskSummary(row, byTask.get(row.id) ?? []))
     .sort((a, b) => {
       const byStatus = (STATUS_RANK.get(a.status) ?? 0) - (STATUS_RANK.get(b.status) ?? 0);
       if (byStatus !== 0) return byStatus;

@@ -3,6 +3,7 @@ import type {
   HarnessView,
   ProjectStage,
   ProjectTaskStatus,
+  ProjectTaskSummary,
   ProjectTaskView,
   ProviderStatus,
   ProjectView,
@@ -106,7 +107,7 @@ function saveBoardFilters(filters: BoardFilters) {
 
 const STATUS_RANK = new Map<string, number>(PROJECT_TASK_STATUSES.map((status, index) => [status, index]));
 
-function sortProjectTasks(tasks: ProjectTaskView[]): ProjectTaskView[] {
+function sortProjectTasks(tasks: ProjectTaskSummary[]): ProjectTaskSummary[] {
   return [...tasks].sort((a, b) => {
     const byStatus = (STATUS_RANK.get(a.status) ?? 0) - (STATUS_RANK.get(b.status) ?? 0);
     if (byStatus !== 0) return byStatus;
@@ -155,10 +156,10 @@ export function filterProjects(
  * whichever filters the singleton happens to hold.
  */
 export function filterProjectTasks(
-  tasks: ProjectTaskView[],
+  tasks: ProjectTaskSummary[],
   projects: ProjectView[],
   filters: BoardFilters,
-): ProjectTaskView[] {
+): ProjectTaskSummary[] {
   // A project removed from the catalog must not leave the board blank.
   const known = new Set(projects.map((project) => project.id));
   const selected = new Set(filters.projectIds.filter((id) => known.has(id)));
@@ -168,7 +169,8 @@ export function filterProjectTasks(
   return tasks.filter((task) => {
     if (selected.size > 0 && !selected.has(task.projectId)) return false;
     if (!needle) return true;
-    return `${task.title} ${task.objective} ${projectName(task.projectId)} ${task.workstreams
+    // The objective is not part of the board payload; search covers what is here.
+    return `${task.title} ${projectName(task.projectId)} ${task.workstreams
       .map((ws) => ws.title)
       .join(" ")}`
       .toLowerCase()
@@ -184,7 +186,9 @@ export interface UiState {
   archived: WorkstreamView[];
   archivedLoaded: boolean;
   /** Control-plane planning tasks, read when the board is opened. */
-  projectTasks: ProjectTaskView[];
+  projectTasks: ProjectTaskSummary[];
+  /** Full tasks, fetched when one is opened (the list omits the objective). */
+  projectTasksFull?: Record<string, ProjectTaskView>;
   projectTasksLoaded: boolean;
   runtimes: RuntimeView[];
   harnesses: HarnessView[];
@@ -238,6 +242,7 @@ const initial: UiState = {
   archived: [],
   archivedLoaded: false,
   projectTasks: [],
+  projectTasksFull: {},
   projectTasksLoaded: false,
   runtimes: [],
   harnesses: [],
@@ -437,6 +442,33 @@ export class Store {
   }
 
   /**
+   * Read one task in full. The board only carries what a card renders, so the
+   * objective and anything else the detail view shows arrives here when a task
+   * is opened — not with every card.
+   */
+  async loadProjectTask(id: string): Promise<ProjectTaskView | null> {
+    const cached = this.state.projectTasksFull?.[id];
+    if (cached) return cached;
+    try {
+      const res = await fetch(`/api/project-tasks/${id}`);
+      if (!res.ok) return null;
+      const data = await res.json();
+      const task = data.task as ProjectTaskView | undefined;
+      if (!task) return null;
+      this.set({ projectTasksFull: { ...(this.state.projectTasksFull ?? {}), [id]: task } });
+      return task;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Drop a cached full task after an edit so the detail view reloads it. */
+  invalidateProjectTask(id: string): void {
+    const { [id]: _removed, ...rest } = this.state.projectTasksFull ?? {};
+    this.set({ projectTasksFull: rest });
+  }
+
+  /**
    * Open a planning task on its own page rather than in a modal.
    *
    * The board and the project portfolio share this entry point so both paths
@@ -483,7 +515,7 @@ export class Store {
   }
 
   /** Planning tasks after the board's own project + text filters. */
-  visibleProjectTasks(): ProjectTaskView[] {
+  visibleProjectTasks(): ProjectTaskSummary[] {
     return filterProjectTasks(this.state.projectTasks, this.state.projects, this.state.boardFilters);
   }
 
@@ -518,7 +550,7 @@ export class Store {
       const res = await fetch("/api/project-tasks");
       if (!res.ok) return;
       const data = await res.json();
-      const tasks = Array.isArray(data.tasks) ? (data.tasks as ProjectTaskView[]) : [];
+      const tasks = Array.isArray(data.tasks) ? (data.tasks as ProjectTaskSummary[]) : [];
       // The detail page is addressed by id; if the task was deleted in another
       // window, fall back to the board instead of showing a stale page.
       const detailStillExists =
