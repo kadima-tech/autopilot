@@ -1,6 +1,15 @@
 import { ipcRenderer } from "electron";
 
-type Command = "new-task" | "new-project" | "import-projects" | "search" | "toggle-sidebar" | "attention";
+type Command =
+  | "new-task"
+  | "new-project"
+  | "import-projects"
+  | "search"
+  | "toggle-sidebar"
+  | "show-engineering"
+  | "show-planning"
+  | "show-projects"
+  | "attention";
 
 interface DesktopBridge {
   isDesktop: true;

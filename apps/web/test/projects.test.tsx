@@ -4,8 +4,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ProjectView } from "@autopilot/contracts";
 import { NewTaskDialog } from "../src/components/NewTaskDialog";
+import { ProjectDetail } from "../src/components/ProjectDetail";
 import { ProjectDialog } from "../src/components/ProjectDialog";
 import { ProjectTabs } from "../src/components/ProjectTabs";
+import { ProjectsOverview } from "../src/components/ProjectsOverview";
 import { store, type UiState } from "../src/lib/store";
 
 function project(overrides: Partial<ProjectView> = {}): ProjectView {
@@ -13,6 +15,7 @@ function project(overrides: Partial<ProjectView> = {}): ProjectView {
     id: "p1",
     name: "Checkout",
     slug: "checkout",
+    stage: "active",
     description: "Storefront and its API",
     repoName: "web",
     hasRemote: true,
@@ -126,16 +129,42 @@ test("the new-project dialog can create a project before a repository exists", (
   assert.match(html, /add repositories later/i);
 });
 
-test("the manage dialog lists the project's repositories and adds another", () => {
-  const view = state({ projectDialogOpen: true, projectManageId: "p1" });
+test("the project settings dialog lists repositories and can assign an existing one", () => {
+  const other = project({
+    id: "p2",
+    name: "Notes",
+    slug: "notes",
+    organization: null,
+    repoName: "notes",
+    repositories: [
+      {
+        id: "repo_notes",
+        name: "notes",
+        remoteUrl: null,
+        hasRemote: false,
+        provider: "local",
+        organization: null,
+        defaultBranch: "main",
+        sortOrder: 0,
+        workstreamCount: 1,
+        activeWorkstreams: 1,
+      },
+    ],
+  });
+  const view = state({ projectDialogOpen: true, projectManageId: "p1", projects: [project(), other] });
   const html = renderToStaticMarkup(createElement(ProjectDialog, { state: view }));
 
-  assert.match(html, /Manage Checkout/);
+  assert.match(html, /Project settings · Checkout/);
   assert.match(html, />web</);
   assert.match(html, />api</);
   assert.match(html, /Add repository/);
   assert.match(html, /Remove/);
   assert.match(html, /2 workstreams/);
+  assert.match(html, /Assign an existing repository/);
+  assert.match(html, /value="repo_notes"/);
+  assert.match(html, /notes — Notes/);
+  assert.match(html, /2<\/strong> repositories/);
+  assert.match(html, /1<\/strong> planning task/);
 });
 
 test("a multi-repository project asks which repository a task should use", () => {
@@ -157,4 +186,103 @@ test("a task cannot be created for a project without a repository", () => {
 
   assert.match(html, /no repository yet/i);
   assert.match(html, /disabled/);
+});
+
+
+test("the projects page groups the whole portfolio by lifecycle stage", () => {
+  const concept = project({
+    id: "p_concept",
+    name: "Idea shelf",
+    slug: "idea-shelf",
+    stage: "concept",
+    description: "Not started",
+    repositoryCount: 0,
+    repositories: [],
+    repoName: null,
+    hasRemote: false,
+    provider: null,
+    taskCount: 0,
+    activeWorkstreams: 0,
+  });
+  const paused = project({ id: "p_paused", name: "Old portal", slug: "old-portal", stage: "paused" });
+  const view = state({
+    view: "projects",
+    projectStage: "all",
+    projectQuery: "",
+    projects: [project(), concept, paused],
+  });
+  const html = renderToStaticMarkup(createElement(ProjectsOverview, { state: view }));
+
+  assert.match(html, /Portfolio/);
+  assert.match(html, />Projects</);
+  assert.match(html, /3 projects/);
+  assert.match(html, /stage-badge active/);
+  assert.match(html, /stage-badge concept/);
+  assert.match(html, /Idea shelf/);
+  assert.match(html, /Checkout/);
+  assert.match(html, /Old portal/);
+  assert.match(html, /Open Checkout/);
+});
+
+test("the projects page respects the stage filter and search", () => {
+  const concept = project({
+    id: "p_concept",
+    name: "Idea shelf",
+    slug: "idea-shelf",
+    stage: "concept",
+    repositoryCount: 0,
+    repositories: [],
+  });
+  const view = state({
+    view: "projects",
+    projectStage: "active",
+    projectQuery: "checkout",
+    projects: [project(), concept],
+  });
+  const html = renderToStaticMarkup(createElement(ProjectsOverview, { state: view }));
+
+  assert.match(html, /Checkout/);
+  assert.equal(html.includes("Idea shelf"), false, "a concept project is hidden by the active filter");
+  assert.match(html, /stage-badge active/);
+});
+
+test("opening a project shows its portfolio detail and management surface", () => {
+  const view = state({ view: "projects", projectDetailId: "p1", projects: [project()] });
+  const html = renderToStaticMarkup(createElement(ProjectDetail, { state: view, project: project() }));
+
+  assert.match(html, /All projects/);
+  assert.match(html, /Project settings/);
+  assert.match(html, /Open planning/);
+  assert.match(html, /Open engineering/);
+  assert.match(html, /Repositories/);
+  assert.match(html, /Harnesses/);
+  assert.match(html, /Integrations/);
+  assert.match(html, /Rules/);
+  assert.match(html, /Skills/);
+  assert.match(html, /Planning tasks/);
+  assert.match(html, /Recent workstreams/);
+  assert.match(html, /Stage/);
+});
+
+test("a project detail tab explains the harness and skill surfaces", () => {
+  const harness = renderToStaticMarkup(
+    createElement(ProjectDetail, { state: state({ view: "projects", projects: [project()] }), project: project(), initialTab: "harnesses" }),
+  );
+  assert.match(harness, /Harnesses available to this project/);
+  assert.match(harness, /No harness is detected/);
+
+  const skills = renderToStaticMarkup(
+    createElement(ProjectDetail, { state: state({ view: "projects", projects: [project()] }), project: project(), initialTab: "skills" }),
+  );
+  assert.match(skills, /Project skills/);
+  assert.match(skills, /No project-specific skills yet/);
+});
+
+test("the project settings dialog exposes the lifecycle stage", () => {
+  const view = state({ projectDialogOpen: true, projectManageId: "p1" });
+  const html = renderToStaticMarkup(createElement(ProjectDialog, { state: view }));
+
+  assert.match(html, /id="project-stage"/);
+  assert.match(html, /value="active"/);
+  assert.match(html, /Maintenance/);
 });

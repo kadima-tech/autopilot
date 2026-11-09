@@ -4,6 +4,9 @@ export type DesktopCommand =
   | "import-projects"
   | "search"
   | "toggle-sidebar"
+  | "show-engineering"
+  | "show-planning"
+  | "show-projects"
   | "attention";
 
 export interface DesktopAttentionState {

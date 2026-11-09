@@ -40,12 +40,17 @@ export function NewTaskDialog({
   const harnessView = harness === AUTO ? null : (state.harnesses.find((h) => h.adapter === harness) ?? null);
   const harnessProfiles = harnessView?.profiles ?? [];
   // Respect the project filters: when the user has focused on two
-  // organisations, "New task" should not silently default to a hidden one.
-  const projectOptions = store.visibleProjects();
-  const preferredProject =
-    state.projectId !== "all" && projectOptions.some((project) => project.id === state.projectId)
-      ? state.projectId
-      : (projectOptions[0]?.id ?? state.projects[0]?.id ?? "");
+  // organisations, "New task" should not silently default to a hidden one. An
+  // explicitly selected project still wins: the projects page can open the
+  // composer for a project whose tab is filtered out.
+  const visibleOptions = store.visibleProjects();
+  const focusedProject =
+    state.projectId !== "all" ? state.projects.find((project) => project.id === state.projectId) : null;
+  const projectOptions =
+    focusedProject && !visibleOptions.some((project) => project.id === focusedProject.id)
+      ? [focusedProject, ...visibleOptions]
+      : visibleOptions;
+  const preferredProject = focusedProject?.id ?? projectOptions[0]?.id ?? state.projects[0]?.id ?? "";
   const [projectId, setProjectId] = useState(projectTask?.projectId ?? preferredProject);
   const [repoId, setRepoId] = useState("");
   const [busy, setBusy] = useState(false);
