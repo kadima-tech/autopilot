@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+
+/** Cards rendered per column before "Show more". */
+const COLUMN_PAGE = 30;
 import {
   PROJECT_TASK_STATUSES,
   type ImageOutput,
@@ -271,6 +274,11 @@ function ProjectTaskCard({
 export function ProjectTaskBoard({ state }: { state: UiState }) {
   const [filterOpen, setFilterOpen] = useState(false);
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  // A planner can hold thousands of tasks. Rendering every card on every store
+  // update blocks the main thread for hundreds of milliseconds (40k+ DOM nodes
+  // for a real board), which reads as the UI freezing. Columns open with a page
+  // and grow on demand.
+  const [columnPage, setColumnPage] = useState<Record<string, number>>({});
   const [dropStatus, setDropStatus] = useState<ProjectTaskStatus | null>(null);
   const [dropTarget, setDropTarget] = useState<{ taskId: string; position: "before" | "after" } | null>(null);
   const filterRef = useRef<HTMLDivElement | null>(null);
@@ -435,6 +443,9 @@ export function ProjectTaskBoard({ state }: { state: UiState }) {
       <div className="board-columns">
           {COLUMNS.map((column) => {
             const columnTasks = grouped.get(column.status) ?? [];
+            const page = columnPage[column.status] ?? COLUMN_PAGE;
+            const visible = columnTasks.slice(0, page);
+            const hidden = columnTasks.length - visible.length;
             return (
               <section
                 key={column.status}
@@ -475,7 +486,7 @@ export function ProjectTaskBoard({ state }: { state: UiState }) {
                   {columnTasks.length === 0 ? (
                     <div className="board-column-empty">{column.empty}</div>
                   ) : null}
-                  {columnTasks.map((task) => (
+                  {visible.map((task) => (
                     <ProjectTaskCard
                       key={task.id}
                       state={state}
@@ -512,6 +523,16 @@ export function ProjectTaskBoard({ state }: { state: UiState }) {
                       onMoveDown={() => move(task, 1)}
                     />
                   ))}
+                  {hidden > 0 ? (
+                    <button
+                      className="board-more"
+                      onClick={() =>
+                        setColumnPage((current) => ({ ...current, [column.status]: page + COLUMN_PAGE }))
+                      }
+                    >
+                      Show {Math.min(COLUMN_PAGE, hidden)} more · {hidden} hidden
+                    </button>
+                  ) : null}
                 </div>
               </section>
             );

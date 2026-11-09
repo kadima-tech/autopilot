@@ -2926,3 +2926,17 @@ a.pr-link:hover { text-decoration: underline; }
   letter-spacing: 0.2px;
   cursor: pointer;
 }
+
+/* Progressive disclosure at the bottom of a long board column. */
+.board-more {
+  width: 100%;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dim);
+  font-size: 11px;
+  cursor: pointer;
+}
+.board-more:hover { border-color: var(--accent); color: var(--text); }
