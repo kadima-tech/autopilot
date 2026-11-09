@@ -1,0 +1,408 @@
+import { z } from "zod";
+
+/**
+ * Design review flow v1.
+ *
+ * The flow is deliberately a control-plane record attached to a project (and,
+ * optionally, one planning ticket). It is not a board column and it does not
+ * change ticket status: a review can be in review while its ticket is still in
+ * backlog, and completing the review only creates the implementation ticket.
+ */
+export const DesignStage = z.enum(["brief", "critique", "directions", "spec", "handoff"]);
+export type DesignStage = z.infer<typeof DesignStage>;
+
+export const DESIGN_STAGES: DesignStage[] = ["brief", "critique", "directions", "spec", "handoff"];
+
+export const DESIGN_STAGE_LABELS: Record<DesignStage, string> = {
+  brief: "Brief",
+  critique: "Critique",
+  directions: "Directions",
+  spec: "Spec",
+  handoff: "Handoff",
+};
+
+export const DesignOutputMode = z.enum(["annotated-spec", "html-prototype", "generated-image"]);
+export type DesignOutputMode = z.infer<typeof DesignOutputMode>;
+
+export interface DesignModeDefinition {
+  id: DesignOutputMode;
+  label: string;
+  description: string;
+  /** What a harness must be able to emit for this mode. */
+  needs: DesignHarnessNeed[];
+}
+
+export const DesignGate = z.enum(["g1", "g2", "g3"]);
+export type DesignGate = z.infer<typeof DesignGate>;
+
+export interface DesignGateDefinition {
+  id: DesignGate;
+  stage: DesignStage;
+  label: string;
+  decision: string;
+}
+
+/**
+ * Exactly three human gates. Nothing after a gate is produced until the gate
+ * is approved, and handoff has no additional gate.
+ */
+export const DESIGN_GATES: DesignGateDefinition[] = [
+  { id: "g1", stage: "brief", label: "G1 · Brief approved", decision: "Approve the brief" },
+  {
+    id: "g2",
+    stage: "directions",
+    label: "G2 · Direction chosen",
+    decision: "Choose one direction",
+  },
+  {
+    id: "g3",
+    stage: "spec",
+    label: "G3 · Spec approved",
+    decision: "Approve and pin the spec",
+  },
+];
+
+export const DesignReviewStatus = z.enum(["in_progress", "approved", "handed_off", "blocked"]);
+export type DesignReviewStatus = z.infer<typeof DesignReviewStatus>;
+
+export type DesignArtifactFormat = "markdown" | "html" | "image";
+export type DesignHarnessNeed = "text" | "files" | "html" | "image";
+
+export const DESIGN_MODE_DEFINITIONS: DesignModeDefinition[] = [
+  {
+    id: "annotated-spec",
+    label: "Annotated low-fi spec",
+    description:
+      "A Markdown specification with wireframe sections, numbered annotations and acceptance criteria. Opens in the review surface and is easy to pin.",
+    needs: ["text"],
+  },
+  {
+    id: "html-prototype",
+    label: "Interactive HTML prototype",
+    description:
+      "A self-contained HTML prototype previewed in a sandboxed frame. Useful for validating the flow and states before implementation.",
+    needs: ["text", "files", "html"],
+  },
+  {
+    id: "generated-image",
+    label: "Generated image",
+    description:
+      "A rendered visual direction. Only offered when a configured harness can actually generate images; otherwise it stays visibly unavailable.",
+    needs: ["image"],
+  },
+];
+
+export interface DesignDirectionVariant {
+  id: string;
+  name: string;
+  summary: string;
+  tradeoffs: string[];
+  bestFor: string;
+}
+
+export interface DesignAnnotation {
+  id: string;
+  target: string;
+  note: string;
+}
+
+export interface DesignArtifactImage {
+  prompt: string;
+  alt: string;
+  url: string | null;
+  available: boolean;
+}
+
+/** The fixed artifact each stage produces. */
+export interface DesignArtifact {
+  kind: DesignStage;
+  format: DesignArtifactFormat;
+  title: string;
+  body: string;
+  directions?: DesignDirectionVariant[];
+  annotations?: DesignAnnotation[];
+  image?: DesignArtifactImage;
+  meta?: Record<string, unknown>;
+}
+
+export interface DesignVersionView {
+  id: string;
+  reviewId: string;
+  stage: DesignStage;
+  version: number;
+  artifact: DesignArtifact;
+  mode: DesignOutputMode;
+  packId: string | null;
+  harness: string;
+  harnessReason: string;
+  /** Which executor produced the artifact. v1 is the built-in compiler. */
+  generator: string;
+  /** The exact stage prompt recorded for provenance. */
+  prompt: string;
+  notes: string;
+  status: "draft" | "approved";
+  approvedAt: string | null;
+  approvedBy: string | null;
+  createdAt: string;
+}
+
+export interface DesignGateDecisionView {
+  id: string;
+  reviewId: string;
+  gate: DesignGate;
+  versionId: string;
+  decision: "approved" | "rejected";
+  directionId: string | null;
+  note: string;
+  actorId: string;
+  createdAt: string;
+}
+
+export interface DesignReviewSummary {
+  id: string;
+  projectId: string;
+  projectTaskId: string | null;
+  projectTaskTitle: string | null;
+  title: string;
+  mode: DesignOutputMode;
+  modeLabel: string;
+  packId: string | null;
+  packName: string | null;
+  status: DesignReviewStatus;
+  stage: DesignStage;
+  awaitingGate: DesignGate | null;
+  pinnedSpecVersionId: string | null;
+  handoffProjectTaskId: string | null;
+  updatedAt: string;
+}
+
+export interface DesignReviewView extends DesignReviewSummary {
+  brief: string;
+  stageVersions: Record<DesignStage, DesignVersionView[]>;
+  versions: DesignVersionView[];
+  gates: DesignGateDecisionView[];
+  nextStage: DesignStage | null;
+  chosenDirectionId: string | null;
+  chosenDirectionVersionId: string | null;
+  pinnedSpec: DesignVersionView | null;
+  handoffVersionId: string | null;
+  lastError: string | null;
+  createdAt: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Skill packs                                                         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * A skill pack is prompt/stage metadata, not an installable third-party
+ * plugin. Packs can only declare stages and harness needs from the fixed v1
+ * vocabulary; a stage they do not declare falls back to the built-in prompt.
+ */
+export interface DesignSkillPack {
+  id: string;
+  name: string;
+  summary: string;
+  source: "reference";
+  stages: DesignStage[];
+  modes: DesignOutputMode[];
+  needs: DesignHarnessNeed[];
+  prompts: Partial<Record<DesignStage, string>>;
+  reference: string | null;
+}
+
+export const DESIGN_SKILL_PACKS: DesignSkillPack[] = [
+  {
+    id: "elephant-goldfish",
+    name: "Google Elephant-Goldfish Model",
+    summary:
+      "Frame the whole problem like an elephant, then critique it from a deliberately forgetful, adversarial point of view that cannot coast on the author's assumptions. Covers Brief and Critique; the remaining stages use the built-in prompts.",
+    source: "reference",
+    stages: ["brief", "critique"],
+    modes: ["annotated-spec", "html-prototype"],
+    needs: ["text", "files"],
+    prompts: {
+      brief: `You are running the Brief stage with the Elephant-Goldfish reference pack.
+
+1. Describe the whole problem space (the elephant): users, current behaviour, constraints, and what happens if nothing changes.
+2. State the decision this design must make. Do not jump to a solution.
+3. List explicit non-goals for v1.
+4. Name the risks that a person outside the project would challenge first.
+5. End with the evidence a reviewer should be able to check at G1.
+
+Keep the artifact concrete. Prefer named surfaces, states and constraints over adjectives.`,
+      critique: `You are running the Critique stage with the Elephant-Goldfish reference pack.
+
+Forget the author's framing. Assume the brief is incomplete and that the design can fail in ordinary use.
+
+1. Attack the brief from the user's side: zero state, empty state, error state, long content, slow path, keyboard-only use.
+2. Point out assumptions that are not evidenced.
+3. Name what the brief hides or defers that a reviewer must decide now.
+4. State which direction the evidence actually supports, if any.
+5. Mark findings as blocker / follow-up / answered-by-brief.
+
+Be adversarial about the idea, never about the person. Do not invent requirements that the brief already answers.`,
+    },
+    reference: null,
+  },
+  {
+    id: "design-shotgun",
+    name: "Design Shotgun",
+    summary:
+      "Generate several materially different directions, compare them against the same criteria, then feed the comparison into the critique. Covers Directions and Critique; other stages use the built-in prompts.",
+    source: "reference",
+    stages: ["directions", "critique"],
+    modes: ["annotated-spec", "html-prototype"],
+    needs: ["text", "files"],
+    prompts: {
+      directions: `You are running the Directions stage with the Design Shotgun reference pack.
+
+Produce three directions that differ in structure, not cosmetics:
+- one that fits the existing surface with the fewest new concepts;
+- one that changes the interaction model;
+- one that changes who does the work or when the decision is made.
+
+For each direction record: name, one-sentence premise, tradeoffs, best-fit user/situation, and the cheapest test that would falsify it.
+
+Finish with a comparison table and a recommendation. The combination is not three skins of one idea.`,
+      critique: `You are running the Critique stage with the Design Shotgun reference pack.
+
+Compare the proposed directions against the brief instead of reviewing each in isolation.
+
+1. Which direction survives the constraints, and which constraints are actually load-bearing?
+2. Where do the directions accidentally share the same failure?
+3. What feedback would change the recommendation?
+4. Which direction is cheapest to prototype, and which is cheapest to maintain?
+5. Name one thing to remove from the recommended direction before Spec.
+
+Mark each finding blocker / follow-up / answered-by-brief.`,
+    },
+    reference: null,
+  },
+  {
+    id: "image-explorations",
+    name: "Image explorations (reference)",
+    summary:
+      "A reference pack that intentionally requires generated-image output. It is listed in the pack picker so an unrunnable pack is visible as unavailable instead of being hidden or faked.",
+    source: "reference",
+    stages: ["directions", "spec"],
+    modes: ["generated-image"],
+    needs: ["image"],
+    prompts: {
+      directions: "Render three visual directions as images and compare their composition.",
+      spec: "Render the chosen direction as a high-fidelity image with annotations.",
+    },
+    reference: null,
+  },
+];
+
+/**
+ * Built-in prompts are the fallback for the whole flow and for any stage a
+ * selected pack does not declare. The fixed artifact type is the contract;
+ * these prompts describe the thinking that must happen inside it.
+ */
+export const DESIGN_STAGE_PROMPTS: Record<DesignStage, string> = {
+  brief: `Run the Brief stage.
+
+Produce the fixed Brief artifact: the problem, who it is for, the current behaviour that changes, explicit non-goals for v1, success criteria a reviewer can check, constraints, and open questions.
+
+Do not propose a final direction yet. This artifact is what G1 approves; after approval it is immutable.`,
+  critique: `Run the Critique stage.
+
+Produce the fixed Critique artifact: an adversarial read of the approved brief. Cover missing requirements, failure and edge states, evidence gaps, and the questions that must be answered before directions are compared.
+
+Mark each finding blocker / follow-up / answered-by-brief.`,
+  directions: `Run the Directions stage.
+
+Produce the fixed Directions artifact with at least two materially different directions. Each direction names its premise, tradeoffs and best-fit situation. Finish with a comparison and a recommendation. G2 selects exactly one of these direction ids.`,
+  spec: `Run the Spec stage.
+
+Produce the fixed Spec artifact for the G2-selected direction, in the review's chosen output mode. Include the layout/flow, states (empty, loading, error, long content), accessibility and keyboard behaviour, data/API changes, non-goals, and testable acceptance criteria.
+
+G3 approves and pins this exact version. Later drafts never replace the pinned version used by handoff.`,
+  handoff: `Run the Handoff stage.
+
+Produce the fixed Handoff artifact for the G3-approved pinned spec: the pinned version id, the chosen direction, the scope delivered by the implementation ticket, acceptance criteria, and explicit follow-ups that are out of scope.
+
+Create exactly one engineering planning ticket. Never start a worker or implementation from this flow.`,
+};
+
+/* ------------------------------------------------------------------ */
+/* Capability offerings                                                */
+/* ------------------------------------------------------------------ */
+
+export interface DesignHarnessCapability {
+  adapter: string;
+  name: string;
+  /** Detection state as the runtime reported it. */
+  status: "ready" | "missing" | "broken";
+  /** Whether the project's harness policy permits this adapter. */
+  allowed: boolean;
+  modes: DesignOutputMode[];
+  needs: DesignHarnessNeed[];
+  /** Human-readable reason this harness is or is not qualified. */
+  reason: string;
+}
+
+export interface DesignModeOffering {
+  id: DesignOutputMode;
+  label: string;
+  description: string;
+  available: boolean;
+  reason: string;
+  qualifiedHarnesses: DesignHarnessCapability[];
+}
+
+export interface DesignPackModeOffering {
+  id: DesignOutputMode;
+  available: boolean;
+  reason: string;
+}
+
+export interface DesignPackOffering {
+  id: string;
+  name: string;
+  summary: string;
+  source: "reference";
+  registered: boolean;
+  available: boolean;
+  reason: string;
+  stages: DesignStage[];
+  modes: DesignOutputMode[];
+  needs: DesignHarnessNeed[];
+  reference: string | null;
+  availableModes: DesignPackModeOffering[];
+  qualifiedHarnesses: DesignHarnessCapability[];
+}
+
+export interface DesignCapabilityView {
+  modes: DesignModeOffering[];
+  packs: DesignPackOffering[];
+  harnesses: DesignHarnessCapability[];
+  /** Built-in prompts are always offered when at least one mode is available. */
+  builtin: {
+    label: string;
+    available: boolean;
+    reason: string;
+    availableModes: DesignPackModeOffering[];
+  };
+  generatedAt: string;
+}
+
+/** The reference pack metadata for a registered id, or null. */
+export function designSkillPack(id: string | null | undefined): DesignSkillPack | null {
+  if (!id) return null;
+  return DESIGN_SKILL_PACKS.find((pack) => pack.id === id) ?? null;
+}
+
+export function designModeLabel(mode: DesignOutputMode): string {
+  return DESIGN_MODE_DEFINITIONS.find((entry) => entry.id === mode)?.label ?? mode;
+}
+
+export function designStageIndex(stage: DesignStage): number {
+  return DESIGN_STAGES.indexOf(stage);
+}
+
+export function designGateForStage(stage: DesignStage): DesignGate | null {
+  return DESIGN_GATES.find((gate) => gate.stage === stage)?.id ?? null;
+}

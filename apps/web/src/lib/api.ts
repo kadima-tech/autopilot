@@ -1,4 +1,10 @@
-import type { ChangeRequestStatus, TerminalView } from "@autopilot/contracts";
+import type {
+  ChangeRequestStatus,
+  DesignCapabilityView,
+  DesignReviewSummary,
+  DesignReviewView,
+  TerminalView,
+} from "@autopilot/contracts";
 import type { TerminalSize } from "./terminal";
 
 /** Stable URL for an image referenced by the event log. */
@@ -316,4 +322,52 @@ export function relativeTime(iso: string): string {
   const h = Math.round(m / 60);
   if (h < 24) return `${h}h ago`;
   return `${Math.round(h / 24)}d ago`;
+}
+
+
+export interface DesignCapabilityResponse {
+  ok: boolean;
+  capabilities?: DesignCapabilityView;
+  error?: string;
+}
+
+/** Probe the project's configured harnesses for design mode/pack availability. */
+export async function fetchDesignCapabilities(projectId: string): Promise<DesignCapabilityResponse> {
+  try {
+    const res = await fetch(`/api/design/capabilities?projectId=${encodeURIComponent(projectId)}`);
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) return { ok: false, error: typeof json.error === "string" ? json.error : `HTTP ${res.status}` };
+    return { ok: true, capabilities: json.capabilities as DesignCapabilityView };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function fetchDesignReviews(
+  filter: { projectId?: string; projectTaskId?: string },
+): Promise<{ ok: boolean; reviews?: DesignReviewSummary[]; error?: string }> {
+  const params = new URLSearchParams();
+  if (filter.projectId) params.set("projectId", filter.projectId);
+  if (filter.projectTaskId) params.set("projectTaskId", filter.projectTaskId);
+  try {
+    const res = await fetch(`/api/design/reviews?${params.toString()}`);
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) return { ok: false, error: typeof json.error === "string" ? json.error : `HTTP ${res.status}` };
+    return { ok: true, reviews: Array.isArray(json.reviews) ? (json.reviews as DesignReviewSummary[]) : [] };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function fetchDesignReview(
+  reviewId: string,
+): Promise<{ ok: boolean; review?: DesignReviewView; error?: string }> {
+  try {
+    const res = await fetch(`/api/design/reviews/${encodeURIComponent(reviewId)}`);
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) return { ok: false, error: typeof json.error === "string" ? json.error : `HTTP ${res.status}` };
+    return { ok: true, review: json.review as DesignReviewView };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
 }

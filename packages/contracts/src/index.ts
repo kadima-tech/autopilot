@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export * from "./pr-skill";
+import { DesignGate, DesignOutputMode, DesignStage } from "./design-review";
 
 export const Id = z.string().min(1);
 export const Risk = z.enum(["low", "medium", "high", "critical"]);
@@ -970,6 +971,47 @@ export const CommandPayloads = {
   // the import history that the first importer did not record.
   "project.syncConductor": z.object({
     projectIds: z.array(Id).optional(),
+  }),
+  /**
+   * Design review v1.
+   *
+   * A review is a versioned control-plane record, not a board item. Starting
+   * one never starts a worker; handoff creates exactly one planning ticket.
+   */
+  "design.review.start": z.object({
+    projectId: Id,
+    projectTaskId: Id.optional(),
+    title: z.string().trim().min(1, "A review title is required").max(300),
+    brief: z.string().trim().min(1, "A design brief is required").max(60000),
+    mode: DesignOutputMode,
+    /** Omitted means the built-in stage prompts. */
+    packId: z.string().trim().min(1).optional(),
+  }),
+  /**
+   * Run (or re-run) one fixed-artifact stage.
+   *
+   * `harness` is a per-run override and must be one of the qualified
+   * harnesses for the review's mode and pack. The result records the chosen
+   * harness and the reason, so the decision is auditable.
+   */
+  "design.stage.run": z.object({
+    reviewId: Id,
+    stage: DesignStage,
+    harness: z.string().trim().min(1).optional(),
+    notes: z.string().max(20000).default(""),
+  }),
+  /**
+   * Decide one of the exactly three human gates. Rejection leaves the stage
+   * open so a new version can be run; only approval advances the review.
+   */
+  "design.gate.decide": z.object({
+    reviewId: Id,
+    gate: DesignGate,
+    decision: z.enum(["approved", "rejected"]),
+    versionId: Id,
+    /** Required for G2; must be an id declared by the directions version. */
+    directionId: z.string().trim().min(1).optional(),
+    note: z.string().max(4000).default(""),
   }),
   "app.settings.update": z.object({
     autoUpdate: z.boolean().optional(),
@@ -2448,3 +2490,5 @@ export type ControlToWorker =
   | { type: "error"; message: string };
 
 export * from "./planning";
+
+export * from "./design-review";

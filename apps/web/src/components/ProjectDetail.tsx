@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   PROJECT_STAGE_LABELS,
   projectHarnessPolicy,
@@ -12,6 +12,7 @@ import {
 } from "@autopilot/contracts";
 import { postCommand, relativeTime } from "../lib/api";
 import { readyHarnesses, store, type UiState } from "../lib/store";
+import { DesignSurface } from "./DesignSurface";
 import { GithubIntegrationPanel } from "./GithubIntegrationPanel";
 import { LinearIntegrationPanel } from "./LinearIntegrationPanel";
 import { ProjectStageBadge } from "./ProjectStageBadge";
@@ -20,6 +21,7 @@ import * as I from "./icons";
 
 export type ProjectDetailTab =
   | "overview"
+  | "design"
   | "repositories"
   | "harnesses"
   | "integrations"
@@ -28,6 +30,7 @@ export type ProjectDetailTab =
 
 const TABS: Array<{ id: ProjectDetailTab; label: string; icon: (props: { size?: number }) => React.ReactNode }> = [
   { id: "overview", label: "Overview", icon: (props) => <I.IconLayers {...props} /> },
+  { id: "design", label: "Design", icon: (props) => <I.IconSparkles {...props} /> },
   { id: "repositories", label: "Repositories", icon: (props) => <I.IconBranch {...props} /> },
   { id: "harnesses", label: "Harnesses", icon: (props) => <I.IconSettings {...props} /> },
   { id: "integrations", label: "Integrations", icon: (props) => <I.IconShield {...props} /> },
@@ -143,12 +146,17 @@ export function ProjectDetail({
   state,
   project,
   initialTab = "overview",
+  focusReviewId = null,
 }: {
   state: UiState;
   project: ProjectView;
   initialTab?: ProjectDetailTab;
+  focusReviewId?: string | null;
 }) {
   const [tab, setTab] = useState<ProjectDetailTab>(initialTab);
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
   const [harnessDraft, setHarnessDraft] = useState<{
     projectId: string;
     allowed: string[];
@@ -471,6 +479,10 @@ export function ProjectDetail({
               )}
             </section>
           </div>
+        ) : null}
+
+        {tab === "design" ? (
+          <DesignSurface project={project} focusReviewId={focusReviewId} />
         ) : null}
 
         {tab === "repositories" ? (

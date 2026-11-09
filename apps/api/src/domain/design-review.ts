@@ -1,0 +1,984 @@
+import {
+  DESIGN_MODE_DEFINITIONS,
+  DESIGN_SKILL_PACKS,
+  DESIGN_STAGES,
+  DESIGN_STAGE_LABELS,
+  DESIGN_STAGE_PROMPTS,
+  HARNESS_CATALOG,
+  designGateForStage,
+  designModeLabel,
+  designSkillPack,
+  projectAllowsHarness,
+  projectHarnessPolicy,
+  type DesignArtifact,
+  type DesignCapabilityView,
+  type DesignDirectionVariant,
+  type DesignGate,
+  type DesignGateDecisionView,
+  type DesignHarnessCapability,
+  type DesignHarnessNeed,
+  type DesignModeOffering,
+  type DesignOutputMode,
+  type DesignPackOffering,
+  type DesignReviewSummary,
+  type DesignReviewView,
+  type DesignSkillPack,
+  type DesignStage,
+  type DesignVersionView,
+} from "@autopilot/contracts";
+import type { Db } from "../db";
+import { toIso } from "../db";
+import { compileDesignArtifact, compileDesignHandoff } from "./design-artifacts";
+import { newId } from "./ids";
+
+type Row = Record<string, any>;
+
+function parseJson(value: unknown): any {
+  if (value == null) return {};
+  if (typeof value === "string") {
+    try {
+      return JSON.parse(value);
+    } catch {
+      return {};
+    }
+  }
+  return value;
+}
+
+/**
+ * What a real adapter must be able to emit for design artifacts.
+ *
+ * These are deliberately conservative: the six implemented LLM adapters can
+ * write Markdown/HTML files, none of them declares image generation. The
+ * scripted adapter is excluded so a missing harness cannot silently degrade a
+ * design review into the platform's deterministic test double.
+ */
+const DESIGN_ADAPTER_NEEDS: Record<string, DesignHarnessNeed[]> = {
+  opencode: ["text", "files", "html"],
+  claude: ["text", "files", "html"],
+  codex: ["text", "files", "html"],
+  antigravity: ["text", "files", "html"],
+  grok: ["text", "files", "html"],
+  dsh: ["text", "files", "html"],
+};
+
+const DESIGN_ADAPTER_MODES: Record<string, DesignOutputMode[]> = {
+  opencode: ["annotated-spec", "html-prototype"],
+  claude: ["annotated-spec", "html-prototype"],
+  codex: ["annotated-spec", "html-prototype"],
+  antigravity: ["annotated-spec", "html-prototype"],
+  grok: ["annotated-spec", "html-prototype"],
+  dsh: ["annotated-spec", "html-prototype"],
+};
+
+const DESIGN_MODE_NEEDS: Record<DesignOutputMode, DesignHarnessNeed[]> = {
+  "annotated-spec": ["text"],
+  "html-prototype": ["text", "files", "html"],
+  "generated-image": ["image"],
+};
+
+const IMAGE_UNAVAILABLE =
+  "No configured harness can generate images. The detected harnesses emit text and files only; choose the annotated low-fi spec or the interactive HTML prototype instead.";
+
+function modeNames(modes: DesignOutputMode[]): string {
+  return modes.map((mode) => designModeLabel(mode)).join(" / ");
+}
+
+function satisfies(harnessNeeds: DesignHarnessNeed[], required: DesignHarnessNeed[]): boolean {
+  return required.every((need) => harnessNeeds.includes(need));
+}
+
+interface RuntimeHarnessState {
+  ready: Set<string>;
+  reported: Map<string, { status: "ready" | "missing" | "broken"; detail: string }>;
+}
+
+async function runtimeHarnessState(db: Db): Promise<RuntimeHarnessState> {
+  const rows = await db.rows<Row>(`select capabilities from runtimes where status = 'online'`);
+  const ready = new Set<string>();
+  const reported = new Map<string, { status: "ready" | "missing" | "broken"; detail: string }>();
+  for (const row of rows) {
+    const caps = parseJson(row.capabilities) as Record<string, any>;
+    for (const adapter of Array.isArray(caps.adapters) ? caps.adapters : []) {
+      const value = String(adapter ?? "").trim();
+      if (!value || value === "scripted") continue;
+      ready.add(value);
+    }
+    for (const harness of Array.isArray(caps.harnesses) ? caps.harnesses : []) {
+      const id = String(harness?.id ?? "").trim();
+      const adapter = String(harness?.adapter ?? id).trim();
+      if (!adapter) continue;
+      const status = ["ready", "missing", "broken"].includes(String(harness.status))
+        ? (String(harness.status) as "ready" | "missing" | "broken")
+        : "missing";
+      reported.set(adapter, { status, detail: String(harness.detail ?? "") });
+      if (status === "ready" && adapter !== "scripted") ready.add(adapter);
+    }
+  }
+  return { ready, reported };
+}
+
+/**
+ * Probe what the configured runtimes can actually produce.
+ *
+ * The harness list is the platform catalogue overlaid with runtime readiness,
+ * not a promise that every adapter can emit every mode. Project policy is
+ * applied here too, so an unavailable mode has a reason a user can act on.
+ */
+export async function loadDesignCapabilities(db: Db, projectId: string): Promise<DesignCapabilityView> {
+  const project = await db.one<Row>(`select configuration from projects where id = $1`, [projectId]);
+  const policy = projectHarnessPolicy(parseJson(project?.configuration));
+  const state = await runtimeHarnessState(db);
+
+  const harnesses: DesignHarnessCapability[] = HARNESS_CATALOG.filter((spec) => spec.adapter).map((spec) => {
+    const adapter = spec.adapter!;
+    const isReady = state.ready.has(adapter);
+    const reported = state.reported.get(adapter);
+    const allowed = projectAllowsHarness(policy, adapter);
+    const modes = isReady ? (DESIGN_ADAPTER_MODES[adapter] ?? []) : [];
+    const needs = isReady ? (DESIGN_ADAPTER_NEEDS[adapter] ?? []) : [];
+    const status = isReady ? "ready" : reported?.status === "broken" ? "broken" : reported?.status === "ready" ? "ready" : "missing";
+    let reason: string;
+    if (!isReady && status === "broken") {
+      reason = `Detected but unusable${reported?.detail ? `: ${reported.detail}` : ""}.`;
+    } else if (!isReady) {
+      reason = "Not detected on an online runtime.";
+    } else if (!allowed) {
+      reason = "Ready, but not assigned to this project. Assign it in the project's Harnesses tab.";
+    } else if (modes.length === 0) {
+      reason = "Ready, but no design output support is declared for this harness.";
+    } else {
+      reason = `Ready; can produce ${modeNames(modes)}.`;
+    }
+    return {
+      adapter,
+      name: spec.name,
+      status,
+      allowed,
+      modes,
+      needs,
+      reason,
+    };
+  });
+
+  const modes: DesignModeOffering[] = DESIGN_MODE_DEFINITIONS.map((definition) => {
+    const required = DESIGN_MODE_NEEDS[definition.id];
+    const qualified = harnesses.filter(
+      (harness) =>
+        harness.allowed &&
+        harness.status === "ready" &&
+        harness.modes.includes(definition.id) &&
+        satisfies(harness.needs, required),
+    );
+    let reason: string;
+    if (qualified.length > 0) {
+      reason = `${qualified.length} qualified harness${qualified.length === 1 ? "" : "es"}: ${qualified
+        .map((harness) => harness.name)
+        .join(", ")}.`;
+    } else if (definition.id === "generated-image") {
+      reason = IMAGE_UNAVAILABLE;
+    } else if (harnesses.every((harness) => harness.status !== "ready")) {
+      reason = "No harness is detected on an online runtime. Install or sign in to one before starting a review.";
+    } else if (harnesses.every((harness) => !harness.allowed || harness.status !== "ready")) {
+      reason = "No ready harness is assigned to this project. Assign one in the project's Harnesses tab.";
+    } else {
+      reason = `No ready harness declares the capabilities this mode needs (${required.join(", ")}).`;
+    }
+    return {
+      id: definition.id,
+      label: definition.label,
+      description: definition.description,
+      available: qualified.length > 0,
+      reason,
+      qualifiedHarnesses: qualified,
+    };
+  });
+
+  const modeById = new Map(modes.map((mode) => [mode.id, mode]));
+  const packs: DesignPackOffering[] = DESIGN_SKILL_PACKS.map((pack) => {
+    const availableModes = pack.modes.map((mode) => {
+      const offering = modeById.get(mode);
+      return {
+        id: mode,
+        available: Boolean(offering?.available),
+        reason: offering?.reason ?? "This mode is not offered.",
+      };
+    });
+    const qualifiedMap = new Map<string, DesignHarnessCapability>();
+    for (const mode of pack.modes) {
+      const offering = modeById.get(mode);
+      for (const harness of offering?.qualifiedHarnesses ?? []) {
+        if (satisfies(harness.needs, pack.needs)) qualifiedMap.set(harness.adapter, harness);
+      }
+    }
+    const qualifiedHarnesses = [...qualifiedMap.values()];
+    const usableModes = availableModes.filter((mode) => mode.available);
+    let reason: string;
+    if (qualifiedHarnesses.length > 0 && usableModes.length > 0) {
+      reason = `Qualified on ${qualifiedHarnesses.map((harness) => harness.name).join(", ")} for ${modeNames(
+        usableModes.map((mode) => mode.id),
+      )}.`;
+    } else if (pack.modes.length === 1 && pack.modes[0] === "generated-image") {
+      reason = IMAGE_UNAVAILABLE;
+    } else if (harnesses.every((harness) => harness.status !== "ready")) {
+      reason = "No harness is detected on an online runtime.";
+    } else {
+      reason = `No configured harness can produce this pack's modes (${modeNames(pack.modes)}).`;
+    }
+    return {
+      id: pack.id,
+      name: pack.name,
+      summary: pack.summary,
+      source: pack.source,
+      registered: true,
+      available: qualifiedHarnesses.length > 0 && usableModes.length > 0,
+      reason,
+      stages: pack.stages,
+      modes: pack.modes,
+      needs: pack.needs,
+      reference: pack.reference,
+      availableModes,
+      qualifiedHarnesses,
+    };
+  });
+
+  const builtinModes = modes.map((mode) => ({
+    id: mode.id,
+    available: mode.available,
+    reason: mode.reason,
+  }));
+  const builtinAvailable = modes.some((mode) => mode.available);
+  return {
+    modes,
+    packs,
+    harnesses,
+    builtin: {
+      label: "Built-in stage prompts",
+      available: builtinAvailable,
+      reason: builtinAvailable
+        ? "Uses the platform's fixed stage prompts for all five stages."
+        : "No output mode is currently available, so the built-in prompts cannot run.",
+      availableModes: builtinModes,
+    },
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Read model                                                          */
+/* ------------------------------------------------------------------ */
+
+function mapVersion(row: Row): DesignVersionView {
+  return {
+    id: String(row.id),
+    reviewId: String(row.review_id),
+    stage: String(row.stage) as DesignStage,
+    version: Number(row.version ?? 1),
+    artifact: parseJson(row.artifact) as DesignArtifact,
+    mode: String(row.mode) as DesignOutputMode,
+    packId: row.pack_id == null ? null : String(row.pack_id),
+    harness: String(row.harness ?? ""),
+    harnessReason: String(row.harness_reason ?? ""),
+    generator: String(row.generator ?? "builtin-v1"),
+    prompt: String(row.prompt ?? ""),
+    notes: String(row.notes ?? ""),
+    status: row.status === "approved" ? "approved" : "draft",
+    approvedAt: toIso(row.approved_at),
+    approvedBy: row.approved_by == null ? null : String(row.approved_by),
+    createdAt: toIso(row.created_at) ?? new Date().toISOString(),
+  };
+}
+
+function mapGate(row: Row): DesignGateDecisionView {
+  return {
+    id: String(row.id),
+    reviewId: String(row.review_id),
+    gate: String(row.gate) as DesignGate,
+    versionId: String(row.version_id),
+    decision: row.decision === "approved" ? "approved" : "rejected",
+    directionId: row.direction_id == null ? null : String(row.direction_id),
+    note: String(row.note ?? ""),
+    actorId: String(row.actor_id ?? "local-user"),
+    createdAt: toIso(row.created_at) ?? new Date().toISOString(),
+  };
+}
+
+function latestVersion(versions: DesignVersionView[], stage: DesignStage): DesignVersionView | null {
+  return (
+    versions
+      .filter((version) => version.stage === stage)
+      .sort((a, b) => b.version - a.version)[0] ?? null
+  );
+}
+
+function approvedGate(gates: DesignGateDecisionView[], gate: DesignGate): DesignGateDecisionView | null {
+  return (
+    gates
+      .filter((decision) => decision.gate === gate && decision.decision === "approved")
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null
+  );
+}
+
+function deriveProgress(
+  versions: DesignVersionView[],
+  gates: DesignGateDecisionView[],
+  status: string,
+): { awaitingGate: DesignGate | null; nextStage: DesignStage | null } {
+  if (status === "handed_off") return { awaitingGate: null, nextStage: null };
+  const g1 = approvedGate(gates, "g1");
+  const g2 = approvedGate(gates, "g2");
+  const g3 = approvedGate(gates, "g3");
+  const brief = latestVersion(versions, "brief");
+  const critique = latestVersion(versions, "critique");
+  const directions = latestVersion(versions, "directions");
+  const spec = latestVersion(versions, "spec");
+
+  if (!g1) return { awaitingGate: brief ? "g1" : null, nextStage: "brief" };
+  if (!critique) return { awaitingGate: null, nextStage: "critique" };
+  if (!directions) return { awaitingGate: null, nextStage: "directions" };
+  if (!g2) return { awaitingGate: "g2", nextStage: "directions" };
+  if (!spec) return { awaitingGate: null, nextStage: "spec" };
+  if (!g3) return { awaitingGate: "g3", nextStage: "spec" };
+  return { awaitingGate: null, nextStage: "handoff" };
+}
+
+function buildView(
+  row: Row,
+  versions: DesignVersionView[],
+  gates: DesignGateDecisionView[],
+  projectTaskTitle: string | null,
+): DesignReviewView {
+  const progress = deriveProgress(versions, gates, String(row.status));
+  const stageVersions = Object.fromEntries(DESIGN_STAGES.map((stage) => [stage, [] as DesignVersionView[]])) as Record<
+    DesignStage,
+    DesignVersionView[]
+  >;
+  for (const version of versions) stageVersions[version.stage].push(version);
+  for (const stage of DESIGN_STAGES) {
+    stageVersions[stage].sort((a, b) => a.version - b.version);
+  }
+  const pinnedSpecVersionId = row.pinned_spec_version_id == null ? null : String(row.pinned_spec_version_id);
+  const pinnedSpec = pinnedSpecVersionId
+    ? versions.find((version) => version.id === pinnedSpecVersionId) ?? null
+    : null;
+  const pack = designSkillPack(row.pack_id == null ? null : String(row.pack_id));
+  const mode = String(row.mode) as DesignOutputMode;
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    projectTaskId: row.project_task_id == null ? null : String(row.project_task_id),
+    projectTaskTitle,
+    title: String(row.title),
+    mode,
+    modeLabel: designModeLabel(mode),
+    packId: row.pack_id == null ? null : String(row.pack_id),
+    packName: pack?.name ?? (row.pack_id ? `Unregistered pack (${String(row.pack_id)})` : null),
+    status: String(row.status) as DesignReviewView["status"],
+    stage: String(row.stage) as DesignStage,
+    awaitingGate: progress.awaitingGate,
+    pinnedSpecVersionId,
+    handoffProjectTaskId: row.handoff_project_task_id == null ? null : String(row.handoff_project_task_id),
+    updatedAt: toIso(row.updated_at) ?? new Date().toISOString(),
+    brief: String(row.brief ?? ""),
+    stageVersions,
+    versions,
+    gates,
+    nextStage: progress.nextStage,
+    chosenDirectionId: row.chosen_direction_id == null ? null : String(row.chosen_direction_id),
+    chosenDirectionVersionId:
+      row.chosen_direction_version_id == null ? null : String(row.chosen_direction_version_id),
+    pinnedSpec,
+    handoffVersionId: row.handoff_version_id == null ? null : String(row.handoff_version_id),
+    lastError: row.last_error == null ? null : String(row.last_error),
+    createdAt: toIso(row.created_at) ?? new Date().toISOString(),
+  };
+}
+
+function summaryOf(view: DesignReviewView): DesignReviewSummary {
+  return {
+    id: view.id,
+    projectId: view.projectId,
+    projectTaskId: view.projectTaskId,
+    projectTaskTitle: view.projectTaskTitle,
+    title: view.title,
+    mode: view.mode,
+    modeLabel: view.modeLabel,
+    packId: view.packId,
+    packName: view.packName,
+    status: view.status,
+    stage: view.stage,
+    awaitingGate: view.awaitingGate,
+    pinnedSpecVersionId: view.pinnedSpecVersionId,
+    handoffProjectTaskId: view.handoffProjectTaskId,
+    updatedAt: view.updatedAt,
+  };
+}
+
+async function loadVersionRows(db: Db, reviewIds: string[]): Promise<Row[]> {
+  if (reviewIds.length === 0) return [];
+  const placeholders = reviewIds.map((_, index) => `$${index + 1}`).join(", ");
+  return db.rows<Row>(
+    `select * from design_versions where review_id in (${placeholders}) order by created_at asc, version asc`,
+    reviewIds,
+  );
+}
+
+async function loadGateRows(db: Db, reviewIds: string[]): Promise<Row[]> {
+  if (reviewIds.length === 0) return [];
+  const placeholders = reviewIds.map((_, index) => `$${index + 1}`).join(", ");
+  return db.rows<Row>(
+    `select * from design_gate_decisions where review_id in (${placeholders}) order by created_at asc`,
+    reviewIds,
+  );
+}
+
+export async function loadDesignReviewView(db: Db, reviewId: string): Promise<DesignReviewView | null> {
+  const row = await db.one<Row>(
+    `select r.*, t.title as project_task_title
+       from design_reviews r
+       left join project_tasks t on t.id = r.project_task_id
+      where r.id = $1`,
+    [reviewId],
+  );
+  if (!row) return null;
+  const [versionRows, gateRows] = await Promise.all([
+    loadVersionRows(db, [reviewId]),
+    loadGateRows(db, [reviewId]),
+  ]);
+  return buildView(
+    row,
+    versionRows.map(mapVersion),
+    gateRows.map(mapGate),
+    row.project_task_title == null ? null : String(row.project_task_title),
+  );
+}
+
+export async function listDesignReviewSummaries(
+  db: Db,
+  filter: { projectId?: string; projectTaskId?: string } = {},
+): Promise<DesignReviewSummary[]> {
+  const where: string[] = [];
+  const params: unknown[] = [];
+  if (filter.projectId) {
+    params.push(filter.projectId);
+    where.push(`r.project_id = $${params.length}`);
+  }
+  if (filter.projectTaskId) {
+    params.push(filter.projectTaskId);
+    where.push(`r.project_task_id = $${params.length}`);
+  }
+  const rows = await db.rows<Row>(
+    `select r.*, t.title as project_task_title
+       from design_reviews r
+       left join project_tasks t on t.id = r.project_task_id
+      ${where.length ? `where ${where.join(" and ")}` : ""}
+      order by r.updated_at desc`,
+    params,
+  );
+  if (rows.length === 0) return [];
+  const ids = rows.map((row) => String(row.id));
+  const [versionRows, gateRows] = await Promise.all([loadVersionRows(db, ids), loadGateRows(db, ids)]);
+  const versionsByReview = new Map<string, DesignVersionView[]>();
+  for (const version of versionRows.map(mapVersion)) {
+    const list = versionsByReview.get(version.reviewId) ?? [];
+    list.push(version);
+    versionsByReview.set(version.reviewId, list);
+  }
+  const gatesByReview = new Map<string, DesignGateDecisionView[]>();
+  for (const gate of gateRows.map(mapGate)) {
+    const list = gatesByReview.get(gate.reviewId) ?? [];
+    list.push(gate);
+    gatesByReview.set(gate.reviewId, list);
+  }
+  return rows.map((row) => {
+    const id = String(row.id);
+    return summaryOf(
+      buildView(
+        row,
+        versionsByReview.get(id) ?? [],
+        gatesByReview.get(id) ?? [],
+        row.project_task_title == null ? null : String(row.project_task_title),
+      ),
+    );
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Mutations                                                           */
+/* ------------------------------------------------------------------ */
+
+export interface DesignCommandResult {
+  ok: boolean;
+  error?: string;
+  review?: DesignReviewView;
+  version?: DesignVersionView;
+  contactedBoard?: boolean;
+}
+
+function versionRowsToViews(rows: Row[]): DesignVersionView[] {
+  return rows.map(mapVersion);
+}
+
+async function projectTaskExists(db: Db, projectId: string, projectTaskId: string): Promise<boolean> {
+  const row = await db.one<Row>(`select id from project_tasks where id = $1 and project_id = $2`, [
+    projectTaskId,
+    projectId,
+  ]);
+  return Boolean(row);
+}
+
+export async function startDesignReview(
+  db: Db,
+  payload: {
+    projectId: string;
+    projectTaskId?: string;
+    title: string;
+    brief: string;
+    mode: DesignOutputMode;
+    packId?: string;
+  },
+): Promise<DesignCommandResult> {
+  const project = await db.one<Row>(`select id from projects where id = $1`, [payload.projectId]);
+  if (!project) return { ok: false, error: "Unknown project" };
+  if (payload.projectTaskId && !(await projectTaskExists(db, payload.projectId, payload.projectTaskId))) {
+    return { ok: false, error: "The selected ticket does not belong to this project" };
+  }
+
+  const capabilities = await loadDesignCapabilities(db, payload.projectId);
+  const mode = capabilities.modes.find((entry) => entry.id === payload.mode);
+  if (!mode) return { ok: false, error: `Unknown design output mode "${payload.mode}"` };
+  if (!mode.available) {
+    return {
+      ok: false,
+      error: `Cannot start the design review: ${mode.reason}`,
+    };
+  }
+
+  let pack: DesignSkillPack | null = null;
+  if (payload.packId) {
+    pack = designSkillPack(payload.packId);
+    if (!pack) {
+      const registered = DESIGN_SKILL_PACKS.map((entry) => entry.id).join(", ");
+      return {
+        ok: false,
+        error: `The design skill pack "${payload.packId}" is not registered. Registered packs: ${registered}.`,
+      };
+    }
+    if (!pack.modes.includes(payload.mode)) {
+      return {
+        ok: false,
+        error: `"${pack.name}" cannot produce ${designModeLabel(payload.mode)}. It supports ${modeNames(pack.modes)}.`,
+      };
+    }
+    const offering = capabilities.packs.find((entry) => entry.id === pack!.id);
+    if (!offering?.available) {
+      return {
+        ok: false,
+        error: `Cannot start the design review with "${pack.name}": ${offering?.reason ?? "the pack is unavailable."}`,
+      };
+    }
+  }
+
+  const id = newId("dreview");
+  await db.rows(
+    `insert into design_reviews
+       (id, project_id, project_task_id, title, brief, mode, pack_id, status, stage)
+     values ($1,$2,$3,$4,$5,$6,$7,'in_progress','brief')`,
+    [
+      id,
+      payload.projectId,
+      payload.projectTaskId ?? null,
+      payload.title,
+      payload.brief,
+      payload.mode,
+      pack?.id ?? null,
+    ],
+  );
+  const review = await loadDesignReviewView(db, id);
+  return review ? { ok: true, review } : { ok: false, error: "The design review could not be read back" };
+}
+
+function stageLocked(stage: DesignStage, gates: DesignGateDecisionView[], versions: DesignVersionView[]): string | null {
+  const g1 = approvedGate(gates, "g1");
+  const g2 = approvedGate(gates, "g2");
+  const g3 = approvedGate(gates, "g3");
+  const critique = latestVersion(versions, "critique");
+  if (stage === "brief") return g1 ? "The brief is approved; approve is locked and a new review is needed to change it." : null;
+  if (stage === "critique") {
+    if (!g1) return "G1 must approve a brief version before Critique can run.";
+    return g2 ? "G2 has already chosen a direction; the review has moved past Critique." : null;
+  }
+  if (stage === "directions") {
+    if (!g1) return "G1 must approve a brief version before Directions can run.";
+    if (!critique) return "Run Critique before Directions.";
+    return g2 ? "G2 has chosen a direction; the directions version is locked." : null;
+  }
+  if (stage === "spec") {
+    if (!g2) return "G2 must choose a direction before Spec can run.";
+    return null;
+  }
+  if (stage === "handoff") {
+    if (!g3) return "G3 must approve and pin a spec before Handoff can run.";
+    return g3 && !versions.some((version) => version.stage === "handoff")
+      ? null
+      : "This review has already been handed off.";
+  }
+  return null;
+}
+
+function defaultPolicy(configuration: unknown) {
+  return projectHarnessPolicy(parseJson(configuration));
+}
+
+function chooseHarness(
+  options: DesignHarnessCapability[],
+  override: string | undefined,
+  policy: { defaultHarness: string | null },
+  stage: DesignStage,
+  mode: DesignOutputMode,
+): { harness: DesignHarnessCapability; reason: string } | { error: string } {
+  if (override) {
+    const match = options.find((entry) => entry.adapter === override);
+    if (!match) {
+      const available = options.map((entry) => entry.adapter);
+      return {
+        error: available.length
+          ? `"${override}" is not a qualified design harness; choose one of: ${available.join(", ")}`
+          : `"${override}" cannot be used: no harness is qualified for this review.`,
+      };
+    }
+    return {
+      harness: match,
+      reason: `User override: ${match.name} chosen for ${DESIGN_STAGE_LABELS[stage]} (${designModeLabel(mode)}).`,
+    };
+  }
+  if (policy.defaultHarness) {
+    const preferred = options.find((entry) => entry.adapter === policy.defaultHarness);
+    if (preferred) {
+      return {
+        harness: preferred,
+        reason: `Project default harness ${preferred.name} is qualified for ${designModeLabel(mode)}.`,
+      };
+    }
+  }
+  const first = options[0];
+  if (!first) return { error: "No harness is qualified for this design review." };
+  return {
+    harness: first,
+    reason: `Auto-selected ${first.name}: first qualified harness for ${designModeLabel(mode)}.`,
+  };
+}
+
+function stagePrompt(pack: DesignSkillPack | null, stage: DesignStage): string {
+  return pack?.prompts[stage] ?? DESIGN_STAGE_PROMPTS[stage];
+}
+
+export async function runDesignStage(
+  db: Db,
+  payload: {
+    reviewId: string;
+    stage: DesignStage;
+    harness?: string;
+    notes?: string;
+  },
+): Promise<DesignCommandResult> {
+  const reviewRow = await db.one<Row>(`select * from design_reviews where id = $1`, [payload.reviewId]);
+  if (!reviewRow) return { ok: false, error: "Unknown design review" };
+  if (reviewRow.status === "handed_off") {
+    return { ok: false, error: "This design review is handed off; its pinned spec cannot change." };
+  }
+  const [versionRows, gateRows, projectRow] = await Promise.all([
+    loadVersionRows(db, [payload.reviewId]),
+    loadGateRows(db, [payload.reviewId]),
+    db.one<Row>(`select configuration from projects where id = $1`, [reviewRow.project_id]),
+  ]);
+  const versions = versionRowsToViews(versionRows);
+  const gates = gateRows.map(mapGate);
+  const locked = stageLocked(payload.stage, gates, versions);
+  if (locked) return { ok: false, error: locked };
+
+  const pinnedSpecVersionId =
+    reviewRow.pinned_spec_version_id == null ? null : String(reviewRow.pinned_spec_version_id);
+  const pinnedSpec = pinnedSpecVersionId
+    ? versions.find((version) => version.id === pinnedSpecVersionId) ?? null
+    : null;
+  if (payload.stage === "handoff" && !pinnedSpec) {
+    return { ok: false, error: "G3 has not pinned a spec version; Handoff cannot run." };
+  }
+
+  const pack = designSkillPack(reviewRow.pack_id == null ? null : String(reviewRow.pack_id));
+  const stalePack = reviewRow.pack_id != null && !pack;
+  const capabilities = await loadDesignCapabilities(db, String(reviewRow.project_id));
+  const mode = capabilities.modes.find((entry) => entry.id === reviewRow.mode);
+  let blockReason: string | null = null;
+  if (stalePack) {
+    blockReason = `The selected skill pack "${String(reviewRow.pack_id)}" is not registered. The review cannot produce a stage artifact.`;
+  } else if (pack) {
+    const offering = capabilities.packs.find((entry) => entry.id === pack.id);
+    if (!offering?.available) {
+      blockReason = `The selected skill pack "${pack.name}" is unavailable: ${offering?.reason ?? "no harness can run it."}`;
+    }
+  }
+  if (!blockReason) {
+    if (!mode) blockReason = `Unknown design output mode "${String(reviewRow.mode)}".`;
+    else if (!mode.available) blockReason = mode.reason;
+    else if (pack && !pack.modes.includes(mode.id)) {
+      blockReason = `${pack.name} cannot produce ${designModeLabel(mode.id)}. It supports ${modeNames(pack.modes)}.`;
+    }
+  }
+  if (blockReason) {
+    await db.rows(`update design_reviews set status = 'blocked', last_error = $2, updated_at = now() where id = $1`, [
+      payload.reviewId,
+      blockReason,
+    ]);
+    return { ok: false, error: `Design review stopped before producing output: ${blockReason}` };
+  }
+
+  const qualified = mode!.qualifiedHarnesses.filter((harness) => !pack || satisfies(harness.needs, pack.needs));
+  const policy = defaultPolicy(projectRow?.configuration);
+  const choice = chooseHarness(qualified, payload.harness, policy, payload.stage, mode!.id);
+  if ("error" in choice) {
+    await db.rows(`update design_reviews set status = 'blocked', last_error = $2, updated_at = now() where id = $1`, [
+      payload.reviewId,
+      choice.error,
+    ]);
+    return { ok: false, error: choice.error };
+  }
+
+  const existing = await db.one<Row>(
+    `select coalesce(max(version), 0)::int as version from design_versions where review_id = $1 and stage = $2`,
+    [payload.reviewId, payload.stage],
+  );
+  const nextVersion = Number(existing?.version ?? 0) + 1;
+  const chosenDirectionId =
+    reviewRow.chosen_direction_id == null ? null : String(reviewRow.chosen_direction_id);
+  const chosenDirectionVersion = versions.find(
+    (version) => version.id === String(reviewRow.chosen_direction_version_id ?? ""),
+  );
+  const chosenDirection: DesignDirectionVariant | null =
+    chosenDirectionVersion?.artifact.directions?.find((direction) => direction.id === chosenDirectionId) ?? null;
+  const context = {
+    review: {
+      id: String(reviewRow.id),
+      projectId: String(reviewRow.project_id),
+      title: String(reviewRow.title),
+      brief: String(reviewRow.brief),
+      mode: String(reviewRow.mode) as DesignOutputMode,
+      packId: reviewRow.pack_id == null ? null : String(reviewRow.pack_id),
+    },
+    pack,
+    stage: payload.stage,
+    versionNumber: nextVersion,
+    priorVersions: versions,
+    chosenDirection,
+    notes: String(payload.notes ?? ""),
+  };
+
+  const g3 = approvedGate(gates, "g3");
+  const prompt = stagePrompt(pack, payload.stage);
+  if (payload.stage === "handoff") {
+    const ticketId = newId("ptask");
+    const ticketTitle = `Implement design: ${String(reviewRow.title)}`.slice(0, 300);
+    const artifact = compileDesignHandoff(context, pinnedSpec!, chosenDirection, {
+      id: ticketId,
+      title: ticketTitle,
+    });
+    const objective = artifact.body;
+    const versionId = newId("dver");
+    const sortRow = await db.one<Row>(
+      `select coalesce(max(sort_order), -1) + 1 as next from project_tasks where status = 'backlog'`,
+    );
+    const sortOrder = Number(sortRow?.next ?? 0);
+    await db.tx(async (tx) => {
+      await tx.rows(
+        `insert into design_versions
+           (id, review_id, stage, version, artifact, mode, pack_id, harness, harness_reason,
+            generator, prompt, notes, status, approved_at, approved_by)
+         values ($1,$2,'handoff',$3,$4::jsonb,$5,$6,$7,$8,'builtin-v1',$9,$10,'approved',now(),'design-flow')`,
+        [
+          versionId,
+          payload.reviewId,
+          nextVersion,
+          JSON.stringify(artifact),
+          reviewRow.mode,
+          reviewRow.pack_id,
+          choice.harness.adapter,
+          choice.reason,
+          prompt,
+          String(payload.notes ?? ""),
+        ],
+      );
+      await tx.rows(
+        `insert into project_tasks
+           (id, project_id, title, objective, status, sort_order)
+         values ($1,$2,$3,$4,'backlog',$5)`,
+        [ticketId, reviewRow.project_id, ticketTitle, objective, sortOrder],
+      );
+      await tx.rows(
+        `update design_reviews
+            set status = 'handed_off', stage = 'handoff', handoff_version_id = $2,
+                handoff_project_task_id = $3, last_error = null, updated_at = now()
+          where id = $1`,
+        [payload.reviewId, versionId, ticketId],
+      );
+    });
+    const review = await loadDesignReviewView(db, payload.reviewId);
+    return { ok: true, review: review ?? undefined, contactedBoard: true };
+  }
+
+  let artifact: DesignArtifact;
+  try {
+    artifact = compileDesignArtifact(context);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    await db.rows(`update design_reviews set status = 'blocked', last_error = $2, updated_at = now() where id = $1`, [
+      payload.reviewId,
+      reason,
+    ]);
+    return { ok: false, error: `Design review stopped before producing output: ${reason}` };
+  }
+
+  const versionId = newId("dver");
+  const nextStage: DesignStage =
+    payload.stage === "brief"
+      ? "brief"
+      : payload.stage === "critique"
+        ? "directions"
+        : payload.stage === "spec" && !g3
+          ? "spec"
+          : String(reviewRow.stage) as DesignStage;
+  const keepApproved = payload.stage === "spec" && Boolean(g3);
+  await db.tx(async (tx) => {
+    await tx.rows(
+      `insert into design_versions
+         (id, review_id, stage, version, artifact, mode, pack_id, harness, harness_reason,
+          generator, prompt, notes, status)
+       values ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,'builtin-v1',$10,$11,'draft')`,
+      [
+        versionId,
+        payload.reviewId,
+        payload.stage,
+        nextVersion,
+        JSON.stringify(artifact),
+        reviewRow.mode,
+        reviewRow.pack_id,
+        choice.harness.adapter,
+        choice.reason,
+        prompt,
+        String(payload.notes ?? ""),
+      ],
+    );
+    await tx.rows(
+      `update design_reviews
+          set stage = $2, status = $3, last_error = null, updated_at = now()
+        where id = $1`,
+      [payload.reviewId, nextStage, keepApproved ? "approved" : "in_progress"],
+    );
+  });
+  const review = await loadDesignReviewView(db, payload.reviewId);
+  const version = review?.versions.find((entry) => entry.id === versionId);
+  return { ok: true, review: review ?? undefined, version };
+}
+
+export async function decideDesignGate(
+  db: Db,
+  payload: {
+    reviewId: string;
+    gate: DesignGate;
+    decision: "approved" | "rejected";
+    versionId: string;
+    directionId?: string;
+    note?: string;
+  },
+  actorId = "local-user",
+): Promise<DesignCommandResult> {
+  const reviewRow = await db.one<Row>(`select * from design_reviews where id = $1`, [payload.reviewId]);
+  if (!reviewRow) return { ok: false, error: "Unknown design review" };
+  if (reviewRow.status === "handed_off") {
+    return { ok: false, error: "This design review is handed off; its gates are closed." };
+  }
+  const [versionRows, gateRows] = await Promise.all([
+    loadVersionRows(db, [payload.reviewId]),
+    loadGateRows(db, [payload.reviewId]),
+  ]);
+  const versions = versionRowsToViews(versionRows);
+  const gates = gateRows.map(mapGate);
+  const progress = deriveProgress(versions, gates, String(reviewRow.status));
+  if (progress.awaitingGate !== payload.gate) {
+    const pending = progress.awaitingGate ? ` The pending gate is ${progress.awaitingGate.toUpperCase()}.` : "";
+    return { ok: false, error: `${payload.gate.toUpperCase()} is not the pending gate.${pending}` };
+  }
+  const gateStage = DESIGN_STAGES.find((stage) => designGateForStage(stage) === payload.gate);
+  if (!gateStage) return { ok: false, error: "Unknown design gate" };
+  const latest = latestVersion(versions, gateStage);
+  const version = versions.find((entry) => entry.id === payload.versionId);
+  if (!version) return { ok: false, error: "The selected version does not exist" };
+  if (!latest || version.id !== latest.id) {
+    return {
+      ok: false,
+      error: `Only the newest ${DESIGN_STAGE_LABELS[gateStage]} version can be decided; run the stage again if needed.`,
+    };
+  }
+  if (version.stage !== gateStage) {
+    return { ok: false, error: `${payload.gate.toUpperCase()} decides the ${DESIGN_STAGE_LABELS[gateStage]} artifact only.` };
+  }
+  if (approvedGate(gates, payload.gate)) {
+    return { ok: false, error: `${payload.gate.toUpperCase()} has already been approved.` };
+  }
+
+  let directionId: string | null = null;
+  if (payload.gate === "g2" && payload.decision === "approved") {
+    if (!payload.directionId) return { ok: false, error: "G2 requires choosing one direction." };
+    const directions = version.artifact.directions ?? [];
+    if (!directions.some((direction) => direction.id === payload.directionId)) {
+      return {
+        ok: false,
+        error: `"${payload.directionId}" is not a direction in ${DESIGN_STAGE_LABELS.directions} version ${version.version}.`,
+      };
+    }
+    directionId = payload.directionId;
+  }
+
+  const decisionId = newId("dgate");
+  const note = String(payload.note ?? "").trim();
+  await db.tx(async (tx) => {
+    await tx.rows(
+      `insert into design_gate_decisions
+         (id, review_id, gate, version_id, decision, direction_id, note, actor_id)
+       values ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [decisionId, payload.reviewId, payload.gate, payload.versionId, payload.decision, directionId, note, actorId],
+    );
+    if (payload.decision === "rejected") {
+      await tx.rows(`update design_reviews set updated_at = now() where id = $1`, [payload.reviewId]);
+      return;
+    }
+    await tx.rows(
+      `update design_versions set status = 'approved', approved_at = now(), approved_by = $2 where id = $1`,
+      [payload.versionId, actorId],
+    );
+    if (payload.gate === "g1") {
+      await tx.rows(
+        `update design_reviews set stage = 'critique', status = 'in_progress', last_error = null, updated_at = now() where id = $1`,
+        [payload.reviewId],
+      );
+    } else if (payload.gate === "g2") {
+      await tx.rows(
+        `update design_reviews
+            set stage = 'spec', chosen_direction_id = $2, chosen_direction_version_id = $3,
+                status = 'in_progress', last_error = null, updated_at = now()
+          where id = $1`,
+        [payload.reviewId, directionId, payload.versionId],
+      );
+    } else {
+      await tx.rows(
+        `update design_reviews
+            set stage = 'handoff', pinned_spec_version_id = $2, status = 'approved',
+                last_error = null, updated_at = now()
+          where id = $1`,
+        [payload.reviewId, payload.versionId],
+      );
+    }
+  });
+  const review = await loadDesignReviewView(db, payload.reviewId);
+  return { ok: true, review: review ?? undefined };
+}

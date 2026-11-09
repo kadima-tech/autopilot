@@ -21,7 +21,8 @@
     "tauri:fmt": "cargo fmt --manifest-path apps/tauri/src-tauri/Cargo.toml -- --check",
     "reset": "node scripts/reset.mjs",
     "shot": "node scripts/shot.mjs",
-    "harnesses": "pnpm --filter @autopilot/runtime-agent harnesses"
+    "harnesses": "pnpm --filter @autopilot/runtime-agent harnesses",
+    "design:self-review": "pnpm --filter @autopilot/api design:self-review"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",

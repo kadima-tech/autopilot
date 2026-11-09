@@ -20,6 +20,15 @@ export function ProjectsView({ state }: { state: UiState }) {
     if (!state.projectTasksLoaded) void store.refreshProjectTasks();
   }, [state.projectTasksLoaded]);
 
-  if (project) return <ProjectDetail state={state} project={project} />;
+  if (project) {
+    return (
+      <ProjectDetail
+        state={state}
+        project={project}
+        initialTab={state.projectDetailTab ?? "overview"}
+        focusReviewId={state.designReviewFocusId ?? null}
+      />
+    );
+  }
   return <ProjectsOverview state={state} />;
 }
