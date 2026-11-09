@@ -1,0 +1,426 @@
+import { useEffect } from "react";
+import type { ProjectTaskStatus, ProjectTaskView, WorkstreamStatus } from "@autopilot/contracts";
+import { relativeTime } from "../lib/api";
+import { store, type UiState } from "../lib/store";
+import { ImageGallery } from "./ImageGallery";
+import { Markdown } from "./Markdown";
+import * as I from "./icons";
+
+const STATUS_LABEL: Record<ProjectTaskStatus, string> = {
+  backlog: "Backlog",
+  planned: "Planned",
+  in_progress: "In progress",
+  in_review: "In review",
+  done: "Done",
+};
+
+function projectName(state: UiState, projectId: string): string {
+  return state.projects.find((project) => project.id === projectId)?.name ?? "Unknown project";
+}
+
+function statusLabel(status: WorkstreamStatus): string {
+  return status.replace(/_/g, " ");
+}
+
+function statusTone(status: WorkstreamStatus): string {
+  switch (status) {
+    case "done":
+    case "running":
+      return "green";
+    case "needs_action":
+    case "failed":
+      return "red";
+    case "ready_for_review":
+    case "ready_to_merge":
+      return "violet";
+    case "in_progress":
+    case "queued":
+      return "amber";
+    default:
+      return "dim";
+  }
+}
+
+function assigneeInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ""}${parts.at(-1)![0] ?? ""}`.toUpperCase();
+}
+
+function sourceLabel(task: ProjectTaskView): string {
+  const provider = task.externalSource === "linear" ? "Linear" : task.externalSource ?? "External";
+  const ticket = task.externalIdentifier ?? (task.externalNumber ? `#${task.externalNumber}` : null);
+  return ticket ? `${provider} · ${ticket}` : provider;
+}
+
+function openWorkstream(task: ProjectTaskView, workstreamId: string) {
+  store.set({
+    view: "workspace",
+    projectId: task.projectId,
+    selectedId: workstreamId,
+    projectTaskDetailId: null,
+    projectTaskEditId: null,
+  });
+}
+
+/**
+ * The planning task detail page.
+ *
+ * This used to be a modal. A task can collect several workstreams, their
+ * summaries, screenshots and tracker metadata, so the editor needs far more
+ * room than a dialog can offer. The page is the review surface; editing stays
+ * in the focused task dialog opened from here.
+ */
+export function ProjectTaskDetail({ state }: { state: UiState }) {
+  const task = state.projectTaskDetailId
+    ? (state.projectTasks.find((candidate) => candidate.id === state.projectTaskDetailId) ?? null)
+    : null;
+
+  useEffect(() => {
+    if (!state.projectTasksLoaded) void store.refreshProjectTasks();
+  }, [state.projectTasksLoaded]);
+
+  if (!task) {
+    return (
+      <div className="task-page">
+        <button className="btn tiny task-page-back" onClick={() => store.closeProjectTask()}>
+          <I.IconChevron size={11} style={{ transform: "rotate(90deg)" }} />
+          Planning board
+        </button>
+        <div className="task-page-missing">
+          {state.projectTasksLoaded
+            ? "This task no longer exists. It may have been deleted from another window."
+            : "Loading planning task…"}
+        </div>
+      </div>
+    );
+  }
+
+  const project = projectName(state, task.projectId);
+  const done = task.workstreams.filter((ws) => ws.status === "done").length;
+  const running = task.workstreams.filter((ws) => ws.status === "running").length;
+  const failed = task.workstreams.filter((ws) => ws.status === "failed").length;
+  const actionCount = task.progress.needsAction;
+
+  return (
+    <div className="task-page">
+      <button className="btn tiny task-page-back" onClick={() => store.closeProjectTask()}>
+        <I.IconChevron size={11} style={{ transform: "rotate(90deg)" }} />
+        Planning board
+      </button>
+
+      <header className="task-page-hero">
+        <div className="task-page-heading">
+          <div className="task-page-eyebrow">
+            <span className={`pill ${task.status}`}>{STATUS_LABEL[task.status]}</span>
+            <span>{project}</span>
+            {task.externalSource ? (
+              <span className="tag board-source">{sourceLabel(task)}</span>
+            ) : (
+              <span className="tag board-source local">Local</span>
+            )}
+            {task.assignee ? (
+              <span className="task-page-assignee">
+                <span className="board-assignee-avatar">{assigneeInitials(task.assignee.name)}</span>
+                {task.assignee.name}
+              </span>
+            ) : (
+              <span className="faint">Unassigned</span>
+            )}
+            {task.sync?.pending ? (
+              <span className="board-sync-pending" title="Local changes waiting to sync">
+                ↻ sync pending
+              </span>
+            ) : null}
+          </div>
+
+          <h1 className="task-page-title">{task.title}</h1>
+
+          <div className="task-page-actions">
+            <button
+              className="btn"
+              onClick={() => store.set({ projectTaskEditId: task.id, projectTaskNew: false })}
+            >
+              <I.IconSettings size={12} />
+              Edit task
+            </button>
+            <button
+              className="btn primary"
+              onClick={() => store.set({ composerOpen: true, composerTaskId: task.id })}
+            >
+              <I.IconPlay size={12} />
+              Spawn worker
+            </button>
+            <button
+              className="btn"
+              onClick={() =>
+                store.set({
+                  view: "projects",
+                  projectDetailId: task.projectId,
+                  projectTaskDetailId: null,
+                })
+              }
+            >
+              <I.IconLayers size={12} />
+              Open project
+            </button>
+          </div>
+        </div>
+
+        <div className="task-page-metrics">
+          <div className="task-page-metric">
+            <span className="task-page-metric-value">{task.workstreams.length}</span>
+            <span className="task-page-metric-label">workstreams</span>
+            <span className="task-page-metric-hint">
+              {done} done · {running} running
+            </span>
+          </div>
+          <div className="task-page-metric">
+            <span className="task-page-metric-value">{task.stats.filesChanged}</span>
+            <span className="task-page-metric-label">files changed</span>
+            <span className="task-page-metric-hint">
+              <span className="add">+{task.stats.additions}</span>{" "}
+              <span className="del">−{task.stats.deletions}</span>
+            </span>
+          </div>
+          <div className="task-page-metric">
+            <span className="task-page-metric-value">{task.stats.testsPassed}</span>
+            <span className="task-page-metric-label">tests passed</span>
+            <span className={`task-page-metric-hint${task.stats.testsFailed > 0 ? " del" : ""}`}>
+              {task.stats.testsFailed > 0 ? `${task.stats.testsFailed} failed` : "no failures"}
+            </span>
+          </div>
+          <div className="task-page-metric">
+            <span className={`task-page-metric-value${actionCount > 0 ? " warn" : ""}`}>{actionCount}</span>
+            <span className="task-page-metric-label">need action</span>
+            <span className="task-page-metric-hint">
+              {failed > 0 ? `${failed} failed` : task.progress.total > 0 ? `${done}/${task.progress.total} done` : "not started"}
+            </span>
+          </div>
+        </div>
+      </header>
+
+      <div className="task-page-layout">
+        <div className="task-page-main">
+          <section className="task-page-panel">
+            <div className="task-page-panel-head">
+              <span>Objective</span>
+              <span className="grow" />
+              <span className="task-page-updated" title={task.updatedAt}>
+                Updated {relativeTime(task.updatedAt)}
+              </span>
+            </div>
+            {task.objective.trim() ? (
+              <div className="task-page-objective">
+                <Markdown text={task.objective} />
+              </div>
+            ) : (
+              <div className="task-page-empty">
+                No objective yet. Use <strong>Edit task</strong> to describe what should be true when this
+                work is done — it becomes the default objective when a worker is spawned.
+              </div>
+            )}
+          </section>
+
+          <section className="task-page-panel">
+            <div className="task-page-panel-head">
+              <span>Workstreams</span>
+              <span className="count">{task.workstreams.length}</span>
+              <span className="grow" />
+              <button
+                className="btn tiny"
+                onClick={() => store.set({ composerOpen: true, composerTaskId: task.id })}
+              >
+                <I.IconPlay size={11} />
+                Spawn worker
+              </button>
+            </div>
+
+            {task.workstreams.length === 0 ? (
+              <div className="task-page-empty">
+                No workstream has been started for this task. Spawn a worker when you are ready to begin;
+                the component, harness and risk are chosen there.
+              </div>
+            ) : (
+              <div className="task-page-workstreams">
+                {task.workstreams.map((ws) => (
+                  <article className="task-page-workstream" key={ws.id}>
+                    <div className="task-page-workstream-head">
+                      <span className={`pill ${ws.status}`}>{statusLabel(ws.status)}</span>
+                      <span className="task-page-workstream-title">{ws.title}</span>
+                      <span className={`status-dot ${statusTone(ws.status)}`} />
+                      <span className="grow" />
+                      <button className="btn tiny" onClick={() => openWorkstream(task, ws.id)}>
+                        Open workstream
+                        <I.IconArrowRight size={11} />
+                      </button>
+                    </div>
+
+                    <div className="task-page-workstream-meta">
+                      <span className="mono">
+                        <I.IconBranch size={10} /> {ws.branch}
+                      </span>
+                      {ws.prUrl ? (
+                        <a href={ws.prUrl} target="_blank" rel="noreferrer">
+                          {ws.prNumber ? `#${ws.prNumber}` : "Change request"}
+                        </a>
+                      ) : null}
+                      {ws.resultDiffstat ? (
+                        <span>
+                          {ws.resultDiffstat.files} file{ws.resultDiffstat.files === 1 ? "" : "s"} · +
+                          {ws.resultDiffstat.additions} −{ws.resultDiffstat.deletions}
+                        </span>
+                      ) : null}
+                      <span>
+                        {ws.runCount} run{ws.runCount === 1 ? "" : "s"}
+                      </span>
+                      <span title={ws.updatedAt}>{relativeTime(ws.updatedAt)}</span>
+                    </div>
+
+                    {ws.latestRun?.status === "failed" && ws.latestRun.error ? (
+                      <div className="task-page-workstream-error">
+                        <I.IconAlert size={11} />
+                        {ws.latestRun.error}
+                      </div>
+                    ) : null}
+
+                    {ws.resultSummary ? (
+                      <div className="task-page-workstream-result">
+                        <Markdown text={ws.resultSummary} />
+                      </div>
+                    ) : null}
+
+                    <ImageGallery images={ws.resultImages} compact className="task-page-images" />
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+
+        <aside className="task-page-side">
+          <section className="task-page-panel">
+            <div className="task-page-panel-head">
+              <span>Details</span>
+            </div>
+            <dl className="task-page-meta">
+              <div>
+                <dt>Status</dt>
+                <dd>
+                  <span className={`pill ${task.status}`}>{STATUS_LABEL[task.status]}</span>
+                </dd>
+              </div>
+              <div>
+                <dt>Project</dt>
+                <dd>{project}</dd>
+              </div>
+              <div>
+                <dt>Assignee</dt>
+                <dd>
+                  {task.assignee ? (
+                    <span className="task-page-assignee">
+                      <span className="board-assignee-avatar">
+                        {assigneeInitials(task.assignee.name)}
+                      </span>
+                      <span>
+                        {task.assignee.name}
+                        {task.assignee.email ? (
+                          <span className="task-page-meta-sub">{task.assignee.email}</span>
+                        ) : null}
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="faint">Unassigned</span>
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>Created</dt>
+                <dd title={task.createdAt}>{relativeTime(task.createdAt)}</dd>
+              </div>
+              <div>
+                <dt>Updated</dt>
+                <dd title={task.updatedAt}>{relativeTime(task.updatedAt)}</dd>
+              </div>
+              <div>
+                <dt>Task id</dt>
+                <dd className="mono">{task.id}</dd>
+              </div>
+            </dl>
+          </section>
+
+          {task.externalSource ? (
+            <section className="task-page-panel">
+              <div className="task-page-panel-head">
+                <span>External tracker</span>
+                <span className="tag board-source">
+                  {task.externalSource === "linear" ? "Linear" : task.externalSource}
+                </span>
+              </div>
+              <div className="task-page-external">
+                <a
+                  className="board-external-link"
+                  href={task.externalUrl ?? undefined}
+                  target={task.externalUrl ? "_blank" : undefined}
+                  rel="noreferrer"
+                >
+                  {task.externalIdentifier ?? task.externalId ?? "Issue"}
+                  {task.externalUrl ? <I.IconArrowRight size={12} /> : null}
+                </a>
+                {task.externalState ? (
+                  <span className="external-ticket-state">
+                    {task.externalState.name || task.externalState.type}
+                  </span>
+                ) : null}
+              </div>
+              {task.sync ? (
+                <div className="task-page-sync">
+                  <span>{task.sync.pending ? "Local changes pending" : "In sync"}</span>
+                  {task.sync.lastSyncedAt ? (
+                    <span title={task.sync.lastSyncedAt}>
+                      Last synced {relativeTime(task.sync.lastSyncedAt)}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+              {task.sync?.error ? <div className="task-page-error">{task.sync.error}</div> : null}
+            </section>
+          ) : null}
+
+          <section className="task-page-panel">
+            <div className="task-page-panel-head">
+              <span>Result totals</span>
+              <span className="count">{task.stats.commits}</span>
+            </div>
+            <dl className="task-page-meta task-page-totals">
+              <div>
+                <dt>Files changed</dt>
+                <dd>{task.stats.filesChanged}</dd>
+              </div>
+              <div>
+                <dt>Additions</dt>
+                <dd className="green">+{task.stats.additions}</dd>
+              </div>
+              <div>
+                <dt>Deletions</dt>
+                <dd className="red">−{task.stats.deletions}</dd>
+              </div>
+              <div>
+                <dt>Commits</dt>
+                <dd>{task.stats.commits}</dd>
+              </div>
+              <div>
+                <dt>Tests</dt>
+                <dd>
+                  {task.stats.testsPassed} passed
+                  {task.stats.testsFailed > 0 ? ` · ${task.stats.testsFailed} failed` : ""}
+                </dd>
+              </div>
+            </dl>
+          </section>
+        </aside>
+      </div>
+    </div>
+  );
+}

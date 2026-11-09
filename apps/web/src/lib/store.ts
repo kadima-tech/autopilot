@@ -210,6 +210,8 @@ export interface UiState {
   composerOpen: boolean;
   /** Planning task a worker is being spawned from, if any. */
   composerTaskId: string | null;
+  /** Planning task opened as a full page; null shows the board. */
+  projectTaskDetailId: string | null;
   /** Planning task editor, or null when the board dialog is closed. */
   projectTaskEditId: string | null;
   /** The "new planning task" dialog. */
@@ -262,6 +264,7 @@ const initial: UiState = {
   ...loadPaneLayout(),
   composerOpen: false,
   composerTaskId: null,
+  projectTaskDetailId: null,
   projectTaskEditId: null,
   projectTaskNew: false,
   projectTaskNewStatus: "backlog",
@@ -422,6 +425,29 @@ export class Store {
     return this.state.projectTasks.find((task) => task.id === id) ?? null;
   }
 
+  /**
+   * Open a planning task on its own page rather than in a modal.
+   *
+   * The board and the project portfolio share this entry point so both paths
+   * land on the same surface. Planning tasks are read lazily; opening a deep
+   * link before the board has loaded must still fetch the task.
+   */
+  openProjectTask(id: string) {
+    this.set({
+      view: "board",
+      projectTaskDetailId: id,
+      projectTaskEditId: null,
+      projectTaskNew: false,
+    });
+    // Always re-read: the task may have been created in another window since
+    // the board was loaded, and the detail page is addressed by id.
+    void this.refreshProjectTasks();
+  }
+
+  closeProjectTask() {
+    this.set({ projectTaskDetailId: null, projectTaskEditId: null, projectTaskNew: false });
+  }
+
   /** Open one project in the portfolio without leaving the projects page. */
   openProject(id: string) {
     this.set({ view: "projects", projectDetailId: id });
@@ -482,7 +508,16 @@ export class Store {
       if (!res.ok) return;
       const data = await res.json();
       const tasks = Array.isArray(data.tasks) ? (data.tasks as ProjectTaskView[]) : [];
-      this.set({ projectTasks: sortProjectTasks(tasks), projectTasksLoaded: true });
+      // The detail page is addressed by id; if the task was deleted in another
+      // window, fall back to the board instead of showing a stale page.
+      const detailStillExists =
+        !this.state.projectTaskDetailId ||
+        tasks.some((task) => task.id === this.state.projectTaskDetailId);
+      this.set({
+        projectTasks: sortProjectTasks(tasks),
+        projectTasksLoaded: true,
+        ...(detailStillExists ? {} : { projectTaskDetailId: null }),
+      });
     } catch {
       /* the SSE hint or the next open retries */
     }

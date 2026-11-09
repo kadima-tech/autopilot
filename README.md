@@ -275,13 +275,16 @@ arrow buttons for keyboard-friendly reordering. The whole destination column is
 persisted — a stale drag from a second window is rejected rather than corrupting the
 order.
 
-A planning task owns zero or more workstreams. **Spawn** (or *Spawn worker* in the task
-editor) opens the normal composer with the project, title and objective derived from the
-task; the harness, harness config and risk are still chosen per worker, and the objective
-can be narrowed to split the task into sub-tasks. The card shows the status of each
-workstream, its latest completed summary, diffstat and published screenshots, so the
-result of a task is reviewable directly on the board. *Open* still jumps to that
-workstream in the engineering view for the full activity, terminal and diff.
+A planning task owns zero or more workstreams. Clicking a card opens the task as a full
+page instead of a modal: the objective, tracker metadata, aggregate result stats and
+every linked workstream are shown together, with **Edit task** opening the focused editor
+and **Spawn worker** starting a run. **Spawn** (or *Spawn worker* in the task detail) opens
+the normal composer with the project, title and objective derived from the task; the
+harness, harness config and risk are still chosen per worker, and the objective can be
+narrowed to split the task into sub-tasks. The card shows the status of each workstream,
+its latest completed summary, diffstat and published screenshots, so the result of a task
+is reviewable directly on the board. *Open* still jumps to that workstream in the
+engineering view for the full activity, terminal and diff.
 
 The board filters by any combination of projects (empty means all) and by text across
 task titles, objectives and workstream titles. Filters are browser preferences; the

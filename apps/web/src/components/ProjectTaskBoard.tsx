@@ -485,7 +485,7 @@ export function ProjectTaskBoard({ state }: { state: UiState }) {
                       dropTarget={
                         dropTarget?.taskId === task.id && draggingId !== task.id ? dropTarget.position : null
                       }
-                      onOpen={() => store.set({ projectTaskEditId: task.id, projectTaskNew: false })}
+                      onOpen={() => store.openProjectTask(task.id)}
                       onSpawn={() => spawn(task)}
                       onDragStart={(event) => {
                         setDraggingId(task.id);

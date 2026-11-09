@@ -124,6 +124,8 @@ export function ProjectTaskDialog({ state }: { state: UiState }) {
       return;
     }
     await store.refreshProjectTasks();
+    // Deleting from the detail page leaves nowhere to go; return to the board.
+    store.set({ projectTaskDetailId: null });
     close();
   };
 
@@ -133,7 +135,13 @@ export function ProjectTaskDialog({ state }: { state: UiState }) {
   };
 
   const openWorkstream = (id: string, wsProjectId: string) => {
-    store.set({ view: "workspace", projectId: wsProjectId, selectedId: id, projectTaskEditId: null });
+    store.set({
+      view: "workspace",
+      projectId: wsProjectId,
+      selectedId: id,
+      projectTaskDetailId: null,
+      projectTaskEditId: null,
+    });
   };
 
   return (
