@@ -18,6 +18,50 @@ import type { Adapter, AdapterContext } from "./types";
  * knows about, but Codex's own idea of "a repo" is stricter and would otherwise
  * reject a fresh worktree.
  */
+/**
+ * Build the Codex invocation.
+ *
+ * `codex exec resume` accepts a narrower option set than `codex exec`: it has no
+ * `-C` and no `-s`. Passing them made every resumed run die with "unexpected
+ * argument '-C' found" — and a session that timed out could never be continued.
+ * Resume already runs in the worktree (it is the process cwd), and the sandbox
+ * is expressed as configuration instead.
+ */
+export function codexArgs(options: {
+  resumeSessionId: string | null;
+  worktree: string;
+  sandbox: string;
+  model: string | null;
+  images: string[];
+  extra: string[];
+  prompt: string;
+}): string[] {
+  const resuming = Boolean(options.resumeSessionId);
+  const args = [
+    "exec",
+    ...(resuming ? ["resume", String(options.resumeSessionId)] : []),
+    "--json",
+    "--skip-git-repo-check",
+    ...(resuming ? [] : ["-C", options.worktree, "-s", options.sandbox]),
+  ];
+
+  // Autopilot's approval gate has already decided this run may execute. A Codex
+  // approval request would only stall a headless run, so it never asks.
+  args.push("-c", 'approval_policy="never"');
+
+  if (resuming) {
+    if (options.sandbox === "danger-full-access") args.push("--dangerously-bypass-approvals-and-sandbox");
+    else args.push("-c", `sandbox_mode="${options.sandbox}"`);
+  }
+
+  if (options.model) args.push("-m", options.model);
+  // Codex can attach images natively, which is more reliable than asking it to
+  // read a path. The files are already materialised in the worktree.
+  for (const image of options.images) args.push("--image", image);
+  args.push(...options.extra, options.prompt);
+  return args;
+}
+
 export const runCodex: Adapter = async (ctx: AdapterContext) => {
   const binary = harnessBinary("codex", "codex");
   const prompt = buildPrompt(ctx);
@@ -43,28 +87,15 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
   }
   const model = harnessModel(ctx, "codex");
 
-  const args = [
-    "exec",
-    // `resume` continues a thread; everything else about the invocation is the same.
-    ...(ctx.resumeSessionId ? ["resume", ctx.resumeSessionId] : []),
-    "--json",
-    "--skip-git-repo-check",
-    "-C",
-    ctx.worktree,
-    "-s",
+  const args = codexArgs({
+    resumeSessionId: ctx.resumeSessionId ?? null,
+    worktree: ctx.worktree,
     sandbox,
-    // Autopilot's approval gate has already decided this run may execute. A
-    // Codex approval request would only stall a headless run, so it never asks.
-    "-c",
-    'approval_policy="never"',
-  ];
-  if (model) args.push("-m", model);
-  // Codex can attach images natively, which is more reliable than asking it to
-  // read a path. The files are already materialised in the worktree.
-  for (const attachment of ctx.task.attachments ?? []) {
-    if (attachment.path) args.push("--image", attachment.path);
-  }
-  args.push(...extraArgs(ctx), prompt);
+    model: model ?? null,
+    images: (ctx.task.attachments ?? []).map((attachment) => attachment.path).filter(Boolean) as string[],
+    extra: extraArgs(ctx),
+    prompt,
+  });
 
   // Codex keeps auth in CODEX_HOME, so the per-run home links the real one's
   // credentials through rather than copying them. An imported profile must use
