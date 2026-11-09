@@ -205,6 +205,127 @@ export const ImageAttachmentInput = z.object({
 });
 export type ImageAttachmentInput = z.infer<typeof ImageAttachmentInput>;
 
+/**
+ * The `@⟦name⟧(attachment:id)` mention harnesses such as Conductor write into
+ * a user prompt.
+ *
+ * It sits in the message text where the image would appear, so a transcript
+ * copied from one tool to another still says which image the user meant. The
+ * id is optional: a plain `@⟦name⟧` is enough when the text is rendered next
+ * to a known attachment list.
+ */
+export interface AttachmentMention {
+  name: string;
+  attachmentId: string | null;
+  /** The exact source text, so a renderer can replace it without guessing. */
+  raw: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * Sticky so an inline renderer can ask "does a mention start here?" without
+ * scanning the text again. A fresh expression is created per call because a
+ * sticky regex carries `lastIndex` state.
+ */
+function attachmentMentionAt(text: string, start: number): AttachmentMention | null {
+  if (text[start] !== "@" || text[start + 1] !== "⟦") return null;
+  const expression = /@⟦([^⟧\n]+)⟧(?:\(attachment:([^)\s]+)\))?/y;
+  expression.lastIndex = start;
+  const match = expression.exec(text);
+  if (!match) return null;
+  return {
+    name: match[1]!.trim(),
+    attachmentId: match[2] ? match[2].trim() : null,
+    raw: match[0],
+    start,
+    end: start + match[0].length,
+  };
+}
+
+/** Read the attachment mentions in a message, in source order. */
+export function parseAttachmentMentions(text: string): AttachmentMention[] {
+  const source = String(text ?? "");
+  const mentions: AttachmentMention[] = [];
+  let index = 0;
+  while (index < source.length) {
+    if (source[index] === "@" && source[index + 1] === "⟦") {
+      const mention = attachmentMentionAt(source, index);
+      if (mention) {
+        mentions.push(mention);
+        index = mention.end;
+        continue;
+      }
+    }
+    index += 1;
+  }
+  return mentions;
+}
+
+/** A mention starting exactly at `start`, or null when the text has none there. */
+export function matchAttachmentMention(text: string, start: number): AttachmentMention | null {
+  return attachmentMentionAt(String(text ?? ""), start);
+}
+
+/** Build the canonical wording, which is also safe to paste back into a prompt. */
+export function formatAttachmentMention(name: string, attachmentId?: string | null): string {
+  const safeName = String(name ?? "")
+    .replace(/[\r\n]+/g, " ")
+    .replace(/⟧/g, "]")
+    .trim() || "image";
+  const safeId = String(attachmentId ?? "")
+    .replace(/[)\s]+/g, "")
+    .trim();
+  return `@⟦${safeName}⟧${safeId ? `(attachment:${safeId})` : ""}`;
+}
+
+/**
+ * Remove mentions from a prompt while keeping the surrounding sentence.
+ *
+ * A caller that resolved an image can drop its mention (the image is rendered
+ * from the attachment list, not from text). A caller that could not resolve it
+ * can keep the readable `@name` so nothing silently disappears.
+ */
+export function stripAttachmentMentions(
+  text: string,
+  replacement: (mention: AttachmentMention) => string = () => "",
+): string {
+  const source = String(text ?? "");
+  const mentions = parseAttachmentMentions(source);
+  if (mentions.length === 0) return source;
+
+  let output = "";
+  let cursor = 0;
+  for (const mention of mentions) {
+    output += source.slice(cursor, mention.start);
+    output += replacement(mention);
+    cursor = mention.end;
+  }
+  output += source.slice(cursor);
+  // Collapse the gap left by a removed marker without touching indentation at
+  // the start of a line: a prompt may contain an indented code block.
+  return output
+    .replace(/([^\n])[ \t]{2,}/g, "$1 ")
+    .replace(/[ \t]+$/gm, "")
+    .trim();
+}
+
+/** Find the attachment a mention points at, by id first and then by name. */
+export function attachmentForMention(
+  mention: AttachmentMention,
+  attachments: AttachmentRef[] | undefined,
+): AttachmentRef | null {
+  if (!attachments?.length) return null;
+  if (mention.attachmentId) {
+    const byId = attachments.find((attachment) => attachment.id === mention.attachmentId);
+    if (byId) return byId;
+  }
+  const exact = attachments.find((attachment) => attachment.name === mention.name);
+  if (exact) return exact;
+  const lower = mention.name.toLowerCase();
+  return attachments.find((attachment) => attachment.name.toLowerCase() === lower) ?? null;
+}
+
 /* ------------------------------------------------------------------ */
 /* Events                                                              */
 /* ------------------------------------------------------------------ */

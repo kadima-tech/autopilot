@@ -15,6 +15,9 @@ import {
   changeRequestReadiness,
   isChangeRequestDraft,
   parseImageOutput,
+  parseAttachmentMentions,
+  attachmentForMention,
+  type AttachmentMention,
   type AttachmentRef,
   type ChangeRequestStatus,
   type StoredEvent,
@@ -1144,37 +1147,88 @@ function dedupeSteps(events: StoredEvent[]): Array<{ index: number; message: str
 }
 
 /** Images recorded with a task or a user message, served by attachment id. */
-function EventAttachments({ attachments }: { attachments?: AttachmentRef[] }) {
-  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
-  const current = previewIndex !== null && previewIndex >= 0 && previewIndex < (attachments?.length ?? 0) ? previewIndex : null;
+function EventAttachments({
+  attachments,
+  indexes,
+  onOpen,
+}: {
+  attachments?: AttachmentRef[];
+  /** Index in the full message gallery, when some images are mentioned inline. */
+  indexes?: number[];
+  onOpen: (index: number) => void;
+}) {
   if (!attachments?.length) return null;
   return (
+    <div className="event-attachments">
+      {attachments.map((attachment, localIndex) => (
+        <button
+          key={attachment.id}
+          type="button"
+          className="event-attachment-open"
+          onClick={(event) => {
+            event.stopPropagation();
+            onOpen(indexes?.[localIndex] ?? localIndex);
+          }}
+          onKeyDown={(event) => event.stopPropagation()}
+          title={`${attachment.name} (${attachment.mimeType})`}
+          aria-label={`Preview ${attachment.name}`}
+        >
+          <img src={attachmentUrl(attachment.id)} alt={attachment.name} loading="lazy" />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * An inline `@⟦name⟧` prompt mention.
+ *
+ * Conductor writes this marker where an image would appear. When the image was
+ * imported too, the chip is a thumbnail that opens the viewer; when the file is
+ * gone, it still shows the filename instead of raw punctuation.
+ */
+function AttachmentMentionChip({
+  mention,
+  attachment,
+  onOpen,
+}: {
+  mention: AttachmentMention;
+  attachment: AttachmentRef | null;
+  onOpen?: () => void;
+}) {
+  const content = (
     <>
-      <div className="event-attachments">
-        {attachments.map((attachment, index) => (
-          <button
-            key={attachment.id}
-            type="button"
-            className="event-attachment-open"
-            onClick={(event) => {
-              event.stopPropagation();
-              setPreviewIndex(index);
-            }}
-            onKeyDown={(event) => event.stopPropagation()}
-            title={`${attachment.name} (${attachment.mimeType})`}
-            aria-label={`Preview ${attachment.name}`}
-          >
-            <img src={attachmentUrl(attachment.id)} alt={attachment.name} loading="lazy" />
-          </button>
-        ))}
-      </div>
-      <ImagePreview
-        images={attachments}
-        index={current}
-        onClose={() => setPreviewIndex(null)}
-        onIndexChange={setPreviewIndex}
-      />
+      {attachment ? (
+        <img src={attachmentUrl(attachment.id)} alt="" loading="lazy" />
+      ) : (
+        <I.IconImage size={12} />
+      )}
+      <span>{mention.name}</span>
     </>
+  );
+  if (!attachment) {
+    return (
+      <span
+        className="attachment-mention missing"
+        title={`${mention.name} is referenced here but its image is not available`}
+      >
+        {content}
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className="attachment-mention"
+      title={`Preview ${attachment.name}`}
+      onClick={(event) => {
+        event.stopPropagation();
+        onOpen?.();
+      }}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      {content}
+    </button>
   );
 }
 
@@ -1394,12 +1448,49 @@ function formatDuration(from: string, to: string): string {
  * A prompt from the user, or the task objective that started the workstream.
  * Both use the same right-aligned bubble so the transcript reads as a
  * conversation rather than two kinds of status lines.
+ *
+ * Images named with `@⟦…⟧(attachment:…)` render inline where the user wrote
+ * them. Everything else stays in the thumbnail row, so an image is never shown
+ * twice.
  */
 function UserMessage({ text, attachments }: { text: string; attachments?: AttachmentRef[] }) {
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+  const images = attachments ?? [];
+  const referenced = new Set<string>();
+  for (const mention of parseAttachmentMentions(text)) {
+    const attachment = attachmentForMention(mention, images);
+    if (attachment) referenced.add(attachment.id);
+  }
+  const rest = images
+    .map((attachment, index) => ({ attachment, index }))
+    .filter(({ attachment }) => !referenced.has(attachment.id));
+
+  const renderMention = (mention: AttachmentMention) => {
+    const attachment = attachmentForMention(mention, images);
+    const index = attachment ? images.findIndex((image) => image.id === attachment.id) : -1;
+    return (
+      <AttachmentMentionChip
+        mention={mention}
+        attachment={attachment}
+        onOpen={index >= 0 ? () => setPreviewIndex(index) : undefined}
+      />
+    );
+  };
+
   return (
     <div className="msg user-msg">
-      <Markdown text={text} />
-      <EventAttachments attachments={attachments} />
+      <Markdown text={text} renderMention={renderMention} />
+      <EventAttachments
+        attachments={rest.map((item) => item.attachment)}
+        indexes={rest.map((item) => item.index)}
+        onOpen={setPreviewIndex}
+      />
+      <ImagePreview
+        images={images}
+        index={previewIndex}
+        onClose={() => setPreviewIndex(null)}
+        onIndexChange={setPreviewIndex}
+      />
     </div>
   );
 }

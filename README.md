@@ -156,7 +156,10 @@ run one workbench at a time or start the preview's Vite separately).
    attach button), or paste/drop one into the steering composer. The image is stored
    with the workstream, shown in Activity, materialised into the run's worktree, and
    listed in the prompt so the harness can open it. Images on a steering message ride
-   along with the follow-up turn.
+   along with the follow-up turn. A prompt may also name an image with the
+   `@⟦name⟧(attachment:id)` mention that Conductor and other harnesses write; it
+   renders as an inline thumbnail (or its filename when the image is unavailable)
+   instead of raw marker text.
 7. **See what an agent changed.** A run can publish its own screenshots with
    `autopilot image add shot.png --caption "after"`. Each image appears inline in
    Activity and the run's screenshots are collected onto the completed-task card, so
@@ -305,8 +308,11 @@ nothing has been created in the branch yet, **Running** when it has work,
 **Cancelled** for `canceled`.
 Its Conductor chat transcript is replayed into the timeline as user and assistant
 messages, and the active session's harness and model are carried over so the
-first follow-up continues with the same tools rather than a cold default. The
-branch's committed and working-tree change summary is read from Conductor's
+first follow-up continues with the same tools rather than a cold default. Images
+the user pasted into Conductor are read from the workspace's attachment files and
+imported with the message, replacing Conductor's `@⟦name⟧(attachment:id)` marker
+with the actual image (or leaving the filename when the file has been deleted).
+The branch's committed and working-tree change summary is read from Conductor's
 checkout, so the list shows what actually changed; the Changes tab reads the
 branch through the imported repository link even before an Autopilot run. The
 first run on the branch takes over the state as usual. Archived Conductor

@@ -1570,6 +1570,48 @@ a.pr-link:hover { text-decoration: underline; }
 
 .event-attachments img { display: block; max-width: 240px; max-height: 160px; object-fit: contain; }
 
+/* Conductor-style `@⟦name⟧(attachment:id)` mentions, rendered inline in a prompt. */
+.attachment-mention {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 260px;
+  margin: 0 1px;
+  padding: 2px 7px 2px 3px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 11.5px;
+  line-height: 1.4;
+  vertical-align: middle;
+}
+
+.attachment-mention span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-mention img {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--bg);
+}
+
+.attachment-mention:not(.missing):hover {
+  border-color: var(--accent-dim);
+  background: var(--panel-3);
+}
+
+.attachment-mention.missing {
+  color: var(--faint);
+  cursor: default;
+}
+
 /* Screenshots an agent published: inline in activity, and on the completed task. */
 .image-gallery { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 2px; }
 
