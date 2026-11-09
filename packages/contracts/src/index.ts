@@ -24,6 +24,58 @@ export const WorkstreamStatus = z.enum([
 ]);
 export type WorkstreamStatus = z.infer<typeof WorkstreamStatus>;
 
+/**
+ * The planning-level state of a task.
+ *
+ * This is deliberately not the workstream status. One task can be executed by
+ * several workstreams (sub-tasks); their statuses describe the progress of the
+ * execution, while this describes where the task sits on the project board.
+ */
+export const ProjectTaskStatus = z.enum([
+  "backlog",
+  "planned",
+  "in_progress",
+  "in_review",
+  "done",
+]);
+export type ProjectTaskStatus = z.infer<typeof ProjectTaskStatus>;
+
+/** Board columns, in the order they are rendered. */
+export const PROJECT_TASK_STATUSES: ProjectTaskStatus[] = [
+  "backlog",
+  "planned",
+  "in_progress",
+  "in_review",
+  "done",
+];
+
+/**
+ * Move one id inside a complete ordered list.
+ *
+ * Drag and drop produces a target neighbour rather than a numeric index, so the
+ * same tiny operation is needed in the browser (optimistic update) and on the
+ * server (validating the order it was sent). Keeping it here is what stops the
+ * two from drifting apart.
+ */
+export function reorderProjectTaskIds(
+  taskIds: string[],
+  movingId: string,
+  beforeId?: string | null,
+  afterId?: string | null,
+): string[] {
+  const rest = taskIds.filter((id) => id !== movingId);
+  let index = rest.length;
+  if (beforeId) {
+    const at = rest.indexOf(beforeId);
+    if (at >= 0) index = at;
+  } else if (afterId) {
+    const at = rest.indexOf(afterId);
+    if (at >= 0) index = at + 1;
+  }
+  rest.splice(index, 0, movingId);
+  return rest;
+}
+
 export const RunStatus = z.enum([
   "pending_approval",
   "queued",
@@ -381,6 +433,14 @@ export const CommandPayloads = {
     profileId: z.string().optional(),
     requiresApproval: z.boolean().optional(),
     attachments: z.array(ImageAttachmentInput).max(MAX_ATTACHMENTS).default([]),
+    /**
+     * Spawn this execution from a planning task.
+     *
+     * The planning task supplies the project (and a default title/objective);
+     * one planning task can own several workstreams, so this is a link, not a
+     * rename of the workstream.
+     */
+    projectTaskId: Id.optional(),
   }),
   "task.retry": z.object({ runId: Id }),
   "run.cancel": z.object({ runId: Id }),
@@ -446,6 +506,44 @@ export const CommandPayloads = {
     /** The complete tab order. Missing ids are appended in their current order. */
     projectIds: z.array(Id).min(1),
   }),
+  /**
+   * Planning tasks live above workstreams. Creating one only records intent;
+   * it never starts an agent. A worker is spawned with `task.create` (which
+   * carries the optional `projectTaskId`).
+   */
+  "projectTask.create": z.object({
+    projectId: Id,
+    title: z.string().min(1, "Title is required"),
+    objective: z.string().default(""),
+    status: ProjectTaskStatus.default("backlog"),
+    /** Optional external tracker identity, for Linear/GitHub Issues sync. */
+    externalSource: z.string().optional(),
+    externalId: z.string().optional(),
+    externalUrl: z.string().optional(),
+  }),
+  "projectTask.update": z.object({
+    taskId: Id,
+    projectId: Id.optional(),
+    title: z.string().min(1).optional(),
+    objective: z.string().optional(),
+    status: ProjectTaskStatus.optional(),
+    externalSource: z.string().optional(),
+    externalId: z.string().optional(),
+    externalUrl: z.string().optional(),
+  }),
+  /**
+   * Move/reorder a task on the board.
+   *
+   * `taskIds` is the complete destination column order, exactly like
+   * `project.reorder`. A drag sends the order it rendered, so the server can
+   * persist one coherent column instead of interpreting pixel offsets.
+   */
+  "projectTask.reorder": z.object({
+    taskId: Id,
+    status: ProjectTaskStatus,
+    taskIds: z.array(Id).min(1),
+  }),
+  "projectTask.delete": z.object({ taskId: Id }),
   "project.importConductor": z.object({
     /** Specific Conductor repository ids. Omitted imports every available project. */
     externalIds: z.array(Id).optional(),
@@ -539,9 +637,22 @@ export interface TerminalView {
   updatedAt: string;
 }
 
+export interface WorkstreamStats {
+  filesChanged: number;
+  additions: number;
+  deletions: number;
+  commits: number;
+  testsPassed: number;
+  testsFailed: number;
+  stepsDone: number;
+  stepsTotal: number;
+}
+
 export interface WorkstreamView {
   id: string;
   projectId: string;
+  /** Planning task this workstream was spawned from, when any. */
+  projectTaskId?: string | null;
   title: string;
   objective: string;
   status: WorkstreamStatus;
@@ -580,6 +691,60 @@ export interface WorkstreamView {
   latestRun: RunView | null;
   runCount: number;
   attentions: AttentionItem[];
+  stats: WorkstreamStats;
+}
+
+/**
+ * One execution attempt group attached to a planning task.
+ *
+ * A workstream is where the agent actually works; the board shows these as the
+ * sub-task progress of one planning item, together with the latest visible
+ * result so a reviewer does not have to open the detail view to know what came
+ * out of it.
+ */
+export interface ProjectTaskWorkstreamView {
+  id: string;
+  title: string;
+  status: WorkstreamStatus;
+  branch: string;
+  updatedAt: string;
+  prUrl: string | null;
+  prNumber: number | null;
+  prProvider: string | null;
+  changeRequest: ChangeRequestStatus | null;
+  latestRun: RunView | null;
+  runCount: number;
+  stats: WorkstreamStats;
+  /** The answer the last completed run left behind, when there is one. */
+  resultSummary: string | null;
+  /** Screenshots published by that run. */
+  resultImages: ImageOutput[];
+  resultDiffstat: { files: number; additions: number; deletions: number } | null;
+}
+
+/**
+ * A planning task as the kanban board reads it.
+ *
+ * `status` and `sortOrder` are the board's own state, independent of the
+ * workstream statuses nested under it. External tracker fields are nullable so
+ * a later Linear/GitHub Issues sync can adopt the same row rather than needing
+ * a parallel task model.
+ */
+export interface ProjectTaskView {
+  id: string;
+  projectId: string;
+  title: string;
+  objective: string;
+  status: ProjectTaskStatus;
+  sortOrder: number;
+  externalSource: string | null;
+  externalId: string | null;
+  externalUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+  /** Newest activity first. */
+  workstreams: ProjectTaskWorkstreamView[];
+  /** Aggregate progress of the sub-tasks; the board status stays manual. */
   stats: {
     filesChanged: number;
     additions: number;
@@ -587,8 +752,12 @@ export interface WorkstreamView {
     commits: number;
     testsPassed: number;
     testsFailed: number;
-    stepsDone: number;
-    stepsTotal: number;
+  };
+  progress: {
+    total: number;
+    done: number;
+    running: number;
+    needsAction: number;
   };
 }
 

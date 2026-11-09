@@ -8,6 +8,7 @@ import { loadAppSettings, resolveUpdateAction } from "./domain/app-settings";
 import type { ChangeRequestSync } from "./domain/change-sync";
 import type { CommandService } from "./domain/commands";
 import { loadConductorImportStatus } from "./domain/conductor";
+import { listProjectTaskViews } from "./domain/project-tasks";
 import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
 import type { TerminalManager } from "./domain/terminals";
@@ -130,6 +131,26 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.get("/api/snapshot", async () => loadSnapshot(db));
 
   app.get("/api/projects", async () => ({ projects: await listProjectViews(db) }));
+
+  /**
+   * The project-management read model.
+   *
+   * Filters are optional and server-side so a board scoped to several projects
+   * does not have to download the whole board. The web client still filters
+   * instantly while dragging; this is for correctness, not just performance.
+   */
+  app.get(
+    "/api/project-tasks",
+    async (req: FastifyRequest<{ Querystring: { projectId?: string; projectIds?: string } }>) => {
+      const ids = new Set<string>();
+      if (req.query.projectId) ids.add(req.query.projectId);
+      for (const id of (req.query.projectIds ?? "").split(",")) {
+        const trimmed = id.trim();
+        if (trimmed) ids.add(trimmed);
+      }
+      return { tasks: await listProjectTaskViews(db, [...ids]) };
+    },
+  );
 
   // Conductor's catalog is read on demand, never cached across process starts:
   // the user can keep working in Conductor while Autopilot is open.

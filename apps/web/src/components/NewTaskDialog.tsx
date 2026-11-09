@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { ProjectTaskView } from "@autopilot/contracts";
 import { postCommand } from "../lib/api";
 import { readyHarnesses, store, type UiState } from "../lib/store";
 import { AttachmentError, AttachmentStrip, AttachButton, useAttachments } from "./Attachments";
@@ -21,9 +22,15 @@ function harnessOptions(state: UiState): Array<{ value: string; label: string }>
   return options;
 }
 
-export function NewTaskDialog({ state }: { state: UiState }) {
-  const [title, setTitle] = useState("");
-  const [objective, setObjective] = useState("");
+export function NewTaskDialog({
+  state,
+  projectTask = null,
+}: {
+  state: UiState;
+  projectTask?: ProjectTaskView | null;
+}) {
+  const [title, setTitle] = useState(projectTask?.title ?? "");
+  const [objective, setObjective] = useState(projectTask?.objective ?? "");
   const [risk, setRisk] = useState("low");
   const [harness, setHarness] = useState(AUTO);
   const [profileId, setProfileId] = useState("");
@@ -39,12 +46,14 @@ export function NewTaskDialog({ state }: { state: UiState }) {
     state.projectId !== "all" && projectOptions.some((project) => project.id === state.projectId)
       ? state.projectId
       : (projectOptions[0]?.id ?? state.projects[0]?.id ?? "");
-  const [projectId, setProjectId] = useState(preferredProject);
+  const [projectId, setProjectId] = useState(projectTask?.projectId ?? preferredProject);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const attachments = useAttachments();
+  const derivedProjectId = projectTask?.projectId ?? projectId;
+  const derivedProject = state.projects.find((project) => project.id === derivedProjectId) ?? null;
 
-  const close = () => store.set({ composerOpen: false });
+  const close = () => store.set({ composerOpen: false, composerTaskId: null });
 
   const submit = async () => {
     if (!title.trim()) {
@@ -54,7 +63,7 @@ export function NewTaskDialog({ state }: { state: UiState }) {
     setBusy(true);
     setError(null);
     const res = await postCommand("task.create", {
-      projectId: projectId || projectOptions[0]?.id || state.projects[0]?.id,
+      projectId: derivedProjectId || projectOptions[0]?.id || state.projects[0]?.id,
       title: title.trim(),
       objective: objective.trim(),
       risk,
@@ -63,6 +72,7 @@ export function NewTaskDialog({ state }: { state: UiState }) {
       adapter: harness === AUTO ? undefined : harness,
       model: undefined,
       profileId: profileId || undefined,
+      projectTaskId: projectTask?.id,
       attachments: attachments.payload(),
     });
     setBusy(false);
@@ -70,8 +80,14 @@ export function NewTaskDialog({ state }: { state: UiState }) {
       setError(res.error ?? "Could not create the task.");
       return;
     }
-    const newId = res.result?.workstreamId;
-    if (newId) store.set({ selectedId: newId });
+    if (projectTask) {
+      // Spawning from the board keeps the board open and refreshes the card's
+      // execution progress instead of dropping the user into the detail view.
+      await store.refreshProjectTasks();
+    } else {
+      const newId = res.result?.workstreamId;
+      if (newId) store.set({ selectedId: newId });
+    }
     close();
   };
 
@@ -79,7 +95,7 @@ export function NewTaskDialog({ state }: { state: UiState }) {
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div className="modal" role="dialog" aria-label="New task">
         <div className="modal-head">
-          <span>New task</span>
+          <span>{projectTask ? "Spawn worker" : "New task"}</span>
           <button className="icon-btn" onClick={close} aria-label="Close">
             ×
           </button>
@@ -174,7 +190,15 @@ export function NewTaskDialog({ state }: { state: UiState }) {
             </div>
           )}
 
-          {projectOptions.length > 1 && (
+          {projectTask ? (
+            <div className="field">
+              <label>Project</label>
+              <div className="derived-value">
+                {derivedProject?.name ?? "Unknown project"}
+                <span className="hint">Derived from the planning task</span>
+              </div>
+            </div>
+          ) : projectOptions.length > 1 ? (
             <div className="field">
               <label htmlFor="task-project">Project</label>
               <select id="task-project" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
@@ -185,12 +209,14 @@ export function NewTaskDialog({ state }: { state: UiState }) {
                 ))}
               </select>
             </div>
-          )}
+          ) : null}
 
           <div className="hint">
-            Every run gets its own git worktree and branch. High and critical risk tasks park in Needs
-            Action until approved. Autopilot owns that gate — retries and follow-up runs keep it, and the
-            harness is never asked mid-run.
+            {projectTask
+              ? "This worker is linked back to the planning task, so its progress and result appear on the board. The objective is pre-filled but can be narrowed for this sub-task."
+              : "Every run gets its own git worktree and branch."}{" "}
+            High and critical risk tasks park in Needs Action until approved. Autopilot owns that gate —
+            retries and follow-up runs keep it, and the harness is never asked mid-run.
           </div>
 
           {error && <div className="banner">{error}</div>}
@@ -201,7 +227,7 @@ export function NewTaskDialog({ state }: { state: UiState }) {
             Cancel
           </button>
           <button className="btn primary" disabled={busy} onClick={() => void submit()}>
-            {busy ? "Creating…" : "Create task"}
+            {busy ? "Creating…" : projectTask ? "Spawn worker" : "Create task"}
           </button>
         </div>
       </div>

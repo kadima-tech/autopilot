@@ -8,6 +8,7 @@ import { refreshWorkstream } from "./projector";
 export type StreamMessage =
   | { kind: "event"; seq: number; event: StoredEvent }
   | { kind: "workstream"; workstream: WorkstreamView }
+  | { kind: "board" }
   | { kind: "runtime" }
   | { kind: "ready" };
 
