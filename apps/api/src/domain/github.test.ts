@@ -452,6 +452,33 @@ test("sync imports issues, skips pull requests and excluded labels", async (t) =
   );
 });
 
+test("an inbound issue edit is applied within one sync", async (t) => {
+  const { db, client } = await makeDb();
+  const stub = await startGithubStub({ issues: [issue()] });
+  t.after(async () => {
+    await stub.close();
+    await client.close();
+  });
+  await seedIntegration(db, stub.url);
+  await syncGithubIntegration(db, "int_1");
+
+  // The issue is edited on GitHub (title and body), not through Autopilot.
+  stub.state.issues[0]!.title = "Ship onboarding v2";
+  stub.state.issues[0]!.body = "Make the first run obvious, including invites.";
+  stub.state.issues[0]!.updated_at = "2026-01-03T10:00:00.000Z";
+
+  const summary = await syncGithubIntegration(db, "int_1");
+
+  assert.equal(summary.updatedFromRemote, 1);
+  const task = await db.one<Record<string, any>>(
+    `select * from project_tasks where external_id = '1'`,
+  );
+  assert.equal(task?.title, "Ship onboarding v2");
+  assert.equal(task?.objective, "Make the first run obvious, including invites.");
+  const workstreams = await db.one<Record<string, any>>(`select count(*)::int as n from workstreams`);
+  assert.equal(Number(workstreams?.n ?? 0), 0, "an inbound edit must not start work");
+});
+
 test("a local status change closes the issue, and reopening it reopens the issue", async (t) => {
   const { db, client } = await makeDb();
   const stub = await startGithubStub({ issues: [issue()] });

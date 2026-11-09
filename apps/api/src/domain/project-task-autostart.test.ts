@@ -50,6 +50,64 @@ async function makeDb(): Promise<{ db: Db; client: PGlite }> {
   return { db, client };
 }
 
+test("continuing a workstream keeps the planning-task and issue link", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-fork-task-"));
+  const repoPath = path.join(root, "repo");
+  const dataDir = path.join(root, "data");
+  const { db, client } = await makeDb();
+  t.after(async () => {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+  });
+
+  await git(["init", "-b", "main", repoPath], root);
+  await writeFile(path.join(repoPath, "README.md"), "# test\n");
+  await git(["add", "."], repoPath);
+  await git(["commit", "-m", "init"], repoPath);
+
+  await db.rows(`insert into projects (id, name, slug) values ('proj_1','Checkout','checkout')`);
+  await db.rows(
+    `insert into repos (id, project_id, name, mirror_path, source_path, default_branch)
+     values ('repo_1','proj_1','local',$1,$2,'main')`,
+    [path.join(root, "mirror"), repoPath],
+  );
+  await db.rows(
+    `insert into project_tasks
+       (id, project_id, title, objective, status, sort_order, external_source, external_id,
+        external_identifier, external_number, external_metadata)
+     values ('ptask_42','proj_1','Ship onboarding','Make the first run obvious.','in_progress',0,
+             'github','101','acme/web#42',42,$1::jsonb)`,
+    [JSON.stringify({ provider: "github", repository: { owner: "acme", repo: "web" } })],
+  );
+  await db.rows(
+    `insert into workstreams
+       (id, project_id, project_task_id, repo_id, title, objective, status, branch, base_branch)
+     values ('ws_source','proj_1','ptask_42','repo_1','Ship onboarding','Make it obvious.','needs_action',
+             'agent/gh-42-ship-onboarding-abcde','main')`,
+  );
+
+  const commands = new CommandService(
+    db,
+    new EventStore(db),
+    new RepoManager(dataDir),
+    {} as AppUpdater,
+  );
+  const result = await commands.execute({
+    type: "workstream.forkTranscript",
+    payload: { workstreamId: "ws_source", archiveSource: false },
+  });
+
+  assert.equal(result.ok, true, result.error);
+  const created = await db.one<Record<string, any>>(
+    `select * from workstreams where id = $1`,
+    [String(result.result?.workstreamId)],
+  );
+  assert.equal(created?.project_task_id, "ptask_42", "the continued workstream remains on the card");
+  assert.equal(created?.external_source, "github");
+  assert.equal(created?.external_id, "acme/web#42");
+  assert.match(String(created?.branch ?? ""), /^agent\/gh-42-/);
+});
+
 test("moving a Linear-backed card to In Progress claims the ticket and starts an agent", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-autostart-"));
   const repoPath = path.join(root, "repo");

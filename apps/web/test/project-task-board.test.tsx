@@ -76,6 +76,13 @@ function task(overrides: Partial<ProjectTaskView> = {}): ProjectTaskView {
     externalSource: null,
     externalId: null,
     externalUrl: null,
+    delivery: {
+      source: "platform",
+      label: "Platform",
+      provider: null,
+      active: false,
+      reason: "No issue tracker is configured; the Autopilot board is the source of truth.",
+    },
     createdAt: "2026-11-08T10:00:00.000Z",
     updatedAt: "2026-11-08T10:00:00.000Z",
     workstreams: [

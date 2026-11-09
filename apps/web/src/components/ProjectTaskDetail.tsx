@@ -130,10 +130,17 @@ export function ProjectTaskDetail({ state }: { state: UiState }) {
           <div className="task-page-eyebrow">
             <span className={`pill ${task.status}`}>{STATUS_LABEL[task.status]}</span>
             <span>{project}</span>
-            {task.externalSource ? (
-              <span className="tag board-source">{sourceLabel(task)}</span>
+            {task.delivery.source !== "platform" && task.externalSource ? (
+              <span className="tag board-source" title={`Delivery source: ${task.delivery.label}`}>
+                {sourceLabel(task)}
+              </span>
             ) : (
-              <span className="tag board-source local">Local</span>
+              <span
+                className="tag board-source local"
+                title={task.delivery.reason ?? "The Autopilot board is the source of truth"}
+              >
+                Platform
+              </span>
             )}
             {task.assignee ? (
               <span className="task-page-assignee">
@@ -350,6 +357,15 @@ export function ProjectTaskDetail({ state }: { state: UiState }) {
                   ) : (
                     <span className="faint">Unassigned</span>
                   )}
+                </dd>
+              </div>
+              <div>
+                <dt>Delivery source</dt>
+                <dd>
+                  <span className="tag board-source">{task.delivery.label}</span>
+                  {task.delivery.reason ? (
+                    <span className="task-page-meta-sub">{task.delivery.reason}</span>
+                  ) : null}
                 </dd>
               </div>
               <div>

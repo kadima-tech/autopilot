@@ -412,6 +412,26 @@ and can be run on demand with **Sync now**. The commands are
 `project.integration.sync`; `projectTask.assign` assigns a card directly. Credentials are
 stored on the project integration row and never returned to the browser.
 
+### Ticket delivery state
+
+A ticket travels with the work instead of being updated from memory:
+
+- Starting a worker moves the card to **In Progress**.
+- Opening a change request moves it to **In Review**. The PR title carries the
+  ticket reference and the body uses the provider's native closing phrase:
+  `Closes #42` on GitHub, `Fixes ENG-123` on Linear. When another workstream on
+  the same ticket is still open, the PR is partial and uses `Part of #42` or
+  `Refs ENG-123` instead of closing it.
+- Only a provider-confirmed merge (or an explicit integrate on a local-only
+  repository) moves the card to **Done**. A completed run or a finished
+  workstream by itself never marks a ticket done.
+
+Continuing workstreams keep their `project_task_id`, so a follow-up branch still
+answers to the same card and issue. When a project has no tracker, the tracker is
+disabled, or its connection is unusable, the Autopilot board is the source of
+truth; the board card, task detail and Integrations tab show the active delivery
+source rather than implying that a broken connection owns the card.
+
 ## Importing Conductor workspaces
 
 *File → Import Projects…* (or `⌘I`) reads the local Conductor catalog

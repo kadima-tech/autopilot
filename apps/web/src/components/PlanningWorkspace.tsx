@@ -2,6 +2,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import type { PlanningAction, PlanningConversation, PlanningDetail, PlanningFocus, PlanningSettings, PlanningPlan, ProjectTaskSummary, ProjectTaskView } from "@autopilot/contracts";
 import { readyHarnesses, store, type UiState } from "../lib/store";
 import { initialPlanningPanel, planningPanelReducer, planningRequest, planningHistoryEntry, isActivePlanningWorker, isLivePlanningAction } from "../lib/planning";
+import { handlePlanningComposerKey, sendPlanningReply } from "../lib/planningComposer";
 import { relativeTime } from "../lib/api";
 import { Markdown } from "./Markdown";
 import { PaneResizer } from "./PaneResizer";
@@ -43,8 +44,9 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
   const transcript=useRef<HTMLDivElement>(null);
   const transcriptPinned=useRef(true);
   const requestKey=useRef<string|null>(null);
+  const sending=useRef(false);
   const selectedRef=useRef(selected); selectedRef.current=selected;
-  const active=detail?.turn && ["queued","running"].includes(detail.turn.status);
+  const active=detail?.turn ? ["queued","running"].includes(detail.turn.status) : false;
   const tasks=state.projectTasks.filter(t=>t.projectId===projectId);
   const workers=state.workstreams.filter(w=>w.projectId===projectId&&isActivePlanningWorker(w));
 
@@ -84,16 +86,25 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
     selectedRef.current=result.conversation.id;setSelected(result.conversation.id);setConversations(list=>[result.conversation,...list]);setHistory(false);setNewTitle(null);return result.conversation.id;
   };
   const send=async()=>{
+    if(sending.current)return;
     if(!draft.trim()||busy||active)return;
     setBusy(true);setError(null);
     try {
-      const id=selected??await create("Project manager");
-      requestKey.current??=crypto.randomUUID();
-      await planningRequest(conversationBase(id)+"/messages","POST",{text:draft,requestId:requestKey.current});
-      setBefore(undefined);transcriptPinned.current=true;
-      requestKey.current=null;setDraft("");setTab("conversation");
-      const data=await planningRequest<PlanningDetail>(conversationBase(id));setDetail(data);
-    }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
+      const result=await sendPlanningReply({
+        text:draft,busy,active,
+        inFlight:sending,
+        requestKey,
+        createRequestId:()=>crypto.randomUUID(),
+        resolveConversation:async()=>selected??await create("Project manager"),
+        post:(id,body)=>planningRequest(conversationBase(id)+"/messages","POST",body),
+      });
+      if(result.status==="sent") {
+        setBefore(undefined);transcriptPinned.current=true;
+        setDraft("");setTab("conversation");
+        const data=await planningRequest<PlanningDetail>(conversationBase(result.conversationId));setDetail(data);
+      } else if(result.status==="failed") setError(result.error);
+    } catch(e) { setError(e instanceof Error?e.message:String(e)); }
+    finally { setBusy(false); }
   };
   const navigate=(target:PlanningFocus)=>dispatch({type:"navigate",target});
   const act=(action:PlanningAction,decision:"apply"|"dismiss")=>perform(async()=>{
@@ -121,7 +132,7 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
           {detail?.turn?.error&&<div className="planning-error" role="status">{detail.turn.error} {detail.turn.status==="failed"?"Send a follow-up to continue.":""}</div>}
         </>:tab==="decisions"?<ActionList tasks={tasks} actions={pending} selectedId={undefined} busy={busy} onDecision={act}/>:<div className="planning-activity">{before?<button className="btn tiny" onClick={()=>setBefore(undefined)}>Back to latest</button>:null}{detail?.hasMoreEvents?<button className="btn tiny" onClick={()=>setBefore(detail.events[0]?.seq)}>Earlier history</button>:null}{detail?.events.map(e=>{const entry=planningHistoryEntry(e,detail.actions,tasks);return entry?<div key={e.seq}><strong>{entry.title}</strong>{entry.description?<small>{entry.description}</small>:null}<time>{relativeTime(e.createdAt)}</time></div>:null;})}{!detail?.events.length?<p className="hint">The PM’s decisions, plan updates and project changes will appear here.</p>:null}</div>}
       </div>
-      <form className="planning-composer" onSubmit={e=>{e.preventDefault();void send();}}><textarea aria-label="Message project manager" placeholder="Message the project manager…" value={draft} onChange={e=>{setDraft(e.target.value);requestKey.current=null;}} disabled={busy} onKeyDown={e=>{if((e.metaKey||e.ctrlKey)&&e.key==="Enter"){e.preventDefault();void send();}}}/><div><button type="button" className="btn tiny" onClick={()=>setSettingsOpen(true)}>Project settings</button><span className="hint">{project?.name} · {settings?policyLabels[settings.autonomy]:"Review changes"}</span><span className="grow"/>{active?<button type="button" className="btn tiny danger" disabled={busy} onClick={()=>void perform(()=>planningRequest(conversationBase(selected!)+"/stop","POST",{}))}>Stop</button>:<button className="btn tiny primary" type="submit" disabled={busy||!draft.trim()}>{busy?"Sending…":"Send ↑"}</button>}</div></form>
+      <form className="planning-composer" onSubmit={e=>{e.preventDefault();void send();}}><textarea aria-label="Message project manager" placeholder="Message the project manager…" title="Return sends · Shift+Return adds a line" value={draft} onChange={e=>{setDraft(e.target.value);requestKey.current=null;}} disabled={busy} onKeyDown={e=>handlePlanningComposerKey({key:e.key,shiftKey:e.shiftKey,isComposing:e.nativeEvent.isComposing,keyCode:e.keyCode,preventDefault:()=>e.preventDefault()},()=>{void send();})}/><div><button type="button" className="btn tiny" onClick={()=>setSettingsOpen(true)}>Project settings</button><span className="hint">{project?.name} · {settings?policyLabels[settings.autonomy]:"Review changes"}</span><span className="grow"/>{active?<button type="button" className="btn tiny danger" disabled={busy} onClick={()=>void perform(()=>planningRequest(conversationBase(selected!)+"/stop","POST",{}))}>Stop</button>:<button className="btn tiny primary" type="submit" disabled={busy||!draft.trim()}>{busy?"Sending…":"Send ↑"}</button>}</div></form>
     </section>
     {panel.open&&<><PaneResizer label="Resize PM conversation" controls="planning-conversation" value={Math.max(0,bodyWidth-safeWidth-7)} min={Math.max(280,bodyWidth-607)} max={Math.max(430,bodyWidth-287)} defaultValue={Math.max(430,bodyWidth-367)} onChange={value=>{const next=Math.max(280,Math.min(600,bodyWidth-value-7));setWidth(next);try{localStorage.setItem("autopilot.planning-context-width",String(next));}catch{}}}/><aside className="planning-context" aria-label="Project context panel"><header><div className="row"><strong>Project context</strong><span className="grow"/><button className="btn tiny" aria-pressed={panel.follow} onClick={()=>dispatch({type:panel.follow?"pause":"follow"})}>{panel.follow?"Following PM":"Follow PM"}</button></div><nav className="tabs-strip" aria-label="Project context views">{(["plan","board","workers"] as const).map(value=><button key={value} data-active={contextFocus.panel===value} onClick={()=>navigate({panel:value,reason:""})}>{value[0].toUpperCase()+value.slice(1)}</button>)}{contextFocus.panel==="task"||contextFocus.panel==="decision"?<button data-active="true">{contextFocus.panel==="task"?"Task":"Decision"}</button>:null}</nav></header>{contextFocus.reason&&<div className="planning-focus-reason" role="status"><I.IconPanel size={12}/><span>PM focus: {contextFocus.reason}</span></div>}
       <PlanningContext state={state} projectId={projectId} focus={contextFocus} tasks={tasks} actions={pending} busy={busy} onDecision={act} onFocus={navigate} onExpandBoard={()=>{dispatch({type:"navigate",target:{panel:"board",reason:""}});setExpandedBoard(true);}} plan={projectPlan}/>
