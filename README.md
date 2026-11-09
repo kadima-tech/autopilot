@@ -123,8 +123,9 @@ Two instances can share one origin: the main instance tracks `origin/main`,
 while a preview instance runs from a separate checkout/worktree on another
 branch. Both see the same update notice, and a preview instance that is ahead
 of `origin/main` stays quiet rather than offering a downgrade. Give each
-instance its own `DATA_DIR` and `PORT` (the dev web port is fixed at 5180, so
-run one workbench at a time or start the preview's Vite separately).
+instance its own `DATA_DIR`, `PORT` and `WEB_PORT`; the desktop shell accepts
+the same pair as `AUTOPILOT_DATA_DIR`, `AUTOPILOT_API_PORT` and
+`AUTOPILOT_WEB_PORT`.
 
 ---
 
@@ -345,6 +346,40 @@ This is the part the design is built around.
 Git refuses to check the same branch out twice, so "many agents on one branch" is
 implemented as *many run branches forked from one workstream branch*. That is the only
 model that stays correct under concurrency; anything else serialises or corrupts.
+
+### Ports and processes
+
+A worktree isolates files; it does not isolate services. An agent that starts the app
+used to inherit the checked-in defaults (`PORT=3001`, `WEB_PORT=5180`), collide with the
+Autopilot instance that launched it, and produce an `EADDRINUSE` it could only "fix" by
+killing someone else's process. Background servers also survived the harness that
+started them, so the next run inherited the collision.
+
+Every run now gets its own runtime scope, injected at the single spawn boundary in
+`runHarness` and inherited by every shell command the agent runs:
+
+| Variable | Meaning |
+|---|---|
+| `PORT`, `AUTOPILOT_API_PORT` | loopback port for the run's API |
+| `WEB_PORT`, `AUTOPILOT_WEB_PORT` | loopback port for the run's Vite app |
+| `API_TARGET` | `http://127.0.0.1:<PORT>` for the web proxy |
+| `DATA_DIR`, `AUTOPILOT_DATA_DIR` | the workstream's data dir under `.git/autopilot/agent` |
+| `TMPDIR`, `AUTOPILOT_TMPDIR` | a temp dir under the same state dir |
+| `AUTOPILOT_RUN_ID`, `AUTOPILOT_WORKSTREAM_ID` | scope markers |
+| `AUTOPILOT_ISOLATED_RUN` | `1` when the scope was injected |
+
+The port pair is chosen from 20000–29990, checked for availability and reserved while the
+harness runs, so concurrent runs cannot be handed the same pair. The repo's
+scripts already read the standard names: `scripts/dev.mjs` and `vite.config.ts` use
+`PORT`/`WEB_PORT`, and `@autopilot/web`'s `dev` script no longer hardcodes 5180. An agent
+can therefore run `pnpm dev` in its worktree without touching the user's app.
+
+The harness and everything it starts run in their own process group. On exit, cancel or
+timeout the worker signals the whole group (SIGTERM, then SIGKILL), so a `pnpm dev &` the
+agent forgot about cannot outlive the run. A descendant that keeps stdout open no longer
+makes the run hang either: cleanup is bounded, not tied to every inherited pipe closing.
+The run prompt tells agents to read `$PORT`/`$WEB_PORT` and never to clear a port with
+`pkill`, `killall` or `lsof -ti:PORT | xargs kill`.
 
 ### Pull request contract
 

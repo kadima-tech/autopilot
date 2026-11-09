@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --port 5180 --strictPort",
+    "dev": "vite",
     "build": "vite build",
     "test": "tsx --test test/*.test.tsx",
     "typecheck": "tsc -p tsconfig.json --noEmit"

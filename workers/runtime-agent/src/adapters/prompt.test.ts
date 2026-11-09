@@ -19,7 +19,7 @@ test("an empty objective still produces a complete task", () => {
 });
 
 test("the rules cover the platform contract", () => {
-  for (const phrase of ["platform handles git", "unattended", "pull/merge request", "subagent"]) {
+  for (const phrase of ["platform handles git", "unattended", "pull/merge request", "subagent", "PORT", "pkill"]) {
     assert.match(AUTOPILOT_RULES, new RegExp(phrase, "i"));
   }
 });

@@ -1,10 +1,11 @@
-import { spawn } from "node:child_process";
 import { execFile } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { composeAgentPrompt } from "@autopilot/contracts";
 import { openshellEnabled, runHarnessInOpenShell } from "../openshell";
+import { spawnGrouped, terminateProcessGroup } from "../process-group";
+import { releaseRunEnvironment, runEnvironment } from "../run-environment";
 import type { AdapterContext, AdapterResult } from "./types";
 
 const run = promisify(execFile);
@@ -148,10 +149,24 @@ export interface HarnessRunResult {
  * reading in one place means the timeout/abort/error semantics are identical
  * whichever CLI is being driven.
  */
-export function runHarness(options: HarnessRunOptions): Promise<HarnessRunResult> {
-  if (options.ctx && openshellEnabled(options.ctx)) {
-    return runHarnessInOpenShell(options.ctx, options);
+export async function runHarness(options: HarnessRunOptions): Promise<HarnessRunResult> {
+  // Give the harness a shell environment scoped to this run. It is merged here,
+  // at the single spawn boundary, so every adapter gets it and a profile cannot
+  // accidentally hand the agent the machine's default ports and data dir.
+  const ctx = options.ctx;
+  const env = ctx ? { ...options.env, ...(await runEnvironment(ctx)) } : options.env;
+
+  try {
+    if (ctx && openshellEnabled(ctx)) {
+      return await runHarnessInOpenShell(ctx, { ...options, env });
+    }
+    return await runLocalHarness({ ...options, env });
+  } finally {
+    if (ctx) releaseRunEnvironment(ctx.runId);
   }
+}
+
+function runLocalHarness(options: HarnessRunOptions): Promise<HarnessRunResult> {
   if (options.signal.aborted) {
     return Promise.resolve({ code: 1, stderr: "cancelled by user", timedOut: false, aborted: true });
   }
@@ -159,7 +174,7 @@ export function runHarness(options: HarnessRunOptions): Promise<HarnessRunResult
   const timeoutMs = options.timeoutMs ?? Number(process.env.AUTOPILOT_HARNESS_TIMEOUT_MS ?? 20 * 60 * 1000);
 
   return new Promise((resolve, reject) => {
-    const child = spawn(options.binary, options.args, {
+    const child = spawnGrouped(options.binary, options.args, {
       cwd: options.cwd,
       env: options.env,
       stdio: ["ignore", "pipe", "pipe"],
@@ -168,36 +183,16 @@ export function runHarness(options: HarnessRunOptions): Promise<HarnessRunResult
     let stderr = "";
     let buffer = "";
     let timedOut = false;
+    let settled = false;
+    let drainTimer: NodeJS.Timeout | null = null;
+    let hardStopTimer: NodeJS.Timeout | null = null;
 
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGTERM");
-    }, timeoutMs);
-
-    child.stdout.on("data", (chunk: Buffer) => {
-      buffer += chunk.toString("utf8");
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-      for (const line of lines) {
-        if (line.trim()) options.onLine?.(line);
-      }
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      const text = chunk.toString("utf8");
-      stderr += text;
-      options.onStderr?.(text);
-    });
-
-    const abort = () => child.kill("SIGTERM");
-    options.signal.addEventListener("abort", abort, { once: true });
-
-    child.on("error", (err) => {
+    const finish = (code: number | null) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
-      options.signal.removeEventListener("abort", abort);
-      reject(err);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
+      if (drainTimer) clearTimeout(drainTimer);
+      if (hardStopTimer) clearTimeout(hardStopTimer);
       options.signal.removeEventListener("abort", abort);
       if (buffer.trim()) options.onLine?.(buffer);
       resolve({
@@ -206,7 +201,68 @@ export function runHarness(options: HarnessRunOptions): Promise<HarnessRunResult
         timedOut,
         aborted: options.signal.aborted,
       });
+    };
+
+    // Bound cancellation: a descendant that escaped the group (or a pipe held
+    // by something we cannot signal) must not keep the run open forever.
+    const stop = () => {
+      terminateProcessGroup(child);
+      if (hardStopTimer) return;
+      hardStopTimer = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        finish(null);
+      }, 5_000);
+      hardStopTimer.unref?.();
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      stop();
+    }, timeoutMs);
+
+    const abort = () => stop();
+    options.signal.addEventListener("abort", abort, { once: true });
+
+    child.stdout?.on("data", (chunk: Buffer) => {
+      buffer += chunk.toString("utf8");
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        if (line.trim()) options.onLine?.(line);
+      }
     });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      const text = chunk.toString("utf8");
+      stderr += text;
+      options.onStderr?.(text);
+    });
+
+    child.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (drainTimer) clearTimeout(drainTimer);
+      if (hardStopTimer) clearTimeout(hardStopTimer);
+      options.signal.removeEventListener("abort", abort);
+      reject(err);
+    });
+
+    // `exit` is the harness itself finishing. Its descendants may still be
+    // running and may hold the stdout/stderr pipes open, so a plain `close`
+    // listener can wait forever on `pnpm dev &`. Reap the group and bound the
+    // drain instead of waiting for every straggler.
+    child.on("exit", (code) => {
+      terminateProcessGroup(child, 1_500);
+      drainTimer = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        finish(code);
+      }, 3_000);
+      drainTimer.unref?.();
+    });
+
+    child.on("close", (code) => finish(code));
   });
 }
 

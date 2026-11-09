@@ -43,6 +43,13 @@ receives, not a convention the reviewer hopes the model remembers. It is defined
 `packages/contracts`, composed into every adapter's prompt, and mirrored as a checked-in
 skill; a test keeps the copies aligned. See [02-pr-skill.md](02-pr-skill.md).
 
+**A run owns its ports and processes, not just its files.** A worktree does not stop an
+agent's `pnpm dev` from colliding with the app that launched it. The runtime injects a
+reserved `PORT`/`WEB_PORT` pair, `DATA_DIR` and `TMPDIR` under the run's git dir at the
+harness spawn boundary, and runs the harness in its own process group so cancellation,
+timeout and normal exit reap every descendant. Port collisions and leaked dev servers
+therefore stay inside the run that caused them.
+
 **Stalled is a first-class run state.** A lease that expires produces `run.stalled` and
 an urgent *Retry* attention, rather than a silent hang. The resurrected worker is fenced
 off and its writes are rejected (verified).

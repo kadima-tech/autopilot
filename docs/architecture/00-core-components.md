@@ -176,7 +176,7 @@ storage with an explicit retention policy. This is where the doc's "Isolation" s
 measure is actually earned.
 
 **Done when:** two parallel runs against the same repo produce two independent diffs and
-neither corrupts the other's checkout.
+neither corrupts the other's checkout, ports or process tree.
 
 ---
 

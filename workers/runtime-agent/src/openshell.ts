@@ -1,4 +1,4 @@
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { constants } from "node:fs";
 import {
   access,
@@ -20,6 +20,7 @@ import os from "node:os";
 import path from "node:path";
 import type { DetectedSandbox } from "@autopilot/contracts";
 import type { AdapterContext } from "./adapters/types";
+import { spawnGrouped, terminateProcessGroup } from "./process-group";
 
 /**
  * NVIDIA OpenShell integration.
@@ -460,42 +461,81 @@ function spawnStreaming(binary: string, args: string[], options: {
       resolve({ code: 1, stderr: "cancelled by user", timedOut: false, aborted: true });
       return;
     }
-    const child = spawn(binary, args, { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawnGrouped(binary, args, {
+      cwd: options.cwd,
+      env: options.env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     let stderr = "";
     let buffer = "";
     let timedOut = false;
+    let settled = false;
+    let drainTimer: NodeJS.Timeout | null = null;
+    let hardStopTimer: NodeJS.Timeout | null = null;
+
+    const finish = (code: number | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (drainTimer) clearTimeout(drainTimer);
+      if (hardStopTimer) clearTimeout(hardStopTimer);
+      options.signal.removeEventListener("abort", abort);
+      if (buffer.trim()) options.onLine?.(buffer);
+      resolve({ code: code ?? 1, stderr, timedOut, aborted: options.signal.aborted });
+    };
+
+    const stop = () => {
+      terminateProcessGroup(child);
+      if (hardStopTimer) return;
+      hardStopTimer = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        finish(null);
+      }, 5_000);
+      hardStopTimer.unref?.();
+    };
 
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGTERM");
+      stop();
     }, options.timeoutMs);
 
-    child.stdout.on("data", (chunk: Buffer) => {
+    const abort = () => stop();
+    options.signal.addEventListener("abort", abort, { once: true });
+
+    child.stdout?.on("data", (chunk: Buffer) => {
       buffer += chunk.toString("utf8");
       const lines = buffer.split("\n");
       buffer = lines.pop() ?? "";
       for (const line of lines) if (line.trim()) options.onLine?.(line);
     });
-    child.stderr.on("data", (chunk: Buffer) => {
+    child.stderr?.on("data", (chunk: Buffer) => {
       const text = chunk.toString("utf8");
       stderr += text;
       options.onStderr?.(text);
     });
 
-    const abort = () => child.kill("SIGTERM");
-    options.signal.addEventListener("abort", abort, { once: true });
-
     child.on("error", (err) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
+      if (drainTimer) clearTimeout(drainTimer);
+      if (hardStopTimer) clearTimeout(hardStopTimer);
       options.signal.removeEventListener("abort", abort);
       reject(err);
     });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      options.signal.removeEventListener("abort", abort);
-      if (buffer.trim()) options.onLine?.(buffer);
-      resolve({ code: code ?? 1, stderr, timedOut, aborted: options.signal.aborted });
+    // A local CLI helper can outlive `sandbox exec` and keep the pipes open.
+    // Reap the group on exit and bound the time spent draining its output.
+    child.on("exit", (code) => {
+      terminateProcessGroup(child, 1_500);
+      drainTimer = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        finish(code);
+      }, 3_000);
+      drainTimer.unref?.();
     });
+    child.on("close", (code) => finish(code));
   });
 }
 
