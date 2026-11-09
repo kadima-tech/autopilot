@@ -198,3 +198,104 @@ test('a planning lease carries the complete snapshot without harness line trunca
  assert.ok(flat.includes('a'.repeat(4000))&&!flat.includes('a'.repeat(4001)),'older messages keep their 4,000-character bound');
  for(const field of ['plan','recentPlanning','project','settings','taskCount','tasks','workstreams','observedAt'])assert.match(objective,new RegExp(`"${field}"`),`snapshot keeps ${field}`);
 });
+
+
+test('a newer worker-start proposal supersedes the earlier pending one',async t=>{
+ const f=await fixture();t.after(f.close);
+ await f.service.saveSettings('p1',{autonomy:'review',maxWorkers:2});
+ const first=await f.service.tool(f.token,action('worker-one',{kind:'delegate',taskId:'task1',objective:'First attempt'}));
+ const firstId=(first.result as any).actionId;
+ const second=await f.service.tool(f.token,action('worker-two',{kind:'delegate',taskId:'task1',objective:'Second attempt'}));
+ const secondId=(second.result as any).actionId;
+ assert.notEqual(firstId,secondId);
+ const detail=await f.service.detail(f.conversation.id);
+ const live=detail.actions.filter(a=>a.status==='pending'&&a.action.kind==='delegate');
+ assert.equal(live.length,1,'one live worker-start card remains');
+ assert.equal(live[0].id,secondId,'the newest proposal is the live one');
+ assert.equal((await f.db.one<any>(`select status from planning_actions where id=$1`,[firstId]))?.status,'superseded');
+ assert.ok(detail.events.some(e=>e.type==='action.superseded'&&e.payload.actionId===firstId),'the old proposal is retained in history');
+ const context=await f.service.context('p1');
+ assert.equal(context.pendingActions.length,1,'the PM sees the live decision and need not re-propose');
+ assert.equal(context.pendingActions[0].id,secondId);
+});
+
+test('starting a worker resolves its proposal and refuses a replacement',async t=>{
+ const f=await fixture();t.after(f.close);
+ await f.service.saveSettings('p1',{autonomy:'review',maxWorkers:2});
+ let starts=0;
+ f.commands.execute=async()=>{
+  starts+=1;
+  await f.db.rows(`insert into workstreams(id,project_id,project_task_id,title,branch,status) values($1,'p1','task1','Worker','agent/test','running')`,[`ws-${starts}`]);
+  return {ok:true,result:{workstreamId:`ws-${starts}`}};
+ };
+ const proposed=await f.service.tool(f.token,action('start-one',{kind:'delegate',taskId:'task1',objective:'Build it'}));
+ await f.service.applyAction((proposed.result as any).actionId);
+ assert.equal(starts,1);
+ await assert.rejects(f.service.applyAction((proposed.result as any).actionId),/already applied/i);
+ assert.equal(starts,1,'re-approving the same proposal does not start a second worker');
+ const after=await f.service.detail(f.conversation.id);
+ assert.equal(after.actions.filter(a=>a.status==='pending').length,0,'the proposal is resolved after the worker starts');
+ await assert.rejects(f.service.tool(f.token,action('start-again',{kind:'delegate',taskId:'task1',objective:'Again'})),/already has an active worker/i);
+ const latest=await f.service.detail(f.conversation.id);
+ assert.equal(latest.actions.filter(a=>a.status==='pending').length,0,'a proposal for a started ticket is not left pending');
+});
+
+test('a pending proposal is resolved when the ticket already has a running workstream',async t=>{
+ const f=await fixture();t.after(f.close);
+ await f.service.saveSettings('p1',{autonomy:'review',maxWorkers:2});
+ const proposed=await f.service.tool(f.token,action('external-start',{kind:'delegate',taskId:'task1',objective:'Build it'}));
+ const id=(proposed.result as any).actionId;
+ await f.db.rows(`insert into workstreams(id,project_id,project_task_id,title,branch,status) values('ws-external','p1','task1','Already running','agent/test','ready_for_review')`);
+ const detail=await f.service.detail(f.conversation.id);
+ assert.equal(detail.actions.filter(a=>a.status==='pending'&&a.action.kind==='delegate').length,0);
+ assert.equal((await f.db.one<any>(`select status from planning_actions where id=$1`,[id]))?.status,'superseded');
+ await assert.rejects(f.service.applyAction(id),/already has an active worker/i);
+});
+
+test('pre-existing duplicate proposals are reconciled and cannot start two workers',async t=>{
+ const f=await fixture();t.after(f.close);
+ await f.service.saveSettings('p1',{autonomy:'review',maxWorkers:2});
+ let starts=0;
+ f.commands.execute=async()=>{
+  starts+=1;
+  await f.db.rows(`insert into workstreams(id,project_id,project_task_id,title,branch,status) values($1,'p1','task1','Worker','agent/test','running')`,[`ws-${starts}`]);
+  return {ok:true,result:{workstreamId:`ws-${starts}`}};
+ };
+ const insert=async(id:string,requestKey:string,offset:string)=>{
+  await f.db.rows(
+   `insert into planning_actions(id,conversation_id,turn_id,request_key,action,reason,expected_updated_at,project_task_id,status,created_at)
+    values($1,$2,$3,$4,$5::jsonb,'Legacy duplicate',(select updated_at from project_tasks where id='task1'),'task1','pending',now()+$6::interval)`,
+   [id,f.conversation.id,f.lease.runId,requestKey,JSON.stringify({kind:'delegate',taskId:'task1',objective:'Legacy work'}),offset],
+  );
+ };
+ await insert('legacy-old','legacy-old','0 seconds');
+ await insert('legacy-new','legacy-new','1 second');
+ const detail=await f.service.detail(f.conversation.id);
+ const live=detail.actions.filter(a=>a.status==='pending'&&a.action.kind==='delegate');
+ assert.equal(live.length,1,'pre-existing duplicates expose one live card');
+ assert.equal(live[0].id,'legacy-new');
+ assert.equal((await f.db.one<any>(`select status from planning_actions where id='legacy-old'`))?.status,'superseded');
+ await assert.rejects(f.service.applyAction('legacy-old'),/newer worker-start proposal/i);
+ await f.service.applyAction('legacy-new');
+ assert.equal(starts,1);
+ await assert.rejects(f.service.applyAction('legacy-old'),/newer worker-start proposal/i);
+ await f.db.rows(
+  `insert into planning_actions(id,conversation_id,turn_id,request_key,action,reason,expected_updated_at,project_task_id,status)
+   values('legacy-extra',$1,$2,'legacy-extra',$3::jsonb,'Another legacy',(select updated_at from project_tasks where id='task1'),'task1','pending')`,
+  [f.conversation.id,f.lease.runId,JSON.stringify({kind:'delegate',taskId:'task1',objective:'Legacy work'})],
+ );
+ await assert.rejects(f.service.applyAction('legacy-extra'),/already has an active worker/i);
+ assert.equal(starts,1,'a second approval never starts a second worker');
+});
+
+test('a stale worker-start proposal stops being pending',async t=>{
+ const f=await fixture();t.after(f.close);
+ await f.service.saveSettings('p1',{autonomy:'review',maxWorkers:2});
+ const proposed=await f.service.tool(f.token,action('stale-worker',{kind:'delegate',taskId:'task1',objective:'Build it'}));
+ const id=(proposed.result as any).actionId;
+ await f.db.rows(`update project_tasks set title='Changed after proposal',updated_at=now()+interval '1 second' where id='task1'`);
+ const detail=await f.service.detail(f.conversation.id);
+ assert.equal(detail.actions.filter(a=>a.status==='pending'&&a.action.kind==='delegate').length,0,'a stale proposal is no longer live');
+ assert.equal((await f.db.one<any>(`select status from planning_actions where id=$1`,[id]))?.status,'superseded');
+ await assert.rejects(f.service.applyAction(id),/changed after/i);
+});

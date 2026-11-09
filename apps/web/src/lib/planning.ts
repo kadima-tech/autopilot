@@ -29,6 +29,20 @@ export function isActivePlanningWorker(worker: {archived:boolean;status:string})
   return !worker.archived && ["queued","running","in_progress","needs_action","ready_for_review","ready_to_merge"].includes(worker.status);
 }
 
+/**
+ * A proposal is live only while it can still be acted on.
+ *
+ * Superseded, dismissed, applied and failed rows stay in `detail.actions` for
+ * the History tab, but must not come back as pending cards in the conversation
+ * or the decision panel.
+ */
+export function isLivePlanningAction(action: {status:string}) {
+  return action.status === "pending" || action.status === "applying";
+}
+export function livePlanningActions<T extends {status:string}>(actions:T[]):T[] {
+  return actions.filter(isLivePlanningAction);
+}
+
 export function planningHistoryEntry(event: PlanningEvent, actions: import("@autopilot/contracts").PlanningAction[], tasks: {id:string;title:string}[] = []) {
   const action=actions.find(a=>a.id===event.payload.actionId)??(event.payload.action?{action:event.payload.action as import("@autopilot/contracts").PlanningActionInput,reason:String(event.payload.reason??"")}:undefined);
   const target=action ? ("title" in action.action && action.action.title ? action.action.title : "taskId" in action.action ? tasks.find(t=>t.id===(action.action as {taskId:string}).taskId)?.title??action.action.taskId : "task") : "task";
@@ -36,6 +50,7 @@ export function planningHistoryEntry(event: PlanningEvent, actions: import("@aut
   const description=action?.reason??"";
   switch(event.type) {
     case "action.proposed": return {title:`Proposed · ${operation}`,description:event.payload.reason??description};
+    case "action.superseded": return {title:`Superseded · ${operation}`,description:String(event.payload.message??description)};
     case "action.result": return {title:`${event.payload.ok?"Applied":"Could not apply"} · ${operation}`,description:event.payload.error??description};
     case "action.dismissed": return {title:`Dismissed · ${operation}`,description};
     case "plan.updated": return {title:"Updated the project plan",description:String(event.payload.summary??"")};

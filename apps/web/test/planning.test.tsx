@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { initialPlanningPanel, planningPanelReducer, isActivePlanningWorker, planningHistoryEntry } from "../src/lib/planning";
+import { initialPlanningPanel, planningPanelReducer, isActivePlanningWorker, planningHistoryEntry, isLivePlanningAction, livePlanningActions } from "../src/lib/planning";
 import { ActionList, ProjectPlan } from "../src/components/PlanningWorkspace";
 import type { PlanningEvent, PlanningAction } from "@autopilot/contracts";
 const event=(seq:number,payload:unknown):PlanningEvent=>({seq,type:'panel.focus',payload:payload as any,turnId:'t',createdAt:new Date().toISOString()});
@@ -52,4 +52,27 @@ test('History translates outcomes and suppresses unhelpful legacy tool names',()
 test('old history remains descriptive after actions leave the bounded action list',()=>{
  const entry=planningHistoryEntry({...event(4,{}),type:'action.result',payload:{actionId:'old',ok:true,action:{kind:'create_task',title:'Connect GitHub Issues'},reason:'One project outcome'}},[]);
  assert.equal(entry?.title,'Applied · Create task: Connect GitHub Issues');assert.equal(entry?.description,'One project outcome');
+});
+
+test('only live proposals can reappear in the conversation or decision panel',()=>{
+ const base={conversationId:'c',reason:'Start the ticket',result:null,createdAt:''};
+ const actions:PlanningAction[]=[
+  {...base,id:'live',action:{kind:'delegate',taskId:'ticket',objective:'Build it',risk:'low'},status:'pending'},
+  {...base,id:'applying',action:{kind:'delegate',taskId:'ticket',objective:'Build it',risk:'low'},status:'applying'},
+  {...base,id:'superseded',action:{kind:'delegate',taskId:'ticket',objective:'Build it',risk:'low'},status:'superseded'},
+  {...base,id:'started',action:{kind:'delegate',taskId:'ticket',objective:'Build it',risk:'low'},status:'applied'},
+  {...base,id:'dismissed',action:{kind:'delegate',taskId:'ticket',objective:'Build it',risk:'low'},status:'dismissed'},
+ ];
+ assert.deepEqual(livePlanningActions(actions).map(a=>a.id),['live','applying']);
+ assert.equal(isLivePlanningAction({status:'superseded'}),false);
+ assert.equal(isLivePlanningAction({status:'applied'}),false);
+ const html=renderToStaticMarkup(createElement(ActionList,{actions:livePlanningActions(actions),busy:false,onDecision:()=>{}}));
+ assert.equal((html.match(/Approve worker start/g)??[]).length,1,'only the pending card is approvable');
+});
+
+test('History describes a superseded proposal without making it actionable',()=>{
+ const action:PlanningAction={id:'old',conversationId:'c',action:{kind:'delegate',taskId:'ticket',objective:'Build it',risk:'low'},reason:'First attempt',status:'superseded',result:{ok:false,error:'Replaced by a newer worker-start proposal for this ticket.'},createdAt:''};
+ const entry=planningHistoryEntry({...event(7,{}),type:'action.superseded',payload:{actionId:'old',message:'Replaced by a newer worker-start proposal for this ticket.'}},[action],[{id:'ticket',title:'Connect GitHub Issues'}]);
+ assert.equal(entry?.title,'Superseded · Start worker for Connect GitHub Issues');
+ assert.match(entry?.description??'',/newer worker-start proposal/);
 });
