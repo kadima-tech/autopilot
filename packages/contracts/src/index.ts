@@ -1013,6 +1013,71 @@ export interface ProjectIntegrationView {
   updatedAt: string;
 }
 
+/**
+ * A project's harness assignment, stored in `project.configuration`.
+ *
+ * `allowedHarnesses` is nullable on purpose: absent means the project has not
+ * narrowed the fleet yet, so it keeps using every harness a runtime reports.
+ * An explicit array — including an empty one — is the project's policy and is
+ * enforced when a task is created.
+ */
+export interface ProjectHarnessPolicy {
+  allowedHarnesses: string[] | null;
+  defaultHarness: string | null;
+}
+
+function projectConfiguration(configuration: unknown): Record<string, unknown> {
+  if (!configuration || typeof configuration !== "object" || Array.isArray(configuration)) return {};
+  return configuration as Record<string, unknown>;
+}
+
+function stringList(value: unknown): string[] | null {
+  const raw =
+    typeof value === "string"
+      ? value.split(",")
+      : Array.isArray(value)
+        ? value
+        : null;
+  if (raw === null) return null;
+  return Array.from(
+    new Set(
+      raw
+        .filter((entry): entry is string => typeof entry === "string")
+        .map((entry) => entry.trim())
+        .filter(Boolean),
+    ),
+  );
+}
+
+/**
+ * Read the harness policy out of a project's free-form configuration.
+ *
+ * The old and alternate keys are accepted on read so a project created by an
+ * earlier client (or a hand-edited config) still gets the expected assignment;
+ * saves always write the canonical `allowedHarnesses`/`defaultHarness` pair.
+ */
+export function projectHarnessPolicy(configuration: unknown): ProjectHarnessPolicy {
+  const config = projectConfiguration(configuration);
+  const rawAllowed = config.allowedHarnesses ?? config.harnesses ?? config.allowedAdapters;
+  const rawDefault = config.defaultHarness ?? config.defaultAdapter;
+  return {
+    allowedHarnesses: stringList(rawAllowed),
+    defaultHarness: typeof rawDefault === "string" && rawDefault.trim() ? rawDefault.trim() : null,
+  };
+}
+
+/**
+ * Whether a project may run a given adapter.
+ *
+ * The scripted adapter is the platform's deterministic test double, not an
+ * external harness, so it stays available even under an explicit policy. That
+ * keeps diagnostics and the repository's own tests usable.
+ */
+export function projectAllowsHarness(policy: ProjectHarnessPolicy, adapter: string): boolean {
+  if (adapter === "scripted") return true;
+  return policy.allowedHarnesses === null || policy.allowedHarnesses.includes(adapter);
+}
+
 export interface ProjectView {
   id: string;
   name: string;

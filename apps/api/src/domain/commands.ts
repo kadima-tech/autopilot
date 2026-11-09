@@ -4,11 +4,14 @@ import {
   MAX_RUN_IMAGES,
   changeRequestNumber,
   changeRequestReadiness,
+  projectAllowsHarness,
+  projectHarnessPolicy,
   type AttachmentRef,
   type ChangeRequestStatus,
   type CommandInput,
   type EventInput,
   type ImageOutput,
+  type ProjectHarnessPolicy,
   type ProjectTaskStatus,
   type RepositoryInput,
 } from "@autopilot/contracts";
@@ -504,6 +507,7 @@ export class CommandService {
   private async chooseRouting(
     requestedAdapter?: string,
     requestedModel?: string,
+    policy: ProjectHarnessPolicy = { allowedHarnesses: null, defaultHarness: null },
   ): Promise<{ adapter: string; model: string; reason: string } | { error: string }> {
     const runtimes = await this.db.rows<Row>(
       `select name, capabilities from runtimes where status = 'online' order by last_seen desc`,
@@ -541,6 +545,14 @@ export class CommandService {
       if (requestedAdapter === "scripted") {
         return { adapter: "scripted", model: requestedModel ?? "scripted/deterministic", reason: "explicitly requested adapter" };
       }
+      if (!projectAllowsHarness(policy, requestedAdapter)) {
+        const allowed = policy.allowedHarnesses ?? [];
+        return {
+          error: allowed.length
+            ? `"${requestedAdapter}" is not assigned to this project (allowed: ${allowed.join(", ")})`
+            : `"${requestedAdapter}" is not assigned to this project; choose a harness in its Harnesses tab`,
+        };
+      }
       const target = ready.get(requestedAdapter);
       if (!target) {
         const seen = reported.get(requestedAdapter);
@@ -561,15 +573,41 @@ export class CommandService {
       };
     }
 
-    const [firstAdapter, firstTarget] = Array.from(ready.entries())[0] ?? [];
+    // A project can pin the harness auto-routing starts with. If that harness
+    // is offline, fall through to another allowed one instead of failing every
+    // task: the project default is a preference, not a hard gate.
+    const defaultHarness = policy.defaultHarness;
+    if (defaultHarness && projectAllowsHarness(policy, defaultHarness) && defaultHarness !== "scripted") {
+      const target = ready.get(defaultHarness);
+      if (target) {
+        return {
+          adapter: defaultHarness,
+          model: defaultModel(defaultHarness, target.models),
+          reason: `project default harness, detected on ${target.runtimeName}`,
+        };
+      }
+    }
+
+    const candidates = Array.from(ready.entries()).filter(([adapter]) => projectAllowsHarness(policy, adapter));
+    const [firstAdapter, firstTarget] = candidates[0] ?? [];
     if (firstAdapter && firstTarget) {
       // Prefer a harness over the platform's own test double.
-      const preferred = ready.has("opencode") ? "opencode" : firstAdapter;
+      const preferred = ready.has("opencode") && projectAllowsHarness(policy, "opencode") ? "opencode" : firstAdapter;
       const target = ready.get(preferred) ?? firstTarget;
       return {
         adapter: preferred,
         model: defaultModel(preferred, target.models),
-        reason: `auto-routed to detected harness on ${target.runtimeName}`,
+        reason: `auto-routed to ${policy.allowedHarnesses === null ? "detected" : "allowed"} harness on ${target.runtimeName}`,
+      };
+    }
+
+    // With an explicit assignment an empty/offline fleet is a configuration
+    // problem, not a reason to quietly run the deterministic test double.
+    if (policy.allowedHarnesses !== null) {
+      return {
+        error: policy.allowedHarnesses.length
+          ? `None of this project's assigned harnesses (${policy.allowedHarnesses.join(", ")}) is available on an online runtime`
+          : "This project has no harness assigned; choose one in its Harnesses tab before creating a task",
       };
     }
 
@@ -600,6 +638,11 @@ export class CommandService {
     const project = await this.db.one<Row>(`select * from projects where id = $1`, [projectId]);
     if (!project) return { ok: false, error: "Unknown project" };
 
+    // Project-level harness assignment is enforced here, not only in the
+    // composer: an API caller cannot route a task to a harness the project did
+    // not assign.
+    const harnessPolicy = projectHarnessPolicy(parseJson(project.configuration));
+
     // Validate attachments before creating a worktree or a row: a bad image
     // must not leave a half-created task behind.
     let prepared: PreparedAttachment[];
@@ -623,7 +666,7 @@ export class CommandService {
     // The client may ask for an approval on any risk, but cannot turn the
     // high/critical gate off: that decision belongs to the platform.
     const requiresApproval = requiresExecutionApproval(String(risk), payload.requiresApproval);
-    const routing = await this.chooseRouting(payload.adapter, payload.model);
+    const routing = await this.chooseRouting(payload.adapter, payload.model, harnessPolicy);
     if ("error" in routing) return { ok: false, error: routing.error };
     const { adapter, model, reason } = routing;
 

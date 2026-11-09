@@ -1,5 +1,10 @@
 import { useState } from "react";
-import type { ProjectTaskView } from "@autopilot/contracts";
+import {
+  projectHarnessPolicy,
+  type ProjectHarnessPolicy,
+  type ProjectTaskView,
+  type ProjectView,
+} from "@autopilot/contracts";
 import { postCommand } from "../lib/api";
 import { readyHarnesses, store, type UiState } from "../lib/store";
 import { AttachmentError, AttachmentStrip, AttachButton, useAttachments } from "./Attachments";
@@ -9,17 +14,39 @@ const AUTO = "auto";
 
 /**
  * Harness choices come from detection, not a hard-coded list: a machine without
- * OpenCode must not be offered OpenCode. The server still fails closed if the
- * fleet changes between opening this dialog and submitting.
+ * OpenCode must not be offered OpenCode. A project can also assign a subset, so
+ * a harness the project does not allow is not offered even when detected. The
+ * server still fails closed if the fleet changes between opening this dialog
+ * and submitting.
  */
-function harnessOptions(state: UiState): Array<{ value: string; label: string }> {
+function harnessOptions(
+  state: UiState,
+  policy: ProjectHarnessPolicy,
+): Array<{ value: string; label: string }> {
   const options = [{ value: AUTO, label: "Auto — route to a detected harness" }];
   for (const harness of readyHarnesses(state)) {
+    if (policy.allowedHarnesses !== null && !policy.allowedHarnesses.includes(harness.adapter)) continue;
     const version = harness.version ? ` v${harness.version}` : "";
     options.push({ value: harness.adapter, label: `${harness.name}${version}` });
   }
+  // The deterministic adapter is not an external harness; keep it available
+  // for diagnostics even when the project has assigned a restricted fleet.
   options.push({ value: "scripted", label: "Scripted (deterministic, no LLM)" });
   return options;
+}
+
+function preferredHarness(options: Array<{ value: string }>, policy: ProjectHarnessPolicy): string {
+  if (policy.defaultHarness && options.some((option) => option.value === policy.defaultHarness)) {
+    return policy.defaultHarness;
+  }
+  return AUTO;
+}
+
+function allowedHarnessNames(state: UiState, policy: ProjectHarnessPolicy): string[] {
+  if (policy.allowedHarnesses === null) return [];
+  return policy.allowedHarnesses.map(
+    (adapter) => state.harnesses.find((harness) => harness.adapter === adapter)?.name ?? adapter,
+  );
 }
 
 export function NewTaskDialog({
@@ -32,13 +59,6 @@ export function NewTaskDialog({
   const [title, setTitle] = useState(projectTask?.title ?? "");
   const [objective, setObjective] = useState(projectTask?.objective ?? "");
   const [risk, setRisk] = useState("low");
-  const [harness, setHarness] = useState(AUTO);
-  const [profileId, setProfileId] = useState("");
-  const options = harnessOptions(state);
-
-  // Profiles belong to a harness; switching harness must not carry a stale one.
-  const harnessView = harness === AUTO ? null : (state.harnesses.find((h) => h.adapter === harness) ?? null);
-  const harnessProfiles = harnessView?.profiles ?? [];
   // Respect the project filters: when the user has focused on two
   // organisations, "New task" should not silently default to a hidden one. An
   // explicitly selected project still wins: the projects page can open the
@@ -57,7 +77,23 @@ export function NewTaskDialog({
   const [error, setError] = useState<string | null>(null);
   const attachments = useAttachments();
   const derivedProjectId = projectTask?.projectId ?? projectId;
-  const derivedProject = state.projects.find((project) => project.id === derivedProjectId) ?? null;
+  const derivedProject: ProjectView | null =
+    state.projects.find((project) => project.id === derivedProjectId) ?? null;
+  const harnessPolicy = projectHarnessPolicy(derivedProject?.configuration);
+  const options = harnessOptions(state, harnessPolicy);
+  const [harness, setHarness] = useState(() => preferredHarness(options, harnessPolicy));
+  const [profileId, setProfileId] = useState("");
+  // A project switch can invalidate the previous harness; fall back to the new
+  // project's default rather than submitting a harness it does not allow.
+  const selectedHarness = options.some((option) => option.value === harness)
+    ? harness
+    : preferredHarness(options, harnessPolicy);
+
+  // Profiles belong to a harness; switching harness must not carry a stale one.
+  const harnessView =
+    selectedHarness === AUTO ? null : (state.harnesses.find((h) => h.adapter === selectedHarness) ?? null);
+  const harnessProfiles = harnessView?.profiles ?? [];
+  const allowedNames = allowedHarnessNames(state, harnessPolicy);
   const repositories = derivedProject?.repositories ?? [];
   // A project can own several repositories. Keep the previous choice while it
   // still belongs to the selected project; otherwise start from the first.
@@ -82,7 +118,7 @@ export function NewTaskDialog({
       risk,
       // `auto` and a concrete harness both leave model selection to the
       // server, which knows what each runtime advertises.
-      adapter: harness === AUTO ? undefined : harness,
+      adapter: selectedHarness === AUTO ? undefined : selectedHarness,
       model: undefined,
       profileId: profileId || undefined,
       projectTaskId: projectTask?.id,
@@ -169,7 +205,7 @@ export function NewTaskDialog({
               <label htmlFor="task-model">Harness</label>
               <select
                 id="task-model"
-                value={harness}
+                value={selectedHarness}
                 onChange={(e) => {
                   setHarness(e.target.value);
                   setProfileId("");
@@ -183,6 +219,14 @@ export function NewTaskDialog({
               </select>
             </div>
           </div>
+
+          {harnessPolicy.allowedHarnesses !== null ? (
+            <div className="hint">
+              {allowedNames.length > 0
+                ? `Allowed by this project: ${allowedNames.join(", ")}.`
+                : "This project has no harness assigned yet. Open its Harnesses tab to choose one."}
+            </div>
+          ) : null}
 
           {harnessProfiles.length > 0 && (
             <div className="field">

@@ -251,9 +251,10 @@ management surface:
 * **Repositories** lists the checkouts and opens the full repository manager, including
   assigning a repository from another project.
 * **Harnesses**, **Integrations**, **Rules** and **Skills** are the extension points for
-  project-level policy. Harnesses and forge providers are already read from the runtime
-  snapshot; per-project defaults, rules and skills will land in these panels without
-  changing the page shell.
+  project-level policy. The Harnesses tab assigns which detected harnesses the project
+  may use and picks its default; the new-task composer and `task.create` both honour
+  that assignment. Forge providers are read from the runtime snapshot, and rules and
+  skills will land in these panels without changing the page shell.
 * **Project settings** edits the name, description, stage and repository collection.
 
 The stage is stored on the project row (`stage`, defaulting to `active` for existing
