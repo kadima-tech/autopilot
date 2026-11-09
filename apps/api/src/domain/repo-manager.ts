@@ -98,17 +98,45 @@ export class RepoManager {
   async ensureMirror(repoId: string, remoteUrl: string | null): Promise<string> {
     const target = this.mirrorPath(repoId);
     return this.withLock(repoId, async () => {
+      let present = false;
       try {
         await git(["-C", target, "rev-parse", "--git-dir"]);
-        return target;
+        present = true;
       } catch {
         /* not initialised yet */
       }
-      if (!remoteUrl) throw new Error("No remote URL or local source path to clone from");
-      await mkdir(path.dirname(target), { recursive: true });
-      await git(["clone", "--bare", remoteUrl, target]);
+      if (!present) {
+        if (!remoteUrl) throw new Error("No remote URL or local source path to clone from");
+        await mkdir(path.dirname(target), { recursive: true });
+        await git(["clone", "--bare", remoteUrl, target]);
+      }
+      await this.ensureMirrorConfig(target);
       return target;
     });
+  }
+
+  /**
+   * Give the bare mirror the same fetch mapping a normal clone gets.
+   *
+   * `git clone --bare` writes no `remote.origin.fetch`, so `git fetch origin
+   * main` updates only FETCH_HEAD and leaves `origin/main` stale. An agent that
+   * follows the conflict instructions (`fetch`, then merge `origin/main`) would
+   * merge old base code. With the refspec, the tracking ref is current.
+   */
+  private async ensureMirrorConfig(repoPath: string): Promise<void> {
+    await git([
+      "-C",
+      repoPath,
+      "config",
+      "--replace-all",
+      "remote.origin.fetch",
+      "+refs/heads/*:refs/remotes/origin/*",
+    ]);
+    // Conflict-fix runs may write objects/refs/reflogs through their sandbox,
+    // but not the mirror root. Auto-gc would want to write packed-refs and
+    // gc.log there, so the platform keeps maintenance for itself.
+    await git(["-C", repoPath, "config", "gc.auto", "0"]);
+    await git(["-C", repoPath, "config", "maintenance.auto", "false"]);
   }
 
   async hasRef(repoPath: string, ref: string): Promise<boolean> {
@@ -130,6 +158,7 @@ export class RepoManager {
   async setRemote(repoPath: string, remoteUrl: string): Promise<void> {
     await this.withLock(repoPath, async () => {
       await git(["-C", repoPath, "remote", "set-url", "origin", remoteUrl]);
+      await this.ensureMirrorConfig(repoPath);
     });
   }
 

@@ -1,6 +1,26 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { baseRefFor } from "./repo-manager";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { baseRefFor, RepoManager } from "./repo-manager";
+
+const run = promisify(execFile);
+
+async function git(cwd: string, ...args: string[]) {
+  return run("git", args, {
+    cwd,
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Test",
+      GIT_AUTHOR_EMAIL: "test@example.test",
+      GIT_COMMITTER_NAME: "Test",
+      GIT_COMMITTER_EMAIL: "test@example.test",
+    },
+  });
+}
 
 test("a remote repository bases new work on the fetched origin ref", () => {
   assert.equal(baseRefFor("https://github.com/acme/notes.git", "main"), "refs/remotes/origin/main");
@@ -14,4 +34,24 @@ test("a local mirror with no remote bases new work on its own branch", () => {
   assert.equal(baseRefFor(null, "main"), "refs/heads/main");
   assert.equal(baseRefFor("", "main"), "refs/heads/main");
   assert.equal(baseRefFor(undefined, "main"), "refs/heads/main");
+});
+
+test("a bare mirror is configured so fetch origin <base> updates origin/<base>", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-mirror-fetch-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const source = path.join(root, "source");
+  await git(root, "init", "-q", "-b", "main", source);
+  await writeFile(path.join(source, "README.md"), "# base\n");
+  await git(source, "add", "-A");
+  await git(source, "commit", "-qm", "base");
+  const remote = path.join(root, "remote.git");
+  await git(root, "clone", "-q", "--bare", source, remote);
+
+  const manager = new RepoManager(path.join(root, "data"));
+  const mirror = await manager.ensureMirror("repo_test", remote);
+  const { stdout } = await git(mirror, "config", "--get", "remote.origin.fetch");
+  assert.equal(stdout.trim(), "+refs/heads/*:refs/remotes/origin/*");
+  const gc = await git(mirror, "config", "--get", "gc.auto");
+  assert.equal(gc.stdout.trim(), "0", "auto-gc stays in the platform, not the sandboxed agent");
 });

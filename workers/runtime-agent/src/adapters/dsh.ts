@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { openshellEnabled } from "../openshell";
 import { agentToolEnv } from "../tools";import { probeSandboxBackend, sandboxFallbackAllowed } from "../sandbox";
-import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, runHarness, sessionHome, setting } from "./shared";
+import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, runHarness, sessionHome, setting, writableGitDirs } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
 /**
@@ -87,7 +87,16 @@ export const runDsh: Adapter = async (ctx: AdapterContext) => {
     ctx.log(`dsh: ignoring configured approval policy "${approvalPolicy}"; approvals are decided by Autopilot`);
   }
 
-  const args = ["--profile", profile, "--json", "--add-dir", ctx.worktree];
+  // `workspace-write` makes the worktree writable, but a linked worktree's
+  // `.git` file points at Git metadata *outside* that tree. Without these
+  // explicit roots, `git fetch`/`git merge` fail with "Operation not permitted"
+  // on exactly the runs that need to resolve a merge conflict. Only this run's
+  // own admin dir and the shared object/ref store are added — never the primary
+  // checkout or another workstream's worktree.
+  const gitDirs =
+    openshellEnabled(ctx) || permissionMode === "read-only" ? [] : await writableGitDirs(ctx.worktree);
+  const args = ["--profile", profile, "--json"];
+  for (const dir of [...new Set([ctx.worktree, ...gitDirs])]) args.push("--add-dir", dir);
   // Continue the workstream's own conversation when there is one.
   if (ctx.resumeSessionId) args.push("--session-id", ctx.resumeSessionId);
   if (permissionMode) args.push("--permission-mode", permissionMode);

@@ -1132,6 +1132,7 @@ export class CommandService {
     attachmentsInput: unknown,
     actorId: string,
     interrupt = false,
+    mode = "work",
   ): Promise<CommandResult> {
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
     if (!ws) return { ok: false, error: "Unknown workstream" };
@@ -1194,7 +1195,7 @@ export class CommandService {
       };
     }
 
-    const started = await this.startContinuation(workstreamId, text, actorId, attachments);
+    const started = await this.startContinuation(workstreamId, text, actorId, attachments, mode);
     return started.ok
       ? { ok: true, result: { ...started.result, attachments, queued: false } }
       : started;
@@ -1206,6 +1207,7 @@ export class CommandService {
     text: string,
     actorId: string,
     attachments: AttachmentRef[] = [],
+    mode = "work",
   ): Promise<CommandResult> {
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
     if (!ws) return { ok: false, error: "Unknown workstream" };
@@ -1250,13 +1252,14 @@ export class CommandService {
         ],
       );
       await tx.rows(
-        `insert into runs (id, task_id, workstream_id, attempt, status, adapter, model, profile_id)
-         values ($1,$2,$3,1,$4,$5,$6,$7)`,
+        `insert into runs (id, task_id, workstream_id, attempt, status, mode, adapter, model, profile_id)
+         values ($1,$2,$3,1,$4,$5,$6,$7,$8)`,
         [
           runId,
           taskId,
           workstreamId,
           requiresApproval ? "pending_approval" : "queued",
+          mode,
           adapter,
           model,
           previous?.profile_id ?? null,
@@ -1603,8 +1606,10 @@ export class CommandService {
 
     const requested = await this.requestedChange(run.id);
     // Nothing changed, so there is nothing to review. The request (if any) is
-    // left in the log rather than converted into a confusing empty PR.
-    if (!diffstat || diffstat.files === 0) return;
+    // left in the log rather than converted into a confusing empty PR. An
+    // existing review is different: a merge commit can be net-zero against the
+    // old head yet still be what clears the provider's conflict, so push it.
+    if ((!diffstat || diffstat.files === 0) && !ws.pr_url) return;
 
     const provider = await providerForRemote(repo.remote_url, ws.pr_provider ?? repo.provider ?? null);
     // A local mirror has no review step at all; that is the normal path, not a
@@ -2972,17 +2977,32 @@ export class CommandService {
       };
     }
 
+    // A conflict fix needs the worktree to itself: it must start the merge from
+    // the branch tip and leave MERGE_HEAD in place for the platform to commit.
+    const active = await this.db.one<Row>(
+      `select id, status from runs where workstream_id = $1 order by created_at desc limit 1`,
+      [ws.id],
+    );
+    if (active && ["pending_approval", "queued", "leased", "running"].includes(String(active.status))) {
+      return {
+        ok: false,
+        error: "This workstream already has a run in progress. Wait for it to finish before resolving conflicts.",
+      };
+    }
+
     const base = String(ws.base_branch ?? "main");
     const prompt = [
       `The ${noun} #${number} for this workstream conflicts with the latest ${base}.`,
-      `Resolve the conflict on this branch:`,
-      `1. Fetch the latest base with \`git fetch origin ${base}\`.`,
-      `2. Merge \`origin/${base}\` into the current branch and resolve every conflict. Do not rewrite history that is already pushed.`,
-      `3. Run the checks that cover the resolved files and leave the working tree clean.`,
-      `Do not merge the ${noun}. The platform will push the updated branch when this run finishes.`,
+      `This is an Autopilot merge-conflict run. Resolve the conflict on this branch:`,
+      `1. Fetch the latest base with \`git fetch origin +refs/heads/${base}:refs/remotes/origin/${base}\`.`,
+      `2. Start the merge without committing it: \`git merge --no-ff --no-commit origin/${base}\`.`,
+      `3. Resolve every conflicted file, then stage the resolved files with \`git add\`. Do not leave conflict markers.`,
+      `4. Run the checks that cover the resolved files.`,
+      `Do not commit, push, rebase or reset, and do not merge the ${noun}. The platform creates the merge commit (so it has both parents) and pushes the branch when this run finishes.`,
+      `If a conflict cannot be resolved, run \`git merge --abort\`, leave the tree clean, and report the conflicting paths and both sides of each conflict.`,
     ].join("\n");
 
-    const started = await this.messageWorkstream(ws.id, prompt, [], actorId, false);
+    const started = await this.messageWorkstream(ws.id, prompt, [], actorId, false, "conflict_fix");
     if (!started.ok) return started;
     return {
       ok: true,
@@ -3266,8 +3286,35 @@ export class CommandService {
     let integrated = false;
     let integrationError: string | null = null;
     let diffstat: { files: number; additions: number; deletions: number } | undefined;
+    let finalStatus: "completed" | "failed" | "cancelled" = status;
 
-    if (ws?.repo_id && run.branch && status === "completed") {
+    // A conflict-fix run is only successful if the branch is actually mergeable
+    // afterwards. An agent that aborted (or quietly did nothing) must not leave
+    // a green run pointing at a branch the provider still reports as conflicting.
+    if (run.mode === "conflict_fix" && status === "completed" && ws?.repo_id && run.branch) {
+      const repo = await this.db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]);
+      if (repo?.remote_url) {
+        try {
+          const repoPath = this.repos.mirrorPath(repo.id);
+          const base = await this.repos.fetchBase(repoPath, repo.remote_url, String(ws.base_branch ?? "main"));
+          const conflict = await this.repos.hasMergeConflict(repoPath, base.ref, run.branch);
+          if (conflict !== false) {
+            finalStatus = "failed";
+            integrationError =
+              conflict === true
+                ? `The conflict-fix run finished without making ${run.branch} mergeable: it still conflicts with origin/${ws.base_branch}. The branch was not pushed; the worktree was left unchanged.`
+                : `Could not verify whether ${run.branch} still conflicts with origin/${ws.base_branch}; the branch was not pushed.`;
+          }
+        } catch (err) {
+          finalStatus = "failed";
+          integrationError = `Could not verify the resolved branch against origin/${ws.base_branch}: ${
+            err instanceof Error ? err.message : String(err)
+          }`;
+        }
+      }
+    }
+
+    if (ws?.repo_id && run.branch && finalStatus === "completed") {
       const repo = await this.db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]);
       if (repo) {
         const repoPath = this.repos.mirrorPath(repo.id);
@@ -3288,7 +3335,7 @@ export class CommandService {
 
     await this.db.rows(
       `update runs set status = $2, summary = $3, error = $4, finished_at = now() where id = $1`,
-      [runId, status, summary ?? "", error ?? integrationError ?? null],
+      [runId, finalStatus, summary ?? "", error ?? integrationError ?? null],
     );
 
     // Screenshots published during the turn are the visual output of the task,
@@ -3305,9 +3352,9 @@ export class CommandService {
     );
 
     const events: EventInput[] = [];
-    if (status === "completed") {
+    if (finalStatus === "completed") {
       events.push({ type: "run.completed", payload: { runId, summary: summary ?? "", diffstat, images } });
-    } else if (status === "failed") {
+    } else if (finalStatus === "failed") {
       events.push({ type: "run.failed", payload: { runId, error: error ?? integrationError ?? "Unknown failure" } });
     } else {
       events.push({
@@ -3328,10 +3375,10 @@ export class CommandService {
     // Automatic review, after the run state is durable. The agent may have
     // supplied a title and description through its tool; if not, the platform
     // still opens the PR from the workstream's own copy.
-    if (status === "completed" && integrated && ws?.repo_id) {
+    if (finalStatus === "completed" && integrated && ws?.repo_id) {
       const finishedRun: Row = {
         ...run,
-        status,
+        status: finalStatus,
         summary: summary ?? "",
         error: error ?? integrationError ?? null,
       };

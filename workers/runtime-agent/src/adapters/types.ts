@@ -32,6 +32,8 @@ export interface AdapterContext {
   baseBranch?: string;
   /** Workstream branch this run branch was forked from. */
   workstreamBranch?: string;
+  /** This run exists to merge the latest base and resolve conflicts. */
+  conflictFix?: boolean;
   model: string;
   task: { title: string; objective: string; risk: string; attachments?: TaskAttachment[] };
   emit: (type: string, payload: Record<string, unknown>) => void;

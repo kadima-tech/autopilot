@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AUTOPILOT_RULES, buildPrompt, buildSystemPrompt, buildTaskPrompt } from "./prompt";
+import { AUTOPILOT_RULES, CONFLICT_FIX_RULES, buildPrompt, buildSystemPrompt, buildTaskPrompt } from "./prompt";
 
 const task = { title: "Add retries", objective: "Retry transient failures.", risk: "low" };
 
@@ -22,6 +22,19 @@ test("the rules cover the platform contract", () => {
   for (const phrase of ["platform handles git", "unattended", "pull/merge request", "subagent"]) {
     assert.match(AUTOPILOT_RULES, new RegExp(phrase, "i"));
   }
+});
+
+test("the merge-conflict exception is scoped to conflict-fix runs", () => {
+  const normal = buildPrompt({ task });
+  assert.equal(normal.includes(CONFLICT_FIX_RULES), false);
+  assert.equal(normal.includes("merge --no-ff --no-commit"), false);
+
+  const conflict = buildPrompt({ task, conflictFix: true });
+  assert.equal(conflict.startsWith(AUTOPILOT_RULES), true);
+  assert.equal(conflict.includes(CONFLICT_FIX_RULES), true);
+  assert.match(conflict, /git merge --no-ff --no-commit/);
+  assert.match(conflict, /Do not commit, push, rebase/);
+  assert.match(buildSystemPrompt({ conflictFix: true }), /Merge-conflict exception/);
 });
 
 const tools = {
