@@ -47,6 +47,44 @@ test("an attachment on a message opens the in-app viewer instead of a new tab", 
   assert.equal(html.includes('target="_blank"'), false);
 });
 
+test("a Conductor attachment mention renders as an inline image instead of raw notation", () => {
+  const message: StoredEvent = {
+    seq: 1,
+    workstreamId: "ws_1",
+    runId: null,
+    type: "user.message",
+    payload: {
+      text: "Why is @⟦shot.png⟧(attachment:att_shot) broken?",
+      attachments: [{ id: "att_shot", name: "shot.png", mimeType: "image/png", size: 100 }],
+    },
+    actorId: "user",
+    createdAt: "2026-11-08T15:43:45.000Z",
+  };
+  const html = renderToStaticMarkup(createElement(TimelineRow, { event: message }));
+
+  assert.match(html, /attachment-mention/);
+  assert.match(html, /\/api\/attachments\/att_shot/);
+  assert.equal(html.includes("attachment:att_shot"), false, "the raw id should not be visible");
+  assert.equal(html.includes("event-attachments"), false, "the referenced image is shown once, inline");
+});
+
+test("a mention whose image is gone still renders its filename", () => {
+  const message: StoredEvent = {
+    seq: 1,
+    workstreamId: "ws_1",
+    runId: null,
+    type: "user.message",
+    payload: { text: "What about @⟦gone.png⟧(attachment:att_gone)?", attachments: [] },
+    actorId: "user",
+    createdAt: "2026-11-08T15:43:45.000Z",
+  };
+  const html = renderToStaticMarkup(createElement(TimelineRow, { event: message }));
+
+  assert.match(html, /attachment-mention missing/);
+  assert.match(html, /gone\.png/);
+  assert.equal(html.includes("attachment:att_gone"), false);
+});
+
 test("the viewer shows the chosen image with previous and next controls", () => {
   const html = renderToStaticMarkup(
     createElement(ImagePreview, { images, index: 1, onClose: noop, onIndexChange: noop }),

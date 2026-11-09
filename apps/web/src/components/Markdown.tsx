@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from "react";
+import { matchAttachmentMention, type AttachmentMention } from "@autopilot/contracts";
 
 /**
  * A deliberately small Markdown renderer for activity output.
@@ -10,11 +11,20 @@ import { Fragment, type ReactNode } from "react";
  * fenced code, tables, emphasis, links and inline code) rather than trying to
  * be a complete CommonMark implementation.
  */
-export function Markdown({ text, className }: { text: string; className?: string }) {
+export function Markdown({
+  text,
+  className,
+  renderMention,
+}: {
+  text: string;
+  className?: string;
+  /** Render an `@⟦name⟧(attachment:id)` prompt mention inline, when supported. */
+  renderMention?: (mention: AttachmentMention) => ReactNode;
+}) {
   const source = normalize(text);
   if (!source.trim()) return null;
   const classes = className ? `markdown ${className}` : "markdown";
-  return <div className={classes}>{renderBlocks(source.split("\n"))}</div>;
+  return <div className={classes}>{renderBlocks(source.split("\n"), renderMention)}</div>;
 }
 
 /**
@@ -72,7 +82,10 @@ function isBlockStart(line: string): boolean {
   );
 }
 
-function renderBlocks(lines: string[]): ReactNode[] {
+function renderBlocks(
+  lines: string[],
+  renderMention?: (mention: AttachmentMention) => ReactNode,
+): ReactNode[] {
   const out: ReactNode[] = [];
   let i = 0;
   let key = 0;
@@ -117,7 +130,7 @@ function renderBlocks(lines: string[]): ReactNode[] {
     if (heading) {
       const level = heading[1]!.length as 1 | 2 | 3 | 4 | 5 | 6;
       const Tag = HEADING_TAG[level];
-      push(<Tag>{renderInline(heading[2] ?? "", `heading-${key}`, 0)}</Tag>);
+      push(<Tag>{renderInline(heading[2] ?? "", `heading-${key}`, 0, renderMention)}</Tag>);
       i += 1;
       continue;
     }
@@ -134,7 +147,7 @@ function renderBlocks(lines: string[]): ReactNode[] {
         quote.push((lines[i] ?? "").replace(/^ {0,3}>\s?/, ""));
         i += 1;
       }
-      push(<blockquote>{renderBlocks(quote)}</blockquote>);
+      push(<blockquote>{renderBlocks(quote, renderMention)}</blockquote>);
       continue;
     }
 
@@ -166,7 +179,7 @@ function renderBlocks(lines: string[]): ReactNode[] {
           key={`li-${index}`}
           style={{ marginLeft: Math.max(0, item.indent - baseIndent) * 10 }}
         >
-          {renderInline(item.text, `li-${key}-${index}`, 0)}
+          {renderInline(item.text, `li-${key}-${index}`, 0, renderMention)}
         </li>
       ));
       push(
@@ -194,7 +207,7 @@ function renderBlocks(lines: string[]): ReactNode[] {
             <tr>
               {header.map((cell, index) => (
                 <th key={`th-${index}`} style={{ textAlign: aligns[index] ?? "left" }}>
-                  {renderInline(cell, `th-${key}-${index}`, 0)}
+                  {renderInline(cell, `th-${key}-${index}`, 0, renderMention)}
                 </th>
               ))}
             </tr>
@@ -204,7 +217,7 @@ function renderBlocks(lines: string[]): ReactNode[] {
               <tr key={`tr-${rowIndex}`}>
                 {header.map((_, cellIndex) => (
                   <td key={`td-${cellIndex}`} style={{ textAlign: aligns[cellIndex] ?? "left" }}>
-                    {renderInline(row[cellIndex] ?? "", `td-${key}-${rowIndex}-${cellIndex}`, 0)}
+                    {renderInline(row[cellIndex] ?? "", `td-${key}-${rowIndex}-${cellIndex}`, 0, renderMention)}
                   </td>
                 ))}
               </tr>
@@ -221,7 +234,7 @@ function renderBlocks(lines: string[]): ReactNode[] {
       paragraph.push(lines[i] ?? "");
       i += 1;
     }
-    push(<p>{renderInline(paragraph.join("\n"), `p-${key}`, 0)}</p>);
+    push(<p>{renderInline(paragraph.join("\n"), `p-${key}`, 0, renderMention)}</p>);
   }
 
   return out;
@@ -251,7 +264,12 @@ function parseTableAligns(line: string): Array<"left" | "center" | "right"> {
   });
 }
 
-function renderInline(text: string, prefix: string, depth: number): ReactNode[] {
+function renderInline(
+  text: string,
+  prefix: string,
+  depth: number,
+  renderMention?: (mention: AttachmentMention) => ReactNode,
+): ReactNode[] {
   if (depth > 8) return [text];
 
   const nodes: ReactNode[] = [];
@@ -278,6 +296,18 @@ function renderInline(text: string, prefix: string, depth: number): ReactNode[] 
       continue;
     }
 
+    if (ch === "@" && renderMention) {
+      const mention = matchAttachmentMention(text, i);
+      if (mention) {
+        const rendered = renderMention(mention);
+        if (rendered != null) {
+          push(rendered);
+          i = mention.end;
+          continue;
+        }
+      }
+    }
+
     if (ch === "`") {
       const end = text.indexOf("`", i + 1);
       if (end > i + 1) {
@@ -301,7 +331,7 @@ function renderInline(text: string, prefix: string, depth: number): ReactNode[] 
                 target={href.startsWith("#") ? undefined : "_blank"}
                 rel="noreferrer"
               >
-                {renderInline(label, `${prefix}-a${nodes.length}`, depth + 1)}
+                {renderInline(label, `${prefix}-a${nodes.length}`, depth + 1, renderMention)}
               </a>,
             );
           } else {
@@ -320,7 +350,7 @@ function renderInline(text: string, prefix: string, depth: number): ReactNode[] 
       const found = matchDelimited(text, i, marker);
       if (found) {
         push(
-          <strong>{renderInline(found.content, `${prefix}-strong${nodes.length}`, depth + 1)}</strong>,
+          <strong>{renderInline(found.content, `${prefix}-strong${nodes.length}`, depth + 1, renderMention)}</strong>,
         );
         i = found.end;
         continue;
@@ -330,7 +360,7 @@ function renderInline(text: string, prefix: string, depth: number): ReactNode[] 
     if (text.startsWith("~~", i)) {
       const found = matchDelimited(text, i, "~~");
       if (found) {
-        push(<del>{renderInline(found.content, `${prefix}-del${nodes.length}`, depth + 1)}</del>);
+        push(<del>{renderInline(found.content, `${prefix}-del${nodes.length}`, depth + 1, renderMention)}</del>);
         i = found.end;
         continue;
       }
@@ -345,7 +375,7 @@ function renderInline(text: string, prefix: string, depth: number): ReactNode[] 
       }
       const found = matchDelimited(text, i, ch);
       if (found) {
-        push(<em>{renderInline(found.content, `${prefix}-em${nodes.length}`, depth + 1)}</em>);
+        push(<em>{renderInline(found.content, `${prefix}-em${nodes.length}`, depth + 1, renderMention)}</em>);
         i = found.end;
         continue;
       }

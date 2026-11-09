@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
@@ -12,6 +12,7 @@ import {
   conductorWorkstreamStatus,
   normalizeRemoteUrl,
   organizationFromRemote,
+  prepareConductorChatAttachments,
   readConductorChatMessages,
   readConductorRepos,
   readConductorSessions,
@@ -22,6 +23,10 @@ import {
   type ConductorRepoRow,
   type ExistingProjectRow,
 } from "./conductor";
+
+/** A real 1x1 PNG, so attachment sniffing matters rather than the extension. */
+const PNG_1X1 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lz1nWQAAAABJRU5ErkJggg==";
 
 test("organizationFromRemote understands https, scp and ssh remotes", () => {
   assert.equal(organizationFromRemote("https://github.com/kadima-tech/admin-ui.git"), "kadima-tech");
@@ -295,6 +300,8 @@ test("readConductorWorkspaces reads branches and archived state from the live ca
 test("readConductorChatMessages reads the conversation and skips non-chat events", async () => {
   const dir = await mkdtemp(path.join(process.cwd(), ".tmp-conductor-chat-"));
   const dbPath = path.join(dir, "conductor.db");
+  const imagePath = path.join(dir, "shot.png");
+  await writeFile(imagePath, Buffer.from(PNG_1X1, "base64"));
   const database = new DatabaseSync(dbPath);
   try {
     database.exec(`
@@ -311,6 +318,14 @@ test("readConductorChatMessages reads the conversation and skips non-chat events
         sent_at text,
         cancelled_at text
       );
+      create table attachments (
+        id text primary key,
+        type text,
+        original_name text,
+        path text,
+        is_draft integer default 0,
+        session_message_id text
+      );
     `);
     database.prepare(`insert into sessions (id, workspace_id) values (?,?)`).run("s1", "w-open");
     database.prepare(`insert into sessions (id, workspace_id) values (?,?)`).run("s2", "w-open");
@@ -325,6 +340,12 @@ test("readConductorChatMessages reads the conversation and skips non-chat events
       });
 
     insert.run("m1", "s1", "user", "Fix the bug", "2026-11-08T10:00:00.000Z", "2026-11-08T10:00:00.000Z");
+    database
+      .prepare(
+        `insert into attachments (id, type, original_name, path, is_draft, session_message_id)
+         values (?,?,?,?,?,?)`,
+      )
+      .run("a1", "image", "shot.png", imagePath, 0, "m1");
     insert.run("m2", "s1", "assistant", assistant("Fixed it."), "2026-11-08T10:01:00.000Z", "2026-11-08T10:01:00.000Z");
     insert.run(
       "m3",
@@ -370,6 +391,9 @@ test("readConductorChatMessages reads the conversation and skips non-chat events
 
     const chat = await readConductorChatMessages(dbPath, ["w-open"]);
     assert.deepEqual([...chat.keys()], ["w-open"]);
+    assert.deepEqual(chat.get("w-open")?.[0]?.attachments, [
+      { id: "a1", type: "image", name: "shot.png", path: imagePath },
+    ]);
     assert.deepEqual(
       chat.get("w-open")?.map((message) => ({
         id: message.id,
@@ -416,6 +440,41 @@ test("readConductorChatMessages reads the conversation and skips non-chat events
   }
 });
 
+test("prepareConductorChatAttachments reads mentioned images and leaves missing files readable", async () => {
+  const dir = await mkdtemp(path.join(process.cwd(), ".tmp-conductor-images-"));
+  const imagePath = path.join(dir, "shot.png");
+  await writeFile(imagePath, Buffer.from(PNG_1X1, "base64"));
+  try {
+    const ready = await prepareConductorChatAttachments({
+      id: "m1",
+      sessionId: "s1",
+      role: "user",
+      text: "@⟦shot.png⟧(attachment:a1) why is this broken?",
+      createdAt: "2026-11-08T10:00:00.000Z",
+      attachments: [{ id: "a1", type: "image", name: "shot.png", path: imagePath }],
+    });
+    assert.equal(ready.text, "why is this broken?");
+    assert.equal(ready.prepared.length, 1);
+    assert.equal(ready.prepared[0]?.name, "shot.png");
+    assert.equal(ready.prepared[0]?.mimeType, "image/png");
+
+    const missing = await prepareConductorChatAttachments({
+      id: "m2",
+      sessionId: "s1",
+      role: "user",
+      text: "@⟦gone.png⟧(attachment:a2) still relevant",
+      createdAt: "2026-11-08T10:01:00.000Z",
+      attachments: [
+        { id: "a2", type: "image", name: "gone.png", path: path.join(dir, "missing.png") },
+      ],
+    });
+    assert.equal(missing.text, "@gone.png still relevant");
+    assert.deepEqual(missing.prepared, []);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 function fakeSyncDb(
   projectRows: Array<Record<string, any>>,
   options: {
@@ -432,6 +491,14 @@ function fakeSyncDb(
     }>;
     events?: Set<string>;
     importedChat?: Set<string>;
+    /** Imported event rows the sync may repair, keyed by the fake workstream id. */
+    eventRows?: Array<{
+      seq: number;
+      workstream_id: string;
+      type: string;
+      actor_id?: string;
+      payload: unknown;
+    }>;
   } = {},
 ) {
   const workstreams = new Map<
@@ -467,12 +534,27 @@ function fakeSyncDb(
   }
   const events = options.events ?? new Set<string>();
   const importedChat = options.importedChat ?? new Set<string>();
+  const eventRows = options.eventRows ?? [];
   const inserts: unknown[][] = [];
   const updates: unknown[][] = [];
   const workstreamUpdates: unknown[][] = [];
+  const attachmentInserts: unknown[][] = [];
 
   const run = async (sql: string, params: unknown[] = []): Promise<any[]> => {
     if (sql.includes("from projects p")) return projectRows;
+    if (sql.includes("select seq, payload from events")) {
+      return eventRows.filter(
+        (row) =>
+          row.workstream_id === String(params[0]) &&
+          row.type === "user.message" &&
+          (row.actor_id ?? "system:conductor") === "system:conductor",
+      );
+    }
+    if (sql.includes("update events set payload")) {
+      const row = eventRows.find((candidate) => candidate.seq === Number(params[0]));
+      if (row) row.payload = JSON.parse(String(params[1] ?? "{}"));
+      return [];
+    }
     if (sql.includes("update projects")) {
       updates.push(params);
       return [];
@@ -493,6 +575,12 @@ function fakeSyncDb(
           has_runs: ws.has_runs,
           has_events: events.has(ws.external_id),
           has_imported_chat: importedChat.has(ws.external_id),
+          has_unresolved_images: eventRows.some(
+            (row) =>
+              row.workstream_id === ws.id &&
+              row.type === "user.message" &&
+              JSON.stringify(row.payload).includes("⟦"),
+          ),
         }));
     }
     if (sql.includes("update workstreams")) {
@@ -507,6 +595,10 @@ function fakeSyncDb(
       ws.imported_session = params[6] == null ? null : JSON.parse(String(params[6]));
       ws.external_path = params[7] == null ? null : String(params[7]);
       return [{ id: ws.id }];
+    }
+    if (sql.includes("insert into attachments")) {
+      attachmentInserts.push(params);
+      return [];
     }
     if (sql.includes("insert into workstreams")) {
       const externalId = String(params[7] ?? "");
@@ -567,9 +659,11 @@ function fakeSyncDb(
     inserts,
     updates,
     workstreamUpdates,
+    attachmentInserts,
     workstreams,
     events,
     importedChat,
+    eventRows,
   };
 }
 
@@ -842,6 +936,117 @@ test("syncConductorWorkspaces adopts the Conductor chat transcript on import", a
   });
   assert.deepEqual(again, { projects: 1, workstreams: 0, repaired: 0, history: 0, messages: 0 });
   assert.equal(fake.appended.length, 3);
+});
+
+test("syncConductorWorkspaces imports the images Conductor mentioned in a prompt", async () => {
+  const dir = await mkdtemp(path.join(process.cwd(), ".tmp-conductor-sync-images-"));
+  const imagePath = path.join(dir, "shot.png");
+  await writeFile(imagePath, Buffer.from(PNG_1X1, "base64"));
+  try {
+    const candidate = syncCandidate();
+    const fake = fakeSyncDb([{ id: "proj_1", external_id: "repo-1", repo_id: "repo_1" }]);
+    const chatMessages = new Map<string, ConductorChatMessage[]>([
+      [
+        "w-open",
+        [
+          chatMessage({
+            text: "@⟦shot.png⟧(attachment:a1) Why is this broken?",
+            attachments: [{ id: "a1", type: "image", name: "shot.png", path: imagePath }],
+          }),
+        ],
+      ],
+    ]);
+
+    const result = await syncConductorWorkspaces(fake.db, fake.appendEvent, {
+      candidates: [candidate],
+      projectIds: ["proj_1"],
+      chatMessages,
+    });
+
+    assert.deepEqual(result, { projects: 1, workstreams: 1, repaired: 0, history: 1, messages: 1 });
+    const payload = fake.appended[1]?.payload as {
+      text: string;
+      attachments: Array<{ name: string; mimeType: string }>;
+    };
+    assert.equal(payload.text, "Why is this broken?");
+    assert.equal(payload.attachments.length, 1);
+    assert.equal(payload.attachments[0]?.name, "shot.png");
+    assert.equal(payload.attachments[0]?.mimeType, "image/png");
+    assert.equal(fake.attachmentInserts.length, 1);
+    assert.equal(fake.attachmentInserts[0]?.[4], "shot.png");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("syncConductorWorkspaces backfills images into an already imported transcript", async () => {
+  const dir = await mkdtemp(path.join(process.cwd(), ".tmp-conductor-backfill-"));
+  const imagePath = path.join(dir, "shot.png");
+  await writeFile(imagePath, Buffer.from(PNG_1X1, "base64"));
+  try {
+    const candidate = syncCandidate();
+    const rawText = "@⟦shot.png⟧(attachment:a1) Why is this broken?";
+    const fake = fakeSyncDb([{ id: "proj_1", external_id: "repo-1", repo_id: "repo_1" }], {
+      workstreams: [
+        {
+          id: "ws_w-open",
+          external_id: "w-open",
+          title: "warsaw-v2",
+          branch: "scroll-to-bottom-btn",
+          status: "running",
+          external_path: "/tmp/admin-ui/warsaw-v2",
+        },
+      ],
+      events: new Set(["w-open"]),
+      importedChat: new Set(["w-open"]),
+      eventRows: [
+        {
+          seq: 5,
+          workstream_id: "ws_w-open",
+          type: "user.message",
+          payload: { text: rawText, attachments: [] },
+        },
+      ],
+    });
+    const chatMessages = new Map<string, ConductorChatMessage[]>([
+      [
+        "w-open",
+        [
+          chatMessage({
+            text: rawText,
+            attachments: [{ id: "a1", type: "image", name: "shot.png", path: imagePath }],
+          }),
+        ],
+      ],
+    ]);
+
+    const result = await syncConductorWorkspaces(fake.db, fake.appendEvent, {
+      candidates: [candidate],
+      projectIds: ["proj_1"],
+      chatMessages,
+    });
+
+    assert.equal(result.messages, 1);
+    assert.equal(fake.attachmentInserts.length, 1);
+    const repaired = fake.eventRows[0]?.payload as {
+      text: string;
+      attachments: Array<{ name: string }>;
+    };
+    assert.equal(repaired.text, "Why is this broken?");
+    assert.equal(repaired.attachments.length, 1);
+    assert.equal(repaired.attachments[0]?.name, "shot.png");
+
+    // The marker is gone, so the next sync does not insert the image twice.
+    const again = await syncConductorWorkspaces(fake.db, fake.appendEvent, {
+      candidates: [candidate],
+      projectIds: ["proj_1"],
+      chatMessages,
+    });
+    assert.equal(again.messages, 0);
+    assert.equal(fake.attachmentInserts.length, 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("syncConductorWorkspaces backfills chat for workspaces imported without it", async () => {

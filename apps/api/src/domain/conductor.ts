@@ -1,17 +1,26 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type {
-  ConductorChangeSummary,
-  ConductorImportStatus,
-  ConductorProjectCandidate,
-  ConductorSessionSummary,
-  ConductorWorkspaceSummary,
-  EventInput,
-  WorkstreamStatus,
+import {
+  MAX_ATTACHMENTS,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENT_TOTAL_BYTES,
+  parseAttachmentMentions,
+  stripAttachmentMentions,
+  type AttachmentMention,
+  type AttachmentRef,
+  type ConductorChangeSummary,
+  type ConductorImportStatus,
+  type ConductorProjectCandidate,
+  type ConductorSessionSummary,
+  type ConductorWorkspaceSummary,
+  type EventInput,
+  type WorkstreamStatus,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
+import { attachmentRefs, insertAttachments, prepareAttachments, type PreparedAttachment } from "./attachments";
 import { newId } from "./ids";
 import { slugify } from "./slug";
 
@@ -539,6 +548,16 @@ export function conductorWorkstreamStatus(
   return hasChanges === false ? "backlog" : "running";
 }
 
+/** One attachment Conductor recorded for a message, before Autopilot reads it. */
+export interface ConductorChatAttachment {
+  id: string;
+  /** Conductor's own kind: `image`, `text`, or a MIME type in newer builds. */
+  type: string;
+  name: string;
+  /** Absolute path to the file in Conductor's workspace, when it still exists. */
+  path: string | null;
+}
+
 /** One message from a Conductor session, before it is adopted into the event log. */
 export interface ConductorChatMessage {
   id: string;
@@ -546,6 +565,8 @@ export interface ConductorChatMessage {
   role: "user" | "assistant";
   text: string;
   createdAt: string | null;
+  /** Attachments Conductor linked to this message. */
+  attachments?: ConductorChatAttachment[];
 }
 
 function findColumn(columns: Map<string, string>, aliases: string[]): string | null {
@@ -629,6 +650,83 @@ function conductorChatMessage(row: Row): ConductorChatMessage | null {
     text,
     createdAt: firstText(row.created_at),
   };
+}
+
+/**
+ * Read the attachments Conductor linked to the given messages.
+ *
+ * Conductor stores the image beside the workspace and only keeps a path in its
+ * catalog; the path may already be gone when a workspace has been deleted. The
+ * caller decides whether a missing file is fatal (it is not: the message text
+ * still carries the readable mention).
+ */
+async function readConductorMessageAttachments(
+  dbPath: string,
+  messageIds: string[],
+): Promise<Map<string, ConductorChatAttachment[]>> {
+  const result = new Map<string, ConductorChatAttachment[]>();
+  const ids = [...new Set(messageIds.filter(Boolean))];
+  if (ids.length === 0) return result;
+
+  let info: Row[];
+  try {
+    info = await readSqliteRows(dbPath, "pragma table_info(attachments)");
+  } catch {
+    return result;
+  }
+  const columns = workspaceColumns(info);
+  const idCol = findColumn(columns, ["id", "attachment_id", "attachmentid"]);
+  const messageCol = findColumn(columns, [
+    "session_message_id",
+    "sessionmessageid",
+    "message_id",
+    "messageid",
+  ]);
+  if (!idCol || !messageCol) return result;
+
+  const nameCol = findColumn(columns, ["original_name", "originalname", "name", "filename", "file_name"]);
+  const typeCol = findColumn(columns, ["type", "kind", "mime_type", "mimetype"]);
+  const pathCol = findColumn(columns, ["path", "file_path", "filepath", "local_path", "localpath"]);
+  const draftCol = findColumn(columns, ["is_draft", "isdraft"]);
+
+  const select = [
+    `${quoteIdentifier(messageCol)} as message_id`,
+    `${quoteIdentifier(idCol)} as id`,
+    `${typeCol ? quoteIdentifier(typeCol) : "null"} as type`,
+    `${nameCol ? quoteIdentifier(nameCol) : "null"} as name`,
+    `${pathCol ? quoteIdentifier(pathCol) : "null"} as path`,
+  ].join(", ");
+  const draftFilter = draftCol ? `and coalesce(${quoteIdentifier(draftCol)}, 0) = 0` : "";
+
+  for (const chunk of chunked(ids, 200)) {
+    const messageList = chunk.map(sqlString).join(", ");
+    let rows: Row[];
+    try {
+      rows = await readSqliteRows(
+        dbPath,
+        `select ${select} from "attachments"
+          where ${quoteIdentifier(messageCol)} in (${messageList}) ${draftFilter}`,
+      );
+    } catch {
+      // An older catalog may have the table but not the optional columns.
+      continue;
+    }
+    for (const row of rows) {
+      const messageId = firstText(row.message_id);
+      const id = firstText(row.id);
+      if (!messageId || !id) continue;
+      const name = firstText(row.name, path.basename(firstText(row.path) ?? ""), id) ?? id;
+      const list = result.get(messageId) ?? [];
+      list.push({
+        id,
+        type: (firstText(row.type) ?? "image").toLowerCase(),
+        name,
+        path: firstText(row.path),
+      });
+      result.set(messageId, list);
+    }
+  }
+  return result;
 }
 
 /**
@@ -735,7 +833,145 @@ export async function readConductorChatMessages(
       return (firstSeen.get(a.id) ?? 0) - (firstSeen.get(b.id) ?? 0);
     });
   }
+
+  // Attachment metadata is optional: an old catalog that predates images still
+  // imports its text, and a message with a missing file still imports as text.
+  try {
+    const attachments = await readConductorMessageAttachments(
+      dbPath,
+      [...result.values()].flatMap((list) => list.map((message) => message.id)),
+    );
+    for (const list of result.values()) {
+      for (const message of list) {
+        const linked = attachments.get(message.id);
+        if (linked?.length) message.attachments = linked;
+      }
+    }
+  } catch {
+    /* text-only transcript */
+  }
   return result;
+}
+
+/** MIME types Conductor can store as `type: image`; used when it has no MIME. */
+const IMAGE_EXTENSION_MIME: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".avif": "image/avif",
+};
+
+/**
+ * Identify an image from its bytes rather than trusting a filename.
+ *
+ * Conductor's attachment table records the kind, but a renamed or truncated
+ * file must not become a broken image in the timeline. The extension is only a
+ * fallback for formats whose magic number is not recognised.
+ */
+function imageMimeType(data: Buffer, name: string): string | null {
+  const ascii = (start: number, end: number) => data.subarray(start, end).toString("latin1");
+  if (data.length >= 8 && data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    return "image/png";
+  }
+  if (data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return "image/jpeg";
+  if (data.length >= 6 && (ascii(0, 6) === "GIF87a" || ascii(0, 6) === "GIF89a")) return "image/gif";
+  if (data.length >= 12 && ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return "image/webp";
+  if (data.length >= 12 && ascii(4, 8) === "ftyp" && ["avif", "avis"].includes(ascii(8, 12))) {
+    return "image/avif";
+  }
+  return IMAGE_EXTENSION_MIME[path.extname(name).toLowerCase()] ?? null;
+}
+
+function sourceAttachmentForMention(
+  mention: AttachmentMention,
+  sources: ConductorChatAttachment[],
+): ConductorChatAttachment | null {
+  if (mention.attachmentId) {
+    const byId = sources.find((attachment) => attachment.id === mention.attachmentId);
+    if (byId) return byId;
+  }
+  const exact = sources.find((attachment) => attachment.name === mention.name);
+  if (exact) return exact;
+  const lower = mention.name.toLowerCase();
+  return sources.find((attachment) => attachment.name.toLowerCase() === lower) ?? null;
+}
+
+/** A user message made safe to replay, with the images it referenced read from disk. */
+export interface PreparedConductorChat {
+  /** Text with resolved mentions removed and unresolved ones kept readable. */
+  text: string;
+  /** Images to store as Autopilot attachments. */
+  prepared: PreparedAttachment[];
+}
+
+/**
+ * Read the images a Conductor user message mentioned, so the transcript can
+ * show the picture rather than the `@⟦…⟧` marker.
+ *
+ * Conductor records every attachment twice: a row in `attachments` and an
+ * `@⟦name⟧(attachment:id)` mention in the message text. The rows are wanted
+ * here because the text alone carries no bytes. A file that has since been
+ * deleted is not fatal; the mention degrades to its filename.
+ */
+export async function prepareConductorChatAttachments(
+  message: ConductorChatMessage,
+): Promise<PreparedConductorChat> {
+  const mentions = parseAttachmentMentions(message.text);
+  const sources = message.attachments ?? [];
+  const prepared: PreparedAttachment[] = [];
+  const resolved = new Set<string>();
+  let totalBytes = 0;
+
+  for (const mention of mentions) {
+    if (prepared.length >= MAX_ATTACHMENTS) break;
+    const source = sourceAttachmentForMention(mention, sources);
+    if (!source || resolved.has(source.id)) continue;
+    const type = source.type.trim().toLowerCase();
+    if (type && type !== "image" && !type.startsWith("image/")) continue;
+    if (!source.path) continue;
+
+    let size: number;
+    try {
+      size = (await stat(source.path)).size;
+    } catch {
+      continue;
+    }
+    if (size <= 0 || size > MAX_ATTACHMENT_BYTES) continue;
+    if (totalBytes + size > MAX_ATTACHMENT_TOTAL_BYTES) break;
+
+    let data: Buffer;
+    try {
+      data = await readFile(source.path);
+    } catch {
+      continue;
+    }
+    const mimeType = imageMimeType(data, source.name);
+    if (!mimeType) continue;
+
+    try {
+      const [candidate] = prepareAttachments([
+        { name: source.name, mimeType, data: data.toString("base64") },
+      ]);
+      if (!candidate) continue;
+      prepared.push(candidate);
+      resolved.add(source.id);
+      totalBytes += candidate.size;
+    } catch {
+      // Keep the rest of the transcript: one oversized or malformed image must
+      // not fail the whole workspace import.
+    }
+  }
+
+  const text = stripAttachmentMentions(message.text, (mention) => {
+    if (resolved.size === 0) return `@${mention.name}`;
+    const source = sourceAttachmentForMention(mention, sources);
+    if (source && resolved.has(source.id)) return "";
+    return `@${mention.name}`;
+  });
+
+  return { text, prepared };
 }
 
 function remoteParts(remoteUrl: string | null): { host: string; path: string } | null {
@@ -1062,16 +1298,25 @@ function sameImportedStats(
  * use, so the timeline needs no special case. Imported history has no
  * Autopilot run, which is why message events allow a missing runId.
  */
-export function conductorChatEvents(messages: ConductorChatMessage[]): EventInput[] {
+export function conductorChatEvents(
+  messages: ConductorChatMessage[],
+  prepared?: Map<string, PreparedConductorChat>,
+): EventInput[] {
   const events: EventInput[] = [];
   for (const message of messages) {
-    const text = message.text.trim();
-    if (!text) continue;
+    const ready = prepared?.get(message.id);
+    // A caller that could not prepare images still gets readable text rather
+    // than a raw `@⟦…⟧(attachment:…)` marker.
+    const text = (ready?.text ?? stripAttachmentMentions(message.text, (mention) => `@${mention.name}`)).trim();
+    const attachments = ready ? attachmentRefs(ready.prepared) : [];
+    // An image-only prompt is still a prompt; dropping it would hide both the
+    // message and the screenshot it carried.
+    if (!text && (message.role !== "user" || attachments.length === 0)) continue;
     events.push(
       message.role === "user"
         ? {
             type: "user.message",
-            payload: { text, attachments: [] },
+            payload: { text, attachments },
             createdAt: message.createdAt ?? undefined,
           }
         : {
@@ -1099,6 +1344,112 @@ async function loadConductorChat(workspaceIds: string[]): Promise<Map<string, Co
     );
     return new Map();
   }
+}
+
+/**
+ * Store the images prepared for a transcript.
+ *
+ * Imported chat has no task or run, so the workstream is the only scope. That
+ * is enough for the timeline to serve them and for a later follow-up run to
+ * keep the images it references.
+ */
+async function insertPreparedChatAttachments(
+  db: Db,
+  workstreamId: string,
+  prepared: Map<string, PreparedConductorChat> | undefined,
+): Promise<void> {
+  if (!prepared) return;
+  for (const message of prepared.values()) {
+    if (message.prepared.length === 0) continue;
+    await insertAttachments(db, message.prepared, { workstreamId });
+  }
+}
+
+/** An event payload that may arrive as JSONB object or JSON text. */
+function eventPayload(value: unknown): Row {
+  if (value && typeof value === "object") return value as Row;
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      return parsed && typeof parsed === "object" ? (parsed as Row) : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+/**
+ * Add the images to a transcript that was imported before image support.
+ *
+ * The event is the same conversation the user already sees, so it is repaired
+ * in place rather than replayed: appending a second copy would duplicate the
+ * prompt. Only events still containing Conductor's marker are touched, which
+ * makes a repeated sync a no-op.
+ */
+async function backfillConductorChatImages(
+  db: Db,
+  workstreamId: string,
+  messages: ConductorChatMessage[],
+  prepared: Map<string, PreparedConductorChat>,
+): Promise<number> {
+  if (prepared.size === 0) return 0;
+
+  const rows = await db.rows<Row>(
+    `select seq, payload from events
+      where workstream_id = $1 and actor_id = 'system:conductor' and type = 'user.message'
+      order by seq asc`,
+    [workstreamId],
+  );
+  const byText = new Map<string, Row[]>();
+  for (const row of rows) {
+    const payload = eventPayload(row.payload);
+    const text = String(payload.text ?? "");
+    if (!text) continue;
+    const list = byText.get(text) ?? [];
+    list.push({ ...row, payload });
+    byText.set(text, list);
+  }
+
+  let updated = 0;
+  for (const message of messages) {
+    if (message.role !== "user") continue;
+    const ready = prepared.get(message.id);
+    if (!ready) continue;
+    const match = byText.get(message.text)?.shift();
+    if (!match) continue;
+
+    if (ready.prepared.length > 0) {
+      await insertAttachments(db, ready.prepared, { workstreamId });
+    }
+    const payload = {
+      ...match.payload,
+      text: ready.text,
+      attachments: attachmentRefs(ready.prepared),
+    };
+    await db.rows(`update events set payload = $2::jsonb where seq = $1`, [
+      match.seq,
+      JSON.stringify(payload),
+    ]);
+    updated += 1;
+  }
+  return updated;
+}
+
+/**
+ * Read the image files for one workspace's transcript before opening the
+ * transaction. Reading them inside would hold the transaction on disk I/O.
+ */
+async function prepareConductorChat(
+  messages: ConductorChatMessage[] | undefined,
+): Promise<Map<string, PreparedConductorChat>> {
+  const prepared = new Map<string, PreparedConductorChat>();
+  for (const message of messages ?? []) {
+    if (message.role !== "user") continue;
+    if (parseAttachmentMentions(message.text).length === 0) continue;
+    prepared.set(message.id, await prepareConductorChatAttachments(message));
+  }
+  return prepared;
 }
 
 /**
@@ -1215,18 +1566,33 @@ export async function syncConductorWorkspaces(
               exists(select 1 from events e
                       where e.workstream_id = w.id
                         and e.actor_id = 'system:conductor'
-                        and e.type in ('user.message', 'agent.message')) as has_imported_chat
+                        and e.type in ('user.message', 'agent.message')) as has_imported_chat,
+              exists(select 1 from events e
+                      where e.workstream_id = w.id
+                        and e.actor_id = 'system:conductor'
+                        and e.type = 'user.message'
+                        and e.payload::text like '%⟦%') as has_unresolved_images
          from workstreams w
         where w.external_source = 'conductor' and w.external_id is not null`,
     );
+    // A transcript imported before image support still has raw markers. Read
+    // it once more so the backfill can attach the images; after that update the
+    // marker is gone and every later boot skips the catalog again.
     const skip = new Set(
       known
-        .filter((row) => row.has_runs || row.has_imported_chat)
+        .filter((row) => row.has_runs || (row.has_imported_chat && !row.has_unresolved_images))
         .map((row) => String(row.external_id)),
     );
     chatWorkspaceIds = workspaceIds.filter((id) => !skip.has(id));
   }
   const chatMessages = options.chatMessages ?? (await loadConductorChat([...new Set(chatWorkspaceIds)]));
+  const chatWorkspaceSet = new Set(chatWorkspaceIds);
+  const preparedChat = new Map<string, Map<string, PreparedConductorChat>>();
+  for (const [workspaceId, messages] of chatMessages) {
+    if (!chatWorkspaceSet.has(workspaceId)) continue;
+    const prepared = await prepareConductorChat(messages);
+    if (prepared.size > 0) preparedChat.set(workspaceId, prepared);
+  }
 
   const pending: Array<{ workstreamId: string; events: EventInput[] }> = [];
   let projects = 0;
@@ -1268,7 +1634,12 @@ export async function syncConductorWorkspaces(
                 exists(select 1 from events e
                         where e.workstream_id = w.id
                           and e.actor_id = 'system:conductor'
-                          and e.type in ('user.message', 'agent.message')) as has_imported_chat
+                          and e.type in ('user.message', 'agent.message')) as has_imported_chat,
+                exists(select 1 from events e
+                        where e.workstream_id = w.id
+                          and e.actor_id = 'system:conductor'
+                          and e.type = 'user.message'
+                          and e.payload::text like '%⟦%') as has_unresolved_images
            from workstreams w
           where w.project_id = $1 and w.external_source = 'conductor'`,
         [project.id],
@@ -1281,7 +1652,7 @@ export async function syncConductorWorkspaces(
         const branch = workspace.branch || workspace.id;
         const baseBranch = workspace.baseBranch || candidate.defaultBranch;
         const current = existing.get(workspace.id);
-        const chat = conductorChatEvents(chatMessages.get(workspace.id) ?? []);
+        const preparedMessages = preparedChat.get(workspace.id);
         const session = sessions.get(workspace.id) ?? workspace.session ?? null;
         const changes = workspaceChanges.get(workspace.id) ?? workspace.changes ?? null;
         const effective: ConductorWorkspaceSummary = { ...workspace, session, changes };
@@ -1303,6 +1674,15 @@ export async function syncConductorWorkspaces(
           // A branch that already has runs has its own history; never splice
           // Conductor's transcript into it.
           if (hasRuns) continue;
+
+          if (hasImportedChat && current.has_unresolved_images && preparedMessages) {
+            messages += await backfillConductorChatImages(
+              tx,
+              String(current.id),
+              chatMessages.get(workspace.id) ?? [],
+              preparedMessages,
+            );
+          }
 
           const events: EventInput[] = [];
           // Only rows exactly as the first importer left them are repaired:
@@ -1348,9 +1728,16 @@ export async function syncConductorWorkspaces(
             history += 1;
             events.push(event);
           }
-          if (!hasImportedChat && chat.length > 0) {
-            events.push(...chat);
-            messages += chat.length;
+          if (!hasImportedChat) {
+            const chat = conductorChatEvents(
+              chatMessages.get(workspace.id) ?? [],
+              preparedMessages,
+            );
+            if (chat.length > 0) {
+              await insertPreparedChatAttachments(tx, String(current.id), preparedMessages);
+              events.push(...chat);
+              messages += chat.length;
+            }
           }
           if (events.length > 0) pending.push({ workstreamId: String(current.id), events });
           continue;
@@ -1383,6 +1770,10 @@ export async function syncConductorWorkspaces(
         if (inserted.length === 0) continue;
         workstreams += 1;
         history += 1;
+        const chat = conductorChatEvents(chatMessages.get(workspace.id) ?? [], preparedMessages);
+        if (chat.length > 0) {
+          await insertPreparedChatAttachments(tx, String(inserted[0]!.id), preparedMessages);
+        }
         messages += chat.length;
         pending.push({
           workstreamId: String(inserted[0]!.id),
