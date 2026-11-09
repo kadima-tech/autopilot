@@ -190,6 +190,8 @@ export interface UiState {
   harnesses: HarnessView[];
   providers: ProviderStatus[];
   connection: "connecting" | "live" | "reconnecting";
+  /** Last main-thread stall seen by the frame monitor, for diagnosis. */
+  uiStall?: { ms: number; view: string; at: number } | null;
   /** Engineering, Planning, or the portfolio of projects. */
   view: "workspace" | "board" | "projects";
   selectedId: string | null;
@@ -300,13 +302,22 @@ class EventLog {
 
   getSnapshot = () => this.events;
 
+  private notifyScheduled = false;
+
   append(event: StoredEvent): boolean {
     // SSE replays are seq-ordered; an old seq is a duplicate from a reconnect.
     if (event.seq <= this.lastSeq) return false;
     this.lastSeq = event.seq;
     this.events = [...this.events, event];
     if (this.events.length > MAX_EVENTS) this.events = this.events.slice(-MAX_EVENTS);
-    for (const fn of this.listeners) fn();
+    // A streaming run emits many events per frame; notify once per frame so the
+    // timeline re-renders at display rate instead of once per event.
+    if (this.notifyScheduled) return true;
+    this.notifyScheduled = true;
+    scheduleFrame(() => {
+      this.notifyScheduled = false;
+      for (const fn of this.listeners) fn();
+    });
     return true;
   }
 
@@ -591,7 +602,7 @@ export class Store {
     this.boardRefreshTimer = setTimeout(() => {
       this.boardRefreshTimer = null;
       void this.refreshProjectTasks();
-    }, 400);
+    }, 1500);
   }
 
   setProjectFilters(patch: Partial<ProjectFilters>) {

@@ -2914,3 +2914,15 @@ a.pr-link:hover { text-decoration: underline; }
   .projects-controls { width: 100%; }
   .project-detail-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* A main-thread stall is the difference between "slow" and "unresponsive". */
+.stall-chip {
+  border: 1px solid var(--amber);
+  color: var(--amber);
+  background: transparent;
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 10.5px;
+  letter-spacing: 0.2px;
+  cursor: pointer;
+}

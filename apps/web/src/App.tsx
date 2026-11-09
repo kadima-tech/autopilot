@@ -325,6 +325,15 @@ export function App() {
           {state.connection === "live" ? "live" : state.connection === "connecting" ? "connecting" : "reconnecting"}
         </span>
         <CursorStatus />
+        {state.uiStall && (
+          <button
+            className="stall-chip"
+            title={`The main thread was blocked for ${state.uiStall.ms}ms in the ${state.uiStall.view} view. This is why clicks stopped responding.`}
+            onClick={() => store.set({ uiStall: null })}
+          >
+            ui stalled {state.uiStall.ms}ms
+          </button>
+        )}
         <span className="grow" />
         <span>
           {online} runtime{online === 1 ? "" : "s"} online
