@@ -145,7 +145,14 @@ export function project(events: StoredEvent[]): Projection {
         imported = true;
         if (typeof p.status === "string") {
           const parsed = WorkstreamStatus.safeParse(p.status);
-          importedStatus = parsed.success ? parsed.data : null;
+          // "in_progress" is a retired value from older import events. It stays
+          // parseable so a rebuild never drops the status, but the live status is
+          // "running" because that is the one active state Autopilot exposes.
+          importedStatus = parsed.success
+            ? parsed.data === "in_progress"
+              ? "running"
+              : parsed.data
+            : null;
         }
         if (p.stats && typeof p.stats === "object") {
           importedStats = p.stats as Partial<WorkstreamStats>;
@@ -223,10 +230,10 @@ export function project(events: StoredEvent[]): Projection {
   // be mergeable, but the workstream's actual state is the run waiting to start.
   //
   // With no run at all, an imported workstream keeps the source tool's status
-  // (backlog, in progress, in review, done, canceled). Older import events
-  // predate this field; in progress is the honest fallback because the branch
-  // already exists and may already contain work.
-  let status: WorkstreamStatus = imported ? (importedStatus ?? "in_progress") : "queued";
+  // (backlog, running, in review, done, canceled). The retired "in_progress"
+  // value is normalized to "running" above; running is also the honest fallback
+  // because the branch already exists and may already contain work.
+  let status: WorkstreamStatus = imported ? (importedStatus ?? "running") : "queued";
   if (integrated) status = "done";
   else if (attentions.length > 0) status = "needs_action";
   else if (some("running") || some("leased")) status = "running";

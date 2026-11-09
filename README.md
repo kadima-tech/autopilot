@@ -203,9 +203,10 @@ and total workspace counts so "actively working on" is useful immediately. Each
 open/unarchived Conductor workspace is also imported as an Autopilot workstream,
 so opening the project shows the work that already exists in Conductor instead of
 an empty list. An imported workspace records a `workstream.imported` entry in its
-activity and keeps Conductor's own stage: **Backlog** when nothing has been
-created in the branch yet, **In progress** when it has work, **Ready for review**
-for `in-review`, **Merged/Done** for `done`, and **Cancelled** for `canceled`.
+activity and translates Conductor's stage into Autopilot's: **Backlog** when
+nothing has been created in the branch yet, **Running** when it has work,
+**Ready for review** for `in-review`, **Merged/Done** for `done`, and
+**Cancelled** for `canceled`.
 Its Conductor chat transcript is replayed into the timeline as user and assistant
 messages, and the active session's harness and model are carried over so the
 first follow-up continues with the same tools rather than a cold default. The

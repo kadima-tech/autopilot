@@ -160,7 +160,7 @@ color alone**, and **model and project are secondary metadata on the row** — s
 context is visible without switching tabs.
 
 Branches adopted from Conductor appear in `Backlog` when nothing has been created
-in the branch yet, and in `In Progress` when Conductor reports work but no
+in the branch yet, and in `Running` when Conductor reports work but no
 Autopilot run is live. Their source status (backlog, in progress, in review,
 done, canceled) is part of the import event, not a single `Imported` placeholder.
 

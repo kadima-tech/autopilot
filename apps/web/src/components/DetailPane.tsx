@@ -40,7 +40,6 @@ type Tab = "activity" | "diff" | "plan" | "terminal" | "details";
 const STATUS_LABEL: Record<string, string> = {
   backlog: "Backlog",
   queued: "Queued",
-  in_progress: "In progress",
   running: "Running",
   needs_action: "Needs action",
   ready_for_review: "Ready for review",

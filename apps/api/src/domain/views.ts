@@ -301,7 +301,7 @@ export async function listProjectViews(db: Db): Promise<ProjectView[]> {
             (select r.provider from repos r where r.project_id = p.id order by r.created_at asc limit 1) as provider,
             (select count(*)::int from workstreams w
               where w.project_id = p.id and w.archived = false
-                and w.status in ('queued','in_progress','running','needs_action','ready_for_review','ready_to_merge')) as active_workstreams
+                and w.status in ('queued','running','needs_action','ready_for_review','ready_to_merge')) as active_workstreams
        from projects p
       order by p.sort_order asc, p.created_at asc`,
   );

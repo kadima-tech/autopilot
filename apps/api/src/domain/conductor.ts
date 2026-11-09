@@ -513,8 +513,11 @@ export async function readConductorWorkspaceChanges(
  * Translate Conductor's workspace status into an Autopilot one.
  *
  * Conductor's list has four stages (backlog, in progress, in review, done) plus
- * canceled. "Backlog" is also what an in-progress workspace is when its branch
- * has no change yet: nothing is waiting to run, so "queued" would be a lie.
+ * canceled. Its "in progress" stage maps to Autopilot's "running", which is the
+ * one active state whether an Autopilot run is live or the imported branch
+ * already has changes. "Backlog" is also what an in-progress workspace is when
+ * its branch has no change yet: nothing is waiting to run, so "queued" would be
+ * a lie.
  */
 export function conductorWorkstreamStatus(
   status: string | null | undefined,
@@ -525,7 +528,7 @@ export function conductorWorkstreamStatus(
 
   if (value === "backlog") return "backlog";
   if (value === "in-progress" || value === "inprogress" || value === "active" || value === "ready") {
-    return hasChanges === false ? "backlog" : "in_progress";
+    return hasChanges === false ? "backlog" : "running";
   }
   if (value === "in-review" || value === "inreview" || value === "review") return "ready_for_review";
   if (value === "done" || value === "completed" || value === "merged") return "done";
@@ -533,7 +536,7 @@ export function conductorWorkstreamStatus(
   if (value === "queued" || value === "scheduled") return "queued";
   if (value === "failed" || value === "error") return "failed";
   // Unknown source vocabulary: fall back to what the checkout actually shows.
-  return hasChanges === false ? "backlog" : "in_progress";
+  return hasChanges === false ? "backlog" : "running";
 }
 
 /** One message from a Conductor session, before it is adopted into the event log. */

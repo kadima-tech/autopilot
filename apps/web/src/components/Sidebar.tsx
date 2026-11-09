@@ -15,7 +15,6 @@ interface Props {
 const GROUP_LABEL: Record<GroupKey, string> = {
   needs_action: "Needs Action",
   running: "Running",
-  in_progress: "In Progress",
   backlog: "Backlog",
   ready: "Review & Merge",
   queued: "Queued",
@@ -145,7 +144,6 @@ export function Sidebar({ state, workstreams }: Props) {
   }
 
   const running = workstreams.filter((w) => w.status === "running");
-  const inProgress = workstreams.filter((w) => w.status === "in_progress");
   const backlog = workstreams.filter((w) => w.status === "backlog");
   const ready = workstreams.filter((w) => w.status === "ready_to_merge" || w.status === "ready_for_review");
   const queued = workstreams.filter((w) => w.status === "queued");
@@ -169,7 +167,6 @@ export function Sidebar({ state, workstreams }: Props) {
   const counts: Record<GroupKey, number> = {
     needs_action: attentionRows.length,
     running: running.length,
-    in_progress: inProgress.length,
     backlog: backlog.length,
     ready: ready.length,
     queued: queued.length,
@@ -317,30 +314,10 @@ export function Sidebar({ state, workstreams }: Props) {
           {groupHead("running")}
           {state.groups.running && (
             <div className="rows">
-              {running.length === 0 && <div className="empty-note">No agents running.</div>}
+              {running.length === 0 && <div className="empty-note">Nothing running.</div>}
               {running.map((ws) => (
                 <Row key={ws.id} selected={state.selectedId === ws.id} onClick={() => select(ws.id)}>
                   <span className="status-dot green" />
-                  <span className="row-body">
-                    <span className="row-title">{ws.title}</span>
-                    <span className="row-sub">
-                      {shortModel(ws.latestRun?.model ?? null)} · {projectName(ws.projectId)}
-                    </span>
-                  </span>
-                </Row>
-              ))}
-            </div>
-          )}
-        </section>
-
-        <section className="group">
-          {groupHead("in_progress")}
-          {state.groups.in_progress && (
-            <div className="rows">
-              {inProgress.length === 0 && <div className="empty-note">Nothing in progress.</div>}
-              {inProgress.map((ws) => (
-                <Row key={ws.id} selected={state.selectedId === ws.id} onClick={() => select(ws.id)}>
-                  <span className="status-dot amber" />
                   <span className="row-body">
                     <span className="row-title">{ws.title}</span>
                     <span className="row-sub">

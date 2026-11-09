@@ -282,6 +282,10 @@ export const MIGRATIONS: string[] = [
   `alter table workstreams add column if not exists external_id text`,
   `create unique index if not exists projects_external_idx on projects (external_source, external_id)`,
   `create unique index if not exists workstreams_external_idx on workstreams (external_source, external_id)`,
+  // "Running" absorbed the retired "in_progress" state. Normalize rows written
+  // before the projection rebuild replays their import events, so no legacy row
+  // is stranded outside every status filter.
+  `update workstreams set status = 'running' where status = 'in_progress'`,
   `alter table leases add column if not exists tool_token text`,
   // Last provider reading for a linked change request. Mergeability is external
   // state, so it is cached rather than derived from the event log.

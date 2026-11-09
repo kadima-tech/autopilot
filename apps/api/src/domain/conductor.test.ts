@@ -637,13 +637,13 @@ test("syncConductorWorkspaces imports open workspaces idempotently", async () =>
     "proj_1",
     "repo_1",
     "warsaw-v2",
-    "in_progress",
+    "running",
     "scroll-to-bottom-btn",
     "main",
     "w-open",
   ]);
-  // An imported branch has no run waiting: its honest state is "in progress".
-  assert.equal(fake.workstreams.get("w-open")?.status, "in_progress");
+  // An imported branch with changes is running, even before Autopilot runs on it.
+  assert.equal(fake.workstreams.get("w-open")?.status, "running");
   // The import itself is the first history entry.
   assert.deepEqual(fake.appended, [
     {
@@ -656,7 +656,7 @@ test("syncConductorWorkspaces imports open workspaces idempotently", async () =>
         branch: "scroll-to-bottom-btn",
         baseBranch: "main",
         state: "ready",
-        status: "in_progress",
+        status: "running",
         adapter: null,
         harness: null,
         model: null,
@@ -702,7 +702,7 @@ test("syncConductorWorkspaces repairs workspaces imported before history was rec
   assert.deepEqual(result, { projects: 1, workstreams: 0, repaired: 1, history: 1, messages: 0 });
   const repaired = fake.workstreams.get("w-open")!;
   assert.equal(repaired.branch, "scroll-to-bottom-btn");
-  assert.equal(repaired.status, "in_progress");
+  assert.equal(repaired.status, "running");
   assert.equal(fake.inserts.length, 0);
   assert.equal(fake.appended.length, 1);
 
@@ -768,7 +768,7 @@ test("syncConductorWorkspaces repairs a row even if Conductor archived the works
   });
 
   assert.deepEqual(result, { projects: 1, workstreams: 0, repaired: 1, history: 1, messages: 0 });
-  assert.equal(fake.workstreams.get("w-archived")?.status, "in_progress");
+  assert.equal(fake.workstreams.get("w-archived")?.status, "running");
   assert.deepEqual(fake.appended[0]?.payload, {
     source: "conductor",
     workspaceId: "w-archived",
@@ -776,7 +776,7 @@ test("syncConductorWorkspaces repairs a row even if Conductor archived the works
     branch: "old-experiment",
     baseBranch: "main",
     state: "archived",
-    status: "in_progress",
+    status: "running",
     adapter: null,
     harness: null,
     model: null,
@@ -853,7 +853,7 @@ test("syncConductorWorkspaces backfills chat for workspaces imported without it"
         external_id: "w-open",
         title: "warsaw-v2",
         branch: "scroll-to-bottom-btn",
-        status: "in_progress",
+        status: "running",
         external_path: "/tmp/admin-ui/warsaw-v2",
       },
     ],
@@ -917,7 +917,7 @@ test("Conductor workspace statuses become honest workstream stages", () => {
   const empty = { filesChanged: 0, additions: 0, deletions: 0 };
 
   assert.equal(conductorWorkstreamStatus("backlog", empty), "backlog");
-  assert.equal(conductorWorkstreamStatus("in-progress", changed), "in_progress");
+  assert.equal(conductorWorkstreamStatus("in-progress", changed), "running");
   // An "in progress" workspace that has not produced a change yet is backlog.
   assert.equal(conductorWorkstreamStatus("in-progress", empty), "backlog");
   assert.equal(conductorWorkstreamStatus("in-review", changed), "ready_for_review");
@@ -925,7 +925,7 @@ test("Conductor workspace statuses become honest workstream stages", () => {
   assert.equal(conductorWorkstreamStatus("canceled", empty), "cancelled");
   // Unknown source vocabulary falls back to the checkout, never "imported".
   assert.equal(conductorWorkstreamStatus("something-new", empty), "backlog");
-  assert.equal(conductorWorkstreamStatus("something-new", null), "in_progress");
+  assert.equal(conductorWorkstreamStatus("something-new", null), "running");
 });
 
 test("readConductorSessions carries the active session's harness, model and id", async () => {

@@ -16,7 +16,6 @@ import { loadPaneLayout, savePaneLayout } from "./paneLayout";
 export type GroupKey =
   | "needs_action"
   | "running"
-  | "in_progress"
   | "backlog"
   | "ready"
   | "queued"
@@ -133,7 +132,7 @@ export function filterProjects(
       const activeWorkstream = workstreams.some(
         (workstream) =>
           workstream.projectId === project.id &&
-          ["queued", "in_progress", "running", "needs_action", "ready_for_review", "ready_to_merge"].includes(workstream.status),
+          ["queued", "running", "needs_action", "ready_for_review", "ready_to_merge"].includes(workstream.status),
       );
       if (!project.active && !activeWorkstream) return false;
     }
@@ -239,7 +238,6 @@ const initial: UiState = {
   groups: {
     needs_action: true,
     running: true,
-    in_progress: true,
     backlog: true,
     ready: false,
     queued: false,
