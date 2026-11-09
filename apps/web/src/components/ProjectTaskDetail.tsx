@@ -92,6 +92,7 @@ export function ProjectTaskDetail({ state }: { state: UiState }) {
   // here, when it is actually shown.
   const fullTask = task ? (state.projectTasksFull?.[task.id] ?? null) : null;
   useEffect(() => {
+    if (task?.kind === "design") { store.openDesignTask(task.id); return; }
     if (task) void store.loadProjectTask(task.id);
   }, [task?.id]);
 

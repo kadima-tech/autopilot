@@ -19,8 +19,8 @@ export interface RunProfile {
  * so it is writable, never committed, and reclaimed with the worktree — and two
  * concurrent runs can use different configs without touching each other.
  */
-export async function applyProfile(worktree: string, profile: RunProfile, purpose?: "planning"): Promise<Record<string, string>> {
-  const dirPath=purpose==="planning"?path.join(worktree,".autopilot"):(await run("git",["rev-parse","--absolute-git-dir"],{cwd:worktree})).stdout.trim();
+export async function applyProfile(worktree: string, profile: RunProfile, purpose?: "planning" | "design"): Promise<Record<string, string>> {
+  const dirPath=purpose?path.join(worktree,".autopilot"):(await run("git",["rev-parse","--absolute-git-dir"],{cwd:worktree})).stdout.trim();
   const root = path.join(dirPath, "autopilot", "harness-config");
   const dir = profile.subdir ? path.join(root, profile.subdir) : root;
 

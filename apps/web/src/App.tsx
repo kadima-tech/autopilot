@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { DesignWorkspace } from "./components/DesignWorkspace";
+import { NewDesignDialog } from "./components/NewDesignDialog";
 import { AttentionChip } from "./components/AttentionChip";
 import { CommandPalette } from "./components/CommandPalette";
 import { HarnessPanel } from "./components/HarnessPanel";
@@ -78,6 +80,7 @@ export function App() {
     const offCommand = bridge.onCommand((command) => {
       switch (command) {
         case "new-task":
+          if (store.state.view === "design") { store.set({ designNew: true }); break; }
           store.set(
             store.state.view === "board"
               ? {
@@ -153,6 +156,7 @@ export function App() {
         store.set({ projectDialogOpen: true, projectManageId: null });
       } else if (meta && event.key.toLowerCase() === "n") {
         event.preventDefault();
+        if (store.state.view === "design") { store.set({ designNew: true }); return; }
         store.set(
           store.state.view === "board"
             ? {
@@ -175,6 +179,7 @@ export function App() {
           composerOpen: false,
           composerTaskId: null,
           projectTaskNew: false,
+          designNew: false,
           projectTaskEditId: null,
           projectDialogOpen: false,
           projectManageId: null,
@@ -207,7 +212,7 @@ export function App() {
           </button>
         ) : null}
 
-        {state.view === "workspace" || state.view === "board" ? (
+        {state.view === "workspace" || state.view === "board" || state.view === "design" ? (
           <ProjectTabs state={state} />
         ) : (
           <div className="board-topbar">
@@ -230,6 +235,8 @@ export function App() {
             >
               Engineering
             </button>
+            <button role="tab" aria-selected={state.view === "design"} data-active={state.view === "design"}
+              title="Design outputs and feedback" onClick={() => store.set({ view: "design" })}>Design</button>
             <button
               role="tab"
               aria-selected={state.view === "board"}
@@ -256,7 +263,9 @@ export function App() {
         </div>
       </header>
 
-      {state.view === "board" ? (
+      {state.view === "design" ? (
+        <DesignWorkspace state={state} />
+      ) : state.view === "board" ? (
         state.projectTaskDetailId ? (
           <ProjectTaskDetail state={state} />
         ) : (
@@ -324,6 +333,7 @@ export function App() {
         <UpdateChip />
       </footer>
 
+      {state.designNew ? <NewDesignDialog state={state} /> : null}
       {state.paletteOpen && <CommandPalette state={state} />}
       {state.composerOpen && <NewTaskDialog state={state} projectTask={composerTask} />}
       {projectTaskDialogOpen ? <ProjectTaskDialog state={state} /> : null}

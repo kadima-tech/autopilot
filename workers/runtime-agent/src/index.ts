@@ -1,5 +1,5 @@
 import os from "node:os";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile, lstat } from "node:fs/promises";
 import path from "node:path";
 import WebSocket from "ws";
 import { runAntigravity } from "./adapters/antigravity";
@@ -59,16 +59,18 @@ function send(msg: Record<string, unknown>) {
 async function handleLease(msg: any) {
   const { runId, workstreamId, leaseId, epoch, adapter, model, task, workspace, profile, tools, resumeSessionId } = msg;
   const planning = msg.purpose === "planning";
+  const design = msg.purpose === "design";
+  const prefix = design ? "design." : planning ? "planning." : "";
   const controller = new AbortController();
   active.set(runId, controller);
 
   const heartbeat = setInterval(() => {
-    send({ type: planning ? "planning.heartbeat" : "heartbeat", runId, leaseId, epoch });
+    send({ type: `${prefix}heartbeat`, runId, leaseId, epoch });
   }, HEARTBEAT_MS);
 
   const emit = (type: string, payload: Record<string, unknown>) => {
     // Preserve the worker's bounded event transport for PM and code runs alike.
-    send({ type: planning ? "planning.event" : "event", runId, leaseId, epoch, event: { type, payload: capEventPayload(type, payload) } });
+    send({ type: `${prefix}event`, runId, leaseId, epoch, event: { type, payload: capEventPayload(type, payload) } });
   };
 
   log(`lease ${runId} adapter=${adapter} worktree=${workspace?.path || "(none)"}`);
@@ -79,14 +81,14 @@ async function handleLease(msg: any) {
     if (!workspace?.path) throw new Error("control plane did not provide a worktree");
 
     let adapterTask=task;
-    if (planning) {
+    if (planning || design) {
       await mkdir(workspace.path, { recursive: true });
-      const contextPath=path.join(workspace.path,"project-context.txt");
+      const contextPath=path.join(workspace.path,design ? "design-context.txt" : "project-context.txt");
       await writePlanningContext(contextPath,task.objective);
-      adapterTask={...task,objective:`Read ${contextPath} for the current project snapshot and conversation. Respond to the latest user message. Use the planning tools for live context, board changes, and panel focus. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.`};
+      adapterTask=design ? {...task,objective:`Read ${contextPath} for the stage brief, output contract, prior artifacts and feedback. Produce this stage in design-artifact.json.`} : {...task,objective:`Read ${contextPath} for the current project snapshot and conversation. Respond to the latest user message. Use the planning tools for live context, board changes, and panel focus. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.`};
     }
     const result = await adapterFn({
-      purpose: planning ? "planning" : undefined,
+      purpose: design ? "design" : planning ? "planning" : undefined,
       runId,
       workstreamId,
       worktree: workspace.path,
@@ -104,12 +106,19 @@ async function handleLease(msg: any) {
       log,
     });
 
-    send({ type: planning ? "planning.complete" : "complete", runId, leaseId, epoch, status: "completed", summary: result.summary });
+    let artifact: unknown;
+    if (design) {
+      const artifactPath = path.join(workspace.path, "design-artifact.json");
+      const info = await lstat(artifactPath);
+      if (!info.isFile() || info.size > 3 * 1024 * 1024) throw new Error("The design artifact must be a JSON file under 3 MB.");
+      artifact = JSON.parse(await readFile(artifactPath, "utf8"));
+    }
+    send({ type: `${prefix}complete`, runId, leaseId, epoch, status: "completed", summary: result.summary, ...(design ? { artifact } : {}) });
     log(`completed ${runId}`);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     send({
-      type: planning ? "planning.complete" : "complete",
+      type: `${prefix}complete`,
       runId,
       leaseId,
       epoch,

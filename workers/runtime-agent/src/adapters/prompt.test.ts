@@ -63,3 +63,13 @@ test("no run tools means neither hand-off is advertised", () => {
   assert.equal(prompt.includes("autopilot image add"), false);
   assert.equal(prompt.includes("autopilot pr open"), false);
 });
+
+
+test("design prompts describe artifact work without the engineering PR lifecycle", () => {
+  const ctx = { purpose: "design" as const, task: { title: "Design checkout", objective: "Explore three directions", risk: "low" } };
+  assert.match(buildSystemPrompt(ctx), /design agent in Autopilot Design/);
+  const prompt = buildPrompt(ctx);
+  assert.match(prompt, /design-artifact.json/);
+  assert.match(prompt, /Explore three directions/);
+  assert.doesNotMatch(prompt, /autopilot pr open|git commit/);
+});

@@ -28,8 +28,7 @@ function statusTone(task: ProjectTaskSummary): string {
  *
  * It is not a second board or a second review store: it is a filtered index
  * over the same ticket data (kind = design) plus the pinned specs attached to
- * implementation tickets. The design-system home is a future surface, shown
- * here so the tab has one clear place to grow into.
+ * implementation tickets, with links into the dedicated Design workspace.
  */
 export function DesignSurface({ state, project }: { state: UiState; project: ProjectView }) {
   useEffect(() => {
@@ -50,10 +49,10 @@ export function DesignSurface({ state, project }: { state: UiState; project: Pro
             Design
           </h2>
           <p className="hint">
-            Optional, feature-scoped design. Each design is a real ticket on the same board with the
-            same statuses and columns. G1, G2 and G3 pause for a human; no design stage starts a worker.
+            Review the current designs, explore earlier iterations, and give feedback in the Design workspace.
           </p>
         </div>
+        <button className="btn primary" onClick={() => store.set({ view: "design", projectId: project.id })}>Open Design <I.IconArrowRight size={12} /></button>
       </header>
 
       <div className="design-surface-metrics">
@@ -152,17 +151,7 @@ export function DesignSurface({ state, project }: { state: UiState; project: Pro
         )}
       </section>
 
-      <section className="design-surface-panel design-system-home">
-        <div className="task-page-panel-head">
-          <span>Design system</span>
-          <span className="tag muted">future home</span>
-        </div>
-        <p className="hint">
-          The future design-system home. This change does not implement tokens, components or Figma
-          import/export; it gives that work one place to land next to the design tickets that reference
-          it.
-        </p>
-      </section>
+
     </div>
   );
 }

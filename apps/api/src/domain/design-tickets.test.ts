@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
-import { PROJECT_TASK_STATUSES, parseCommand } from "@autopilot/contracts";
+import { DEFAULT_DESIGN_PACK_ID, PROJECT_TASK_STATUSES, parseCommand } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { MIGRATIONS, SCHEMA } from "../db/schema";
 import { CommandService } from "./commands";
@@ -14,6 +14,8 @@ import {
 } from "./design-tickets";
 import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
 import { EventStore } from "./store";
+import { DesignAgentService } from "./design-agent";
+import { loadDesignReviewView } from "./design-review";
 
 async function makeDb(): Promise<{ db: Db; client: PGlite }> {
   const client = new PGlite();
@@ -183,7 +185,7 @@ test("clearing Needs design after work starts is refused instead of deleting his
   assert.equal((await db.rows(`select id from design_reviews`)).length, 1);
 });
 
-test("design tickets reuse the same status columns and never start a worker", async (t) => {
+test("moving a design ticket starts design and never creates engineering work", async (t) => {
   const { db, client } = await makeDb();
   t.after(async () => client.close());
   await seedProject(db);
@@ -204,10 +206,10 @@ test("design tickets reuse the same status columns and never start a worker", as
   );
   assert.equal(moved.ok, true, moved.error);
   const after = await db.one<any>(`select status, kind from project_tasks where id = $1`, [String(design.id)]);
-  assert.equal(after?.status, "in_progress");
+  assert.equal(after?.status, "in_review");
   assert.equal(after?.kind, "design");
   assert.ok(PROJECT_TASK_STATUSES.includes(after?.status), "the design ticket uses an existing status");
-  assert.equal((await db.rows(`select id from workstreams`)).length, 0, "a board move must not spawn a worker");
+  assert.equal((await db.rows(`select id from workstreams`)).length, 0, "a board move must not create an engineering workstream");
   assert.equal((await db.rows(`select id from runs`)).length, 0);
 
   const views = await listProjectTaskViews(db, ["proj_1"]);
@@ -429,4 +431,222 @@ test("legacy project-level reviews are migrated to design tickets instead of str
   );
   assert.equal(legacyStart.ok, false);
   assert.match(legacyStart.error ?? "", /feature-scoped/i);
+});
+
+
+test("queued design work locks the workflow and cannot be silently deleted", async t => {
+  const { db, commands, designId, featureId } = await agentSetup(t);
+  await updateFeature(commands, designId, { status: "in_progress" });
+  assert.equal(await designWorkStarted(db, designId), true);
+  const changed = await commands.execute(parseCommand({ type: "projectTask.update", payload: { taskId: designId, designPackId: "design-shotgun" } }));
+  assert.equal(changed.ok, false); assert.match(changed.error!, /feedback in Design/);
+  const cleared = await clearDesignTicket(db, featureId);
+  assert.equal(cleared.ok, false);
+  assert.equal((await db.rows(`select * from design_executions`)).length, 1);
+});
+
+test("requesting changes records the decision and queues an iteration with the feedback", async t => {
+  const { db, commands, agent, designId } = await agentSetup(t);
+  await updateFeature(commands, designId, { status: "in_progress" });
+  await finishDesign(agent, "brief");
+  const review = (await db.one<any>(`select id from design_reviews`))!;
+  const version = (await db.one<any>(`select id from design_versions`))!;
+  const result = await commands.execute(parseCommand({ type: "design.gate.decide", payload: { reviewId: review.id, gate: "g1", decision: "rejected", versionId: version.id, note: "Focus on returning users first" } }));
+  assert.equal(result.ok, true, result.error);
+  const job = (await db.one<any>(`select request,notes from design_executions where status='queued'`))!;
+  assert.equal(job.notes, "Focus on returning users first");
+  assert.match(job.request.objective, /Focus on returning users first/);
+  await finishDesign(agent, "brief", "# Brief for returning users");
+  assert.equal((await db.rows(`select * from design_versions`)).length, 2);
+  assert.equal((await db.one<any>(`select decision from design_gate_decisions`))!.decision, "rejected");
+});
+
+test("platform restart fails in-flight design work and preserves queued work for dispatch", async t => {
+  const { db, commands, agent, designId } = await agentSetup(t);
+  await updateFeature(commands, designId, { status: "in_progress" });
+  await agent.recover();
+  assert.equal((await db.one<any>(`select status from design_executions`))!.status, "queued");
+  await agent.lease("rt_1", ["claude"]);
+  await agent.recover();
+  const job = (await db.one<any>(`select status,error from design_executions`))!;
+  assert.equal(job.status, "failed"); assert.match(job.error, /restarted/); assert.equal(agent.activeCount, 0);
+});
+
+
+function runtimeArtifact(stage: string, body = "# A real design output") {
+  return { kind: stage, format: "markdown", title: `${stage} output`, body,
+    ...(stage === "directions" ? { directions: ["surface", "workflow", "delegation"].map(id => ({ id, name: id, summary: `Explore ${id}`, tradeoffs: ["Requires a usability test"], bestFor: "Design reviewers" })) } : {}) };
+}
+
+async function agentSetup(t: any, settings: Record<string, unknown> = {}) {
+  const { db, client } = await makeDb();
+  t.after(async () => client.close());
+  await seedProject(db);
+  const commands = service(db);
+  const agent = new DesignAgentService(db, new EventStore(db), ".data/test-design");
+  commands.attachDesignExecution(agent.execution);
+  const featureId = await createFeature(commands, { needsDesign: true, ...settings });
+  const design = await designTicketFor(db, featureId);
+  return { db, commands, agent, featureId, designId: String(design.id) };
+}
+
+async function finishDesign(agent: DesignAgentService, stage: string, body?: string) {
+  const lease = await agent.lease("rt_1", ["claude"]);
+  assert.ok(lease);
+  assert.equal(lease.purpose, "design");
+  assert.equal(lease.workspace?.branch, "");
+  assert.equal(lease.tools, undefined, "design has no engineering or PM mutation tools");
+  const request = { runId: lease.runId, leaseId: lease.leaseId, epoch: lease.epoch };
+  await agent.handle("rt_1", { type: "design.complete", ...request, status: "completed", artifact: runtimeArtifact(stage, body) });
+  return { lease, request };
+}
+
+test("In Progress queues one real design job, uses the composed default, and fences runtime writes", async t => {
+  const { db, commands, agent, designId } = await agentSetup(t);
+  await updateFeature(commands, designId, { status: "in_progress" });
+  const jobs = await db.rows<any>(`select * from design_executions`);
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].status, "queued");
+  assert.match(jobs[0].request.objective, /Elephant-Goldfish/);
+  assert.equal((await db.rows(`select * from design_versions`)).length, 0, "no fabricated output before runtime completion");
+  assert.equal((await db.rows(`select * from workstreams`)).length, 0);
+  assert.equal((await db.one<any>(`select design_pack_id from project_tasks where id=$1`, [designId]))?.design_pack_id, DEFAULT_DESIGN_PACK_ID);
+  const duplicate = await commands.execute(parseCommand({ type: "design.ticket.start", payload: { taskId: designId } }));
+  assert.equal(duplicate.ok, false);
+  assert.equal((await db.rows(`select * from design_executions`)).length, 1);
+  const lease = await agent.lease("rt_1", ["claude"]);
+  assert.ok(lease);
+  const message = { type: "design.complete" as const, runId: lease.runId, leaseId: lease.leaseId, epoch: lease.epoch, status: "completed" as const, artifact: runtimeArtifact("brief") };
+  await assert.rejects(() => agent.handle("other-runtime", message), /Stale design lease/);
+  await assert.rejects(() => agent.handle("rt_1", { ...message, epoch: lease.epoch + 1 }), /Stale design lease/);
+  await agent.handle("rt_1", message);
+  await assert.rejects(() => agent.handle("rt_1", message), /Stale design lease/);
+  const version = await db.one<any>(`select * from design_versions`);
+  assert.equal(version.generator, "harness-v2");
+  assert.equal(version.artifact.body, "# A real design output");
+  assert.equal((await db.one<any>(`select status from project_tasks where id=$1`, [designId]))?.status, "in_review");
+});
+
+test("board dragging routes design to its own agent queue", async t => {
+  const { db, commands, designId } = await agentSetup(t);
+  const result = await commands.execute(parseCommand({ type: "projectTask.reorder", payload: { taskId: designId, status: "in_progress", taskIds: [designId] } }));
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.result?.started, true);
+  assert.equal((await db.rows(`select * from design_executions`)).length, 1);
+  assert.equal((await db.rows(`select * from runs`)).length, 0);
+});
+
+test("human gates continue the agent through critique and shotgun directions; feedback preserves history", async t => {
+  const { db, commands, agent, designId, featureId } = await agentSetup(t);
+  await updateFeature(commands, designId, { status: "in_progress" });
+  await finishDesign(agent, "brief");
+  let review = await loadDesignReviewView(db, String((await db.one<any>(`select id from design_reviews`))!.id));
+  assert.ok(review);
+  const decide = async (gate: string, versionId: string, extra = {}) => {
+    const result = await commands.execute(parseCommand({ type: "design.gate.decide", payload: { reviewId: review!.id, gate, decision: "approved", versionId, ...extra } }));
+    assert.equal(result.ok, true, result.error);
+  };
+  await decide("g1", review.versions[0].id);
+  await finishDesign(agent, "critique");
+  const queued = await db.one<any>(`select request from design_executions where status='queued'`);
+  assert.match(queued.request.prompt, /Design Shotgun/);
+  await finishDesign(agent, "directions");
+  review = (await loadDesignReviewView(db, review.id))!;
+  assert.equal(review.awaitingGate, "g2");
+  const directions = review.stageVersions.directions[0];
+  await decide("g2", directions.id, { directionId: "workflow" });
+  await finishDesign(agent, "spec", "# First spec");
+  review = (await loadDesignReviewView(db, review.id))!;
+  const firstSpec = review.stageVersions.spec[0];
+  const feedback = `Feedback on ${firstSpec.id}: make the output canvas larger`;
+  const iteration = await commands.execute(parseCommand({ type: "design.stage.run", payload: { reviewId: review.id, stage: "spec", notes: feedback } }));
+  assert.equal(iteration.ok, true, iteration.error);
+  const premature = await commands.execute(parseCommand({ type: "design.gate.decide", payload: { reviewId: review.id, gate: "g3", decision: "approved", versionId: firstSpec.id } }));
+  assert.equal(premature.ok, false, "cannot approve while a replacement is in flight");
+  const specJob = await db.one<any>(`select request from design_executions where status='queued'`);
+  assert.match(specJob.request.objective, /make the output canvas larger/);
+  assert.match(specJob.request.objective, /First spec/);
+  await finishDesign(agent, "spec", "# Larger output canvas");
+  review = (await loadDesignReviewView(db, review.id))!;
+  assert.equal(review.stageVersions.spec.length, 2);
+  assert.equal(review.stageVersions.spec[0].artifact.body, "# First spec");
+  assert.equal(review.stageVersions.spec[1].notes, feedback);
+  await decide("g3", review.stageVersions.spec[1].id);
+  review = (await loadDesignReviewView(db, review.id))!;
+  assert.equal(review.status, "handed_off");
+  assert.equal(review.pinnedSpec?.artifact.body, "# Larger output canvas");
+  assert.equal((await db.one<any>(`select design_spec_version_id from project_tasks where id=$1`, [featureId]))?.design_spec_version_id, review.pinnedSpecVersionId);
+  assert.equal((await db.rows(`select * from workstreams`)).length, 0);
+});
+
+test("invalid agent artifacts fail visibly without substituting template output", async t => {
+  const { db, commands, agent, designId } = await agentSetup(t);
+  await updateFeature(commands, designId, { status: "in_progress" });
+  const lease = (await agent.lease("rt_1", ["claude"]))!;
+  await agent.handle("rt_1", { type: "design.complete", runId: lease.runId, leaseId: lease.leaseId, epoch: lease.epoch, status: "completed", artifact: runtimeArtifact("spec") });
+  assert.equal((await db.rows(`select * from design_versions`)).length, 0);
+  const job = await db.one<any>(`select status,error from design_executions`);
+  assert.equal(job.status, "failed");
+  assert.match(job.error, /wrong stage/);
+  assert.equal(agent.activeCount, 0);
+  assert.equal((await db.one<any>(`select status from design_reviews`))?.status, "blocked");
+});
+
+test("the design methodology can be replaced before work begins", async t => {
+  const { db, commands, agent, designId } = await agentSetup(t);
+  await updateFeature(commands, designId, { designPackId: "design-shotgun" });
+  await updateFeature(commands, designId, { status: "in_progress" });
+  await finishDesign(agent, "brief");
+  const review = (await db.one<any>(`select * from design_reviews`))!;
+  assert.equal(review.pack_id, "design-shotgun");
+  const version = (await db.one<any>(`select * from design_versions`))!;
+  assert.match(version.prompt, /Run the Brief stage/);
+});
+
+test("runtime expiry releases design capacity and rejects late artifacts", async t => {
+  const { db, commands, agent, designId } = await agentSetup(t);
+  await updateFeature(commands, designId, { status: "in_progress" });
+  const lease = (await agent.lease("rt_1", ["claude"]))!;
+  await db.rows(`update design_executions set expires_at=now()-interval '1 second'`);
+  assert.deepEqual(await agent.expire(), ["rt_1"]);
+  assert.equal(agent.activeCount, 0);
+  await assert.rejects(() => agent.handle("rt_1", { type: "design.complete", runId: lease.runId, leaseId: lease.leaseId, epoch: lease.epoch, status: "completed", artifact: runtimeArtifact("brief") }), /Stale design lease/);
+  assert.equal((await db.rows(`select * from design_versions`)).length, 0);
+});
+
+
+test("alternative packs can use two directions and HTML specs must carry written design annotations", async t => {
+  const { db, commands, agent, designId } = await agentSetup(t, { designMode: "html-prototype", designPackId: "elephant-goldfish" });
+  await updateFeature(commands, designId, { status: "in_progress" });
+  await finishDesign(agent, "brief");
+  let review = (await loadDesignReviewView(db, String((await db.one<any>(`select id from design_reviews`))!.id)))!;
+  const approve = async (gate: string, versionId: string, directionId?: string) => {
+    const result = await commands.execute(parseCommand({ type: "design.gate.decide", payload: { reviewId: review.id, gate, versionId, decision: "approved", ...(directionId ? { directionId } : {}) } }));
+    assert.equal(result.ok, true, result.error);
+  };
+  await approve("g1", review.stageVersions.brief[0].id);
+  await finishDesign(agent, "critique");
+  const complete = async (artifact: unknown) => {
+    const lease = (await agent.lease("rt_1", ["claude"]))!;
+    assert.ok(lease);
+    await agent.handle("rt_1", { type: "design.complete", runId: lease.runId, leaseId: lease.leaseId, epoch: lease.epoch, status: "completed", artifact });
+  };
+  const directions = runtimeArtifact("directions");
+  directions.directions = directions.directions!.slice(0, 2);
+  await complete(directions);
+  review = (await loadDesignReviewView(db, review.id))!;
+  assert.equal(review.stageVersions.directions[0].artifact.directions!.length, 2);
+  await approve("g2", review.stageVersions.directions[0].id, "surface");
+  const html = { kind: "spec", format: "html", title: "Checkout prototype", body: "<!doctype html><h1>Checkout</h1>" };
+  await complete(html);
+  review = (await loadDesignReviewView(db, review.id))!;
+  assert.equal(review.stageVersions.spec.length, 0);
+  assert.match(review.lastError!, /design-spec annotations/);
+  const retry = await commands.execute(parseCommand({ type: "design.stage.run", payload: { reviewId: review.id, stage: "spec" } }));
+  assert.equal(retry.ok, true, retry.error);
+  await complete({ ...html, annotations: [{ id: "A1", target: "Checkout", note: "Keep the summary visible. Include loading, empty and error states. Accept when keyboard users can complete checkout." }] });
+  review = (await loadDesignReviewView(db, review.id))!;
+  assert.equal(review.awaitingGate, "g3");
+  assert.equal(review.stageVersions.spec[0].artifact.format, "html");
+  assert.equal(review.stageVersions.spec[0].artifact.annotations!.length, 1);
 });

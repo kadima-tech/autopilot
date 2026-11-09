@@ -1,3 +1,4 @@
+import type { DesignAgentService } from "./design-agent";
 import type { Server } from "node:http";
 import { randomUUID } from "node:crypto";
 import type { PlanningService } from "./planning";
@@ -74,7 +75,7 @@ export class WorkerHub {
    * in-memory lease-expiry check while a lease is actually held.
    */
   private readonly onStoreMessage = (msg: StreamMessage) => {
-    if ((msg.kind === "event" && msg.event.type === "run.queued") || msg.kind === "planning") this.wake();
+    if ((msg.kind === "event" && msg.event.type === "run.queued") || msg.kind === "planning" || msg.kind === "design") this.wake();
   };
 
   constructor(
@@ -85,6 +86,7 @@ export class WorkerHub {
     /** Base URL a worker on this machine can reach the control plane on. */
     private apiBaseUrl = process.env.AUTOPILOT_API_URL ?? "http://127.0.0.1:3001",
     private planning?: PlanningService,
+    private design?: DesignAgentService,
   ) {}
 
   attach(server: Server) {
@@ -220,7 +222,7 @@ export class WorkerHub {
           this.sockets.set(msg.runtimeId, {
             runtimeId: msg.runtimeId,
             ws,
-            active: existing?.active ?? (this.planning?.activeForRuntime(msg.runtimeId) ?? 0),
+            active: existing?.active ?? (this.planning?.activeForRuntime(msg.runtimeId) ?? 0) + (this.design?.activeForRuntime(msg.runtimeId) ?? 0),
             max: maxConcurrentFor(msg.capabilities as Record<string, unknown>),
           });
           this.send(ws, { type: "hello.ok", runtimeId: msg.runtimeId, heartbeatMs: HEARTBEAT_MS });
@@ -281,6 +283,16 @@ export class WorkerHub {
           lease.expiresAt = Date.now() + LEASE_TTL_MS;
           await this.db.rows(`update leases set expires_at = now() + interval '60 seconds' where id = $1`, [lease.leaseId]);
           await this.db.rows(`update runtimes set last_seen = now() where id = $1`, [runtimeId]);
+          return;
+        }
+
+        if (msg.type === "design.heartbeat" || msg.type === "design.event" || msg.type === "design.complete") {
+          if (!runtimeId || !this.design) throw new Error("Design runtime is not registered");
+          if (await this.design.handle(runtimeId, msg)) {
+            const entry = this.sockets.get(runtimeId);
+            if (entry) entry.active = Math.max(0, entry.active - 1);
+            this.wake();
+          }
           return;
         }
 
@@ -383,7 +395,7 @@ export class WorkerHub {
     this.ticking = true;
     try {
       if (this.leases.size > 0) await this.expireLeases();
-      for (const runtimeId of await this.planning?.expire() ?? []) {
+      for (const runtimeId of [...(await this.planning?.expire() ?? []), ...(await this.design?.expire() ?? [])]) {
         const entry = this.sockets.get(runtimeId);
         if (entry) entry.active = Math.max(0, entry.active - 1);
         this.dispatchPending = true;
@@ -401,7 +413,7 @@ export class WorkerHub {
       this.ticking = false;
     }
     if (this.stopped) return;
-    if (this.leases.size > 0 || this.planning?.activeCount) this.schedule(1000);
+    if (this.leases.size > 0 || this.planning?.activeCount || this.design?.activeCount) this.schedule(1000);
     else if (this.dispatchPending) this.schedule(0);
   }
 
@@ -477,6 +489,11 @@ export class WorkerHub {
     for (const { entry, adapters } of slots) {
       if (entry.active >= entry.max || !this.planning) continue;
       const lease = await this.planning.lease(entry.runtimeId, adapters);
+      if (lease) { entry.active += 1; this.send(entry.ws, lease); planningStarted = true; }
+    }
+    for (const { entry, adapters } of slots) {
+      if (entry.active >= entry.max || !this.design) continue;
+      const lease = await this.design.lease(entry.runtimeId, adapters);
       if (lease) { entry.active += 1; this.send(entry.ws, lease); planningStarted = true; }
     }
     const capacity = slots.reduce((total, slot) => total + (slot.entry.max - slot.entry.active), 0);
