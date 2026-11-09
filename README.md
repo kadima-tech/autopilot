@@ -178,11 +178,18 @@ unrelated project tabs.
 
 The **+** button in the project bar (or *File → New Project…*, `⌘⇧N`) opens the project
 dialog. Name the project and, optionally, give it its first repository. A project can be
-created before any checkout exists; add repositories later from the gear button in the
-project bar. Adding a repository clones its bare mirror up front, so an unreachable remote
-fails in the dialog instead of on the first task. A repository that already has
-workstreams cannot be removed until that work is archived or moved, because its branches
-and runs must keep resolving.
+created before any checkout exists; the gear button in the project bar opens its
+**project overview**, where repositories can be added, assigned or removed. Adding a
+repository clones its bare mirror up front, so an unreachable remote fails in the dialog
+instead of on the first task.
+
+An existing repository can be **assigned** to another project from that overview. This is
+the retrospective path for work imported one-project-per-repository: move the checkouts
+that belong to one product into the same project instead of cloning them again. The
+repository's workstreams move with it; a planning link that only existed in the old
+project is cleared, and an imported placeholder project is removed once the move leaves it
+empty. A repository that already has workstreams cannot be detached from a project until
+that work is archived or moved, because its branches and runs must keep resolving.
 
 When a project has more than one repository, the new-task composer asks which one to work
 in. `task.create` therefore accepts an optional `repoId`; omitting it keeps the old
@@ -214,10 +221,15 @@ curl -X POST localhost:3001/api/commands -H 'content-type: application/json' -d 
   "type": "project.addRepository",
   "payload": { "projectId": "proj_…", "name": "api", "remoteUrl": "git@github.com:acme/api.git" }
 }'
+curl -X POST localhost:3001/api/commands -H 'content-type: application/json' -d '{
+  "type": "project.assignRepository",
+  "payload": { "projectId": "proj_…", "repoId": "repo_…" }
+}'
 ```
 
 `project.update` changes the name, description or configuration;
-`project.removeRepository` detaches a repository that has no workstreams.
+`project.assignRepository` moves an existing repository and its workstreams into the
+project; `project.removeRepository` detaches a repository that has no workstreams.
 
 ## Planning board
 
@@ -252,8 +264,8 @@ sync can adopt an existing task instead of creating a parallel one.
 `CONDUCTOR_DB_PATH`) and offers its repositories as projects. Conductor calls its
 worktrees "workspaces"; the import creates one project per repository, carrying the
 open and total workspace counts so "actively working on" is useful immediately. The
-project is still a container: once imported, more repositories can be attached from the
-project settings. Each
+project is still a container: once imported, the project overview can assign repositories
+from other imported projects or add a new checkout. Each
 open/unarchived Conductor workspace is also imported as an Autopilot workstream,
 so opening the project shows the work that already exists in Conductor instead of
 an empty list. An imported workspace records a `workstream.imported` entry in its

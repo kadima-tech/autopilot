@@ -126,16 +126,42 @@ test("the new-project dialog can create a project before a repository exists", (
   assert.match(html, /add repositories later/i);
 });
 
-test("the manage dialog lists the project's repositories and adds another", () => {
-  const view = state({ projectDialogOpen: true, projectManageId: "p1" });
+test("the manage dialog is a project overview that can assign an existing repository", () => {
+  const other = project({
+    id: "p2",
+    name: "Notes",
+    slug: "notes",
+    organization: null,
+    repoName: "notes",
+    repositories: [
+      {
+        id: "repo_notes",
+        name: "notes",
+        remoteUrl: null,
+        hasRemote: false,
+        provider: "local",
+        organization: null,
+        defaultBranch: "main",
+        sortOrder: 0,
+        workstreamCount: 1,
+        activeWorkstreams: 1,
+      },
+    ],
+  });
+  const view = state({ projectDialogOpen: true, projectManageId: "p1", projects: [project(), other] });
   const html = renderToStaticMarkup(createElement(ProjectDialog, { state: view }));
 
-  assert.match(html, /Manage Checkout/);
+  assert.match(html, /Project overview · Checkout/);
   assert.match(html, />web</);
   assert.match(html, />api</);
   assert.match(html, /Add repository/);
   assert.match(html, /Remove/);
   assert.match(html, /2 workstreams/);
+  assert.match(html, /Assign an existing repository/);
+  assert.match(html, /value="repo_notes"/);
+  assert.match(html, /notes — Notes/);
+  assert.match(html, /2<\/strong> repositories/);
+  assert.match(html, /1<\/strong> planning task/);
 });
 
 test("a multi-repository project asks which repository a task should use", () => {

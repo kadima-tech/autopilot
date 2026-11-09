@@ -47,6 +47,7 @@ export function ProjectDialog({ state }: Props) {
   const [description, setDescription] = useState("");
   const [firstRepo, setFirstRepo] = useState<RepoDraft>(EMPTY_REPO);
   const [newRepo, setNewRepo] = useState<RepoDraft>(EMPTY_REPO);
+  const [assignRepoId, setAssignRepoId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -56,6 +57,7 @@ export function ProjectDialog({ state }: Props) {
     setError(null);
     setNote(null);
     setNewRepo(EMPTY_REPO);
+    setAssignRepoId("");
     if (managing) {
       setName(managing.name);
       setDescription(managing.description ?? "");
@@ -175,19 +177,61 @@ export function ProjectDialog({ state }: Props) {
     setNote("Repository removed.");
   };
 
+  const assignRepository = async () => {
+    if (!managing || !assignRepoId) return;
+    const choice = assignable.find((entry) => entry.repo.id === assignRepoId);
+    setBusy(true);
+    setError(null);
+    setNote(null);
+    const res = await postCommand("project.assignRepository", {
+      projectId: managing.id,
+      repoId: assignRepoId,
+    });
+    setBusy(false);
+    if (!res.ok) {
+      setError(res.error ?? "Could not assign the repository.");
+      return;
+    }
+    setAssignRepoId("");
+    await refresh();
+
+    const moved = Number(res.result?.movedWorkstreams ?? 0);
+    const cleared = Number(res.result?.clearedPlanningLinks ?? 0);
+    const removed = res.result?.sourceProjectRemoved === true;
+    const message = [`Assigned ${choice?.repo.name ?? "the repository"}`];
+    if (moved > 0) message.push(`${moved} workstream${moved === 1 ? "" : "s"} moved`);
+    if (cleared > 0) message.push(`${cleared} planning link${cleared === 1 ? "" : "s"} cleared`);
+    if (removed && choice) message.push(`${choice.project.name} was removed because it is now empty`);
+    setNote(`${message.join(" · ")}.`);
+  };
+
   const repositories = managing?.repositories ?? [];
+  const activeWorkstreams = repositories.reduce((sum, repo) => sum + repo.activeWorkstreams, 0);
+  const assignable = managing
+    ? state.projects
+        .filter((project) => project.id !== managing.id)
+        .flatMap((project) =>
+          (project.repositories ?? []).map((repo) => ({
+            repo,
+            project,
+          })),
+        )
+    : [];
 
   return (
     <div className="overlay" onMouseDown={(event) => event.target === event.currentTarget && close()}>
       <div className="modal wide project-modal" role="dialog" aria-label={managing ? "Manage project" : "New project"}>
         <div className="modal-head">
-          <span>{managing ? `Manage ${managing.name}` : "New project"}</span>
+          <span>{managing ? `Project overview · ${managing.name}` : "New project"}</span>
           <button className="icon-btn" onClick={close} disabled={busy} aria-label="Close">
             <I.IconX size={14} />
           </button>
         </div>
 
         <div className="modal-body">
+          {note && <div className="banner neutral">{note}</div>}
+          {error && <div className="banner">{error}</div>}
+
           <div className="field">
             <label htmlFor="project-name">Name</label>
             <input
@@ -217,6 +261,20 @@ export function ProjectDialog({ state }: Props) {
 
           {managing ? (
             <>
+              <div className="project-overview-stats" aria-label="Project summary">
+                <span>
+                  <strong>{repositories.length}</strong> repositor{repositories.length === 1 ? "y" : "ies"}
+                </span>
+                <span>
+                  <strong>{managing.taskCount ?? 0}</strong> planning task
+                  {(managing.taskCount ?? 0) === 1 ? "" : "s"}
+                </span>
+                <span>
+                  <strong>{activeWorkstreams}</strong> active workstream
+                  {activeWorkstreams === 1 ? "" : "s"}
+                </span>
+              </div>
+
               <div className="project-repo-head">
                 <span className="section-title">Repositories</span>
                 <span className="count">{repositories.length}</span>
@@ -256,6 +314,44 @@ export function ProjectDialog({ state }: Props) {
                     </button>
                   </div>
                 ))}
+              </div>
+
+              <div className="project-repo-assign">
+                <div className="section-title">Assign an existing repository</div>
+                {assignable.length === 0 ? (
+                  <div className="empty-note">
+                    Every repository already belongs to this project. Add a new checkout below instead.
+                  </div>
+                ) : (
+                  <>
+                    <div className="field-row">
+                      <select
+                        aria-label="Repository to assign"
+                        value={assignRepoId}
+                        onChange={(event) => setAssignRepoId(event.target.value)}
+                      >
+                        <option value="">Choose a repository from another project…</option>
+                        {assignable.map(({ repo, project }) => (
+                          <option key={repo.id} value={repo.id}>
+                            {repo.name} — {project.name} · {repo.workstreamCount} workstream
+                            {repo.workstreamCount === 1 ? "" : "s"}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        className="btn"
+                        disabled={busy || !assignRepoId}
+                        onClick={() => void assignRepository()}
+                      >
+                        Assign
+                      </button>
+                    </div>
+                    <span className="hint">
+                      The repository&apos;s workstreams move with it. Planning links that only exist in the old
+                      project are cleared, and an imported project is removed once the move leaves it empty.
+                    </span>
+                  </>
+                )}
               </div>
 
               <div className="project-repo-add">
@@ -337,8 +433,6 @@ export function ProjectDialog({ state }: Props) {
             </div>
           )}
 
-          {note && <div className="banner neutral">{note}</div>}
-          {error && <div className="banner">{error}</div>}
         </div>
 
         <div className="modal-foot">

@@ -553,6 +553,17 @@ export const CommandPayloads = {
     sourcePath: z.string().trim().optional(),
   }),
   /**
+   * Attach a repository that already exists in another project.
+   *
+   * Importing a multi-repository product can leave one project per checkout.
+   * Assigning the repository row (rather than cloning it again) lets the user
+   * group those checkouts after the fact; the workstreams follow the repository.
+   */
+  "project.assignRepository": z.object({
+    projectId: Id,
+    repoId: Id,
+  }),
+  /**
    * Detach a repository. A repository with workstreams is kept: deleting it
    * would silently orphan branches and history.
    */
