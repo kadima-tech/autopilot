@@ -79,16 +79,58 @@ create table if not exists project_tasks (
   status            text not null default 'backlog',
   sort_order        integer not null default 0,
   -- External tracker identity (Linear, GitHub Issues). Kept nullable on the
-  -- same row so a later sync adopts this task instead of duplicating it.
+  -- same row so a sync adopts this task instead of duplicating it.
   external_source   text,
   external_id       text,
+  -- The human-facing ticket key ("ENG-123") and its numeric part are copied
+  -- out of external_metadata so a card can show the ticket reference without
+  -- parsing provider JSON.
+  external_identifier text,
+  external_number   integer,
   external_url      text,
   external_metadata jsonb not null default '{}'::jsonb,
+  -- The provider's workflow state is cached separately from the board status.
+  -- It is what lets a later sync distinguish "moved in Linear" from "moved on
+  -- our board" without trusting a timestamp alone.
+  external_state_id   text,
+  external_state_name text,
+  external_state_type text,
+  external_updated_at timestamptz,
+  -- Assignment is intentionally explicit. assignee_id is the provider's
+  -- user id (Linear user id for an imported ticket) so a claim can be pushed
+  -- back without guessing from a display name.
+  assignee_id       text,
+  assignee_name     text,
+  assignee_email    text,
+  -- A snapshot of the last agreed local and remote values. Both sides are
+  -- stored so a two-way sync can tell which side changed since the last pass.
+  sync_state        jsonb not null default '{}'::jsonb,
+  last_synced_at    timestamptz,
   created_at        timestamptz not null default now(),
   updated_at        timestamptz not null default now()
 );
 create index if not exists project_tasks_board_idx on project_tasks (status, sort_order);
 create index if not exists project_tasks_project_idx on project_tasks (project_id, status, sort_order);
+
+-- Integrations are per project, not per install: two projects can point at
+-- different tickets, teams or providers, and disabling one must not affect the
+-- others. provider is the extension point for future trackers; the provider
+-- driver owns the meaning of config.
+create table if not exists project_integrations (
+  id            text primary key,
+  project_id    text not null references projects(id) on delete cascade,
+  provider      text not null,
+  name          text not null default '',
+  enabled       boolean not null default true,
+  config        jsonb not null default '{}'::jsonb,
+  status        jsonb not null default '{}'::jsonb,
+  last_synced_at timestamptz,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now()
+);
+create index if not exists project_integrations_project_idx on project_integrations (project_id, provider);
+create unique index if not exists project_integrations_project_provider_name_idx
+  on project_integrations (project_id, provider, name);
 
 create table if not exists workstreams (
   id           text primary key,
@@ -332,4 +374,36 @@ export const MIGRATIONS: string[] = [
   // The external identity is only unique while it exists; local tasks keep a
   // null source/id pair and must not collide with each other.
   `create unique index if not exists project_tasks_external_idx on project_tasks (external_source, external_id) where external_id is not null`,
+  // Two-way tracker sync needs the provider's ticket key, workflow state,
+  // assignee and the last agreed snapshot. All are additive so databases
+  // created by the local-only board keep working.
+  `alter table project_tasks add column if not exists external_identifier text`,
+  `alter table project_tasks add column if not exists external_number integer`,
+  `alter table project_tasks add column if not exists external_state_id text`,
+  `alter table project_tasks add column if not exists external_state_name text`,
+  `alter table project_tasks add column if not exists external_state_type text`,
+  `alter table project_tasks add column if not exists external_updated_at timestamptz`,
+  `alter table project_tasks add column if not exists assignee_id text`,
+  `alter table project_tasks add column if not exists assignee_name text`,
+  `alter table project_tasks add column if not exists assignee_email text`,
+  `alter table project_tasks add column if not exists sync_state jsonb not null default '{}'::jsonb`,
+  `alter table project_tasks add column if not exists last_synced_at timestamptz`,
+  `create index if not exists project_tasks_assignee_idx on project_tasks (assignee_id)`,
+  // Integrations are project-scoped. They were introduced after the first
+  // planning board, so an install that already has data needs the table too.
+  `create table if not exists project_integrations (
+     id            text primary key,
+     project_id    text not null references projects(id) on delete cascade,
+     provider      text not null,
+     name          text not null default '',
+     enabled       boolean not null default true,
+     config        jsonb not null default '{}'::jsonb,
+     status        jsonb not null default '{}'::jsonb,
+     last_synced_at timestamptz,
+     created_at    timestamptz not null default now(),
+     updated_at    timestamptz not null default now()
+   )`,
+  `create index if not exists project_integrations_project_idx on project_integrations (project_id, provider)`,
+  `create unique index if not exists project_integrations_project_provider_name_idx
+     on project_integrations (project_id, provider, name)`,
 ];

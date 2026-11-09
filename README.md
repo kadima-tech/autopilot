@@ -283,9 +283,42 @@ The board filters by any combination of projects (empty means all) and by text a
 task titles, objectives and workstream titles. Filters are browser preferences; the
 server can also scope the read model with `GET /api/project-tasks?projectIds=a,b`.
 
-Planning tasks carry `external_source`, `external_id` and `external_url`. Those columns
-are intentionally on the same row as local tasks, so a later Linear or GitHub Issues
-sync can adopt an existing task instead of creating a parallel one.
+Planning tasks carry `external_source`, `external_id`, `external_identifier`,
+`external_number` and `external_url`. Those columns are intentionally on the same row as
+local tasks, so a tracker sync adopts an existing task instead of creating a parallel one.
+
+## Linear integration
+
+Each project can have its own **Linear** connection. Open *Manage project* and fill in the
+Linear team id and API key (or set `LINEAR_API_KEY` in the environment and leave the key
+blank). The optional *Claim as* user id is the Linear user that Local work is assigned to
+when it is claimed; leaving it blank uses the token owner. The connection also has three
+switches: import issues, create Linear issues for local cards, and start an agent on
+*In Progress*.
+
+The sync is two-way and preserves the ticket's name (title), description/objective, ticket
+key (`ENG-123` and its number), URL, workflow state and assignee. A task's board status is
+mapped by Linear state **type** first (`completed → Done`, `started → In Progress`,
+`unstarted → Planned`, `backlog → Backlog`), with optional explicit state overrides in
+the integration config. An issue that is in review or QA maps to *In Review*.
+
+The planner is the authority for starting work:
+
+* Moving a card to **In Progress** in Autopilot claims the Linear ticket (assigns it to the
+  configured user) and immediately queues an agent for it. Nothing starts if there is
+  already an active workstream for the card.
+* A status change that arrives **from Linear** updates the card, its state and assignee,
+  but never starts an agent. The sync engine only writes board rows; it does not call the
+  task-creation command path.
+* Local edits made since the last pass win over a remote change by default (configurable
+  with `conflictPolicy: "remote"`). A local change that has not been pushed is marked with
+  `↻ sync` on the card.
+
+The connection is polled in the background (default every 60s; set
+`AUTOPILOT_LINEAR_SYNC_MS`, or `0` to disable) and can be run on demand with **Sync now**.
+The commands are `project.integration.save`, `project.integration.delete` and
+`project.integration.sync`; `projectTask.assign` assigns a card directly. Credentials are
+stored on the project integration row and never returned to the browser.
 
 ## Importing Conductor workspaces
 
@@ -792,11 +825,11 @@ Honest list, so nothing here is mistaken for finished work.
   poll). The answer is cached on the workstream and broadcast over SSE, so the
   list, sidebar and detail pane cannot disagree about whether a PR can merge.
   Webhooks are still not implemented.
-* **The planning board is local-only for now.** External tracker columns
-  (`external_source`, `external_id`, `external_url`) exist so Linear and GitHub
-  Issues can adopt a task later, but no import/sync loop is implemented yet.
-  Board movement is explicit; spawning a worker advances a backlog/planned task
-  to *In Progress*, while review/done stay human decisions.
+* **Linear is the first tracker integration.** Project-scoped Linear sync exists
+  (two-way, with ticket keys, descriptions, states and assignees); GitHub Issues is
+  not implemented yet. Linear is polled rather than webhooked. Board movement is
+  explicit: moving to *In Progress* claims a Linear ticket and starts one agent,
+  and external moves never start work.
 * **No previews, MCP, or mobile.** Deliberately deferred — see
   [docs/architecture/00-core-components.md](docs/architecture/00-core-components.md).
 * **Concurrency is per-runtime capacity, not a queue.** A runtime advertises

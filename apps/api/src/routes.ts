@@ -9,6 +9,8 @@ import type { ChangeRequestSync } from "./domain/change-sync";
 import type { CommandService } from "./domain/commands";
 import { loadConductorImportStatus } from "./domain/conductor";
 import { listProjectTaskViews } from "./domain/project-tasks";
+import { linearIntegrationDriver } from "./domain/linear";
+import { listProjectIntegrationViews } from "./domain/project-integrations";
 import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
 import type { TerminalManager } from "./domain/terminals";
@@ -144,6 +146,41 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     if (!project) return reply.code(404).send({ error: "not found" });
     return { project };
   });
+
+  /**
+   * Tracker connections for one project.
+   *
+   * The same collection is embedded in `GET /api/projects/:id`; this endpoint
+   * exists so an integration panel can refresh without re-reading every
+   * project or workstream.
+   */
+  app.get(
+    "/api/projects/:id/integrations",
+    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+      const project = await db.one<Row>(`select id from projects where id = $1`, [req.params.id]);
+      if (!project) return reply.code(404).send({ error: "not found" });
+      return {
+        integrations: await listProjectIntegrationViews(db, req.params.id, (provider) =>
+          provider === "linear" ? linearIntegrationDriver : undefined,
+        ),
+      };
+    },
+  );
+
+  app.post(
+    "/api/projects/:id/integrations/:integrationId/sync",
+    async (req: FastifyRequest<{ Params: { id: string; integrationId: string } }>, reply) => {
+      const result = await commands.execute(
+        {
+          type: "project.integration.sync",
+          payload: { projectId: req.params.id, integrationId: req.params.integrationId },
+        },
+        "local-user",
+      );
+      if (!result.ok) return reply.code(400).send(result);
+      return result;
+    },
+  );
 
   /**
    * The project-management read model.

@@ -6,6 +6,7 @@ import { AppUpdater } from "./domain/app-update";
 import { ChangeRequestSync } from "./domain/change-sync";
 import { CommandService } from "./domain/commands";
 import { syncConductorWorkspaces } from "./domain/conductor";
+import { syncAllLinearIntegrations } from "./domain/linear";
 import { RepoManager } from "./domain/repo-manager";
 import { rebuildAllWorkstreams } from "./domain/projector";
 import { EventStore } from "./domain/store";
@@ -77,11 +78,35 @@ async function main() {
   // blocked on a slow provider, and let the broadcast refresh every client.
   changes.start();
 
+  // Tracker sync is per-project configuration, so it is polled centrally and
+  // each enabled connection is synced independently. The interval is
+  // overridable for tests/dev and can be disabled with 0.
+  const linearSyncMs = Number(process.env.AUTOPILOT_LINEAR_SYNC_MS ?? 60_000);
+  let linearSyncTimer: NodeJS.Timeout | null = null;
+  const syncLinear = () => {
+    void syncAllLinearIntegrations(db, {
+      notify: () => store.bus.emit("message", { kind: "board" }),
+    })
+      .then((result) => {
+        if (result.errors.length > 0) {
+          console.warn(`[api] Linear sync reported ${result.errors.length} error(s): ${result.errors[0]}`);
+        }
+      })
+      .catch((err) => {
+        console.warn(`[api] Linear sync failed: ${err instanceof Error ? err.message : String(err)}`);
+      });
+  };
+  if (Number.isFinite(linearSyncMs) && linearSyncMs > 0) {
+    linearSyncTimer = setInterval(syncLinear, linearSyncMs);
+    linearSyncTimer.unref?.();
+  }
+
   console.log(`[api] listening on http://127.0.0.1:${PORT}`);
   console.log(`[api] data dir ${DATA_DIR}`);
 
   const shutdown = async () => {
     changes.stop();
+    if (linearSyncTimer) clearInterval(linearSyncTimer);
     terminals.closeAll();
     hub.stop();
     await app.close();

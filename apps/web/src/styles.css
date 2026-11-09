@@ -1355,6 +1355,28 @@ a.pr-link:hover { text-decoration: underline; }
 .project-repo-add-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .project-repo-add-foot .hint { flex: 1; }
 
+/* Project integrations are per project, so the connection sits next to the
+   repositories rather than in global settings. */
+.project-integration {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+.project-integration > .hint { line-height: 1.45; }
+.project-integration-toggles { display: flex; flex-direction: column; gap: 8px; }
+.project-integration-toggles .filter-toggle { align-items: flex-start; }
+.project-integration-foot { display: flex; align-items: center; gap: 8px; padding-top: 2px; }
+.external-ticket { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.external-ticket .board-external-link { display: inline-flex; align-items: center; gap: 6px; }
+.external-ticket-state,
+.external-ticket-sync { color: var(--faint); font-size: 11px; }
+.hint.error { color: var(--red); }
+
 .project-tab { max-width: 230px; cursor: grab; }
 .project-tab:active { cursor: grabbing; }
 .project-tab .tab-name { overflow: hidden; text-overflow: ellipsis; }
@@ -2072,6 +2094,42 @@ a.pr-link:hover { text-decoration: underline; }
 .board-card-meta > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 55%; }
 .board-card-meta .tag { font-size: 9px; }
 .board-card-meta .faint { color: var(--faint); }
+.board-card-meta .board-source {
+  text-decoration: none;
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 9.5px;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.board-card-meta .board-source:hover { color: var(--text); border-color: var(--accent-dim); }
+.board-card-meta .board-source.local { color: var(--faint); }
+.board-assignee {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 42%;
+  color: var(--dim);
+  font-size: 10.5px;
+}
+.board-assignee-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent-dim);
+  color: var(--text);
+  font-size: 7.5px;
+  font-weight: 700;
+  flex: none;
+}
+.board-assignee-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-sync-pending { color: var(--amber); font-size: 9.5px; white-space: nowrap; }
 
 .board-card-workstreams { display: flex; flex-wrap: wrap; gap: 4px; }
 .board-ws-chip {

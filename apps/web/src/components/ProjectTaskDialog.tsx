@@ -36,6 +36,9 @@ export function ProjectTaskDialog({ state }: { state: UiState }) {
   const [objective, setObjective] = useState("");
   const [projectId, setProjectId] = useState(defaultProject(state));
   const [status, setStatus] = useState<ProjectTaskStatus>("backlog");
+  const [assigneeId, setAssigneeId] = useState("");
+  const [assigneeName, setAssigneeName] = useState("");
+  const [assigneeEmail, setAssigneeEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -45,11 +48,17 @@ export function ProjectTaskDialog({ state }: { state: UiState }) {
       setObjective(editing.objective);
       setProjectId(editing.projectId);
       setStatus(editing.status);
+      setAssigneeId(editing.assignee?.id ?? "");
+      setAssigneeName(editing.assignee?.name ?? "");
+      setAssigneeEmail(editing.assignee?.email ?? "");
     } else {
       setTitle("");
       setObjective("");
       setProjectId(defaultProject(state));
       setStatus(state.projectTaskNewStatus);
+      setAssigneeId("");
+      setAssigneeName("");
+      setAssigneeEmail("");
     }
     setError(null);
     // Reset only when the dialog target changes, not on every board refresh.
@@ -69,6 +78,11 @@ export function ProjectTaskDialog({ state }: { state: UiState }) {
     }
     setBusy(true);
     setError(null);
+    const assigneePatch = {
+      ...(assigneeId.trim() ? { assigneeId: assigneeId.trim() } : {}),
+      ...(assigneeName.trim() ? { assigneeName: assigneeName.trim() } : {}),
+      ...(assigneeEmail.trim() ? { assigneeEmail: assigneeEmail.trim() } : {}),
+    };
     const res = editing
       ? await postCommand("projectTask.update", {
           taskId: editing.id,
@@ -76,12 +90,17 @@ export function ProjectTaskDialog({ state }: { state: UiState }) {
           objective,
           projectId,
           status,
+          // Explicit nulls clear an assignment in the editor.
+          assigneeId: assigneeId.trim() || null,
+          assigneeName: assigneeName.trim() || null,
+          assigneeEmail: assigneeEmail.trim() || null,
         })
       : await postCommand("projectTask.create", {
           projectId,
           title: title.trim(),
           objective,
           status,
+          ...assigneePatch,
         });
     setBusy(false);
     if (!res.ok) {
@@ -177,13 +196,56 @@ export function ProjectTaskDialog({ state }: { state: UiState }) {
             </div>
           </div>
 
-          {editing?.externalUrl ? (
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="ptask-assignee-name">Assignee</label>
+              <input
+                id="ptask-assignee-name"
+                value={assigneeName}
+                placeholder="Unassigned"
+                onChange={(event) => setAssigneeName(event.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="ptask-assignee-email">Assignee email</label>
+              <input
+                id="ptask-assignee-email"
+                value={assigneeEmail}
+                placeholder="Optional"
+                onChange={(event) => setAssigneeEmail(event.target.value)}
+              />
+            </div>
+          </div>
+          <div className="field">
+            <label htmlFor="ptask-assignee-id">Tracker user id</label>
+            <input
+              id="ptask-assignee-id"
+              value={assigneeId}
+              placeholder="Linear user id — used when claiming or syncing the assignee"
+              onChange={(event) => setAssigneeId(event.target.value)}
+            />
+          </div>
+
+          {editing?.externalSource ? (
             <div className="field">
               <label>External tracker</label>
-              <a className="board-external-link" href={editing.externalUrl} target="_blank" rel="noreferrer">
-                {editing.externalSource ?? "issue"} · {editing.externalId ?? editing.externalUrl}
-                <I.IconArrowRight size={12} />
-              </a>
+              <div className="external-ticket">
+                <a className="board-external-link" href={editing.externalUrl ?? undefined} target="_blank" rel="noreferrer">
+                  <span className="tag board-source">{editing.externalSource === "linear" ? "Linear" : editing.externalSource}</span>
+                  {editing.externalIdentifier ?? editing.externalId ?? "Issue"}
+                  <I.IconArrowRight size={12} />
+                </a>
+                {editing.externalState ? (
+                  <span className="external-ticket-state">{editing.externalState.name || editing.externalState.type}</span>
+                ) : null}
+                {editing.sync ? (
+                  <span className="external-ticket-sync">
+                    {editing.sync.pending ? "Local changes pending" : "In sync"}
+                    {editing.sync.lastSyncedAt ? ` · ${editing.sync.lastSyncedAt}` : ""}
+                  </span>
+                ) : null}
+              </div>
+              {editing.sync?.error ? <div className="hint error">{editing.sync.error}</div> : null}
             </div>
           ) : null}
 
@@ -242,9 +304,9 @@ export function ProjectTaskDialog({ state }: { state: UiState }) {
             </div>
           ) : (
             <div className="hint">
-              Creating a task does not start an agent. Spawn one from the card when you are ready; the
-              project and objective come from this task, and the harness, risk and config are chosen at
-              spawn time.
+              Creating a task does not start an agent. Move it to In Progress (or use Spawn) when you are
+              ready; the project and objective come from this task, and the harness, risk and config are
+              chosen at spawn time. For a Linear-backed card, moving to In Progress also claims the ticket.
             </div>
           )}
 

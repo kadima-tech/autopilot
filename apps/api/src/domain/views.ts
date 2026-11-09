@@ -21,6 +21,8 @@ import type {
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { organizationFromRemote } from "./conductor";
+import { linearIntegrationDriver } from "./linear";
+import { listProjectIntegrationViews } from "./project-integrations";
 
 type Row = Record<string, any>;
 
@@ -385,6 +387,9 @@ export async function listProjectViews(db: Db, projectIds: string[] = []): Promi
       const primaryProvider =
         primary?.provider ?? (await providerForRemote(r.remote_url ?? null, r.provider ?? null)).id;
       const externalSource = r.external_source ?? null;
+      const integrations = await listProjectIntegrationViews(db, String(r.id), (provider) =>
+        provider === "linear" ? linearIntegrationDriver : undefined,
+      );
       return {
         id: r.id,
         name: r.name,
@@ -406,6 +411,7 @@ export async function listProjectViews(db: Db, projectIds: string[] = []): Promi
         activeWorkstreams: Number(r.active_workstreams ?? 0),
         taskCount: tasksByProject.get(String(r.id)) ?? 0,
         configuration: parseJson(r.configuration),
+        integrations,
         openWorkspaces: Number(r.open_workspace_count ?? 0),
         totalWorkspaces: Number(r.workspace_count ?? 0),
         lastActiveAt: toIso(r.last_active_at),

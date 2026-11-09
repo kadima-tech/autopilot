@@ -54,6 +54,21 @@ export function ProjectDialog({ state }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
 
+  // Linear is the first project integration. The form is intentionally
+  // provider-specific here, while the command and storage stay generic so a
+  // second tracker can add its own panel without touching projects or tasks.
+  const linear = managing?.integrations?.find((integration) => integration.provider === "linear") ?? null;
+  const linearConfig = (linear?.config ?? {}) as Record<string, unknown>;
+  const [linearApiKey, setLinearApiKey] = useState("");
+  const [linearTeamId, setLinearTeamId] = useState("");
+  const [linearAssigneeId, setLinearAssigneeId] = useState("");
+  const [linearImport, setLinearImport] = useState(true);
+  const [linearExport, setLinearExport] = useState(true);
+  const [linearAutoStart, setLinearAutoStart] = useState(true);
+  const [integrationBusy, setIntegrationBusy] = useState(false);
+  const [integrationError, setIntegrationError] = useState<string | null>(null);
+  const [integrationNote, setIntegrationNote] = useState<string | null>(null);
+
   useEffect(() => {
     if (!open) return;
     setError(null);
@@ -73,6 +88,24 @@ export function ProjectDialog({ state }: Props) {
     }
     // Reset only when the dialog opens or switches to another project; a
     // background snapshot refresh must not wipe what the user is typing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, managingId]);
+
+  // Integration fields are reset by their own effect so the project form's
+  // reset logic stays independent from the tracker panel.
+  useEffect(() => {
+    if (!open) return;
+    setIntegrationError(null);
+    setIntegrationNote(null);
+    setLinearApiKey("");
+    const integration = managing?.integrations?.find((item) => item.provider === "linear") ?? null;
+    const config = (integration?.config ?? {}) as Record<string, unknown>;
+    setLinearTeamId(typeof config.teamId === "string" ? config.teamId : "");
+    setLinearAssigneeId(typeof config.assigneeId === "string" ? config.assigneeId : "");
+    setLinearImport(config.importIssues !== false);
+    setLinearExport(config.exportTasks !== false);
+    setLinearAutoStart(config.autoStart !== false);
+    // Same reset trigger as the project form, not every snapshot refresh.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, managingId]);
 
@@ -166,6 +199,83 @@ export function ProjectDialog({ state }: Props) {
     setNewRepo(EMPTY_REPO);
     await refresh();
     setNote("Repository added.");
+  };
+
+  const saveLinear = async () => {
+    if (!managing) return;
+    if (!linearTeamId.trim()) {
+      setIntegrationError("Enter the Linear team id the project should sync with.");
+      return;
+    }
+    setIntegrationBusy(true);
+    setIntegrationError(null);
+    setIntegrationNote(null);
+    const res = await postCommand("project.integration.save", {
+      projectId: managing.id,
+      ...(linear ? { integrationId: linear.id } : {}),
+      provider: "linear",
+      name: "Linear",
+      enabled: true,
+      config: {
+        ...(linearApiKey.trim() ? { apiKey: linearApiKey.trim() } : {}),
+        teamId: linearTeamId.trim(),
+        assigneeId: linearAssigneeId.trim() || null,
+        importIssues: linearImport,
+        exportTasks: linearExport,
+        autoStart: linearAutoStart,
+      },
+    });
+    setIntegrationBusy(false);
+    if (!res.ok) {
+      setIntegrationError(res.error ?? "Could not save the Linear connection.");
+      return;
+    }
+    setLinearApiKey("");
+    await refresh();
+    setIntegrationNote(linear ? "Linear connection updated." : "Linear connection saved.");
+  };
+
+  const syncLinear = async () => {
+    if (!managing) return;
+    setIntegrationBusy(true);
+    setIntegrationError(null);
+    setIntegrationNote(null);
+    const res = await postCommand("project.integration.sync", {
+      projectId: managing.id,
+      ...(linear ? { integrationId: linear.id } : {}),
+    });
+    setIntegrationBusy(false);
+    if (!res.ok) {
+      setIntegrationError(res.error ?? "Could not sync with Linear.");
+      return;
+    }
+    await refresh();
+    const errors = Array.isArray(res.result?.errors) ? res.result.errors : [];
+    setIntegrationNote(
+      errors.length > 0
+        ? `Synced with ${errors.length} issue error${errors.length === 1 ? "" : "s"}: ${String(errors[0])}`
+        : "Linear sync complete.",
+    );
+  };
+
+  const removeLinear = async () => {
+    if (!managing || !linear) return;
+    if (typeof window !== "undefined" && !window.confirm("Remove this project's Linear connection? Existing tickets stay on the board.")) {
+      return;
+    }
+    setIntegrationBusy(true);
+    setIntegrationError(null);
+    setIntegrationNote(null);
+    const res = await postCommand("project.integration.delete", {
+      projectId: managing.id,
+      integrationId: linear.id,
+    });
+    setIntegrationBusy(false);
+    if (!res.ok) {
+      setIntegrationError(res.error ?? "Could not remove the Linear connection.");
+      return;
+    }
+    await refresh();
   };
 
   const removeRepository = async (repoId: string) => {
@@ -421,6 +531,115 @@ export function ProjectDialog({ state }: Props) {
                   <button className="btn" disabled={busy} onClick={() => void addRepository()}>
                     <I.IconPlus size={13} />
                     Add repository
+                  </button>
+                </div>
+              </div>
+
+              <div className="project-integration">
+                <div className="project-repo-head">
+                  <span className="section-title">Linear integration</span>
+                  <span className="grow" />
+                  <span className={`pill ${linear?.status.state === "error" ? "failed" : linear?.configured ? "done" : "backlog"}`}>
+                    {linear
+                      ? linear.status.state === "error"
+                        ? "Sync error"
+                        : linear.configured
+                          ? "Connected"
+                          : "Configured"
+                      : "Not connected"}
+                  </span>
+                </div>
+                <div className="hint">
+                  Two-way ticket sync: Linear issues appear on this project&apos;s board, and edits here push back.
+                  Moving a card to In Progress in our planner claims the ticket and starts an agent; a status change
+                  made in Linear updates the card but never starts one.
+                </div>
+
+                <div className="field-row">
+                  <div className="field">
+                    <label htmlFor="linear-team">Linear team id</label>
+                    <input
+                      id="linear-team"
+                      value={linearTeamId}
+                      placeholder="team_…"
+                      onChange={(event) => setLinearTeamId(event.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="linear-assignee">Claim as (user id)</label>
+                    <input
+                      id="linear-assignee"
+                      value={linearAssigneeId}
+                      placeholder="Optional — defaults to the API token owner"
+                      onChange={(event) => setLinearAssigneeId(event.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="field">
+                  <label htmlFor="linear-key">Linear API key</label>
+                  <input
+                    id="linear-key"
+                    type="password"
+                    value={linearApiKey}
+                    placeholder={
+                      linearConfig.hasApiKey || linear?.configured
+                        ? "Saved — leave blank to keep the existing key"
+                        : "lin_api_… (or set LINEAR_API_KEY)"
+                    }
+                    onChange={(event) => setLinearApiKey(event.target.value)}
+                  />
+                </div>
+                <div className="project-integration-toggles">
+                  <label className="filter-toggle">
+                    <input type="checkbox" checked={linearImport} onChange={(event) => setLinearImport(event.target.checked)} />
+                    <span>
+                      Import Linear issues
+                      <span className="hint">New issues are added to the board as backlog or their mapped status.</span>
+                    </span>
+                  </label>
+                  <label className="filter-toggle">
+                    <input type="checkbox" checked={linearExport} onChange={(event) => setLinearExport(event.target.checked)} />
+                    <span>
+                      Create Linear issues for local tasks
+                      <span className="hint">Local cards without a ticket are exported on the next sync.</span>
+                    </span>
+                  </label>
+                  <label className="filter-toggle">
+                    <input type="checkbox" checked={linearAutoStart} onChange={(event) => setLinearAutoStart(event.target.checked)} />
+                    <span>
+                      Start an agent on In Progress
+                      <span className="hint">Only a move in this planner starts work, after claiming the ticket.</span>
+                    </span>
+                  </label>
+                </div>
+
+                {linear?.lastSyncedAt ? (
+                  <div className="hint">
+                    Last synced {linear.lastSyncedAt}
+                    {linear.status.stats
+                      ? ` · ${linear.status.stats.imported ?? 0} imported, ${linear.status.stats.pushedToRemote ?? 0} pushed`
+                      : ""}
+                  </div>
+                ) : null}
+                {linear?.status.message ? <div className="banner">{linear.status.message}</div> : null}
+                {integrationNote ? <div className="banner neutral">{integrationNote}</div> : null}
+                {integrationError ? <div className="banner">{integrationError}</div> : null}
+
+                <div className="project-integration-foot">
+                  {linear ? (
+                    <button className="btn danger" disabled={integrationBusy} onClick={() => void removeLinear()}>
+                      Remove connection
+                    </button>
+                  ) : null}
+                  <span className="grow" />
+                  {linear ? (
+                    <button className="btn" disabled={integrationBusy} onClick={() => void syncLinear()}>
+                      <I.IconRefresh size={12} />
+                      {integrationBusy ? "Working…" : "Sync now"}
+                    </button>
+                  ) : null}
+                  <button className="btn primary" disabled={integrationBusy} onClick={() => void saveLinear()}>
+                    {linear ? "Save connection" : "Connect Linear"}
                   </button>
                 </div>
               </div>

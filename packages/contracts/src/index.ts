@@ -113,6 +113,27 @@ export function reorderProjectTaskIds(
   return rest;
 }
 
+/**
+ * Providers that can be attached to a project.
+ *
+ * Integrations are project-scoped, so this list is intentionally small: each
+ * provider owns its own config schema and sync driver. Linear is the first;
+ * GitHub Issues can be added without changing the project or task model.
+ */
+export const ProjectIntegrationProvider = z.enum(["linear"]);
+export type ProjectIntegrationProvider = z.infer<typeof ProjectIntegrationProvider>;
+
+/** A provider-neutral assignee captured on a planning task. */
+export interface ProjectTaskAssignee {
+  /** Provider user id (Linear user id for an imported ticket). */
+  id: string | null;
+  name: string;
+  email: string | null;
+}
+
+/** Where the task's latest state came from. */
+export type ProjectTaskSource = "local" | "linear";
+
 export const RunStatus = z.enum([
   "pending_approval",
   "queued",
@@ -628,7 +649,13 @@ export const CommandPayloads = {
     /** Optional external tracker identity, for Linear/GitHub Issues sync. */
     externalSource: z.string().optional(),
     externalId: z.string().optional(),
+    externalIdentifier: z.string().optional(),
+    externalNumber: z.number().int().optional(),
     externalUrl: z.string().optional(),
+    /** Preliminary assignment, pushed to the tracker on the next sync. */
+    assigneeId: z.string().optional(),
+    assigneeName: z.string().optional(),
+    assigneeEmail: z.string().optional(),
   }),
   "projectTask.update": z.object({
     taskId: Id,
@@ -638,7 +665,26 @@ export const CommandPayloads = {
     status: ProjectTaskStatus.optional(),
     externalSource: z.string().optional(),
     externalId: z.string().optional(),
+    externalIdentifier: z.string().optional(),
+    externalNumber: z.number().int().optional(),
     externalUrl: z.string().optional(),
+    /** Null clears the assignment; omitted leaves it untouched. */
+    assigneeId: z.string().nullable().optional(),
+    assigneeName: z.string().nullable().optional(),
+    assigneeEmail: z.string().nullable().optional(),
+  }),
+  /**
+   * Assign or unassign a planning task.
+   *
+   * The assignee is provider-neutral in the contract. For a Linear-backed task
+   * the id is the Linear user id, so a local assignment can be pushed back to
+   * the ticket without a display-name lookup.
+   */
+  "projectTask.assign": z.object({
+    taskId: Id,
+    assigneeId: z.string().nullable().optional(),
+    assigneeName: z.string().nullable().optional(),
+    assigneeEmail: z.string().nullable().optional(),
   }),
   /**
    * Move/reorder a task on the board.
@@ -653,6 +699,30 @@ export const CommandPayloads = {
     taskIds: z.array(Id).min(1),
   }),
   "projectTask.delete": z.object({ taskId: Id }),
+  /**
+   * Create or update a project-scoped integration.
+   *
+   * `config` is deliberately open-ended: each provider driver validates the
+   * fields it needs, so adding a tracker never requires a schema migration or
+   * a new command. Credentials in `config` are masked by the read model.
+   */
+  "project.integration.save": z.object({
+    projectId: Id,
+    integrationId: Id.optional(),
+    provider: ProjectIntegrationProvider.default("linear"),
+    name: z.string().trim().optional(),
+    enabled: z.boolean().default(true),
+    config: z.record(z.string(), z.unknown()).default({}),
+  }),
+  "project.integration.delete": z.object({
+    projectId: Id,
+    integrationId: Id,
+  }),
+  /** Run one integration, or every enabled integration on the project. */
+  "project.integration.sync": z.object({
+    projectId: Id,
+    integrationId: Id.optional(),
+  }),
   "project.importConductor": z.object({
     /** Specific Conductor repository ids. Omitted imports every available project. */
     externalIds: z.array(Id).optional(),
@@ -852,7 +922,26 @@ export interface ProjectTaskView {
   sortOrder: number;
   externalSource: string | null;
   externalId: string | null;
+  /** Human-facing ticket key from the provider, e.g. "ENG-123". */
+  externalIdentifier: string | null;
+  /** Numeric part of the ticket key, e.g. 123. */
+  externalNumber: number | null;
   externalUrl: string | null;
+  /** The provider workflow state cached at the last sync. */
+  externalState: { id: string; name: string; type: string } | null;
+  /** Who the ticket is assigned to. Null means unassigned. */
+  assignee: ProjectTaskAssignee | null;
+  /**
+   * Sync metadata for a tracker-backed task. Null for a purely local task, so
+   * the board can mark the source without treating every card as external.
+   */
+  sync: {
+    provider: string;
+    lastSyncedAt: string | null;
+    /** True when local values diverge from the last agreed snapshot. */
+    pending: boolean;
+    error: string | null;
+  } | null;
   createdAt: string;
   updatedAt: string;
   /** Newest activity first. */
@@ -895,6 +984,33 @@ export interface ProjectRepositoryView {
   /** Non-archived workstreams working in this repository. */
   workstreamCount: number;
   activeWorkstreams: number;
+}
+
+/**
+ * One tracker connection attached to a project.
+ *
+ * `config` is the provider's own settings with secrets removed; the UI only
+ * needs to know whether credentials exist, never the credential itself.
+ */
+export interface ProjectIntegrationView {
+  id: string;
+  projectId: string;
+  provider: ProjectIntegrationProvider;
+  name: string;
+  enabled: boolean;
+  config: Record<string, unknown>;
+  /** Whether the provider has the credentials it needs. */
+  configured: boolean;
+  /** Last sync outcome, kept readable even when it failed. */
+  status: {
+    state: "idle" | "ok" | "error" | "syncing";
+    message: string | null;
+    /** Counts from the most recent successful pass. */
+    stats?: Record<string, number>;
+  };
+  lastSyncedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ProjectView {
@@ -941,6 +1057,11 @@ export interface ProjectView {
    * have a home that is not an arbitrary repository row.
    */
   configuration?: Record<string, unknown>;
+  /**
+   * Tracker connections that belong to this project. They are project-scoped
+   * because two projects commonly point at different Linear teams.
+   */
+  integrations?: ProjectIntegrationView[];
   /** Open/total Conductor workspaces, refreshed on import and boot sync. */
   openWorkspaces: number;
   totalWorkspaces: number;

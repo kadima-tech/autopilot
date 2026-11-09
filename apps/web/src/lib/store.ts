@@ -532,7 +532,19 @@ export class Store {
     })
       .then(async (res) => {
         const body = await res.json().catch(() => null);
-        if (!res.ok || !body?.ok) await this.refreshProjectTasks();
+        if (!res.ok || !body?.ok) {
+          await this.refreshProjectTasks();
+          return;
+        }
+        const result = body.result ?? {};
+        if (typeof result.startError === "string" && result.startError) {
+          this.set({ banner: result.startError });
+        } else if (result.started === true) {
+          this.set({ banner: "Ticket claimed and an agent was started for this card." });
+        }
+        // The command updates the board through SSE, but re-reading makes the
+        // new workstream/assignee visible even if that hint is missed.
+        await this.refreshProjectTasks();
       })
       .catch(() => void this.refreshProjectTasks());
   }
