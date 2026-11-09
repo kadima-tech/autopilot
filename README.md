@@ -167,6 +167,32 @@ run one workbench at a time or start the preview's Vite separately).
    page reloads; closing a terminal or quitting the app ends it. This is also the way to
    run `claude /login` when a harness sign-in needs a real TTY.
 
+## Planning board
+
+The **Planning** switch in the top bar opens the project-management level above the
+engineering view. It is a kanban board of planning tasks: **Backlog → Planned → In
+Progress → In Review → Done**. Creating a task records intent only; it does not start an
+agent. Drag a card between columns, drag it up or down to prioritise it, or use the
+arrow buttons for keyboard-friendly reordering. The whole destination column is
+persisted — a stale drag from a second window is rejected rather than corrupting the
+order.
+
+A planning task owns zero or more workstreams. **Spawn** (or *Spawn worker* in the task
+editor) opens the normal composer with the project, title and objective derived from the
+task; the harness, harness config and risk are still chosen per worker, and the objective
+can be narrowed to split the task into sub-tasks. The card shows the status of each
+workstream, its latest completed summary, diffstat and published screenshots, so the
+result of a task is reviewable directly on the board. *Open* still jumps to that
+workstream in the engineering view for the full activity, terminal and diff.
+
+The board filters by any combination of projects (empty means all) and by text across
+task titles, objectives and workstream titles. Filters are browser preferences; the
+server can also scope the read model with `GET /api/project-tasks?projectIds=a,b`.
+
+Planning tasks carry `external_source`, `external_id` and `external_url`. Those columns
+are intentionally on the same row as local tasks, so a later Linear or GitHub Issues
+sync can adopt an existing task instead of creating a parallel one.
+
 ## Importing Conductor workspaces
 
 *File → Import Projects…* (or `⌘I`) reads the local Conductor catalog
@@ -669,6 +695,11 @@ Honest list, so nothing here is mistaken for finished work.
   poll). The answer is cached on the workstream and broadcast over SSE, so the
   list, sidebar and detail pane cannot disagree about whether a PR can merge.
   Webhooks are still not implemented.
+* **The planning board is local-only for now.** External tracker columns
+  (`external_source`, `external_id`, `external_url`) exist so Linear and GitHub
+  Issues can adopt a task later, but no import/sync loop is implemented yet.
+  Board movement is explicit; spawning a worker advances a backlog/planned task
+  to *In Progress*, while review/done stay human decisions.
 * **No previews, MCP, or mobile.** Deliberately deferred — see
   [docs/architecture/00-core-components.md](docs/architecture/00-core-components.md).
 * **Concurrency is per-runtime capacity, not a queue.** A runtime advertises

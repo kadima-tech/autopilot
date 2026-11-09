@@ -1,6 +1,8 @@
 import type {
   AttentionItem,
   HarnessView,
+  ProjectTaskStatus,
+  ProjectTaskView,
   ProviderStatus,
   ProjectView,
   RuntimeView,
@@ -8,6 +10,7 @@ import type {
   StoredEvent,
   WorkstreamView,
 } from "@autopilot/contracts";
+import { PROJECT_TASK_STATUSES, reorderProjectTaskIds } from "@autopilot/contracts";
 import { loadPaneLayout, savePaneLayout } from "./paneLayout";
 
 export type GroupKey =
@@ -64,6 +67,54 @@ function saveProjectFilters(filters: ProjectFilters) {
   }
 }
 
+/**
+ * The board is a portfolio view: choosing several projects (or none, for all)
+ * is the primary filter. It is a browser preference like the tab filter, not
+ * domain state.
+ */
+export interface BoardFilters {
+  /** Empty means every project. */
+  projectIds: string[];
+  query: string;
+}
+
+export const DEFAULT_BOARD_FILTERS: BoardFilters = { projectIds: [], query: "" };
+
+const BOARD_FILTER_STORAGE_KEY = "autopilot.board-filters.v1";
+
+function loadBoardFilters(): BoardFilters {
+  try {
+    const raw = localStorage.getItem(BOARD_FILTER_STORAGE_KEY);
+    if (!raw) return DEFAULT_BOARD_FILTERS;
+    const parsed = JSON.parse(raw) as Partial<BoardFilters>;
+    return {
+      projectIds: Array.isArray(parsed.projectIds) ? [...new Set(parsed.projectIds.map(String))] : [],
+      query: typeof parsed.query === "string" ? parsed.query : "",
+    };
+  } catch {
+    return DEFAULT_BOARD_FILTERS;
+  }
+}
+
+function saveBoardFilters(filters: BoardFilters) {
+  try {
+    localStorage.setItem(BOARD_FILTER_STORAGE_KEY, JSON.stringify(filters));
+  } catch {
+    /* filters still work for this session */
+  }
+}
+
+const STATUS_RANK = new Map<string, number>(PROJECT_TASK_STATUSES.map((status, index) => [status, index]));
+
+function sortProjectTasks(tasks: ProjectTaskView[]): ProjectTaskView[] {
+  return [...tasks].sort((a, b) => {
+    const byStatus = (STATUS_RANK.get(a.status) ?? 0) - (STATUS_RANK.get(b.status) ?? 0);
+    if (byStatus !== 0) return byStatus;
+    if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+    return a.createdAt.localeCompare(b.createdAt);
+  });
+}
+
 /** The UI never invents a second definition of "active"; the server computes it. */
 export function filterProjects(
   projects: ProjectView[],
@@ -95,6 +146,35 @@ export function filterProjects(
   });
 }
 
+/**
+ * Board filtering is a pure function over the read model.
+ *
+ * The board component uses it directly instead of reaching into the store, so
+ * an SSR render (or a second window with different filters) never depends on
+ * whichever filters the singleton happens to hold.
+ */
+export function filterProjectTasks(
+  tasks: ProjectTaskView[],
+  projects: ProjectView[],
+  filters: BoardFilters,
+): ProjectTaskView[] {
+  // A project removed from the catalog must not leave the board blank.
+  const known = new Set(projects.map((project) => project.id));
+  const selected = new Set(filters.projectIds.filter((id) => known.has(id)));
+  const needle = filters.query.trim().toLowerCase();
+  const projectName = (id: string) => projects.find((project) => project.id === id)?.name ?? "";
+
+  return tasks.filter((task) => {
+    if (selected.size > 0 && !selected.has(task.projectId)) return false;
+    if (!needle) return true;
+    return `${task.title} ${task.objective} ${projectName(task.projectId)} ${task.workstreams
+      .map((ws) => ws.title)
+      .join(" ")}`
+      .toLowerCase()
+      .includes(needle);
+  });
+}
+
 export interface UiState {
   ready: boolean;
   cursor: number;
@@ -102,13 +182,19 @@ export interface UiState {
   workstreams: WorkstreamView[];
   archived: WorkstreamView[];
   archivedLoaded: boolean;
+  /** Control-plane planning tasks, read when the board is opened. */
+  projectTasks: ProjectTaskView[];
+  projectTasksLoaded: boolean;
   runtimes: RuntimeView[];
   harnesses: HarnessView[];
   providers: ProviderStatus[];
   connection: "connecting" | "live" | "reconnecting";
+  /** Engineering (detail view) or Planning (kanban). */
+  view: "workspace" | "board";
   selectedId: string | null;
   projectId: string | "all";
   projectFilters: ProjectFilters;
+  boardFilters: BoardFilters;
   groups: Record<GroupKey, boolean>;
   /** Harness section is pinned to the bottom of the sidebar and starts closed. */
   harnessesOpen: boolean;
@@ -117,6 +203,14 @@ export interface UiState {
   /** Persisted desktop layout widths, in CSS pixels. */
   sidebarWidth: number;
   composerOpen: boolean;
+  /** Planning task a worker is being spawned from, if any. */
+  composerTaskId: string | null;
+  /** Planning task editor, or null when the board dialog is closed. */
+  projectTaskEditId: string | null;
+  /** The "new planning task" dialog. */
+  projectTaskNew: boolean;
+  /** Column the new-task dialog was opened from. */
+  projectTaskNewStatus: ProjectTaskStatus;
   importOpen: boolean;
   /** Harness id whose settings panel is open. */
   harnessOpen: string | null;
@@ -131,13 +225,17 @@ const initial: UiState = {
   workstreams: [],
   archived: [],
   archivedLoaded: false,
+  projectTasks: [],
+  projectTasksLoaded: false,
   runtimes: [],
   harnesses: [],
   providers: [],
   connection: "connecting",
+  view: "workspace",
   selectedId: null,
   projectId: "all",
   projectFilters: loadProjectFilters(),
+  boardFilters: loadBoardFilters(),
   groups: {
     needs_action: true,
     running: true,
@@ -153,6 +251,10 @@ const initial: UiState = {
   sidebarCollapsed: false,
   ...loadPaneLayout(),
   composerOpen: false,
+  composerTaskId: null,
+  projectTaskEditId: null,
+  projectTaskNew: false,
+  projectTaskNewStatus: "backlog",
   importOpen: false,
   harnessOpen: null,
   error: null,
@@ -236,6 +338,8 @@ export class Store {
   private notifyScheduled = false;
   /** Invalidates an in-flight snapshot bootstrap when the stream is replaced. */
   private connectGeneration = 0;
+  /** Coalesces the workstream updates a running agent produces into one board read. */
+  private boardRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 
   subscribe = (fn: Listener) => {
     this.listeners.add(fn);
@@ -299,6 +403,113 @@ export class Store {
     const visibleIds = new Set(this.visibleProjects().map((project) => project.id));
     const allVisible = this.state.workstreams.filter((workstream) => visibleIds.has(workstream.projectId));
     return projectId === "all" ? allVisible : allVisible.filter((w) => w.projectId === projectId);
+  }
+
+  projectTask(id: string | null) {
+    if (!id) return null;
+    return this.state.projectTasks.find((task) => task.id === id) ?? null;
+  }
+
+  /** Planning tasks after the board's own project + text filters. */
+  visibleProjectTasks(): ProjectTaskView[] {
+    return filterProjectTasks(this.state.projectTasks, this.state.projects, this.state.boardFilters);
+  }
+
+  setBoardFilters(patch: Partial<BoardFilters>) {
+    const next: BoardFilters = {
+      ...this.state.boardFilters,
+      ...patch,
+      projectIds:
+        patch.projectIds !== undefined
+          ? [...new Set(patch.projectIds)]
+          : this.state.boardFilters.projectIds,
+    };
+    saveBoardFilters(next);
+    this.set({ boardFilters: next });
+  }
+
+  toggleBoardProject(projectId: string) {
+    const current = this.state.boardFilters.projectIds;
+    this.setBoardFilters({
+      projectIds: current.includes(projectId)
+        ? current.filter((id) => id !== projectId)
+        : [...current, projectId],
+    });
+  }
+
+  clearBoardFilters() {
+    this.setBoardFilters(DEFAULT_BOARD_FILTERS);
+  }
+
+  async refreshProjectTasks() {
+    try {
+      const res = await fetch("/api/project-tasks");
+      if (!res.ok) return;
+      const data = await res.json();
+      const tasks = Array.isArray(data.tasks) ? (data.tasks as ProjectTaskView[]) : [];
+      this.set({ projectTasks: sortProjectTasks(tasks), projectTasksLoaded: true });
+    } catch {
+      /* the SSE hint or the next open retries */
+    }
+  }
+
+  /**
+   * Move a card to a column and position.
+   *
+   * The list is updated before the request so a drag does not snap back while
+   * the round trip finishes. A rejected command re-reads the board, which is
+   * the only safe recovery when another window changed the same column.
+   */
+  reorderProjectTask(
+    taskId: string,
+    status: ProjectTaskStatus,
+    beforeId?: string | null,
+    afterId?: string | null,
+  ) {
+    const moving = this.projectTask(taskId);
+    if (!moving) return;
+
+    const destination = this.state.projectTasks
+      .filter((task) => task.status === status && task.id !== taskId)
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt));
+    const ordered = reorderProjectTaskIds(
+      destination.map((task) => task.id),
+      taskId,
+      beforeId,
+      afterId,
+    );
+    const position = new Map(ordered.map((id, index) => [id, index]));
+    const next = this.state.projectTasks.map((task) => {
+      if (task.id === taskId) {
+        return { ...task, status, sortOrder: position.get(task.id) ?? destination.length, updatedAt: new Date().toISOString() };
+      }
+      if (task.status === status && position.has(task.id)) {
+        return { ...task, sortOrder: position.get(task.id)! };
+      }
+      return task;
+    });
+    this.set({ projectTasks: sortProjectTasks(next) });
+
+    void fetch("/api/commands", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-idempotency-key": crypto.randomUUID() },
+      body: JSON.stringify({ type: "projectTask.reorder", payload: { taskId, status, taskIds: ordered } }),
+    })
+      .then(async (res) => {
+        const body = await res.json().catch(() => null);
+        if (!res.ok || !body?.ok) await this.refreshProjectTasks();
+      })
+      .catch(() => void this.refreshProjectTasks());
+  }
+
+  /** Refresh the board when a running workstream changes its result. */
+  private scheduleBoardRefresh() {
+    if (!this.state.projectTasksLoaded) return;
+    if (this.boardRefreshTimer) return;
+    this.boardRefreshTimer = setTimeout(() => {
+      this.boardRefreshTimer = null;
+      void this.refreshProjectTasks();
+    }, 400);
   }
 
   setProjectFilters(patch: Partial<ProjectFilters>) {
@@ -458,6 +669,11 @@ export class Store {
     const rest = this.state.workstreams.filter((w) => w.id !== ws.id);
     const archivedRest = this.state.archived.filter((w) => w.id !== ws.id);
 
+    // A board card shows linked execution progress and results, so a
+    // projection change is a reason to re-read it — coalesced because a
+    // streaming run produces many of these.
+    if (ws.projectTaskId) this.scheduleBoardRefresh();
+
     if (ws.archived) {
       const archived = [ws, ...archivedRest].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
       const selectedId = this.state.selectedId === ws.id ? (rest[0]?.id ?? null) : this.state.selectedId;
@@ -586,7 +802,9 @@ export class Store {
       if (payload.kind === "snapshot") this.applySnapshot(payload.snapshot);
       else if (payload.kind === "event") this.appendEvent(payload.event);
       else if (payload.kind === "workstream") this.upsertWorkstream(payload.workstream);
-      else if (payload.kind === "runtime") {
+      else if (payload.kind === "board") {
+        if (this.state.projectTasksLoaded) void this.refreshProjectTasks();
+      } else if (payload.kind === "runtime") {
         void this.refreshRuntimes();
         // A runtime re-registers when its harness set changes, so this is the
         // cheapest moment to re-read detection results.
@@ -599,6 +817,10 @@ export class Store {
     this.connectGeneration++;
     this.source?.close();
     this.source = null;
+    if (this.boardRefreshTimer) {
+      clearTimeout(this.boardRefreshTimer);
+      this.boardRefreshTimer = null;
+    }
   }
 }
 

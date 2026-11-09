@@ -1,0 +1,182 @@
+import type {
+  ImageOutput,
+  ProjectTaskStatus,
+  ProjectTaskView,
+  ProjectTaskWorkstreamView,
+  WorkstreamView,
+} from "@autopilot/contracts";
+import { PROJECT_TASK_STATUSES, parseImageOutputs } from "@autopilot/contracts";
+import type { Db } from "../db";
+import { toIso } from "../db";
+import { listWorkstreamsForProjectTasks } from "./views";
+
+type Row = Record<string, any>;
+
+function parseJson(value: unknown): any {
+  if (value == null) return {};
+  if (typeof value === "string") {
+    try {
+      return JSON.parse(value);
+    } catch {
+      return {};
+    }
+  }
+  return value;
+}
+
+interface RunResult {
+  summary: string | null;
+  images: ImageOutput[];
+  diffstat: { files: number; additions: number; deletions: number } | null;
+}
+
+function parseRunResult(payload: unknown): RunResult {
+  const value = parseJson(payload) as Record<string, unknown>;
+  const summary = typeof value.summary === "string" ? value.summary.trim() : "";
+  const images = parseImageOutputs(value.images);
+  const raw = value.diffstat;
+  let diffstat: RunResult["diffstat"] = null;
+  if (raw && typeof raw === "object") {
+    const stats = raw as Record<string, unknown>;
+    if (
+      typeof stats.files === "number" &&
+      typeof stats.additions === "number" &&
+      typeof stats.deletions === "number"
+    ) {
+      diffstat = { files: stats.files, additions: stats.additions, deletions: stats.deletions };
+    }
+  }
+  return { summary: summary || null, images, diffstat };
+}
+
+/**
+ * The latest `run.completed` result for each linked workstream.
+ *
+ * One query for the whole board: results are what make a card readable without
+ * opening the detail view, so fetching them per card would turn a board refresh
+ * into N+1 queries. `distinct on` is portable to both PGlite and Postgres.
+ */
+async function loadRunResults(db: Db, workstreamIds: string[]): Promise<Map<string, RunResult>> {
+  const results = new Map<string, RunResult>();
+  if (workstreamIds.length === 0) return results;
+  const placeholders = workstreamIds.map((_, index) => `$${index + 1}`).join(", ");
+  const rows = await db.rows<Row>(
+    `select distinct on (workstream_id) workstream_id, payload
+       from events
+      where workstream_id in (${placeholders}) and type = 'run.completed'
+      order by workstream_id, seq desc`,
+    workstreamIds,
+  );
+  for (const row of rows) {
+    results.set(String(row.workstream_id), parseRunResult(row.payload));
+  }
+  return results;
+}
+
+function mapWorkstream(ws: WorkstreamView, result?: RunResult): ProjectTaskWorkstreamView {
+  return {
+    id: ws.id,
+    title: ws.title,
+    status: ws.status,
+    branch: ws.branch,
+    updatedAt: ws.updatedAt,
+    prUrl: ws.prUrl,
+    prNumber: ws.prNumber,
+    prProvider: ws.prProvider,
+    changeRequest: ws.changeRequest ?? null,
+    latestRun: ws.latestRun,
+    runCount: ws.runCount,
+    stats: ws.stats,
+    resultSummary: result?.summary ?? (ws.latestRun?.status === "completed" ? ws.latestRun.summary : null),
+    resultImages: result?.images ?? [],
+    resultDiffstat: result?.diffstat ?? null,
+  };
+}
+
+const STATUS_RANK = new Map<string, number>(PROJECT_TASK_STATUSES.map((status, index) => [status, index]));
+
+function mapTask(
+  row: Row,
+  workstreams: ProjectTaskWorkstreamView[],
+): ProjectTaskView {
+  const stats = workstreams.reduce(
+    (acc, ws) => ({
+      filesChanged: acc.filesChanged + ws.stats.filesChanged,
+      additions: acc.additions + ws.stats.additions,
+      deletions: acc.deletions + ws.stats.deletions,
+      commits: acc.commits + ws.stats.commits,
+      testsPassed: acc.testsPassed + ws.stats.testsPassed,
+      testsFailed: acc.testsFailed + ws.stats.testsFailed,
+    }),
+    { filesChanged: 0, additions: 0, deletions: 0, commits: 0, testsPassed: 0, testsFailed: 0 },
+  );
+
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    title: row.title,
+    objective: row.objective ?? "",
+    status: (STATUS_RANK.has(row.status) ? row.status : "backlog") as ProjectTaskStatus,
+    sortOrder: Number(row.sort_order ?? 0),
+    externalSource: row.external_source ?? null,
+    externalId: row.external_id ?? null,
+    externalUrl: row.external_url ?? null,
+    createdAt: toIso(row.created_at) ?? new Date().toISOString(),
+    updatedAt: toIso(row.updated_at) ?? new Date().toISOString(),
+    workstreams,
+    stats,
+    progress: {
+      total: workstreams.length,
+      done: workstreams.filter((ws) => ws.status === "done").length,
+      running: workstreams.filter((ws) =>
+        ["queued", "in_progress", "running"].includes(ws.status),
+      ).length,
+      needsAction: workstreams.filter((ws) => ws.status === "needs_action").length,
+    },
+  };
+}
+
+/**
+ * Every planning task the board should show, optionally scoped to projects.
+ *
+ * Ordering is deliberately the same on the server and in the browser: status
+ * column, then explicit priority, then creation time as a stable tie-break.
+ */
+export async function listProjectTaskViews(db: Db, projectIds: string[] = []): Promise<ProjectTaskView[]> {
+  const scoped = projectIds.length > 0;
+  const placeholders = projectIds.map((_, index) => `$${index + 1}`).join(", ");
+  const rows = await db.rows<Row>(
+    `select * from project_tasks
+      ${scoped ? `where project_id in (${placeholders})` : ""}
+      order by created_at asc`,
+    scoped ? projectIds : [],
+  );
+  if (rows.length === 0) return [];
+
+  const workstreams = await listWorkstreamsForProjectTasks(
+    db,
+    rows.map((row) => row.id),
+  );
+  const results = await loadRunResults(
+    db,
+    workstreams.map((ws) => ws.id),
+  );
+
+  const byTask = new Map<string, ProjectTaskWorkstreamView[]>();
+  for (const ws of workstreams) {
+    const taskId = ws.projectTaskId;
+    if (!taskId) continue;
+    const list = byTask.get(taskId) ?? [];
+    list.push(mapWorkstream(ws, results.get(ws.id)));
+    byTask.set(taskId, list);
+  }
+
+  return rows
+    .map((row) => mapTask(row, byTask.get(row.id) ?? []))
+    .sort((a, b) => {
+      const byStatus = (STATUS_RANK.get(a.status) ?? 0) - (STATUS_RANK.get(b.status) ?? 0);
+      if (byStatus !== 0) return byStatus;
+      if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+      return a.createdAt.localeCompare(b.createdAt);
+    });
+}

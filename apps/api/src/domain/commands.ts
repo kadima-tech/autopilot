@@ -9,6 +9,7 @@ import {
   type CommandInput,
   type EventInput,
   type ImageOutput,
+  type ProjectTaskStatus,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
@@ -27,6 +28,7 @@ import { resolveChangeRequest, type ChangeRequestSource } from "./change-request
 import { createProfile, deleteProfile, importProfile, listProfiles, profilePayload, updateSettings } from "./harness-profiles";
 import { newId } from "./ids";
 import { decideIntegration } from "./integration";
+import { listProjectTaskViews } from "./project-tasks";
 import { imagesFromEvents } from "./run-images";
 import { parseRepoSlug, providerForRemote } from "./providers";
 import { baseRefFor, type RepoManager } from "./repo-manager";
@@ -103,6 +105,30 @@ export class CommandService {
           return await this.createProject(input.payload);
         case "project.reorder":
           return await this.reorderProjects(input.payload.projectIds);
+        case "projectTask.create": {
+          const result = await this.createProjectTask(input.payload);
+          if (result.ok) this.boardChanged();
+          return result;
+        }
+        case "projectTask.update": {
+          const result = await this.updateProjectTask(input.payload);
+          if (result.ok) this.boardChanged();
+          return result;
+        }
+        case "projectTask.reorder": {
+          const result = await this.reorderProjectTask(
+            input.payload.taskId,
+            input.payload.status,
+            input.payload.taskIds,
+          );
+          if (result.ok) this.boardChanged();
+          return result;
+        }
+        case "projectTask.delete": {
+          const result = await this.deleteProjectTask(input.payload.taskId);
+          if (result.ok) this.boardChanged();
+          return result;
+        }
         case "project.importConductor":
           return await this.importConductorProjects(input.payload);
         case "project.syncConductor":
@@ -436,7 +462,27 @@ export class CommandService {
   }
 
   private async createTask(payload: Record<string, any>, actorId: string): Promise<CommandResult> {
-    const project = await this.db.one<Row>(`select * from projects where id = $1`, [payload.projectId]);
+    let projectId = String(payload.projectId);
+    let title = String(payload.title ?? "");
+    let objective = String(payload.objective ?? "");
+    let projectTaskId: string | null = payload.projectTaskId ?? null;
+
+    // A planning task supplies the project and the initial copy. The objective
+    // stays a request field because a task is often split into several
+    // workstreams with narrower instructions.
+    if (projectTaskId) {
+      const projectTask = await this.db.one<Row>(`select * from project_tasks where id = $1`, [projectTaskId]);
+      if (!projectTask) return { ok: false, error: "Unknown planning task" };
+      if (projectTask.project_id !== projectId) {
+        return { ok: false, error: "The planning task belongs to a different project" };
+      }
+      title = title.trim() || String(projectTask.title ?? "");
+      objective = objective.trim() || String(projectTask.objective ?? "");
+    } else {
+      projectTaskId = null;
+    }
+
+    const project = await this.db.one<Row>(`select * from projects where id = $1`, [projectId]);
     if (!project) return { ok: false, error: "Unknown project" };
 
     // Validate attachments before creating a worktree or a row: a bad image
@@ -449,11 +495,11 @@ export class CommandService {
     }
     const attachments = attachmentRefs(prepared);
 
-    const { repo, repoPath } = await this.repoFor(payload.projectId);
+    const { repo, repoPath } = await this.repoFor(projectId);
     const workstreamId = newId("ws");
     const taskId = newId("task");
     const runId = newId("run");
-    const branch = `agent/${slugify(payload.title)}-${workstreamId.slice(-5)}`;
+    const branch = `agent/${slugify(title)}-${workstreamId.slice(-5)}`;
     const baseBranch = repo?.default_branch ?? "main";
     const risk = payload.risk ?? "low";
     // The client may ask for an approval on any risk, but cannot turn the
@@ -529,9 +575,18 @@ export class CommandService {
 
     await this.db.tx(async (tx) => {
       await tx.rows(
-        `insert into workstreams (id, project_id, repo_id, title, objective, status, branch, base_branch)
-         values ($1,$2,$3,$4,$5,'queued',$6,$7)`,
-        [workstreamId, payload.projectId, repo?.id ?? null, payload.title, payload.objective ?? "", branch, baseBranch],
+        `insert into workstreams (id, project_id, project_task_id, repo_id, title, objective, status, branch, base_branch)
+         values ($1,$2,$3,$4,$5,$6,'queued',$7,$8)`,
+        [
+          workstreamId,
+          projectId,
+          projectTaskId,
+          repo?.id ?? null,
+          title,
+          objective,
+          branch,
+          baseBranch,
+        ],
       );
       await tx.rows(
         `insert into tasks (id, workstream_id, title, objective, risk, status, requires_approval, routing)
@@ -539,8 +594,8 @@ export class CommandService {
         [
           taskId,
           workstreamId,
-          payload.title,
-          payload.objective ?? "",
+          title,
+          objective,
           risk,
           "queued",
           requiresApproval,
@@ -552,20 +607,32 @@ export class CommandService {
          values ($1,$2,$3,1,$4,$5,$6,$7)`,
         [runId, taskId, workstreamId, requiresApproval ? "pending_approval" : "queued", adapter, model, profileId],
       );
+      if (projectTaskId) {
+        // Starting a worker is the moment a planned task becomes work in
+        // progress. A task already in review/done is left alone: re-spawning a
+        // follow-up must not drag a merged plan back across the board.
+        await tx.rows(
+          `update project_tasks
+              set status = case when status in ('backlog','planned') then 'in_progress' else status end,
+                  updated_at = now()
+            where id = $1`,
+          [projectTaskId],
+        );
+      }
       await insertAttachments(tx, prepared, { workstreamId, taskId, runId });
     });
 
     const events: EventInput[] = [
       {
         type: "workstream.created",
-        payload: { projectId: payload.projectId, title: payload.title, goal: payload.objective ?? "", branch, baseBranch, repoId: repo?.id ?? "" },
+        payload: { projectId, title, goal: objective, branch, baseBranch, repoId: repo?.id ?? "" },
       },
       {
         type: "task.created",
         payload: {
           taskId,
-          title: payload.title,
-          objective: payload.objective ?? "",
+          title,
+          objective,
           risk,
           requiresApproval,
           attachments,
@@ -594,8 +661,8 @@ export class CommandService {
           taskId,
           runId,
           risk: String(risk),
-          title: payload.title,
-          objective: payload.objective ?? "",
+          title,
+          objective,
         }),
       );
     } else {
@@ -603,10 +670,21 @@ export class CommandService {
     }
 
     await this.store.append(workstreamId, events, actorId);
+    if (projectTaskId) this.boardChanged();
 
     return {
       ok: true,
-      result: { workstreamId, taskId, runId, requiresApproval, branch, adapter, model, profileId },
+      result: {
+        workstreamId,
+        taskId,
+        runId,
+        projectTaskId,
+        requiresApproval,
+        branch,
+        adapter,
+        model,
+        profileId,
+      },
     };
   }
 
@@ -1442,6 +1520,190 @@ export class CommandService {
     });
 
     return { ok: true, result: { projects: await listProjectViews(this.db) } };
+  }
+
+  /**
+   * Tell every open board that planning state changed.
+   *
+   * Board rows are control-plane state (like projects), not event-sourced
+   * workstreams, so there is no projection to broadcast. The hint makes the
+   * board refresh without polling and without re-reading on every unrelated
+   * event.
+   */
+  private boardChanged() {
+    this.store.bus.emit("message", { kind: "board" });
+  }
+
+  private async nextProjectTaskOrder(status: string): Promise<number> {
+    // Priority is a property of the whole board column, not of one project:
+    // several projects share a column and a drag must keep its position when a
+    // project filter is cleared.
+    const row = await this.db.one<Row>(
+      `select coalesce(max(sort_order), -1) + 1 as next from project_tasks where status = $1`,
+      [status],
+    );
+    return Number(row?.next ?? 0);
+  }
+
+  private async projectTaskResult(taskId: string, projectId: string): Promise<Record<string, unknown>> {
+    const tasks = await listProjectTaskViews(this.db, [projectId]);
+    return { task: tasks.find((task) => task.id === taskId) ?? null };
+  }
+
+  private async createProjectTask(payload: Record<string, any>): Promise<CommandResult> {
+    const project = await this.db.one<Row>(`select id from projects where id = $1`, [payload.projectId]);
+    if (!project) return { ok: false, error: "Unknown project" };
+
+    const taskId = newId("ptask");
+    const status = String(payload.status ?? "backlog");
+    const sortOrder = await this.nextProjectTaskOrder(status);
+    const externalSource = payload.externalSource?.trim() || null;
+    const externalId = payload.externalId?.trim() || null;
+    const externalUrl = payload.externalUrl?.trim() || null;
+
+    try {
+      await this.db.rows(
+        `insert into project_tasks
+           (id, project_id, title, objective, status, sort_order, external_source, external_id, external_url)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [
+          taskId,
+          payload.projectId,
+          String(payload.title).trim(),
+          payload.objective ?? "",
+          status,
+          sortOrder,
+          externalSource,
+          externalId,
+          externalUrl,
+        ],
+      );
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+
+    return {
+      ok: true,
+      result: { taskId, projectId: payload.projectId, ...(await this.projectTaskResult(taskId, payload.projectId)) },
+    };
+  }
+
+  private async updateProjectTask(payload: Record<string, any>): Promise<CommandResult> {
+    const task = await this.db.one<Row>(`select * from project_tasks where id = $1`, [payload.taskId]);
+    if (!task) return { ok: false, error: "Unknown planning task" };
+
+    const projectId = payload.projectId ?? task.project_id;
+    if (projectId !== task.project_id) {
+      const project = await this.db.one<Row>(`select id from projects where id = $1`, [projectId]);
+      if (!project) return { ok: false, error: "Unknown project" };
+    }
+
+    const status = String(payload.status ?? task.status);
+    // Moving through the editor behaves like moving on the board: the task is
+    // appended to the target column instead of colliding with its first card.
+    const sortOrder =
+      status !== task.status ? await this.nextProjectTaskOrder(status) : Number(task.sort_order ?? 0);
+    const externalSource =
+      payload.externalSource === undefined ? task.external_source : payload.externalSource?.trim() || null;
+    const externalId =
+      payload.externalId === undefined ? task.external_id : payload.externalId?.trim() || null;
+    const externalUrl =
+      payload.externalUrl === undefined ? task.external_url : payload.externalUrl?.trim() || null;
+
+    try {
+      await this.db.rows(
+        `update project_tasks
+            set project_id = $2, title = $3, objective = $4, status = $5, sort_order = $6,
+                external_source = $7, external_id = $8, external_url = $9, updated_at = now()
+          where id = $1`,
+        [
+          payload.taskId,
+          projectId,
+          payload.title === undefined ? task.title : String(payload.title).trim(),
+          payload.objective === undefined ? task.objective : payload.objective,
+          status,
+          sortOrder,
+          externalSource,
+          externalId,
+          externalUrl,
+        ],
+      );
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+
+    return {
+      ok: true,
+      result: { taskId: payload.taskId, ...(await this.projectTaskResult(payload.taskId, projectId)) },
+    };
+  }
+
+  /**
+   * Persist a full destination column.
+   *
+   * The client sends what the user saw, so a stale board (another window moved
+   * a card) is rejected instead of silently dropping or duplicating a task.
+   */
+  private async reorderProjectTask(
+    taskId: string,
+    status: ProjectTaskStatus,
+    taskIds: string[],
+  ): Promise<CommandResult> {
+    const task = await this.db.one<Row>(`select * from project_tasks where id = $1`, [taskId]);
+    if (!task) return { ok: false, error: "Unknown planning task" };
+
+    const ordered: string[] = [];
+    for (const id of taskIds) if (!ordered.includes(id)) ordered.push(id);
+    if (!ordered.includes(taskId)) return { ok: false, error: "The moved task must be part of the new order" };
+    if (ordered.length !== taskIds.length) return { ok: false, error: "The new order contains duplicate tasks" };
+
+    const placeholders = ordered.map((_, index) => `$${index + 1}`).join(", ");
+    const rows = await this.db.rows<Row>(
+      `select id, project_id, status from project_tasks where id in (${placeholders})`,
+      ordered,
+    );
+    if (rows.length !== ordered.length) return { ok: false, error: "The board changed; refresh and try again" };
+
+    // Every task currently in the destination column must be present in the
+    // submitted order. Otherwise a card created in another window would be
+    // leapfrogged by a stale drag and end up with a duplicate sort_order.
+    const current = await this.db.rows<Row>(
+      `select id from project_tasks where status = $1`,
+      [status],
+    );
+    const currentIds = new Set(current.map((row) => row.id));
+    if (currentIds.has(taskId)) currentIds.delete(taskId);
+    const expected = new Set([...currentIds, taskId]);
+    if (ordered.length !== expected.size || ordered.some((id) => !expected.has(id))) {
+      return { ok: false, error: "The board changed; refresh and try again" };
+    }
+
+    await this.db.tx(async (tx) => {
+      for (const [index, id] of ordered.entries()) {
+        await tx.rows(
+          `update project_tasks set status = $2, sort_order = $3, updated_at = now() where id = $1`,
+          [id, status, index],
+        );
+      }
+    });
+
+    return { ok: true, result: { taskId, status, taskIds: ordered } };
+  }
+
+  private async deleteProjectTask(taskId: string): Promise<CommandResult> {
+    const task = await this.db.one<Row>(`select id from project_tasks where id = $1`, [taskId]);
+    if (!task) return { ok: false, error: "Unknown planning task" };
+    const linked = await this.db.one<Row>(
+      `select count(*)::int as n from workstreams where project_task_id = $1`,
+      [taskId],
+    );
+    await this.db.tx(async (tx) => {
+      // Deleting the plan must not delete the work already done for it. The
+      // workstreams stay readable; they simply lose the board link.
+      await tx.rows(`update workstreams set project_task_id = null where project_task_id = $1`, [taskId]);
+      await tx.rows(`delete from project_tasks where id = $1`, [taskId]);
+    });
+    return { ok: true, result: { taskId, detachedWorkstreams: Number(linked?.n ?? 0) } };
   }
 
   /**
