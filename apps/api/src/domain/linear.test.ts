@@ -5,7 +5,9 @@ import { MIGRATIONS, SCHEMA } from "../db/schema";
 import type { Db } from "../db";
 import {
   claimLinearTask,
+  createLinearClient,
   linearStateForStatus,
+  parseLinearConfig,
   statusForLinearState,
   syncLinearIntegration,
   type FetchLike,
@@ -76,10 +78,18 @@ function fakeLinear(initial: { issues: FakeNode[]; states?: FakeNode["state"][] 
       return ok({ team: { id: "team_1", states: { nodes: remote.states } } });
     }
     if (query.includes("TeamIssues")) {
+      // Honor Linear's cursor pagination instead of always returning the whole
+      // team, so a test can prove the client keeps asking for later pages.
+      const first = Math.max(1, Number(variables.first ?? 100));
+      const offset = variables.after == null ? 0 : Number(variables.after);
+      const start = Number.isFinite(offset) ? Math.max(0, offset) : 0;
+      const nodes = remote.issues.slice(start, start + first);
+      const next = start + nodes.length;
+      const hasNextPage = next < remote.issues.length;
       return ok({
         issues: {
-          nodes: remote.issues,
-          pageInfo: { hasNextPage: false, endCursor: null },
+          nodes,
+          pageInfo: { hasNextPage, endCursor: hasNextPage ? String(next) : null },
         },
       });
     }
@@ -210,6 +220,95 @@ test("integration config keeps credentials out of the browser view", () => {
 });
 
 /* ------------------------------------------------------------------ */
+/* Pagination                                                               */
+/* ------------------------------------------------------------------ */
+
+test("issue paging reads every page instead of stopping at 500", async () => {
+  const total = 617;
+  const nodes = Array.from({ length: total }, (_, index) =>
+    issueNode({
+      id: `issue_${index + 1}`,
+      identifier: `ENG-${index + 1}`,
+      number: index + 1,
+    }),
+  );
+  const calls: number[] = [];
+  const fetchImpl: FetchLike = async (_url, init) => {
+    const body = JSON.parse(init?.body ?? "{}") as { variables?: any };
+    const variables = body.variables ?? {};
+    const first = Math.max(1, Number(variables.first ?? 100));
+    const offset = variables.after == null ? 0 : Number(variables.after);
+    const start = Number.isFinite(offset) ? Math.max(0, offset) : 0;
+    calls.push(first);
+    const page = nodes.slice(start, start + first);
+    const next = start + page.length;
+    const hasNextPage = next < nodes.length;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        data: {
+          issues: {
+            nodes: page,
+            pageInfo: { hasNextPage, endCursor: hasNextPage ? String(next) : null },
+          },
+        },
+      }),
+    };
+  };
+
+  const client = createLinearClient(
+    parseLinearConfig({ apiKey: "lin_api_test", teamId: "team_uuid" }),
+    fetchImpl,
+  );
+  const issues = await client.issues("team_uuid");
+
+  assert.equal(issues.length, total);
+  assert.equal(issues[0]!.identifier, "ENG-1");
+  assert.equal(issues[total - 1]!.identifier, `ENG-${total}`);
+  assert.equal(calls.length, Math.ceil(total / 100), "each page should be requested once");
+  assert.ok(calls.every((size) => size <= 100), "no page should exceed Linear's server limit");
+});
+
+test("an explicit issue cap still limits the pages read", async () => {
+  const nodes = Array.from({ length: 350 }, (_, index) =>
+    issueNode({ id: `issue_${index + 1}`, identifier: `ENG-${index + 1}`, number: index + 1 }),
+  );
+  let requests = 0;
+  const fetchImpl: FetchLike = async (_url, init) => {
+    const body = JSON.parse(init?.body ?? "{}") as { variables?: any };
+    const variables = body.variables ?? {};
+    requests += 1;
+    const first = Math.max(1, Number(variables.first ?? 100));
+    const start = variables.after == null ? 0 : Number(variables.after);
+    const page = nodes.slice(start, start + first);
+    const next = start + page.length;
+    const hasNextPage = next < nodes.length;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        data: {
+          issues: {
+            nodes: page,
+            pageInfo: { hasNextPage, endCursor: hasNextPage ? String(next) : null },
+          },
+        },
+      }),
+    };
+  };
+
+  const client = createLinearClient(
+    parseLinearConfig({ apiKey: "lin_api_test", teamId: "team_uuid" }),
+    fetchImpl,
+  );
+  const issues = await client.issues("team_uuid", { max: 150 });
+
+  assert.equal(issues.length, 150);
+  assert.equal(requests, 2);
+});
+
+/* ------------------------------------------------------------------ */
 /* Sync                                                                      */
 /* ------------------------------------------------------------------ */
 
@@ -250,6 +349,30 @@ test("an issue moved to Started in Linear updates the card but never starts an a
 
   const workstreams = await db.one<Record<string, any>>(`select count(*)::int as n from workstreams`);
   assert.equal(Number(workstreams?.n ?? 0), 0, "external status changes must not start work");
+});
+
+test("sync imports a team with more than 500 issues", async (t) => {
+  const { db, client } = await makeDb();
+  t.after(() => client.close());
+  await seedIntegration(db);
+
+  const total = 503;
+  const issues = Array.from({ length: total }, (_, index) =>
+    issueNode({
+      id: `issue_${index + 1}`,
+      identifier: `ENG-${index + 1}`,
+      number: index + 1,
+      title: `Issue ${index + 1}`,
+    }),
+  );
+  const { fetchImpl } = fakeLinear({ issues });
+  const summary = await syncLinearIntegration(db, "int_1", { fetchImpl });
+
+  assert.equal(summary.imported, total);
+  const count = await db.one<Record<string, any>>(
+    `select count(*)::int as n from project_tasks where external_source = 'linear'`,
+  );
+  assert.equal(Number(count?.n ?? 0), total);
 });
 
 test("a local edit is pushed back to Linear instead of being overwritten by the next pull", async (t) => {

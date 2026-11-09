@@ -289,12 +289,15 @@ local tasks, so a tracker sync adopts an existing task instead of creating a par
 
 ## Linear integration
 
-Each project can have its own **Linear** connection. Open *Manage project* and fill in the
-Linear team id and API key (or set `LINEAR_API_KEY` in the environment and leave the key
-blank). The optional *Claim as* user id is the Linear user that Local work is assigned to
-when it is claimed; leaving it blank uses the token owner. The connection also has three
-switches: import issues, create Linear issues for local cards, and start an agent on
-*In Progress*.
+Each project can have its own **Linear** connection. Open the project's
+*Integrations* tab and fill in the Linear team UUID and API key (or set
+`LINEAR_API_KEY` in the environment and leave the key blank). The team id is the
+UUID Linear assigns to the team, not its short key such as `ENG`. The optional
+*Claim as* user id is the Linear user that Local work is assigned to when it is
+claimed; leaving it blank uses the token owner. The connection also has three
+switches: import issues, create Linear issues for local cards, and start an agent
+on *In Progress*. Import follows Linear's cursor pagination until the team has no
+more issues; it is not capped at one page or at 500 issues.
 
 The sync is two-way and preserves the ticket's name (title), description/objective, ticket
 key (`ENG-123` and its number), URL, workflow state and assignee. A task's board status is

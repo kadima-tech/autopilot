@@ -278,6 +278,64 @@ test("a project detail tab explains the harness and skill surfaces", () => {
   assert.match(skills, /No project-specific skills yet/);
 });
 
+test("the project settings dialog no longer hosts the Linear connection", () => {
+  const connected = project({
+    integrations: [
+      {
+        id: "int_linear",
+        projectId: "p1",
+        provider: "linear",
+        name: "Linear",
+        enabled: true,
+        config: { teamId: "8d5a0f68-7bb7-4f6e-b0c7-3e6b1c2a9d10", hasApiKey: true },
+        configured: true,
+        status: { state: "ok", message: null },
+        lastSyncedAt: "2026-01-01T10:00:00.000Z",
+        createdAt: "2026-01-01T10:00:00.000Z",
+        updatedAt: "2026-01-01T10:00:00.000Z",
+      },
+    ],
+  });
+  const view = state({ projectDialogOpen: true, projectManageId: "p1", projects: [connected] });
+  const html = renderToStaticMarkup(createElement(ProjectDialog, { state: view }));
+
+  assert.equal(html.includes("Linear API key"), false);
+  assert.equal(html.includes("team_…"), false);
+  assert.match(html, /Project settings · Checkout/);
+});
+
+test("the integrations tab hosts the project's Linear connection", () => {
+  const connected = project({
+    integrations: [
+      {
+        id: "int_linear",
+        projectId: "p1",
+        provider: "linear",
+        name: "Linear",
+        enabled: true,
+        config: { teamId: "8d5a0f68-7bb7-4f6e-b0c7-3e6b1c2a9d10", hasApiKey: true },
+        configured: true,
+        status: { state: "ok", message: null },
+        lastSyncedAt: "2026-01-01T10:00:00.000Z",
+        createdAt: "2026-01-01T10:00:00.000Z",
+        updatedAt: "2026-01-01T10:00:00.000Z",
+      },
+    ],
+  });
+  const view = state({ view: "projects", projects: [connected] });
+  const html = renderToStaticMarkup(
+    createElement(ProjectDetail, { state: view, project: connected, initialTab: "integrations" }),
+  );
+
+  assert.match(html, />Linear</);
+  assert.match(html, /Linear team UUID/);
+  assert.match(html, /00000000-0000-0000-0000-000000000000/);
+  assert.match(html, /8d5a0f68-7bb7-4f6e-b0c7-3e6b1c2a9d10/);
+  assert.match(html, /Connected/);
+  assert.equal(html.includes("team_…"), false);
+  assert.match(html, /Forge integrations/);
+});
+
 test("the project settings dialog exposes the lifecycle stage", () => {
   const view = state({ projectDialogOpen: true, projectManageId: "p1" });
   const html = renderToStaticMarkup(createElement(ProjectDialog, { state: view }));
