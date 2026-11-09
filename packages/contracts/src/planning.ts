@@ -30,3 +30,43 @@ export interface PlanningAction { id: string; conversationId: string; action: Pl
 export interface PlanningTurn { id: string; status: "queued" | "running" | "completed" | "failed" | "cancelled"; adapter: string; error: string | null }
 export interface PlanningPlan { body: string; revision: number; updatedAt: string }
 export interface PlanningDetail { plan: PlanningPlan | null; conversation: PlanningConversation; events: PlanningEvent[]; hasMoreEvents?: boolean; actions: PlanningAction[]; turn: PlanningTurn | null; settings: PlanningSettings }
+
+/**
+ * Harness file readers cap a single line (Claude Code and DSH both cut at
+ * 2,000 characters) and replace the rest with a truncation marker. A PM
+ * snapshot is mostly JSON, so one long plan body or message would hide every
+ * field after it and make the PM fetch live context instead of planning.
+ */
+export const PLANNING_CONTEXT_MAX_LINE_LENGTH = 2_000;
+
+/**
+ * Break lines longer than `max` while preserving every character.
+ *
+ * A snapshot is read as text rather than parsed back into JSON, so wrapping is
+ * safe. Breaking near whitespace keeps JSON keys and prose readable; a value
+ * with no break point (a long URL or token) is split at the limit.
+ */
+export function wrapPlanningContext(text: string, max = PLANNING_CONTEXT_MAX_LINE_LENGTH): string {
+  const width = Math.max(2, Math.floor(max));
+  return text
+    .split("\n")
+    .flatMap((line) => {
+      if (line.length <= width) return [line];
+      const lines: string[] = [];
+      let rest = line;
+      while (rest.length > width) {
+        const space = rest.lastIndexOf(" ", width - 1);
+        let cut = space > width / 2 ? space + 1 : width;
+        // Do not split a surrogate pair: the file is UTF-8, so half a pair
+        // would be written as a replacement character and lose content.
+        const before = rest.charCodeAt(cut - 1);
+        const after = rest.charCodeAt(cut);
+        if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) cut -= 1;
+        lines.push(rest.slice(0, cut));
+        rest = rest.slice(cut);
+      }
+      lines.push(rest);
+      return lines;
+    })
+    .join("\n");
+}

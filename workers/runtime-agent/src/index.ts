@@ -1,5 +1,5 @@
 import os from "node:os";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import WebSocket from "ws";
 import { runAntigravity } from "./adapters/antigravity";
@@ -13,6 +13,7 @@ import type { Adapter } from "./adapters/types";
 import { detectConfigCandidates, detectHarnesses, harnessSignature, recordVerifiedBinaries, usableAdapters } from "./harnesses";
 import { detectOpenShell, sandboxSignature } from "./openshell";
 import { installOpenShell } from "./openshell-install";
+import { writePlanningContext } from "./planning-context";
 import { attachUsage, detectInstances, instanceSignature } from "./usage";
 import { capEventPayload } from "@autopilot/contracts";
 import type { DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessInstance } from "@autopilot/contracts";
@@ -81,7 +82,7 @@ async function handleLease(msg: any) {
     if (planning) {
       await mkdir(workspace.path, { recursive: true });
       const contextPath=path.join(workspace.path,"project-context.txt");
-      await writeFile(contextPath,task.objective,{encoding:"utf8",mode:0o600});
+      await writePlanningContext(contextPath,task.objective);
       adapterTask={...task,objective:`Read ${contextPath} for the current project snapshot and conversation. Respond to the latest user message. Use the planning tools for live context, board changes, and panel focus. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.`};
     }
     const result = await adapterFn({

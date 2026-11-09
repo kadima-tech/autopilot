@@ -12,7 +12,8 @@ create code branches or PRs. A turn uses an online, allowed native harness and t
 project's assigned harness account. It runs in a per-turn scratch directory with
 a separately scoped capability file. Project context and recent conversation
 history are rehydrated on each turn; the full snapshot is delivered in a scratch
-file to avoid command-line argument limits. The runtime's normal capacity limit
+file whose lines stay below harness readers' 2,000-character cap, so a long plan
+or message is not cut off with a truncation marker. The runtime's normal capacity limit
 also counts PM turns. The app waits for active PM turns before updating itself.
 
 PM tool tokens are valid only for a running, unexpired lease. Completion, stop,
