@@ -86,7 +86,7 @@ export const runOpenCode: Adapter = async (ctx: AdapterContext) => {
 
   // An imported profile wins over the ambient config: that is the point of
   // selecting one. Applied before spawning so the harness reads it at startup.
-  const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile) : {};
+  const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile, ctx.purpose) : {};
   const toolEnv = await agentToolEnv(ctx);
 
   const env: NodeJS.ProcessEnv = {

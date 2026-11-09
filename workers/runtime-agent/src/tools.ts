@@ -50,6 +50,7 @@ const config = runConfig();
 const prUrl = process.env.AUTOPILOT_TOOL_URL || config.openChangeUrl || "";
 const imageUrl = process.env.AUTOPILOT_IMAGE_URL || config.imageUrl || "";
 const token = process.env.AUTOPILOT_TOOL_TOKEN || config.token || "";
+const planningUrl = config.planningUrl || "";
 
 function usage(message) {
   if (message) console.error("autopilot: " + message);
@@ -57,6 +58,7 @@ function usage(message) {
   console.error('  autopilot pr open --title "..." [--body "..."] [--body-file FILE] [--draft]');
   console.error('  autopilot image add <file> [--caption "..."]');
   console.error('  autopilot screenshot <file> [--caption "..."]');
+  console.error('  autopilot planning context|focus|action [--input JSON | --input-file FILE]');
   process.exit(2);
 }
 
@@ -183,7 +185,20 @@ function openPullRequest(argv) {
   });
 }
 
+function planningTool(argv) {
+  const tool = argv.shift();
+  if (!["context", "focus", "action"].includes(tool)) usage("planning supports context, focus and action");
+  let input = {};
+  if (argv.length) {
+    if (argv.length !== 2 || !["--input", "--input-file"].includes(argv[0])) usage("use --input JSON or --input-file FILE");
+    try { input = JSON.parse(argv[0] === "--input-file" ? fs.readFileSync(argv[1], "utf8") : argv[1]); }
+    catch { usage("invalid JSON input"); }
+  }
+  post(planningUrl, { tool, input }, data => console.log(JSON.stringify(data)));
+}
 const argv = process.argv.slice(2);
+if (argv[0] === "planning") { planningTool(argv.slice(1)); }
+else
 if (argv[0] === "pr" && argv[1] === "open") openPullRequest(argv.slice(2));
 else if (argv[0] === "open-pr" || argv[0] === "open_pull_request") openPullRequest(argv.slice(1));
 else if (argv[0] === "image" && argv[1] === "add") publishImage(argv, 2);
@@ -205,8 +220,10 @@ const WRAPPER = (nodePath: string) => `#!/bin/sh\nexec ${JSON.stringify(nodePath
  */
 export async function agentToolEnv(ctx: AdapterContext): Promise<Record<string, string>> {
   if (!ctx.tools) return {};
-  const { stdout } = await run("git", ["rev-parse", "--absolute-git-dir"], { cwd: ctx.worktree });
-  const binDir = path.join(stdout.trim(), "autopilot", "bin");
+  const gitDir = ctx.purpose === "planning"
+    ? path.join(ctx.worktree, ".autopilot")
+    : (await run("git", ["rev-parse", "--absolute-git-dir"], { cwd: ctx.worktree })).stdout.trim();
+  const binDir = path.join(gitDir, "autopilot", "bin");
   await mkdir(binDir, { recursive: true });
   const script = path.join(binDir, "autopilot.cjs");
   await writeFile(script, TOOL_SCRIPT, "utf8");
@@ -219,11 +236,11 @@ export async function agentToolEnv(ctx: AdapterContext): Promise<Record<string, 
   await writeFile(
     path.join(binDir, "autopilot-tool.json"),
     JSON.stringify(
-      { openChangeUrl: ctx.tools.openChangeUrl ?? null, imageUrl: ctx.tools.imageUrl, token: ctx.tools.token },
+      { openChangeUrl: ctx.tools.openChangeUrl ?? null, imageUrl: ctx.tools.imageUrl, planningUrl: ctx.tools.planningUrl, token: ctx.tools.token },
       null,
       2,
     ),
-    "utf8",
+    { encoding: "utf8", mode: 0o600 },
   );
 
   return {

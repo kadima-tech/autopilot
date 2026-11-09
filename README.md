@@ -295,6 +295,33 @@ projects) and is independent of planning-task and workstream status. The desktop
 **View** menu exposes the three pages directly: `⌘1` Engineering, `⌘2` Planning,
 `⌘3` Projects.
 
+## Planning project manager
+
+Planning opens a project-scoped conversation beside a live context panel. Select
+one project from the project tabs (All Work offers the portfolio board). The PM
+uses an available, project-allowed native harness and the account assigned in the
+project's Harnesses settings. Conversations are stored independently of code
+workstreams: a PM message creates no code branch, commit or pull request.
+
+The PM can inspect project tasks, propose task creation or edits, delegate a
+focused task to an Engineering workstream, and direct the right-hand panel to a
+specific task, worker, proposal, or board. **Following PM** opens its validated
+focus requests and explains why. Selecting a context tab or hiding the panel
+pauses following; later requests appear as suggestions that you can open.
+
+Project manager settings support **Review changes**, **Manage board**, and
+**Delegate within limits**, plus the worker limit, harness/model choice, and
+project-specific planning instructions. These instructions can describe design,
+engineering, and research conventions; they are guidance for the PM, not a new
+workflow state machine. Worker starts remain separate from board status changes,
+and existing execution approval gates still apply. The full drag-and-drop board
+is available from the context panel.
+
+See [Planning implementation and tools](docs/planning.md) for the agent focus
+contract, recovery behavior, and API. PM conversations currently require native
+harness accounts; OpenShell-only accounts report a configuration error rather
+than running outside their required sandbox.
+
 ## Planning board
 
 The **Planning** switch in the top bar opens the project-management level above the

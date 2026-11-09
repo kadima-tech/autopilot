@@ -198,6 +198,7 @@ export interface UiState {
   uiStall?: { ms: number; view: string; at: number } | null;
   /** Engineering, Planning, or the portfolio of projects. */
   view: "workspace" | "board" | "projects";
+  planningVersion?: number;
   selectedId: string | null;
   projectId: string | "all";
   projectFilters: ProjectFilters;
@@ -1002,7 +1003,9 @@ export class Store {
       if (payload.kind === "snapshot") this.applySnapshot(payload.snapshot);
       else if (payload.kind === "event") this.appendEvent(payload.event);
       else if (payload.kind === "workstream") this.upsertWorkstream(payload.workstream);
-      else if (payload.kind === "board") {
+      else if (payload.kind === "planning") {
+        this.set({ planningVersion: (this.state.planningVersion ?? 0) + 1 });
+      } else if (payload.kind === "board") {
         if (this.state.projectTasksLoaded) void this.refreshProjectTasks();
       } else if (payload.kind === "projects") {
         void this.refreshSnapshot();

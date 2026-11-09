@@ -1,0 +1,93 @@
+# Planning project manager
+
+Planning is a persistent project-manager conversation with the same palette,
+controls, type scale and resizable panes as Engineering. The right-hand context
+panel can show a plan, compact board, workers, an individual task, or an action
+that needs a decision. The full planning board remains available.
+
+## Execution model
+
+PM conversations, turns, events and proposals have their own tables. They do not
+create code branches or PRs. A turn uses an online, allowed native harness and the
+project's assigned harness account. It runs in a per-turn scratch directory with
+a separately scoped capability file. Project context and recent conversation
+history are rehydrated on each turn; the full snapshot is delivered in a scratch
+file to avoid command-line argument limits. The runtime's normal capacity limit
+also counts PM turns. The app waits for active PM turns before updating itself.
+
+PM tool tokens are valid only for a running, unexpired lease. Completion, stop,
+lease expiry and restart revoke them. Late events are rejected. A reconnect keeps
+held slots; a restart fails interrupted turns honestly and retains the transcript
+for a follow-up. A failed action application is never automatically retried after
+an interrupted server operation; inspect the task before preparing a new action.
+
+Native accounts are supported. Accounts requiring OpenShell are explicitly
+rejected for PM turns; their sandbox requirement is never silently disabled.
+Planning instructions express project workflow conventions. This change does not
+introduce a configurable workflow state machine or add a GitHub Issues sync driver.
+Existing Linear sync and native source-state metadata remain available.
+
+## Project policy
+
+- Review: all mutations become pending actions.
+- Board: task creation/edits may apply immediately; delegation needs approval.
+- Delegate: supported actions may apply immediately within the project worker limit.
+
+Task status changes through PM tools never invoke the board's automatic worker
+start. Delegation is a separate action, rechecks active work, honors project
+harness/accounts and the existing risk gate, and refuses duplicate work on an
+active task. PM action application is serialized. A proposal records the task's
+version; a tracker/human edit makes it stale instead of being overwritten.
+Request keys make repeated messages and applied actions idempotent.
+
+## Agent tools
+
+The worker places these on PATH for PM turns only:
+
+```sh
+autopilot planning context
+autopilot planning context --input '{"taskId":"ptask_…"}'
+autopilot planning focus --input '{"panel":"task","taskId":"ptask_…","reason":"Review the acceptance criteria"}'
+autopilot planning focus --input '{"panel":"workers","workstreamId":"ws_…","reason":"This worker needs your attention"}'
+autopilot planning action --input-file proposal.json
+```
+
+A focus payload contains `panel` (`plan`, `board`, `workers`, `task`, `decision`),
+`reason`, and optional `taskId`, `workstreamId`, or `actionId`. A task panel requires
+a task ID. All targets are checked against the token's project/conversation. It
+cannot carry URLs, scripts, arbitrary routes, or a different project ID.
+
+A proposal contains `requestKey`, `reason` and `action`. Supported action kinds:
+`create_task` (title, objective, backlog/planned status), `update_task` (taskId and
+optional title/objective/status), and `delegate` (taskId, objective, optional repoId
+and risk). Inspect the returned action status and outcome; a proposal is not an
+applied change. Review-mode actions also produce a decision focus event.
+
+## Client focus behavior
+
+Only validated `panel.focus` events move context. The client tracks sequence
+numbers, so replay cannot undo manual navigation. User navigation and hiding the
+panel pause following; new focus is offered as an optional suggestion. Following
+again opens the latest suggestion and expands the panel. A focus reason stays
+visible, the exact action/worker is highlighted, and task focus loads the task's
+full objective and results. Switching projects/conversations resets the cursor
+and cannot apply events from the previous selection.
+
+Conversation history is paged (100 events, at most about 1 MB per page), with
+Earlier messages and Back to latest controls. Older content is retained on the
+server. Task summaries in the PM snapshot are capped at 100; the scoped context
+tool loads an individual task's full body. Responses and worker events are
+bounded before crossing the runtime socket.
+
+## HTTP endpoints
+
+- `GET/POST /api/projects/:projectId/planning`: list/create conversations.
+- `PUT /api/projects/:projectId/planning/settings`: user changes project policy.
+- `GET /api/planning/conversations/:id?before=<seq>`: bounded read model.
+- `POST …/:id/messages`: `{text,requestId}` queues a turn.
+- `POST …/:id/stop`: stop and revoke the current turn.
+- `POST …/:id/actions/:actionId`: user `{decision:"apply"|"dismiss"}`.
+- `POST /api/planning/tools`: bearer-scoped `{tool,input}` for a live PM turn.
+
+The existing single-user API boundary is unchanged; the scoped tools constrain
+agent operations within that boundary, not an OS-level agent sandbox.

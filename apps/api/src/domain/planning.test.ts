@@ -1,0 +1,122 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { PGlite } from "@electric-sql/pglite";
+import { SCHEMA, MIGRATIONS } from "../db/schema";
+import type { Db } from "../db";
+import { PlanningService } from "./planning";
+import { EventStore } from "./store";
+import { CommandService } from "./commands";
+
+async function fixture() {
+  const client=new PGlite();await client.waitReady;await client.exec(SCHEMA);for(const m of MIGRATIONS)await client.exec(m);
+  const db:Db={rows:async<T>(sql:string,p:unknown[]=[]) => (await client.query<T>(sql,p as any[])).rows,one:async<T>(sql:string,p:unknown[]=[]) => (await client.query<T>(sql,p as any[])).rows[0]??null,exec:async sql=>{await client.exec(sql);},tx:async fn=>{await client.exec("BEGIN");try{const v=await fn(db);await client.exec("COMMIT");return v;}catch(e){await client.exec("ROLLBACK");throw e;}},close:()=>client.close()};
+  await db.rows(`insert into projects(id,name,slug) values('p1','One','one'),('p2','Two','two')`);
+  await db.rows(`insert into project_tasks(id,project_id,title) values('task1','p1','First task'),('task2','p2','Other project')`);
+  await db.rows(`insert into runtimes(id,name,token,status,capabilities) values('rt','Runtime','secret','online',$1::jsonb)`,[JSON.stringify({adapters:["codex"],models:["codex/default"]})]);
+  const store=new EventStore(db), commands=new CommandService(db,store,{} as any,{} as any);
+  const service=new PlanningService(db,store,commands,"/tmp/autopilot-pm-tests","http://localhost");
+  const conversation=await service.create('p1');
+  await service.message(conversation.id,{text:'Help me plan',requestId:'first'});
+  const lease=(await service.lease('rt',['codex']))!;
+  const token=lease.tools!.token;
+  return {db,service,commands,conversation,lease,token,close:()=>db.close()};
+}
+const focus=(input:unknown)=>({tool:'focus',input});
+const action=(requestKey:string,input:unknown)=>({tool:'action',input:{requestKey,reason:'Keep scope manageable',action:input}});
+
+test('PM focus, isolation, action policy, lifecycle and stale proposals',async t=>{
+ const f=await fixture();t.after(f.close);
+ await t.test('leases have isolated scratch paths, no PR capability and current project context',async()=>{
+  assert.equal(f.lease.purpose,'planning');assert.equal(f.lease.workspace.branch,'');assert.equal(f.lease.tools?.openChangeUrl,null);
+  assert.ok(f.lease.workspace.path.endsWith(f.lease.runId));assert.match(f.lease.task.objective,/First task/);assert.doesNotMatch(f.lease.task.objective,/Other project/);
+ });
+ await t.test('structured task focus is persisted and replayable',async()=>{
+  await f.service.tool(f.token,focus({panel:'task',taskId:'task1',reason:'Review the scope'}));
+  const detail=await f.service.detail(f.conversation.id);assert.equal(detail.events.at(-1)?.type,'panel.focus');assert.equal(detail.events.at(-1)?.payload.taskId,'task1');
+ });
+ await t.test('cross-project and malformed focus and context are rejected',async()=>{
+  await assert.rejects(f.service.tool(f.token,focus({panel:'task',taskId:'task2',reason:'No'})),/belong/);
+  await assert.rejects(f.service.tool(f.token,{tool:'context',input:{taskId:'task2'}}),/belong/);
+  await assert.rejects(f.service.tool(f.token,focus({panel:'task',reason:'Missing id'})));
+  await assert.rejects(f.service.tool(f.token,focus({panel:'url',reason:'http://example.com'})));
+  await assert.rejects(f.service.tool('wrong',focus({panel:'plan',reason:'No'})),/token/);
+ });
+ await t.test('review mode prepares an action without mutating the board; applying is idempotent',async()=>{
+  const result=await f.service.tool(f.token,action('create', {kind:'create_task',title:'Scoped work'}));
+  const id=(result.result as any).actionId;
+  assert.equal((await f.db.one<any>(`select count(*)::int as n from project_tasks where project_id='p1'`))?.n,1);
+  await f.service.applyAction(id);await f.service.applyAction(id);
+  assert.equal((await f.db.one<any>(`select count(*)::int as n from project_tasks where project_id='p1'`))?.n,2);
+  const replay=await f.service.tool(f.token,action('create',{kind:'create_task',title:'Scoped work'}));assert.equal((replay.result as any).id,id);
+ });
+ await t.test('cross-project actions are rejected',async()=>{
+  await assert.rejects(f.service.tool(f.token,action('outside',{kind:'update_task',taskId:'task2',status:'done'})),/belong/);
+ });
+ await t.test('stale proposal cannot overwrite tracker or human changes',async()=>{
+  const result=await f.service.tool(f.token,action('stale',{kind:'update_task',taskId:'task1',title:'Proposed title'}));
+  await f.db.rows(`update project_tasks set title='New human title',updated_at=now()+interval '1 second' where id='task1'`);
+  await assert.rejects(f.service.applyAction((result.result as any).actionId),/changed after/);
+  assert.equal((await f.db.one<any>(`select title from project_tasks where id='task1'`))?.title,'New human title');
+ });
+ await t.test('board autonomy moves a task without starting engineering, even at In Progress',async()=>{
+  await f.service.saveSettings('p1',{autonomy:'board',maxWorkers:1});
+  await f.service.tool(f.token,action('move',{kind:'update_task',taskId:'task1',status:'in_progress'}));
+  assert.equal((await f.db.one<any>(`select status from project_tasks where id='task1'`))?.status,'in_progress');
+  assert.equal((await f.db.one<any>(`select count(*)::int as n from runs`))?.n,0);
+ });
+ await t.test('board autonomy requires human approval to start a worker',async()=>{
+  const result=await f.service.tool(f.token,action('delegate',{kind:'delegate',taskId:'task1',objective:'Research options'}));
+  assert.equal((await f.db.one<any>(`select status from planning_actions where id=$1`,[(result.result as any).actionId]))?.status,'pending');
+  assert.equal((await f.db.one<any>(`select count(*)::int as n from runs`))?.n,0);
+ });
+ await t.test('turns serialize and same message request can be replayed',async()=>{
+  assert.equal((await f.service.message(f.conversation.id,{text:'Help me plan',requestId:'first'})).turnId,f.lease.runId);
+  await assert.rejects(f.service.message(f.conversation.id,{text:'Second turn',requestId:'second'}),/still responding/);
+ });
+ await t.test('completion revokes focus tools and late worker events',async()=>{
+  await f.service.handle('rt',{type:'planning.complete',runId:f.lease.runId,leaseId:f.lease.leaseId,epoch:f.lease.epoch,status:'completed',summary:'A plan is ready.'});
+  await assert.rejects(f.service.tool(f.token,focus({panel:'board',reason:'Late'})),/token/);
+  await assert.rejects(f.service.handle('rt',{type:'planning.event',runId:f.lease.runId,leaseId:f.lease.leaseId,epoch:f.lease.epoch,event:{type:'agent.message',payload:{text:'Late'}}}),/Stale/);
+  assert.equal((await f.service.detail(f.conversation.id)).turn?.status,'completed');
+ });
+ await t.test('cancel revokes current turn and follow-up gets distinct scratch and token',async()=>{
+  await f.service.message(f.conversation.id,{text:'Follow up',requestId:'follow'});const next=(await f.service.lease('rt',['codex']))!;
+  assert.notEqual(next.workspace.path,f.lease.workspace.path);assert.notEqual(next.tools?.token,f.token);
+  await f.service.cancel(f.conversation.id);assert.equal((await f.service.detail(f.conversation.id)).turn?.status,'cancelled');
+  await assert.rejects(f.service.tool(next.tools!.token,focus({panel:'plan',reason:'Late'})),/token/);
+ });
+ await t.test('lease expiry and restart reconcile interrupted PM work honestly',async()=>{
+  await f.service.message(f.conversation.id,{text:'Try again',requestId:'expiry'});const next=(await f.service.lease('rt',['codex']))!;
+  await f.db.rows(`update planning_turns set expires_at=now()-interval '1 second' where id=$1`,[next.runId]);
+  assert.deepEqual(await f.service.expire(),['rt']);assert.equal((await f.service.detail(f.conversation.id)).turn?.status,'failed');
+  await f.service.message(f.conversation.id,{text:'Restart',requestId:'restart'});await f.service.lease('rt',['codex']);await f.service.recover();assert.equal((await f.service.detail(f.conversation.id)).turn?.status,'failed');
+ });
+});
+
+test('worker limits are enforced even for an approved delegation',async t=>{
+ const f=await fixture();t.after(f.close);
+ await f.service.saveSettings('p1',{autonomy:'review',maxWorkers:1});
+ const result=await f.service.tool(f.token,action('delegate',{kind:'delegate',taskId:'task1',objective:'Investigate'}));
+ await f.db.rows(`insert into workstreams(id,project_id,title,branch) values('ws','p1','Running','agent/test')`);
+ await f.db.rows(`insert into tasks(id,workstream_id,title) values('task','ws','Running')`);
+ await f.db.rows(`insert into runs(id,task_id,workstream_id,adapter,status) values('run','task','ws','codex','running')`);
+ await assert.rejects(f.service.applyAction((result.result as any).actionId),/worker limit/);
+});
+
+
+test('PM honors project harness accounts and pages a bounded conversation history',async t=>{
+ const f=await fixture();t.after(f.close);
+ await f.service.cancel(f.conversation.id);
+ await f.db.rows(`insert into harness_profiles(id,harness_id,name,source_path,config_dir_env,config,settings) values('profile','codex','Work','/test/codex-work','CODEX_HOME','{}','{}')`);
+ await f.db.rows(`update projects set configuration=$1::jsonb where id='p1'`,[JSON.stringify({harnessAccounts:{codex:'profile'},planning:{autonomy:'review',maxWorkers:2,instructions:'Design pass before visual implementation.'}})]);
+ await f.service.message(f.conversation.id,{text:'Continue',requestId:'account'});
+ const lease=(await f.service.lease('rt',['codex']))!;
+ assert.equal((lease.profile as any)?.sourcePath,'/test/codex-work');
+ assert.match(lease.task.objective,/Design pass before visual implementation/);
+ for(let i=0;i<110;i++)await f.db.rows(`insert into planning_events(conversation_id,turn_id,type,payload) values($1,$2,'agent.progress',$3::jsonb)`,[f.conversation.id,lease.runId,JSON.stringify({message:'Step '+i})]);
+ const recent=await f.service.detail(f.conversation.id);
+ assert.equal(recent.events.length,100);assert.equal(recent.hasMoreEvents,true);
+ const earlier=await f.service.detail(f.conversation.id,recent.events[0].seq);
+ assert.ok(earlier.events.every(e=>e.seq<recent.events[0].seq));
+ assert.ok(earlier.events.some(e=>e.type==='user.message'));
+});

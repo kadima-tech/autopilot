@@ -79,7 +79,7 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
         { from: path.join(credentialSource, "config.toml") },
       ];
   const { home } = await isolatedHome(ctx, "codex-home", credentials);
-  const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile) : {};
+  const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile, ctx.purpose) : {};
   const toolEnv = await agentToolEnv(ctx);
   // A settings-only profile supplies an empty directory; the login still has to
   // come from the machine.

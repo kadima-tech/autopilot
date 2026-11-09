@@ -7,6 +7,7 @@ export interface TaskAttachment extends AttachmentData {
 
 export interface AdapterContext {
   runId: string;
+  purpose?: "planning";
   /** Workstream this run belongs to; harness state is scoped to it. */
   workstreamId?: string;
   worktree: string;

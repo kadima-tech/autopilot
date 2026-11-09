@@ -1,0 +1,157 @@
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import type { PlanningAction, PlanningConversation, PlanningDetail, PlanningFocus, PlanningSettings, ProjectTaskSummary, ProjectTaskView } from "@autopilot/contracts";
+import { readyHarnesses, store, type UiState } from "../lib/store";
+import { initialPlanningPanel, planningPanelReducer, planningRequest } from "../lib/planning";
+import { relativeTime } from "../lib/api";
+import { Markdown } from "./Markdown";
+import { PaneResizer } from "./PaneResizer";
+import { ProjectTaskBoard } from "./ProjectTaskBoard";
+import { ImageGallery } from "./ImageGallery";
+import * as I from "./icons";
+
+const policyLabels: Record<PlanningSettings["autonomy"], string> = { review: "Review changes", board: "Manage board", delegate: "Delegate within limits" };
+const statusLabels: Record<string,string> = { backlog:"Backlog",planned:"Planned",in_progress:"In Progress",in_review:"In Review",done:"Done" };
+const conversationBase = (id: string) => `/api/planning/conversations/${encodeURIComponent(id)}`;
+
+export function PlanningWorkspace({ state }: { state: UiState }) {
+  const projectId = state.projectId !== "all" ? state.projectId : state.boardFilters.projectIds.length === 1 ? state.boardFilters.projectIds[0] : null;
+  const [allBoard,setAllBoard] = useState(false);
+  if (!projectId) return allBoard ? <div className="planning-board-expanded"><button className="btn tiny" onClick={()=>setAllBoard(false)}>← Project manager</button><ProjectTaskBoard state={state}/></div> : <section className="planning-project-picker"><I.IconChat size={26}/><h2>Plan with your project manager</h2><p>Choose a project to discuss priorities, organize tasks, and coordinate workers.</p><div>{state.projects.map(p=><button key={p.id} className="btn" onClick={()=>store.set({projectId:p.id})}>{p.name}<I.IconChevronRight size={12}/></button>)}</div><button className="btn tiny" onClick={()=>setAllBoard(true)}>Open all-projects board</button></section>;
+  return <PlanningProject key={projectId} projectId={projectId} state={state}/>;
+}
+
+function PlanningProject({ projectId, state }: { projectId: string; state: UiState }) {
+  const project=state.projects.find(p=>p.id===projectId);
+  const [conversations,setConversations]=useState<PlanningConversation[]>([]);
+  const [selected,setSelected]=useState<string|null>(null);
+  const [detail,setDetail]=useState<PlanningDetail|null>(null);
+  const [projectSettings,setProjectSettings]=useState<PlanningSettings|null>(null);
+  const [error,setError]=useState<string|null>(null);
+  const [busy,setBusy]=useState(false);
+  const [draft,setDraft]=useState("");
+  const [history,setHistory]=useState(false);
+  const [newTitle,setNewTitle]=useState<string|null>(null);
+  const [settingsOpen,setSettingsOpen]=useState(false);
+  const [before,setBefore]=useState<number|undefined>();
+  const [tab,setTab]=useState<"conversation"|"decisions"|"activity">("conversation");
+  const [panel,dispatch]=useReducer(planningPanelReducer,initialPlanningPanel);
+  const [expandedBoard,setExpandedBoard]=useState(false);
+  const [width,setWidth]=useState(()=>{try{return Math.max(280,Math.min(600,Number(localStorage.getItem("autopilot.planning-context-width"))||360));}catch{return 360;}});
+  const [bodyWidth,setBodyWidth]=useState(1100);
+  const body=useRef<HTMLDivElement>(null);
+  const transcript=useRef<HTMLDivElement>(null);
+  const transcriptPinned=useRef(true);
+  const requestKey=useRef<string|null>(null);
+  const selectedRef=useRef(selected); selectedRef.current=selected;
+  const active=detail?.turn && ["queued","running"].includes(detail.turn.status);
+  const tasks=state.projectTasks.filter(t=>t.projectId===projectId);
+  const workers=state.workstreams.filter(w=>w.projectId===projectId&&!w.archived);
+
+  useEffect(()=>{ if(!state.projectTasksLoaded) void store.refreshProjectTasks(); },[state.projectTasksLoaded]);
+  useEffect(()=>{const node=body.current;if(!node||typeof ResizeObserver==="undefined")return;const observer=new ResizeObserver(entries=>setBodyWidth(entries[0].contentRect.width));observer.observe(node);return()=>observer.disconnect();},[]);
+  const loadConversations=useCallback(async(signal?:AbortSignal)=>{
+    const data=await planningRequest<{conversations:PlanningConversation[];settings:PlanningSettings}>(`/api/projects/${encodeURIComponent(projectId)}/planning`,"GET",undefined,signal);
+    setConversations(data.conversations);setProjectSettings(data.settings);
+    if(!selectedRef.current) {
+      let saved:string|null=null;try{saved=localStorage.getItem(`autopilot.planning-conversation:${projectId}`);}catch{}
+      setSelected(data.conversations.find(c=>c.id===saved)?.id??data.conversations[0]?.id??null);
+    }
+  },[projectId]);
+  useEffect(()=>{const controller=new AbortController();void loadConversations(controller.signal).catch(e=>{if(!controller.signal.aborted)setError(e.message);});return()=>controller.abort();},[loadConversations,state.planningVersion]);
+  const refresh=useCallback(async(signal?:AbortSignal)=>{
+    if(!selected)return;
+    const data=await planningRequest<PlanningDetail>(conversationBase(selected)+(before?`?before=${before}`:""),"GET",undefined,signal);
+    if(signal?.aborted||selectedRef.current!==selected)return;
+    setDetail(data);setProjectSettings(data.settings);
+    for(const event of data.events)if(event.type==="panel.focus")dispatch({type:"event",event});
+  },[selected,before]);
+  useEffect(()=>{
+    setDetail(null);setBefore(undefined);transcriptPinned.current=true;dispatch({type:"reset"}); // New history selection starts in the plan.
+    // Re-mount the focus state via a fresh conversation cursor below; old events are never shared across projects.
+    try{if(selected)localStorage.setItem(`autopilot.planning-conversation:${projectId}`,selected);}catch{}
+  },[selected,projectId]);
+  useEffect(()=>{const controller=new AbortController();void refresh(controller.signal).catch(e=>{if(!controller.signal.aborted)setError(e.message);});return()=>controller.abort();},[refresh,state.planningVersion,state.connection]);
+  useEffect(()=>{if(!active)return;const timer=setInterval(()=>void refresh().catch(()=>{}),4000);return()=>clearInterval(timer);},[active,refresh]);
+  useEffect(()=>{if(panel.follow&&panel.target.reason)setExpandedBoard(false);},[panel.target,panel.follow]);
+  useEffect(()=>{const node=transcript.current;if(node&&transcriptPinned.current)node.scrollTop=node.scrollHeight;},[detail?.events.length,detail?.events.at(-1)?.seq]);
+  const safeWidth=Math.min(width,Math.max(280,bodyWidth-430));
+  const settings=projectSettings??detail?.settings;
+  const pending=detail?.actions.filter(a=>a.status==="pending")??[];
+  const perform=async(fn:()=>Promise<unknown>)=>{setError(null);setBusy(true);try{await fn();await refresh();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}};
+  const create=async(title:string)=>{
+    const result=await planningRequest<{conversation:PlanningConversation}>(`/api/projects/${encodeURIComponent(projectId)}/planning`,"POST",{title});
+    selectedRef.current=result.conversation.id;setSelected(result.conversation.id);setConversations(list=>[result.conversation,...list]);setHistory(false);setNewTitle(null);return result.conversation.id;
+  };
+  const send=async()=>{
+    if(!draft.trim()||busy||active)return;
+    setBusy(true);setError(null);
+    try {
+      const id=selected??await create("Project manager");
+      requestKey.current??=crypto.randomUUID();
+      await planningRequest(conversationBase(id)+"/messages","POST",{text:draft,requestId:requestKey.current});
+      setBefore(undefined);transcriptPinned.current=true;
+      requestKey.current=null;setDraft("");setTab("conversation");
+      const data=await planningRequest<PlanningDetail>(conversationBase(id));setDetail(data);
+    }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
+  };
+  const navigate=(target:PlanningFocus)=>dispatch({type:"navigate",target});
+  const act=(action:PlanningAction,decision:"apply"|"dismiss")=>perform(async()=>{
+    await planningRequest(conversationBase(action.conversationId)+`/actions/${encodeURIComponent(action.id)}`,"POST",{decision});
+    await store.refreshProjectTasks();await store.refreshSnapshot();
+  });
+  const newestAnswer=detail?.events.filter(e=>e.type==="agent.message").at(-1);
+  const contextFocus=panel.target;
+  const scopedState={...state,boardFilters:{projectIds:[projectId],query:""}};
+  if(expandedBoard)return <div className="planning-board-expanded"><button className="btn tiny" onClick={()=>setExpandedBoard(false)}>← Project manager</button><ProjectTaskBoard state={scopedState}/></div>;
+  return <div className="planning-room" ref={body} style={{gridTemplateColumns:panel.open?`minmax(0,1fr) var(--splitter-width) ${safeWidth}px`:"minmax(0,1fr)"}}>
+    <section className="planning-conversation" id="planning-conversation">
+      <header className="detail-head"><div className="detail-title-row"><div className="grow"><div className="detail-title">{detail?.conversation.title??"Project manager"}<button className="icon-btn" title="Conversation history" aria-label="Conversation history" onClick={()=>setHistory(!history)}><I.IconLayers size={14}/></button></div><div className="detail-sub"><span className="pill">Project manager</span><span>{project?.name}</span><button className="planning-policy" onClick={()=>setSettingsOpen(true)}>{settings?policyLabels[settings.autonomy]:"Project settings"} ▾</button></div></div><button className="icon-btn" aria-label="New PM conversation" onClick={()=>setNewTitle("")}><I.IconPlus size={14}/></button><button className="btn tiny" onClick={()=>dispatch({type:"toggle"})}>{panel.open?"Hide context":"Show context"}</button></div><nav className="tabs-strip" aria-label="Planning conversation"><button data-active={tab==="conversation"} onClick={()=>setTab("conversation")}>Conversation</button><button data-active={tab==="decisions"} onClick={()=>setTab("decisions")}>Decisions {pending.length>0?<span className="count attention">{pending.length}</span>:null}</button><button data-active={tab==="activity"} onClick={()=>setTab("activity")}>Activity</button></nav></header>
+      {history&&<div className="planning-history" role="dialog" aria-label="PM conversation history"><div className="row"><strong>Conversations</strong><span className="grow"/><button className="icon-btn" aria-label="Close history" onClick={()=>setHistory(false)}>×</button></div>{conversations.length?conversations.map(c=><button key={c.id} data-active={c.id===selected} onClick={()=>{setSelected(c.id);setHistory(false);}}><span>{c.title}</span><small>{relativeTime(c.updatedAt)}</small></button>):<p className="hint">Your first message starts a conversation.</p>}<button className="btn tiny" onClick={()=>{setHistory(false);setNewTitle("");}}>+ New conversation</button></div>}
+      {error&&<div className="planning-error" role="alert">{error}<button className="icon-btn" aria-label="Dismiss error" onClick={()=>setError(null)}>×</button></div>}
+      {panel.pending&&<div className="planning-focus-suggestion" role="status">The PM suggests: {panel.pending.reason}<button className="btn tiny" onClick={()=>dispatch({type:"follow"})}>Open suggestion</button></div>}
+      <div className="planning-transcript" ref={transcript} aria-label="PM conversation messages" onScroll={e=>{const node=e.currentTarget;transcriptPinned.current=node.scrollHeight-node.clientHeight-node.scrollTop<120;}}>
+        {tab==="conversation"?<>
+          {before?<div className="planning-history-page"><span className="hint">Earlier messages</span><button className="btn tiny" onClick={()=>{setBefore(undefined);transcriptPinned.current=true;}}>Back to latest</button></div>:null}
+          {detail?.hasMoreEvents?<button className="btn tiny" onClick={()=>{dispatch({type:"pause"});transcriptPinned.current=false;setBefore(detail.events[0]?.seq);}}>Earlier messages</button>:null}
+          {!detail?.events.some(e=>e.type==="user.message")&&<div className="planning-welcome"><h2>What should move forward?</h2><p>Your project manager can discuss priorities, organize the board, and coordinate workers.</p><div className="planning-prompts">{["What needs my decision?","Help me plan the next release","Triage the project backlog"].map(text=><button className="btn tiny" key={text} onClick={()=>setDraft(text)}>{text}</button>)}</div><p className="hint">Uses an available project harness. Changes follow the project's autonomy setting.</p></div>}
+          {detail?.events.filter(e=>["user.message","agent.message","action.proposed","action.result","panel.focus"].includes(e.type)).map(e=>e.type==="user.message"?<div className="planning-user-message" key={e.seq}><Markdown text={String(e.payload.text??"")}/></div>:e.type==="agent.message"?<div className="planning-agent-message" key={e.seq}><span className="planning-message-label">PROJECT MANAGER</span><Markdown text={String(e.payload.text??"")}/></div>:e.type==="panel.focus"?<button className="planning-focus-link" key={e.seq} onClick={()=>navigate(e.payload as PlanningFocus)}><I.IconPanel size={12}/> {e.payload.reason} <I.IconChevronRight size={11}/></button>:<button className="planning-action-link" key={e.seq} onClick={()=>navigate({panel:"decision",actionId:e.payload.actionId,reason:e.payload.reason??"Review the PM's action"})}>{e.type==="action.proposed"?"Proposal prepared":"Action result"} · {e.payload.reason??(e.payload.ok?"Applied":"Needs attention")} <I.IconChevronRight size={11}/></button>)}
+          {active&&<div className="planning-progress" role="status"><span className="dot"/>{detail?.turn?.status==="queued"?"Waiting for runtime capacity…":String(detail?.events.filter(e=>e.type==="agent.progress").at(-1)?.payload.message??"Project manager is working…")}</div>}
+          {detail?.turn?.error&&<div className="planning-error" role="status">{detail.turn.error} {detail.turn.status==="failed"?"Send a follow-up to continue.":""}</div>}
+        </>:tab==="decisions"?<ActionList actions={detail?.actions??[]} selectedId={undefined} busy={busy} onDecision={act}/>:<div className="planning-activity">{detail?.events.filter(e=>e.type!=="user.message"&&e.type!=="agent.message").map(e=><div key={e.seq}><span>{e.type.replaceAll("."," ")}</span><small>{e.payload.reason??e.payload.message??e.payload.error??e.payload.status??(e.payload.ok===true?"Applied":"")}</small><time>{relativeTime(e.createdAt)}</time></div>)}</div>}
+      </div>
+      <form className="planning-composer" onSubmit={e=>{e.preventDefault();void send();}}><textarea aria-label="Message project manager" placeholder="Message the project manager…" value={draft} onChange={e=>{setDraft(e.target.value);requestKey.current=null;}} disabled={busy} onKeyDown={e=>{if((e.metaKey||e.ctrlKey)&&e.key==="Enter"){e.preventDefault();void send();}}}/><div><button type="button" className="btn tiny" onClick={()=>setSettingsOpen(true)}>Project settings</button><span className="hint">{project?.name} · {settings?policyLabels[settings.autonomy]:"Review changes"}</span><span className="grow"/>{active?<button type="button" className="btn tiny danger" disabled={busy} onClick={()=>void perform(()=>planningRequest(conversationBase(selected!)+"/stop","POST",{}))}>Stop</button>:<button className="btn tiny primary" type="submit" disabled={busy||!draft.trim()}>{busy?"Sending…":"Send ↑"}</button>}</div></form>
+    </section>
+    {panel.open&&<><PaneResizer label="Resize PM conversation" controls="planning-conversation" value={Math.max(0,bodyWidth-safeWidth-7)} min={Math.max(280,bodyWidth-607)} max={Math.max(430,bodyWidth-287)} defaultValue={Math.max(430,bodyWidth-367)} onChange={value=>{const next=Math.max(280,Math.min(600,bodyWidth-value-7));setWidth(next);try{localStorage.setItem("autopilot.planning-context-width",String(next));}catch{}}}/><aside className="planning-context" aria-label="Project context panel"><header><div className="row"><strong>Project context</strong><span className="grow"/><button className="btn tiny" aria-pressed={panel.follow} onClick={()=>dispatch({type:panel.follow?"pause":"follow"})}>{panel.follow?"Following PM":"Follow PM"}</button></div><nav className="tabs-strip" aria-label="Project context views">{(["plan","board","workers"] as const).map(value=><button key={value} data-active={contextFocus.panel===value} onClick={()=>navigate({panel:value,reason:""})}>{value[0].toUpperCase()+value.slice(1)}</button>)}{contextFocus.panel==="task"||contextFocus.panel==="decision"?<button data-active="true">{contextFocus.panel==="task"?"Task":"Decision"}</button>:null}</nav></header>{contextFocus.reason&&<div className="planning-focus-reason" role="status"><I.IconPanel size={12}/><span>PM focus: {contextFocus.reason}</span></div>}
+      <PlanningContext state={state} projectId={projectId} focus={contextFocus} tasks={tasks} actions={detail?.actions??[]} busy={busy} onDecision={act} onFocus={navigate} onExpandBoard={()=>{dispatch({type:"navigate",target:{panel:"board",reason:""}});setExpandedBoard(true);}} answer={newestAnswer?String(newestAnswer.payload.text):null}/>
+    </aside></>}
+    {newTitle!==null&&<div className="overlay" onKeyDown={e=>{if(e.key==="Escape")setNewTitle(null);}}><form className="modal planning-modal" role="dialog" aria-modal="true" aria-label="New PM conversation" onSubmit={e=>{e.preventDefault();void perform(()=>create(newTitle.trim()||"Project manager"));}}><div className="modal-head">New conversation<button type="button" className="icon-btn" aria-label="Close new conversation" onClick={()=>setNewTitle(null)}>×</button></div><div className="modal-body"><label htmlFor="pm-conversation-title">Topic</label><input id="pm-conversation-title" autoFocus value={newTitle} onChange={e=>setNewTitle(e.target.value)} placeholder="Project manager" maxLength={160}/><p className="hint">Project context is shared. Each conversation keeps its own transcript.</p><button className="btn primary" disabled={busy}>Create conversation</button></div></form></div>}
+    {settingsOpen&&<PlanningSettingsDialog projectId={projectId} settings={settings} state={state} onClose={()=>setSettingsOpen(false)} onSave={()=>{void refresh();void loadConversations();}}/>}
+  </div>;
+}
+
+export function ActionList({actions,selectedId,busy,onDecision}:{actions:PlanningAction[];selectedId?:string;busy:boolean;onDecision:(action:PlanningAction,decision:"apply"|"dismiss")=>unknown}) {
+  const ref=useRef<HTMLDivElement>(null);
+  useEffect(()=>{if(selectedId)ref.current?.querySelector<HTMLElement>(`[data-action-id="${CSS.escape(selectedId)}"]`)?.scrollIntoView({block:"nearest"});},[selectedId]);
+  return <div className="planning-actions" ref={ref}>{!actions.length?<p className="hint">No proposed changes yet. Ask your project manager to prepare a plan.</p>:actions.map(action=><article key={action.id} data-action-id={action.id} data-focused={action.id===selectedId}><div className="row"><span className="tag">{action.action.kind.replaceAll("_"," ")}</span><span className="grow"/><span className="hint">{action.status}</span></div><strong>{"title" in action.action?action.action.title:action.action.taskId}</strong><p>{action.reason}</p>{"objective" in action.action&&action.action.objective?<details><summary>Objective</summary><Markdown text={action.action.objective}/></details>:null}{"status" in action.action&&action.action.status?<p className="hint">Move to {statusLabels[action.action.status]}</p>:null}{action.action.kind==="update_task"&&action.action.status==="in_progress"?<p className="hint">This board update does not start a worker.</p>:null}{action.status==="pending"?<div className="row"><button className="btn tiny primary" disabled={busy} onClick={()=>onDecision(action,"apply")}>{action.action.kind==="delegate"?"Approve worker start":"Apply change"}</button><button className="btn tiny" disabled={busy} onClick={()=>onDecision(action,"dismiss")}>Dismiss</button></div>:null}{action.result?.error&&<p className="error-text">{String(action.result.error)}</p>}</article>)}</div>;
+}
+
+function PlanningContext({state,projectId,focus,tasks,actions,busy,onDecision,onFocus,onExpandBoard,answer}:{state:UiState;projectId:string;focus:PlanningFocus;tasks:ProjectTaskSummary[];actions:PlanningAction[];busy:boolean;onDecision:(a:PlanningAction,d:"apply"|"dismiss")=>unknown;onFocus:(focus:PlanningFocus)=>void;onExpandBoard:()=>void;answer:string|null}) {
+  const [task,setTask]=useState<ProjectTaskView|null>(null);
+  const [taskError,setTaskError]=useState<string|null>(null);
+  const container=useRef<HTMLDivElement>(null);
+  useEffect(()=>{setTask(null);setTaskError(null);if(!focus.taskId)return;const controller=new AbortController();void planningRequest<{task:ProjectTaskView}>(`/api/project-tasks/${encodeURIComponent(focus.taskId)}`,"GET",undefined,controller.signal).then(value=>setTask(value.task)).catch(e=>{if(!controller.signal.aborted)setTaskError(e.message);});return()=>controller.abort();},[focus.taskId,state.projectTasks]);
+  useEffect(()=>{if(focus.workstreamId)container.current?.querySelector<HTMLElement>(`[data-worker-id="${CSS.escape(focus.workstreamId)}"]`)?.scrollIntoView({block:"nearest"});},[focus.workstreamId]);
+  const workers=state.workstreams.filter(w=>w.projectId===projectId&&!w.archived);
+  if(focus.panel==="plan"||focus.panel==="decision")return <><ActionList actions={actions} selectedId={focus.actionId} busy={busy} onDecision={onDecision}/>{focus.panel==="plan"&&answer?<details className="planning-context-summary"><summary>Latest PM response</summary><Markdown text={answer}/></details>:null}</>;
+  if(focus.panel==="board")return <div className="planning-mini-board"><div className="row"><strong>{tasks.length} planning tasks</strong><span className="grow"/><button className="btn tiny" onClick={onExpandBoard}>Open full board</button></div>{Object.entries(statusLabels).map(([status,label])=><section key={status}><h3><span className={`status-dot ${status==="done"?"green":"dim"}`}/>{label}<span className="count">{tasks.filter(t=>t.status===status).length}</span></h3>{tasks.filter(t=>t.status===status).map(t=><button key={t.id} onClick={()=>onFocus({panel:"task",taskId:t.id,reason:""})}><strong>{t.title}</strong><small>{t.externalIdentifier??"Local"}{t.externalState?` · ${t.externalState.name}`:""}</small></button>)}</section>)}<button className="btn tiny" onClick={()=>store.set({projectTaskNew:true,projectTaskNewStatus:"backlog",projectTaskEditId:null})}>+ New task</button></div>;
+  if(focus.panel==="workers")return <div className="planning-worker-list" ref={container}>{!workers.length?<p className="hint">No workstreams in this project yet. Ask the PM to prepare work, or spawn a worker from a planning task.</p>:workers.map(w=><article key={w.id} data-worker-id={w.id} data-focused={focus.workstreamId===w.id}><span className={`pill ${w.status}`}>{w.status.replaceAll("_"," ")}</span><strong>{w.title}</strong>{w.attentions.map(a=><p key={a.id} className="planning-worker-attention">{a.title}</p>)}<button className="btn tiny" onClick={()=>store.focusWorkstream(w.id)}>Open Engineering <I.IconChevronRight size={11}/></button></article>)}</div>;
+  return <div className="planning-task-context">{taskError?<p className="error-text">{taskError}</p>:task?<><div className="row"><span className={`pill ${task.status}`}>{statusLabels[task.status]}</span><span className="hint">{task.externalIdentifier??"Local task"}</span></div><h2>{task.title}</h2>{task.externalState?<p className="hint">{task.externalSource}: {task.externalState.name}</p>:null}<Markdown text={task.objective||"No objective recorded."}/><div className="row"><button className="btn tiny" onClick={()=>store.set({projectTaskEditId:task.id})}>Edit task</button><button className="btn tiny primary" onClick={()=>store.set({composerOpen:true,composerTaskId:task.id})}>Spawn worker</button></div><h3>Workstreams</h3>{task.workstreams.map(w=><article key={w.id}><strong>{w.title}</strong><p className="hint">{w.status.replaceAll("_"," ")}</p>{w.resultSummary?<Markdown text={w.resultSummary}/>:null}<ImageGallery images={w.resultImages} compact/><button className="btn tiny" onClick={()=>store.focusWorkstream(w.id)}>Open Engineering</button></article>)}{!task.workstreams.length?<p className="hint">No workers started for this task.</p>:null}</>:<p className="hint">Loading task…</p>}</div>;
+}
+
+function PlanningSettingsDialog({projectId,settings,state,onClose,onSave}:{projectId:string;settings:PlanningSettings|undefined;state:UiState;onClose:()=>void;onSave:()=>void}) {
+  const [draft,setDraft]=useState<PlanningSettings>(settings??{autonomy:"review",maxWorkers:2});
+  const [error,setError]=useState<string|null>(null);
+  const [busy,setBusy]=useState(false);
+  useEffect(()=>{if(settings)return;const controller=new AbortController();void planningRequest<{settings:PlanningSettings}>(`/api/projects/${encodeURIComponent(projectId)}/planning`,"GET",undefined,controller.signal).then(data=>setDraft(data.settings)).catch(e=>{if(!controller.signal.aborted)setError(e.message);});return()=>controller.abort();},[projectId,settings]);
+  return <div className="overlay" onKeyDown={e=>{if(e.key==="Escape")onClose();}}><form className="modal planning-modal" role="dialog" aria-modal="true" aria-label="Project manager settings" onSubmit={async e=>{e.preventDefault();setError(null);setBusy(true);try{await planningRequest(`/api/projects/${encodeURIComponent(projectId)}/planning/settings`,"PUT",draft);onSave();onClose();}catch(error){setError(error instanceof Error?error.message:String(error));}finally{setBusy(false);}}}><div className="modal-head">Project manager settings<button type="button" className="icon-btn" aria-label="Close PM settings" onClick={onClose}>×</button></div><div className="modal-body"><p className="hint">These settings apply only to this project. Pending proposals remain reviewable.</p>{([ ["review","Prepare changes for review","Ask before board changes and worker starts."],["board","Manage the board","Organize tasks directly; ask before starting workers."],["delegate","Manage and delegate within limits","Organize tasks and start eligible workers within project limits."] ] as const).map(([value,title,hint])=><label className="planning-policy-option" key={value}><input type="radio" name="pm-policy" checked={draft.autonomy===value} onChange={()=>setDraft({...draft,autonomy:value})}/><span><strong>{title}</strong><small>{hint}</small></span></label>)}<label className="field">Project planning instructions<textarea value={draft.instructions??""} maxLength={6000} onChange={e=>setDraft({...draft,instructions:e.target.value})} placeholder="For visual work, prepare a design pass before implementation. For research, return a findings brief."/></label><label className="field">PM harness<select value={draft.adapter??""} onChange={e=>setDraft({...draft,adapter:e.target.value||undefined})}><option value="">Project default / available harness</option>{readyHarnesses(state).map(h=><option key={h.id} value={h.adapter}>{h.name}</option>)}{draft.adapter&&!readyHarnesses(state).some(h=>h.adapter===draft.adapter)?<option value={draft.adapter}>{draft.adapter} (offline)</option>:null}</select></label><label className="field">Model override<input value={draft.model??""} onChange={e=>setDraft({...draft,model:e.target.value||undefined})} placeholder="Harness default" maxLength={160}/></label><label className="field">Maximum active workers<input type="number" min={1} max={8} value={draft.maxWorkers} onChange={e=>setDraft({...draft,maxWorkers:Number(e.target.value)})}/></label><p className="hint">The existing execution risk gates and PR review still apply. Moving a task to In Progress through the PM does not start a worker; delegation is a separate action.</p>{error?<p className="error-text" role="alert">{error}</p>:null}<button className="btn primary" disabled={busy}>Save project settings</button></div></form></div>;
+}
