@@ -30,6 +30,7 @@ import { workspaceAction } from "../lib/change";
 import { AttachmentError, AttachmentStrip, AttachButton, useAttachments } from "./Attachments";
 import { DiffView } from "./DiffView";
 import { ImageGallery } from "./ImageGallery";
+import { ImagePreview } from "./ImagePreview";
 import { Markdown, latestThinkingLine } from "./Markdown";
 import { RunCompletedEvent, runsWithAgentAnswer } from "./RunCompleted";
 import { TerminalPane } from "./TerminalPane";
@@ -1137,21 +1138,36 @@ function dedupeSteps(events: StoredEvent[]): Array<{ index: number; message: str
 
 /** Images recorded with a task or a user message, served by attachment id. */
 function EventAttachments({ attachments }: { attachments?: AttachmentRef[] }) {
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+  const current = previewIndex !== null && previewIndex >= 0 && previewIndex < (attachments?.length ?? 0) ? previewIndex : null;
   if (!attachments?.length) return null;
   return (
-    <div className="event-attachments">
-      {attachments.map((attachment) => (
-        <a
-          key={attachment.id}
-          href={attachmentUrl(attachment.id)}
-          target="_blank"
-          rel="noreferrer"
-          title={`${attachment.name} (${attachment.mimeType})`}
-        >
-          <img src={attachmentUrl(attachment.id)} alt={attachment.name} loading="lazy" />
-        </a>
-      ))}
-    </div>
+    <>
+      <div className="event-attachments">
+        {attachments.map((attachment, index) => (
+          <button
+            key={attachment.id}
+            type="button"
+            className="event-attachment-open"
+            onClick={(event) => {
+              event.stopPropagation();
+              setPreviewIndex(index);
+            }}
+            onKeyDown={(event) => event.stopPropagation()}
+            title={`${attachment.name} (${attachment.mimeType})`}
+            aria-label={`Preview ${attachment.name}`}
+          >
+            <img src={attachmentUrl(attachment.id)} alt={attachment.name} loading="lazy" />
+          </button>
+        ))}
+      </div>
+      <ImagePreview
+        images={attachments}
+        index={current}
+        onClose={() => setPreviewIndex(null)}
+        onIndexChange={setPreviewIndex}
+      />
+    </>
   );
 }
 
