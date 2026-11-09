@@ -18,16 +18,24 @@ create table if not exists projects (
   id          text primary key,
   name        text not null,
   slug        text not null unique,
+  description text not null default '',
   organization text,
   sort_order  integer not null default 0,
+  -- Project-level settings that are not tied to one repository. jsonb keeps
+  -- new capabilities additive without a migration for every option.
+  configuration jsonb not null default '{}'::jsonb,
   external_source text,
   external_id text,
   workspace_count integer not null default 0,
   open_workspace_count integer not null default 0,
   last_active_at timestamptz,
-  created_at  timestamptz not null default now()
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
 );
 
+-- A project owns one or more repositories. project_id stays the ownership
+-- link (rather than a join table) because a checkout belongs to exactly one
+-- project; the read model exposes the collection instead of assuming one.
 create table if not exists repos (
   id             text primary key,
   project_id     text not null references projects(id) on delete cascade,
@@ -36,8 +44,11 @@ create table if not exists repos (
   remote_url     text,
   source_path    text,
   default_branch text not null default 'main',
-  created_at     timestamptz not null default now()
+  sort_order     integer not null default 0,
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now()
 );
+create index if not exists repos_project_idx on repos (project_id, sort_order, created_at);
 
 create table if not exists harness_profiles (
   id             text primary key,
@@ -277,6 +288,15 @@ export const MIGRATIONS: string[] = [
   `alter table projects add column if not exists workspace_count integer not null default 0`,
   `alter table projects add column if not exists open_workspace_count integer not null default 0`,
   `alter table projects add column if not exists last_active_at timestamptz`,
+  // A project is the container above repositories; these columns describe the
+  // container itself rather than whichever repository used to stand in for it.
+  `alter table projects add column if not exists description text not null default ''`,
+  `alter table projects add column if not exists configuration jsonb not null default '{}'::jsonb`,
+  `alter table projects add column if not exists updated_at timestamptz not null default now()`,
+  // Repositories are ordered within a project and can be added after creation.
+  `alter table repos add column if not exists sort_order integer not null default 0`,
+  `alter table repos add column if not exists updated_at timestamptz not null default now()`,
+  `create index if not exists repos_project_idx on repos (project_id, sort_order, created_at)`,
   `alter table repos add column if not exists source_path text`,
   `alter table workstreams add column if not exists external_source text`,
   `alter table workstreams add column if not exists external_id text`,

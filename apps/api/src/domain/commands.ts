@@ -10,6 +10,7 @@ import {
   type EventInput,
   type ImageOutput,
   type ProjectTaskStatus,
+  type RepositoryInput,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
@@ -22,7 +23,12 @@ import {
   prepareAttachments,
   type PreparedAttachment,
 } from "./attachments";
-import { loadConductorImportStatus, organizationFromRemote, syncConductorWorkspaces } from "./conductor";
+import {
+  loadConductorImportStatus,
+  normalizeRemoteUrl,
+  organizationFromRemote,
+  syncConductorWorkspaces,
+} from "./conductor";
 import { approvalGatesRun, continuationRequiresApproval, requiresExecutionApproval } from "./approvals";
 import { resolveChangeRequest, type ChangeRequestSource } from "./change-request";
 import { createProfile, deleteProfile, importProfile, listProfiles, profilePayload, updateSettings } from "./harness-profiles";
@@ -34,7 +40,7 @@ import { parseRepoSlug, providerForRemote } from "./providers";
 import { baseRefFor, type RepoManager } from "./repo-manager";
 import { projectSlug, slugify } from "./slug";
 import type { EventStore } from "./store";
-import { listProjectViews, parseImportedSession } from "./views";
+import { listProjectViews, loadProjectView, parseImportedSession } from "./views";
 
 export interface CommandResult {
   ok: boolean;
@@ -48,6 +54,44 @@ interface RuntimeSink {
 }
 
 type Row = Record<string, any>;
+
+/**
+ * Derive a human name from a remote URL.
+ *
+ * `git@github.com:acme/notes.git` and `https://github.com/acme/notes` both
+ * become "notes"; the project name is only a last-resort fallback.
+ */
+export function repositoryNameFromRemote(remoteUrl: string | null | undefined): string | null {
+  const raw = (remoteUrl ?? "").trim();
+  if (!raw) return null;
+  const cleaned = raw.replace(/\/+$/, "").replace(/\.git$/i, "");
+  const parts = cleaned.split(/[\\/:]/).filter(Boolean);
+  return parts.at(-1) ?? null;
+}
+
+function repositoryHasIdentity(input: RepositoryInput): boolean {
+  return Boolean(input.name?.trim() || input.remoteUrl?.trim() || input.sourcePath?.trim());
+}
+
+/**
+ * Normalise the three accepted shapes of a project creation payload.
+ *
+ * New callers use `repositories` (or `repository`); the old flat
+ * `remoteUrl/defaultBranch` form still creates the same single repository so an
+ * existing client cannot silently create a project with no checkout.
+ */
+export function projectRepositoryInputs(payload: Record<string, any>): RepositoryInput[] {
+  const list: RepositoryInput[] = Array.isArray(payload.repositories) ? [...payload.repositories] : [];
+  if (payload.repository) list.unshift(payload.repository);
+  if (list.length === 0 && (payload.remoteUrl?.trim() || payload.sourcePath?.trim())) {
+    list.push({
+      remoteUrl: payload.remoteUrl,
+      defaultBranch: payload.defaultBranch,
+      sourcePath: payload.sourcePath,
+    });
+  }
+  return list.filter(repositoryHasIdentity);
+}
 
 export class CommandService {
   /** Runs stopped on purpose to deliver a steering message. */
@@ -103,6 +147,12 @@ export class CommandService {
           return await this.openChange(input.payload, actorId);
         case "project.create":
           return await this.createProject(input.payload);
+        case "project.update":
+          return await this.updateProject(input.payload);
+        case "project.addRepository":
+          return await this.addRepository(input.payload);
+        case "project.removeRepository":
+          return await this.removeRepository(input.payload);
         case "project.reorder":
           return await this.reorderProjects(input.payload.projectIds);
         case "projectTask.create": {
@@ -366,18 +416,49 @@ export class CommandService {
     };
   }
 
-  private async repoFor(projectId: string): Promise<{ repo: Row | null; repoPath: string | null }> {
-    const repo = await this.db.one<Row>(`select * from repos where project_id = $1 order by created_at asc limit 1`, [
-      projectId,
-    ]);
-    if (!repo) return { repo: null, repoPath: null };
+  /**
+   * Resolve the repository a workstream will use.
+   *
+   * A project owns a collection, so an explicit `repoId` must belong to it.
+   * Omitting the id keeps the historical "first repository" behaviour; that is
+   * the only sane default for projects created from a single checkout.
+   */
+  private async repoFor(
+    projectId: string,
+    repoId?: string,
+  ): Promise<{ repo: Row | null; repoPath: string | null; error?: string }> {
+    const repo = repoId
+      ? await this.db.one<Row>(`select * from repos where id = $1 and project_id = $2`, [repoId, projectId])
+      : await this.db.one<Row>(
+          `select * from repos where project_id = $1 order by sort_order asc, created_at asc limit 1`,
+          [projectId],
+        );
+    if (repoId && !repo) {
+      return { repo: null, repoPath: null, error: "The selected repository does not belong to this project" };
+    }
+    if (!repo) {
+      return {
+        repo: null,
+        repoPath: null,
+        error: "This project has no repository yet. Add one before creating a task.",
+      };
+    }
     // Imported Conductor projects point at the checkout that already has the
     // objects, so the first task does not re-download the repository. The
     // remote stays authoritative for pushes and base fetches.
     const sourcePath = repo.source_path && existsSync(repo.source_path) ? repo.source_path : null;
-    const repoPath = await this.repos.ensureMirror(repo.id, sourcePath ?? repo.remote_url);
-    if (sourcePath && repo.remote_url) await this.repos.setRemote(repoPath, repo.remote_url);
-    return { repo, repoPath };
+    try {
+      const repoPath = await this.repos.ensureMirror(repo.id, sourcePath ?? repo.remote_url);
+      if (sourcePath && repo.remote_url) await this.repos.setRemote(repoPath, repo.remote_url);
+      return { repo, repoPath };
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      return {
+        repo,
+        repoPath: null,
+        error: `Could not prepare repository "${repo.name}": ${detail}. Add a remote or local source path to it and retry.`,
+      };
+    }
   }
 
   /**
@@ -495,7 +576,10 @@ export class CommandService {
     }
     const attachments = attachmentRefs(prepared);
 
-    const { repo, repoPath } = await this.repoFor(projectId);
+    const { repo, repoPath, error: repoError } = await this.repoFor(projectId, payload.repoId);
+    if (repoError || !repo || !repoPath) {
+      return { ok: false, error: repoError ?? "Could not prepare a repository for this task" };
+    }
     const workstreamId = newId("ws");
     const taskId = newId("task");
     const runId = newId("run");
@@ -679,6 +763,7 @@ export class CommandService {
         taskId,
         runId,
         projectTaskId,
+        repoId: repo.id,
         requiresApproval,
         branch,
         adapter,
@@ -879,6 +964,9 @@ export class CommandService {
     const created = await this.createTask(
       {
         projectId: ws.project_id,
+        // Continue in the same repository, not whichever happens to be first
+        // in a multi-repository project.
+        repoId: ws.repo_id ?? undefined,
         title: `Continue: ${String(ws.title).slice(0, 50)}`,
         objective: transcript,
         risk: "low",
@@ -1431,48 +1519,277 @@ export class CommandService {
     };
   }
 
-  /** Register a repository: clone its mirror up front so failures are immediate. */
+  /**
+   * Register a project and the repositories that belong to it.
+   *
+   * The old command conflated the two: creating a project cloned exactly one
+   * repository and every later lookup assumed that relationship. Now the
+   * project row is created first and its repositories are a collection, so a
+   * project can start with none, one, or several checkouts.
+   */
   private async createProject(payload: Record<string, any>): Promise<CommandResult> {
     const name = String(payload.name).trim();
+    if (!name) return { ok: false, error: "A project name is required" };
     const slug = slugify(name);
     const existing = await this.db.one<Row>(`select id from projects where slug = $1`, [slug]);
     if (existing) return { ok: false, error: `A project named "${name}" already exists` };
 
+    const inputs = projectRepositoryInputs(payload);
     const projectId = newId("proj");
-    const repoId = newId("repo");
-    const remoteUrl: string | null = payload.remoteUrl?.trim() || null;
-    const provider = await providerForRemote(remoteUrl);
-    const defaultBranch = payload.defaultBranch ?? "main";
-    const organization = organizationFromRemote(remoteUrl);
     const orderRow = await this.db.one<Row>(`select coalesce(max(sort_order), -1) + 1 as next from projects`);
     const sortOrder = Number(orderRow?.next ?? 0);
 
-    let repoPath = this.repos.mirrorPath(repoId);
-    if (remoteUrl) {
+    const seenRemotes = new Set<string>();
+    const prepared: Row[] = [];
+    for (const input of inputs) {
+      const normalized = normalizeRemoteUrl(input.remoteUrl?.trim() || null);
+      if (normalized && seenRemotes.has(normalized)) {
+        return { ok: false, error: `The repository ${input.remoteUrl} is already part of this project` };
+      }
+      if (normalized) seenRemotes.add(normalized);
+      const repo = await this.prepareRepository(projectId, input, prepared.length, name);
+      if ("error" in repo) return { ok: false, error: repo.error };
+      prepared.push(repo.repo);
+    }
+
+    const organization = organizationFromRemote(prepared[0]?.remote_url ?? null);
+    await this.db.tx(async (tx) => {
+      await tx.rows(
+        `insert into projects (id, name, slug, description, organization, sort_order, configuration)
+         values ($1,$2,$3,$4,$5,$6,$7::jsonb)`,
+        [
+          projectId,
+          name,
+          slug,
+          String(payload.description ?? ""),
+          organization,
+          sortOrder,
+          JSON.stringify(payload.configuration ?? {}),
+        ],
+      );
+      for (const repo of prepared) {
+        await tx.rows(
+          `insert into repos
+             (id, project_id, name, mirror_path, remote_url, source_path, default_branch, sort_order)
+           values ($1,$2,$3,$4,$5,$6,$7,$8)`,
+          [
+            repo.id,
+            repo.project_id,
+            repo.name,
+            repo.mirror_path,
+            repo.remote_url,
+            repo.source_path,
+            repo.default_branch,
+            repo.sort_order,
+          ],
+        );
+      }
+    });
+
+    this.projectsChanged();
+    return {
+      ok: true,
+      result: {
+        projectId,
+        project: await loadProjectView(this.db, projectId),
+        repoId: prepared[0]?.id ?? null,
+        repositories: prepared.map((repo) => repo.id),
+        organization,
+      },
+    };
+  }
+
+  /** Rename a project, change its description, or replace its configuration. */
+  private async updateProject(payload: Record<string, any>): Promise<CommandResult> {
+    const project = await this.db.one<Row>(`select * from projects where id = $1`, [payload.projectId]);
+    if (!project) return { ok: false, error: "Unknown project" };
+
+    const name = payload.name === undefined ? project.name : String(payload.name).trim();
+    if (!name) return { ok: false, error: "A project name is required" };
+    const description = payload.description === undefined ? project.description ?? "" : String(payload.description);
+    // jsonb is returned as an object by the current drivers, but an older row
+    // (or a driver configured differently) can hand back the raw JSON string.
+    let configuration = payload.configuration;
+    if (configuration === undefined) {
       try {
-        repoPath = await this.repos.ensureMirror(repoId, remoteUrl);
-      } catch (err) {
-        const detail = err instanceof Error ? err.message.split("\n").slice(-3).join(" ") : String(err);
-        return { ok: false, error: `Could not clone ${remoteUrl}: ${detail}` };
+        configuration =
+          typeof project.configuration === "string"
+            ? JSON.parse(project.configuration)
+            : project.configuration ?? {};
+      } catch {
+        configuration = {};
       }
     }
 
-    await this.db.tx(async (tx) => {
-      await tx.rows(`insert into projects (id, name, slug, organization, sort_order) values ($1,$2,$3,$4,$5)`, [
-        projectId,
-        name,
-        slug,
-        organization,
-        sortOrder,
-      ]);
-      await tx.rows(
-        `insert into repos (id, project_id, name, mirror_path, remote_url, default_branch)
-         values ($1,$2,$3,$4,$5,$6)`,
-        [repoId, projectId, name, repoPath, remoteUrl, defaultBranch],
+    try {
+      await this.db.rows(
+        `update projects
+            set name = $2, description = $3, configuration = $4::jsonb, updated_at = now()
+          where id = $1`,
+        [payload.projectId, name, description, JSON.stringify(configuration)],
       );
-    });
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
 
-    return { ok: true, result: { projectId, repoId, provider: provider.id, remoteUrl, organization } };
+    this.projectsChanged();
+    return {
+      ok: true,
+      result: { projectId: payload.projectId, project: await loadProjectView(this.db, payload.projectId) },
+    };
+  }
+
+  /** Attach another repository to an existing project. */
+  private async addRepository(payload: Record<string, any>): Promise<CommandResult> {
+    const project = await this.db.one<Row>(`select id, name from projects where id = $1`, [payload.projectId]);
+    if (!project) return { ok: false, error: "Unknown project" };
+
+    const input: RepositoryInput =
+      payload.repository ??
+      ({
+        name: payload.name,
+        remoteUrl: payload.remoteUrl,
+        defaultBranch: payload.defaultBranch,
+        sourcePath: payload.sourcePath,
+      } satisfies RepositoryInput);
+    if (!repositoryHasIdentity(input)) {
+      return { ok: false, error: "A repository remote URL, source path, or name is required" };
+    }
+
+    const normalized = normalizeRemoteUrl(input.remoteUrl?.trim() || null);
+    if (normalized) {
+      const existing = await this.db.rows<Row>(
+        `select id, remote_url from repos where project_id = $1`,
+        [payload.projectId],
+      );
+      if (existing.some((repo) => normalizeRemoteUrl(repo.remote_url) === normalized)) {
+        return { ok: false, error: `The repository ${input.remoteUrl} is already part of this project` };
+      }
+    }
+
+    const orderRow = await this.db.one<Row>(
+      `select coalesce(max(sort_order), -1) + 1 as next from repos where project_id = $1`,
+      [payload.projectId],
+    );
+    const prepared = await this.prepareRepository(
+      payload.projectId,
+      input,
+      Number(orderRow?.next ?? 0),
+      String(project.name),
+    );
+    if ("error" in prepared) return { ok: false, error: prepared.error };
+    const repo = prepared.repo;
+
+    try {
+      await this.db.rows(
+        `insert into repos
+           (id, project_id, name, mirror_path, remote_url, source_path, default_branch, sort_order)
+         values ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [
+          repo.id,
+          repo.project_id,
+          repo.name,
+          repo.mirror_path,
+          repo.remote_url,
+          repo.source_path,
+          repo.default_branch,
+          repo.sort_order,
+        ],
+      );
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+
+    this.projectsChanged();
+    return {
+      ok: true,
+      result: { projectId: payload.projectId, repoId: repo.id, project: await loadProjectView(this.db, payload.projectId) },
+    };
+  }
+
+  /**
+   * Detach a repository that has never been used for work.
+   *
+   * Deleting a repository with workstreams would leave branches and runs
+   * pointing at a row that no longer exists, so the command fails closed and
+   * tells the caller how much work is attached.
+   */
+  private async removeRepository(payload: Record<string, any>): Promise<CommandResult> {
+    const project = await this.db.one<Row>(`select id from projects where id = $1`, [payload.projectId]);
+    if (!project) return { ok: false, error: "Unknown project" };
+    const repo = await this.db.one<Row>(
+      `select * from repos where id = $1 and project_id = $2`,
+      [payload.repoId, payload.projectId],
+    );
+    if (!repo) return { ok: false, error: "The repository does not belong to this project" };
+    const linked = await this.db.one<Row>(
+      `select count(*)::int as n from workstreams where repo_id = $1`,
+      [payload.repoId],
+    );
+    const workstreams = Number(linked?.n ?? 0);
+    if (workstreams > 0) {
+      return {
+        ok: false,
+        error: `This repository is used by ${workstreams} workstream${workstreams === 1 ? "" : "s"}; archive or move that work before removing it.`,
+      };
+    }
+
+    try {
+      await this.db.rows(`delete from repos where id = $1`, [payload.repoId]);
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+
+    this.projectsChanged();
+    return {
+      ok: true,
+      result: { projectId: payload.projectId, repoId: payload.repoId, project: await loadProjectView(this.db, payload.projectId) },
+    };
+  }
+
+  /**
+   * Resolve and (when possible) seed the mirror for one repository row.
+   *
+   * The row is only inserted by the caller after this succeeds, so a failed
+   * clone does not leave half a project behind.
+   */
+  private async prepareRepository(
+    projectId: string,
+    input: RepositoryInput,
+    sortOrder: number,
+    fallbackName: string,
+  ): Promise<{ repo: Row } | { error: string }> {
+    const remoteUrl = input.remoteUrl?.trim() || null;
+    const sourcePath = input.sourcePath?.trim() || null;
+    const name = input.name?.trim() || repositoryNameFromRemote(remoteUrl) || fallbackName;
+    if (!name) return { error: "A repository name or remote URL is required" };
+    const defaultBranch = input.defaultBranch?.trim() || "main";
+    const repoId = newId("repo");
+    let mirrorPath = this.repos.mirrorPath(repoId);
+
+    if (remoteUrl || sourcePath) {
+      try {
+        mirrorPath = await this.repos.ensureMirror(repoId, sourcePath ?? remoteUrl);
+        if (sourcePath && remoteUrl) await this.repos.setRemote(mirrorPath, remoteUrl);
+      } catch (err) {
+        const detail = err instanceof Error ? err.message.split("\n").slice(-3).join(" ") : String(err);
+        const source = sourcePath ?? remoteUrl;
+        return { error: `Could not prepare repository "${name}" from ${source}: ${detail}` };
+      }
+    }
+
+    return {
+      repo: {
+        id: repoId,
+        project_id: projectId,
+        name,
+        mirror_path: mirrorPath,
+        remote_url: remoteUrl,
+        source_path: sourcePath,
+        default_branch: defaultBranch,
+        sort_order: sortOrder,
+      },
+    };
   }
 
   /**
@@ -1519,6 +1836,7 @@ export class CommandService {
       }
     });
 
+    this.projectsChanged();
     return { ok: true, result: { projects: await listProjectViews(this.db) } };
   }
 
@@ -1532,6 +1850,15 @@ export class CommandService {
    */
   private boardChanged() {
     this.store.bus.emit("message", { kind: "board" });
+  }
+
+  /**
+   * Project rows are control-plane state too. Their repository collection is
+   * not derivable from any workstream event, so project mutations announce
+   * themselves and every open client re-reads the snapshot.
+   */
+  private projectsChanged() {
+    this.store.bus.emit("message", { kind: "projects" });
   }
 
   private async nextProjectTaskOrder(status: string): Promise<number> {
@@ -1855,6 +2182,7 @@ export class CommandService {
       );
     }
 
+    this.projectsChanged();
     return {
       ok: true,
       result: {

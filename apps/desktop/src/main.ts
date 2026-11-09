@@ -38,7 +38,7 @@ if (LOCAL_ROOT) {
   app.setPath("userData", path.join(LOCAL_ROOT, ".data", "desktop"));
 }
 
-type DesktopCommand = "new-task" | "import-projects" | "search" | "toggle-sidebar" | "attention";
+type DesktopCommand = "new-task" | "new-project" | "import-projects" | "search" | "toggle-sidebar" | "attention";
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -589,6 +589,11 @@ function buildApplicationMenu(): void {
         label: "New Task",
         accelerator: "CommandOrControl+N",
         click: () => sendCommand("new-task"),
+      },
+      {
+        label: "New Project…",
+        accelerator: "CommandOrControl+Shift+N",
+        click: () => sendCommand("new-project"),
       },
       {
         label: "Import Projects…",

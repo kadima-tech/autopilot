@@ -47,11 +47,18 @@ export function NewTaskDialog({
       ? state.projectId
       : (projectOptions[0]?.id ?? state.projects[0]?.id ?? "");
   const [projectId, setProjectId] = useState(projectTask?.projectId ?? preferredProject);
+  const [repoId, setRepoId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const attachments = useAttachments();
   const derivedProjectId = projectTask?.projectId ?? projectId;
   const derivedProject = state.projects.find((project) => project.id === derivedProjectId) ?? null;
+  const repositories = derivedProject?.repositories ?? [];
+  // A project can own several repositories. Keep the previous choice while it
+  // still belongs to the selected project; otherwise start from the first.
+  const selectedRepoId = repositories.some((repo) => repo.id === repoId)
+    ? repoId
+    : (repositories[0]?.id ?? "");
 
   const close = () => store.set({ composerOpen: false, composerTaskId: null });
 
@@ -64,6 +71,7 @@ export function NewTaskDialog({
     setError(null);
     const res = await postCommand("task.create", {
       projectId: derivedProjectId || projectOptions[0]?.id || state.projects[0]?.id,
+      repoId: selectedRepoId || undefined,
       title: title.trim(),
       objective: objective.trim(),
       risk,
@@ -211,6 +219,38 @@ export function NewTaskDialog({
             </div>
           ) : null}
 
+          {repositories.length > 1 ? (
+            <div className="field">
+              <label htmlFor="task-repository">Repository</label>
+              <select
+                id="task-repository"
+                value={selectedRepoId}
+                onChange={(e) => setRepoId(e.target.value)}
+              >
+                {repositories.map((repo) => (
+                  <option key={repo.id} value={repo.id}>
+                    {repo.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : repositories.length === 1 ? (
+            <div className="field">
+              <label>Repository</label>
+              <div className="derived-value">
+                {repositories[0]!.name}
+                <span className="hint">
+                  {repositories[0]!.remoteUrl ?? "Local only"} · base{" "}
+                  <span className="mono">{repositories[0]!.defaultBranch}</span>
+                </span>
+              </div>
+            </div>
+          ) : derivedProject ? (
+            <div className="banner">
+              This project has no repository yet. Open its settings and add one before creating a task.
+            </div>
+          ) : null}
+
           <div className="hint">
             {projectTask
               ? "This worker is linked back to the planning task, so its progress and result appear on the board. The objective is pre-filled but can be narrowed for this sub-task."
@@ -226,7 +266,11 @@ export function NewTaskDialog({
           <button className="btn" onClick={close}>
             Cancel
           </button>
-          <button className="btn primary" disabled={busy} onClick={() => void submit()}>
+          <button
+            className="btn primary"
+            disabled={busy || (derivedProject != null && repositories.length === 0)}
+            onClick={() => void submit()}
+          >
             {busy ? "Creating…" : projectTask ? "Spawn worker" : "Create task"}
           </button>
         </div>

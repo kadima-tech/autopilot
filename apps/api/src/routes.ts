@@ -18,6 +18,7 @@ import {
   listProjectViews,
   listRuntimeViews,
   listWorkstreamViews,
+  loadProjectView,
   loadSnapshot,
   loadWorkstreamView,
 } from "./domain/views";
@@ -131,6 +132,18 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.get("/api/snapshot", async () => loadSnapshot(db));
 
   app.get("/api/projects", async () => ({ projects: await listProjectViews(db) }));
+
+  /**
+   * One project with its repositories.
+   *
+   * The collection is part of the project aggregate, so a client can inspect
+   * the whole combination without a second round trip per repository.
+   */
+  app.get("/api/projects/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const project = await loadProjectView(db, req.params.id);
+    if (!project) return reply.code(404).send({ error: "not found" });
+    return { project };
+  });
 
   /**
    * The project-management read model.

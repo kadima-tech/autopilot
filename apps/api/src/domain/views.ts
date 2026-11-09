@@ -10,6 +10,7 @@ import type {
   HarnessConfigCandidate,
   HarnessInstance,
   HarnessView,
+  ProjectRepositoryView,
   ProjectView,
   RunView,
   RuntimeView,
@@ -18,6 +19,7 @@ import type {
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
+import { organizationFromRemote } from "./conductor";
 
 type Row = Record<string, any>;
 
@@ -129,6 +131,8 @@ const LATEST_RUN_COLUMNS = /* sql */ `
 const WORKSTREAM_SELECT = /* sql */ `
   select w.*, ${LATEST_RUN_COLUMNS},
          (select r.remote_url from repos r where r.id = w.repo_id) as repo_remote_url,
+         (select r.name from repos r where r.id = w.repo_id) as repo_name,
+         (select r.provider from repos r where r.id = w.repo_id) as repo_provider,
          (select count(*)::int from runs where workstream_id = w.id) as run_count
     from workstreams w
     left join lateral (
@@ -197,7 +201,9 @@ function mapWorkstreamView(row: Row, attentions: Row[]): WorkstreamView {
     branch: row.branch,
     baseBranch: row.base_branch,
     repoId: row.repo_id ?? null,
+    repoName: row.repo_name ?? null,
     repoUrl: row.repo_remote_url ?? null,
+    repoProvider: row.repo_provider ?? null,
     source: row.external_source === "conductor" ? "conductor" : null,
     importedSession: parseImportedSession(row.imported_session),
     createdAt: toIso(row.created_at) ?? new Date().toISOString(),
@@ -289,12 +295,25 @@ export async function listWorkstreamsForProjectTasks(
   return rows.map((row) => mapWorkstreamView(row, attentions.get(row.id) ?? []));
 }
 
-export async function listProjectViews(db: Db): Promise<ProjectView[]> {
-  // Correlated subqueries keep one row per project even when the repo model
-  // grows to several repositories per project; a join would silently duplicate
-  // tabs as soon as that happens.
-  const rows = await db.rows<Row>(
-    `select p.id, p.name, p.slug, p.organization, p.sort_order,
+const ACTIVE_WORKSTREAM_STATUSES = `'queued','running','needs_action','ready_for_review','ready_to_merge'`;
+
+/**
+ * The project read model.
+ *
+ * A project is the container, not the repository: it owns an ordered
+ * collection of repositories plus planning tasks and configuration. The repo
+ * query is deliberately separate from the project query so adding a second
+ * repository never duplicates the project row (which is what a naive join did
+ * before this model existed).
+ */
+export async function listProjectViews(db: Db, projectIds: string[] = []): Promise<ProjectView[]> {
+  const scoped = projectIds.length > 0;
+  const placeholders = projectIds.map((_, index) => `$${index + 1}`).join(", ");
+  const params = scoped ? projectIds : [];
+
+  const projectRows = await db.rows<Row>(
+    `select p.id, p.name, p.slug, p.description, p.configuration, p.created_at, p.updated_at,
+            p.organization, p.sort_order,
             p.external_source, p.workspace_count, p.open_workspace_count, p.last_active_at,
             (select r.name from repos r where r.project_id = p.id order by r.created_at asc limit 1) as repo_name,
             (select r.remote_url from repos r where r.project_id = p.id order by r.created_at asc limit 1) as remote_url,
@@ -304,31 +323,95 @@ export async function listProjectViews(db: Db): Promise<ProjectView[]> {
                 and w.status in ('queued','running','needs_action','ready_for_review','ready_to_merge')) as active_workstreams
        from projects p
       order by p.sort_order asc, p.created_at asc`,
+    [],
   );
+  const wanted = new Set(projectIds);
+  const rows = scoped ? projectRows.filter((row) => wanted.has(String(row.id))) : projectRows;
+  if (rows.length === 0) return [];
+
+  const [repoRows, taskRows] = await Promise.all([
+    db.rows<Row>(
+      `select r.*,
+              (select count(*)::int from workstreams w
+                where w.repo_id = r.id and w.archived = false) as workstream_count,
+              (select count(*)::int from workstreams w
+                where w.repo_id = r.id and w.archived = false
+                  and w.status in (${ACTIVE_WORKSTREAM_STATUSES})) as repo_active_workstreams
+         from repos r
+        ${scoped ? `where r.project_id in (${placeholders})` : ""}
+        order by r.project_id asc, r.sort_order asc, r.created_at asc`,
+      params,
+    ),
+    db.rows<Row>(`select project_id, count(*)::int as task_count from project_tasks group by project_id`),
+  ]);
+
+  const reposByProject = new Map<string, Row[]>();
+  for (const row of repoRows) {
+    const list = reposByProject.get(String(row.project_id)) ?? [];
+    list.push(row);
+    reposByProject.set(String(row.project_id), list);
+  }
+  const tasksByProject = new Map<string, number>();
+  for (const row of taskRows) tasksByProject.set(String(row.project_id), Number(row.task_count ?? 0));
+
   return Promise.all(
     rows.map(async (r) => {
-      const provider = await providerForRemote(r.remote_url ?? null, r.provider ?? null);
-      const openWorkspaces = Number(r.open_workspace_count ?? 0);
-      const activeWorkstreams = Number(r.active_workstreams ?? 0);
+      const repositories = await Promise.all(
+        (reposByProject.get(String(r.id)) ?? []).map(async (repo): Promise<ProjectRepositoryView> => {
+          const provider = await providerForRemote(repo.remote_url ?? null, repo.provider ?? null);
+          return {
+            id: String(repo.id),
+            name: String(repo.name),
+            remoteUrl: repo.remote_url ?? null,
+            hasRemote: Boolean(repo.remote_url),
+            provider: provider.id,
+            organization: organizationFromRemote(repo.remote_url ?? null),
+            defaultBranch: String(repo.default_branch ?? "main"),
+            sortOrder: Number(repo.sort_order ?? 0),
+            workstreamCount: Number(repo.workstream_count ?? 0),
+            activeWorkstreams: Number(repo.repo_active_workstreams ?? 0),
+          };
+        }),
+      );
+      const primary = repositories[0] ?? null;
+      // The correlated subqueries stay as a fallback for a project whose
+      // repository row could not be read; the collection is authoritative.
+      const primaryProvider =
+        primary?.provider ?? (await providerForRemote(r.remote_url ?? null, r.provider ?? null)).id;
       const externalSource = r.external_source ?? null;
       return {
         id: r.id,
         name: r.name,
         slug: r.slug,
-        repoName: r.repo_name ?? null,
-        hasRemote: Boolean(r.remote_url),
-        provider: provider.id,
-        organization: r.organization ?? null,
+        description: r.description ?? "",
+        repositories,
+        repositoryCount: repositories.length,
+        repoName: primary?.name ?? null,
+        // "Has a remote" is a property of the project's set of repositories,
+        // while the provider describes the one a workstream would use (the
+        // primary). The workstream itself carries its own repository metadata.
+        hasRemote: repositories.some((repo) => repo.hasRemote),
+        provider: primaryProvider,
+        organization: r.organization ?? primary?.organization ?? null,
         sortOrder: Number(r.sort_order ?? 0),
         source: externalSource === "conductor" ? "conductor" : null,
-        active: openWorkspaces > 0 || activeWorkstreams > 0,
-        activeWorkstreams,
-        openWorkspaces,
+        active: Number(r.open_workspace_count ?? 0) > 0 || Number(r.active_workstreams ?? 0) > 0,
+        activeWorkstreams: Number(r.active_workstreams ?? 0),
+        taskCount: tasksByProject.get(String(r.id)) ?? 0,
+        configuration: parseJson(r.configuration),
+        openWorkspaces: Number(r.open_workspace_count ?? 0),
         totalWorkspaces: Number(r.workspace_count ?? 0),
         lastActiveAt: toIso(r.last_active_at),
+        createdAt: toIso(r.created_at) ?? undefined,
+        updatedAt: toIso(r.updated_at) ?? undefined,
       };
     }),
   );
+}
+
+/** One project with its repository collection. */
+export async function loadProjectView(db: Db, id: string): Promise<ProjectView | null> {
+  return (await listProjectViews(db, [id]))[0] ?? null;
 }
 
 export async function listRuntimeViews(db: Db): Promise<RuntimeView[]> {

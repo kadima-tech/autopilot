@@ -6,6 +6,7 @@ import { DetailPane } from "./components/DetailPane";
 import { ImportProjectsDialog } from "./components/ImportProjectsDialog";
 import { NewTaskDialog } from "./components/NewTaskDialog";
 import { PaneResizer } from "./components/PaneResizer";
+import { ProjectDialog } from "./components/ProjectDialog";
 import { ProjectTabs } from "./components/ProjectTabs";
 import { ProjectTaskBoard } from "./components/ProjectTaskBoard";
 import { ProjectTaskDialog } from "./components/ProjectTaskDialog";
@@ -84,6 +85,9 @@ export function App() {
         case "import-projects":
           store.set({ importOpen: true });
           break;
+        case "new-project":
+          store.set({ projectDialogOpen: true, projectManageId: null });
+          break;
         case "search":
           store.set({ paletteOpen: true });
           break;
@@ -127,6 +131,9 @@ export function App() {
       if (meta && event.key.toLowerCase() === "k") {
         event.preventDefault();
         store.set({ paletteOpen: !store.state.paletteOpen });
+      } else if (meta && event.shiftKey && event.key.toLowerCase() === "n") {
+        event.preventDefault();
+        store.set({ projectDialogOpen: true, projectManageId: null });
       } else if (meta && event.key.toLowerCase() === "n") {
         event.preventDefault();
         store.set(
@@ -147,6 +154,8 @@ export function App() {
           composerTaskId: null,
           projectTaskNew: false,
           projectTaskEditId: null,
+          projectDialogOpen: false,
+          projectManageId: null,
         });
       }
     };
@@ -273,6 +282,7 @@ export function App() {
       {state.paletteOpen && <CommandPalette state={state} />}
       {state.composerOpen && <NewTaskDialog state={state} projectTask={composerTask} />}
       {projectTaskDialogOpen ? <ProjectTaskDialog state={state} /> : null}
+      <ProjectDialog state={state} />
       <ImportProjectsDialog open={state.importOpen} />
       {openHarness ? <HarnessPanel harness={openHarness} /> : null}
       {!state.ready && <div className="centered">Connecting…</div>}

@@ -138,7 +138,8 @@ export function filterProjects(
     }
     if (orgFilterActive && !selectedOrgs.has(project.organization ?? "Local")) return false;
     if (query) {
-      const haystack = `${project.name} ${project.organization ?? "Local"} ${project.slug}`.toLowerCase();
+      const repositories = (project.repositories ?? []).map((repo) => repo.name).join(" ");
+      const haystack = `${project.name} ${project.organization ?? "Local"} ${project.slug} ${repositories}`.toLowerCase();
       if (!haystack.includes(query)) return false;
     }
     return true;
@@ -211,6 +212,9 @@ export interface UiState {
   /** Column the new-task dialog was opened from. */
   projectTaskNewStatus: ProjectTaskStatus;
   importOpen: boolean;
+  /** New-project dialog, or the project being managed. */
+  projectDialogOpen?: boolean;
+  projectManageId?: string | null;
   /** Harness id whose settings panel is open. */
   harnessOpen: string | null;
   error: string | null;
@@ -254,6 +258,8 @@ const initial: UiState = {
   projectTaskNew: false,
   projectTaskNewStatus: "backlog",
   importOpen: false,
+  projectDialogOpen: false,
+  projectManageId: null,
   harnessOpen: null,
   error: null,
   banner: null,
@@ -802,6 +808,11 @@ export class Store {
       else if (payload.kind === "workstream") this.upsertWorkstream(payload.workstream);
       else if (payload.kind === "board") {
         if (this.state.projectTasksLoaded) void this.refreshProjectTasks();
+      } else if (payload.kind === "projects") {
+        void this.refreshSnapshot();
+        // A managed project can be renamed or lose its last repository while
+        // the dialog is open; re-read the collection too.
+        void this.refreshProjectTasks();
       } else if (payload.kind === "runtime") {
         void this.refreshRuntimes();
         // A runtime re-registers when its harness set changes, so this is the
