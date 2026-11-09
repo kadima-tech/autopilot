@@ -45,6 +45,19 @@ function projectName(state: UiState, projectId: string): string {
   return state.projects.find((project) => project.id === projectId)?.name ?? "Unknown project";
 }
 
+function assigneeInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ""}${parts.at(-1)![0] ?? ""}`.toUpperCase();
+}
+
+function sourceLabel(task: ProjectTaskView): string {
+  const provider = task.externalSource === "linear" ? "Linear" : task.externalSource ?? "External";
+  const ticket = task.externalIdentifier ?? (task.externalNumber ? `#${task.externalNumber}` : null);
+  return ticket ? `${provider} · ${ticket}` : provider;
+}
+
 /** Result images are per workstream; show each image once on the card. */
 function cardImages(task: ProjectTaskView): ImageOutput[] {
   const seen = new Set<string>();
@@ -164,8 +177,39 @@ function ProjectTaskCard({
       <div className="board-card-meta">
         <span>{projectName(state, task.projectId)}</span>
         {task.externalSource ? (
-          <span className="tag" title={task.externalUrl ?? task.externalId ?? ""}>
-            {task.externalSource}
+          <a
+            className="tag board-source"
+            href={task.externalUrl ?? undefined}
+            target={task.externalUrl ? "_blank" : undefined}
+            rel="noreferrer"
+            title={[
+              `Source: ${task.externalSource}`,
+              task.externalIdentifier ?? task.externalId ?? "",
+              task.sync?.pending ? "Local changes waiting to sync" : "",
+            ]
+              .filter(Boolean)
+              .join("\n")}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {sourceLabel(task)}
+          </a>
+        ) : (
+          <span className="tag board-source local" title="Created in this planner">
+            Local
+          </span>
+        )}
+        {task.assignee ? (
+          <span
+            className="board-assignee"
+            title={`Assigned to ${task.assignee.name}${task.assignee.email ? ` <${task.assignee.email}>` : ""}`}
+          >
+            <span className="board-assignee-avatar">{assigneeInitials(task.assignee.name)}</span>
+            <span className="board-assignee-name">{task.assignee.name}</span>
+          </span>
+        ) : null}
+        {task.sync?.pending ? (
+          <span className="board-sync-pending" title="Local changes waiting to sync">
+            ↻ sync
           </span>
         ) : null}
         {task.progress.total > 0 ? (

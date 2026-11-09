@@ -34,7 +34,19 @@ import { resolveChangeRequest, type ChangeRequestSource } from "./change-request
 import { createProfile, deleteProfile, importProfile, listProfiles, profilePayload, updateSettings } from "./harness-profiles";
 import { newId } from "./ids";
 import { decideIntegration } from "./integration";
+import {
+  claimLinearTask,
+  linearIntegrationDriver,
+  parseLinearConfig,
+  syncLinearProject,
+} from "./linear";
 import { listProjectTaskViews } from "./project-tasks";
+import {
+  deleteProjectIntegration,
+  mapProjectIntegrationView,
+  parseJson,
+  saveProjectIntegration as persistProjectIntegration,
+} from "./project-integrations";
 import { imagesFromEvents } from "./run-images";
 import { parseRepoSlug, providerForRemote } from "./providers";
 import { baseRefFor, type RepoManager } from "./repo-manager";
@@ -179,6 +191,26 @@ export class CommandService {
           if (result.ok) this.boardChanged();
           return result;
         }
+        case "projectTask.assign":
+          return await this.assignProjectTask(input.payload);
+        case "project.integration.save": {
+          const result = await this.saveProjectIntegration(input.payload);
+          if (result.ok) {
+            this.projectsChanged();
+            this.boardChanged();
+          }
+          return result;
+        }
+        case "project.integration.delete": {
+          const result = await this.removeProjectIntegration(input.payload);
+          if (result.ok) {
+            this.projectsChanged();
+            this.boardChanged();
+          }
+          return result;
+        }
+        case "project.integration.sync":
+          return await this.syncProjectIntegrations(input.payload);
         case "project.importConductor":
           return await this.importConductorProjects(input.payload);
         case "project.syncConductor":
@@ -1886,13 +1918,20 @@ export class CommandService {
     const sortOrder = await this.nextProjectTaskOrder(status);
     const externalSource = payload.externalSource?.trim() || null;
     const externalId = payload.externalId?.trim() || null;
+    const externalIdentifier = payload.externalIdentifier?.trim() || null;
+    const externalNumber = Number.isInteger(payload.externalNumber) ? Number(payload.externalNumber) : null;
     const externalUrl = payload.externalUrl?.trim() || null;
+    const assigneeId = payload.assigneeId?.trim() || null;
+    const assigneeName = payload.assigneeName?.trim() || null;
+    const assigneeEmail = payload.assigneeEmail?.trim() || null;
 
     try {
       await this.db.rows(
         `insert into project_tasks
-           (id, project_id, title, objective, status, sort_order, external_source, external_id, external_url)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+           (id, project_id, title, objective, status, sort_order, external_source, external_id,
+            external_identifier, external_number, external_url,
+            assignee_id, assignee_name, assignee_email)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
         [
           taskId,
           payload.projectId,
@@ -1902,7 +1941,12 @@ export class CommandService {
           sortOrder,
           externalSource,
           externalId,
+          externalIdentifier,
+          externalNumber,
           externalUrl,
+          assigneeId,
+          assigneeName,
+          assigneeEmail,
         ],
       );
     } catch (err) {
@@ -1925,6 +1969,7 @@ export class CommandService {
       if (!project) return { ok: false, error: "Unknown project" };
     }
 
+    const previousStatus = String(task.status);
     const status = String(payload.status ?? task.status);
     // Moving through the editor behaves like moving on the board: the task is
     // appended to the target column instead of colliding with its first card.
@@ -1934,14 +1979,33 @@ export class CommandService {
       payload.externalSource === undefined ? task.external_source : payload.externalSource?.trim() || null;
     const externalId =
       payload.externalId === undefined ? task.external_id : payload.externalId?.trim() || null;
+    const externalIdentifier =
+      payload.externalIdentifier === undefined
+        ? task.external_identifier
+        : payload.externalIdentifier?.trim() || null;
+    const externalNumber =
+      payload.externalNumber === undefined
+        ? task.external_number
+        : Number.isInteger(payload.externalNumber)
+          ? Number(payload.externalNumber)
+          : null;
     const externalUrl =
       payload.externalUrl === undefined ? task.external_url : payload.externalUrl?.trim() || null;
+    const assigneeId =
+      payload.assigneeId === undefined ? task.assignee_id : payload.assigneeId?.trim() || null;
+    const assigneeName =
+      payload.assigneeName === undefined ? task.assignee_name : payload.assigneeName?.trim() || null;
+    const assigneeEmail =
+      payload.assigneeEmail === undefined ? task.assignee_email : payload.assigneeEmail?.trim() || null;
 
     try {
       await this.db.rows(
         `update project_tasks
             set project_id = $2, title = $3, objective = $4, status = $5, sort_order = $6,
-                external_source = $7, external_id = $8, external_url = $9, updated_at = now()
+                external_source = $7, external_id = $8, external_url = $9,
+                external_identifier = $10, external_number = $11,
+                assignee_id = $12, assignee_name = $13, assignee_email = $14,
+                updated_at = now()
           where id = $1`,
         [
           payload.taskId,
@@ -1953,15 +2017,32 @@ export class CommandService {
           externalSource,
           externalId,
           externalUrl,
+          externalIdentifier,
+          externalNumber,
+          assigneeId,
+          assigneeName,
+          assigneeEmail,
         ],
       );
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
 
+    // Moving a card to In Progress in our planner is the one local signal that
+    // starts work. The sync engine writes the same column without calling this
+    // method, which is what keeps an external Linear move from starting a run.
+    const start =
+      status === "in_progress" && previousStatus !== "in_progress"
+        ? await this.autoStartProjectTask(payload.taskId)
+        : null;
+
     return {
       ok: true,
-      result: { taskId: payload.taskId, ...(await this.projectTaskResult(payload.taskId, projectId)) },
+      result: {
+        taskId: payload.taskId,
+        ...(start ? { started: start.started, ...(start.error ? { startError: start.error } : {}) } : {}),
+        ...(await this.projectTaskResult(payload.taskId, projectId)),
+      },
     };
   }
 
@@ -1978,6 +2059,7 @@ export class CommandService {
   ): Promise<CommandResult> {
     const task = await this.db.one<Row>(`select * from project_tasks where id = $1`, [taskId]);
     if (!task) return { ok: false, error: "Unknown planning task" };
+    const previousStatus = String(task.status);
 
     const ordered: string[] = [];
     for (const id of taskIds) if (!ordered.includes(id)) ordered.push(id);
@@ -2014,7 +2096,201 @@ export class CommandService {
       }
     });
 
-    return { ok: true, result: { taskId, status, taskIds: ordered } };
+    const start =
+      status === "in_progress" && previousStatus !== "in_progress"
+        ? await this.autoStartProjectTask(taskId)
+        : null;
+
+    return {
+      ok: true,
+      result: {
+        taskId,
+        status,
+        taskIds: ordered,
+        ...(start ? { started: start.started, ...(start.error ? { startError: start.error } : {}) } : {}),
+      },
+    };
+  }
+
+  /**
+   * Start work for a card that just moved into In Progress on our board.
+   *
+   * This is the only path that starts an agent from a board move. It is
+   * deliberately separate from the sync engine: a Linear status change updates
+   * the card, while a planner move claims the ticket and starts execution.
+   */
+  private async autoStartProjectTask(
+    taskId: string,
+  ): Promise<{ started: boolean; workstreamId?: string; error?: string }> {
+    const task = await this.db.one<Row>(`select * from project_tasks where id = $1`, [taskId]);
+    if (!task) return { started: false, error: "Unknown planning task" };
+
+    // One card can own several workstreams, but a move must not spawn a second
+    // agent while an existing one is still in flight.
+    const active = await this.db.one<Row>(
+      `select count(*)::int as n from workstreams
+        where project_task_id = $1 and archived = false
+          and status in ('queued','running','needs_action','ready_for_review','ready_to_merge')`,
+      [taskId],
+    );
+    if (Number(active?.n ?? 0) > 0) {
+      return { started: false, workstreamId: undefined, error: undefined };
+    }
+
+    const integration = await this.db.one<Row>(
+      `select * from project_integrations
+        where project_id = $1 and provider = 'linear' and enabled = true
+        order by created_at asc limit 1`,
+      [String(task.project_id)],
+    );
+    if (integration) {
+      const config = parseLinearConfig(integration.config);
+      if (config.autoStart === false) {
+        return {
+          started: false,
+          error: "Automatic start is disabled for this project's Linear integration.",
+        };
+      }
+    }
+
+    // Claim before starting. For a tracker-backed ticket this is the strict
+    // assignment rule: an unclaimed ticket must not silently run as if it were
+    // ours. A purely local card has nothing to claim.
+    const claim = await claimLinearTask(this.db, taskId, {
+      notify: () => this.boardChanged(),
+    });
+    if (!claim.ok && claim.required) {
+      const error = claim.error ?? "The Linear ticket could not be claimed.";
+      await this.recordProjectTaskStartError(taskId, error);
+      return { started: false, error };
+    }
+
+    const created = await this.createTask(
+      {
+        projectId: String(task.project_id),
+        title: String(task.title ?? ""),
+        objective: String(task.objective ?? ""),
+        projectTaskId: taskId,
+      },
+      "system:board",
+    );
+    if (!created.ok) {
+      const error = created.error ?? "The worker could not be started.";
+      await this.recordProjectTaskStartError(taskId, error);
+      return { started: false, error };
+    }
+    await this.clearProjectTaskStartError(taskId);
+    return {
+      started: true,
+      ...(typeof created.result?.workstreamId === "string"
+        ? { workstreamId: created.result.workstreamId }
+        : {}),
+    };
+  }
+
+  private async recordProjectTaskStartError(taskId: string, message: string): Promise<void> {
+    const task = await this.db.one<Row>(`select sync_state from project_tasks where id = $1`, [taskId]);
+    const snapshot = parseJson(task?.sync_state);
+    await this.db.rows(
+      `update project_tasks set sync_state = $2::jsonb, updated_at = now() where id = $1`,
+      [taskId, JSON.stringify({ ...snapshot, lastStartError: message })],
+    );
+  }
+
+  private async clearProjectTaskStartError(taskId: string): Promise<void> {
+    const task = await this.db.one<Row>(`select sync_state from project_tasks where id = $1`, [taskId]);
+    const snapshot = parseJson(task?.sync_state);
+    if (!snapshot.lastStartError) return;
+    await this.db.rows(
+      `update project_tasks set sync_state = $2::jsonb, updated_at = now() where id = $1`,
+      [taskId, JSON.stringify({ ...snapshot, lastStartError: null })],
+    );
+  }
+
+  private async assignProjectTask(payload: Record<string, any>): Promise<CommandResult> {
+    const task = await this.db.one<Row>(`select * from project_tasks where id = $1`, [payload.taskId]);
+    if (!task) return { ok: false, error: "Unknown planning task" };
+    const assigneeId =
+      payload.assigneeId === undefined ? task.assignee_id : payload.assigneeId?.trim() || null;
+    const assigneeName =
+      payload.assigneeName === undefined ? task.assignee_name : payload.assigneeName?.trim() || null;
+    const assigneeEmail =
+      payload.assigneeEmail === undefined ? task.assignee_email : payload.assigneeEmail?.trim() || null;
+    await this.db.rows(
+      `update project_tasks
+          set assignee_id = $2, assignee_name = $3, assignee_email = $4, updated_at = now()
+        where id = $1`,
+      [payload.taskId, assigneeId, assigneeName, assigneeEmail],
+    );
+    this.boardChanged();
+    return {
+      ok: true,
+      result: { taskId: payload.taskId, ...(await this.projectTaskResult(payload.taskId, String(task.project_id))) },
+    };
+  }
+
+  private async saveProjectIntegration(payload: Record<string, any>): Promise<CommandResult> {
+    const provider = String(payload.provider ?? "linear");
+    const driver = provider === "linear" ? linearIntegrationDriver : null;
+    if (!driver) return { ok: false, error: `Unsupported integration provider: ${provider}` };
+    try {
+      // Validate now, even if the connection is incomplete: a malformed state
+      // map should be a visible save error rather than a failed sync later.
+      driver.parseConfig(payload.config ?? {});
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+
+    const saved = await persistProjectIntegration(this.db, {
+      projectId: String(payload.projectId),
+      ...(payload.integrationId ? { integrationId: String(payload.integrationId) } : {}),
+      provider: provider as "linear",
+      ...(payload.name ? { name: String(payload.name) } : {}),
+      enabled: payload.enabled !== false,
+      config: payload.config ?? {},
+    });
+    if (!saved.ok) return { ok: false, error: saved.error };
+    return {
+      ok: true,
+      result: {
+        integration: mapProjectIntegrationView(saved.integration, driver),
+        project: await loadProjectView(this.db, String(payload.projectId)),
+      },
+    };
+  }
+
+  private async removeProjectIntegration(payload: Record<string, any>): Promise<CommandResult> {
+    const removed = await deleteProjectIntegration(
+      this.db,
+      String(payload.projectId),
+      String(payload.integrationId),
+    );
+    if (!removed) return { ok: false, error: "Unknown integration for this project" };
+    return {
+      ok: true,
+      result: { project: await loadProjectView(this.db, String(payload.projectId)) },
+    };
+  }
+
+  private async syncProjectIntegrations(payload: Record<string, any>): Promise<CommandResult> {
+    const result = await syncLinearProject(this.db, String(payload.projectId), {
+      ...(payload.integrationId ? { integrationId: String(payload.integrationId) } : {}),
+      notify: () => this.boardChanged(),
+    });
+    if (result.integrations.length === 0 && result.errors.length === 0) {
+      return { ok: false, error: "No enabled Linear integration is configured for this project." };
+    }
+    this.projectsChanged();
+    this.boardChanged();
+    return {
+      ok: true,
+      result: {
+        projectId: result.projectId,
+        integrations: result.integrations,
+        errors: result.errors,
+        project: await loadProjectView(this.db, String(payload.projectId)),
+      },
+    };
   }
 
   private async deleteProjectTask(taskId: string): Promise<CommandResult> {

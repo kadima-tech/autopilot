@@ -95,6 +95,49 @@ function mapWorkstream(ws: WorkstreamView, result?: RunResult): ProjectTaskWorks
 
 const STATUS_RANK = new Map<string, number>(PROJECT_TASK_STATUSES.map((status, index) => [status, index]));
 
+function taskAssignee(row: Row): ProjectTaskView["assignee"] {
+  const id = row.assignee_id == null ? null : String(row.assignee_id);
+  const name = row.assignee_name == null ? "" : String(row.assignee_name).trim();
+  const email = row.assignee_email == null ? null : String(row.assignee_email);
+  if (!id && !name && !email) return null;
+  return { id, name: name || id || email || "Unassigned", email };
+}
+
+function taskSync(row: Row): ProjectTaskView["sync"] {
+  if (!row.external_source) return null;
+  const snapshot = parseJson(row.sync_state) as Record<string, any>;
+  const local = snapshot.local as Record<string, unknown> | undefined;
+  // A task is pending when its local values no longer match the snapshot that
+  // was agreed with the tracker. It is a UI hint, not a second source of truth.
+  const pending = Boolean(
+    local &&
+      (String(local.title ?? "") !== String(row.title ?? "") ||
+        String(local.objective ?? "") !== String(row.objective ?? "") ||
+        String(local.status ?? "") !== String(row.status ?? "") ||
+        (local.assigneeId ?? null) !== (row.assignee_id ?? null)),
+  );
+  return {
+    provider: String(row.external_source),
+    lastSyncedAt: toIso(row.last_synced_at),
+    pending,
+    error:
+      typeof snapshot.lastError === "string" && snapshot.lastError
+        ? snapshot.lastError
+        : typeof snapshot.lastStartError === "string" && snapshot.lastStartError
+          ? snapshot.lastStartError
+          : null,
+  };
+}
+
+function taskExternalState(row: Row): ProjectTaskView["externalState"] {
+  if (!row.external_state_id && !row.external_state_name) return null;
+  return {
+    id: row.external_state_id == null ? "" : String(row.external_state_id),
+    name: row.external_state_name == null ? "" : String(row.external_state_name),
+    type: row.external_state_type == null ? "" : String(row.external_state_type),
+  };
+}
+
 function mapTask(
   row: Row,
   workstreams: ProjectTaskWorkstreamView[],
@@ -120,7 +163,18 @@ function mapTask(
     sortOrder: Number(row.sort_order ?? 0),
     externalSource: row.external_source ?? null,
     externalId: row.external_id ?? null,
+    externalIdentifier:
+      row.external_identifier ?? parseJson(row.external_metadata)?.identifier ?? null,
+    externalNumber:
+      row.external_number == null
+        ? Number.isFinite(parseJson(row.external_metadata)?.number)
+          ? Number(parseJson(row.external_metadata).number)
+          : null
+        : Number(row.external_number),
     externalUrl: row.external_url ?? null,
+    externalState: taskExternalState(row),
+    assignee: taskAssignee(row),
+    sync: taskSync(row),
     createdAt: toIso(row.created_at) ?? new Date().toISOString(),
     updatedAt: toIso(row.updated_at) ?? new Date().toISOString(),
     workstreams,
