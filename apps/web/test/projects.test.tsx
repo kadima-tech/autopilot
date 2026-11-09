@@ -95,6 +95,7 @@ function state(overrides: Partial<UiState> = {}): UiState {
     sidebarWidth: 296,
     composerOpen: true,
     composerTaskId: null,
+    projectTaskDetailId: null,
     projectTaskEditId: null,
     projectTaskNew: false,
     projectTaskNewStatus: "backlog",

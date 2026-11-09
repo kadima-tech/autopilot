@@ -65,7 +65,7 @@ function TaskRow({ task }: { task: ProjectTaskView }) {
   return (
     <button
       className="project-detail-row"
-      onClick={() => store.set({ projectTaskEditId: task.id, projectTaskNew: false })}
+      onClick={() => store.openProjectTask(task.id)}
     >
       <span className={`status-dot ${task.progress.needsAction > 0 ? "red" : task.status === "done" ? "green" : "dim"}`} />
       <span className="project-detail-row-title">{task.title}</span>

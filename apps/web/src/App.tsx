@@ -9,6 +9,7 @@ import { PaneResizer } from "./components/PaneResizer";
 import { ProjectDialog } from "./components/ProjectDialog";
 import { ProjectTabs } from "./components/ProjectTabs";
 import { ProjectTaskBoard } from "./components/ProjectTaskBoard";
+import { ProjectTaskDetail } from "./components/ProjectTaskDetail";
 import { ProjectTaskDialog } from "./components/ProjectTaskDialog";
 import { ProjectsView } from "./components/ProjectsView";
 import { Sidebar } from "./components/Sidebar";
@@ -79,7 +80,12 @@ export function App() {
         case "new-task":
           store.set(
             store.state.view === "board"
-              ? { projectTaskNew: true, projectTaskNewStatus: "backlog", projectTaskEditId: null }
+              ? {
+                  projectTaskNew: true,
+                  projectTaskNewStatus: "backlog",
+                  projectTaskEditId: null,
+                  projectTaskDetailId: null,
+                }
               : { composerOpen: true, composerTaskId: null },
           );
           break;
@@ -99,7 +105,7 @@ export function App() {
           store.set({ view: "workspace" });
           break;
         case "show-planning":
-          store.set({ view: "board", projectDetailId: null });
+          store.set({ view: "board", projectDetailId: null, projectTaskDetailId: null });
           if (!store.state.projectTasksLoaded) void store.refreshProjectTasks();
           break;
         case "show-projects":
@@ -149,7 +155,12 @@ export function App() {
         event.preventDefault();
         store.set(
           store.state.view === "board"
-            ? { projectTaskNew: true, projectTaskNewStatus: "backlog", projectTaskEditId: null }
+            ? {
+                projectTaskNew: true,
+                projectTaskNewStatus: "backlog",
+                projectTaskEditId: null,
+                projectTaskDetailId: null,
+              }
             : { composerOpen: true, composerTaskId: null },
         );
       } else if (meta && event.key === "b") {
@@ -177,6 +188,7 @@ export function App() {
   const visible = store.visibleWorkstreams();
   const selected = store.workstream(store.state.selectedId);
   const composerTask = store.projectTask(state.composerTaskId);
+  const detailTask = store.projectTask(state.projectTaskDetailId);
   const boardTaskCount = store.visibleProjectTasks().length;
   const online = state.runtimes.filter((r) => r.status === "online").length;
   const openHarness = state.harnessOpen ? (state.harnesses.find((h) => h.id === state.harnessOpen) ?? null) : null;
@@ -203,9 +215,18 @@ export function App() {
           <div className="board-topbar">
             <I.IconLayers size={14} />
             <span className="board-topbar-title">Planning</span>
-            <span className="board-topbar-sub">
-              {boardTaskCount} task{boardTaskCount === 1 ? "" : "s"}
-            </span>
+            {detailTask ? (
+              <>
+                <I.IconChevronRight size={11} />
+                <span className="board-topbar-crumb" title={detailTask.title}>
+                  {detailTask.title}
+                </span>
+              </>
+            ) : (
+              <span className="board-topbar-sub">
+                {boardTaskCount} task{boardTaskCount === 1 ? "" : "s"}
+              </span>
+            )}
           </div>
         ) : (
           <div className="board-topbar">
@@ -234,7 +255,7 @@ export function App() {
               data-active={state.view === "board"}
               title="Project management board"
               onClick={() => {
-                store.set({ view: "board", projectDetailId: null });
+                store.set({ view: "board", projectDetailId: null, projectTaskDetailId: null });
                 if (!store.state.projectTasksLoaded) void store.refreshProjectTasks();
               }}
             >
@@ -255,7 +276,11 @@ export function App() {
       </header>
 
       {state.view === "board" ? (
-        <ProjectTaskBoard state={state} />
+        state.projectTaskDetailId ? (
+          <ProjectTaskDetail state={state} />
+        ) : (
+          <ProjectTaskBoard state={state} />
+        )
       ) : state.view === "projects" ? (
         <ProjectsView state={state} />
       ) : (

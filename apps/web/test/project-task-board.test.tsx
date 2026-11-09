@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ProjectTaskView, WorkstreamStatus } from "@autopilot/contracts";
 import { ProjectTaskBoard } from "../src/components/ProjectTaskBoard";
+import { ProjectTaskDetail } from "../src/components/ProjectTaskDetail";
 import { ProjectTaskDialog } from "../src/components/ProjectTaskDialog";
 import { NewTaskDialog } from "../src/components/NewTaskDialog";
 import { store, type UiState } from "../src/lib/store";
@@ -46,6 +47,7 @@ function state(overrides: Partial<UiState> = {}): UiState {
     sidebarWidth: 296,
     composerOpen: false,
     composerTaskId: null,
+    projectTaskDetailId: null,
     projectTaskEditId: null,
     projectTaskNew: false,
     projectTaskNewStatus: "backlog",
@@ -204,4 +206,55 @@ test("spawning from a planning task derives the project and prefills the copy", 
   assert.match(html, /Notes API/);
   assert.match(html, /Derived from the planning task/);
   assert.match(html, /Ship onboarding/);
+});
+
+test("a task detail is a full page that shows the objective, tracker metadata and workstreams", () => {
+  const planning = task({
+    externalSource: "linear",
+    externalId: "abc-1",
+    externalIdentifier: "ENG-42",
+    externalUrl: "https://linear.app/acme/issue/ENG-42",
+    externalState: { id: "state-1", name: "In Review", type: "started" },
+    assignee: { id: "user-1", name: "Ada Lovelace", email: "ada@example.com" },
+    sync: { provider: "linear", lastSyncedAt: "2026-11-08T10:00:00.000Z", pending: false, error: null },
+  });
+  const view = state({ projectTaskDetailId: planning.id, projectTasks: [planning] });
+  const html = renderToStaticMarkup(createElement(ProjectTaskDetail, { state: view }));
+
+  assert.match(html, /Planning board/);
+  assert.match(html, /Ship onboarding/);
+  assert.match(html, /New users reach their first note/);
+  assert.match(html, /Objective/);
+  assert.match(html, /Workstreams/);
+  assert.match(html, /Add onboarding checklist/);
+  assert.match(html, /Added the checklist/);
+  assert.match(html, /agent\/onboarding/);
+  assert.match(html, /Edit task/);
+  assert.match(html, /Spawn worker/);
+  assert.match(html, /Open workstream/);
+  assert.match(html, /External tracker/);
+  assert.match(html, /ENG-42/);
+  assert.match(html, /Ada Lovelace/);
+  assert.match(html, /Result totals/);
+  assert.match(html, /after\.png/);
+});
+
+test("opening a task from the board navigates to its page instead of a modal", () => {
+  const planning = task();
+  store.state = state({ projectTasks: [planning], projectTasksLoaded: true });
+
+  store.openProjectTask(planning.id);
+
+  assert.equal(store.state.view, "board");
+  assert.equal(store.state.projectTaskDetailId, planning.id);
+  assert.equal(store.state.projectTaskEditId, null);
+  assert.equal(store.state.projectTaskNew, false);
+});
+
+test("a deleted task page explains the task is gone instead of rendering a blank page", () => {
+  const view = state({ projectTaskDetailId: "ptask_missing", projectTasks: [] });
+  const html = renderToStaticMarkup(createElement(ProjectTaskDetail, { state: view }));
+
+  assert.match(html, /no longer exists/);
+  assert.match(html, /Planning board/);
 });
