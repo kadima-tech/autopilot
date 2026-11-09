@@ -6,7 +6,7 @@ import { AppUpdater } from "./domain/app-update";
 import { ChangeRequestSync } from "./domain/change-sync";
 import { CommandService } from "./domain/commands";
 import { syncConductorWorkspaces } from "./domain/conductor";
-import { syncAllLinearIntegrations } from "./domain/linear";
+import { syncAllIntegrations } from "./domain/integration-sync";
 import { RepoManager } from "./domain/repo-manager";
 import { rebuildAllWorkstreams } from "./domain/projector";
 import { EventStore } from "./domain/store";
@@ -84,26 +84,31 @@ async function main() {
   changes.start();
 
   // Tracker sync is per-project configuration, so it is polled centrally and
-  // each enabled connection is synced independently. The interval is
-  // overridable for tests/dev and can be disabled with 0.
-  const linearSyncMs = Number(process.env.AUTOPILOT_LINEAR_SYNC_MS ?? 60_000);
-  let linearSyncTimer: NodeJS.Timeout | null = null;
-  const syncLinear = () => {
-    void syncAllLinearIntegrations(db, {
+  // each enabled connection (Linear or GitHub Issues) is synced independently.
+  // The interval is overridable and can be disabled with 0. The legacy Linear
+  // variable is still honoured so existing installs keep their cadence.
+  const trackerSyncMs = Number(
+    process.env.AUTOPILOT_TRACKER_SYNC_MS ?? process.env.AUTOPILOT_LINEAR_SYNC_MS ?? 60_000,
+  );
+  let trackerSyncTimer: NodeJS.Timeout | null = null;
+  const syncTrackers = () => {
+    void syncAllIntegrations(db, {
       notify: () => store.bus.emit("message", { kind: "board" }),
     })
       .then((result) => {
         if (result.errors.length > 0) {
-          console.warn(`[api] Linear sync reported ${result.errors.length} error(s): ${result.errors[0]}`);
+          console.warn(
+            `[api] tracker sync reported ${result.errors.length} error(s): ${result.errors[0]}`,
+          );
         }
       })
       .catch((err) => {
-        console.warn(`[api] Linear sync failed: ${err instanceof Error ? err.message : String(err)}`);
+        console.warn(`[api] tracker sync failed: ${err instanceof Error ? err.message : String(err)}`);
       });
   };
-  if (Number.isFinite(linearSyncMs) && linearSyncMs > 0) {
-    linearSyncTimer = setInterval(syncLinear, linearSyncMs);
-    linearSyncTimer.unref?.();
+  if (Number.isFinite(trackerSyncMs) && trackerSyncMs > 0) {
+    trackerSyncTimer = setInterval(syncTrackers, trackerSyncMs);
+    trackerSyncTimer.unref?.();
   }
 
   console.log(`[api] listening on http://127.0.0.1:${PORT}`);
@@ -111,7 +116,7 @@ async function main() {
 
   const shutdown = async () => {
     changes.stop();
-    if (linearSyncTimer) clearInterval(linearSyncTimer);
+    if (trackerSyncTimer) clearInterval(trackerSyncTimer);
     terminals.closeAll();
     hub.stop();
     await app.close();

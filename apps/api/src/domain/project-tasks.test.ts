@@ -94,6 +94,22 @@ test("a Linear integration is project-scoped and defaults to enabled", () => {
   assert.deepEqual(parsed.payload.config, { teamId: "team_1" });
 });
 
+test("a GitHub Issues integration uses the same project-scoped command", () => {
+  const parsed = parseCommand({
+    type: "project.integration.save",
+    payload: {
+      projectId: "proj_1",
+      provider: "github",
+      config: { repository: "acme/web", token: "secret" },
+    },
+  });
+
+  assert.equal(parsed.type, "project.integration.save");
+  if (parsed.type !== "project.integration.save") return;
+  assert.equal(parsed.payload.provider, "github");
+  assert.equal(parsed.payload.enabled, true);
+});
+
 test("integration sync can target one connection or the whole project", () => {
   const one = parseCommand({
     type: "project.integration.sync",

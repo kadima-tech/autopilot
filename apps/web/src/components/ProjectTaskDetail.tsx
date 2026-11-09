@@ -50,7 +50,12 @@ function assigneeInitials(name: string): string {
 }
 
 function sourceLabel(task: ProjectTaskSummary): string {
-  const provider = task.externalSource === "linear" ? "Linear" : task.externalSource ?? "External";
+  const provider =
+    task.externalSource === "linear"
+      ? "Linear"
+      : task.externalSource === "github"
+        ? "GitHub"
+        : task.externalSource ?? "External";
   const ticket = task.externalIdentifier ?? (task.externalNumber ? `#${task.externalNumber}` : null);
   return ticket ? `${provider} · ${ticket}` : provider;
 }
@@ -367,7 +372,11 @@ export function ProjectTaskDetail({ state }: { state: UiState }) {
               <div className="task-page-panel-head">
                 <span>External tracker</span>
                 <span className="tag board-source">
-                  {task.externalSource === "linear" ? "Linear" : task.externalSource}
+                  {task.externalSource === "linear"
+                    ? "Linear"
+                    : task.externalSource === "github"
+                      ? "GitHub Issues"
+                      : task.externalSource}
                 </span>
               </div>
               <div className="task-page-external">

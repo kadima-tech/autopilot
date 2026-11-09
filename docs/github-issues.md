@@ -1,0 +1,121 @@
+# GitHub Issues integration
+
+Each project can have its own **GitHub Issues** connection. Open a project's
+*Integrations* tab and connect one repository (`owner/name`) with a token. The
+connection is project-scoped, so two projects can point at different
+repositories and disabling one does not affect the other.
+
+The implementation is the same provider-neutral pipeline as Linear:
+
+- `apps/api/src/domain/github.ts` owns the config, REST client, sync, claim and
+  branch/PR pairing helpers.
+- `apps/api/src/domain/integration-providers.ts` registers `github` alongside
+  `linear`; save, read and sync paths dispatch through it.
+- `apps/api/src/domain/integration-sync.ts` runs a project's connections for
+  **Sync now** and for the background poll.
+
+## Configuration
+
+| Field | Meaning |
+| --- | --- |
+| `repository` | `owner/name` of the repository whose issues this project owns. |
+| `token` | A GitHub token. If omitted, the server uses `GITHUB_TOKEN`. |
+| `assigneeLogin` | Login assigned when Autopilot claims an issue. Blank uses the token owner. |
+| `excludeLabels` | Labels that exclude an issue from import. Case-insensitive. |
+| `importIssues` | Import issues from the repository. Default `true`. |
+| `exportTasks` | Create issues for local cards that have no ticket. Default `true`. |
+| `autoStart` | Start an agent when a card moves to *In Progress*. Default `true`. |
+| `conflictPolicy` | `local` (default) or `remote` when both sides changed since the last pass. |
+| `maxIssues` | Per-pass polling cap. Default 1,000, maximum 5,000. |
+| `apiBaseUrl` | Defaults to `https://api.github.com`; intended for GitHub Enterprise and tests. |
+
+Credentials are stored on the project integration row and never returned to the
+browser: the read model exposes `hasToken`, not the token itself.
+
+## Token scopes
+
+Use the narrowest token that can read and write issues in the configured
+repository:
+
+- **Classic personal access token:** `repo` for a private repository, or
+  `public_repo` for a public one.
+- **Fine-grained token:** *Issues* read/write and *Metadata* read, scoped to the
+  selected repository.
+
+The token owner must be able to assign issues in the repository when claiming is
+enabled. GitHub rejects assignments for users who are not assignable. A `401`
+response is surfaced as a token/scope error, and a rate-limit response includes
+the reset time.
+
+## Polling and limits
+
+- The background poll runs every 60 seconds by default. Set
+  `AUTOPILOT_TRACKER_SYNC_MS` (or the legacy `AUTOPILOT_LINEAR_SYNC_MS`) to
+  change it, or `0` to disable polling. **Sync now** always works.
+- Issues are read 100 per page, newest updated first, across as many pages as
+  the cap allows. A pass defaults to 1,000 issues (`maxIssues`); when it stops at the
+  cap, the connection status says so instead of silently truncating.
+- GitHub's REST API is rate-limited per token (typically 5,000 requests/hour).
+  A pass therefore makes roughly `ceil(issues / 100)` read requests plus one
+  write per changed card. The integration does not use webhooks, so nothing is
+  real-time; webhook support is intentionally out of scope.
+
+## Exclusions
+
+These are never imported as cards:
+
+- Pull requests. GitHub's issues endpoint returns them too; they are detected by
+  the `pull_request` field and skipped.
+- Issues carrying any label in `excludeLabels`.
+- Everything when `importIssues` is off.
+
+An issue that was already imported and later gains an excluded label stops
+syncing; it is not deleted from the board. Local cards are exported only when
+`exportTasks` is on and they have no existing provider identity.
+
+## Two-way sync
+
+The board status maps to GitHub's open/closed state:
+
+- `done` → closed, reason `completed`
+- `cancelled` → closed, reason `not_planned`
+- `backlog`, `planned`, `in_progress`, `in_review` → open
+
+Title, body, state and assignment are pushed when the local side changed since
+the last agreed snapshot; otherwise a remote change is pulled. A conflict is
+counted and resolved by `conflictPolicy`. External closes update the card to
+*Done* or *Cancelled* but never start an agent — only a move in the Autopilot
+planner does that.
+
+## Claim and close flow
+
+- Moving a card to **In Progress** claims the issue by assigning it to
+  `assigneeLogin` (or the token owner) before the agent is queued. If the claim
+  fails, work is refused and the error is shown on the task.
+- Moving the card to **Done** closes the issue as completed; **Cancelled**
+  closes it as not planned. Moving it back to an open column reopens it.
+- Merging a paired pull request also closes the issue through GitHub's own
+  closing keyword; the next poll moves the card to *Done*.
+
+## Branch and pull-request pairing
+
+A workstream created for a GitHub-backed task gets an issue-numbered branch:
+
+```text
+agent/gh-42-ship-onboarding-abcde
+```
+
+The workstream also records `external_source = github` and
+`external_id = owner/repo#42`. When Autopilot opens the pull request, the body
+gets a closing reference:
+
+- same repository: `Closes #42`
+- another repository: `Closes owner/repo#42`
+
+That keeps the branch, the pull request and the issue paired without parsing
+free-form PR text. Linear-backed tasks keep their original branch shape.
+
+## Not in scope
+
+No webhooks, no GitLab/Bitbucket issue sync, and no multi-repository sync for one
+connection. The forge/change-request providers are separate from issue trackers.

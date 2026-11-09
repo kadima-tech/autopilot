@@ -23,9 +23,10 @@ an interrupted server operation; inspect the task before preparing a new action.
 
 Native accounts are supported. Accounts requiring OpenShell are explicitly
 rejected for PM turns; their sandbox requirement is never silently disabled.
-Planning instructions express project workflow conventions. This change does not
-introduce a configurable workflow state machine or add a GitHub Issues sync driver.
-Existing Linear sync and native source-state metadata remain available.
+Planning instructions express project workflow conventions. Planning itself does not
+introduce a configurable workflow state machine; tracker sync stays project-scoped,
+with Linear and GitHub Issues configured on the project's Integrations tab. Native
+source-state metadata remains available.
 
 ## Project policy
 
