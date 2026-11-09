@@ -48,7 +48,9 @@ create table if not exists repos (
   created_at     timestamptz not null default now(),
   updated_at     timestamptz not null default now()
 );
-create index if not exists repos_project_idx on repos (project_id, sort_order, created_at);
+-- Indexes that depend on migrated columns are created after the migrations run;
+-- see MIGRATIONS. Creating them here would fail on a database whose tables
+-- predate those columns, because "create table if not exists" does not alter.
 
 create table if not exists harness_profiles (
   id             text primary key,
