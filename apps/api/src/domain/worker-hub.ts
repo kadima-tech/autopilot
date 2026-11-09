@@ -668,6 +668,8 @@ export class WorkerHub {
       },
       tools,
       resumeSessionId,
+      // Conflict-resolution runs get one narrow Git exception in their prompt.
+      conflictFix: run.mode === "conflict_fix",
       // Config travels with the lease, not the run row: the worker materialises
       // it fresh for every attempt.
       profile: profile

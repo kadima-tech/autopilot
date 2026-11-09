@@ -27,6 +27,32 @@ These rules are part of the platform contract. They are already decided; do not 
 When you finish, give a short summary of what changed, what you verified, and anything still blocked. If the task needs no code change, say so instead of inventing one.`;
 
 /**
+ * The only exception to platform-owned git.
+ *
+ * A merge conflict cannot be resolved without bringing the base into this
+ * worktree, and the platform cannot guess the semantic resolution. So this run
+ * may fetch, merge without committing, and stage resolved files. It still may
+ * not commit, push, rebase or rewrite history: the platform creates the merge
+ * commit (which is what guarantees both parents) and pushes the branch.
+ */
+export const CONFLICT_FIX_RULES = `## Merge-conflict exception
+
+This run was started to resolve a merge conflict. For this turn only, the platform-owned-git rule has one narrow exception:
+
+- You may fetch the base branch into this worktree: \`git fetch origin <base>\`.
+- You may start the merge without committing: \`git merge --no-ff --no-commit origin/<base>\`.
+- You may inspect status/diff/log and stage resolved files with \`git add\`.
+- Do not commit, push, rebase, reset, or rewrite history. The platform creates the merge commit when the run ends, so it must still see \`MERGE_HEAD\`.
+- Never touch another worktree, the primary checkout, or another branch.
+
+Resolve every conflict and stage the result. If a conflict is genuinely unresolvable, run \`git merge --abort\`, leave the tree clean, and report the conflicting paths and what each side changed.`;
+
+/** Rules for this run; conflict-fix runs get the one documented exception. */
+export function rulesFor(ctx?: Pick<AdapterContext, "conflictFix">): string {
+  return ctx?.conflictFix ? `${AUTOPILOT_RULES}\n\n${CONFLICT_FIX_RULES}` : AUTOPILOT_RULES;
+}
+
+/**
  * Guidance for the run-scoped screenshot tool.
  *
  * Shared by every adapter: the combined prompt (used by harnesses with one
@@ -42,7 +68,7 @@ If the task changes a user interface, capture a screenshot and publish it so the
 Publish one image per state worth reviewing (before/after, desktop/mobile). It appears in the run activity and on the completed task.`;
 
 /** The task-specific half of the prompt. Kept separate so it can be sent as the user message. */
-export function buildTaskPrompt(ctx: Pick<AdapterContext, "task" | "tools" | "purpose">): string {
+export function buildTaskPrompt(ctx: Pick<AdapterContext, "task" | "tools" | "purpose" | "conflictFix">): string {
   if (ctx.purpose === "planning") return buildPlanningPrompt(ctx);
   return [
     ctx.task.title,
@@ -71,13 +97,14 @@ export function buildTaskPrompt(ctx: Pick<AdapterContext, "task" | "tools" | "pu
  * Used where a harness has a real system-prompt channel. For harnesses that
  * only accept one message, `buildPrompt` puts the same text at the very front.
  */
-export function buildSystemPrompt(ctx?: Pick<AdapterContext, "purpose">): string {
-  return ctx?.purpose === "planning" ? PLANNING_RULES : AUTOPILOT_RULES;
+export function buildSystemPrompt(ctx?: Pick<AdapterContext, "purpose" | "conflictFix">): string {
+  if (ctx?.purpose === "planning") return PLANNING_RULES;
+  return rulesFor(ctx);
 }
 
 /** Compose the single prompt used by harnesses without a separate system channel. */
-export function buildPrompt(ctx: Pick<AdapterContext, "task" | "tools">): string {
-  return `${AUTOPILOT_RULES}\n\n---\n\n${buildTaskPrompt(ctx)}`;
+export function buildPrompt(ctx: Pick<AdapterContext, "task" | "tools" | "conflictFix">): string {
+  return `${rulesFor(ctx)}\n\n---\n\n${buildTaskPrompt(ctx)}`;
 }
 
 

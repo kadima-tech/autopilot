@@ -4,7 +4,8 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { harnessModel, stageWorktree } from "./shared";
+import { buildPrompt, harnessModel, stageWorktree } from "./shared";
+import type { AdapterContext } from "./types";
 
 /**
  * Regression: an exclude pathspec that names an ignored path makes `git add`
@@ -91,4 +92,29 @@ test("an imported run model reaches the harness, while bare adapter defaults do 
   assert.equal(harnessModel(ctx("claude/default"), "claude"), undefined);
   assert.equal(harnessModel(ctx("claude/opus", { model: "haiku" }), "claude"), "haiku");
   assert.equal(harnessModel(ctx(""), "claude"), undefined);
+});
+
+test("the conflict-fix git exception reaches the combined adapter prompt last", () => {
+  const ctx = {
+    runId: "run_test",
+    worktree: "/tmp/worktree",
+    branch: "feature",
+    baseBranch: "main",
+    model: "test/model",
+    profile: null,
+    task: { title: "Resolve conflict", objective: "Merge main.", risk: "low" },
+    emit: () => {},
+    signal: new AbortController().signal,
+    log: () => {},
+  } as AdapterContext;
+
+  const normal = buildPrompt(ctx);
+  assert.equal(normal.includes("Merge-conflict exception"), false);
+
+  const conflict = buildPrompt({ ...ctx, conflictFix: true });
+  assert.equal(conflict.includes("Merge-conflict exception"), true);
+  assert.ok(
+    conflict.indexOf("Merge-conflict exception") > conflict.indexOf("# Pull request skill"),
+    "the narrow exception comes after the portable contract",
+  );
 });

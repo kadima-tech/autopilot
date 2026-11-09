@@ -96,6 +96,7 @@ async function handleLease(msg: any) {
       branch: workspace.branch,
       baseBranch: workspace.baseBranch,
       workstreamBranch: workspace.baseRef,
+      conflictFix: msg.conflictFix === true,
       model,
       task: adapterTask,
       emit,

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { execFile } from "node:child_process";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { composeAgentPrompt } from "@autopilot/contracts";
@@ -60,6 +60,149 @@ export async function sessionHome(ctx: AdapterContext, name: string): Promise<st
 export async function stageWorktree(worktree: string): Promise<void> {
   await git(worktree, "add", "-A", "--", ".");
   await git(worktree, "rm", "-r", "-f", "--cached", "--ignore-unmatch", "--quiet", "--", ".autopilot");
+}
+
+/**
+ * The Git directories a harness must be able to write for ordinary git work.
+ *
+ * A linked worktree's `.git` is a file pointing at the per-worktree admin dir
+ * under the common object store; fetch and merge write to both. Harnesses that
+ * sandbox with the worktree as their only writable root therefore fail exactly
+ * when a run needs to merge the base. These are the only extra roots granted:
+ * the worktree itself, its own admin dir, and the shared object/ref/reflog
+ * stores — never the common root with its hooks/config, the primary checkout,
+ * or another workstream's worktree.
+ */
+export async function writableGitDirs(worktree: string): Promise<string[]> {
+  try {
+    const [rawGitDir, rawCommonDir] = await Promise.all([
+      git(worktree, "rev-parse", "--absolute-git-dir"),
+      git(worktree, "rev-parse", "--git-common-dir"),
+    ]);
+    const gitDir = path.resolve(worktree, rawGitDir);
+    const commonDir = path.resolve(worktree, rawCommonDir);
+    // Do not grant the common root: it holds `config`, `hooks` and every other
+    // worktree's admin dir. Fetch/merge only write objects, refs and reflogs,
+    // so grant those three stores explicitly.
+    await mkdir(path.join(commonDir, "logs"), { recursive: true }).catch(() => undefined);
+    return [...new Set([gitDir, path.join(commonDir, "objects"), path.join(commonDir, "refs"), path.join(commonDir, "logs")])];
+  } catch {
+    // Planning worktrees are plain scratch dirs, not repositories.
+    return [];
+  }
+}
+
+export interface UnmergedPath {
+  path: string;
+  base?: string;
+  ours?: string;
+  theirs?: string;
+}
+
+/** Parse `git ls-files -u` into one entry per conflicted path. */
+export async function unmergedPaths(worktree: string): Promise<UnmergedPath[]> {
+  const out = await git(worktree, "ls-files", "-u", "-z").catch(() => "");
+  if (!out) return [];
+  const byPath = new Map<string, UnmergedPath>();
+  for (const record of out.split("\0")) {
+    if (!record) continue;
+    const tab = record.indexOf("\t");
+    if (tab < 0) continue;
+    const [, sha, stage] = record.slice(0, tab).split(" ");
+    const file = record.slice(tab + 1);
+    const entry = byPath.get(file) ?? { path: file };
+    if (stage === "1") entry.base = sha;
+    else if (stage === "2") entry.ours = sha;
+    else if (stage === "3") entry.theirs = sha;
+    byPath.set(file, entry);
+  }
+  return [...byPath.values()].sort((left, right) => left.path.localeCompare(right.path));
+}
+
+/** A real unresolved conflict still has a marker line; a resolved file does not. */
+export function hasConflictMarkers(text: string): boolean {
+  return /^(?:<{7}(?: .*)?|={7}|\|{7}(?: .*)?|>{7}(?: .*)?)$/m.test(text);
+}
+
+async function conflictDiagnosis(worktree: string, conflicts: UnmergedPath[]): Promise<string> {
+  const [head, mergeHead, headSubject, mergeSubject] = await Promise.all([
+    git(worktree, "rev-parse", "--short", "HEAD").catch(() => "unknown"),
+    git(worktree, "rev-parse", "--short", "MERGE_HEAD").catch(() => "unknown"),
+    git(worktree, "log", "-1", "--format=%s", "HEAD").catch(() => ""),
+    git(worktree, "log", "-1", "--format=%s", "MERGE_HEAD").catch(() => ""),
+  ]);
+  const files = conflicts
+    .map((entry) => `  ${entry.path} (ours ${entry.ours ?? "missing"}, theirs ${entry.theirs ?? "missing"})`)
+    .join("\n");
+  return [
+    `Unresolved merge conflicts in ${conflicts.length} file${conflicts.length === 1 ? "" : "s"}:`,
+    files,
+    `ours: ${head} ${headSubject}`.trim(),
+    `theirs: ${mergeHead} ${mergeSubject}`.trim(),
+  ].join("\n");
+}
+
+export interface CommittedWorktreeChange {
+  sha: string;
+  subject: string;
+  files: string[];
+  parents: string[];
+}
+
+/**
+ * Commit the worktree, preserving merge state when a merge is in progress.
+ *
+ * A plain `git commit` while `MERGE_HEAD` exists is a merge commit, so the
+ * branch gets both parents even when the agent only resolved file contents and
+ * left staging to the platform. A genuinely unresolved conflict is never
+ * committed: the merge is aborted first, leaving branch and tree unchanged, and
+ * the error names every path plus the two sides.
+ */
+export async function commitWorktreeChanges(
+  worktree: string,
+  subject: string,
+): Promise<CommittedWorktreeChange | null> {
+  const mergeHead = await git(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD").catch(() => "");
+  const conflicts = await unmergedPaths(worktree);
+  if (conflicts.length) {
+    const unresolved: UnmergedPath[] = [];
+    for (const entry of conflicts) {
+      const contents = await readFile(path.join(worktree, entry.path), "utf8").catch(() => "");
+      if (hasConflictMarkers(contents)) unresolved.push(entry);
+    }
+    // An agent may resolve file contents without staging them. Stage only when
+    // no marker remains; otherwise abort rather than committing conflict markers.
+    if (unresolved.length === 0) {
+      await git(worktree, "add", "-A", "--", ...conflicts.map((entry) => entry.path));
+    }
+    const remaining = await unmergedPaths(worktree);
+    if (remaining.length) {
+      const details = await conflictDiagnosis(worktree, remaining);
+      const aborted = await git(worktree, "merge", "--abort")
+        .then(() => true)
+        .catch(() => false);
+      throw new Error(
+        `${details}\n${
+          aborted
+            ? "The merge was aborted and the branch was left unchanged."
+            : "The merge could not be aborted; the worktree was left unchanged for inspection."
+        }`,
+      );
+    }
+  }
+
+  await stageWorktree(worktree);
+  const status = await git(worktree, "status", "--porcelain");
+  if (!status && !mergeHead) return null;
+
+  await git(worktree, "commit", "-m", subject);
+  const sha = await git(worktree, "rev-parse", "HEAD");
+  const parents = (await git(worktree, "show", "-s", "--format=%P", "HEAD")).split(" ").filter(Boolean);
+  const committedSubject = await git(worktree, "log", "-1", "--format=%s");
+  const files = (await git(worktree, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD", "HEAD~1"))
+    .split("\n")
+    .filter(Boolean);
+  return { sha, subject: committedSubject, files, parents };
 }
 
 /**
@@ -237,29 +380,29 @@ export async function finalizeRun(
   if (ctx.purpose === "planning") return { summary: options.lastText || options.fallbackSummary };
   ctx.emit("run.progress", { message: "Committing harness changes", step: 2, total: 3 });
 
-  // `.autopilot/` is the agents' scratch area for sub-worktrees (see the PR
-  // skill). It must never end up in the platform's commit, even if an agent
-  // forgot to add it to .git/info/exclude.
-  await stageWorktree(ctx.worktree);
-  const status = await git(ctx.worktree, "status", "--porcelain");
-  if (!status) {
+  // A merge in progress is committed as a merge, not as the agent's next
+  // single-parent commit. This is what makes the resolved branch carry both its
+  // own head and the latest base as parents.
+  const mergeHead = await git(ctx.worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD").catch(() => "");
+  const subject = mergeHead
+    ? `Merge ${ctx.baseBranch ?? "the base branch"} into ${ctx.branch}`.slice(0, 72)
+    : ctx.task.title.slice(0, 72);
+
+  const committed = await commitWorktreeChanges(ctx.worktree, subject);
+  if (!committed) {
     return { summary: options.lastText.slice(0, 400) || options.fallbackSummary };
   }
 
-  const subject = ctx.task.title.slice(0, 72);
-  await git(ctx.worktree, "commit", "-m", subject);
-  const sha = await git(ctx.worktree, "rev-parse", "HEAD");
   const numstat = await git(ctx.worktree, "show", "--numstat", "--format=", "HEAD");
-
   for (const line of numstat.split("\n").filter(Boolean)) {
     const [add, del, file] = line.split("\t");
     ctx.emit("file.changed", { path: file ?? "", additions: Number(add) || 0, deletions: Number(del) || 0 });
   }
-  ctx.emit("git.commit", { sha, subject, branch: ctx.branch });
+  ctx.emit("git.commit", { sha: committed.sha, subject: committed.subject, branch: ctx.branch, parents: committed.parents });
   ctx.emit("run.progress", { message: "Committed", step: 3, total: 3 });
 
   return {
-    summary: `${options.lastText.slice(0, 240) || "Completed"} (commit ${sha.slice(0, 7)}, ${options.toolCalls} tool calls)`,
+    summary: `${options.lastText.slice(0, 240) || "Completed"} (commit ${committed.sha.slice(0, 7)}, ${options.toolCalls} tool calls)`,
   };
 }
 
@@ -272,7 +415,7 @@ export async function finalizeRun(
  * harnesses with a single message channel get both in one string.
  */
 export { AUTOPILOT_RULES, buildSystemPrompt, buildTaskPrompt, IMAGE_TOOL_PROMPT } from "./prompt";
-import { AUTOPILOT_RULES, IMAGE_TOOL_PROMPT, buildPlanningPrompt } from "./prompt";
+import { AUTOPILOT_RULES, CONFLICT_FIX_RULES, IMAGE_TOOL_PROMPT, buildPlanningPrompt } from "./prompt";
 
 export function buildPrompt(ctx: AdapterContext): string {
   if (ctx.purpose === "planning") return buildPlanningPrompt(ctx);
@@ -289,6 +432,9 @@ export function buildPrompt(ctx: AdapterContext): string {
       baseBranch: ctx.baseBranch,
       workstreamBranch: ctx.workstreamBranch,
     }),
+    // The exception comes after the portable PR contract so it is the last word
+    // on this run's narrower git permission.
+    ...(ctx.conflictFix ? ["", CONFLICT_FIX_RULES] : []),
     // The pull-request contract above covers `autopilot pr open`; this adds the
     // screenshot hand-off that is available on every run, including local repos.
     ...(ctx.tools?.imageUrl ? ["", IMAGE_TOOL_PROMPT] : []),

@@ -2413,6 +2413,12 @@ export type ControlToWorker =
        */
       resumeSessionId?: string | null;
       /**
+       * This run resolves a merge conflict. The prompt gets the one narrow
+       * exception that lets it fetch, merge and stage the resolution; the
+       * platform still creates the merge commit and pushes.
+       */
+      conflictFix?: boolean;
+      /**
        * Tools the harness may call while it works. Null when the repository has
        * no review remote, so the prompt never advertises an impossible action.
        */

@@ -174,6 +174,9 @@ create table if not exists runs (
   workstream_id  text not null references workstreams(id) on delete cascade,
   attempt        integer not null default 1,
   status         text not null default 'queued',
+  -- 'work' for normal turns and 'conflict_fix' for a run asked to merge the
+  -- latest base. The worker uses it to grant the narrow git exception.
+  mode           text not null default 'work',
   adapter        text not null,
   model          text,
   runtime_id     text,
@@ -357,6 +360,9 @@ create table if not exists planning_actions (
  * already applied so boot stays replayable.
  */
 export const MIGRATIONS: string[] = [
+  // Distinguish a conflict-resolution turn from ordinary work. Old rows are
+  // ordinary work, which is the safe default.
+  `alter table runs add column if not exists mode text not null default 'work'`,
   `create table if not exists planning_plans (
  project_id text primary key references projects(id) on delete cascade,
  body text not null, revision integer not null default 1,
