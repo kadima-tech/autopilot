@@ -37,6 +37,7 @@ export const ProjectTaskStatus = z.enum([
   "in_progress",
   "in_review",
   "done",
+  "cancelled",
 ]);
 export type ProjectTaskStatus = z.infer<typeof ProjectTaskStatus>;
 
@@ -47,6 +48,7 @@ export const PROJECT_TASK_STATUSES: ProjectTaskStatus[] = [
   "in_progress",
   "in_review",
   "done",
+  "cancelled",
 ];
 
 /**

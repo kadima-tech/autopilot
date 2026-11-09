@@ -315,6 +315,11 @@ create table if not exists app_settings (
 );
 
 -- PM conversations are planning state, never code branches or pull requests.
+create table if not exists planning_plans (
+ project_id text primary key references projects(id) on delete cascade,
+ body text not null, revision integer not null default 1,
+ updated_at timestamptz not null default now()
+);
 create table if not exists planning_conversations (
  id text primary key, project_id text not null references projects(id) on delete cascade,
  title text not null, created_at timestamptz not null default now(), updated_at timestamptz not null default now()
@@ -351,6 +356,11 @@ create table if not exists planning_actions (
  * already applied so boot stays replayable.
  */
 export const MIGRATIONS: string[] = [
+  `create table if not exists planning_plans (
+ project_id text primary key references projects(id) on delete cascade,
+ body text not null, revision integer not null default 1,
+ updated_at timestamptz not null default now()
+);`,
   `alter table workstreams add column if not exists pr_number integer`,
   `alter table workstreams add column if not exists pr_provider text`,
   `alter table repos add column if not exists provider text`,

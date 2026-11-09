@@ -68,7 +68,7 @@ applied change. Review-mode actions also produce a decision focus event.
 Only validated `panel.focus` events move context. The client tracks sequence
 numbers, so replay cannot undo manual navigation. User navigation and hiding the
 panel pause following; new focus is offered as an optional suggestion. Following
-again opens the latest suggestion and expands the panel. A focus reason stays
+again opens the latest suggestion and expands the panel. Approvals are also rendered inline in the conversation. A focus reason stays
 visible, the exact action/worker is highlighted, and task focus loads the task's
 full objective and results. Switching projects/conversations resets the cursor
 and cannot apply events from the previous selection.
@@ -91,3 +91,31 @@ bounded before crossing the runtime socket.
 
 The existing single-user API boundary is unchanged; the scoped tools constrain
 agent operations within that boundary, not an OS-level agent sandbox.
+
+## Current plan and PM scope
+
+The PM creates one high-level ticket per user outcome by default. Engineering
+workers own technical decomposition once work starts. For example, adding a
+GitHub Issues integration is one task, with scope and acceptance criteria.
+
+Plan shows a current project document, shared across conversations, rather than
+an action list or the last response. The PM replaces it with the scoped `plan`
+tool: `{body, expectedRevision, summary}`. Read `plan.revision` from context
+(or use 0 for the initial document). Stale revisions are rejected, so conversations
+cannot silently overwrite each other's priorities. Plan updates follow the
+conversation and do not grant permission to change tickets.
+
+History describes proposals, outcomes, plan updates and turn status in plain
+language. Raw shell labels and command arguments are excluded. Workers shows
+only active or waiting work; completed results remain accessible through tasks.
+
+The board supports Cancelled, including Linear's canceled state mapping. A
+cancelled task retains its history and can be moved back to Planned. Starting a
+worker requires reopening it. Cancelling a ticket does not cancel its existing
+execution runs; stop those separately in Engineering when necessary.
+
+Project settings separate `workerAdapter` and `workerModel` (PM-started task
+execution) from `adapter` and `model` (PM conversation). An unset task harness
+uses the project's normal routing policy. A pinned unavailable or disallowed
+harness fails visibly through existing routing checks rather than silently
+switching to the PM's harness.

@@ -120,3 +120,59 @@ test('PM honors project harness accounts and pages a bounded conversation histor
  assert.ok(earlier.events.every(e=>e.seq<recent.events[0].seq));
  assert.ok(earlier.events.some(e=>e.type==='user.message'));
 });
+
+
+test('the current plan is shared across conversations, versioned and isolated by project',async t=>{
+ const f=await fixture();t.after(f.close);
+ assert.equal((await f.service.detail(f.conversation.id)).plan,null);
+ const write=(body:string,expectedRevision:number)=>f.service.tool(f.token,{tool:'plan',input:{body,expectedRevision,summary:'Clarified priorities'}});
+ await write('## Next outcome\nAdd GitHub Issues integration as one ticket.',0);
+ const other=await f.service.create('p1','Another topic');
+ assert.equal((await f.service.detail(other.id)).plan?.revision,1);
+ assert.match((await f.service.context('p1')).plan!.body,/one ticket/);
+ assert.equal((await f.service.context('p2')).plan,null);
+ await assert.rejects(write('Stale overwrite',0),/plan changed/);
+ await assert.rejects(write('Missing old revision',9),/plan changed/);
+ await write('## Next outcome\nReview the integration scope.',1);
+ const current=await f.service.detail(other.id);
+ assert.equal(current.plan?.revision,2);assert.doesNotMatch(current.plan!.body,/Add GitHub/);
+ const events=(await f.service.detail(f.conversation.id)).events.filter(e=>e.type==='plan.updated');
+ assert.equal(events.length,2);assert.equal(events.at(-1)?.payload.summary,'Clarified priorities');
+ await f.service.cancel(f.conversation.id);
+ await assert.rejects(write('Late update',2),/token/);
+});
+
+test('cancelled board tasks stay readable and cannot start workers until reopened',async t=>{
+ const f=await fixture();t.after(f.close);
+ await f.service.saveSettings('p1',{autonomy:'board',maxWorkers:2});
+ const cancelled=await f.service.tool(f.token,action('cancel-task',{kind:'update_task',taskId:'task1',status:'cancelled'}));
+ assert.equal((cancelled.result as any).status,'applied');
+ assert.equal((await f.service.context('p1')).tasks.find(t=>t.id==='task1')?.status,'cancelled');
+ const proposal=await f.service.tool(f.token,action('cancelled-delegate',{kind:'delegate',taskId:'task1',objective:'Build it'}));
+ await assert.rejects(f.service.applyAction((proposal.result as any).actionId),/Reopen/);
+ const direct=await f.commands.execute({type:'task.create',payload:{projectId:'p1',projectTaskId:'task1',title:'Build it',objective:'Build it',risk:'low',attachments:[]}});
+ assert.equal(direct.ok,false);assert.match(direct.error!,/cancelled/);
+ await f.service.tool(f.token,action('reopen',{kind:'update_task',taskId:'task1',status:'planned'}));
+ assert.equal((await f.service.context('p1')).tasks.find(t=>t.id==='task1')?.status,'planned');
+});
+
+test('PM delegation uses the current project task harness rather than the conversation harness',async t=>{
+ const f=await fixture();t.after(f.close);
+ await f.service.saveSettings('p1',{autonomy:'review',adapter:'codex',workerAdapter:'claude',workerModel:'claude/sonnet',maxWorkers:2});
+ const proposed=await f.service.tool(f.token,action('execution-harness',{kind:'delegate',taskId:'task1',objective:'Deliver the complete outcome'}));
+ let command:any;f.commands.execute=async(input:any)=>{command=input;return {ok:true,result:{workstreamId:'worker'}};};
+ await f.service.applyAction((proposed.result as any).actionId);
+ assert.equal(command.payload.adapter,'claude');assert.equal(command.payload.model,'claude/sonnet');
+ assert.equal(f.lease.adapter,'codex');
+});
+
+test('tool progress retains meaningful intent without shell labels or command arguments',async t=>{
+ const f=await fixture();t.after(f.close);
+ const emit=(payload:any)=>f.service.handle('rt',{type:'planning.event',runId:f.lease.runId,leaseId:f.lease.leaseId,epoch:f.lease.epoch,event:{type:'tool.call',payload}});
+ await emit({name:'bash',args:{command:'autopilot planning context --token secret'}});
+ await emit({name:'bash',args:{command:'echo secret'}});
+ await emit({name:'bash',args:'echo private detail'});
+ const progress=(await f.service.detail(f.conversation.id)).events.filter(e=>e.type==='agent.progress');
+ assert.equal(progress.length,1);assert.equal(progress[0].payload.message,'Reviewing project context');
+ assert.doesNotMatch(JSON.stringify(progress),/secret|bash/);
+});

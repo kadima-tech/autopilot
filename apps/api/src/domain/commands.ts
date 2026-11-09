@@ -627,6 +627,7 @@ export class CommandService {
     if (projectTaskId) {
       const projectTask = await this.db.one<Row>(`select * from project_tasks where id = $1`, [projectTaskId]);
       if (!projectTask) return { ok: false, error: "Unknown planning task" };
+      if (projectTask.status === "cancelled") return { ok: false, error: "Reopen this cancelled planning task before starting a worker" };
       if (projectTask.project_id !== projectId) {
         return { ok: false, error: "The planning task belongs to a different project" };
       }

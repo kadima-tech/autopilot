@@ -28,3 +28,12 @@ test('PM prompt/state/finalization work without a git repository, and CLI sends 
  assert.match(output.stdout,/Focused/);
  assert.equal(JSON.parse(await readFile(path.join(bin,'autopilot-tool.json'),'utf8')).planningUrl,ctx.tools?.planningUrl);
 });
+
+
+test('PM scope keeps integration requests at outcome level and maintains a living plan',()=>{
+ const prompt=buildPrompt({purpose:'planning',task:{title:'PM',objective:'Add GitHub Issues integration',risk:'low'}} as AdapterContext);
+ assert.match(prompt,/one high-level ticket per independently valuable user outcome/);
+ assert.match(prompt,/engineering workers once the user starts that task/);
+ assert.match(prompt,/autopilot planning plan/);assert.match(prompt,/expectedRevision/);
+ assert.match(prompt,/not a changelog/);assert.match(prompt,/settings.workerAdapter/);
+});

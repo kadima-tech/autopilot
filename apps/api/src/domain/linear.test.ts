@@ -444,3 +444,12 @@ test("local cards without a ticket are exported when the connection allows it", 
   assert.equal(task?.external_identifier, "ENG-1");
   assert.equal(task?.status, "planned");
 });
+
+
+test('cancelled tasks map to the provider cancellation state instead of Done',()=>{
+ const cancelled={id:'cancel',name:'Canceled',type:'canceled'};
+ assert.equal(statusForLinearState(cancelled),'cancelled');
+ assert.equal(linearStateForStatus('cancelled',[cancelled])?.id,'cancel');
+ assert.equal(linearStateForStatus('done',[cancelled]),null);
+ assert.equal(parseLinearConfig({stateMap:{cancelled:'cancel'}}).stateMap.cancelled,'cancel');
+});
