@@ -56,6 +56,20 @@ function clock(iso: string): string {
   return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
+/**
+ * The first task row is the objective the workstream opened with, unless a user
+ * message came first: an imported transcript's prompt is already a
+ * user.message, and so is the message that triggered a follow-up task.
+ */
+export function firstTaskPromptSeq(events: StoredEvent[]): number | null {
+  const task = events.find((event) => event.type === "task.created");
+  if (!task) return null;
+  const earlierMessage = events.find(
+    (event) => event.type === "user.message" && event.seq < task.seq,
+  );
+  return earlierMessage ? null : task.seq;
+}
+
 function EventIcon({ type }: { type: string }) {
   if (type === "agent.thinking") return <I.IconSparkles size={14} />;
   if (type === "agent.image") return <I.IconImage size={14} />;
@@ -77,19 +91,23 @@ function EventIcon({ type }: { type: string }) {
  * event only renders itself, and the composer's local state never walks the
  * whole transcript.
  */
-const TimelineRow = memo(function TimelineRow({
+export const TimelineRow = memo(function TimelineRow({
   event,
   hasAnswer = false,
+  asPrompt = false,
 }: {
   event: StoredEvent;
   hasAnswer?: boolean;
+  /** The task's opening objective, shown as the first user message. */
+  asPrompt?: boolean;
 }) {
+  const isUserPrompt = event.type === "user.message" || asPrompt;
   return (
-    <div className="tl-item">
+    <div className={`tl-item${isUserPrompt ? " tl-item-user" : ""}`}>
       <div className="tl-gutter">
         <EventIcon type={event.type} />
       </div>
-      <div className="tl-content">{renderEvent(event, hasAnswer)}</div>
+      <div className="tl-content">{renderEvent(event, hasAnswer, asPrompt)}</div>
       <span className="tl-time">{clock(event.createdAt)}</span>
     </div>
   );
@@ -218,6 +236,9 @@ export function DetailPane({
   // render keeps each streaming update as a cheap append instead of a new row.
   const runStreaming = workstream?.status === "running" || workstream?.status === "queued";
   const timeline = useMemo(() => condenseActivity(events, runStreaming), [events, runStreaming]);
+  // The first task is the prompt the workstream started with. Later task rows
+  // are follow-ups whose text is already in a user.message.
+  const firstTaskSeq = useMemo(() => firstTaskPromptSeq(events), [events]);
 
   const toggleGroup = (id: string) => {
     setExpandedGroups((current) => {
@@ -805,6 +826,7 @@ export function DetailPane({
                 <TimelineRow
                   key={item.event.seq}
                   event={item.event}
+                  asPrompt={item.event.seq === firstTaskSeq}
                   hasAnswer={
                     item.event.type === "run.completed" && item.event.runId
                       ? answeredRuns.has(item.event.runId)
@@ -1346,7 +1368,25 @@ function formatDuration(from: string, to: string): string {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
-function renderEvent(event: StoredEvent, hasAnswer = false) {
+/**
+ * A prompt from the user, or the task objective that started the workstream.
+ * Both use the same right-aligned bubble so the transcript reads as a
+ * conversation rather than two kinds of status lines.
+ */
+function UserMessage({ text, attachments }: { text: string; attachments?: AttachmentRef[] }) {
+  return (
+    <div className="msg user-msg">
+      <Markdown text={text} />
+      <EventAttachments attachments={attachments} />
+    </div>
+  );
+}
+
+function taskPromptText(payload: Record<string, any>): string {
+  return String(payload.objective ?? "").trim() || String(payload.title ?? "").trim();
+}
+
+function renderEvent(event: StoredEvent, hasAnswer = false, asPrompt = false) {
   const p = event.payload as Record<string, any>;
 
   switch (event.type) {
@@ -1369,7 +1409,14 @@ function renderEvent(event: StoredEvent, hasAnswer = false) {
           </span>
         </div>
       );
-    case "task.created":
+    case "task.created": {
+      // The opening objective is the first thing in the session, so it reads as
+      // the user's prompt. Continuation tasks are already covered by the
+      // user.message that triggered them.
+      const prompt = taskPromptText(p);
+      if (asPrompt && prompt) {
+        return <UserMessage text={prompt} attachments={p.attachments} />;
+      }
       return (
         <div className="event-line">
                     <span>
@@ -1377,6 +1424,7 @@ function renderEvent(event: StoredEvent, hasAnswer = false) {
           </span>
         </div>
       );
+    }
     case "routing.decided":
       return (
         <div className="event-line">
@@ -1450,15 +1498,7 @@ function renderEvent(event: StoredEvent, hasAnswer = false) {
       );
     }
     case "user.message":
-      return (
-        <div className="event-line chat-user">
-          <span className="chat-badge">You</span>
-          <div className="chat-text">
-            <Markdown text={String(p.text ?? "")} />
-          </div>
-          <EventAttachments attachments={p.attachments} />
-        </div>
-      );
+      return <UserMessage text={String(p.text ?? "")} attachments={p.attachments} />;
     case "tool.call":
       return (
         <div>

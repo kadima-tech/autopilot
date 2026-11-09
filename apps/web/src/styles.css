@@ -535,6 +535,34 @@ body.resizing * {
   opacity: 0.75;
 }
 
+/* User prompts sit on the right, in a bubble, so they read as one side of a
+   conversation instead of another event in the agent's activity stream. */
+.tl-item-user {
+  flex-direction: row-reverse;
+  gap: 8px;
+  padding: 8px 0;
+}
+.tl-item-user .tl-gutter { display: none; }
+.tl-item-user .tl-time {
+  margin-left: 0;
+  padding-top: 8px;
+}
+.tl-item-user .tl-content {
+  flex: 0 1 auto;
+  max-width: min(80%, 760px);
+}
+
+.msg.user-msg {
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px 12px 4px 12px;
+  background: var(--panel-3);
+  color: var(--text);
+  white-space: normal;
+}
+.msg.user-msg .markdown { color: var(--text); }
+.msg.user-msg .event-attachments { margin-left: 0; margin-top: 8px; }
+
 /* Condensed activity: background work rolls into one line, and every finished
    burst expands back into its full history. */
 
@@ -743,9 +771,6 @@ body.resizing * {
 }
 .thinking-body .markdown { color: var(--faint); font-size: 12px; }
 .thinking-body .markdown strong { color: var(--dim); }
-.chat-text { flex: 1; min-width: 0; }
-.chat-text .markdown { color: var(--text); }
-
 .event-line { display: flex; align-items: baseline; gap: 6px; font-size: 12px; color: var(--dim); }
 .event-line .name { color: var(--text); }
 
@@ -1187,17 +1212,6 @@ a.pr-link:hover { text-decoration: underline; }
 }
 .composer textarea:focus { outline: none; border-color: var(--accent); }
 .composer-actions { display: flex; align-items: center; gap: 8px; }
-.chat-user { display: flex; gap: 8px; align-items: baseline; }
-.chat-badge {
-  flex: none;
-  font-size: 10px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--accent);
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  padding: 1px 5px;
-}
 
 /* Update notice: a compact icon in the status bar and a commit panel above it. */
 .update { position: relative; display: flex; align-items: center; }
