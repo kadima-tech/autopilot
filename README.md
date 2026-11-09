@@ -30,17 +30,28 @@ Then open **http://127.0.0.1:5180**.
 
 First boot seeds a `Notes API` project with a real git repository and a local runtime.
 
-### Run it as a desktop app
+### Run it as a desktop app (Tauri)
 
-`pnpm app` opens the same workbench in a native window and starts the local stack
-for you. There is no separate `pnpm dev` step and no browser tab to hunt for.
+`pnpm app` opens the workbench in a native Tauri v2 window. The Rust shell starts
+the local stack for you, and the existing React workbench is loaded in the
+system webview — WKWebView on macOS, WebView2 on Windows, WebKitGTK on Linux.
 
 ```sh
 pnpm install
 pnpm app
 ```
 
-What the desktop shell adds:
+Requirements: Rust 1.90+ (`rustup`) and the platform webview libraries. macOS
+and Windows ship one; on Linux install WebKitGTK.
+
+This is the **first iteration of the Rust port**: the shell, process supervisor,
+attention monitor, tray, menus, shortcuts and notifications are Rust. The API,
+worker and workbench are still the Node/React apps in this repository. The next
+iterations port the control plane and worker, then decide whether the workbench
+stays web-native or gets a native Rust GUI. Keeping the React workbench means
+the Tauri shell is a drop-in replacement for the Electron shell today.
+
+What the native shell adds:
 
 * **It stays available.** Closing the window parks Autopilot in the dock/tray;
   the API, worker and any running agents keep going. Quit from the app menu or
@@ -58,17 +69,16 @@ What the desktop shell adds:
   **n need attention** chip is used instead of an OS notification.
 * **Native menu and shortcuts.** New task (`⌘N`), import projects (`⌘I`),
   search (`⌘K`), sidebar (`⌘B`), Needs Attention (`⌘⇧U`).
+* **Less idle cost.** Tauri uses the OS webview instead of bundling Chromium,
+  which is the main reason this port exists.
+* **It attaches to a running stack.** If `pnpm dev` (or another Tauri instance)
+  already serves a complete API + workbench pair, the app uses it instead of
+  starting a second one.
 
-The app owns its Chromium profile inside `.data/desktop`, so a second checkout
-does not fight over a singleton lock or leak state into a shared Electron
-profile. It attaches to an already-running complete stack instead of starting a
-second one.
-
-**Double-clickable macOS bundle.** `pnpm app:bundle` builds `dist/Autopilot.app`
-with the app icon and an ad-hoc signature. It is a launcher for this checkout,
-not a self-contained release: it starts the API, worker and Vite app from the
-path recorded in `Contents/Resources/app-config.json`. Keep the checkout and
-its `node_modules` in place, or rebuild after moving it.
+The Tauri app lives in `apps/tauri`; the Rust shell source is in
+`apps/tauri/src-tauri`. The bridge it injects is
+`window.autopilotDesktop`, the same interface the Electron preload exposed, so
+the web workbench needs no Tauri-specific build.
 
 Useful desktop environment variables:
 
@@ -77,7 +87,24 @@ AUTOPILOT_APP_URL=http://127.0.0.1:5180 pnpm app   # attach, don't start a stack
 AUTOPILOT_API_PORT=3002 AUTOPILOT_WEB_PORT=5181 pnpm app
 AUTOPILOT_NO_NOTIFICATIONS=1 pnpm app              # badge/tray only
 AUTOPILOT_ATTENTION_POLL_MS=2000 pnpm app          # faster attention checks
+AUTOPILOT_ROOT=/path/to/autopilot pnpm app         # explicit checkout root
 ```
+
+Tauri checks and builds:
+
+```sh
+pnpm tauri:check       # cargo check
+pnpm tauri:test        # Rust unit tests (attention, monitor, bridge, backend)
+pnpm tauri:fmt         # cargo fmt --check
+pnpm app:tauri:build   # release binary, no .app/.dmg bundle yet
+```
+
+**The Electron shell is still checked in** at `apps/desktop` and remains
+reachable with `pnpm app:electron` while the Rust shell reaches parity. It is no
+longer the default. `pnpm app:bundle` still builds the Electron `.app`; Tauri
+bundling needs the Tauri CLI and is a follow-up. The Electron app owns its
+Chromium profile inside `.data/desktop`; the Tauri app uses the system webview's
+data store for `tech.kadima.autopilot`.
 
 Other commands:
 
@@ -85,6 +112,7 @@ Other commands:
 pnpm reset        # wipe .data (database, repos, worktrees) and start fresh
 pnpm typecheck    # tsc across all packages
 pnpm test         # API domain tests + desktop attention-diff tests
+pnpm tauri:test   # Rust shell tests
 pnpm shot <url>   # headless screenshot, used for the image above
 ```
 
