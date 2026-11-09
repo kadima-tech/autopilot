@@ -58,7 +58,7 @@ function usage(message) {
   console.error('  autopilot pr open --title "..." [--body "..."] [--body-file FILE] [--draft]');
   console.error('  autopilot image add <file> [--caption "..."]');
   console.error('  autopilot screenshot <file> [--caption "..."]');
-  console.error('  autopilot planning context|focus|action [--input JSON | --input-file FILE]');
+  console.error('  autopilot planning context|focus|action|plan [--input JSON | --input-file FILE]');
   process.exit(2);
 }
 
@@ -187,7 +187,7 @@ function openPullRequest(argv) {
 
 function planningTool(argv) {
   const tool = argv.shift();
-  if (!["context", "focus", "action"].includes(tool)) usage("planning supports context, focus and action");
+  if (!["context", "focus", "action", "plan"].includes(tool)) usage("planning supports context, focus, action and plan");
   let input = {};
   if (argv.length) {
     if (argv.length !== 2 || !["--input", "--input-file"].includes(argv[0])) usage("use --input JSON or --input-file FILE");

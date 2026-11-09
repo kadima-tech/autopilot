@@ -42,7 +42,7 @@ export interface LinearConfig {
 
 export const LINEAR_API_URL = "https://api.linear.app/graphql";
 
-const BOARD_STATUSES: ProjectTaskStatus[] = ["backlog", "planned", "in_progress", "in_review", "done"];
+const BOARD_STATUSES: ProjectTaskStatus[] = ["backlog", "planned", "in_progress", "in_review", "done", "cancelled"];
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -376,7 +376,7 @@ export function statusForLinearState(
     case "completed":
       return "done";
     case "canceled":
-      return "done";
+      return "cancelled";
     case "started":
       return /review|qa|test/.test(name) ? "in_review" : "in_progress";
     case "unstarted":
@@ -424,6 +424,8 @@ export function linearStateForStatus(
         states.find((state) => state.type === "started") ??
         null
       );
+    case "cancelled":
+      return states.find((state) => state.type === "canceled") ?? null;
     case "done":
       return states.find((state) => state.type === "completed") ?? null;
     default:

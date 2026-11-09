@@ -20,6 +20,7 @@ const COLUMNS: Array<{ status: ProjectTaskStatus; label: string; empty: string }
   { status: "in_progress", label: "In Progress", empty: "Agents are working on it" },
   { status: "in_review", label: "In Review", empty: "Work waiting on a human" },
   { status: "done", label: "Done", empty: "Shipped or merged" },
+  { status: "cancelled", label: "Cancelled", empty: "Work no longer needed" },
 ];
 
 function statusTone(status: WorkstreamStatus): string {
@@ -258,6 +259,7 @@ function ProjectTaskCard({
         </span>
         <button
           className="btn tiny board-spawn"
+          disabled={task.status === "cancelled"}
           title="Spawn a worker agent for this task"
           onClick={(event) => {
             event.stopPropagation();

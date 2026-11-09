@@ -15,7 +15,7 @@ type Row = Record<string, any>;
 const object = (v: any) => typeof v === "string" ? JSON.parse(v) : v ?? {};
 const keySchema = z.string().trim().min(1).max(120);
 export const messageSchema = z.object({ text: z.string().trim().min(1).max(30000), requestId: keySchema });
-export const toolSchema = z.object({ tool: z.enum(["context", "focus", "action"]), input: z.unknown().optional() });
+export const toolSchema = z.object({ tool: z.enum(["context", "focus", "action", "plan"]), input: z.unknown().optional() });
 const actionRequest = z.object({ requestKey: keySchema, reason: z.string().trim().min(1).max(2000), action: PlanningActionSchema });
 
 /** One project PM conversation, independent of code runs and their git lifecycle. */
@@ -59,6 +59,10 @@ export class PlanningService {
     await db.rows(`insert into planning_events(conversation_id,turn_id,type,payload) values($1,$2,$3,$4::jsonb)`, [c.id,turnId,type,JSON.stringify(payload)]);
     await db.rows(`update planning_conversations set updated_at=now() where id=$1`,[c.id]);
   }
+  async plan(projectId: string) {
+    const row = await this.db.one<Row>(`select * from planning_plans where project_id=$1`, [projectId]);
+    return row ? {body:row.body,revision:row.revision,updatedAt:toIso(row.updated_at)!} : null;
+  }
   async detail(id: string, before?: number): Promise<PlanningDetail> {
     const c = await this.conversation(id);
     const page = await this.db.rows<Row>(`select * from planning_events where conversation_id=$1 and ($2::bigint is null or seq<$2) order by seq desc limit 101`,[id,before??null]);
@@ -67,7 +71,7 @@ export class PlanningService {
     const hasMoreEvents=page.length>events.length;
     const actions = await this.db.rows<Row>(`select * from planning_actions where conversation_id=$1 order by (status='pending') desc,created_at desc,id limit 300`,[id]);
     const turn = await this.db.one<Row>(`select id,status,adapter,error from planning_turns where conversation_id=$1 order by created_at desc,id desc limit 1`,[id]);
-    return {hasMoreEvents,conversation:{id,projectId:c.project_id,title:c.title,updatedAt:toIso(c.updated_at)!}, events:events.map(e=>({seq:Number(e.seq),turnId:e.turn_id,type:e.type,payload:object(e.payload),createdAt:toIso(e.created_at)!})),actions:actions.map(a=>({id:a.id,conversationId:id,action:object(a.action),reason:a.reason,status:a.status,result:a.result?object(a.result):null,createdAt:toIso(a.created_at)!})),turn:turn as PlanningDetail["turn"],settings:await this.settings(c.project_id)};
+    return {plan:await this.plan(c.project_id),hasMoreEvents,conversation:{id,projectId:c.project_id,title:c.title,updatedAt:toIso(c.updated_at)!}, events:events.map(e=>({seq:Number(e.seq),turnId:e.turn_id,type:e.type,payload:object(e.payload),createdAt:toIso(e.created_at)!})),actions:actions.map(a=>({id:a.id,conversationId:id,action:object(a.action),reason:a.reason,status:a.status,result:a.result?object(a.result):null,createdAt:toIso(a.created_at)!})),turn:turn as PlanningDetail["turn"],settings:await this.settings(c.project_id)};
   }
   async message(id: string, input: unknown) {
     const body = messageSchema.parse(input);
@@ -106,7 +110,7 @@ export class PlanningService {
     const tasks = await listProjectTaskViews(this.db,[projectId]);
     const workstreams = (await listWorkstreamViews(this.db)).filter(w=>w.projectId===projectId&&!w.archived);
     const recentPlanning = await this.db.rows<Row>(`select e.type,e.payload from planning_events e join planning_conversations c on c.id=e.conversation_id where c.project_id=$1 and e.type in ('user.message','action.result') order by e.seq desc limit 30`,[projectId]);
-    return {recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:JSON.stringify(event.payload).slice(0,1200)})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings:await this.settings(projectId),taskCount:tasks.length,tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,externalIdentifier:task.externalIdentifier,externalState:task.externalState,progress:task.progress})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions})),observedAt:new Date().toISOString()};
+    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:JSON.stringify(event.payload).slice(0,1200)})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings:await this.settings(projectId),taskCount:tasks.length,tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,externalIdentifier:task.externalIdentifier,externalState:task.externalState,progress:task.progress})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions})),observedAt:new Date().toISOString()};
   }
   /** Called by the normal runtime dispatcher; PM turns share its capacity. */
   async lease(runtimeId: string, adapters: string[]): Promise<Extract<ControlToWorker,{type:"lease"}> | null> {
@@ -150,7 +154,14 @@ export class PlanningService {
         await this.db.rows(`delete from planning_events where turn_id=$1 and type='agent.message'`,[t.id]);
         await this.event({id:t.conversation_id},t.id,"agent.message",{text:payload.text.slice(0,100000)});
       } else if (msg.event.type==="run.progress" || msg.event.type==="tool.call") {
-        await this.event({id:t.conversation_id},t.id,"agent.progress",{message:String(payload.message??payload.name??"Working").slice(0,500)});
+        // Translate tool transport into intent; never expose raw shell arguments or tokens.
+        const args=payload.args && typeof payload.args==="object" ? payload.args : {};
+        const command=String(args.command??args.cmd??(typeof payload.args==="string"?payload.args:""));
+        const operation=command.match(/autopilot\s+planning\s+(context|focus|action|plan)\b/)?.[1];
+        const labels:Record<string,string>={context:"Reviewing project context",focus:"Highlighting an item for you",action:"Preparing a project change",plan:"Updating the project plan"};
+        const message=operation?labels[operation]:msg.event.type==="run.progress"?String(payload.message??""):"";
+        if(message && !/^(bash|shell|working|agent progress)$/i.test(message.trim()))
+          await this.event({id:t.conversation_id},t.id,"agent.progress",{message:message.slice(0,500)});
       }
       this.changed(t.project_id,t.conversation_id);
     }
@@ -200,6 +211,18 @@ export class PlanningService {
       if(query.taskId) { await this.taskInProject(query.taskId,t.project_id); return {ok:true,result:{task:await getProjectTaskView(this.db,query.taskId)}}; }
       return {ok:true,result:await this.context(t.project_id)};
     }
+    if(request.tool==="plan") {
+      const input=z.object({body:z.string().trim().min(1).max(30000),expectedRevision:z.number().int().min(0),summary:z.string().trim().min(1).max(500)}).parse(request.input);
+      await this.db.tx(async db=>{
+        const updated=input.expectedRevision===0
+          ? await db.one<Row>(`insert into planning_plans(project_id,body) values($1,$2) on conflict(project_id) do nothing returning revision`,[t.project_id,input.body])
+          : await db.one<Row>(`update planning_plans set body=$2,revision=revision+1,updated_at=now() where project_id=$1 and revision=$3 returning revision`,[t.project_id,input.body,input.expectedRevision]);
+        if(!updated)throw new Error("The project plan changed. Read context and reconcile with the current plan before updating.");
+        await this.event(c,t.id,"plan.updated",{summary:input.summary,revision:(updated as Row).revision},db);
+      });
+      this.changed(t.project_id,c.id);
+      return {ok:true,result:{plan:await this.plan(t.project_id)}};
+    }
     if(request.tool==="focus") {
       const focus=PlanningFocusSchema.parse(request.input);
       if(focus.taskId) await this.taskInProject(focus.taskId,t.project_id);
@@ -246,6 +269,7 @@ export class PlanningService {
         if(!(await this.db.one(`select t.id from project_tasks t join planning_actions a on t.id=a.action->>'taskId' where a.id=$1 and t.updated_at=a.expected_updated_at`,[id])))throw new Error("This task changed after the proposal. Ask the PM to refresh its plan before applying it.");
       }
       if(action.kind==="delegate") {
+        if(task!.status==="cancelled"||task!.status==="done")throw new Error("Reopen this task before starting a worker.");
         const settings=await this.settings(a.project_id);
         const active=await this.db.one<Row>(`select count(*)::int as n from runs r join workstreams w on w.id=r.workstream_id where w.project_id=$1 and r.status in ('queued','leased','running','pending_approval')`,[a.project_id]);
         if(Number(active?.n??0)>=settings.maxWorkers)throw new Error("Project worker limit reached. Wait for running work to finish.");
@@ -256,20 +280,20 @@ export class PlanningService {
       let command:any;
       if(action.kind==="create_task")command={type:"projectTask.create",payload:{projectId:a.project_id,title:action.title,objective:action.objective,status:action.status}};
       else if(action.kind==="update_task")command={type:"projectTask.update",payload:action};
-      else command={type:"task.create",payload:{projectId:a.project_id,projectTaskId:action.taskId,repoId:action.repoId,title:task!.title,objective:action.objective,risk:action.risk}};
+      else {const settings=await this.settings(a.project_id);command={type:"task.create",payload:{adapter:settings.workerAdapter,model:settings.workerModel,projectId:a.project_id,projectTaskId:action.taskId,repoId:action.repoId,title:task!.title,objective:action.objective,risk:action.risk}};}
       const result=await this.commands.execute(command,`planning:${a.conversation_id}`);
       await this.db.rows(`update planning_actions set status=$2,result=$3::jsonb where id=$1`,[id,result.ok?"applied":"failed",JSON.stringify(result)]);
       const c=await this.conversation(a.conversation_id);
-      await this.event(c,a.turn_id,"action.result",{actionId:id,...result});
+      await this.event(c,a.turn_id,"action.result",{actionId:id,action,reason:a.reason,...result});
       this.changed(a.project_id,c.id);
       return result;
     } finally {this.actionBusy.delete(id);}
   }
   async dismiss(id:string) {
-    const a=await this.db.one<Row>(`update planning_actions set status='dismissed' where id=$1 and status='pending' returning conversation_id,turn_id`,[id]);
+    const a=await this.db.one<Row>(`update planning_actions set status='dismissed' where id=$1 and status='pending' returning conversation_id,turn_id,action,reason`,[id]);
     if(!a)throw new Error("Pending action not found");
     const c=await this.conversation(a.conversation_id);
-    await this.event(c,a.turn_id,"action.dismissed",{actionId:id});this.changed(c.project_id,c.id);
+    await this.event(c,a.turn_id,"action.dismissed",{actionId:id,action:object(a.action),reason:a.reason});this.changed(c.project_id,c.id);
     return {ok:true};
   }
 }

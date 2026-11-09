@@ -12,6 +12,7 @@ const STATUS_LABEL: Record<ProjectTaskStatus, string> = {
   in_progress: "In progress",
   in_review: "In review",
   done: "Done",
+  cancelled: "Cancelled",
 };
 
 function projectName(state: UiState, projectId: string): string {
@@ -156,6 +157,7 @@ export function ProjectTaskDetail({ state }: { state: UiState }) {
             </button>
             <button
               className="btn primary"
+              disabled={task.status === "cancelled"}
               onClick={() => store.set({ composerOpen: true, composerTaskId: task.id })}
             >
               <I.IconPlay size={12} />
@@ -239,7 +241,8 @@ export function ProjectTaskDetail({ state }: { state: UiState }) {
               <span className="grow" />
               <button
                 className="btn tiny"
-                onClick={() => store.set({ composerOpen: true, composerTaskId: task.id })}
+                disabled={task.status === "cancelled"}
+              onClick={() => store.set({ composerOpen: true, composerTaskId: task.id })}
               >
                 <I.IconPlay size={11} />
                 Spawn worker

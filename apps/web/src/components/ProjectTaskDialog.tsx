@@ -11,6 +11,7 @@ const STATUS_LABEL: Record<ProjectTaskStatus, string> = {
   in_progress: "In progress",
   in_review: "In review",
   done: "Done",
+  cancelled: "Cancelled",
 };
 
 function defaultProject(state: UiState): string {
@@ -273,7 +274,7 @@ export function ProjectTaskDialog({ state }: { state: UiState }) {
                 <span>Workstreams</span>
                 <span className="count">{editing.workstreams.length}</span>
                 <span className="grow" />
-                <button className="btn tiny" onClick={spawn}>
+                <button className="btn tiny" disabled={status === "cancelled"} onClick={spawn}>
                   <I.IconPlay size={11} />
                   Spawn worker
                 </button>
@@ -342,7 +343,7 @@ export function ProjectTaskDialog({ state }: { state: UiState }) {
             Cancel
           </button>
           {editing ? (
-            <button className="btn" disabled={busy} onClick={spawn}>
+            <button className="btn" disabled={busy || status === "cancelled"} onClick={spawn}>
               <I.IconPlay size={12} />
               Spawn worker
             </button>
