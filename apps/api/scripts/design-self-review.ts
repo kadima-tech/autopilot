@@ -3,7 +3,7 @@
  *
  * This is a real run of the same commands the API and UI use, against an
  * in-memory control plane. It records the fixed artifacts under
- * docs/design-self-review/ so the first run is reviewable without a live app.
+ * docs/archive/design-self-review/ so the v1 run stays reviewable without a live app.
  *
  *   pnpm --filter @autopilot/api design:self-review
  */
@@ -22,7 +22,7 @@ import {
 import type { RepoManager } from "../src/domain/repo-manager";
 import { EventStore } from "../src/domain/store";
 
-const OUT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../docs/design-self-review");
+const OUT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../docs/archive/design-self-review");
 
 async function makeDb(): Promise<{ db: Db; client: PGlite }> {
   const client = new PGlite();

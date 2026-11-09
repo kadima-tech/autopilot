@@ -24,6 +24,38 @@ export const DESIGN_STAGE_LABELS: Record<DesignStage, string> = {
 export const DesignOutputMode = z.enum(["annotated-spec", "html-prototype", "generated-image"]);
 export type DesignOutputMode = z.infer<typeof DesignOutputMode>;
 
+/**
+ * Why a design ticket exists.
+ *
+ * A new feature starts from an idea and the patterns already in the product; an
+ * iteration starts from the built UI and must say what changes and what stays.
+ * The distinction is recorded on the design ticket and carried into every
+ * stage artifact so the same five-stage loop covers both kinds of work.
+ */
+export const DesignIntent = z.enum(["new_feature", "iteration"]);
+export type DesignIntent = z.infer<typeof DesignIntent>;
+
+export const DESIGN_INTENTS: DesignIntent[] = ["new_feature", "iteration"];
+
+export const DESIGN_INTENT_LABELS: Record<DesignIntent, string> = {
+  new_feature: "New feature",
+  iteration: "Iteration",
+};
+
+/** Facts about the surface an iteration is improving. */
+export interface DesignContext {
+  /** Current route or path, e.g. "/settings/billing". */
+  route: string;
+  /** Components already on the surface. */
+  components: string[];
+  /** Screens/states the user can already reach. */
+  screens: string[];
+  /** Existing product patterns the design should reuse. */
+  patterns: string[];
+  /** Evidence from the built UI (analytics, screenshots, review notes). */
+  evidence: string;
+}
+
 export interface DesignModeDefinition {
   id: DesignOutputMode;
   label: string;
@@ -161,8 +193,13 @@ export interface DesignGateDecisionView {
 export interface DesignReviewSummary {
   id: string;
   projectId: string;
+  /** The design ticket that owns this review. */
   projectTaskId: string | null;
   projectTaskTitle: string | null;
+  /** The feature/implementation ticket this design serves. */
+  designForTaskId: string | null;
+  designForTaskTitle: string | null;
+  intent: DesignIntent;
   title: string;
   mode: DesignOutputMode;
   modeLabel: string;

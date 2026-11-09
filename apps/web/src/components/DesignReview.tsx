@@ -131,9 +131,12 @@ function ArtifactView({ artifact, harness }: { artifact: DesignArtifact; harness
 export function DesignReview({
   reviewId,
   onClose,
+  onChanged,
 }: {
   reviewId: string;
   onClose?: () => void;
+  /** Notify the ticket page/board when a stage or gate changes the review. */
+  onChanged?: () => void;
 }) {
   const [review, setReview] = useState<DesignReviewView | null>(null);
   const [capabilities, setCapabilities] = useState<DesignCapabilityView | null>(null);
@@ -219,6 +222,7 @@ export function DesignReview({
     if (next) {
       applyReview(next, selectedStage);
       if (version) setSelectedVersionId(version.id);
+      onChanged?.();
     }
     setNotes("");
     setSelectedHarness("");
@@ -243,6 +247,7 @@ export function DesignReview({
     }
     const next = result.result?.review as DesignReviewView | undefined;
     if (next) applyReview(next);
+    onChanged?.();
     setGateNote("");
   };
 
@@ -414,7 +419,9 @@ export function DesignReview({
               <p className="hint">
                 {pendingGate.id === "g2"
                   ? "Choose exactly one direction. The direction version becomes immutable."
-                  : `Approving pins ${DESIGN_STAGE_LABELS[pendingGate.stage]} version ${gateVersion?.version ?? ""}; it becomes immutable.`}
+                  : pendingGate.id === "g3"
+                    ? `Approving pins ${DESIGN_STAGE_LABELS[pendingGate.stage]} version ${gateVersion?.version ?? ""}, attaches it to the implementation ticket, marks this design ticket done and becomes immutable.`
+                    : `Approving pins ${DESIGN_STAGE_LABELS[pendingGate.stage]} version ${gateVersion?.version ?? ""}; it becomes immutable.`}
               </p>
               {gateDirections.length > 0 ? (
                 <div className="design-gate-directions">
@@ -450,7 +457,11 @@ export function DesignReview({
                   disabled={busy || (pendingGate.id === "g2" && !selectedDirection)}
                   onClick={() => void decideGate("approved")}
                 >
-                  {pendingGate.id === "g2" ? "Choose direction" : "Approve"}
+                  {pendingGate.id === "g2"
+                    ? "Choose direction"
+                    : pendingGate.id === "g3"
+                      ? "Approve, pin & attach"
+                      : "Approve"}
                 </button>
               </div>
             </section>

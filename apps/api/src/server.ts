@@ -8,6 +8,7 @@ import { ChangeRequestSync } from "./domain/change-sync";
 import { CommandService } from "./domain/commands";
 import { syncConductorWorkspaces } from "./domain/conductor";
 import { syncAllIntegrations } from "./domain/integration-sync";
+import { migrateLegacyDesignReviews } from "./domain/design-tickets";
 import { RepoManager } from "./domain/repo-manager";
 import { rebuildAllWorkstreams } from "./domain/projector";
 import { EventStore } from "./domain/store";
@@ -48,6 +49,12 @@ async function main() {
   await db.rows(`update runtimes set status = 'offline'`);
 
   await ensureSeed(db, repos, DATA_DIR);
+  // v1 project-level design reviews are migrated into feature-scoped design
+  // tickets so old records stay readable instead of being stranded off-board.
+  const migratedDesigns = await migrateLegacyDesignReviews(db);
+  if (migratedDesigns > 0) {
+    console.log(`[api] migrated ${migratedDesigns} project-level design review(s) into design tickets`);
+  }
   const rebuilt = await rebuildAllWorkstreams(db);
   if (rebuilt > 0) console.log(`[api] reconciled ${rebuilt} workstream projection(s) from the event log`);
 

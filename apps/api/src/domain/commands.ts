@@ -55,7 +55,9 @@ import {
   decideDesignGate,
   runDesignStage,
   startDesignReview,
+  startDesignTicket,
 } from "./design-review";
+import { clearDesignTicket, ensureDesignTicket } from "./design-tickets";
 import { integrationDriver } from "./integration-providers";
 import { syncProjectIntegrations as syncIntegrationsForProject } from "./integration-sync";
 import { claimLinearTask, parseLinearConfig } from "./linear";
@@ -236,9 +238,16 @@ export class CommandService {
           return await this.importConductorProjects(input.payload);
         case "project.syncConductor":
           return await this.resyncConductorWorkspaces(input.payload);
+        case "design.ticket.start": {
+          const startedTicket = await startDesignTicket(this.db, input.payload);
+          if (!startedTicket.ok) return { ok: false, error: startedTicket.error };
+          this.boardChanged();
+          return { ok: true, result: { review: startedTicket.review, version: startedTicket.version } };
+        }
         case "design.review.start": {
           const started = await startDesignReview(this.db, input.payload);
           if (!started.ok) return { ok: false, error: started.error };
+          this.boardChanged();
           return { ok: true, result: { review: started.review } };
         }
         case "design.stage.run": {
@@ -664,6 +673,12 @@ export class CommandService {
     if (projectTaskId) {
       const projectTask = await this.db.one<Row>(`select * from project_tasks where id = $1`, [projectTaskId]);
       if (!projectTask) return { ok: false, error: "Unknown planning task" };
+      if (String(projectTask.kind ?? "feature") === "design") {
+        return {
+          ok: false,
+          error: "Design tickets run the design loop and never start a worker. Use Start design on the ticket.",
+        };
+      }
       if (projectTask.status === "cancelled") return { ok: false, error: "Reopen this cancelled planning task before starting a worker" };
       if (projectTask.project_id !== projectId) {
         return { ok: false, error: "The planning task belongs to a different project" };
@@ -2200,6 +2215,13 @@ export class CommandService {
     const taskId = newId("ptask");
     const status = String(payload.status ?? "backlog");
     const sortOrder = await this.nextProjectTaskOrder(status);
+    if (String(payload.kind ?? "feature") === "design") {
+      return {
+        ok: false,
+        error:
+          "Design tickets are created from a feature ticket's Needs design flag so they always record the feature they serve.",
+      };
+    }
     const externalSource = payload.externalSource?.trim() || null;
     const externalId = payload.externalId?.trim() || null;
     const externalIdentifier = payload.externalIdentifier?.trim() || null;
@@ -2212,10 +2234,10 @@ export class CommandService {
     try {
       await this.db.rows(
         `insert into project_tasks
-           (id, project_id, title, objective, status, sort_order, external_source, external_id,
+           (id, project_id, title, objective, status, sort_order, kind, external_source, external_id,
             external_identifier, external_number, external_url,
             assignee_id, assignee_name, assignee_email)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+         values ($1,$2,$3,$4,$5,$6,'feature',$7,$8,$9,$10,$11,$12,$13,$14)`,
         [
           taskId,
           payload.projectId,
@@ -2235,6 +2257,23 @@ export class CommandService {
       );
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+
+    if (payload.needsDesign === true) {
+      const ensured = await ensureDesignTicket(this.db, {
+        featureTaskId: taskId,
+        title: `Design: ${String(payload.title).trim()}`,
+        intent: payload.designIntent,
+        mode: payload.designMode,
+        packId: payload.designPackId ?? null,
+        context: payload.designContext ?? null,
+      });
+      if (!ensured.ok) {
+        // The feature ticket and its design ticket are one planning gesture:
+        // a rejected design configuration must not leave a half-created card.
+        await this.db.rows(`delete from project_tasks where id = $1`, [taskId]);
+        return { ok: false, error: ensured.error ?? "The design ticket could not be created." };
+      }
     }
 
     return {
@@ -2282,6 +2321,50 @@ export class CommandService {
     const assigneeEmail =
       payload.assigneeEmail === undefined ? task.assignee_email : payload.assigneeEmail?.trim() || null;
 
+    const kind = String(task.kind ?? "feature");
+    const nextNeedsDesign =
+      payload.needsDesign === undefined ? task.needs_design === true : payload.needsDesign === true;
+    if (kind === "design") {
+      if (payload.needsDesign === true) {
+        return { ok: false, error: "A design ticket cannot itself need design." };
+      }
+      if (
+        payload.designIntent !== undefined ||
+        payload.designMode !== undefined ||
+        payload.designPackId !== undefined
+      ) {
+        const featureTaskId = task.design_for_task_id == null ? null : String(task.design_for_task_id);
+        if (!featureTaskId) return { ok: false, error: "This design ticket is not linked to a feature." };
+        const ensured = await ensureDesignTicket(this.db, {
+          featureTaskId,
+          intent: payload.designIntent,
+          mode: payload.designMode,
+          packId: payload.designPackId,
+        });
+        if (!ensured.ok) return { ok: false, error: ensured.error };
+      }
+    } else if (
+      nextNeedsDesign ||
+      payload.designIntent !== undefined ||
+      payload.designMode !== undefined ||
+      payload.designPackId !== undefined ||
+      payload.designContext !== undefined
+    ) {
+      const ensured = await ensureDesignTicket(this.db, {
+        featureTaskId: payload.taskId,
+        title: payload.title === undefined ? String(task.title) : `Design: ${String(payload.title).trim()}`,
+        ...(payload.objective === undefined ? {} : { brief: String(payload.objective) }),
+        intent: payload.designIntent,
+        mode: payload.designMode,
+        packId: payload.designPackId,
+        context: payload.designContext,
+      });
+      if (!ensured.ok) return { ok: false, error: ensured.error };
+    } else if (task.needs_design === true && payload.needsDesign === false) {
+      const cleared = await clearDesignTicket(this.db, payload.taskId);
+      if (!cleared.ok) return { ok: false, error: cleared.error };
+    }
+
     try {
       await this.db.rows(
         `update project_tasks
@@ -2289,7 +2372,7 @@ export class CommandService {
                 external_source = $7, external_id = $8, external_url = $9,
                 external_identifier = $10, external_number = $11,
                 assignee_id = $12, assignee_name = $13, assignee_email = $14,
-                updated_at = now()
+                needs_design = $15, updated_at = now()
           where id = $1`,
         [
           payload.taskId,
@@ -2306,6 +2389,7 @@ export class CommandService {
           assigneeId,
           assigneeName,
           assigneeEmail,
+          nextNeedsDesign,
         ],
       );
     } catch (err) {
@@ -2408,6 +2492,9 @@ export class CommandService {
   ): Promise<{ started: boolean; workstreamId?: string; error?: string }> {
     const task = await this.db.one<Row>(`select * from project_tasks where id = $1`, [taskId]);
     if (!task) return { started: false, error: "Unknown planning task" };
+    // Design tickets are started explicitly through the design loop; a board
+    // move must never create a workstream or a run for them.
+    if (String(task.kind ?? "feature") === "design") return { started: false };
 
     // One card can own several workstreams, but a move must not spawn a second
     // agent while an existing one is still in flight.

@@ -1,15 +1,30 @@
 import type {
+  DesignGate,
+  DesignIntent,
+  DesignOutputMode,
+  DesignReviewStatus,
+  DesignStage,
   ImageOutput,
   ProjectIntegrationView,
+  ProjectTaskDesignLink,
+  ProjectTaskDesignSpec,
+  ProjectTaskDesignSpecSummary,
+  ProjectTaskDesignView,
+  ProjectTaskKind,
   ProjectTaskStatus,
   ProjectTaskSummary,
   ProjectTaskView,
   ProjectTaskWorkstreamView,
   WorkstreamView,
 } from "@autopilot/contracts";
-import { PROJECT_TASK_STATUSES, parseImageOutputs, projectTaskDelivery } from "@autopilot/contracts";
+import {
+  PROJECT_TASK_STATUSES,
+  parseImageOutputs,
+  projectTaskDelivery,
+} from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
+import { normalizeDesignIntent, normalizeDesignMode, ensureLegacyDesignReviewsMigrated } from "./design-tickets";
 import { integrationDriver } from "./integration-providers";
 import { mapProjectIntegrationView } from "./project-integrations";
 import { listWorkstreamsForProjectTasks } from "./views";
@@ -171,10 +186,261 @@ async function loadIntegrationsForProjects(
   return byProject;
 }
 
+interface DesignVersionRow {
+  id: string;
+  review_id: string;
+  stage: DesignStage;
+  version: number;
+  status: string;
+  artifact: any;
+  approved_at: unknown;
+  created_at: unknown;
+}
+
+interface DesignMeta {
+  reviewByDesignTask: Map<string, Row>;
+  reviewByFeature: Map<string, Row>;
+  designTicketByFeature: Map<string, Row>;
+  featureById: Map<string, Row>;
+  versionsByReview: Map<string, DesignVersionRow[]>;
+  gatesByReview: Map<string, Array<{ gate: DesignGate; decision: string }>>;
+  specVersionById: Map<string, Row>;
+}
+
+const EMPTY_DESIGN_META = (): DesignMeta => ({
+  reviewByDesignTask: new Map(),
+  reviewByFeature: new Map(),
+  designTicketByFeature: new Map(),
+  featureById: new Map(),
+  versionsByReview: new Map(),
+  gatesByReview: new Map(),
+  specVersionById: new Map(),
+});
+
+/**
+ * Batch the design-ticket facts for a board page.
+ *
+ * The board already reads tasks in one query; each card still needs its linked
+ * design ticket, stage/gate and pinned spec. Loading those per card would turn
+ * a board refresh into N+1 queries, so they are fetched for the whole page.
+ */
+async function loadDesignMeta(db: Db, rows: Row[]): Promise<DesignMeta> {
+  const meta = EMPTY_DESIGN_META();
+  const ids = rows.map((row) => String(row.id));
+  const linkedIds = rows
+    .map((row) => (row.design_for_task_id == null ? null : String(row.design_for_task_id)))
+    .filter((id): id is string => Boolean(id));
+  const allIds = Array.from(new Set([...ids, ...linkedIds]));
+  if (allIds.length === 0) return meta;
+
+  const placeholders = allIds.map((_, index) => `$${index + 1}`).join(", ");
+  const featurePlaceholders = allIds
+    .map((_, index) => `$${allIds.length + index + 1}`)
+    .join(", ");
+  // A review is attached to a design ticket; the feature side is linked by
+  // design_for_task_id. One query answers both directions.
+  const reviewRows = await db.rows<Row>(
+    `select r.*
+       from design_reviews r
+       left join project_tasks t on t.id = r.project_task_id
+      where r.project_task_id in (${placeholders}) or r.design_for_task_id in (${featurePlaceholders})`,
+    [...allIds, ...allIds],
+  );
+  const reviewIds = reviewRows.map((row) => String(row.id));
+  const [designTicketRows, featureRows, versionRows, gateRows] = await Promise.all([
+    db.rows<Row>(
+      `select * from project_tasks where kind = 'design' and (design_for_task_id in (${placeholders}) or id in (${featurePlaceholders}))`,
+      [...allIds, ...allIds],
+    ),
+    db.rows<Row>(`select id, title, kind from project_tasks where id in (${placeholders})`, allIds),
+    reviewIds.length > 0
+      ? db.rows<Row>(
+          `select id, review_id, stage, version, status, artifact, approved_at, created_at
+             from design_versions
+            where review_id in (${reviewIds.map((_, index) => `$${index + 1}`).join(", ")})
+            order by version asc`,
+          reviewIds,
+        )
+      : Promise.resolve([] as Row[]),
+    reviewIds.length > 0
+      ? db.rows<Row>(
+          `select review_id, gate, decision, version_id, direction_id
+             from design_gate_decisions
+            where review_id in (${reviewIds.map((_, index) => `$${index + 1}`).join(", ")})
+            order by created_at asc`,
+          reviewIds,
+        )
+      : Promise.resolve([] as Row[]),
+  ]);
+
+  for (const review of reviewRows) {
+    if (review.project_task_id != null) {
+      meta.reviewByDesignTask.set(String(review.project_task_id), review);
+    }
+    if (review.design_for_task_id != null) {
+      meta.reviewByFeature.set(String(review.design_for_task_id), review);
+    }
+  }
+  for (const ticket of designTicketRows) {
+    if (ticket.design_for_task_id != null) {
+      meta.designTicketByFeature.set(String(ticket.design_for_task_id), ticket);
+    }
+  }
+  for (const feature of featureRows) meta.featureById.set(String(feature.id), feature);
+  for (const version of versionRows) {
+    const list = meta.versionsByReview.get(String(version.review_id)) ?? [];
+    list.push({
+      id: String(version.id),
+      review_id: String(version.review_id),
+      stage: String(version.stage) as DesignStage,
+      version: Number(version.version ?? 1),
+      status: String(version.status ?? "draft"),
+      artifact: parseJson(version.artifact),
+      approved_at: version.approved_at,
+      created_at: version.created_at,
+    });
+    meta.versionsByReview.set(String(version.review_id), list);
+  }
+  for (const gate of gateRows) {
+    const list = meta.gatesByReview.get(String(gate.review_id)) ?? [];
+    list.push({ gate: String(gate.gate) as DesignGate, decision: String(gate.decision) });
+    meta.gatesByReview.set(String(gate.review_id), list);
+  }
+
+  const specIds = new Set<string>();
+  for (const review of reviewRows) {
+    if (review.pinned_spec_version_id != null) specIds.add(String(review.pinned_spec_version_id));
+  }
+  for (const row of rows) {
+    if (row.design_spec_version_id != null) specIds.add(String(row.design_spec_version_id));
+  }
+  if (specIds.size > 0) {
+    const specList = [...specIds];
+    const specRows = await db.rows<Row>(
+      `select id, review_id, stage, version, artifact, mode, approved_at, created_at
+         from design_versions
+        where id in (${specList.map((_, index) => `$${index + 1}`).join(", ")})`,
+      specList,
+    );
+    for (const spec of specRows) meta.specVersionById.set(String(spec.id), spec);
+  }
+  return meta;
+}
+
+function latestDesignVersion(
+  meta: DesignMeta,
+  reviewId: string,
+  stage: DesignStage,
+): DesignVersionRow | null {
+  return (
+    (meta.versionsByReview.get(reviewId) ?? [])
+      .filter((version) => version.stage === stage)
+      .sort((a, b) => b.version - a.version)[0] ?? null
+  );
+}
+
+function approvedDesignGate(meta: DesignMeta, reviewId: string, gate: DesignGate): boolean {
+  return (meta.gatesByReview.get(reviewId) ?? []).some(
+    (decision) => decision.gate === gate && decision.decision === "approved",
+  );
+}
+
+/** Same gate ordering as the API engine, read from the batched rows. */
+function designAwaitingGate(meta: DesignMeta, review: Row): DesignGate | null {
+  if (String(review.status) === "handed_off") return null;
+  const reviewId = String(review.id);
+  const g1 = approvedDesignGate(meta, reviewId, "g1");
+  const g2 = approvedDesignGate(meta, reviewId, "g2");
+  const g3 = approvedDesignGate(meta, reviewId, "g3");
+  if (!g1) return latestDesignVersion(meta, reviewId, "brief") ? "g1" : null;
+  if (!latestDesignVersion(meta, reviewId, "critique")) return null;
+  if (!latestDesignVersion(meta, reviewId, "directions")) return null;
+  if (!g2) return "g2";
+  if (!latestDesignVersion(meta, reviewId, "spec")) return null;
+  if (!g3) return "g3";
+  return null;
+}
+
+function designViewFromReview(
+  meta: DesignMeta,
+  review: Row,
+  designTicket: Row | null,
+): ProjectTaskDesignView {
+  const reviewId = String(review.id);
+  const featureId =
+    review.design_for_task_id != null
+      ? String(review.design_for_task_id)
+      : designTicket?.design_for_task_id != null
+        ? String(designTicket.design_for_task_id)
+        : null;
+  const feature = featureId ? meta.featureById.get(featureId) : null;
+  return {
+    reviewId,
+    intent: normalizeDesignIntent(review.intent),
+    mode: normalizeDesignMode(review.mode),
+    packId: review.pack_id == null ? null : String(review.pack_id),
+    stage: String(review.stage) as DesignStage,
+    awaitingGate: designAwaitingGate(meta, review),
+    status: String(review.status) as DesignReviewStatus,
+    pinnedSpecVersionId:
+      review.pinned_spec_version_id == null ? null : String(review.pinned_spec_version_id),
+    featureTaskId: featureId,
+    featureTaskTitle: feature ? String(feature.title) : null,
+  };
+}
+
+function designTicketLink(
+  meta: DesignMeta,
+  ticket: Row | null,
+): ProjectTaskDesignLink | null {
+  if (!ticket) return null;
+  const review = meta.reviewByDesignTask.get(String(ticket.id)) ?? null;
+  return {
+    id: String(ticket.id),
+    title: String(ticket.title),
+    status: String(ticket.status) as ProjectTaskStatus,
+    stage: review ? (String(review.stage) as DesignStage) : null,
+    awaitingGate: review ? designAwaitingGate(meta, review) : null,
+    intent: review ? normalizeDesignIntent(review.intent) : null,
+    mode: review ? normalizeDesignMode(review.mode) : null,
+  };
+}
+
+function designSpecView(
+  meta: DesignMeta,
+  row: Row,
+  featureReview: Row | null,
+): ProjectTaskDesignSpec | null {
+  const versionId =
+    row.design_spec_version_id != null
+      ? String(row.design_spec_version_id)
+      : featureReview?.pinned_spec_version_id != null
+        ? String(featureReview.pinned_spec_version_id)
+        : null;
+  if (!versionId) return null;
+  const version = meta.specVersionById.get(versionId);
+  if (!version) return null;
+  const artifact = parseJson(version.artifact) as Record<string, any>;
+  return {
+    reviewId: String(version.review_id ?? featureReview?.id ?? row.design_spec_review_id ?? ""),
+    versionId,
+    version: Number(version.version ?? 1),
+    title: String(artifact.title ?? "Design spec"),
+    mode: normalizeDesignMode(version.mode),
+    body: String(artifact.body ?? ""),
+    directionId:
+      artifact.meta && typeof artifact.meta.directionId === "string" ? artifact.meta.directionId : null,
+    attachedAt:
+      toIso(version.approved_at) ?? toIso(version.created_at) ?? new Date().toISOString(),
+  };
+}
+
+
 function mapTask(
   row: Row,
   workstreams: ProjectTaskWorkstreamView[],
   integrations: ProjectIntegrationView[] = [],
+  designMeta: DesignMeta = EMPTY_DESIGN_META(),
 ): ProjectTaskView {
   const stats = workstreams.reduce(
     (acc, ws) => ({
@@ -188,6 +454,11 @@ function mapTask(
     { filesChanged: 0, additions: 0, deletions: 0, commits: 0, testsPassed: 0, testsFailed: 0 },
   );
 
+  const designReview = designMeta.reviewByDesignTask.get(String(row.id)) ?? null;
+  const featureReview = designMeta.reviewByFeature.get(String(row.id)) ?? null;
+  const designTicket = designMeta.designTicketByFeature.get(String(row.id)) ?? null;
+  const feature = row.design_for_task_id ? designMeta.featureById.get(String(row.design_for_task_id)) : null;
+
   return {
     id: row.id,
     projectId: row.project_id,
@@ -195,6 +466,15 @@ function mapTask(
     objective: row.objective ?? "",
     status: (STATUS_RANK.has(row.status) ? row.status : "backlog") as ProjectTaskStatus,
     sortOrder: Number(row.sort_order ?? 0),
+    kind: (String(row.kind ?? "feature") === "design" ? "design" : "feature") as ProjectTaskKind,
+    needsDesign: row.needs_design === true,
+    designForTaskId: row.design_for_task_id == null ? null : String(row.design_for_task_id),
+    designForTaskTitle: feature ? String(feature.title) : null,
+    designTicket: designTicketLink(designMeta, designTicket),
+    design: designReview
+      ? designViewFromReview(designMeta, designReview, row.kind === "design" ? row : null)
+      : null,
+    designSpec: designSpecView(designMeta, row, featureReview),
     externalSource: row.external_source ?? null,
     externalId: row.external_id ?? null,
     externalIdentifier:
@@ -238,18 +518,30 @@ function mapTaskSummary(
   row: Row,
   workstreams: ProjectTaskWorkstreamView[],
   integrations: ProjectIntegrationView[] = [],
+  designMeta: DesignMeta = EMPTY_DESIGN_META(),
 ): ProjectTaskSummary {
-  const { objective: _objective, ...summary } = mapTask(row, workstreams, integrations);
-  return summary;
+  const { objective: _objective, designSpec, ...summary } = mapTask(
+    row,
+    workstreams,
+    integrations,
+    designMeta,
+  );
+  const { body: _body, ...designSpecSummary } = designSpec ?? {};
+  return {
+    ...summary,
+    designSpecSummary: designSpec ? (designSpecSummary as ProjectTaskDesignSpecSummary) : null,
+  };
 }
 
 /** One task with everything the detail view shows. */
 export async function getProjectTaskView(db: Db, id: string): Promise<ProjectTaskView | null> {
+  await ensureLegacyDesignReviewsMigrated(db);
   const row = await db.one<Row>(`select * from project_tasks where id = $1`, [id]);
   if (!row) return null;
-  const [workstreams, integrations] = await Promise.all([
+  const [workstreams, integrations, designMeta] = await Promise.all([
     listWorkstreamsForProjectTasks(db, [id]),
     loadIntegrationsForProjects(db, [String(row.project_id)]),
+    loadDesignMeta(db, [row]),
   ]);
   const results = await loadRunResults(
     db,
@@ -261,6 +553,7 @@ export async function getProjectTaskView(db: Db, id: string): Promise<ProjectTas
       .filter((ws) => ws.projectTaskId === id)
       .map((ws) => mapWorkstream(ws, results.get(ws.id))),
     integrations.get(String(row.project_id)) ?? [],
+    designMeta,
   );
 }
 
@@ -271,6 +564,7 @@ export async function getProjectTaskView(db: Db, id: string): Promise<ProjectTas
  * column, then explicit priority, then creation time as a stable tie-break.
  */
 export async function listProjectTaskViews(db: Db, projectIds: string[] = []): Promise<ProjectTaskSummary[]> {
+  await ensureLegacyDesignReviewsMigrated(db);
   const scoped = projectIds.length > 0;
   const placeholders = projectIds.map((_, index) => `$${index + 1}`).join(", ");
   const rows = await db.rows<Row>(
@@ -282,12 +576,13 @@ export async function listProjectTaskViews(db: Db, projectIds: string[] = []): P
   if (rows.length === 0) return [];
 
   const projectIdsForKey = Array.from(new Set(rows.map((row) => String(row.project_id))));
-  const [workstreams, integrations] = await Promise.all([
+  const [workstreams, integrations, designMeta] = await Promise.all([
     listWorkstreamsForProjectTasks(
       db,
       rows.map((row) => row.id),
     ),
     loadIntegrationsForProjects(db, projectIdsForKey),
+    loadDesignMeta(db, rows),
   ]);
   const results = await loadRunResults(
     db,
@@ -309,6 +604,7 @@ export async function listProjectTaskViews(db: Db, projectIds: string[] = []): P
         row,
         byTask.get(row.id) ?? [],
         integrations.get(String(row.project_id)) ?? [],
+        designMeta,
       ),
     )
     .sort((a, b) => {

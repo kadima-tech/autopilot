@@ -12,11 +12,13 @@ import {
   projectHarnessPolicy,
   type DesignArtifact,
   type DesignCapabilityView,
+  type DesignContext,
   type DesignDirectionVariant,
   type DesignGate,
   type DesignGateDecisionView,
   type DesignHarnessCapability,
   type DesignHarnessNeed,
+  type DesignIntent,
   type DesignModeOffering,
   type DesignOutputMode,
   type DesignPackOffering,
@@ -29,6 +31,15 @@ import {
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { compileDesignArtifact, compileDesignHandoff } from "./design-artifacts";
+import {
+  attachPinnedSpecToImplementation,
+  ensureDesignTicket,
+  ensureLegacyDesignReviewsMigrated,
+  normalizeDesignContext,
+  normalizeDesignIntent,
+  normalizeDesignMode,
+  setDesignTicketStatus,
+} from "./design-tickets";
 import { newId } from "./ids";
 
 type Row = Record<string, any>;
@@ -347,6 +358,7 @@ function buildView(
   versions: DesignVersionView[],
   gates: DesignGateDecisionView[],
   projectTaskTitle: string | null,
+  designForTaskTitle: string | null,
 ): DesignReviewView {
   const progress = deriveProgress(versions, gates, String(row.status));
   const stageVersions = Object.fromEntries(DESIGN_STAGES.map((stage) => [stage, [] as DesignVersionView[]])) as Record<
@@ -363,11 +375,15 @@ function buildView(
     : null;
   const pack = designSkillPack(row.pack_id == null ? null : String(row.pack_id));
   const mode = String(row.mode) as DesignOutputMode;
+  const intent = normalizeDesignIntent(row.intent);
   return {
     id: String(row.id),
     projectId: String(row.project_id),
     projectTaskId: row.project_task_id == null ? null : String(row.project_task_id),
     projectTaskTitle,
+    designForTaskId: row.design_for_task_id == null ? null : String(row.design_for_task_id),
+    designForTaskTitle,
+    intent,
     title: String(row.title),
     mode,
     modeLabel: designModeLabel(mode),
@@ -400,6 +416,9 @@ function summaryOf(view: DesignReviewView): DesignReviewSummary {
     projectId: view.projectId,
     projectTaskId: view.projectTaskId,
     projectTaskTitle: view.projectTaskTitle,
+    designForTaskId: view.designForTaskId,
+    designForTaskTitle: view.designForTaskTitle,
+    intent: view.intent,
     title: view.title,
     mode: view.mode,
     modeLabel: view.modeLabel,
@@ -433,10 +452,12 @@ async function loadGateRows(db: Db, reviewIds: string[]): Promise<Row[]> {
 }
 
 export async function loadDesignReviewView(db: Db, reviewId: string): Promise<DesignReviewView | null> {
+  await ensureLegacyDesignReviewsMigrated(db);
   const row = await db.one<Row>(
-    `select r.*, t.title as project_task_title
+    `select r.*, t.title as project_task_title, f.title as design_for_task_title
        from design_reviews r
        left join project_tasks t on t.id = r.project_task_id
+       left join project_tasks f on f.id = r.design_for_task_id
       where r.id = $1`,
     [reviewId],
   );
@@ -450,27 +471,36 @@ export async function loadDesignReviewView(db: Db, reviewId: string): Promise<De
     versionRows.map(mapVersion),
     gateRows.map(mapGate),
     row.project_task_title == null ? null : String(row.project_task_title),
+    row.design_for_task_title == null ? null : String(row.design_for_task_title),
   );
 }
 
 export async function listDesignReviewSummaries(
   db: Db,
-  filter: { projectId?: string; projectTaskId?: string } = {},
+  filter: { projectId?: string; projectTaskId?: string; designForTaskId?: string } = {},
 ): Promise<DesignReviewSummary[]> {
+  await ensureLegacyDesignReviewsMigrated(db);
   const where: string[] = [];
   const params: unknown[] = [];
   if (filter.projectId) {
     params.push(filter.projectId);
     where.push(`r.project_id = $${params.length}`);
   }
+  // `projectTaskId` is accepted as the feature ticket for compatibility with
+  // the v1 ticket entry: the review is linked by design_for_task_id now.
   if (filter.projectTaskId) {
     params.push(filter.projectTaskId);
-    where.push(`r.project_task_id = $${params.length}`);
+    where.push(`(r.project_task_id = $${params.length} or r.design_for_task_id = $${params.length})`);
+  }
+  if (filter.designForTaskId) {
+    params.push(filter.designForTaskId);
+    where.push(`r.design_for_task_id = $${params.length}`);
   }
   const rows = await db.rows<Row>(
-    `select r.*, t.title as project_task_title
+    `select r.*, t.title as project_task_title, f.title as design_for_task_title
        from design_reviews r
        left join project_tasks t on t.id = r.project_task_id
+       left join project_tasks f on f.id = r.design_for_task_id
       ${where.length ? `where ${where.join(" and ")}` : ""}
       order by r.updated_at desc`,
     params,
@@ -498,6 +528,7 @@ export async function listDesignReviewSummaries(
         versionsByReview.get(id) ?? [],
         gatesByReview.get(id) ?? [],
         row.project_task_title == null ? null : String(row.project_task_title),
+        row.design_for_task_title == null ? null : String(row.design_for_task_title),
       ),
     );
   });
@@ -535,13 +566,33 @@ export async function startDesignReview(
     title: string;
     brief: string;
     mode: DesignOutputMode;
+    intent?: DesignIntent;
+    context?: Partial<DesignContext>;
     packId?: string;
   },
 ): Promise<DesignCommandResult> {
   const project = await db.one<Row>(`select id from projects where id = $1`, [payload.projectId]);
   if (!project) return { ok: false, error: "Unknown project" };
-  if (payload.projectTaskId && !(await projectTaskExists(db, payload.projectId, payload.projectTaskId))) {
+  if (!payload.projectTaskId) {
+    return {
+      ok: false,
+      error:
+        "Design is feature-scoped now. Set Needs design on a feature ticket (or pass its projectTaskId) so the review is owned by a design ticket on the same board.",
+    };
+  }
+  if (!(await projectTaskExists(db, payload.projectId, payload.projectTaskId))) {
     return { ok: false, error: "The selected ticket does not belong to this project" };
+  }
+  const ticket = await db.one<Row>(`select * from project_tasks where id = $1`, [payload.projectTaskId]);
+  if (ticket && String(ticket.kind ?? "feature") === "design") {
+    const existing = await db.one<Row>(
+      `select id from design_reviews where project_task_id = $1 order by updated_at desc limit 1`,
+      [String(ticket.id)],
+    );
+    if (existing) {
+      const review = await loadDesignReviewView(db, String(existing.id));
+      return review ? { ok: true, review } : { ok: false, error: "The design review could not be read back" };
+    }
   }
 
   const capabilities = await loadDesignCapabilities(db, payload.projectId);
@@ -579,23 +630,93 @@ export async function startDesignReview(
     }
   }
 
-  const id = newId("dreview");
-  await db.rows(
-    `insert into design_reviews
-       (id, project_id, project_task_id, title, brief, mode, pack_id, status, stage)
-     values ($1,$2,$3,$4,$5,$6,$7,'in_progress','brief')`,
-    [
-      id,
-      payload.projectId,
-      payload.projectTaskId ?? null,
-      payload.title,
-      payload.brief,
-      payload.mode,
-      pack?.id ?? null,
-    ],
-  );
-  const review = await loadDesignReviewView(db, id);
+  const ensured = await ensureDesignTicket(db, {
+    featureTaskId: payload.projectTaskId,
+    title: payload.title,
+    brief: payload.brief,
+    intent: payload.intent,
+    mode: payload.mode,
+    packId: pack?.id ?? null,
+    context: payload.context ?? null,
+  });
+  if (!ensured.ok || !ensured.reviewId) {
+    return { ok: false, error: ensured.error ?? "The design review could not be created." };
+  }
+  const review = await loadDesignReviewView(db, ensured.reviewId);
   return review ? { ok: true, review } : { ok: false, error: "The design review could not be read back" };
+}
+
+/**
+ * Start (or continue) the design loop from the design ticket itself.
+ *
+ * This is the human start action: it runs one next runnable stage through the
+ * v1 engine, records the current stage and pending gate on the same ticket, and
+ * never creates a workstream or a run. A pending gate must be decided first.
+ */
+export async function startDesignTicket(
+  db: Db,
+  payload: { taskId: string; harness?: string; notes?: string },
+): Promise<DesignCommandResult> {
+  const ticket = await db.one<Row>(`select * from project_tasks where id = $1`, [payload.taskId]);
+  if (!ticket) return { ok: false, error: "Unknown design ticket" };
+  if (String(ticket.kind ?? "feature") !== "design") {
+    return { ok: false, error: "Only a design ticket can start the design loop." };
+  }
+  if (String(ticket.status) === "done") return { ok: false, error: "This design ticket is already done." };
+  if (String(ticket.status) === "cancelled") {
+    return { ok: false, error: "Reopen this cancelled design ticket before starting it." };
+  }
+  const featureTaskId = ticket.design_for_task_id == null ? null : String(ticket.design_for_task_id);
+  if (!featureTaskId) {
+    return { ok: false, error: "This design ticket is not linked to a feature ticket." };
+  }
+
+  let reviewId: string | null = null;
+  const existing = await db.one<Row>(
+    `select id from design_reviews where project_task_id = $1 order by updated_at desc limit 1`,
+    [String(ticket.id)],
+  );
+  if (existing) {
+    reviewId = String(existing.id);
+  } else {
+    const ensured = await ensureDesignTicket(db, {
+      featureTaskId,
+      title: String(ticket.title),
+      brief: String(ticket.objective ?? ""),
+      intent: normalizeDesignIntent(ticket.design_intent),
+      mode: normalizeDesignMode(ticket.design_mode),
+      packId: ticket.design_pack_id == null ? null : String(ticket.design_pack_id),
+    });
+    if (!ensured.ok || !ensured.reviewId) {
+      return { ok: false, error: ensured.error ?? "The design review could not be created." };
+    }
+    reviewId = ensured.reviewId;
+  }
+
+  const review = await loadDesignReviewView(db, reviewId);
+  if (!review) return { ok: false, error: "The design review could not be read back" };
+  if (review.status === "handed_off") {
+    await setDesignTicketStatus(db, String(ticket.id), "done");
+    return { ok: false, error: "This design ticket is already handed off and done." };
+  }
+  if (review.awaitingGate) {
+    return {
+      ok: false,
+      error: `${review.awaitingGate.toUpperCase()} is pending on this design ticket. Decide the gate before starting the next stage.`,
+    };
+  }
+  const stage = review.nextStage;
+  if (!stage) return { ok: false, error: "No design stage is ready to run." };
+
+  await setDesignTicketStatus(db, String(ticket.id), "in_progress");
+  const result = await runDesignStage(db, {
+    reviewId,
+    stage,
+    ...(payload.harness ? { harness: payload.harness } : {}),
+    notes: String(payload.notes ?? ""),
+  });
+  if (!result.ok) return result;
+  return result;
 }
 
 function stageLocked(stage: DesignStage, gates: DesignGateDecisionView[], versions: DesignVersionView[]): string | null {
@@ -765,6 +886,10 @@ export async function runDesignStage(
       brief: String(reviewRow.brief),
       mode: String(reviewRow.mode) as DesignOutputMode,
       packId: reviewRow.pack_id == null ? null : String(reviewRow.pack_id),
+      intent: normalizeDesignIntent(reviewRow.intent),
+      designContext: normalizeDesignContext(reviewRow.context),
+      designForTaskId:
+        reviewRow.design_for_task_id == null ? null : String(reviewRow.design_for_task_id),
     },
     pack,
     stage: payload.stage,
@@ -777,19 +902,20 @@ export async function runDesignStage(
   const g3 = approvedGate(gates, "g3");
   const prompt = stagePrompt(pack, payload.stage);
   if (payload.stage === "handoff") {
-    const ticketId = newId("ptask");
-    const ticketTitle = `Implement design: ${String(reviewRow.title)}`.slice(0, 300);
-    const artifact = compileDesignHandoff(context, pinnedSpec!, chosenDirection, {
-      id: ticketId,
-      title: ticketTitle,
-    });
-    const objective = artifact.body;
     const versionId = newId("dver");
-    const sortRow = await db.one<Row>(
-      `select coalesce(max(sort_order), -1) + 1 as next from project_tasks where status = 'backlog'`,
-    );
-    const sortOrder = Number(sortRow?.next ?? 0);
-    await db.tx(async (tx) => {
+    const attached = await db.tx(async (tx) => {
+      const attachment = await attachPinnedSpecToImplementation(tx, reviewRow, {
+        id: pinnedSpec!.id,
+        version: pinnedSpec!.version,
+        title: pinnedSpec!.artifact.title,
+        mode: pinnedSpec!.mode,
+        artifact: pinnedSpec!.artifact,
+      });
+      const target = await tx.one<Row>(`select title from project_tasks where id = $1`, [attachment.taskId]);
+      const artifact = compileDesignHandoff(context, pinnedSpec!, chosenDirection, {
+        id: attachment.taskId,
+        title: String(target?.title ?? `Implement design: ${String(reviewRow.title)}`),
+      });
       await tx.rows(
         `insert into design_versions
            (id, review_id, stage, version, artifact, mode, pack_id, harness, harness_reason,
@@ -809,18 +935,22 @@ export async function runDesignStage(
         ],
       );
       await tx.rows(
-        `insert into project_tasks
-           (id, project_id, title, objective, status, sort_order)
-         values ($1,$2,$3,$4,'backlog',$5)`,
-        [ticketId, reviewRow.project_id, ticketTitle, objective, sortOrder],
-      );
-      await tx.rows(
         `update design_reviews
             set status = 'handed_off', stage = 'handoff', handoff_version_id = $2,
-                handoff_project_task_id = $3, last_error = null, updated_at = now()
+                handoff_project_task_id = $3, design_for_task_id = $3,
+                last_error = null, updated_at = now()
           where id = $1`,
-        [payload.reviewId, versionId, ticketId],
+        [payload.reviewId, versionId, attachment.taskId],
       );
+      if (reviewRow.project_task_id != null) {
+        const designTask = await tx.one<Row>(`select kind from project_tasks where id = $1`, [
+          String(reviewRow.project_task_id),
+        ]);
+        if (designTask && String(designTask.kind) === "design") {
+          await setDesignTicketStatus(tx, String(reviewRow.project_task_id), "done");
+        }
+      }
+      return attachment;
     });
     const review = await loadDesignReviewView(db, payload.reviewId);
     return { ok: true, review: review ?? undefined, contactedBoard: true };
@@ -876,6 +1006,18 @@ export async function runDesignStage(
     );
   });
   const review = await loadDesignReviewView(db, payload.reviewId);
+  if (review && reviewRow.project_task_id != null) {
+    const designTask = await db.one<Row>(`select kind from project_tasks where id = $1`, [
+      String(reviewRow.project_task_id),
+    ]);
+    if (designTask && String(designTask.kind) === "design") {
+      await setDesignTicketStatus(
+        db,
+        String(reviewRow.project_task_id),
+        review.status === "handed_off" ? "done" : review.awaitingGate ? "in_review" : "in_progress",
+      );
+    }
+  }
   const version = review?.versions.find((entry) => entry.id === versionId);
   return { ok: true, review: review ?? undefined, version };
 }
@@ -970,15 +1112,104 @@ export async function decideDesignGate(
         [payload.reviewId, directionId, payload.versionId],
       );
     } else {
+      const chosenDirectionVersion = versions.find(
+        (entry) => entry.id === String(reviewRow.chosen_direction_version_id ?? ""),
+      );
+      const chosenDirection =
+        chosenDirectionVersion?.artifact.directions?.find(
+          (entry) => entry.id === String(reviewRow.chosen_direction_id ?? ""),
+        ) ?? null;
+      const attached = await attachPinnedSpecToImplementation(tx, reviewRow, {
+        id: version.id,
+        version: version.version,
+        title: version.artifact.title,
+        mode: version.mode,
+        artifact: version.artifact,
+      });
+      const target = await tx.one<Row>(`select title from project_tasks where id = $1`, [attached.taskId]);
+      const handoffRow = await tx.one<Row>(
+        `select coalesce(max(version), 0)::int as version from design_versions where review_id = $1 and stage = 'handoff'`,
+        [payload.reviewId],
+      );
+      const handoffVersion = Number(handoffRow?.version ?? 0) + 1;
+      const pack = designSkillPack(reviewRow.pack_id == null ? null : String(reviewRow.pack_id));
+      const handoffArtifact = compileDesignHandoff(
+        {
+          review: {
+            id: String(reviewRow.id),
+            projectId: String(reviewRow.project_id),
+            title: String(reviewRow.title),
+            brief: String(reviewRow.brief),
+            mode: String(reviewRow.mode) as DesignOutputMode,
+            packId: reviewRow.pack_id == null ? null : String(reviewRow.pack_id),
+            intent: normalizeDesignIntent(reviewRow.intent),
+            designContext: normalizeDesignContext(reviewRow.context),
+            designForTaskId: attached.taskId,
+          },
+          pack,
+          stage: "handoff",
+          versionNumber: handoffVersion,
+          priorVersions: versions,
+          chosenDirection,
+          notes: note,
+        },
+        version,
+        chosenDirection,
+        {
+          id: attached.taskId,
+          title: String(target?.title ?? `Implement design: ${String(reviewRow.title)}`),
+        },
+      );
+      const handoffVersionId = newId("dver");
+      await tx.rows(
+        `insert into design_versions
+           (id, review_id, stage, version, artifact, mode, pack_id, harness, harness_reason,
+            generator, prompt, notes, status, approved_at, approved_by)
+         values ($1,$2,'handoff',$3,$4::jsonb,$5,$6,$7,$8,'builtin-v1',$9,$10,'approved',now(),$11)`,
+        [
+          handoffVersionId,
+          payload.reviewId,
+          handoffVersion,
+          JSON.stringify(handoffArtifact),
+          reviewRow.mode,
+          reviewRow.pack_id,
+          version.harness,
+          version.harnessReason,
+          stagePrompt(pack, "handoff"),
+          note,
+          actorId,
+        ],
+      );
       await tx.rows(
         `update design_reviews
-            set stage = 'handoff', pinned_spec_version_id = $2, status = 'approved',
+            set stage = 'handoff', pinned_spec_version_id = $2, status = 'handed_off',
+                handoff_version_id = $3, handoff_project_task_id = $4, design_for_task_id = $4,
                 last_error = null, updated_at = now()
           where id = $1`,
-        [payload.reviewId, payload.versionId],
+        [payload.reviewId, payload.versionId, handoffVersionId, attached.taskId],
       );
+      if (reviewRow.project_task_id != null) {
+        const designTask = await tx.one<Row>(`select kind from project_tasks where id = $1`, [
+          String(reviewRow.project_task_id),
+        ]);
+        if (designTask && String(designTask.kind) === "design") {
+          await setDesignTicketStatus(tx, String(reviewRow.project_task_id), "done");
+        }
+      }
     }
   });
   const review = await loadDesignReviewView(db, payload.reviewId);
+  if (review && reviewRow.project_task_id != null) {
+    const designTask = await db.one<Row>(`select kind from project_tasks where id = $1`, [
+      String(reviewRow.project_task_id),
+    ]);
+    if (designTask && String(designTask.kind) === "design") {
+      await setDesignTicketStatus(
+        db,
+        String(reviewRow.project_task_id),
+        review.status === "handed_off" ? "done" : review.awaitingGate ? "in_review" : "in_progress",
+      );
+    }
+  }
   return { ok: true, review: review ?? undefined };
 }

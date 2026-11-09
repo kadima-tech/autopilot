@@ -26,7 +26,6 @@ export function ProjectsView({ state }: { state: UiState }) {
         state={state}
         project={project}
         initialTab={state.projectDetailTab ?? "overview"}
-        focusReviewId={state.designReviewFocusId ?? null}
       />
     );
   }

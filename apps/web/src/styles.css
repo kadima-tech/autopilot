@@ -3420,3 +3420,78 @@ a.pr-link:hover { text-decoration: underline; }
   .design-stage-rail { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .design-review-layout { grid-template-columns: 1fr; }
 }
+
+/* Design tickets and the feature-scoped design panels. */
+.board-card-meta .board-kind { font-size: 9px; }
+.board-kind.design { color: var(--violet, #c4a7ff); border-color: #3a2f4d; background: #1d1826; }
+.design-surface-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.design-surface-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.design-surface-metric-value { font-size: 20px; font-weight: 650; }
+.design-surface-metric-label { color: var(--faint); font-size: 10.5px; }
+.design-surface-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 13px;
+  border: 1px solid var(--line-soft);
+  border-radius: 9px;
+  background: rgba(18, 19, 22, 0.72);
+}
+.design-surface-empty.compact { padding: 14px; }
+.design-system-home { border-style: dashed; }
+.design-ticket-panel,
+.design-feature-panel { gap: 10px; }
+.design-ticket-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.design-ticket-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.design-gate-banner { margin: 0; }
+.design-needs-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.design-feature-setup {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.design-feature-setup .field { min-width: 160px; }
+.design-linked-ticket {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+.design-linked-ticket:hover { border-color: var(--accent-dim); }
+.design-linked-ticket-main { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.design-linked-ticket-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.design-pinned-spec { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line-soft); }
+.design-pinned-spec-body { max-height: 460px; overflow: auto; padding-right: 4px; }
+.design-dialog-section { display: flex; flex-direction: column; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line-soft); }
+.design-dialog-context { display: flex; flex-direction: column; gap: 8px; }

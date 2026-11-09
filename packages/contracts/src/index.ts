@@ -1,7 +1,13 @@
 import { z } from "zod";
 
 export * from "./pr-skill";
-import { DesignGate, DesignOutputMode, DesignStage } from "./design-review";
+import {
+  DesignGate,
+  DesignIntent,
+  DesignOutputMode,
+  DesignReviewStatus,
+  DesignStage,
+} from "./design-review";
 
 export const Id = z.string().min(1);
 export const Risk = z.enum(["low", "medium", "high", "critical"]);
@@ -41,6 +47,24 @@ export const ProjectTaskStatus = z.enum([
   "cancelled",
 ]);
 export type ProjectTaskStatus = z.infer<typeof ProjectTaskStatus>;
+
+/**
+ * A ticket's board identity.
+ *
+ * `feature` is an ordinary planning/implementation ticket. `design` is a real
+ * ticket too: it uses the same statuses, columns, drag, filter and sync path,
+ * but its stage work is the fixed five-stage design loop. A design ticket is
+ * always linked to the feature ticket it serves.
+ */
+export const ProjectTaskKind = z.enum(["feature", "design"]);
+export type ProjectTaskKind = z.infer<typeof ProjectTaskKind>;
+
+export const PROJECT_TASK_KINDS: ProjectTaskKind[] = ["feature", "design"];
+
+export const PROJECT_TASK_KIND_LABELS: Record<ProjectTaskKind, string> = {
+  feature: "Feature",
+  design: "Design",
+};
 
 /** Board columns, in the order they are rendered. */
 export const PROJECT_TASK_STATUSES: ProjectTaskStatus[] = [
@@ -884,6 +908,27 @@ export const CommandPayloads = {
     title: z.string().min(1, "Title is required"),
     objective: z.string().default(""),
     status: ProjectTaskStatus.default("backlog"),
+    /**
+     * Ordinary feature tickets are the norm. A design ticket is normally
+     * created by the Needs design flag; accepting the kind here keeps imports
+     * and tests able to create one explicitly.
+     */
+    kind: ProjectTaskKind.default("feature"),
+    /** Default-off; setting it creates/links exactly one design ticket. */
+    needsDesign: z.boolean().default(false),
+    designIntent: DesignIntent.optional(),
+    designMode: DesignOutputMode.optional(),
+    designPackId: z.string().trim().min(1).optional(),
+    /** Facts used to pre-fill an iteration brief. */
+    designContext: z
+      .object({
+        route: z.string().default(""),
+        components: z.array(z.string()).default([]),
+        screens: z.array(z.string()).default([]),
+        patterns: z.array(z.string()).default([]),
+        evidence: z.string().default(""),
+      })
+      .optional(),
     /** Optional external tracker identity, for Linear/GitHub Issues sync. */
     externalSource: z.string().optional(),
     externalId: z.string().optional(),
@@ -901,6 +946,24 @@ export const CommandPayloads = {
     title: z.string().min(1).optional(),
     objective: z.string().optional(),
     status: ProjectTaskStatus.optional(),
+    /**
+     * Toggling this on a feature ticket creates or links one design ticket;
+     * toggling it off before any stage work removes that ticket without an
+     * orphan. Once design work has started the flag cannot silently delete it.
+     */
+    needsDesign: z.boolean().optional(),
+    designIntent: DesignIntent.optional(),
+    designMode: DesignOutputMode.optional(),
+    designPackId: z.string().trim().min(1).nullable().optional(),
+    designContext: z
+      .object({
+        route: z.string().default(""),
+        components: z.array(z.string()).default([]),
+        screens: z.array(z.string()).default([]),
+        patterns: z.array(z.string()).default([]),
+        evidence: z.string().default(""),
+      })
+      .optional(),
     externalSource: z.string().optional(),
     externalId: z.string().optional(),
     externalIdentifier: z.string().optional(),
@@ -973,17 +1036,20 @@ export const CommandPayloads = {
     projectIds: z.array(Id).optional(),
   }),
   /**
-   * Design review v1.
+   * Design review v1 entry point (kept for compatibility).
    *
-   * A review is a versioned control-plane record, not a board item. Starting
-   * one never starts a worker; handoff creates exactly one planning ticket.
+   * Design is now feature-scoped: starting from a feature ticket resolves to
+   * that ticket's one design ticket/review. Starting without a ticket is
+   * rejected because project-level reviews are migrated to design tickets.
    */
   "design.review.start": z.object({
     projectId: Id,
+    /** The feature ticket the design serves. */
     projectTaskId: Id.optional(),
     title: z.string().trim().min(1, "A review title is required").max(300),
     brief: z.string().trim().min(1, "A design brief is required").max(60000),
     mode: DesignOutputMode,
+    intent: DesignIntent.default("new_feature"),
     /** Omitted means the built-in stage prompts. */
     packId: z.string().trim().min(1).optional(),
   }),
@@ -1012,6 +1078,19 @@ export const CommandPayloads = {
     /** Required for G2; must be an id declared by the directions version. */
     directionId: z.string().trim().min(1).optional(),
     note: z.string().max(4000).default(""),
+  }),
+  /**
+   * Start (or continue) the design loop owned by a design ticket.
+   *
+   * This is an explicit human action, like starting a worker. It runs the next
+   * runnable stage, moves the design ticket to in_progress/in_review and never
+   * creates a workstream or a run. When a gate is pending the command refuses
+   * until the gate is decided.
+   */
+  "design.ticket.start": z.object({
+    taskId: Id,
+    harness: z.string().trim().min(1).optional(),
+    notes: z.string().max(20000).default(""),
   }),
   "app.settings.update": z.object({
     autoUpdate: z.boolean().optional(),
@@ -1184,6 +1263,52 @@ export interface ProjectTaskWorkstreamView {
   resultDiffstat: { files: number; additions: number; deletions: number } | null;
 }
 
+/** The design ticket linked from a feature ticket. */
+export interface ProjectTaskDesignLink {
+  id: string;
+  title: string;
+  status: ProjectTaskStatus;
+  stage: DesignStage | null;
+  awaitingGate: DesignGate | null;
+  intent: DesignIntent | null;
+  mode: DesignOutputMode | null;
+}
+
+/**
+ * The design loop state shown on a design ticket.
+ *
+ * This is derived from the one design review attached to the ticket, so the
+ * board, the ticket page and the project Design index cannot disagree.
+ */
+export interface ProjectTaskDesignView {
+  reviewId: string;
+  intent: DesignIntent;
+  mode: DesignOutputMode;
+  packId: string | null;
+  stage: DesignStage;
+  awaitingGate: DesignGate | null;
+  status: DesignReviewStatus;
+  pinnedSpecVersionId: string | null;
+  featureTaskId: string | null;
+  featureTaskTitle: string | null;
+}
+
+/** The G3-pinned spec attached to the implementation ticket. */
+export interface ProjectTaskDesignSpecSummary {
+  reviewId: string;
+  versionId: string;
+  version: number;
+  title: string;
+  mode: DesignOutputMode;
+  directionId: string | null;
+  attachedAt: string;
+}
+
+export interface ProjectTaskDesignSpec extends ProjectTaskDesignSpecSummary {
+  /** Full artifact body; read with the ticket, not with every board card. */
+  body: string;
+}
+
 /**
  * A planning task as the kanban board reads it.
  *
@@ -1199,6 +1324,19 @@ export interface ProjectTaskView {
   objective: string;
   status: ProjectTaskStatus;
   sortOrder: number;
+  /** Feature (ordinary work) or design (the optional design loop). */
+  kind: ProjectTaskKind;
+  /** Default-off flag on a feature ticket. It creates/link one design ticket. */
+  needsDesign: boolean;
+  /** The feature/implementation ticket a design ticket serves. */
+  designForTaskId: string | null;
+  designForTaskTitle: string | null;
+  /** The design ticket linked to a feature ticket, when one exists. */
+  designTicket: ProjectTaskDesignLink | null;
+  /** Present only on a design ticket. */
+  design: ProjectTaskDesignView | null;
+  /** Present on the implementation ticket once G3 pins a spec. */
+  designSpec: ProjectTaskDesignSpec | null;
   externalSource: string | null;
   externalId: string | null;
   /** Human-facing ticket key from the provider, e.g. "ENG-123". */
@@ -1251,11 +1389,15 @@ export interface ProjectTaskView {
 /**
  * What a board card renders.
  *
- * The objective is often kilobytes (imported tickets carry whole descriptions),
- * and a planner can hold thousands of tasks — so it is fetched with the task
- * itself, when one is opened, not with every card.
+ * The objective and the pinned spec body are often kilobytes (imported tickets
+ * carry whole descriptions), and a planner can hold thousands of tasks — so
+ * they are fetched with the task itself, when one is opened, not with every
+ * card.
  */
-export type ProjectTaskSummary = Omit<ProjectTaskView, "objective">;
+export type ProjectTaskSummary = Omit<ProjectTaskView, "objective" | "designSpec"> & {
+  /** Pinned spec metadata, without the (potentially large) artifact body. */
+  designSpecSummary: ProjectTaskDesignSpecSummary | null;
+};
 
 /**
  * Why a planning task's status is where it is.

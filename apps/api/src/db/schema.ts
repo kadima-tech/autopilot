@@ -78,6 +78,22 @@ create table if not exists project_tasks (
   objective         text not null default '',
   status            text not null default 'backlog',
   sort_order        integer not null default 0,
+  -- A design ticket is the same board item with a different kind. It uses the
+  -- same statuses and columns; its stage state lives in design_reviews.
+  kind              text not null default 'feature',
+  -- Default-off flag on a feature ticket. Setting it creates/links one design
+  -- ticket; clearing it before any design work started removes that ticket.
+  needs_design      boolean not null default false,
+  -- A design ticket points at the feature/implementation ticket it serves.
+  design_for_task_id text references project_tasks(id) on delete set null,
+  design_intent     text,
+  design_mode       text,
+  design_pack_id    text,
+  -- On the implementation ticket: the exact G3-pinned spec attached to it.
+  -- Plain text because design_versions/design_reviews are created below this
+  -- table; the ownership rules are enforced by the design flow.
+  design_spec_version_id text,
+  design_spec_review_id  text,
   -- External tracker identity (Linear, GitHub Issues). Kept nullable on the
   -- same row so a sync adopts this task instead of duplicating it.
   external_source   text,
@@ -351,13 +367,18 @@ create table if not exists planning_actions (
  unique(conversation_id,request_key)
 );
 
--- Design reviews are project-level records, optionally attached to one
--- planning ticket. They are deliberately not a board column and they never
--- change the ticket's status: the review owns its own stages and gates.
+-- Design reviews belong to one design ticket. They are deliberately not a
+-- board column and they never change a ticket's status by themselves: the ticket
+-- owns board state, the review owns stages, versions and gates.
 create table if not exists design_reviews (
   id                       text primary key,
   project_id               text not null references projects(id) on delete cascade,
+  -- The design ticket that owns this review.
   project_task_id          text references project_tasks(id) on delete set null,
+  -- The feature/implementation ticket this design serves.
+  design_for_task_id       text references project_tasks(id) on delete set null,
+  intent                   text not null default 'new_feature',
+  context                  jsonb not null default '{}'::jsonb,
   title                    text not null,
   brief                    text not null,
   mode                     text not null,
@@ -603,4 +624,25 @@ export const MIGRATIONS: string[] = [
   `create index if not exists design_gate_review_idx on design_gate_decisions (review_id, gate, created_at)`,
   `create unique index if not exists design_gate_approved_idx
      on design_gate_decisions (review_id, gate) where decision = 'approved'`,
+  // Design work became feature-scoped: a real design ticket is linked to the
+  // feature/implementation ticket it serves, and the review is owned by that
+  // design ticket. Everything is additive so a v1 project-level review can be
+  // backfilled into a design ticket at boot (see design-tickets.ts).
+  `alter table project_tasks add column if not exists kind text not null default 'feature'`,
+  `alter table project_tasks add column if not exists needs_design boolean not null default false`,
+  `alter table project_tasks add column if not exists design_for_task_id text references project_tasks(id) on delete set null`,
+  `alter table project_tasks add column if not exists design_intent text`,
+  `alter table project_tasks add column if not exists design_mode text`,
+  `alter table project_tasks add column if not exists design_pack_id text`,
+  `alter table project_tasks add column if not exists design_spec_version_id text`,
+  `alter table project_tasks add column if not exists design_spec_review_id text`,
+  `alter table design_reviews add column if not exists design_for_task_id text references project_tasks(id) on delete set null`,
+  `alter table design_reviews add column if not exists intent text not null default 'new_feature'`,
+  `alter table design_reviews add column if not exists context jsonb not null default '{}'::jsonb`,
+  `create index if not exists design_reviews_feature_idx on design_reviews (design_for_task_id, updated_at desc)`,
+  `create index if not exists project_tasks_kind_idx on project_tasks (project_id, kind, status)`,
+  // Exactly one design ticket may serve a feature. The partial predicate keeps
+  // ordinary feature tickets (null link) out of the constraint.
+  `create unique index if not exists project_tasks_one_design_per_feature_idx
+     on project_tasks (design_for_task_id) where kind = 'design' and design_for_task_id is not null`,
 ];

@@ -146,12 +146,10 @@ export function ProjectDetail({
   state,
   project,
   initialTab = "overview",
-  focusReviewId = null,
 }: {
   state: UiState;
   project: ProjectView;
   initialTab?: ProjectDetailTab;
-  focusReviewId?: string | null;
 }) {
   const [tab, setTab] = useState<ProjectDetailTab>(initialTab);
   useEffect(() => {
@@ -482,7 +480,7 @@ export function ProjectDetail({
         ) : null}
 
         {tab === "design" ? (
-          <DesignSurface project={project} focusReviewId={focusReviewId} />
+          <DesignSurface state={state} project={project} />
         ) : null}
 
         {tab === "repositories" ? (
