@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { EventInput, StoredEvent, WorkstreamView } from "@autopilot/contracts";
-import { parseEvent } from "@autopilot/contracts";
+import { capEventPayload, capStoredEvent, parseEvent } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { refreshWorkstream } from "./projector";
@@ -23,7 +23,7 @@ export interface WorkstreamEventPage {
 const EVENT_COLUMNS = `seq, workstream_id, run_id, type, payload, actor_id, created_at`;
 
 function mapEventRow(row: Record<string, any>): StoredEvent {
-  return {
+  return capStoredEvent({
     seq: Number(row.seq),
     workstreamId: row.workstream_id,
     runId: row.run_id,
@@ -31,7 +31,21 @@ function mapEventRow(row: Record<string, any>): StoredEvent {
     payload: row.payload ?? {},
     actorId: row.actor_id,
     createdAt: toIso(row.created_at)!,
-  };
+  });
+}
+
+/**
+ * Parse and bound an event before it is written.
+ *
+ * The worker already caps what it sends, but the event log is also written by
+ * imports and by older workers, so the store is the one place every event goes
+ * through. Bounding here keeps a single huge tool result from becoming a large
+ * database row, a large SSE frame and a large browser object forever.
+ */
+function boundedEvent(input: EventInput): EventInput {
+  const event = parseEvent(input as { type: string; payload: unknown });
+  const payload = capEventPayload(event.type, event.payload as Record<string, unknown>);
+  return payload === event.payload ? event : ({ ...event, payload } as EventInput);
 }
 
 /**
@@ -72,7 +86,7 @@ export class EventStore {
 
   async append(workstreamId: string, inputs: EventInput[], actorId = "local-user"): Promise<StoredEvent[]> {
     const parsed = inputs.map((input) => ({
-      event: parseEvent(input as { type: string; payload: unknown }),
+      event: boundedEvent(input as EventInput),
       createdAt: input.createdAt ?? null,
     }));
     const stored: StoredEvent[] = [];
@@ -117,7 +131,7 @@ export class EventStore {
   /** Append without touching the projection (used for batched internal flows). */
   async appendRaw(workstreamId: string, inputs: EventInput[], actorId = "local-user"): Promise<StoredEvent[]> {
     const parsed = inputs.map((input) => ({
-      event: parseEvent(input as { type: string; payload: unknown }),
+      event: boundedEvent(input as EventInput),
       createdAt: input.createdAt ?? null,
     }));
     const stored: StoredEvent[] = [];

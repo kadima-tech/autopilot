@@ -597,6 +597,120 @@ export function parseEvent(input: { type: string; payload: unknown }): EventInpu
   return { type: input.type, payload: schema.parse(input.payload ?? {}) } as EventInput;
 }
 
+/**
+ * How much text each high-volume event field may carry.
+ *
+ * Agent output is arbitrary: a harness can print a build log, a full file or a
+ * multi-megabyte diff in one tool result. Keeping all of it is not useful — the
+ * timeline shows a line count for tool output and a collapsed preview for
+ * reasoning — and it is the fastest way to turn a long run into gigabytes of
+ * database rows, SSE frames and browser heap. The limits are generous enough to
+ * preserve what a person (or a follow-up turn) actually reads, while making one
+ * pathological event bounded.
+ */
+export const EVENT_TEXT_LIMITS: Record<string, Record<string, number>> = {
+  "task.created": { objective: 1_000_000 },
+  "workstream.created": { goal: 1_000_000 },
+  "user.message": { text: 1_000_000 },
+  "agent.message": { text: 256_000 },
+  "agent.thinking": { text: 32_000 },
+  "tool.call": { output: 64_000 },
+  "run.progress": { message: 8_000 },
+  "run.completed": { summary: 16_000 },
+  "run.cancelled": { reason: 8_000 },
+  "run.failed": { error: 16_000 },
+  "run.stalled": { reason: 8_000 },
+  "approval.requested": { title: 2_000, detail: 16_000 },
+  "test.result": { detail: 8_000 },
+  "change.requested": { body: 64_000 },
+  "change.failed": { error: 16_000 },
+};
+
+/** Deep strings in a tool call's arguments: file contents, patches, prompts. */
+const TOOL_ARGS_TEXT_LIMIT = 8_000;
+const TOOL_ARGS_TOTAL_LIMIT = 64_000;
+
+/**
+ * Cap a string while keeping both ends. Harness output usually starts with the
+ * command and ends with the failure, so a plain prefix cut hides the reason the
+ * turn failed.
+ */
+export function capEventText(value: string, max: number): string {
+  if (value.length <= max) return value;
+  const omitted = value.length - max;
+  const head = Math.floor(max * 0.7);
+  const tail = Math.max(0, max - head);
+  return `${value.slice(0, head)}\n… [${omitted} characters truncated] …\n${tail ? value.slice(-tail) : ""}`;
+}
+
+function capDeepStrings(value: unknown, max: number, depth = 0): unknown {
+  if (typeof value === "string") return capEventText(value, max);
+  if (Array.isArray(value)) return value.map((item) => capDeepStrings(item, max, depth + 1));
+  if (value && typeof value === "object" && depth < 6) {
+    const result: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      result[key] = capDeepStrings(item, max, depth + 1);
+    }
+    return result;
+  }
+  return value;
+}
+
+function capToolArgs(value: unknown): unknown {
+  if (!value || typeof value !== "object") return value;
+  // Most tool calls have tiny arguments. If the whole object already fits in a
+  // single string's allowance, every string inside it does too.
+  if (JSON.stringify(value).length <= TOOL_ARGS_TEXT_LIMIT) return value;
+  const capped = capDeepStrings(value, TOOL_ARGS_TEXT_LIMIT) as Record<string, unknown>;
+  // A tool call with thousands of small fields can still be large. Keep the
+  // shape (the UI does not render arguments) but do not carry an unbounded blob.
+  if (JSON.stringify(capped).length <= TOOL_ARGS_TOTAL_LIMIT) return capped;
+  return { truncated: true, keys: Object.keys(capped).slice(0, 20) };
+}
+
+/**
+ * Bound an event payload before it is stored, streamed or rendered.
+ *
+ * Returns the original object when nothing needed cutting, so the common path
+ * does not allocate. This is deliberately applied at every boundary (worker,
+ * event store, replay) rather than only in the UI: an old database row and a
+ * reconnecting client must see the same bounded record.
+ */
+export function capEventPayload(
+  type: string,
+  payload: Record<string, unknown>,
+): Record<string, unknown> {
+  const limits = EVENT_TEXT_LIMITS[type];
+  const tool = type === "tool.call";
+  if (!limits && !tool) return payload;
+
+  let changed = false;
+  const next: Record<string, unknown> = { ...payload };
+  for (const [field, max] of Object.entries(limits ?? {})) {
+    const value = next[field];
+    if (typeof value !== "string") continue;
+    const capped = capEventText(value, max);
+    if (capped !== value) {
+      next[field] = capped;
+      changed = true;
+    }
+  }
+  if (tool && next.args !== undefined) {
+    const cappedArgs = capToolArgs(next.args);
+    if (cappedArgs !== next.args) {
+      next.args = cappedArgs;
+      changed = true;
+    }
+  }
+  return changed ? next : payload;
+}
+
+/** The same bound applied to an already-stored event (for replay and history). */
+export function capStoredEvent(event: StoredEvent): StoredEvent {
+  const payload = capEventPayload(event.type, event.payload);
+  return payload === event.payload ? event : { ...event, payload };
+}
+
 /* ------------------------------------------------------------------ */
 /* Commands                                                            */
 /* ------------------------------------------------------------------ */

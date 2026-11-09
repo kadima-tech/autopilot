@@ -12,6 +12,7 @@ import { detectConfigCandidates, detectHarnesses, harnessSignature, recordVerifi
 import { detectOpenShell, sandboxSignature } from "./openshell";
 import { installOpenShell } from "./openshell-install";
 import { attachUsage, detectInstances, instanceSignature } from "./usage";
+import { capEventPayload } from "@autopilot/contracts";
 import type { DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessInstance } from "@autopilot/contracts";
 
 const CONTROL_URL = process.env.CONTROL_URL ?? "ws://127.0.0.1:3001/api/worker";
@@ -62,7 +63,10 @@ async function handleLease(msg: any) {
   }, HEARTBEAT_MS);
 
   const emit = (type: string, payload: Record<string, unknown>) => {
-    send({ type: "event", runId, leaseId, epoch, event: { type, payload } });
+    // Bound the payload before it crosses the socket: a harness can put a whole
+    // build log or file into one tool result, and serialising that twice (once
+    // here, once in the control plane) is avoidable memory pressure.
+    send({ type: "event", runId, leaseId, epoch, event: { type, payload: capEventPayload(type, payload) } });
   };
 
   log(`lease ${runId} adapter=${adapter} worktree=${workspace?.path || "(none)"}`);

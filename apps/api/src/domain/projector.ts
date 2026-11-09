@@ -54,6 +54,28 @@ const emptyStats = (): WorkstreamStats => ({
 });
 
 /**
+ * Events the projection can ignore.
+ *
+ * `project()` only reads lifecycle events. Agent output — messages, reasoning,
+ * tool calls and images — is stream-only and can dwarf everything else in a
+ * workstream's log. `refreshWorkstream` used to select the whole log and hand it
+ * to `project()`, so one projected event re-read (and re-allocated) every token
+ * and tool result the run had ever emitted. Filtering in SQL keeps a refresh
+ * proportional to the number of state changes, not the size of the transcript.
+ *
+ * Progress events are projected only for their step counters, matching
+ * `affectsProjection` in the store.
+ */
+export const PROJECTION_EVENT_FILTER = `type not in (
+          'agent.message', 'agent.thinking', 'agent.image', 'tool.call', 'user.message'
+        )
+        and (
+          type <> 'run.progress'
+          or payload->>'step' is not null
+          or payload->>'total' is not null
+        )`;
+
+/**
  * The projector is a pure fold over the event log. Both the live path and a
  * full rebuild call this same function, which is what makes "the sidebar is
  * derived state" true rather than aspirational.
@@ -278,7 +300,10 @@ export async function refreshWorkstream(db: Db, workstreamId: string) {
   const events = await db.rows<StoredEvent>(
     `select seq, workstream_id as "workstreamId", run_id as "runId", type, payload,
             actor_id as "actorId", created_at as "createdAt"
-       from events where workstream_id = $1 order by seq asc`,
+       from events
+      where workstream_id = $1
+        and ${PROJECTION_EVENT_FILTER}
+      order by seq asc`,
     [workstreamId],
   );
 

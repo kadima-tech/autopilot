@@ -799,6 +799,21 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return rows.map((r) => ({ ...r, expires_at: toIso(r.expires_at), created_at: toIso(r.created_at) }));
   });
 
+  /**
+   * The control plane's own memory, for answering "why is Autopilot using so
+   * much?" with a number instead of a guess. `busListeners` catches a leaked
+   * SSE connection: every open event stream owns one listener, so a count that
+   * keeps climbing while no tab is open is the signal.
+   */
+  app.get("/api/debug/memory", async () => {
+    const usage = process.memoryUsage();
+    return {
+      ...usage,
+      uptimeSeconds: Math.round(process.uptime()),
+      busListeners: store.bus.listenerCount("message"),
+    };
+  });
+
   app.get("/api/debug/projection/:id", async (req: FastifyRequest<{ Params: { id: string } }>) => {
     const events = await store.forWorkstream(req.params.id, 0);
     return { workstream: await loadWorkstreamView(db, req.params.id), eventCount: events.length };

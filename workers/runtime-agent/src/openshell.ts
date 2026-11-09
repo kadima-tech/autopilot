@@ -20,6 +20,7 @@ import os from "node:os";
 import path from "node:path";
 import type { DetectedSandbox } from "@autopilot/contracts";
 import type { AdapterContext } from "./adapters/types";
+import { appendLineChunk, appendTail } from "./buffers";
 
 /**
  * NVIDIA OpenShell integration.
@@ -471,14 +472,11 @@ function spawnStreaming(binary: string, args: string[], options: {
     }, options.timeoutMs);
 
     child.stdout.on("data", (chunk: Buffer) => {
-      buffer += chunk.toString("utf8");
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-      for (const line of lines) if (line.trim()) options.onLine?.(line);
+      buffer = appendLineChunk(buffer, chunk.toString("utf8"), (line) => options.onLine?.(line));
     });
     child.stderr.on("data", (chunk: Buffer) => {
       const text = chunk.toString("utf8");
-      stderr += text;
+      stderr = appendTail(stderr, text);
       options.onStderr?.(text);
     });
 

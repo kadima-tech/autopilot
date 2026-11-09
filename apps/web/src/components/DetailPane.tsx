@@ -24,6 +24,13 @@ import {
   type WorkstreamView,
 } from "@autopilot/contracts";
 import { attachmentUrl, fetchChangeRequest, postCommand, relativeTime } from "../lib/api";
+import {
+  ACTIVITY_WINDOW_STEP,
+  MAX_VISIBLE_ACTIVITY,
+  MAX_VISIBLE_GROUP_EVENTS,
+  hiddenActivityCount,
+  tailWindow,
+} from "../lib/activityWindow";
 import { changeRequestNoun, mostRestrictiveChange, reviewStateDetail, reviewStateLabel } from "../lib/change";
 import { mergeWorkstreamEvents } from "../lib/events";
 import { readyHarnesses } from "../lib/store";
@@ -152,6 +159,8 @@ export function DetailPane({
   const [historyHasOlder, setHistoryHasOlder] = useState(false);
   const [historyLoadingOlder, setHistoryLoadingOlder] = useState(false);
   const [historyVersion, setHistoryVersion] = useState(0);
+  /** How much of the loaded transcript is rendered; older rows are revealed on demand. */
+  const [activityLimit, setActivityLimit] = useState(MAX_VISIBLE_ACTIVITY);
   const historyRequestRef = useRef(0);
   const historyLoadingOlderRef = useRef(false);
   const stickToBottomRef = useRef(true);
@@ -170,6 +179,7 @@ export function DetailPane({
     setHistory([]);
     setHistoryHasOlder(false);
     setHistoryLoadingOlder(false);
+    setActivityLimit(MAX_VISIBLE_ACTIVITY);
     if (!workstreamId) return;
 
     fetchWorkstreamEventPage(workstreamId)
@@ -214,6 +224,9 @@ export function DetailPane({
         if (requestId !== historyRequestRef.current) return;
         setHistory((current) => prependOlderEvents(current, page.events));
         setHistoryHasOlder(page.hasMore);
+        // An explicit "load earlier" is a request to read that page, so widen
+        // the render window by what arrived instead of hiding it behind the cap.
+        setActivityLimit((limit) => limit + page.events.length);
       })
       .catch(() => {
         // Keep hasMore so the button (or scrolling up again) can retry.
@@ -239,6 +252,18 @@ export function DetailPane({
   // render keeps each streaming update as a cheap append instead of a new row.
   const runStreaming = workstream?.status === "running" || workstream?.status === "queued";
   const timeline = useMemo(() => condenseActivity(events, runStreaming), [events, runStreaming]);
+  // A long transcript is kept in memory for paging but only the newest window is
+  // mounted. This bounds React rows and, importantly, the screenshots the
+  // browser decodes for inline galleries.
+  const visibleTimeline = useMemo(() => tailWindow(timeline, activityLimit), [timeline, activityLimit]);
+  const hiddenTimeline = hiddenActivityCount(timeline.length, visibleTimeline.length);
+  const revealEarlier = () => {
+    if (hiddenTimeline > 0) {
+      setActivityLimit((limit) => limit + ACTIVITY_WINDOW_STEP);
+      return;
+    }
+    void loadOlder();
+  };
   // The first task is the prompt the workstream started with. Later task rows
   // are follow-ups whose text is already in a user.message.
   const firstTaskSeq = useMemo(() => firstTaskPromptSeq(events), [events]);
@@ -818,18 +843,26 @@ export function DetailPane({
 
         {tab === "activity" && (
           <div className="timeline">
-            {(historyHasOlder || historyLoadingOlder) && (
+            {(hiddenTimeline > 0 || historyHasOlder || historyLoadingOlder) && (
               <button
                 className="timeline-older"
-                disabled={historyLoadingOlder}
-                onClick={() => void loadOlder()}
-                title="Fetch the previous page of this workstream's event history"
+                disabled={historyLoadingOlder && hiddenTimeline === 0}
+                onClick={revealEarlier}
+                title={
+                  hiddenTimeline > 0
+                    ? "Render the next older part of this transcript"
+                    : "Fetch the previous page of this workstream's event history"
+                }
               >
-                {historyLoadingOlder ? "Loading earlier activity…" : "Load earlier activity"}
+                {hiddenTimeline > 0
+                  ? `Show ${Math.min(ACTIVITY_WINDOW_STEP, hiddenTimeline)} earlier`
+                  : historyLoadingOlder
+                    ? "Loading earlier activity…"
+                    : "Load earlier activity"}
               </button>
             )}
             {events.length === 0 && <div className="hint">Waiting for the first event…</div>}
-            {timeline.map((item) =>
+            {visibleTimeline.map((item) =>
               item.kind === "event" ? (
                 <TimelineRow
                   key={item.event.seq}
@@ -1307,6 +1340,8 @@ function ActivityGroupRow({
   const last = group.events[group.events.length - 1];
   const span = formatDuration(first.createdAt, last.createdAt);
   const summary = group.live ? "" : summarizeActivity(group.events);
+  const visibleEvents = tailWindow(group.events, MAX_VISIBLE_GROUP_EVENTS);
+  const hiddenEvents = hiddenActivityCount(group.events.length, visibleEvents.length);
 
   return (
     <div className="activity-group" data-live={group.live ? "true" : "false"}>
@@ -1344,7 +1379,12 @@ function ActivityGroupRow({
 
       {open && (
         <div className="activity-rows">
-          {group.events.map((event) => (
+          {hiddenEvents > 0 && (
+            <div className="hint">
+              {hiddenEvents} earlier action{hiddenEvents === 1 ? "" : "s"} not shown to keep this run light.
+            </div>
+          )}
+          {visibleEvents.map((event) => (
             <TimelineRow key={event.seq} event={event} />
           ))}
         </div>

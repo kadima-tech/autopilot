@@ -4,6 +4,7 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { composeAgentPrompt } from "@autopilot/contracts";
+import { appendLineChunk, appendTail } from "../buffers";
 import { openshellEnabled, runHarnessInOpenShell } from "../openshell";
 import type { AdapterContext, AdapterResult } from "./types";
 
@@ -175,16 +176,11 @@ export function runHarness(options: HarnessRunOptions): Promise<HarnessRunResult
     }, timeoutMs);
 
     child.stdout.on("data", (chunk: Buffer) => {
-      buffer += chunk.toString("utf8");
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-      for (const line of lines) {
-        if (line.trim()) options.onLine?.(line);
-      }
+      buffer = appendLineChunk(buffer, chunk.toString("utf8"), (line) => options.onLine?.(line));
     });
     child.stderr.on("data", (chunk: Buffer) => {
       const text = chunk.toString("utf8");
-      stderr += text;
+      stderr = appendTail(stderr, text);
       options.onStderr?.(text);
     });
 
