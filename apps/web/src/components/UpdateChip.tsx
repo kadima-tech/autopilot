@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { fetchSettings, fetchUpdates, postCommand, type UpdateStatus } from "../lib/api";
+import * as I from "./icons";
 
 function shortSha(sha: string): string {
   return sha ? sha.slice(0, 8) : "unknown";
@@ -73,8 +74,14 @@ export function UpdateChip() {
 
   return (
     <div className="update">
-      <button className="update-chip" onClick={() => setOpen((value) => !value)}>
-        {count} commit{count === 1 ? "" : "s"} behind
+      <button
+        className="update-chip"
+        onClick={() => setOpen((value) => !value)}
+        title={`${count} commit${count === 1 ? "" : "s"} behind`}
+        aria-label={`Update available: ${count} commit${count === 1 ? "" : "s"} behind`}
+        aria-expanded={open}
+      >
+        <I.IconRefresh size={13} />
       </button>
 
       {open ? (

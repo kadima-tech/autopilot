@@ -1,8 +1,7 @@
 export type DesktopCommand =
   | "new-task"
+  | "import-projects"
   | "search"
-  | "monitor"
-  | "focus"
   | "toggle-sidebar"
   | "attention";
 

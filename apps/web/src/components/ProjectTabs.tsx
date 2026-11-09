@@ -146,18 +146,11 @@ export function ProjectTabs({ state }: { state: UiState }) {
           data-active={activeFilterCount > 0}
           onClick={() => setFilterOpen((open) => !open)}
           title="Filter and organize project tabs"
+          aria-label="Filter projects"
+          aria-expanded={filterOpen}
         >
-          <I.IconLayers size={13} />
-          Projects
+          <I.IconFilter size={13} />
           {activeFilterCount > 0 && <span className="count attention">{visible.length}</span>}
-        </button>
-        <button
-          className="btn"
-          onClick={() => store.set({ importOpen: true })}
-          title="Import workspaces from Conductor"
-        >
-          <I.IconPlus size={13} />
-          Import
         </button>
       </div>
 

@@ -20,7 +20,6 @@ function sidebarState(overrides: Partial<UiState> = {}): UiState {
     selectedId: null,
     projectId: "all",
     projectFilters: { organizations: [], activeOnly: false, query: "" },
-    mode: "focus",
     groups: {
       needs_action: true,
       running: true,
@@ -52,4 +51,11 @@ test("Review & Merge is the first sidebar group", () => {
   assert.notEqual(review, -1, "the Review & Merge group should render");
   assert.notEqual(needsAction, -1, "the Needs Action group should render");
   assert.ok(review < needsAction, "Review & Merge should sit above Needs Action");
+});
+
+test("New task is created from the sidebar", () => {
+  const html = renderToStaticMarkup(createElement(Sidebar, { state: sidebarState(), workstreams: [] }));
+
+  assert.match(html, /sidebar-new-task/);
+  assert.match(html, />New task</);
 });
