@@ -1,0 +1,418 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { PGlite } from "@electric-sql/pglite";
+import { DESIGN_MODE_DEFINITIONS, DESIGN_SKILL_PACKS } from "@autopilot/contracts";
+import type { AppUpdater } from "./app-update";
+import { SCHEMA, MIGRATIONS } from "../db/schema";
+import type { Db } from "../db";
+import { CommandService } from "./commands";
+import { loadDesignReviewView, listDesignReviewSummaries } from "./design-review";
+import type { RepoManager } from "./repo-manager";
+import { EventStore } from "./store";
+
+async function makeDb(): Promise<{ db: Db; client: PGlite }> {
+  const client = new PGlite();
+  await client.waitReady;
+  const db = {
+    rows: async <T>(sql: string, params: unknown[] = []) =>
+      (await client.query(sql, params as any[])).rows as T[],
+    one: async <T>(sql: string, params: unknown[] = []) => {
+      const rows = (await client.query(sql, params as any[])).rows as T[];
+      return rows[0] ?? null;
+    },
+    exec: async (sql: string) => {
+      await client.exec(sql);
+    },
+    tx: async <T>(fn: (inner: Db) => Promise<T>) => fn(db as Db),
+    close: async () => {},
+  } as Db;
+  await db.exec(SCHEMA);
+  for (const migration of MIGRATIONS) await db.exec(migration);
+  return { db, client };
+}
+
+function fakeRepos(): RepoManager {
+  return {
+    ensureMirror: async () => "/tmp/autopilot-test/repo.git",
+    setRemote: async () => {},
+    createWorktree: async () => {},
+    homePath: (workstreamId: string) => `/tmp/autopilot-test/${workstreamId}`,
+    fetchBase: async () => ({ ref: "refs/heads/main" }),
+  } as unknown as RepoManager;
+}
+
+function service(db: Db): CommandService {
+  return new CommandService(db, new EventStore(db), fakeRepos(), {} as AppUpdater);
+}
+
+async function seed(
+  db: Db,
+  options: {
+    configuration?: Record<string, unknown>;
+    adapters?: string[];
+    withTask?: boolean;
+  } = {},
+): Promise<void> {
+  await db.rows(
+    `insert into projects (id, name, slug, configuration)
+     values ('proj_1','Checkout','checkout',$1::jsonb)`,
+    [JSON.stringify(options.configuration ?? {})],
+  );
+  if (options.withTask) {
+    await db.rows(
+      `insert into project_tasks (id, project_id, title, objective, status, sort_order)
+       values ('ptask_source','proj_1','Review the checkout empty state','Users need clearer next steps','backlog',0)`,
+    );
+  }
+  const adapters = options.adapters ?? ["claude"];
+  if (adapters.length > 0) {
+    await db.rows(
+      `insert into runtimes (id, name, status, token, capabilities)
+       values ('rt_1','test','online','token',$1::jsonb)`,
+      [
+        JSON.stringify({
+          adapters,
+          models: adapters.map((adapter) => `${adapter}/default`),
+          harnesses: adapters
+            .filter((adapter) => adapter !== "scripted")
+            .map((adapter) => ({ id: adapter, adapter, status: "ready" })),
+        }),
+      ],
+    );
+  }
+}
+
+async function start(
+  commands: CommandService,
+  extra: Record<string, unknown> = {},
+): Promise<Awaited<ReturnType<CommandService["execute"]>>> {
+  return commands.execute({
+    type: "design.review.start",
+    payload: {
+      projectId: "proj_1",
+      title: "Design the checkout review surface",
+      brief: [
+        "# Checkout review",
+        "",
+        "## Problem",
+        "The checkout has no shared place to review a proposed design before implementation.",
+        "",
+        "## Success criteria",
+        "- A reviewer can approve a brief, choose a direction and pin a spec.",
+        "",
+        "## Non-goals",
+        "- No multi-reviewer approvals.",
+      ].join("\n"),
+      mode: "annotated-spec",
+      ...extra,
+    },
+  } as any);
+}
+
+async function run(
+  commands: CommandService,
+  reviewId: string,
+  stage: string,
+  extra: Record<string, unknown> = {},
+): Promise<Awaited<ReturnType<CommandService["execute"]>>> {
+  return commands.execute({
+    type: "design.stage.run",
+    payload: { reviewId, stage, notes: "", ...extra },
+  } as any);
+}
+
+async function gate(
+  commands: CommandService,
+  reviewId: string,
+  gateId: string,
+  versionId: string,
+  extra: Record<string, unknown> = {},
+): Promise<Awaited<ReturnType<CommandService["execute"]>>> {
+  return commands.execute({
+    type: "design.gate.decide",
+    payload: { reviewId, gate: gateId, decision: "approved", versionId, note: "", ...extra },
+  } as any);
+}
+
+function versionOf(result: Awaited<ReturnType<CommandService["execute"]>>): any {
+  assert.equal(result.ok, true, result.error);
+  return (result.result as any)?.version;
+}
+
+function reviewOf(result: Awaited<ReturnType<CommandService["execute"]>>): any {
+  assert.equal(result.ok, true, result.error);
+  return (result.result as any)?.review;
+}
+
+/** Start a review and take it through G1/G2 to a draft spec. */
+async function advanceToSpec(db: Db, commands: CommandService) {
+  const started = await start(commands);
+  const reviewId = String(reviewOf(started).id);
+  const brief = versionOf(await run(commands, reviewId, "brief"));
+  reviewOf(await gate(commands, reviewId, "g1", brief.id));
+  versionOf(await run(commands, reviewId, "critique"));
+  const directions = versionOf(await run(commands, reviewId, "directions"));
+  const directionId = directions.artifact.directions[0].id as string;
+  reviewOf(await gate(commands, reviewId, "g2", directions.id, { directionId }));
+  const spec = versionOf(await run(commands, reviewId, "spec"));
+  return { reviewId, brief, directions, directionId, spec };
+}
+
+test("the three human gates enforce stage order and hand off exactly one ticket", async (t) => {
+  const { db, client } = await makeDb();
+  t.after(async () => client.close());
+  await seed(db, { withTask: true });
+  const commands = service(db);
+
+  const started = await start(commands, { projectTaskId: "ptask_source" });
+  const review = reviewOf(started);
+  assert.equal(review.projectTaskId, "ptask_source");
+  assert.equal(review.status, "in_progress");
+  assert.equal(review.stage, "brief");
+  assert.equal(review.awaitingGate, null);
+
+  const g2Early = await gate(commands, review.id, "g2", "missing");
+  assert.equal(g2Early.ok, false);
+  assert.match(g2Early.error ?? "", /G2 is not the pending gate/);
+
+  const brief = versionOf(await run(commands, review.id, "brief"));
+  assert.equal(brief.stage, "brief");
+  assert.equal(brief.version, 1);
+  assert.equal(brief.status, "draft");
+  assert.equal(reviewOf(await gate(commands, review.id, "g1", brief.id)).stage, "critique");
+
+  const g1Again = await gate(commands, review.id, "g1", brief.id);
+  assert.equal(g1Again.ok, false);
+
+  versionOf(await run(commands, review.id, "critique"));
+  const directions = versionOf(await run(commands, review.id, "directions"));
+  const rerunCritique = await run(commands, review.id, "critique");
+  assert.equal(rerunCritique.ok, true, "Critique can be re-run before G2");
+
+  const noChoice = await gate(commands, review.id, "g2", directions.id);
+  assert.equal(noChoice.ok, false);
+  assert.match(noChoice.error ?? "", /requires choosing one direction/);
+
+  const directionId = directions.artifact.directions[0].id as string;
+  const g2 = reviewOf(await gate(commands, review.id, "g2", directions.id, { directionId }));
+  assert.equal(g2.stage, "spec");
+  assert.equal(g2.chosenDirectionId, directionId);
+
+  const spec = versionOf(await run(commands, review.id, "spec"));
+  assert.equal(spec.artifact.format, "markdown");
+  const g3 = reviewOf(await gate(commands, review.id, "g3", spec.id));
+  assert.equal(g3.status, "approved");
+  assert.equal(g3.pinnedSpecVersionId, spec.id);
+
+  const handoff = await run(commands, review.id, "handoff");
+  const handedOff = reviewOf(handoff);
+  assert.equal(handedOff.status, "handed_off");
+  assert.ok(handedOff.handoffProjectTaskId);
+  assert.match(handedOff.pinnedSpec.artifact.body, /Pin/);
+
+  const again = await run(commands, review.id, "handoff");
+  assert.equal(again.ok, false);
+  assert.match(again.error ?? "", /already been handed off|handed off/i);
+
+  const ticketRows = await db.rows(`select id, status, title, objective from project_tasks order by created_at asc`);
+  assert.equal(ticketRows.length, 2);
+  const source = ticketRows.find((row: any) => row.id === "ptask_source");
+  assert.equal(source?.status, "backlog", "the review must not change the source ticket status");
+  const implementation = ticketRows.find((row: any) => row.id === handedOff.handoffProjectTaskId);
+  assert.equal(implementation?.status, "backlog");
+  assert.match(String(implementation?.title), /Implement design/);
+  assert.match(String(implementation?.objective), /Pinned spec/);
+
+  const workstreams = await db.rows(`select id from workstreams`);
+  const runs = await db.rows(`select id from runs`);
+  assert.equal(workstreams.length, 0, "handoff must not start a worker");
+  assert.equal(runs.length, 0, "handoff must not start a worker");
+
+  const approved = handedOff.gates.filter((entry: any) => entry.decision === "approved");
+  assert.deepEqual(
+    approved.map((entry: any) => entry.gate).sort(),
+    ["g1", "g2", "g3"],
+  );
+});
+
+test("re-running a stage creates a new version and leaves the G3 pin immutable", async (t) => {
+  const { db, client } = await makeDb();
+  t.after(async () => client.close());
+  await seed(db);
+  const commands = service(db);
+
+  const { reviewId, spec } = await advanceToSpec(db, commands);
+  const pinned = reviewOf(await gate(commands, reviewId, "g3", spec.id));
+  assert.equal(pinned.pinnedSpecVersionId, spec.id);
+
+  const draft = versionOf(await run(commands, reviewId, "spec"));
+  assert.equal(draft.version, 2);
+  assert.equal(draft.status, "draft");
+  assert.notEqual(draft.id, spec.id);
+
+  const afterDraft = await loadDesignReviewView(db, reviewId);
+  assert.equal(afterDraft?.pinnedSpecVersionId, spec.id);
+  assert.equal(afterDraft?.pinnedSpec?.version, 1);
+  assert.equal(afterDraft?.pinnedSpec?.artifact.body, spec.artifact.body, "the approved artifact must not be edited");
+  assert.equal(afterDraft?.stageVersions.spec.length, 2);
+  assert.deepEqual(
+    afterDraft?.stageVersions.spec.map((version) => `${version.version}:${version.status}`),
+    ["1:approved", "2:draft"],
+  );
+
+  const handoff = reviewOf(await run(commands, reviewId, "handoff"));
+  const handoffVersion = handoff.versions.find((version: any) => version.stage === "handoff");
+  assert.equal(handoffVersion.artifact.meta.pinnedSpecVersionId, spec.id);
+  const ticket = await db.one<any>(`select objective from project_tasks where id = $1`, [
+    handoff.handoffProjectTaskId,
+  ]);
+  assert.match(String(ticket?.objective), /version 1/);
+});
+
+test("modes and harnesses are offered only when a ready, allowed harness qualifies", async (t) => {
+  const { db, client } = await makeDb();
+  t.after(async () => client.close());
+  await seed(db, { adapters: [] });
+  const commands = service(db);
+
+  const noHarness = await start(commands);
+  assert.equal(noHarness.ok, false);
+  assert.match(noHarness.error ?? "", /No harness is detected|Cannot start/);
+  assert.equal((await db.rows(`select id from design_reviews`)).length, 0);
+
+  const image = await start(commands, { mode: "generated-image" });
+  assert.equal(image.ok, false);
+  assert.match(image.error ?? "", /images|generated/i);
+  assert.equal((await db.rows(`select id from design_reviews`)).length, 0);
+
+  await db.rows(
+    `insert into runtimes (id, name, status, token, capabilities)
+     values ('rt_2','test-2','online','token',$1::jsonb)`,
+    [
+      JSON.stringify({
+        adapters: ["claude", "codex"],
+        models: ["claude/default", "codex/default"],
+        harnesses: [
+          { id: "claude", adapter: "claude", status: "ready" },
+          { id: "codex", adapter: "codex", status: "ready" },
+        ],
+      }),
+    ],
+  );
+  await db.rows(`update projects set configuration = $1::jsonb where id = 'proj_1'`, [
+    JSON.stringify({ allowedHarnesses: ["claude", "codex"], defaultHarness: "codex" }),
+  ]);
+
+  const { loadDesignCapabilities } = await import("./design-review");
+  const capabilities = await loadDesignCapabilities(db, "proj_1");
+  assert.equal(capabilities.modes.find((mode) => mode.id === "annotated-spec")?.available, true);
+  assert.equal(capabilities.modes.find((mode) => mode.id === "html-prototype")?.available, true);
+  const imageMode = capabilities.modes.find((mode) => mode.id === "generated-image");
+  assert.equal(imageMode?.available, false);
+  assert.match(imageMode?.reason ?? "", /No configured harness can generate images/);
+  assert.deepEqual(
+    capabilities.modes.find((mode) => mode.id === "annotated-spec")?.qualifiedHarnesses.map((h) => h.adapter).sort(),
+    ["claude", "codex"],
+  );
+
+  const started = await start(commands);
+  const reviewId = String(reviewOf(started).id);
+  const codexBrief = versionOf(await run(commands, reviewId, "brief"));
+  assert.equal(codexBrief.harness, "codex");
+  assert.match(codexBrief.harnessReason, /Project default harness Codex/);
+
+  const claudeBrief = versionOf(await run(commands, reviewId, "brief", { harness: "claude" }));
+  assert.equal(claudeBrief.harness, "claude");
+  assert.match(claudeBrief.harnessReason, /User override/);
+  reviewOf(await gate(commands, reviewId, "g1", claudeBrief.id));
+
+  const badOverride = await run(commands, reviewId, "critique", { harness: "grok" });
+  assert.equal(badOverride.ok, false);
+  assert.match(badOverride.error ?? "", /not a qualified design harness/);
+  assert.equal(
+    (await db.rows(`select id from design_versions where stage = 'critique'`)).length,
+    0,
+  );
+
+  // The next review still asks for a mode nobody can produce.
+  const unavailable = await start(commands, { mode: "generated-image" });
+  assert.equal(unavailable.ok, false);
+  assert.match(unavailable.error ?? "", /No configured harness can generate images/);
+});
+
+test("unregistered and unrunnable packs are never faked", async (t) => {
+  const { db, client } = await makeDb();
+  t.after(async () => client.close());
+  await seed(db);
+  const commands = service(db);
+
+  const { loadDesignCapabilities } = await import("./design-review");
+  const capabilities = await loadDesignCapabilities(db, "proj_1");
+  const elephant = capabilities.packs.find((pack) => pack.id === "elephant-goldfish");
+  const shotgun = capabilities.packs.find((pack) => pack.id === "design-shotgun");
+  const imagePack = capabilities.packs.find((pack) => pack.id === "image-explorations");
+  assert.equal(elephant?.available, true);
+  assert.equal(shotgun?.available, true);
+  assert.equal(imagePack?.available, false);
+  assert.match(imagePack?.reason ?? "", /images/i);
+  assert.deepEqual(
+    capabilities.packs.map((pack) => pack.registered),
+    DESIGN_SKILL_PACKS.map(() => true),
+  );
+
+  const unknown = await start(commands, { packId: "not-registered" });
+  assert.equal(unknown.ok, false);
+  assert.match(unknown.error ?? "", /not registered/);
+  assert.equal((await db.rows(`select id from design_reviews`)).length, 0);
+
+  const wrongMode = await start(commands, { packId: "image-explorations" });
+  assert.equal(wrongMode.ok, false);
+  assert.match(wrongMode.error ?? "", /cannot produce/i);
+
+  const started = await start(commands, { packId: "elephant-goldfish" });
+  const review = reviewOf(started);
+  assert.equal(review.packName, "Google Elephant-Goldfish Model");
+  const brief = versionOf(await run(commands, review.id, "brief"));
+  assert.match(brief.prompt, /Elephant-Goldfish/);
+  reviewOf(await gate(commands, review.id, "g1", brief.id));
+  const critique = versionOf(await run(commands, review.id, "critique"));
+  assert.match(critique.prompt, /Forget the author's framing/);
+  const directions = versionOf(await run(commands, review.id, "directions"));
+  assert.match(directions.prompt, /Run the Directions stage/, "stages outside the pack fall back to built-in prompts");
+
+  // A legacy/unregistered pack id is shown unavailable and blocks new output,
+  // rather than silently falling back to built-in prompts.
+  await db.rows(
+    `insert into design_reviews (id, project_id, title, brief, mode, pack_id, status, stage)
+     values ('dreview_ghost','proj_1','Ghost review','brief','annotated-spec','ghost-pack','in_progress','brief')`,
+  );
+  const ghost = await loadDesignReviewView(db, "dreview_ghost");
+  assert.equal(ghost?.packName, "Unregistered pack (ghost-pack)");
+  const ghostRun = await run(commands, "dreview_ghost", "brief");
+  assert.equal(ghostRun.ok, false);
+  assert.match(ghostRun.error ?? "", /not registered/);
+  assert.equal((await db.rows(`select id from design_versions where review_id = 'dreview_ghost'`)).length, 0);
+});
+
+test("reviews are attached to a project and ticket without creating a board column", async (t) => {
+  const { db, client } = await makeDb();
+  t.after(async () => client.close());
+  await seed(db, { withTask: true });
+  const commands = service(db);
+
+  const started = await start(commands, { projectTaskId: "ptask_source" });
+  const review = reviewOf(started);
+  const summaries = await listDesignReviewSummaries(db, { projectTaskId: "ptask_source" });
+  assert.equal(summaries.length, 1);
+  assert.equal(summaries[0]?.projectTaskId, "ptask_source");
+  assert.equal(summaries[0]?.status, "in_progress");
+  assert.equal(summaries[0]?.packName, null);
+
+  const source = await db.one<any>(`select status from project_tasks where id = 'ptask_source'`);
+  assert.equal(source?.status, "backlog");
+  const columns = await db.rows<any>(`select status from project_tasks`);
+  assert.deepEqual(columns.map((row) => row.status), ["backlog"], "the review does not invent a board column");
+
+  assert.equal(DESIGN_MODE_DEFINITIONS.length, 3);
+  assert.ok(review.versions.length === 0);
+});

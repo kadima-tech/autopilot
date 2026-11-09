@@ -51,6 +51,11 @@ import {
   parseGithubConfig,
   type GithubIssueRef,
 } from "./github";
+import {
+  decideDesignGate,
+  runDesignStage,
+  startDesignReview,
+} from "./design-review";
 import { integrationDriver } from "./integration-providers";
 import { syncProjectIntegrations as syncIntegrationsForProject } from "./integration-sync";
 import { claimLinearTask, parseLinearConfig } from "./linear";
@@ -231,6 +236,25 @@ export class CommandService {
           return await this.importConductorProjects(input.payload);
         case "project.syncConductor":
           return await this.resyncConductorWorkspaces(input.payload);
+        case "design.review.start": {
+          const started = await startDesignReview(this.db, input.payload);
+          if (!started.ok) return { ok: false, error: started.error };
+          return { ok: true, result: { review: started.review } };
+        }
+        case "design.stage.run": {
+          const run = await runDesignStage(this.db, input.payload);
+          if (!run.ok) return { ok: false, error: run.error };
+          if (run.contactedBoard) {
+            this.boardChanged();
+            this.projectsChanged();
+          }
+          return { ok: true, result: { review: run.review, version: run.version } };
+        }
+        case "design.gate.decide": {
+          const decided = await decideDesignGate(this.db, input.payload, actorId);
+          if (!decided.ok) return { ok: false, error: decided.error };
+          return { ok: true, result: { review: decided.review } };
+        }
         case "app.settings.update":
           return await this.saveSettings(input.payload);
         case "app.update":

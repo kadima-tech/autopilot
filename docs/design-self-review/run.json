@@ -1,0 +1,127 @@
+{
+  "review": {
+    "id": "dreview_5008282518",
+    "title": "Design review flow v1 — Design entry view",
+    "projectId": "proj_autopilot",
+    "projectTaskId": "ptask_design_entry",
+    "status": "handed_off",
+    "mode": "annotated-spec",
+    "packId": "design-shotgun",
+    "pinnedSpecVersionId": "dver_6a6e418a57",
+    "handoffProjectTaskId": "ptask_798e1580c9"
+  },
+  "versions": [
+    {
+      "id": "dver_647d07faca",
+      "stage": "brief",
+      "version": 1,
+      "status": "approved",
+      "harness": "claude",
+      "harnessReason": "Project default harness Claude Code is qualified for Annotated low-fi spec.",
+      "format": "markdown"
+    },
+    {
+      "id": "dver_de21887478",
+      "stage": "critique",
+      "version": 1,
+      "status": "draft",
+      "harness": "claude",
+      "harnessReason": "Project default harness Claude Code is qualified for Annotated low-fi spec.",
+      "format": "markdown"
+    },
+    {
+      "id": "dver_e7d415f45d",
+      "stage": "directions",
+      "version": 1,
+      "status": "approved",
+      "harness": "claude",
+      "harnessReason": "Project default harness Claude Code is qualified for Annotated low-fi spec.",
+      "format": "markdown"
+    },
+    {
+      "id": "dver_6a6e418a57",
+      "stage": "spec",
+      "version": 1,
+      "status": "approved",
+      "harness": "claude",
+      "harnessReason": "Project default harness Claude Code is qualified for Annotated low-fi spec.",
+      "format": "markdown"
+    },
+    {
+      "id": "dver_92a4457482",
+      "stage": "handoff",
+      "version": 1,
+      "status": "approved",
+      "harness": "claude",
+      "harnessReason": "Project default harness Claude Code is qualified for Annotated low-fi spec.",
+      "format": "markdown"
+    }
+  ],
+  "gates": [
+    {
+      "gate": "g1",
+      "decision": "approved",
+      "versionId": "dver_647d07faca",
+      "directionId": null,
+      "note": "Problem, non-goals and success criteria are explicit."
+    },
+    {
+      "gate": "g2",
+      "decision": "approved",
+      "versionId": "dver_e7d415f45d",
+      "directionId": "direction-surface",
+      "note": "Chose Same-surface review tab: keeps the review in the existing project surface."
+    },
+    {
+      "gate": "g3",
+      "decision": "approved",
+      "versionId": "dver_6a6e418a57",
+      "directionId": null,
+      "note": "Approved and pinned for handoff."
+    }
+  ],
+  "handoffTicket": {
+    "id": "ptask_798e1580c9",
+    "title": "Implement design: Design review flow v1 — Design entry view",
+    "status": "backlog"
+  },
+  "handoffVersionId": "dver_92a4457482",
+  "capabilities": {
+    "modes": [
+      {
+        "id": "annotated-spec",
+        "available": true,
+        "reason": "2 qualified harnesses: Claude Code, Codex CLI."
+      },
+      {
+        "id": "html-prototype",
+        "available": true,
+        "reason": "2 qualified harnesses: Claude Code, Codex CLI."
+      },
+      {
+        "id": "generated-image",
+        "available": false,
+        "reason": "No configured harness can generate images. The detected harnesses emit text and files only; choose the annotated low-fi spec or the interactive HTML prototype instead."
+      }
+    ],
+    "packs": [
+      {
+        "id": "elephant-goldfish",
+        "available": true,
+        "reason": "Qualified on Claude Code, Codex CLI for Annotated low-fi spec / Interactive HTML prototype."
+      },
+      {
+        "id": "design-shotgun",
+        "available": true,
+        "reason": "Qualified on Claude Code, Codex CLI for Annotated low-fi spec / Interactive HTML prototype."
+      },
+      {
+        "id": "image-explorations",
+        "available": false,
+        "reason": "No configured harness can generate images. The detected harnesses emit text and files only; choose the annotated low-fi spec or the interactive HTML prototype instead."
+      }
+    ]
+  },
+  "workstreamsCreated": 0,
+  "runsCreated": 0
+}

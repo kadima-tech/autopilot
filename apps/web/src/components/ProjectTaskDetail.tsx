@@ -3,6 +3,7 @@ import type { ProjectTaskStatus, ProjectTaskSummary, WorkstreamStatus } from "@a
 import { relativeTime } from "../lib/api";
 import { store, type UiState } from "../lib/store";
 import { ImageGallery } from "./ImageGallery";
+import { TicketDesignReviews } from "./TicketDesignReviews";
 import { Markdown } from "./Markdown";
 import * as I from "./icons";
 
@@ -245,6 +246,13 @@ export function ProjectTaskDetail({ state }: { state: UiState }) {
               </div>
             )}
           </section>
+
+          <TicketDesignReviews
+            projectId={task.projectId}
+            taskId={task.id}
+            taskTitle={task.title}
+            objective={objective}
+          />
 
           <section className="task-page-panel">
             <div className="task-page-panel-head">

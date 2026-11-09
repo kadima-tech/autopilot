@@ -205,6 +205,10 @@ export interface UiState {
   boardFilters: BoardFilters;
   /** Project opened from the portfolio; null shows every project. */
   projectDetailId?: string | null;
+  /** Section to open when the project detail route mounts. */
+  projectDetailTab?: "overview" | "design" | "repositories" | "harnesses" | "integrations" | "rules" | "skills";
+  /** Review to focus when the project Design surface opens. */
+  designReviewFocusId?: string | null;
   projectQuery?: string;
   projectStage?: ProjectStage | "all";
   groups: Record<GroupKey, boolean>;
@@ -257,6 +261,8 @@ const initial: UiState = {
   projectFilters: loadProjectFilters(),
   boardFilters: loadBoardFilters(),
   projectDetailId: null,
+  projectDetailTab: "overview",
+  designReviewFocusId: null,
   projectQuery: "",
   projectStage: "all",
   groups: {
@@ -569,7 +575,19 @@ export class Store {
 
   /** Open one project in the portfolio without leaving the projects page. */
   openProject(id: string) {
-    this.set({ view: "projects", projectDetailId: id });
+    this.set({ view: "projects", projectDetailId: id, projectDetailTab: "overview", designReviewFocusId: null });
+  }
+
+  /** Open a design review in the one project Design surface. */
+  openDesignReview(projectId: string, reviewId: string) {
+    this.set({
+      view: "projects",
+      projectDetailId: projectId,
+      projectTaskDetailId: null,
+      projectTaskEditId: null,
+      projectDetailTab: "design",
+      designReviewFocusId: reviewId,
+    });
   }
 
   closeProject() {

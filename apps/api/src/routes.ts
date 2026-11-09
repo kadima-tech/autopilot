@@ -8,6 +8,11 @@ import { loadAppSettings, resolveUpdateAction } from "./domain/app-settings";
 import type { ChangeRequestSync } from "./domain/change-sync";
 import type { CommandService } from "./domain/commands";
 import { loadConductorImportStatus } from "./domain/conductor";
+import {
+  listDesignReviewSummaries,
+  loadDesignCapabilities,
+  loadDesignReviewView,
+} from "./domain/design-review";
 import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
 import { GithubOAuthService, parseGithubOAuthSettings } from "./domain/github-oauth";
 import { integrationDriver } from "./domain/integration-providers";
@@ -134,6 +139,46 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   app.get("/api/snapshot", async () => loadSnapshot(db));
+
+  /**
+   * What this project can actually run for a design review.
+   *
+   * Modes and reference packs are derived from harnesses detected on online
+   * runtimes plus the project's harness policy. Unsupported modes stay visible
+   * with a reason; they are not hidden or silently replaced by a placeholder.
+   */
+  app.get(
+    "/api/design/capabilities",
+    async (req: FastifyRequest<{ Querystring: { projectId?: string } }>, reply) => {
+      const projectId = req.query.projectId?.trim();
+      if (!projectId) return reply.code(400).send({ error: "projectId is required" });
+      const project = await db.one<Row>(`select id from projects where id = $1`, [projectId]);
+      if (!project) return reply.code(404).send({ error: "unknown project" });
+      return { capabilities: await loadDesignCapabilities(db, projectId) };
+    },
+  );
+
+  /** Reviews attached to a project or to one ticket. */
+  app.get(
+    "/api/design/reviews",
+    async (
+      req: FastifyRequest<{ Querystring: { projectId?: string; projectTaskId?: string } }>,
+    ) => {
+      return {
+        reviews: await listDesignReviewSummaries(db, {
+          projectId: req.query.projectId?.trim() || undefined,
+          projectTaskId: req.query.projectTaskId?.trim() || undefined,
+        }),
+      };
+    },
+  );
+
+  /** One review with every version, gate decision and pinned spec id. */
+  app.get("/api/design/reviews/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const review = await loadDesignReviewView(db, req.params.id);
+    if (!review) return reply.code(404).send({ error: "unknown design review" });
+    return { review };
+  });
 
   app.get("/api/projects", async () => ({ projects: await listProjectViews(db) }));
 

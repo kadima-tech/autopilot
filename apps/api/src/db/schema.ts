@@ -350,6 +350,71 @@ create table if not exists planning_actions (
  status text not null default 'pending', result jsonb, created_at timestamptz not null default now(),
  unique(conversation_id,request_key)
 );
+
+-- Design reviews are project-level records, optionally attached to one
+-- planning ticket. They are deliberately not a board column and they never
+-- change the ticket's status: the review owns its own stages and gates.
+create table if not exists design_reviews (
+  id                       text primary key,
+  project_id               text not null references projects(id) on delete cascade,
+  project_task_id          text references project_tasks(id) on delete set null,
+  title                    text not null,
+  brief                    text not null,
+  mode                     text not null,
+  pack_id                  text,
+  status                   text not null default 'in_progress',
+  stage                    text not null default 'brief',
+  chosen_direction_id      text,
+  chosen_direction_version_id text,
+  pinned_spec_version_id   text,
+  handoff_version_id       text,
+  handoff_project_task_id  text references project_tasks(id) on delete set null,
+  last_error               text,
+  created_at               timestamptz not null default now(),
+  updated_at               timestamptz not null default now()
+);
+create index if not exists design_reviews_project_idx on design_reviews (project_id, updated_at desc);
+create index if not exists design_reviews_task_idx on design_reviews (project_task_id, updated_at desc);
+
+-- One row per run of a stage. Re-running inserts a new version; artifact
+-- content is never updated, so an approved/pinned version cannot drift.
+create table if not exists design_versions (
+  id             text primary key,
+  review_id      text not null references design_reviews(id) on delete cascade,
+  stage          text not null,
+  version        integer not null,
+  artifact       jsonb not null,
+  mode           text not null,
+  pack_id        text,
+  harness        text not null,
+  harness_reason text not null,
+  generator      text not null default 'builtin-v1',
+  prompt         text not null default '',
+  notes          text not null default '',
+  status         text not null default 'draft',
+  approved_at    timestamptz,
+  approved_by    text,
+  created_at     timestamptz not null default now(),
+  unique (review_id, stage, version)
+);
+create index if not exists design_versions_review_idx on design_versions (review_id, stage, version);
+
+-- Gate history is kept even when a gate is rejected. Approval is unique per
+-- review/gate because v1 has exactly three gates and each is decided once.
+create table if not exists design_gate_decisions (
+  id           text primary key,
+  review_id    text not null references design_reviews(id) on delete cascade,
+  gate         text not null,
+  version_id   text not null references design_versions(id) on delete cascade,
+  decision     text not null,
+  direction_id text,
+  note         text not null default '',
+  actor_id     text not null default 'local-user',
+  created_at   timestamptz not null default now()
+);
+create index if not exists design_gate_review_idx on design_gate_decisions (review_id, gate, created_at);
+create unique index if not exists design_gate_approved_idx
+  on design_gate_decisions (review_id, gate) where decision = 'approved';
 `;
 
 /**
@@ -481,4 +546,61 @@ export const MIGRATIONS: string[] = [
         where w.project_task_id = a.action->>'taskId' and w.archived = false
           and w.status in ('queued','running','in_progress','needs_action','ready_for_review','ready_to_merge')
      )`,
+  // Design review v1 introduced its tables after the first planning board.
+  // These statements are no-ops when the schema already created them.
+  `create table if not exists design_reviews (
+     id                       text primary key,
+     project_id               text not null references projects(id) on delete cascade,
+     project_task_id          text references project_tasks(id) on delete set null,
+     title                    text not null,
+     brief                    text not null,
+     mode                     text not null,
+     pack_id                  text,
+     status                   text not null default 'in_progress',
+     stage                    text not null default 'brief',
+     chosen_direction_id      text,
+     chosen_direction_version_id text,
+     pinned_spec_version_id   text,
+     handoff_version_id       text,
+     handoff_project_task_id  text references project_tasks(id) on delete set null,
+     last_error               text,
+     created_at               timestamptz not null default now(),
+     updated_at               timestamptz not null default now()
+   )`,
+  `create index if not exists design_reviews_project_idx on design_reviews (project_id, updated_at desc)`,
+  `create index if not exists design_reviews_task_idx on design_reviews (project_task_id, updated_at desc)`,
+  `create table if not exists design_versions (
+     id             text primary key,
+     review_id      text not null references design_reviews(id) on delete cascade,
+     stage          text not null,
+     version        integer not null,
+     artifact       jsonb not null,
+     mode           text not null,
+     pack_id        text,
+     harness        text not null,
+     harness_reason text not null,
+     generator      text not null default 'builtin-v1',
+     prompt         text not null default '',
+     notes          text not null default '',
+     status         text not null default 'draft',
+     approved_at    timestamptz,
+     approved_by    text,
+     created_at     timestamptz not null default now(),
+     unique (review_id, stage, version)
+   )`,
+  `create index if not exists design_versions_review_idx on design_versions (review_id, stage, version)`,
+  `create table if not exists design_gate_decisions (
+     id           text primary key,
+     review_id    text not null references design_reviews(id) on delete cascade,
+     gate         text not null,
+     version_id   text not null references design_versions(id) on delete cascade,
+     decision     text not null,
+     direction_id text,
+     note         text not null default '',
+     actor_id     text not null default 'local-user',
+     created_at   timestamptz not null default now()
+   )`,
+  `create index if not exists design_gate_review_idx on design_gate_decisions (review_id, gate, created_at)`,
+  `create unique index if not exists design_gate_approved_idx
+     on design_gate_decisions (review_id, gate) where decision = 'approved'`,
 ];
