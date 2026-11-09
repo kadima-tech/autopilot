@@ -109,6 +109,7 @@ export function DesignReview({ reviewId, revision, onClose, onChanged, initialRe
   const [directionId, setDirectionId] = useState("");
   const [feedback, setFeedback] = useState("");
   const [harness, setHarness] = useState("");
+  const [model, setModel] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const followLatest = useRef(true);
@@ -177,9 +178,30 @@ export function DesignReview({ reviewId, revision, onClose, onChanged, initialRe
   const iterate = async () => {
     if (!review) return;
     const notes = version ? `Feedback on ${DESIGN_STAGE_LABELS[stage]} v${version.version} (${version.id}):\n${feedback}` : feedback;
-    const ok = await command("design.stage.run", { reviewId, stage, notes, ...(harness ? { harness } : {}) });
+    const ok = await command("design.stage.run", {
+      reviewId,
+      stage,
+      notes,
+      ...(harness ? { harness } : {}),
+      ...(model.trim() ? { model: model.trim() } : {}),
+    });
     if (ok) setFeedback("");
   };
+  /**
+   * Run a stage again after a failure, on the same harness and model the failed
+   * execution used unless the operator changed the pickers.
+   */
+  const retryStage = async (failedStage: DesignStage, failedHarness: string, failedModel: string) => {
+    if (!review) return;
+    await command("design.stage.run", {
+      reviewId,
+      stage: failedStage,
+      notes: "",
+      ...(harness || failedHarness ? { harness: harness || failedHarness } : {}),
+      ...(model.trim() || failedModel ? { model: model.trim() || failedModel } : {}),
+    });
+  };
+
   const decide = async (decision: "approved" | "rejected") => {
     if (!gate || !gateVersion || !reviewingLatest) return;
     const ok = await command("design.gate.decide", { reviewId, gate: gate.id, decision, versionId: gateVersion.id,
@@ -257,8 +279,9 @@ export function DesignReview({ reviewId, revision, onClose, onChanged, initialRe
             <label className="field"><span>Design workflow</span><select aria-label="Design workflow" value={review.packId ?? ""} disabled={locked} onChange={e => void configure({ designPackId: e.target.value || null })}><option value="">Built-in prompts</option>{capabilities?.packs.map(pack => <option key={pack.id} value={pack.id} disabled={!pack.modes.includes(review.mode)}>{pack.name}</option>)}</select></label>
             <label className="field"><span>Design output</span><select aria-label="Design output mode" value={review.mode} disabled={locked} onChange={e => void configure({ designMode: e.target.value })}>{capabilities?.modes.map(mode => <option key={mode.id} value={mode.id} disabled={!mode.available}>{mode.label}</option>)}</select></label>
           </> : null}
-          <label className="field"><span>Agent harness</span><select aria-label="Stage harness" value={harness} disabled={locked} onChange={e => setHarness(e.target.value)}><option value="">Project default</option>{qualified.map(item => <option key={item.adapter} value={item.adapter}>{item.name}</option>)}</select></label>
-          {review.executions?.map(job => <div key={job.id} className="design-activity-entry"><span>{DESIGN_STAGE_LABELS[job.stage]} · {job.harness}</span><span className="faint">{job.status} · {relativeTime(job.createdAt)}</span>{job.error ? <p>{job.error}</p> : null}</div>)}
+          <label className="field"><span>Agent harness</span><select aria-label="Stage harness" value={harness} disabled={locked} onChange={e => { setHarness(e.target.value); setModel(""); }}><option value="">Project default</option>{qualified.map(item => <option key={item.adapter} value={item.adapter}>{item.name}</option>)}</select></label>
+          <label className="field"><span>Model for this stage</span><input aria-label="Stage model" value={model} disabled={locked} placeholder={harness ? `${harness} default` : "project default"} onChange={e => setModel(e.target.value)} /></label>
+          {review.executions?.map(job => <div key={job.id} className="design-activity-entry"><span>{DESIGN_STAGE_LABELS[job.stage]} · {job.harness}</span><span className="faint">{job.status} · {relativeTime(job.createdAt)}</span>{job.error ? <p>{job.error}</p> : null}{job.status === "failed" || job.status === "cancelled" ? <button className="btn tiny" disabled={busy || locked} onClick={() => void retryStage(job.stage, job.harness, job.model ?? "")}><I.IconRefresh size={11} />Re-run {DESIGN_STAGE_LABELS[job.stage]}</button> : null}</div>)}
           {version ? <details className="design-prompt"><summary>Recorded stage prompt & execution</summary><p className="hint">{version.generator} · {version.harness} · {version.harnessReason}</p><pre>{version.prompt}</pre></details> : null}
         </details>
         <details className="design-history-card"><summary>Review decisions · {review.gates.length}</summary><ul className="design-gate-history">{[...review.gates].reverse().map(decision => <li key={decision.id}><span className={`tag ${decision.decision === "approved" ? "green" : "red"}`}>{decision.gate.toUpperCase()} {decision.decision}</span>{decision.note ? <p>{decision.note}</p> : null}</li>)}</ul></details>

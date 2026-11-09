@@ -365,6 +365,8 @@ export interface DesignExecutionView {
   stage: DesignStage;
   status: "queued" | "running" | "completed" | "failed" | "cancelled";
   harness: string;
+  /** Model the stage ran with; empty means the harness default. */
+  model?: string;
   notes: string;
   progress: string;
   error: string | null;

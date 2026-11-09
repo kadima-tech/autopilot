@@ -477,6 +477,7 @@ export async function loadDesignReviewView(db: Db, reviewId: string): Promise<De
   const executions = await db.rows<Row>(`select * from design_executions where review_id = $1 order by created_at asc`, [reviewId]);
   view.executions = executions.map((job) => ({
     id: String(job.id), stage: job.stage, status: job.status, harness: job.harness,
+    model: String((typeof job.request === "string" ? JSON.parse(job.request) : job.request ?? {}).model ?? ""),
     notes: job.notes, progress: job.progress, error: job.error ?? null,
     createdAt: toIso(job.created_at)!,
   }));
@@ -550,6 +551,8 @@ export interface DesignStageRequest {
   reviewId: string;
   stage: DesignStage;
   harness: string;
+  /** Null means "let the harness choose"; never a fabricated "<harness>/default". */
+  model: string | null;
   notes: string;
   prompt: string;
   objective: string;
@@ -826,6 +829,7 @@ export async function runDesignStage(
     reviewId: string;
     stage: DesignStage;
     harness?: string;
+    model?: string;
     notes?: string;
   },
   execution: DesignStageExecution = {},
@@ -851,6 +855,12 @@ export async function runDesignStage(
   const gates = gateRows.map(mapGate);
   const locked = stageLocked(payload.stage, gates, versions);
   if (locked) return { ok: false, error: locked };
+
+  // A model names its provider (`opencode/…`). Anything else is dispatched to a
+  // harness that will reject it with an opaque server error at run time.
+  if (payload.model?.trim() && !payload.model.includes("/")) {
+    return { ok: false, error: "A model must be qualified by its harness, for example opencode/big-pickle." };
+  }
 
   const pinnedSpecVersionId =
     reviewRow.pinned_spec_version_id == null ? null : String(reviewRow.pinned_spec_version_id);
@@ -1004,7 +1014,18 @@ export async function runDesignStage(
       ).map(v => ({ id: v.id, stage: v.stage, version: v.version, artifact: v.artifact, notes: v.notes })), decisions: gates }, null, 2),
     ].join("\n");
     try {
-      await execution.enqueue({ reviewId: payload.reviewId, stage: payload.stage, harness: choice.harness.adapter, notes: context.notes, prompt, objective, expectedVersion: nextVersion });
+      await execution.enqueue({
+        reviewId: payload.reviewId,
+        stage: payload.stage,
+        harness: choice.harness.adapter,
+        // Empty means the harness picks. The old "<harness>/default" was not a
+        // model any harness knows, so OpenCode rejected the run outright.
+        model: payload.model?.trim() || null,
+        notes: context.notes,
+        prompt,
+        objective,
+        expectedVersion: nextVersion,
+      });
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }

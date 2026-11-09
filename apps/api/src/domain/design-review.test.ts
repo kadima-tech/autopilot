@@ -6,7 +6,7 @@ import type { AppUpdater } from "./app-update";
 import { SCHEMA, MIGRATIONS } from "../db/schema";
 import type { Db } from "../db";
 import { CommandService } from "./commands";
-import { loadDesignReviewView, listDesignReviewSummaries } from "./design-review";
+import { loadDesignReviewView, listDesignReviewSummaries, runDesignStage } from "./design-review";
 import type { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
 
@@ -426,4 +426,31 @@ test("reviews are attached to a project and ticket without creating a board colu
 
   assert.equal(DESIGN_MODE_DEFINITIONS.length, 3);
   assert.ok(review.versions.length === 0);
+});
+
+/**
+ * Regression: the dispatcher fabricated `"<harness>/default"` as the model, which
+ * is not a model any harness knows. OpenCode rejected the whole stage with
+ * "Unexpected server error", so Critique never produced an artifact.
+ */
+test("a stage dispatches the operator's model, or none at all", async () => {
+  const { db } = await makeDb();
+  await seed(db, { withTask: true });
+  const commands = service(db);
+  const reviewId = String(reviewOf(await start(commands)).id);
+
+  const captured: Array<{ harness: string; model: string | null }> = [];
+  const execution = { enqueue: async (request: { harness: string; model: string | null }) => void captured.push(request) };
+
+  const chosen = await runDesignStage(db, { reviewId, stage: "brief", harness: "claude", model: "claude/opus-4" }, execution);
+  assert.equal(chosen.ok, true, chosen.error);
+  assert.equal(captured.at(-1)?.model, "claude/opus-4", "the chosen model travels with the lease");
+
+  const implied = await runDesignStage(db, { reviewId, stage: "brief", harness: "claude" }, execution);
+  assert.equal(implied.ok, true, implied.error);
+  assert.equal(captured.at(-1)?.model, null, "no model means the harness default, never a fabricated one");
+
+  const unqualified = await runDesignStage(db, { reviewId, stage: "brief", harness: "claude", model: "opus" }, execution);
+  assert.equal(unqualified.ok, false);
+  assert.match(unqualified.error ?? "", /qualified by its harness/);
 });

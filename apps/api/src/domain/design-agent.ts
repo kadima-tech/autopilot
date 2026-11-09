@@ -57,7 +57,7 @@ export class DesignAgentService {
         this.changed();
         return {
           type: "lease", purpose: "design", runId: job.id, workstreamId: job.review_id,
-          leaseId, epoch: Number(claimed.epoch), adapter: job.harness, model: `${job.harness}/default`,
+          leaseId, epoch: Number(claimed.epoch), adapter: job.harness, model: String(object(job.request).model ?? ""),
           profile, resumeSessionId: null,
           task: { title: `Design: ${job.stage}`, objective: object(job.request).objective, risk: "low" },
           workspace: { path: path.resolve(this.dataDir, "design", job.review_id, job.id), branch: "", baseBranch: "", baseRef: "", repoPath: "" },

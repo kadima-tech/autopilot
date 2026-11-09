@@ -1064,6 +1064,8 @@ export const CommandPayloads = {
     reviewId: Id,
     stage: DesignStage,
     harness: z.string().trim().min(1).optional(),
+    /** Model for this stage; the harness default is used when omitted. */
+    model: z.string().trim().max(200).optional(),
     notes: z.string().max(20000).default(""),
   }),
   /**
