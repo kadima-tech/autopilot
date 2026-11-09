@@ -3040,3 +3040,15 @@ a.pr-link:hover { text-decoration: underline; }
 .planning-current-plan .markdown { font-size: 13px; }
 .board-column-dot.cancelled { background: var(--faint); }
 .planning-activity > div > strong { font-weight: 500; }
+.fork-modal { width: min(520px, 94vw); }
+.fork-note { margin: 0; color: var(--dim); font-size: 12.5px; line-height: 1.5; }
+.fork-field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--dim); }
+.fork-field select,
+.fork-field input {
+  font-size: 12.5px;
+  padding: 6px 8px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
