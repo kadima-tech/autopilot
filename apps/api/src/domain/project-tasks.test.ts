@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { PGlite } from "@electric-sql/pglite";
 import {
   parseCommand,
   reorderProjectTaskIds,
 } from "@autopilot/contracts";
+import type { Db } from "../db";
+import { MIGRATIONS, SCHEMA } from "../db/schema";
+import { CommandService } from "./commands";
+import { EventStore } from "./store";
 
 test("a dragged card can be placed before, after or at the end of a column", () => {
   const column = ["a", "b", "c"];
@@ -157,4 +162,91 @@ test("assignment can be cleared explicitly", () => {
   assert.equal(parsed.type, "projectTask.assign");
   if (parsed.type !== "projectTask.assign") return;
   assert.equal(parsed.payload.assigneeId, null);
+});
+
+/**
+ * A real database is the point here: a board move is only done when the
+ * destination column can be read back after the command returns.
+ */
+async function boardFixture() {
+  const client = new PGlite();
+  await client.waitReady;
+  await client.exec(SCHEMA);
+  for (const migration of MIGRATIONS) await client.exec(migration);
+  const db: Db = {
+    rows: async <T>(sql: string, params: unknown[] = []) => (await client.query<T>(sql, params as any[])).rows,
+    one: async <T>(sql: string, params: unknown[] = []) => (await client.query<T>(sql, params as any[])).rows[0] ?? null,
+    exec: async (sql) => {
+      await client.exec(sql);
+    },
+    tx: async (fn) => {
+      await client.exec("BEGIN");
+      try {
+        const value = await fn(db);
+        await client.exec("COMMIT");
+        return value;
+      } catch (error) {
+        await client.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    close: () => client.close(),
+  };
+  await db.rows(`insert into projects(id,name,slug) values('p1','One','one')`);
+  await db.rows(
+    `insert into project_tasks(id,project_id,title,status,sort_order) values
+      ('a','p1','A','planned',0),
+      ('b','p1','B','planned',1),
+      ('c','p1','C','in_review',0),
+      ('d','p1','D','in_review',1)`,
+  );
+  const store = new EventStore(db);
+  const commands = new CommandService(db, store, {} as any, {} as any);
+  return { db, commands, close: () => db.close() };
+}
+
+test("a cross-column drag persists the complete destination column", async (t) => {
+  const fixture = await boardFixture();
+  t.after(fixture.close);
+
+  const result = await fixture.commands.execute(
+    parseCommand({
+      type: "projectTask.reorder",
+      payload: { taskId: "a", status: "in_review", taskIds: ["c", "d", "a"] },
+    }),
+  );
+
+  assert.equal(result.ok, true);
+  const rows = await fixture.db.rows<{ id: string; status: string; sort_order: number }>(
+    `select id, status, sort_order from project_tasks where project_id = 'p1' order by status, sort_order`,
+  );
+  const inReview = rows.filter((row) => row.status === "in_review");
+  assert.deepEqual(inReview.map((row) => row.id), ["c", "d", "a"]);
+  assert.deepEqual(inReview.map((row) => row.sort_order), [0, 1, 2]);
+  assert.equal(rows.find((row) => row.id === "a")?.status, "in_review");
+  assert.equal(rows.find((row) => row.id === "b")?.status, "planned");
+});
+
+test("a stale drag is rejected and leaves both columns unchanged", async (t) => {
+  const fixture = await boardFixture();
+  t.after(fixture.close);
+
+  // Another window added d to the destination column; this drag never saw it.
+  const result = await fixture.commands.execute(
+    parseCommand({
+      type: "projectTask.reorder",
+      payload: { taskId: "a", status: "in_review", taskIds: ["c", "a"] },
+    }),
+  );
+
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? "", /board changed/i);
+  const rows = await fixture.db.rows<{ id: string; status: string }>(
+    `select id, status from project_tasks where project_id = 'p1' order by id`,
+  );
+  assert.equal(rows.find((row) => row.id === "a")?.status, "planned");
+  assert.deepEqual(
+    rows.filter((row) => row.status === "in_review").map((row) => row.id),
+    ["c", "d"],
+  );
 });

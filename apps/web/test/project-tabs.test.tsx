@@ -47,6 +47,7 @@ function tabsState(overrides: Partial<UiState> = {}): UiState {
     harnessOpen: null,
     error: null,
     banner: null,
+    boardError: null,
     ...overrides,
   };
 }

@@ -2050,6 +2050,47 @@ a.pr-link:hover { text-decoration: underline; }
   padding-bottom: 2px;
 }
 
+/*
+ * The context pane uses the same board, cards and drag handlers as the full
+ * page, laid out as a vertical list so it fits beside the PM conversation.
+ */
+.board-view-compact {
+  padding: 0;
+  gap: 10px;
+  overflow: visible;
+  background: none;
+}
+.board-view-compact .board-columns.compact {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow: visible;
+  padding-bottom: 0;
+}
+.board-view-compact .board-column {
+  min-height: 0;
+  border: 0;
+  border-top: 1px solid var(--line-soft);
+  border-radius: 0;
+  background: none;
+}
+.board-view-compact .board-column:first-child { border-top: 0; }
+.board-view-compact .board-column-head { padding: 9px 0 6px; border-bottom: 0; }
+.board-view-compact .board-column-body {
+  min-height: 0;
+  padding: 0 0 8px;
+  overflow: visible;
+  gap: 6px;
+}
+.board-view-compact .board-column-empty { padding: 8px; }
+.board-view-compact .board-card { padding: 8px 9px; gap: 5px; }
+.board-view-compact .board-card-priority { opacity: 1; }
+.board-view-compact .board-more { margin-top: 0; }
+
+.board-error { margin: 0; }
+.board-error > span { flex: 1; min-width: 0; }
+
 .board-column {
   min-height: 0;
   display: flex;
@@ -2992,12 +3033,8 @@ a.pr-link:hover { text-decoration: underline; }
 .planning-history>.btn { margin-top:9px; }
 .planning-activity>div { border-bottom:1px solid var(--line-soft); padding:10px 0; display:flex; flex-direction:column; gap:5px; font-size:12px; }
 .planning-activity small,.planning-activity time { color:var(--faint); font-size:10.5px; }
-.planning-mini-board,.planning-worker-list,.planning-task-context { padding:14px; }
-.planning-mini-board>section { border-top:1px solid var(--line-soft); margin-top:14px; padding-top:12px; }
-.planning-mini-board h3 { display:flex; align-items:center; gap:7px; font-size:12px; margin-bottom:8px; }
-.planning-mini-board section>button { display:block; width:100%; text-align:left; padding:10px; background:var(--panel-2); border:1px solid var(--line); border-radius:5px; margin:7px 0; }
-.planning-mini-board strong { font-size:12px; font-weight:500; }
-.planning-mini-board small { display:block; margin-top:5px; font-size:10.5px; color:var(--faint); }
+.planning-context-board,.planning-worker-list,.planning-task-context { padding:14px; }
+.planning-context-board>.row { flex-wrap:wrap; margin-bottom:8px; }
 .planning-worker-list>article,.planning-task-context>article { border:1px solid var(--line); padding:12px; border-radius:5px; margin-bottom:12px; }
 .planning-worker-list article>strong { display:block; font-size:12.5px; margin:10px 0; line-height:1.5; }
 .planning-worker-attention { color:var(--amber); font-size:11.5px; line-height:1.5; }

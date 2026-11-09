@@ -7,7 +7,8 @@ import { ProjectTaskBoard } from "../src/components/ProjectTaskBoard";
 import { ProjectTaskDetail } from "../src/components/ProjectTaskDetail";
 import { ProjectTaskDialog } from "../src/components/ProjectTaskDialog";
 import { NewTaskDialog } from "../src/components/NewTaskDialog";
-import { store, type UiState } from "../src/lib/store";
+import { PlanningContext } from "../src/components/PlanningWorkspace";
+import { store, Store, type UiState } from "../src/lib/store";
 
 function state(overrides: Partial<UiState> = {}): UiState {
   return {
@@ -55,6 +56,7 @@ function state(overrides: Partial<UiState> = {}): UiState {
     harnessOpen: null,
     error: null,
     banner: null,
+    boardError: null,
     ...overrides,
   };
 }
@@ -263,4 +265,99 @@ test("a deleted task page explains the task is gone instead of rendering a blank
 
   assert.match(html, /no longer exists/);
   assert.match(html, /Planning board/);
+});
+
+test("a cross-column move sends the complete destination column", async () => {
+  const realFetch = globalThis.fetch;
+  const commands: Array<{ type: string; payload: Record<string, unknown> }> = [];
+  const planned = task();
+  const sibling = task({ id: "ptask_2", title: "Charge cards", sortOrder: 1 });
+  const review = task({ id: "ptask_3", title: "Review shell", status: "in_review", sortOrder: 0 });
+  const view = state({ projectTasks: [planned, sibling, review] });
+
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input) === "/api/project-tasks") {
+      return { ok: true, json: async () => ({ tasks: [planned, sibling, review] }) } as Response;
+    }
+    commands.push(JSON.parse(String(init?.body)));
+    return { ok: true, json: async () => ({ ok: true, result: {} }) } as Response;
+  }) as typeof fetch;
+
+  try {
+    const board = new Store();
+    board.state = view;
+    const pending = board.reorderProjectTask("ptask_1", "in_review", null, "ptask_3");
+
+    // The card follows the pointer immediately; the server confirms afterwards.
+    assert.equal(board.state.projectTasks.find((item) => item.id === "ptask_1")?.status, "in_review");
+    assert.equal((await pending).ok, true);
+    assert.deepEqual(commands, [
+      {
+        type: "projectTask.reorder",
+        payload: { taskId: "ptask_1", status: "in_review", taskIds: ["ptask_3", "ptask_1"] },
+      },
+    ]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("a rejected move rolls the board back and shows a visible error", async () => {
+  const realFetch = globalThis.fetch;
+  const planned = task();
+  const sibling = task({ id: "ptask_2", title: "Charge cards", sortOrder: 1 });
+  const review = task({ id: "ptask_3", title: "Review shell", status: "in_review", sortOrder: 0 });
+  const view = state({ projectTasks: [planned, sibling, review] });
+
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    if (String(input) === "/api/project-tasks") {
+      return { ok: true, json: async () => ({ tasks: [planned, sibling, review] }) } as Response;
+    }
+    return {
+      ok: false,
+      json: async () => ({ ok: false, error: "The board changed; refresh and try again" }),
+    } as Response;
+  }) as typeof fetch;
+
+  try {
+    const board = new Store();
+    board.state = view;
+    const pending = board.reorderProjectTask("ptask_1", "in_review", null, "ptask_3");
+    assert.equal(board.state.projectTasks.find((item) => item.id === "ptask_1")?.status, "in_review");
+
+    const result = await pending;
+
+    assert.equal(result.ok, false);
+    assert.equal(board.state.projectTasks.find((item) => item.id === "ptask_1")?.status, "planned");
+    assert.match(board.state.boardError ?? "", /Could not move the card/);
+    const html = renderToStaticMarkup(createElement(ProjectTaskBoard, { state: board.state }));
+    assert.match(html, /role="alert"/);
+    assert.match(html, /Could not move the card\./);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("the project context pane renders the same draggable board as the full page", () => {
+  const planning = task();
+  const view = state({ projectTasks: [planning] });
+  const html = renderToStaticMarkup(
+    createElement(PlanningContext, {
+      state: view,
+      projectId: "p1",
+      focus: { panel: "board", reason: "" },
+      tasks: [planning],
+      actions: [],
+      busy: false,
+      onDecision: () => {},
+      onFocus: () => {},
+      onExpandBoard: () => {},
+      plan: null,
+    }),
+  );
+
+  assert.match(html, /data-board-variant="compact"/);
+  assert.match(html, /draggable="true"/);
+  assert.match(html, /aria-label="Move Ship onboarding to In Progress"/);
+  assert.match(html, /aria-label="Move Ship onboarding to Backlog"/);
 });

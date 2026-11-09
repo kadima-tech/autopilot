@@ -95,6 +95,7 @@ function ProjectTaskCard({
   columnTasks,
   dragging,
   dropTarget,
+  compact,
   onOpen,
   onSpawn,
   onDragStart,
@@ -103,12 +104,14 @@ function ProjectTaskCard({
   onDropCard,
   onMoveUp,
   onMoveDown,
+  onMoveStatus,
 }: {
   state: UiState;
   task: ProjectTaskSummary;
   columnTasks: ProjectTaskSummary[];
   dragging: boolean;
   dropTarget: "before" | "after" | null;
+  compact: boolean;
   onOpen: () => void;
   onSpawn: () => void;
   onDragStart: (event: React.DragEvent) => void;
@@ -117,11 +120,15 @@ function ProjectTaskCard({
   onDropCard: (event: React.DragEvent, position: "before" | "after") => void;
   onMoveUp: () => void;
   onMoveDown: () => void;
+  onMoveStatus: (direction: -1 | 1) => void;
 }) {
   const index = columnTasks.findIndex((item) => item.id === task.id);
   const images = cardImages(task);
   const summary = resultSummary(task);
   const done = task.workstreams.filter((ws) => ws.status === "done").length;
+  const columnIndex = COLUMNS.findIndex((column) => column.status === task.status);
+  const previous = columnIndex > 0 ? COLUMNS[columnIndex - 1] : null;
+  const next = columnIndex >= 0 ? COLUMNS[columnIndex + 1] : null;
 
   return (
     <div
@@ -131,8 +138,12 @@ function ProjectTaskCard({
       draggable
       data-dragging={dragging}
       data-drop-target={dropTarget}
+      data-compact={compact}
       onClick={onOpen}
       onKeyDown={(event) => {
+        // Buttons inside the card handle their own keys. Without this guard
+        // Enter on "Move to …" would also open the task page.
+        if (event.target !== event.currentTarget) return;
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           onOpen();
@@ -156,7 +167,19 @@ function ProjectTaskCard({
     >
       <div className="board-card-top">
         <span className="board-card-title">{task.title}</span>
-        <span className="board-card-priority" aria-label="Priority controls">
+        <span className="board-card-priority" aria-label="Card controls">
+          <button
+            className="icon-btn tiny"
+            title={previous ? `Move to ${previous.label}` : "Already in the first column"}
+            aria-label={previous ? `Move ${task.title} to ${previous.label}` : `${task.title} is already in the first column`}
+            disabled={!previous}
+            onClick={(event) => {
+              event.stopPropagation();
+              onMoveStatus(-1);
+            }}
+          >
+            <I.IconChevron size={11} style={{ transform: "rotate(90deg)" }} />
+          </button>
           <button
             className="icon-btn tiny"
             title="Raise priority"
@@ -180,6 +203,18 @@ function ProjectTaskCard({
             }}
           >
             <I.IconChevron size={11} />
+          </button>
+          <button
+            className="icon-btn tiny"
+            title={next ? `Move to ${next.label}` : "Already in the last column"}
+            aria-label={next ? `Move ${task.title} to ${next.label}` : `${task.title} is already in the last column`}
+            disabled={!next}
+            onClick={(event) => {
+              event.stopPropagation();
+              onMoveStatus(1);
+            }}
+          >
+            <I.IconChevron size={11} style={{ transform: "rotate(-90deg)" }} />
           </button>
         </span>
       </div>
@@ -231,7 +266,7 @@ function ProjectTaskCard({
         )}
       </div>
 
-      {task.progress.total > 0 ? (
+      {!compact && task.progress.total > 0 ? (
         <div className="board-card-workstreams">
           {task.workstreams.slice(0, 3).map((ws) => (
             <span className={`board-ws-chip ${statusTone(ws.status)}`} key={ws.id} title={ws.branch}>
@@ -245,41 +280,54 @@ function ProjectTaskCard({
         </div>
       ) : null}
 
-      {summary ? <div className="board-card-result">{summary.replace(/`/g, "")}</div> : null}
-      {images.length > 0 ? <ImageGallery images={images} compact className="board-card-images" /> : null}
+      {!compact && summary ? <div className="board-card-result">{summary.replace(/`/g, "")}</div> : null}
+      {!compact && images.length > 0 ? (
+        <ImageGallery images={images} compact className="board-card-images" />
+      ) : null}
 
-      <div className="board-card-foot">
-        <span className="board-card-stats">
-          {task.stats.filesChanged > 0 ? (
-            <>
-              {task.stats.filesChanged} file{task.stats.filesChanged === 1 ? "" : "s"}
-              <span className="add">+{task.stats.additions}</span>
-              <span className="del">−{task.stats.deletions}</span>
-            </>
-          ) : task.progress.needsAction > 0 ? (
-            <span className="warn">{task.progress.needsAction} need action</span>
-          ) : (
-            <span className="faint">No changes yet</span>
-          )}
-        </span>
-        <button
-          className="btn tiny board-spawn"
-          disabled={task.status === "cancelled"}
-          title="Spawn a worker agent for this task"
-          onClick={(event) => {
-            event.stopPropagation();
-            onSpawn();
-          }}
-        >
-          <I.IconPlay size={11} />
-          Spawn
-        </button>
-      </div>
+      {!compact ? (
+        <div className="board-card-foot">
+          <span className="board-card-stats">
+            {task.stats.filesChanged > 0 ? (
+              <>
+                {task.stats.filesChanged} file{task.stats.filesChanged === 1 ? "" : "s"}
+                <span className="add">+{task.stats.additions}</span>
+                <span className="del">−{task.stats.deletions}</span>
+              </>
+            ) : task.progress.needsAction > 0 ? (
+              <span className="warn">{task.progress.needsAction} need action</span>
+            ) : (
+              <span className="faint">No changes yet</span>
+            )}
+          </span>
+          <button
+            className="btn tiny board-spawn"
+            disabled={task.status === "cancelled"}
+            title="Spawn a worker agent for this task"
+            onClick={(event) => {
+              event.stopPropagation();
+              onSpawn();
+            }}
+          >
+            <I.IconPlay size={11} />
+            Spawn
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
 
-export function ProjectTaskBoard({ state }: { state: UiState }) {
+export function ProjectTaskBoard({
+  state,
+  compact = false,
+  onOpenTask,
+}: {
+  state: UiState;
+  compact?: boolean;
+  /** Let the context pane open a task in its own panel instead of a full page. */
+  onOpenTask?: (task: ProjectTaskSummary) => void;
+}) {
   const [filterOpen, setFilterOpen] = useState(false);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   // A planner can hold thousands of tasks. Rendering every card on every store
@@ -336,33 +384,47 @@ export function ProjectTaskBoard({ state }: { state: UiState }) {
     const index = column.findIndex((item) => item.id === task.id);
     const neighbour = column[index + direction];
     if (!neighbour) return;
-    if (direction < 0) store.reorderProjectTask(task.id, task.status, neighbour.id, null);
-    else store.reorderProjectTask(task.id, task.status, null, neighbour.id);
+    if (direction < 0) void store.reorderProjectTask(task.id, task.status, neighbour.id, null);
+    else void store.reorderProjectTask(task.id, task.status, null, neighbour.id);
   };
 
   const moveTo = (taskId: string, status: ProjectTaskStatus, beforeId?: string | null, afterId?: string | null) => {
-    store.reorderProjectTask(taskId, status, beforeId, afterId);
+    void store.reorderProjectTask(taskId, status, beforeId, afterId);
     setDraggingId(null);
     setDropStatus(null);
     setDropTarget(null);
   };
 
+  /**
+   * Keyboard/pointer fallback for moving between columns. Dragging is not
+   * available to every user or every input device, so the card exposes the
+   * same status move as two explicit buttons.
+   */
+  const moveStatus = (task: ProjectTaskSummary, direction: -1 | 1) => {
+    const index = COLUMNS.findIndex((column) => column.status === task.status);
+    const target = COLUMNS[index + direction];
+    if (!target) return;
+    moveTo(task.id, target.status);
+  };
+
   const selectedProjects = state.boardFilters.projectIds;
   const activeFilterCount = selectedProjects.length + (state.boardFilters.query.trim() ? 1 : 0);
+  const taskCountLabel = `${tasks.length} task${tasks.length === 1 ? "" : "s"}`;
 
   return (
-    <div className="board-view">
-      <div className="board-head">
-        <div className="board-title-block">
-          <span className="board-eyebrow">Project management</span>
-          <h1 className="board-title">Planning</h1>
-          <span className="board-sub">
-            {tasks.length} task{tasks.length === 1 ? "" : "s"}
-            {selectedProjects.length > 0
-              ? ` across ${selectedProjects.length} project${selectedProjects.length === 1 ? "" : "s"}`
-              : " across every project"}
-          </span>
-        </div>
+    <div className={compact ? "board-view board-view-compact" : "board-view"} data-board-variant={compact ? "compact" : "full"}>
+      {compact ? null : (
+        <div className="board-head">
+          <div className="board-title-block">
+            <span className="board-eyebrow">Project management</span>
+            <h1 className="board-title">Planning</h1>
+            <span className="board-sub">
+              {taskCountLabel}
+              {selectedProjects.length > 0
+                ? ` across ${selectedProjects.length} project${selectedProjects.length === 1 ? "" : "s"}`
+                : " across every project"}
+            </span>
+          </div>
 
         <div className="board-controls">
           <div className="board-search">
@@ -432,6 +494,20 @@ export function ProjectTaskBoard({ state }: { state: UiState }) {
           )}
         </div>
       </div>
+      )}
+
+      {state.boardError ? (
+        <div className="banner board-error" role="alert">
+          <span>{state.boardError}</span>
+          <button
+            className="icon-btn tiny"
+            aria-label="Dismiss board error"
+            onClick={() => store.set({ boardError: null })}
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
 
       {!state.projectTasksLoaded ? (
         <div className="board-empty-hint">
@@ -448,7 +524,7 @@ export function ProjectTaskBoard({ state }: { state: UiState }) {
         </div>
       ) : null}
 
-      <div className="board-columns">
+      <div className={compact ? "board-columns compact" : "board-columns"}>
           {COLUMNS.map((column) => {
             const columnTasks = grouped.get(column.status) ?? [];
             const page = columnPage[column.status] ?? COLUMN_PAGE;
@@ -504,7 +580,11 @@ export function ProjectTaskBoard({ state }: { state: UiState }) {
                       dropTarget={
                         dropTarget?.taskId === task.id && draggingId !== task.id ? dropTarget.position : null
                       }
-                      onOpen={() => store.openProjectTask(task.id)}
+                      compact={compact}
+                      onOpen={() => {
+                        if (onOpenTask) onOpenTask(task);
+                        else store.openProjectTask(task.id);
+                      }}
                       onSpawn={() => spawn(task)}
                       onDragStart={(event) => {
                         setDraggingId(task.id);
@@ -529,6 +609,7 @@ export function ProjectTaskBoard({ state }: { state: UiState }) {
                       }}
                       onMoveUp={() => move(task, -1)}
                       onMoveDown={() => move(task, 1)}
+                      onMoveStatus={(direction) => moveStatus(task, direction)}
                     />
                   ))}
                   {hidden > 0 ? (

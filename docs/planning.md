@@ -116,6 +116,12 @@ cancelled task retains its history and can be moved back to Planned. Starting a
 worker requires reopening it. Cancelling a ticket does not cancel its existing
 execution runs; stop those separately in Engineering when necessary.
 
+The full board and the project context panel render the same card and column
+behaviour. A drag persists the complete destination column; when the server
+rejects a stale move, the optimistic card returns to its previous column and the
+board shows the reason. Each card also has previous/next column and priority
+buttons, so the board remains usable without a pointer.
+
 Project settings separate `workerAdapter` and `workerModel` (PM-started task
 execution) from `adapter` and `model` (PM conversation). An unset task harness
 uses the project's normal routing policy. A pinned unavailable or disallowed

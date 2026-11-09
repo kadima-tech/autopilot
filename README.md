@@ -314,8 +314,8 @@ Project manager settings support **Review changes**, **Manage board**, and
 project-specific planning instructions. These instructions can describe design,
 engineering, and research conventions; they are guidance for the PM, not a new
 workflow state machine. Worker starts remain separate from board status changes,
-and existing execution approval gates still apply. The full drag-and-drop board
-is available from the context panel.
+and existing execution approval gates still apply. The same drag-and-drop board
+is available in the context panel; **Open full board** expands it.
 
 See [Planning implementation and tools](docs/planning.md) for the agent focus
 contract, recovery behavior, and API. PM conversations currently require native
@@ -327,10 +327,11 @@ than running outside their required sandbox.
 The **Planning** switch in the top bar opens the project-management level above the
 engineering view. It is a kanban board of planning tasks: **Backlog → Planned → In
 Progress → In Review → Done**. Creating a task records intent only; it does not start an
-agent. Drag a card between columns, drag it up or down to prioritise it, or use the
-arrow buttons for keyboard-friendly reordering. The whole destination column is
-persisted — a stale drag from a second window is rejected rather than corrupting the
-order.
+agent. Drag a card between columns — on the full board or in the project context
+panel — drag it up or down to prioritise it, or use the card's arrow buttons to
+move between columns or reorder without a pointer. The whole destination column is
+persisted; a stale drag from a second window is rejected, visibly rolled back, rather
+than corrupting the order.
 
 A planning task owns zero or more workstreams. Clicking a card opens the task as a full
 page instead of a modal: the objective, tracker metadata, aggregate result stats and
