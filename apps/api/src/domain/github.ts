@@ -1,5 +1,6 @@
 import type { ProjectTaskStatus } from "@autopilot/contracts";
 import type { Db } from "../db";
+import { deliveryClosingPhrase } from "./delivery";
 import { newId } from "./ids";
 import {
   mapProjectIntegrationView,
@@ -612,9 +613,16 @@ export function withGithubIssueClosingReference(
 ): string {
   const sameRepository =
     (repositorySlug ?? "").toLowerCase() === `${issue.owner}/${issue.repo}`.toLowerCase();
-  const closing = sameRepository
-    ? `Closes #${issue.number}`
-    : `Closes ${issue.owner}/${issue.repo}#${issue.number}`;
+  const closing = deliveryClosingPhrase(
+    {
+      provider: "github",
+      reference: sameRepository ? `#${issue.number}` : `${issue.owner}/${issue.repo}#${issue.number}`,
+      key: `#${issue.number}`,
+      url: null,
+      repository: `${issue.owner}/${issue.repo}`,
+    },
+    false,
+  );
   if (body.includes(closing)) return body;
   return [body.trimEnd(), "", closing].join("\n");
 }

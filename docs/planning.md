@@ -122,6 +122,14 @@ rejects a stale move, the optimistic card returns to its previous column and the
 board shows the reason. Each card also has previous/next column and priority
 buttons, so the board remains usable without a pointer.
 
+Task status is the delivery ledger: starting a worker moves the card to In
+Progress, opening its PR/MR moves it to In Review, and only a provider-confirmed
+merge moves it to Done. Finishing a run never completes the ticket by itself.
+When a project has no usable tracker (not configured, disabled or failing), the
+Autopilot board is the source of truth and the card, task page and Integrations
+tab say so. Continued workstreams keep their `project_task_id` so a follow-up
+branch still delivers the same ticket.
+
 Project settings separate `workerAdapter` and `workerModel` (PM-started task
 execution) from `adapter` and `model` (PM conversation). An unset task harness
 uses the project's normal routing policy. A pinned unavailable or disallowed

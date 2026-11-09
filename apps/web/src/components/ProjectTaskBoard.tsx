@@ -221,14 +221,14 @@ function ProjectTaskCard({
 
       <div className="board-card-meta">
         <span>{projectName(state, task.projectId)}</span>
-        {task.externalSource ? (
+        {task.delivery.source !== "platform" && task.externalSource ? (
           <a
             className="tag board-source"
             href={task.externalUrl ?? undefined}
             target={task.externalUrl ? "_blank" : undefined}
             rel="noreferrer"
             title={[
-              `Source: ${task.externalSource}`,
+              `Delivery source: ${task.delivery.label}`,
               task.externalIdentifier ?? task.externalId ?? "",
               task.sync?.pending ? "Local changes waiting to sync" : "",
             ]
@@ -239,8 +239,11 @@ function ProjectTaskCard({
             {sourceLabel(task)}
           </a>
         ) : (
-          <span className="tag board-source local" title="Created in this planner">
-            Local
+          <span
+            className="tag board-source local"
+            title={task.delivery.reason ?? "The Autopilot board is the source of truth"}
+          >
+            Platform
           </span>
         )}
         {task.assignee ? (

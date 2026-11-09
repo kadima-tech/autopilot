@@ -142,6 +142,30 @@ counted and resolved by `conflictPolicy`. External closes update the card to
 *Done* or *Cancelled* but never start an agent — only a move in the Autopilot
 planner does that.
 
+## Ticket delivery state
+
+The planning card tracks delivery, not just the run:
+
+- Starting a worker moves the card to **In Progress**.
+- Opening the pull request moves it to **In Review**. The generated PR title
+  carries the issue reference (`Ship onboarding (#42)`) and the body links the
+  issue and ends with `Closes #42` (or `Closes owner/repo#42` across
+  repositories). A PR that only delivers part of the ticket uses `Part of #42`
+  instead, so a partial merge never closes the issue.
+- A provider-confirmed merge moves the card to **Done**. A completed run or a
+  finished workstream never does this by itself. Linear follows the same
+  lifecycle with its native phrase (`Fixes ENG-123`, or `Refs ENG-123` for
+  partial work).
+
+A continued workstream keeps the source workstream's `project_task_id`, so its
+branch and PR are still paired with the same planning card and issue.
+
+When no GitHub Issues connection exists, the connection is disabled or
+unconfigured, or its last sync failed, the Autopilot board is the source of
+truth. The board card, task detail and Integrations tab show the active delivery
+source and the reason, instead of implying that an unusable connection owns the
+ticket.
+
 ## Claim and close flow
 
 - Moving a card to **In Progress** claims the issue by assigning it to
@@ -161,14 +185,17 @@ agent/gh-42-ship-onboarding-abcde
 ```
 
 The workstream also records `external_source = github` and
-`external_id = owner/repo#42`. When Autopilot opens the pull request, the body
-gets a closing reference:
+`external_id = owner/repo#42`. When Autopilot opens the pull request, the title
+carries the reference and the body gets a provider-native closing phrase:
 
 - same repository: `Closes #42`
 - another repository: `Closes owner/repo#42`
+- a PR that only delivers part of the ticket: `Part of #42` (Linear: `Refs KEY`)
 
 That keeps the branch, the pull request and the issue paired without parsing
-free-form PR text. Linear-backed tasks keep their original branch shape.
+free-form PR text. Linear-backed tasks keep their original branch shape and use
+`Fixes KEY` in the PR body. Continuing a workstream preserves the
+`project_task_id`, so a follow-up PR still closes or references the same ticket.
 
 ## Not in scope
 

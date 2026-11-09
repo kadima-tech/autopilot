@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { ProjectView } from "@autopilot/contracts";
+import { projectTaskDelivery, type ProjectView } from "@autopilot/contracts";
 import {
   fetchGithubOAuthStatus,
   fetchGithubRepositories,
@@ -24,6 +24,10 @@ import * as I from "./icons";
  */
 export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
   const github = project.integrations?.find((integration) => integration.provider === "github") ?? null;
+  const delivery = projectTaskDelivery(
+    { externalSource: "github" },
+    project.integrations ?? [],
+  );
   const githubConfig = (github?.config ?? {}) as Record<string, unknown>;
 
   const [repository, setRepository] = useState(
@@ -376,6 +380,10 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
         push title, body, open/closed state and assignment back. Pull requests and excluded labels are
         skipped. Moving a card to In Progress claims the issue and starts an agent; a change made on
         GitHub updates the card but never starts one.
+      </div>
+      <div className="hint">
+        <strong>Delivery source of truth:</strong> {delivery.label}
+        {delivery.reason ? ` — ${delivery.reason}` : ""}
       </div>
 
       <div className="field-row">
