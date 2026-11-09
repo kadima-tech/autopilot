@@ -5,6 +5,7 @@ import {
   changeRequestNumber,
   changeRequestReadiness,
   projectAllowsHarness,
+  projectHarnessAccount,
   projectHarnessPolicy,
   type AttachmentRef,
   type ChangeRequestStatus,
@@ -507,7 +508,7 @@ export class CommandService {
   private async chooseRouting(
     requestedAdapter?: string,
     requestedModel?: string,
-    policy: ProjectHarnessPolicy = { allowedHarnesses: null, defaultHarness: null },
+    policy: ProjectHarnessPolicy = { allowedHarnesses: null, defaultHarness: null, harnessAccounts: {} },
   ): Promise<{ adapter: string; model: string; reason: string } | { error: string }> {
     const runtimes = await this.db.rows<Row>(
       `select name, capabilities from runtimes where status = 'online' order by last_seen desc`,
@@ -672,18 +673,34 @@ export class CommandService {
 
     // A profile is harness-specific: importing a Claude config and running it
     // through a different harness must fail here, not produce a confusing run.
+    //
+    // An explicit per-task profile wins. Otherwise the project's account (if it
+    // assigned one for the routed harness) is applied, so every task for the
+    // project uses the subscription the user allocated to it rather than
+    // whatever happens to be signed in ambiently.
+    const projectProfileId = projectHarnessAccount(harnessPolicy, adapter);
+    const requestedProfileId = payload.profileId || projectProfileId;
     let profileId: string | null = null;
     let sandboxRequested = false;
-    if (payload.profileId) {
-      const profile = await profilePayload(this.db, payload.profileId);
-      if (!profile) return { ok: false, error: "Unknown harness profile" };
+    if (requestedProfileId) {
+      const profile = await profilePayload(this.db, requestedProfileId);
+      if (!profile) {
+        return {
+          ok: false,
+          error: payload.profileId
+            ? "Unknown harness profile"
+            : `The account this project assigns to "${adapter}" no longer exists. Choose another account in the project's Harnesses tab.`,
+        };
+      }
       if (profile.harnessId !== adapter) {
         return {
           ok: false,
-          error: `Profile belongs to "${profile.harnessId}" but this task routes to "${adapter}"`,
+          error: payload.profileId
+            ? `Profile belongs to "${profile.harnessId}" but this task routes to "${adapter}"`
+            : `The account this project assigns to "${adapter}" belongs to "${profile.harnessId}". Update the project's Harnesses tab.`,
         };
       }
-      profileId = payload.profileId;
+      profileId = requestedProfileId;
       sandboxRequested = profile.settings?.openshell === true || String(profile.settings?.openshell ?? "") === "true";
     }
 
@@ -906,8 +923,8 @@ export class CommandService {
     // gate as the first attempt instead of slipping straight into the queue.
     const requiresApproval = continuationRequiresApproval(task);
     await this.db.rows(
-      `insert into runs (id, task_id, workstream_id, attempt, status, adapter, model)
-       values ($1,$2,$3,$4,$5,$6,$7)`,
+      `insert into runs (id, task_id, workstream_id, attempt, status, adapter, model, profile_id)
+       values ($1,$2,$3,$4,$5,$6,$7,$8)`,
       [
         nextRunId,
         task.id,
@@ -916,6 +933,9 @@ export class CommandService {
         requiresApproval ? "pending_approval" : "queued",
         run.adapter,
         run.model,
+        // A retry is the same task: keep the account it was routed to instead
+        // of silently falling back to the ambient sign-in.
+        run.profile_id ?? null,
       ],
     );
 

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  projectHarnessAccount,
   projectHarnessPolicy,
   type ProjectHarnessPolicy,
   type ProjectTaskSummary,
@@ -85,7 +86,10 @@ export function NewTaskDialog({
   const harnessPolicy = projectHarnessPolicy(derivedProject?.configuration);
   const options = harnessOptions(state, harnessPolicy);
   const [harness, setHarness] = useState(() => preferredHarness(options, harnessPolicy));
-  const [profileId, setProfileId] = useState("");
+  // Which profile the user picked, remembered per project+harness pair so a
+  // switch back to the previous harness restores their choice instead of
+  // silently re-applying (or losing) the project's account.
+  const [profileSelection, setProfileSelection] = useState<{ key: string; value: string } | null>(null);
   // A project switch can invalidate the previous harness; fall back to the new
   // project's default rather than submitting a harness it does not allow.
   const selectedHarness = options.some((option) => option.value === harness)
@@ -96,6 +100,22 @@ export function NewTaskDialog({
   const harnessView =
     selectedHarness === AUTO ? null : (state.harnesses.find((h) => h.adapter === selectedHarness) ?? null);
   const harnessProfiles = harnessView?.profiles ?? [];
+  const profileKey = `${derivedProjectId}\u0000${selectedHarness}`;
+  // A project can pin an imported account per harness. The composer starts on
+  // it, while still letting the user choose another account or the ambient
+  // config for this one task.
+  const projectProfileId = (() => {
+    if (selectedHarness === AUTO) return "";
+    const assigned = projectHarnessAccount(harnessPolicy, selectedHarness);
+    return assigned && harnessProfiles.some((profile) => profile.id === assigned) ? assigned : "";
+  })();
+  const selectedProfileId =
+    profileSelection?.key === profileKey
+      ? profileSelection.value === "" ||
+        harnessProfiles.some((profile) => profile.id === profileSelection.value)
+        ? profileSelection.value
+        : ""
+      : projectProfileId;
   const allowedNames = allowedHarnessNames(state, harnessPolicy);
   const repositories = derivedProject?.repositories ?? [];
   // A project can own several repositories. Keep the previous choice while it
@@ -123,7 +143,7 @@ export function NewTaskDialog({
       // server, which knows what each runtime advertises.
       adapter: selectedHarness === AUTO ? undefined : selectedHarness,
       model: undefined,
-      profileId: profileId || undefined,
+      profileId: selectedProfileId || undefined,
       projectTaskId: projectTask?.id,
       attachments: attachments.payload(),
     });
@@ -211,7 +231,6 @@ export function NewTaskDialog({
                 value={selectedHarness}
                 onChange={(e) => {
                   setHarness(e.target.value);
-                  setProfileId("");
                 }}
               >
                 {options.map((m) => (
@@ -234,7 +253,11 @@ export function NewTaskDialog({
           {harnessProfiles.length > 0 && (
             <div className="field">
               <label htmlFor="task-profile">Harness config</label>
-              <select id="task-profile" value={profileId} onChange={(e) => setProfileId(e.target.value)}>
+              <select
+                id="task-profile"
+                value={selectedProfileId}
+                onChange={(e) => setProfileSelection({ key: profileKey, value: e.target.value })}
+              >
                 <option value="">Ambient config (whatever is on the machine)</option>
                 {harnessProfiles.map((profile) => {
                   const instance = (harnessView?.instances ?? []).find((row) => row.profileId === profile.id);
@@ -247,6 +270,9 @@ export function NewTaskDialog({
                   );
                 })}
               </select>
+              {projectProfileId && selectedProfileId === projectProfileId ? (
+                <span className="hint">This project assigns this account to {harnessView?.name}.</span>
+              ) : null}
             </div>
           )}
 

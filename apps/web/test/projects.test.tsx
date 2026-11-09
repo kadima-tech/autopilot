@@ -269,7 +269,7 @@ test("a project detail tab explains the harness and skill surfaces", () => {
   const harness = renderToStaticMarkup(
     createElement(ProjectDetail, { state: state({ view: "projects", projects: [project()] }), project: project(), initialTab: "harnesses" }),
   );
-  assert.match(harness, /Harnesses available to this project/);
+  assert.match(harness, /Harness instances available to this project/);
   assert.match(harness, /No harness is detected/);
 
   const skills = renderToStaticMarkup(
