@@ -1,12 +1,13 @@
 import { useState } from "react";
 import {
   PROJECT_STAGE_LABELS,
+  projectHarnessPolicy,
   type ProjectTaskView,
   type ProjectView,
   type WorkstreamStatus,
   type WorkstreamView,
 } from "@autopilot/contracts";
-import { relativeTime } from "../lib/api";
+import { postCommand, relativeTime } from "../lib/api";
 import { readyHarnesses, store, type UiState } from "../lib/store";
 import { ProjectStageBadge } from "./ProjectStageBadge";
 import * as I from "./icons";
@@ -103,6 +104,14 @@ export function ProjectDetail({
   initialTab?: ProjectDetailTab;
 }) {
   const [tab, setTab] = useState<ProjectDetailTab>(initialTab);
+  const [harnessDraft, setHarnessDraft] = useState<{
+    projectId: string;
+    allowed: string[];
+    defaultHarness: string;
+  } | null>(null);
+  const [harnessBusy, setHarnessBusy] = useState(false);
+  const [harnessError, setHarnessError] = useState<string | null>(null);
+  const [harnessNote, setHarnessNote] = useState<string | null>(null);
   const repositories = project.repositories ?? [];
   const tasks = state.projectTasks
     .filter((task) => task.projectId === project.id)
@@ -111,8 +120,88 @@ export function ProjectDetail({
     .filter((workstream) => workstream.projectId === project.id)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const harnesses = readyHarnesses(state);
+  const harnessPolicy = projectHarnessPolicy(project.configuration);
+  const harnessAdapters = harnesses.map((harness) => harness.adapter);
+  const initialAllowed =
+    harnessPolicy.allowedHarnesses === null
+      ? [
+          ...harnessAdapters,
+          ...(harnessPolicy.defaultHarness ? [harnessPolicy.defaultHarness] : []),
+        ]
+      : harnessPolicy.allowedHarnesses;
+  const activeHarnessDraft =
+    harnessDraft && harnessDraft.projectId === project.id
+      ? harnessDraft
+      : {
+          projectId: project.id,
+          allowed: Array.from(new Set(initialAllowed)),
+          defaultHarness: harnessPolicy.defaultHarness ?? "",
+        };
+  const allowedHarnessSet = new Set(activeHarnessDraft.allowed);
   const configuredHarness =
-    typeof project.configuration?.defaultHarness === "string" ? project.configuration.defaultHarness : null;
+    activeHarnessDraft.defaultHarness && allowedHarnessSet.has(activeHarnessDraft.defaultHarness)
+      ? activeHarnessDraft.defaultHarness
+      : null;
+  const allowedCount = harnesses.filter((harness) => allowedHarnessSet.has(harness.adapter)).length;
+  const initialSorted = Array.from(new Set(initialAllowed)).sort();
+  const draftSorted = Array.from(allowedHarnessSet).sort();
+  const harnessPolicyDirty =
+    initialSorted.join("\u0000") !== draftSorted.join("\u0000") ||
+    (activeHarnessDraft.defaultHarness || "") !== (harnessPolicy.defaultHarness ?? "");
+
+  const updateHarnessDraft = (patch: { allowed?: string[]; defaultHarness?: string }) => {
+    setHarnessDraft({ ...activeHarnessDraft, ...patch });
+  };
+
+  const toggleHarness = (adapter: string, checked: boolean) => {
+    const allowed = checked
+      ? Array.from(new Set([...activeHarnessDraft.allowed, adapter]))
+      : activeHarnessDraft.allowed.filter((entry) => entry !== adapter);
+    updateHarnessDraft({
+      allowed,
+      defaultHarness: !checked && activeHarnessDraft.defaultHarness === adapter ? "" : activeHarnessDraft.defaultHarness,
+    });
+  };
+
+  const saveHarnessPolicy = async () => {
+    // Harnesses assigned earlier but offline right now are kept: the panel can
+    // only toggle what the runtime reports, and a temporary outage must not
+    // silently drop the project's policy.
+    const configuredOnly = (harnessPolicy.allowedHarnesses ?? []).filter(
+      (adapter) => !harnessAdapters.includes(adapter),
+    );
+    const allowed = Array.from(
+      new Set([...harnessAdapters.filter((adapter) => allowedHarnessSet.has(adapter)), ...configuredOnly]),
+    );
+    const defaultHarness =
+      activeHarnessDraft.defaultHarness && allowed.includes(activeHarnessDraft.defaultHarness)
+        ? activeHarnessDraft.defaultHarness
+        : null;
+    const configuration: Record<string, unknown> = {
+      ...(project.configuration ?? {}),
+      allowedHarnesses: allowed,
+      defaultHarness,
+    };
+    // Canonical keys only; the aliases above are accepted on read for older
+    // configs so a save migrates them.
+    delete configuration.harnesses;
+    delete configuration.allowedAdapters;
+    delete configuration.defaultAdapter;
+
+    setHarnessBusy(true);
+    setHarnessError(null);
+    setHarnessNote(null);
+    const res = await postCommand("project.update", { projectId: project.id, configuration });
+    setHarnessBusy(false);
+    if (!res.ok) {
+      setHarnessError(res.error ?? "Could not save the harness assignment.");
+      return;
+    }
+    setHarnessDraft({ projectId: project.id, allowed, defaultHarness: defaultHarness ?? "" });
+    setHarnessNote("Harness assignment saved.");
+    await store.refreshSnapshot();
+  };
+
   const activity = project.lastActiveAt ?? project.updatedAt ?? project.createdAt ?? null;
   const defaultBranches = Array.from(new Set(repositories.map((repo) => repo.defaultBranch)));
 
@@ -183,7 +272,7 @@ export function ProjectDetail({
             entry.id === "repositories"
               ? repositories.length
               : entry.id === "harnesses"
-                ? harnesses.length
+                ? allowedCount
                 : entry.id === "integrations"
                   ? state.providers.length
                   : null;
@@ -344,7 +433,26 @@ export function ProjectDetail({
             <section className="project-detail-panel project-detail-panel-wide">
               <div className="project-detail-panel-head">
                 <span>Harnesses available to this project</span>
-                <span className="count">{harnesses.length}</span>
+                <span className="count">{allowedCount}</span>
+                <span className="grow" />
+                {harnesses.length > 0 ? (
+                  <>
+                    <button
+                      className="btn tiny"
+                      disabled={harnessBusy}
+                      onClick={() => updateHarnessDraft({ allowed: harnessAdapters })}
+                    >
+                      Use all detected
+                    </button>
+                    <button
+                      className="btn tiny"
+                      disabled={harnessBusy}
+                      onClick={() => updateHarnessDraft({ allowed: [], defaultHarness: "" })}
+                    >
+                      Clear
+                    </button>
+                  </>
+                ) : null}
               </div>
               {harnesses.length === 0 ? (
                 <div className="project-detail-empty">
@@ -353,37 +461,93 @@ export function ProjectDetail({
                 </div>
               ) : (
                 <div className="project-facet-grid">
-                  {harnesses.map((harness) => (
-                    <div
-                      className="project-facet-card"
-                      key={harness.id}
-                      data-configured={configuredHarness === harness.adapter}
-                    >
-                      <div className="project-facet-title">
-                        {harness.name}
-                        {configuredHarness === harness.adapter ? <span className="tag">project default</span> : null}
-                      </div>
-                      <div className="project-facet-sub">
-                        {harness.adapter}
-                        {harness.version ? ` v${harness.version}` : ""}
-                        {harness.runtimeId ? ` · ${harness.runtimeId}` : ""}
-                      </div>
-                      <div className="project-facet-meta">
-                        {harness.profiles.length} config{harness.profiles.length === 1 ? "" : "s"} ·{" "}
-                        {harness.instances.length} account{harness.instances.length === 1 ? "" : "s"}
-                      </div>
-                    </div>
-                  ))}
+                  {harnesses.map((harness) => {
+                    const allowed = allowedHarnessSet.has(harness.adapter);
+                    return (
+                      <label
+                        className="project-facet-card project-harness-card"
+                        key={harness.id}
+                        data-configured={configuredHarness === harness.adapter}
+                        data-allowed={allowed}
+                      >
+                        <span className="project-facet-title">
+                          <input
+                            type="checkbox"
+                            checked={allowed}
+                            aria-label={`Allow ${harness.name} for this project`}
+                            onChange={(event) => toggleHarness(harness.adapter, event.target.checked)}
+                          />
+                          {harness.name}
+                          {configuredHarness === harness.adapter ? <span className="tag">project default</span> : null}
+                          {!allowed ? <span className="tag muted">not allowed</span> : null}
+                        </span>
+                        <span className="project-facet-sub">
+                          {harness.adapter}
+                          {harness.version ? ` v${harness.version}` : ""}
+                          {harness.runtimeId ? ` · ${harness.runtimeId}` : ""}
+                        </span>
+                        <span className="project-facet-meta">
+                          {harness.profiles.length} config{harness.profiles.length === 1 ? "" : "s"} ·{" "}
+                          {harness.instances.length} account{harness.instances.length === 1 ? "" : "s"}
+                        </span>
+                      </label>
+                    );
+                  })}
                 </div>
               )}
+
+              <div className="project-harness-policy">
+                <div className="field">
+                  <label htmlFor="project-default-harness">Project default harness</label>
+                  <select
+                    id="project-default-harness"
+                    value={configuredHarness ?? ""}
+                    disabled={harnessBusy || harnesses.length === 0}
+                    onChange={(event) => updateHarnessDraft({ defaultHarness: event.target.value })}
+                  >
+                    <option value="">Auto — first allowed harness</option>
+                    {harnesses
+                      .filter((harness) => allowedHarnessSet.has(harness.adapter))
+                      .map((harness) => (
+                        <option key={harness.id} value={harness.adapter}>
+                          {harness.name}
+                        </option>
+                      ))}
+                  </select>
+                  <span className="hint">
+                    New tasks start here when the project is auto-routed. A worker can still choose any
+                    allowed harness for a specific task.
+                  </span>
+                </div>
+
+                {harnessNote ? <div className="banner neutral">{harnessNote}</div> : null}
+                {harnessError ? <div className="banner">{harnessError}</div> : null}
+
+                <div className="project-harness-actions">
+                  <span className="hint">
+                    {allowedCount} of {harnesses.length} detected harness{harnesses.length === 1 ? "" : "es"}{" "}
+                    assigned to this project.
+                  </span>
+                  <span className="grow" />
+                  <button
+                    className="btn primary"
+                    disabled={harnessBusy || !harnessPolicyDirty}
+                    onClick={() => void saveHarnessPolicy()}
+                  >
+                    {harnessBusy ? "Saving…" : "Save harness assignment"}
+                  </button>
+                </div>
+              </div>
             </section>
             <section className="project-detail-panel project-detail-note">
               <div className="project-detail-panel-head">
                 <span>Project harness policy</span>
               </div>
               <p>
-                This is the home for a project default harness and config profile. Until that policy exists,
-                the new-task composer keeps offering the ambient fleet.
+                Only assigned harnesses are offered in the new-task composer for this project, and{" "}
+                <span className="mono">task.create</span> rejects any other harness. Auto-routing starts with
+                the project default, then falls back to another assigned harness detected on an online
+                runtime.
               </p>
             </section>
           </div>

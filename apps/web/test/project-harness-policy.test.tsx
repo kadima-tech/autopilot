@@ -1,0 +1,202 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import {
+  projectAllowsHarness,
+  projectHarnessPolicy,
+  type HarnessView,
+  type ProjectView,
+} from "@autopilot/contracts";
+import { NewTaskDialog } from "../src/components/NewTaskDialog";
+import { ProjectDetail } from "../src/components/ProjectDetail";
+import { store, type UiState } from "../src/lib/store";
+
+function harness(id: string, name: string, adapter: string): HarnessView {
+  return {
+    id,
+    name,
+    installed: true,
+    status: "ready",
+    path: `/usr/local/bin/${id}`,
+    others: [],
+    version: "1.0.0",
+    adapter,
+    detail: "detected",
+    homepage: "https://example.test",
+    checkedAt: "2026-11-09T10:00:00.000Z",
+    runtimeId: "runtime_1",
+    configCandidates: [],
+    profiles: [],
+    instances: [],
+    settingsFields: [],
+    sandbox: null,
+  };
+}
+
+function project(overrides: Partial<ProjectView> = {}): ProjectView {
+  return {
+    id: "p1",
+    name: "Checkout",
+    slug: "checkout",
+    stage: "active",
+    description: "Storefront and its API",
+    repoName: "web",
+    hasRemote: true,
+    provider: "github",
+    organization: "acme",
+    sortOrder: 0,
+    source: null,
+    active: false,
+    activeWorkstreams: 0,
+    openWorkspaces: 0,
+    totalWorkspaces: 0,
+    lastActiveAt: null,
+    repositoryCount: 1,
+    taskCount: 0,
+    configuration: {},
+    repositories: [
+      {
+        id: "repo_web",
+        name: "web",
+        remoteUrl: "https://github.com/acme/web.git",
+        hasRemote: true,
+        provider: "github",
+        organization: "acme",
+        defaultBranch: "main",
+        sortOrder: 0,
+        workstreamCount: 0,
+        activeWorkstreams: 0,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function state(overrides: Partial<UiState> = {}): UiState {
+  return {
+    ready: true,
+    cursor: 0,
+    projects: [project()],
+    workstreams: [],
+    projectTasks: [],
+    projectTasksLoaded: false,
+    archived: [],
+    archivedLoaded: true,
+    runtimes: [],
+    harnesses: [harness("claude", "Claude Code", "claude"), harness("codex", "Codex", "codex")],
+    providers: [],
+    connection: "live",
+    view: "projects",
+    selectedId: null,
+    projectId: "p1",
+    projectFilters: { organizations: [], activeOnly: false, query: "" },
+    boardFilters: { projectIds: [], query: "" },
+    groups: {
+      needs_action: true,
+      running: true,
+      backlog: true,
+      ready: true,
+      queued: true,
+      recent: true,
+      archived: false,
+    },
+    harnessesOpen: false,
+    paletteOpen: false,
+    sidebarCollapsed: false,
+    sidebarWidth: 296,
+    composerOpen: true,
+    composerTaskId: null,
+    projectTaskEditId: null,
+    projectTaskNew: false,
+    projectTaskNewStatus: "backlog",
+    importOpen: false,
+    projectDialogOpen: false,
+    projectManageId: null,
+    harnessOpen: null,
+    error: null,
+    banner: null,
+    ...overrides,
+  };
+}
+
+test("the project harness policy distinguishes unrestricted from an empty assignment", () => {
+  assert.deepEqual(projectHarnessPolicy(undefined), { allowedHarnesses: null, defaultHarness: null });
+  assert.deepEqual(projectHarnessPolicy({}), { allowedHarnesses: null, defaultHarness: null });
+  assert.deepEqual(projectHarnessPolicy({ allowedHarnesses: [] }), {
+    allowedHarnesses: [],
+    defaultHarness: null,
+  });
+  assert.deepEqual(projectHarnessPolicy({ allowedHarnesses: ["claude", "claude", " codex "] }), {
+    allowedHarnesses: ["claude", "codex"],
+    defaultHarness: null,
+  });
+  // Older clients wrote `harnesses`; it is read but saved canonically.
+  assert.deepEqual(projectHarnessPolicy({ harnesses: ["opencode"], defaultAdapter: "opencode" }), {
+    allowedHarnesses: ["opencode"],
+    defaultHarness: "opencode",
+  });
+
+  const unrestricted = projectHarnessPolicy({});
+  assert.equal(projectAllowsHarness(unrestricted, "claude"), true);
+  const restricted = projectHarnessPolicy({ allowedHarnesses: ["claude"] });
+  assert.equal(projectAllowsHarness(restricted, "claude"), true);
+  assert.equal(projectAllowsHarness(restricted, "codex"), false);
+  // The deterministic adapter is not an external harness and stays available.
+  assert.equal(projectAllowsHarness(restricted, "scripted"), true);
+});
+
+test("the project harness tab assigns harnesses and shows the project default", () => {
+  const view = state();
+  const configured = project({
+    configuration: { allowedHarnesses: ["claude"], defaultHarness: "claude" },
+  });
+  const html = renderToStaticMarkup(
+    createElement(ProjectDetail, { state: view, project: configured, initialTab: "harnesses" }),
+  );
+
+  assert.match(html, /Harnesses available to this project/);
+  assert.match(html, /Allow Claude Code for this project/);
+  assert.match(html, /Allow Codex for this project/);
+  assert.match(html, /data-allowed="true"/);
+  assert.match(html, /data-allowed="false"/);
+  assert.match(html, /project default/);
+  assert.match(html, /Project default harness/);
+  assert.match(html, /Save harness assignment/);
+  assert.match(html, /1 of 2 detected harnesses assigned to this project/);
+});
+
+test("a project with no assignment keeps every detected harness available", () => {
+  const view = state();
+  const html = renderToStaticMarkup(
+    createElement(ProjectDetail, { state: view, project: project(), initialTab: "harnesses" }),
+  );
+
+  assert.equal((html.match(/data-allowed="true"/g) ?? []).length, 2);
+  assert.equal((html.match(/data-allowed="false"/g) ?? []).length, 0);
+  assert.match(html, /2 of 2 detected harnesses assigned to this project/);
+});
+
+test("the new-task composer only offers harnesses assigned to the project", () => {
+  const configured = project({ configuration: { allowedHarnesses: ["claude"], defaultHarness: "claude" } });
+  const view = state({ projects: [configured] });
+  store.state = view;
+  const html = renderToStaticMarkup(createElement(NewTaskDialog, { state: view }));
+
+  assert.match(html, /id="task-model"/);
+  assert.match(html, />Claude Code v1.0.0</);
+  assert.equal(html.includes(">Codex v1.0.0<"), false, "an unassigned harness is not offered");
+  assert.match(html, /Allowed by this project: Claude Code\./);
+  assert.match(html, /<option value="claude" selected="">Claude Code v1\.0\.0<\/option>/);
+});
+
+test("a project with no assigned harnesses says so in the composer", () => {
+  const configured = project({ configuration: { allowedHarnesses: [] } });
+  const view = state({ projects: [configured] });
+  store.state = view;
+  const html = renderToStaticMarkup(createElement(NewTaskDialog, { state: view }));
+
+  assert.equal(html.includes(">Claude Code v1.0.0<"), false);
+  assert.equal(html.includes(">Codex v1.0.0<"), false);
+  assert.match(html, /This project has no harness assigned yet/);
+});

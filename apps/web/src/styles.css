@@ -2611,6 +2611,24 @@ a.pr-link:hover { text-decoration: underline; }
 .project-facet-title { display: flex; align-items: center; gap: 6px; color: var(--text); font-size: 12px; font-weight: 600; }
 .project-facet-sub { color: var(--dim); font-size: 10.5px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; }
 .project-facet-meta { color: var(--faint); font-size: 10px; }
+.project-harness-card { cursor: pointer; }
+.project-harness-card[data-allowed="false"] { opacity: 0.62; }
+.project-harness-card input[type="checkbox"] {
+  width: auto;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+.project-harness-policy {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line-soft);
+}
+.project-harness-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.project-harness-actions .grow { flex: 1; }
 .tag.muted { opacity: 0.55; }
 
 .project-rule-list { display: flex; flex-direction: column; gap: 5px; }
