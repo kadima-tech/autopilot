@@ -55,6 +55,7 @@ interface CapturedRequest {
 function oauthFetch(options: {
   tokenResponses?: unknown[];
   viewer?: unknown;
+  repositories?: unknown[];
   onRequest?: (request: CapturedRequest) => void;
 }): GithubFetchLike {
   const tokenResponses = [...(options.tokenResponses ?? [])];
@@ -78,6 +79,9 @@ function oauthFetch(options: {
     }
     if (url.endsWith("/user")) {
       return response(200, options.viewer ?? { login: "octocat", id: 1 });
+    }
+    if (url.includes("/user/repos")) {
+      return response(200, options.repositories ?? []);
     }
     return response(404, { message: "Not Found" });
   };
@@ -187,6 +191,49 @@ test("connecting a project with no integration creates the connection after appr
   assert.equal(row?.config.importIssues, false);
   assert.deepEqual(row?.config.excludeLabels, ["wontfix"]);
   assert.equal(row?.config.token, "gho_created");
+});
+
+test("repository discovery reuses the stored OAuth token and never returns it", async (t) => {
+  const { db, client } = await makeDb();
+  t.after(async () => {
+    await client.close();
+  });
+  await db.rows(`insert into projects (id, name, slug) values ('proj_1','Checkout','checkout')`);
+  await db.rows(
+    `insert into project_integrations (id, project_id, provider, name, config)
+     values ('int_1','proj_1','github','GitHub Issues',$1::jsonb)`,
+    [JSON.stringify({ token: "gho_test", repository: "", apiBaseUrl: "https://api.github.com" })],
+  );
+
+  const requests: CapturedRequest[] = [];
+  const service = new GithubOAuthService(db, {
+    env: { GITHUB_OAUTH_CLIENT_ID: "client_test" },
+    fetchImpl: oauthFetch({
+      repositories: [
+        {
+          full_name: "acme/web",
+          name: "web",
+          owner: { login: "acme" },
+          private: true,
+          default_branch: "main",
+          description: "Storefront",
+          html_url: "https://github.com/acme/web",
+          pushed_at: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+      onRequest: (request) => requests.push(request),
+    }),
+  });
+
+  const list = await service.listRepositories("proj_1", { query: "web" });
+  assert.deepEqual(list.repositories.map((repo) => repo.fullName), ["acme/web"]);
+  assert.equal(requests.at(-1)?.authorization, "Bearer gho_test");
+  assert.doesNotMatch(JSON.stringify(list), /gho_test/);
+
+  await assert.rejects(
+    () => service.listRepositories("proj_2"),
+    /Connect GitHub before choosing a repository/,
+  );
 });
 
 test("a flow is scoped to its project and an unapproved request stores no token", async (t) => {

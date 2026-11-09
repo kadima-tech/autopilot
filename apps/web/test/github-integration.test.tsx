@@ -71,8 +71,9 @@ test("an unconnected project shows the GitHub Issues connection card", () => {
   assert.match(html, /GitHub Issues/);
   assert.match(html, /Not connected/);
   assert.match(html, /Connect with GitHub/);
-  assert.match(html, /owner\/name/);
+  assert.match(html, /Connect GitHub to choose one/);
   assert.match(html, /No personal access token/);
+  assert.doesNotMatch(html, /placeholder="owner\/name"/);
   assert.doesNotMatch(html, /type="password"/);
 });
 
@@ -99,12 +100,49 @@ test("a configured GitHub connection shows the saved repository without the toke
     }),
   );
   assert.match(html, /Connected/);
-  assert.match(html, /value="acme\/web"/);
+  assert.match(html, /acme\/web/);
+  assert.match(html, />Change</);
   assert.match(html, /wontfix/);
   assert.match(html, /Reconnect with GitHub/);
   assert.match(html, /saved access token/);
   assert.doesNotMatch(html, /ghp_test/);
   assert.doesNotMatch(html, /type="password"/);
+});
+
+test("an authorized connection with no repository asks for one instead of accepting text", () => {
+  const html = renderToStaticMarkup(
+    createElement(GithubIntegrationPanel, {
+      project: project({
+        integrations: [
+          {
+            id: "int_github",
+            projectId: "p1",
+            provider: "github",
+            name: "GitHub Issues",
+            enabled: true,
+            config: {
+              hasToken: true,
+              tokenSource: "oauth",
+              oauthLogin: "octocat",
+              oauthScopes: ["repo"],
+              oauthAvailable: true,
+              repository: "",
+            },
+            configured: false,
+            status: { state: "idle", message: null },
+            lastSyncedAt: null,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          },
+        ],
+      }),
+    }),
+  );
+  assert.match(html, /Choose repository/);
+  assert.match(html, /No repository linked yet/);
+  assert.match(html, /Search the repositories/);
+  assert.doesNotMatch(html, /placeholder="owner\/name"/);
+  assert.doesNotMatch(html, /gho_/);
 });
 
 test("a GitHub-backed task shows its issue chip on the detail page", () => {

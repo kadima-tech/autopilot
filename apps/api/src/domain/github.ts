@@ -187,6 +187,176 @@ export type GithubFetchLike = (
   headers?: { get(name: string): string | null };
 }>;
 
+export interface GithubRepositorySummary {
+  fullName: string;
+  owner: string;
+  name: string;
+  private: boolean;
+  defaultBranch: string | null;
+  description: string | null;
+  htmlUrl: string;
+  pushedAt: string | null;
+}
+
+export interface GithubRepositoryList {
+  repositories: GithubRepositorySummary[];
+  /** True when the page cap stopped the read before GitHub ran out. */
+  truncated: boolean;
+}
+
+const GITHUB_REPOSITORY_PAGE_SIZE = 100;
+const GITHUB_REPOSITORY_PAGE_LIMIT = 10;
+export const GITHUB_MAX_REPOSITORIES = GITHUB_REPOSITORY_PAGE_SIZE * GITHUB_REPOSITORY_PAGE_LIMIT;
+
+/**
+ * One authenticated GET against the GitHub REST API.
+ *
+ * Repository discovery runs before a connection has an owner/repo, so it
+ * cannot go through `createGithubClient` (which requires a repository). Both
+ * paths share this request so credential, rate-limit and error handling stay
+ * identical.
+ */
+async function githubApiRequest(
+  config: Pick<GithubConfig, "token" | "apiBaseUrl">,
+  fetchImpl: GithubFetchLike,
+  pathName: string,
+  init: { method?: string; body?: unknown } = {},
+): Promise<any> {
+  if (!config.token) {
+    throw new Error(
+      "GitHub Issues has no credential: connect the project with GitHub OAuth, or set GITHUB_TOKEN.",
+    );
+  }
+  const base = config.apiBaseUrl.replace(/\/+$/, "");
+  let response;
+  try {
+    response = await fetchImpl(`${base}${pathName}`, {
+      method: init.method ?? "GET",
+      headers: {
+        accept: "application/vnd.github+json",
+        "x-github-api-version": "2022-11-28",
+        authorization: `Bearer ${config.token}`,
+        ...(init.body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+    });
+  } catch (err) {
+    throw new Error(
+      `Could not reach GitHub: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  let payload: any = {};
+  if (typeof response.text === "function") {
+    const raw = await response.text().catch(() => "");
+    if (raw) {
+      try {
+        payload = JSON.parse(raw);
+      } catch {
+        payload = { message: raw.slice(0, 300) };
+      }
+    }
+  } else {
+    payload = await response.json().catch(() => ({}));
+  }
+
+  if (!response.ok) {
+    const detail =
+      typeof payload?.message === "string" && payload.message
+        ? payload.message
+        : `HTTP ${response.status}`;
+    if (response.status === 401) {
+      throw new Error(
+        `GitHub rejected the credential: ${detail}. Reconnect with GitHub OAuth or use a token with Issues read/write access to this repository.`,
+      );
+    }
+    const remaining = response.headers?.get("x-ratelimit-remaining");
+    if ((response.status === 403 || response.status === 429) && remaining === "0") {
+      const reset = response.headers?.get("x-ratelimit-reset");
+      const when = reset ? new Date(Number(reset) * 1000).toISOString() : "later";
+      throw new Error(`GitHub API rate limit reached; retry after ${when}`);
+    }
+    throw new Error(`GitHub rejected the request: ${detail}`);
+  }
+  return payload;
+}
+
+function mapGithubRepository(node: any): GithubRepositorySummary | null {
+  const fullName = text(node?.full_name);
+  const owner = text(node?.owner?.login);
+  const name = text(node?.name);
+  if (!fullName || !owner || !name) return null;
+  return {
+    fullName,
+    owner,
+    name,
+    private: node?.private === true,
+    defaultBranch: text(node?.default_branch) || null,
+    description: text(node?.description) || null,
+    htmlUrl: text(node?.html_url) || `https://github.com/${fullName}`,
+    pushedAt: text(node?.pushed_at) || null,
+  };
+}
+
+/**
+ * Repositories the connected account can see, for the link picker.
+ *
+ * GitHub pages `/user/repos`; the picker needs a stable list it can search
+ * instantly, so this reads up to 1,000 entries and reports when the cap was
+ * reached. The query filters on the server so a client never has to download
+ * entries it will hide anyway.
+ */
+export async function listGithubRepositories(
+  config: Pick<GithubConfig, "token" | "apiBaseUrl">,
+  fetchImpl: GithubFetchLike,
+  options: { query?: string; maxRepositories?: number } = {},
+): Promise<GithubRepositoryList> {
+  const query = text(options.query).toLowerCase();
+  const requested = Number(options.maxRepositories);
+  const max = Number.isFinite(requested) && requested > 0
+    ? Math.min(GITHUB_MAX_REPOSITORIES, Math.max(1, Math.floor(requested)))
+    : GITHUB_MAX_REPOSITORIES;
+
+  const repositories: GithubRepositorySummary[] = [];
+  const seen = new Set<string>();
+  let truncated = false;
+
+  for (let page = 1; page <= GITHUB_REPOSITORY_PAGE_LIMIT; page += 1) {
+    const payload = await githubApiRequest(
+      config,
+      fetchImpl,
+      `/user/repos?per_page=${GITHUB_REPOSITORY_PAGE_SIZE}&page=${page}&sort=full_name&direction=asc`,
+    );
+    if (!Array.isArray(payload)) {
+      throw new Error("GitHub returned an unexpected repository list");
+    }
+
+    for (const node of payload) {
+      const repository = mapGithubRepository(node);
+      if (!repository) continue;
+      const key = repository.fullName.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (
+        query &&
+        !repository.fullName.toLowerCase().includes(query) &&
+        !(repository.description ?? "").toLowerCase().includes(query)
+      ) {
+        continue;
+      }
+      repositories.push(repository);
+      if (repositories.length >= max) {
+        truncated = true;
+        break;
+      }
+    }
+
+    if (truncated || payload.length < GITHUB_REPOSITORY_PAGE_SIZE) break;
+  }
+
+  return { repositories, truncated };
+}
+
 export interface GithubUser {
   id: string;
   login: string;
@@ -284,65 +454,12 @@ export function createGithubClient(config: GithubConfig, fetchImpl: GithubFetchL
     throw new Error("A GitHub repository (owner/name) is required");
   }
 
-  const base = config.apiBaseUrl.replace(/\/+$/, "");
   const repository = { owner: config.owner, repo: config.repo };
 
-  const request = async <T>(
+  const request = <T>(
     path: string,
     init: { method?: string; body?: unknown } = {},
-  ): Promise<T> => {
-    let response;
-    try {
-      response = await fetchImpl(`${base}${path}`, {
-        method: init.method ?? "GET",
-        headers: {
-          accept: "application/vnd.github+json",
-          "x-github-api-version": "2022-11-28",
-          authorization: `Bearer ${config.token}`,
-          ...(init.body === undefined ? {} : { "content-type": "application/json" }),
-        },
-        ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
-      });
-    } catch (err) {
-      throw new Error(
-        `Could not reach GitHub: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-
-    let payload: any = {};
-    if (typeof response.text === "function") {
-      const raw = await response.text().catch(() => "");
-      if (raw) {
-        try {
-          payload = JSON.parse(raw);
-        } catch {
-          payload = { message: raw.slice(0, 300) };
-        }
-      }
-    } else {
-      payload = await response.json().catch(() => ({}));
-    }
-
-    if (!response.ok) {
-      const detail =
-        typeof payload?.message === "string" && payload.message
-          ? payload.message
-          : `HTTP ${response.status}`;
-      if (response.status === 401) {
-        throw new Error(
-          `GitHub rejected the credential: ${detail}. Reconnect with GitHub OAuth or use a token with Issues read/write access to this repository.`,
-        );
-      }
-      const remaining = response.headers?.get("x-ratelimit-remaining");
-      if ((response.status === 403 || response.status === 429) && remaining === "0") {
-        const reset = response.headers?.get("x-ratelimit-reset");
-        const when = reset ? new Date(Number(reset) * 1000).toISOString() : "later";
-        throw new Error(`GitHub API rate limit reached; retry after ${when}`);
-      }
-      throw new Error(`GitHub rejected the request: ${detail}`);
-    }
-    return payload as T;
-  };
+  ): Promise<T> => githubApiRequest(config, fetchImpl, path, init) as Promise<T>;
 
   const updateIssue = async (number: number, input: GithubIssueUpdate): Promise<GithubIssue> => {
     const payload: Record<string, unknown> = {};

@@ -1,11 +1,12 @@
 # GitHub Issues integration
 
 Each project can have its own **GitHub Issues** connection. Open a project's
-*Integrations* tab, set the repository (`owner/name`) and click **Connect with
-GitHub** to authorize Autopilot through GitHub's OAuth device flow. No personal
-access token is copied into the browser. The connection is project-scoped, so
-two projects can point at different repositories and disabling one does not
-affect the other.
+*Integrations* tab and click **Connect with GitHub** to authorize Autopilot
+through GitHub's OAuth device flow. Once approved, the panel lists the
+repositories the connected account can access; search for the one this project
+should own and select it. No personal access token or `owner/name` string is
+copied into the browser. The connection is project-scoped, so two projects can
+point at different repositories and disabling one does not affect the other.
 
 The implementation is the same provider-neutral pipeline as Linear:
 
@@ -28,17 +29,22 @@ client secret is stored, and there is no callback URL to register.
    App**. The homepage and callback URLs are not used by the device flow; set
    them to the Autopilot URL you use (for example `http://127.0.0.1:5180`).
 2. Open the new app and enable **Device Flow**.
-3. Start the API with the app's client id:
+3. Put the app's client id in the checkout's `.env` (or export it):
 
    ```bash
-   GITHUB_OAUTH_CLIENT_ID=Iv1.example GITHUB_OAUTH_SCOPE=repo pnpm dev
+   GITHUB_OAUTH_CLIENT_ID=Iv1.example
+   GITHUB_OAUTH_SCOPE=repo
    ```
 
-4. In the project's *Integrations* tab, fill in the repository and click
-   **Connect with GitHub**. Enter the short code shown in Autopilot at the
-   GitHub verification URL. The panel polls the server while it waits; once
-   approved, the token is stored on the integration and the connected account
-   is shown.
+   The API loads `.env` itself, so this works with `pnpm dev`, `pnpm dev:api`
+   and the desktop app. Restart the API after changing the file; an already
+   exported variable takes precedence over `.env`.
+
+4. In the project's *Integrations* tab, click **Connect with GitHub**. Enter the
+   short code shown in Autopilot at the GitHub verification URL. The panel polls
+   the server while it waits; once approved, the token is stored on the
+   integration, the connected account is shown, and the repository picker opens.
+   Search for the repository and select it to link the connection.
 
 | Environment variable | Meaning |
 | --- | --- |
@@ -62,7 +68,7 @@ reconnecting with GitHub replaces that token with an OAuth token and records
 
 | Field | Meaning |
 | --- | --- |
-| `repository` | `owner/name` of the repository whose issues this project owns. |
+| `repository` | `owner/name` of the selected repository, written by the picker after it lists the account's repositories. |
 | `token` | Access token stored by the OAuth flow. A legacy manual token or the `GITHUB_TOKEN` fallback is still accepted. |
 | `tokenSource` | `oauth` for a device-flow token; absent or `token` for a legacy credential. |
 | `oauthLogin` | Login returned by GitHub when the OAuth token was issued. |
