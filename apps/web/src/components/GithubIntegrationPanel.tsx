@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
 import type { ProjectView } from "@autopilot/contracts";
-import { postCommand } from "../lib/api";
+import {
+  pollGithubOAuth,
+  postCommand,
+  startGithubOAuth,
+  type GithubOAuthFlow,
+} from "../lib/api";
 import { store } from "../lib/store";
 import * as I from "./icons";
 
@@ -8,8 +13,9 @@ import * as I from "./icons";
  * The per-project GitHub Issues connection.
  *
  * GitHub is a second tracker behind the same project-scoped integration model
- * as Linear. It owns one repository and one token; the board and workstream
- * model are unchanged.
+ * as Linear. It owns one repository and one credential, obtained through
+ * GitHub's OAuth device flow rather than pasted in as a personal token; the
+ * board and workstream model are unchanged.
  */
 export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
   const github = project.integrations?.find((integration) => integration.provider === "github") ?? null;
@@ -18,7 +24,6 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
   const [repository, setRepository] = useState(
     typeof githubConfig.repository === "string" ? githubConfig.repository : "",
   );
-  const [token, setToken] = useState("");
   const [assigneeLogin, setAssigneeLogin] = useState(
     typeof githubConfig.assigneeLogin === "string" ? githubConfig.assigneeLogin : "",
   );
@@ -31,16 +36,29 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [oauthFlow, setOauthFlow] = useState<GithubOAuthFlow | null>(null);
+
+  const tokenSource =
+    typeof githubConfig.tokenSource === "string" ? githubConfig.tokenSource : null;
+  const oauthLogin =
+    typeof githubConfig.oauthLogin === "string" ? githubConfig.oauthLogin : null;
+  const oauthScopes = Array.isArray(githubConfig.oauthScopes)
+    ? githubConfig.oauthScopes.map(String)
+    : [];
+  // An unconnected project has no config to inspect; the server gives the
+  // actionable error when the client id is missing.
+  const oauthAvailable = github ? githubConfig.oauthAvailable !== false : true;
 
   useEffect(() => {
     setError(null);
     setNote(null);
+    setOauthFlow(null);
   }, [project.id]);
 
   // Reset the form when the project or the connection changes, not on every
   // snapshot refresh: a background sync must not wipe what the user is typing.
   useEffect(() => {
-    setToken("");
+    setOauthFlow(null);
     const integration = project.integrations?.find((item) => item.provider === "github") ?? null;
     const config = (integration?.config ?? {}) as Record<string, unknown>;
     setRepository(typeof config.repository === "string" ? config.repository : "");
@@ -54,48 +72,122 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id, github?.id]);
 
+  /**
+   * Poll GitHub only while this panel has an active device flow. Polling is
+   * driven by the open tab, so closing it stops the traffic; the device code
+   * expires on its own.
+   */
+  useEffect(() => {
+    if (!oauthFlow) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const tick = async () => {
+      const result = await pollGithubOAuth(project.id, oauthFlow.flowId);
+      if (cancelled) return;
+      if (!result.ok) {
+        setError(result.error);
+        setOauthFlow(null);
+        return;
+      }
+      if (result.poll.state === "complete") {
+        setOauthFlow(null);
+        setNote(
+          result.poll.login
+            ? `Connected to GitHub as @${result.poll.login}.`
+            : "Connected to GitHub.",
+        );
+        await store.refreshSnapshot();
+        if (store.state.projectTasksLoaded) await store.refreshProjectTasks();
+        return;
+      }
+      if (result.poll.state === "error") {
+        setError(result.poll.error);
+        setOauthFlow(null);
+        return;
+      }
+      const seconds = Math.max(5, Number(result.poll.intervalSeconds) || 5);
+      timer = setTimeout(() => void tick(), seconds * 1000);
+    };
+    timer = setTimeout(() => void tick(), Math.max(5, oauthFlow.intervalSeconds) * 1000);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+    // The flow id is the identity of one attempt; interval updates come back in
+    // the poll result instead of changing the effect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [oauthFlow?.flowId, project.id]);
+
   const refresh = async () => {
     await store.refreshSnapshot();
     if (store.state.projectTasksLoaded) await store.refreshProjectTasks();
   };
 
+  const connectionConfig = () => ({
+    repository: repository.trim(),
+    assigneeLogin: assigneeLogin.trim() || null,
+    excludeLabels: excludeLabels
+      .split(",")
+      .map((label) => label.trim())
+      .filter(Boolean),
+    importIssues,
+    exportTasks,
+    autoStart,
+  });
+
+  const validRepository = () => {
+    if (/^[^/\s]+\/[^/\s]+$/.test(repository.trim())) return true;
+    setError('Enter the repository as "owner/name", for example acme/checkout.');
+    return false;
+  };
+
   const save = async () => {
-    const value = repository.trim();
-    if (!/^[^/\s]+\/[^/\s]+$/.test(value)) {
-      setError('Enter the repository as "owner/name", for example acme/checkout.');
-      return;
-    }
+    if (!validRepository()) return;
     setBusy(true);
     setError(null);
     setNote(null);
-    const labels = excludeLabels
-      .split(",")
-      .map((label) => label.trim())
-      .filter(Boolean);
     const res = await postCommand("project.integration.save", {
       projectId: project.id,
       ...(github ? { integrationId: github.id } : {}),
       provider: "github",
       name: "GitHub Issues",
       enabled: true,
-      config: {
-        ...(token.trim() ? { token: token.trim() } : {}),
-        repository: value,
-        assigneeLogin: assigneeLogin.trim() || null,
-        excludeLabels: labels,
-        importIssues,
-        exportTasks,
-        autoStart,
-      },
+      config: connectionConfig(),
     });
     setBusy(false);
     if (!res.ok) {
       setError(res.error ?? "Could not save the GitHub Issues connection.");
       return;
     }
-    setToken("");
     await refresh();
     setNote(github ? "GitHub Issues connection updated." : "GitHub Issues connection saved.");
+  };
+
+  const connect = async () => {
+    if (!validRepository()) return;
+    setBusy(true);
+    setError(null);
+    setNote(null);
+    setOauthFlow(null);
+    const res = await startGithubOAuth(project.id, {
+      ...(github ? { integrationId: github.id } : {}),
+      config: connectionConfig(),
+    });
+    setBusy(false);
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+    setOauthFlow(res.flow);
+    setNote(`Enter the code ${res.flow.userCode} on GitHub to finish connecting.`);
+    if (typeof window !== "undefined") {
+      window.open(res.flow.verificationUri, "_blank", "noopener,noreferrer");
+    }
+  };
+
+  const cancelOauth = () => {
+    setOauthFlow(null);
+    setNote("GitHub connection cancelled.");
   };
 
   const sync = async () => {
@@ -186,29 +278,62 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
           <input
             id="github-assignee"
             value={assigneeLogin}
-            placeholder="Optional — defaults to the token owner"
+            placeholder="Optional — defaults to the connected account"
             onChange={(event) => setAssigneeLogin(event.target.value)}
           />
         </div>
       </div>
       <div className="field">
-        <label htmlFor="github-token">GitHub token</label>
-        <input
-          id="github-token"
-          type="password"
-          value={token}
-          placeholder={
-            githubConfig.hasToken || github?.configured
-              ? "Saved — leave blank to keep the existing token"
-              : "ghp_… (or set GITHUB_TOKEN)"
-          }
-          onChange={(event) => setToken(event.target.value)}
-        />
-        <span className="hint">
-          Classic token: <span className="mono">repo</span> (or{" "}
-          <span className="mono">public_repo</span> for public repositories). Fine-grained token:
-          Issues read/write and Metadata read.
-        </span>
+        <label>GitHub account</label>
+        {tokenSource === "oauth" && oauthLogin ? (
+          <div className="hint">
+            Connected as <span className="mono">@{oauthLogin}</span>
+            {oauthScopes.length > 0 ? ` · scopes: ${oauthScopes.join(", ")}` : ""}
+          </div>
+        ) : githubConfig.hasToken ? (
+          <div className="hint">
+            This connection uses a saved access token. Reconnect with GitHub to replace it with an
+            OAuth token.
+          </div>
+        ) : (
+          <div className="hint">
+            Authorize Autopilot in the browser. No personal access token needs to be copied here.
+          </div>
+        )}
+        {oauthFlow ? (
+          <div className="banner neutral project-integration-oauth">
+            <div>
+              Enter this code on GitHub: <span className="mono">{oauthFlow.userCode}</span>
+            </div>
+            <div>
+              <a href={oauthFlow.verificationUri} target="_blank" rel="noreferrer">
+                Open GitHub device authorization
+              </a>
+            </div>
+            <div className="hint">Waiting for approval… this panel checks automatically.</div>
+            <div className="project-integration-oauth-actions">
+              <button className="btn" disabled={busy} onClick={cancelOauth}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="project-integration-oauth-actions">
+            <button
+              className="btn primary"
+              disabled={busy || !oauthAvailable}
+              onClick={() => void connect()}
+            >
+              {github?.configured ? "Reconnect with GitHub" : "Connect with GitHub"}
+            </button>
+            {!oauthAvailable ? (
+              <span className="hint">
+                Set <span className="mono">GITHUB_OAUTH_CLIENT_ID</span> and enable Device Flow on
+                that OAuth App.
+              </span>
+            ) : null}
+          </div>
+        )}
       </div>
       <div className="field">
         <label htmlFor="github-exclude">Excluded labels</label>
@@ -281,8 +406,8 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
             {busy ? "Working…" : "Sync now"}
           </button>
         ) : null}
-        <button className="btn primary" disabled={busy} onClick={() => void save()}>
-          {github ? "Save connection" : "Connect GitHub"}
+        <button className="btn" disabled={busy} onClick={() => void save()}>
+          {github ? "Save connection" : "Save settings"}
         </button>
       </div>
     </div>

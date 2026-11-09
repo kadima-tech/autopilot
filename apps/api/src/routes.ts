@@ -9,6 +9,7 @@ import type { ChangeRequestSync } from "./domain/change-sync";
 import type { CommandService } from "./domain/commands";
 import { loadConductorImportStatus } from "./domain/conductor";
 import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
+import { GithubOAuthService } from "./domain/github-oauth";
 import { integrationDriver } from "./domain/integration-providers";
 import { listProjectIntegrationViews } from "./domain/project-integrations";
 import type { RepoManager } from "./domain/repo-manager";
@@ -43,6 +44,7 @@ function sseWrite(reply: FastifyReply, payload: string) {
 
 export function registerRoutes(app: FastifyInstance, deps: Deps) {
   const { db, store, commands, repos, updates, changes, terminals } = deps;
+  const githubOAuth = new GithubOAuthService(db);
 
   app.get("/api/health", async () => ({ ok: true, now: new Date().toISOString() }));
 
@@ -177,6 +179,68 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       );
       if (!result.ok) return reply.code(400).send(result);
       return result;
+    },
+  );
+
+  /**
+   * Start GitHub's OAuth device flow for one project connection.
+   *
+   * The browser receives only the short user code and the verification URL; the
+   * device code and the eventual access token stay on the server. The flow is
+   * bound to this project (and integration, when one already exists), so a
+   * token cannot be attached to another project's board.
+   */
+  app.post(
+    "/api/projects/:id/integrations/github/oauth/start",
+    async (
+      req: FastifyRequest<{
+        Params: { id: string };
+        Body: { integrationId?: string; config?: Record<string, unknown> };
+      }>,
+      reply,
+    ) => {
+      try {
+        return await githubOAuth.start({
+          projectId: req.params.id,
+          ...(req.body?.integrationId ? { integrationId: String(req.body.integrationId) } : {}),
+          ...(req.body?.config &&
+          typeof req.body.config === "object" &&
+          !Array.isArray(req.body.config)
+            ? { config: req.body.config }
+            : {}),
+        });
+      } catch (err) {
+        return reply
+          .code(400)
+          .send({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+  );
+
+  /**
+   * Ask GitHub whether the user has approved the code yet. Polling is driven by
+   * the open integrations panel, so a closed tab leaves nothing running.
+   */
+  app.post(
+    "/api/projects/:id/integrations/github/oauth/:flowId/poll",
+    async (
+      req: FastifyRequest<{ Params: { id: string; flowId: string } }>,
+      reply,
+    ) => {
+      try {
+        const result = await githubOAuth.poll(req.params.id, req.params.flowId);
+        if (result.state === "complete") {
+          // The project tab and the board both read the connection, so refresh
+          // clients once the token has been stored.
+          store.bus.emit("message", { kind: "projects" });
+          store.bus.emit("message", { kind: "board" });
+        }
+        return result;
+      } catch (err) {
+        return reply
+          .code(400)
+          .send({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
     },
   );
 

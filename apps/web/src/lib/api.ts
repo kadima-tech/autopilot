@@ -19,6 +19,77 @@ export async function postCommand(type: string, payload: unknown): Promise<{ ok:
   return json;
 }
 
+export interface GithubOAuthFlow {
+  flowId: string;
+  userCode: string;
+  verificationUri: string;
+  expiresAt: string;
+  intervalSeconds: number;
+}
+
+export type GithubOAuthPoll =
+  | { state: "pending"; intervalSeconds: number; expiresAt: string }
+  | { state: "complete"; login: string | null; scopes: string[]; integration: unknown }
+  | { state: "error"; error: string };
+
+/** Start the server-side GitHub device flow for a project connection. */
+export async function startGithubOAuth(
+  projectId: string,
+  body: { integrationId?: string; config?: Record<string, unknown> },
+): Promise<{ ok: true; flow: GithubOAuthFlow } | { ok: false; error: string }> {
+  try {
+    const res = await fetch(
+      `/api/projects/${encodeURIComponent(projectId)}/integrations/github/oauth/start`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      },
+    );
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: typeof json.error === "string" ? json.error : `HTTP ${res.status}` };
+    }
+    if (!json.flowId || !json.userCode || !json.verificationUri) {
+      return { ok: false, error: "GitHub OAuth returned an incomplete device flow." };
+    }
+    return {
+      ok: true,
+      flow: {
+        flowId: String(json.flowId),
+        userCode: String(json.userCode),
+        verificationUri: String(json.verificationUri),
+        expiresAt: String(json.expiresAt ?? ""),
+        intervalSeconds: Number(json.intervalSeconds ?? 5),
+      },
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** Poll the server for approval of an OAuth device flow. */
+export async function pollGithubOAuth(
+  projectId: string,
+  flowId: string,
+): Promise<{ ok: true; poll: GithubOAuthPoll } | { ok: false; error: string }> {
+  try {
+    const res = await fetch(
+      `/api/projects/${encodeURIComponent(projectId)}/integrations/github/oauth/${encodeURIComponent(
+        flowId,
+      )}/poll`,
+      { method: "POST" },
+    );
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: typeof json.error === "string" ? json.error : `HTTP ${res.status}` };
+    }
+    return { ok: true, poll: json as GithubOAuthPoll };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 export async function fetchChangeRequest(
   workstreamId: string,
 ): Promise<{ ok: boolean; change?: ChangeRequestStatus; error?: string }> {
