@@ -21,7 +21,7 @@ export function CommandPalette({ state }: { state: UiState }) {
         id: "new-task",
         label: "New task",
         type: "Action",
-        run: () => store.set({ paletteOpen: false, composerOpen: true }),
+        run: () => store.set({ paletteOpen: false, composerOpen: true, composerTaskId: null }),
       },
       {
         id: "all-work",

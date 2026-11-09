@@ -1,0 +1,207 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { ProjectTaskView, WorkstreamStatus } from "@autopilot/contracts";
+import { ProjectTaskBoard } from "../src/components/ProjectTaskBoard";
+import { ProjectTaskDialog } from "../src/components/ProjectTaskDialog";
+import { NewTaskDialog } from "../src/components/NewTaskDialog";
+import { store, type UiState } from "../src/lib/store";
+
+function state(overrides: Partial<UiState> = {}): UiState {
+  return {
+    ready: true,
+    cursor: 0,
+    projects: [
+      { id: "p1", name: "Notes API", slug: "notes-api" },
+      { id: "p2", name: "Payments", slug: "payments" },
+    ] as UiState["projects"],
+    workstreams: [],
+    projectTasks: [],
+    projectTasksLoaded: true,
+    archived: [],
+    archivedLoaded: true,
+    runtimes: [],
+    harnesses: [],
+    providers: [],
+    connection: "live",
+    view: "board",
+    selectedId: null,
+    projectId: "all",
+    projectFilters: { organizations: [], activeOnly: false, query: "" },
+    boardFilters: { projectIds: [], query: "" },
+    groups: {
+      needs_action: true,
+      running: true,
+      in_progress: true,
+      backlog: true,
+      ready: true,
+      queued: true,
+      recent: true,
+      archived: false,
+    },
+    harnessesOpen: false,
+    paletteOpen: false,
+    sidebarCollapsed: false,
+    sidebarWidth: 296,
+    composerOpen: false,
+    composerTaskId: null,
+    projectTaskEditId: null,
+    projectTaskNew: false,
+    projectTaskNewStatus: "backlog",
+    importOpen: false,
+    harnessOpen: null,
+    error: null,
+    banner: null,
+    ...overrides,
+  };
+}
+
+function workstreamStatus(status: WorkstreamStatus) {
+  return status;
+}
+
+function task(overrides: Partial<ProjectTaskView> = {}): ProjectTaskView {
+  return {
+    id: "ptask_1",
+    projectId: "p1",
+    title: "Ship onboarding",
+    objective: "New users reach their first note",
+    status: "planned",
+    sortOrder: 0,
+    externalSource: null,
+    externalId: null,
+    externalUrl: null,
+    createdAt: "2026-11-08T10:00:00.000Z",
+    updatedAt: "2026-11-08T10:00:00.000Z",
+    workstreams: [
+      {
+        id: "ws_1",
+        title: "Add onboarding checklist",
+        status: workstreamStatus("ready_for_review"),
+        branch: "agent/onboarding",
+        updatedAt: "2026-11-08T10:00:00.000Z",
+        prUrl: "https://github.com/acme/app/pull/7",
+        prNumber: 7,
+        prProvider: "github",
+        changeRequest: null,
+        latestRun: null,
+        runCount: 1,
+        stats: {
+          filesChanged: 2,
+          additions: 12,
+          deletions: 3,
+          commits: 1,
+          testsPassed: 2,
+          testsFailed: 0,
+          stepsDone: 3,
+          stepsTotal: 3,
+        },
+        resultSummary: "Added the checklist, empty state and a first-run test.",
+        resultImages: [
+          { id: "att_1", name: "after.png", mimeType: "image/png", size: 100, caption: "after" },
+        ],
+        resultDiffstat: { files: 2, additions: 12, deletions: 3 },
+      },
+    ],
+    stats: {
+      filesChanged: 2,
+      additions: 12,
+      deletions: 3,
+      commits: 1,
+      testsPassed: 2,
+      testsFailed: 0,
+    },
+    progress: { total: 1, done: 0, running: 0, needsAction: 0 },
+    ...overrides,
+  };
+}
+
+test("the board renders every planning column", () => {
+  const html = renderToStaticMarkup(createElement(ProjectTaskBoard, { state: state() }));
+
+  for (const label of ["Backlog", "Planned", "In Progress", "In Review", "Done"]) {
+    assert.match(html, new RegExp(`>${label}<`));
+  }
+});
+
+test("a card shows its workstream result and can spawn a worker without opening detail", () => {
+  const html = renderToStaticMarkup(
+    createElement(ProjectTaskBoard, { state: state({ projectTasks: [task()] }) }),
+  );
+
+  assert.match(html, /Ship onboarding/);
+  assert.match(html, /Added the checklist/);
+  assert.match(html, />Spawn</);
+  assert.match(html, /ready_for_review|ready for review/i);
+  assert.match(html, /after\.png/);
+});
+
+test("project filters show several projects on one board", () => {
+  const other = task({ id: "ptask_2", projectId: "p2", title: "Charge cards" });
+  const html = renderToStaticMarkup(
+    createElement(ProjectTaskBoard, {
+      state: state({
+        projectTasks: [task(), other],
+        boardFilters: { projectIds: ["p1", "p2"], query: "" },
+      }),
+    }),
+  );
+
+  assert.match(html, /Ship onboarding/);
+  assert.match(html, /Charge cards/);
+  assert.match(html, /2 tasks across 2 projects/);
+});
+
+test("a project filter hides cards from other projects", () => {
+  const other = task({ id: "ptask_2", projectId: "p2", title: "Charge cards" });
+  const html = renderToStaticMarkup(
+    createElement(ProjectTaskBoard, {
+      state: state({
+        projectTasks: [task(), other],
+        boardFilters: { projectIds: ["p1"], query: "" },
+      }),
+    }),
+  );
+
+  assert.match(html, /Ship onboarding/);
+  assert.equal(html.includes("Charge cards"), false);
+});
+
+test("the text filter also matches a task's workstream titles", () => {
+  const html = renderToStaticMarkup(
+    createElement(ProjectTaskBoard, {
+      state: state({
+        projectTasks: [task()],
+        boardFilters: { projectIds: [], query: "onboarding checklist" },
+      }),
+    }),
+  );
+
+  assert.match(html, /Ship onboarding/);
+});
+
+test("the task editor shows linked results instead of only the objective", () => {
+  const view = state({ projectTaskEditId: "ptask_1", projectTasks: [task()] });
+  store.state = view;
+  const html = renderToStaticMarkup(createElement(ProjectTaskDialog, { state: view }));
+
+  assert.match(html, /Workstreams/);
+  assert.match(html, /Add onboarding checklist/);
+  assert.match(html, /Added the checklist/);
+  assert.match(html, /Spawn worker/);
+  assert.match(html, /agent\/onboarding/);
+});
+
+test("spawning from a planning task derives the project and prefills the copy", () => {
+  const planning = task();
+  const view = state({ projectTasks: [planning] });
+  const html = renderToStaticMarkup(
+    createElement(NewTaskDialog, { state: view, projectTask: planning }),
+  );
+
+  assert.match(html, /Spawn worker/);
+  assert.match(html, /Notes API/);
+  assert.match(html, /Derived from the planning task/);
+  assert.match(html, /Ship onboarding/);
+});

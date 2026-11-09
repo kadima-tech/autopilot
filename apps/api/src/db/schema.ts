@@ -1,13 +1,17 @@
 /**
  * C1 — Domain & event model.
  *
- * The three-level split (task / run / session) is the load-bearing decision:
+ * The execution split (task / run / session) is the load-bearing decision:
  *  - Task   = desired outcome, stable across attempts
  *  - Run    = one execution attempt, immutable start, terminal state
  *  - Session= harness-native conversation state (may not exist if not resumable)
  *
- * `events` is append-only and is the only source of truth. Every projection
- * below can be rebuilt by replaying it.
+ * `project_tasks` adds the planning level above that: a board item that records
+ * intent before a branch exists and can own several execution workstreams. It
+ * is control-plane state like projects, not part of a workstream's event log.
+ *
+ * `events` is append-only and is the only source of truth for workstream state.
+ * Every projection below can be rebuilt by replaying it.
  */
 export const SCHEMA = /* sql */ `
 create table if not exists projects (
@@ -47,9 +51,33 @@ create table if not exists harness_profiles (
   unique (harness_id, name)
 );
 
+-- A planning task is the level above a workstream: it records intent before
+-- any branch or run exists, and one planning task can own several execution
+-- workstreams. Status and sort_order belong to the board; workstream status is
+-- the progress of a specific sub-task, not of the task itself.
+create table if not exists project_tasks (
+  id                text primary key,
+  project_id        text not null references projects(id) on delete cascade,
+  title             text not null,
+  objective         text not null default '',
+  status            text not null default 'backlog',
+  sort_order        integer not null default 0,
+  -- External tracker identity (Linear, GitHub Issues). Kept nullable on the
+  -- same row so a later sync adopts this task instead of duplicating it.
+  external_source   text,
+  external_id       text,
+  external_url      text,
+  external_metadata jsonb not null default '{}'::jsonb,
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null default now()
+);
+create index if not exists project_tasks_board_idx on project_tasks (status, sort_order);
+create index if not exists project_tasks_project_idx on project_tasks (project_id, status, sort_order);
+
 create table if not exists workstreams (
   id           text primary key,
   project_id   text not null references projects(id) on delete cascade,
+  project_task_id text references project_tasks(id) on delete set null,
   repo_id      text references repos(id),
   title        text not null,
   objective    text not null default '',
@@ -254,6 +282,10 @@ export const MIGRATIONS: string[] = [
   `alter table workstreams add column if not exists external_id text`,
   `create unique index if not exists projects_external_idx on projects (external_source, external_id)`,
   `create unique index if not exists workstreams_external_idx on workstreams (external_source, external_id)`,
+  // "Running" absorbed the retired "in_progress" state. Normalize rows written
+  // before the projection rebuild replays their import events, so no legacy row
+  // is stranded outside every status filter.
+  `update workstreams set status = 'running' where status = 'in_progress'`,
   `alter table leases add column if not exists tool_token text`,
   // Last provider reading for a linked change request. Mergeability is external
   // state, so it is cached rather than derived from the event log.
@@ -266,8 +298,11 @@ export const MIGRATIONS: string[] = [
   // holds changes that were never committed, so the diff view must read it
   // directly rather than pretending an empty mirror branch is the whole story.
   `alter table workstreams add column if not exists external_path text`,
-  // "Running" absorbed the retired "in_progress" state. Normalize rows written
-  // before the projection rebuild replays their import events, so no legacy row
-  // is stranded outside every status filter.
-  `update workstreams set status = 'running' where status = 'in_progress'`,
+  // A workstream can execute one planning task. The FK is nullable because
+  // imported/standalone workstreams were never planned on the board.
+  `alter table workstreams add column if not exists project_task_id text references project_tasks(id) on delete set null`,
+  `create index if not exists workstreams_project_task_idx on workstreams (project_task_id)`,
+  // The external identity is only unique while it exists; local tasks keep a
+  // null source/id pair and must not collide with each other.
+  `create unique index if not exists project_tasks_external_idx on project_tasks (external_source, external_id) where external_id is not null`,
 ];

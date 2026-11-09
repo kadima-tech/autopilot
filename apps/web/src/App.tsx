@@ -7,6 +7,8 @@ import { ImportProjectsDialog } from "./components/ImportProjectsDialog";
 import { NewTaskDialog } from "./components/NewTaskDialog";
 import { PaneResizer } from "./components/PaneResizer";
 import { ProjectTabs } from "./components/ProjectTabs";
+import { ProjectTaskBoard } from "./components/ProjectTaskBoard";
+import { ProjectTaskDialog } from "./components/ProjectTaskDialog";
 import { Sidebar } from "./components/Sidebar";
 import { UpdateChip } from "./components/UpdateChip";
 import { desktopBridge } from "./lib/desktop";
@@ -73,7 +75,11 @@ export function App() {
     const offCommand = bridge.onCommand((command) => {
       switch (command) {
         case "new-task":
-          store.set({ composerOpen: true });
+          store.set(
+            store.state.view === "board"
+              ? { projectTaskNew: true, projectTaskNewStatus: "backlog", projectTaskEditId: null }
+              : { composerOpen: true, composerTaskId: null },
+          );
           break;
         case "import-projects":
           store.set({ importOpen: true });
@@ -123,7 +129,11 @@ export function App() {
         store.set({ paletteOpen: !store.state.paletteOpen });
       } else if (meta && event.key.toLowerCase() === "n") {
         event.preventDefault();
-        store.set({ composerOpen: true });
+        store.set(
+          store.state.view === "board"
+            ? { projectTaskNew: true, projectTaskNewStatus: "backlog", projectTaskEditId: null }
+            : { composerOpen: true, composerTaskId: null },
+        );
       } else if (meta && event.key === "b") {
         event.preventDefault();
         store.set({ sidebarCollapsed: !store.state.sidebarCollapsed });
@@ -131,7 +141,13 @@ export function App() {
         event.preventDefault();
         store.set({ importOpen: !store.state.importOpen });
       } else if (event.key === "Escape") {
-        store.set({ paletteOpen: false, composerOpen: false });
+        store.set({
+          paletteOpen: false,
+          composerOpen: false,
+          composerTaskId: null,
+          projectTaskNew: false,
+          projectTaskEditId: null,
+        });
       }
     };
     window.addEventListener("keydown", onKey);
@@ -140,14 +156,17 @@ export function App() {
 
   const visible = store.visibleWorkstreams();
   const selected = store.workstream(store.state.selectedId);
+  const composerTask = store.projectTask(state.composerTaskId);
+  const boardTaskCount = store.visibleProjectTasks().length;
   const online = state.runtimes.filter((r) => r.status === "online").length;
   const openHarness = state.harnessOpen ? (state.harnesses.find((h) => h.id === state.harnessOpen) ?? null) : null;
+  const projectTaskDialogOpen = Boolean(state.projectTaskEditId || state.projectTaskNew);
 
   return (
     <div className="app">
-      <header className="topbar">
+      <header className="topbar" data-view={state.view}>
         {/* Collapsing the sidebar must not strand the user: this is the way back. */}
-        {state.sidebarCollapsed ? (
+        {state.view === "workspace" && state.sidebarCollapsed ? (
           <button
             className="icon-btn sidebar-restore"
             title="Show sidebar (⌘B)"
@@ -158,42 +177,83 @@ export function App() {
           </button>
         ) : null}
 
-        <ProjectTabs state={state} />
+        {state.view === "workspace" ? (
+          <ProjectTabs state={state} />
+        ) : (
+          <div className="board-topbar">
+            <I.IconLayers size={14} />
+            <span className="board-topbar-title">Planning</span>
+            <span className="board-topbar-sub">
+              {boardTaskCount} task{boardTaskCount === 1 ? "" : "s"}
+            </span>
+          </div>
+        )}
 
         <div className="toolbar">
+          <div className="segmented view-switch" role="tablist" aria-label="Workbench view">
+            <button
+              role="tab"
+              aria-selected={state.view === "workspace"}
+              data-active={state.view === "workspace"}
+              title="Engineering detail view"
+              onClick={() => store.set({ view: "workspace" })}
+            >
+              Engineering
+            </button>
+            <button
+              role="tab"
+              aria-selected={state.view === "board"}
+              data-active={state.view === "board"}
+              title="Project management board"
+              onClick={() => {
+                store.set({ view: "board" });
+                if (!store.state.projectTasksLoaded) void store.refreshProjectTasks();
+              }}
+            >
+              Planning
+            </button>
+          </div>
           <AttentionChip state={state} />
         </div>
       </header>
 
-      <div
-        className="body"
-        ref={bodyRef}
-        data-sidebar-collapsed={state.sidebarCollapsed}
-        style={{
-          gridTemplateColumns: state.sidebarCollapsed
-            ? "minmax(0, 1fr)"
-            : `${sidebarWidth}px var(--splitter-width) minmax(0, 1fr)`,
-        }}
-      >
-        {!state.sidebarCollapsed && (
-          <>
-            <Sidebar state={state} workstreams={visible} />
-            <PaneResizer
-              label="Resize sidebar"
-              controls="sidebar-pane"
-              value={sidebarWidth}
-              min={PANE_LIMITS.sidebar.min}
-              max={sidebarMax}
-              defaultValue={PANE_LIMITS.sidebar.default}
-              onChange={(width) => store.set({ sidebarWidth: width })}
-            />
-          </>
-        )}
+      {state.view === "board" ? (
+        <ProjectTaskBoard state={state} />
+      ) : (
+        <div
+          className="body"
+          ref={bodyRef}
+          data-sidebar-collapsed={state.sidebarCollapsed}
+          style={{
+            gridTemplateColumns: state.sidebarCollapsed
+              ? "minmax(0, 1fr)"
+              : `${sidebarWidth}px var(--splitter-width) minmax(0, 1fr)`,
+          }}
+        >
+          {!state.sidebarCollapsed && (
+            <>
+              <Sidebar state={state} workstreams={visible} />
+              <PaneResizer
+                label="Resize sidebar"
+                controls="sidebar-pane"
+                value={sidebarWidth}
+                min={PANE_LIMITS.sidebar.min}
+                max={sidebarMax}
+                defaultValue={PANE_LIMITS.sidebar.default}
+                onChange={(width) => store.set({ sidebarWidth: width })}
+              />
+            </>
+          )}
 
-        <main className="main">
-          <DetailPane state={state} workstream={selected} onNewTask={() => store.set({ composerOpen: true })} />
-        </main>
-      </div>
+          <main className="main">
+            <DetailPane
+              state={state}
+              workstream={selected}
+              onNewTask={() => store.set({ composerOpen: true, composerTaskId: null })}
+            />
+          </main>
+        </div>
+      )}
 
       <footer className="statusbar">
         <span className="conn" data-state={state.connection}>
@@ -211,7 +271,8 @@ export function App() {
       </footer>
 
       {state.paletteOpen && <CommandPalette state={state} />}
-      {state.composerOpen && <NewTaskDialog state={state} />}
+      {state.composerOpen && <NewTaskDialog state={state} projectTask={composerTask} />}
+      {projectTaskDialogOpen ? <ProjectTaskDialog state={state} /> : null}
       <ImportProjectsDialog open={state.importOpen} />
       {openHarness ? <HarnessPanel harness={openHarness} /> : null}
       {!state.ready && <div className="centered">Connecting…</div>}

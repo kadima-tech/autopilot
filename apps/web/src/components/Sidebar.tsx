@@ -225,7 +225,7 @@ export function Sidebar({ state, workstreams }: Props) {
 
       <button
         className="btn primary sidebar-new-task"
-        onClick={() => store.set({ composerOpen: true })}
+        onClick={() => store.set({ composerOpen: true, composerTaskId: null })}
         title="New task (⌘N)"
       >
         <I.IconPlus size={13} />

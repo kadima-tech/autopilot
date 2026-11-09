@@ -1,0 +1,478 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  PROJECT_TASK_STATUSES,
+  type ImageOutput,
+  type ProjectTaskStatus,
+  type ProjectTaskView,
+  type WorkstreamStatus,
+} from "@autopilot/contracts";
+import { store, filterProjectTasks, type UiState } from "../lib/store";
+import { ImageGallery } from "./ImageGallery";
+import * as I from "./icons";
+
+const COLUMNS: Array<{ status: ProjectTaskStatus; label: string; empty: string }> = [
+  { status: "backlog", label: "Backlog", empty: "Ideas and unplanned work" },
+  { status: "planned", label: "Planned", empty: "Ready to be picked up" },
+  { status: "in_progress", label: "In Progress", empty: "Agents are working on it" },
+  { status: "in_review", label: "In Review", empty: "Work waiting on a human" },
+  { status: "done", label: "Done", empty: "Shipped or merged" },
+];
+
+function statusTone(status: WorkstreamStatus): string {
+  switch (status) {
+    case "done":
+    case "running":
+      return "green";
+    case "needs_action":
+    case "failed":
+      return "red";
+    case "ready_for_review":
+    case "ready_to_merge":
+      return "violet";
+    case "in_progress":
+    case "queued":
+      return "amber";
+    default:
+      return "dim";
+  }
+}
+
+function statusLabel(status: WorkstreamStatus): string {
+  return status.replace(/_/g, " ");
+}
+
+function projectName(state: UiState, projectId: string): string {
+  return state.projects.find((project) => project.id === projectId)?.name ?? "Unknown project";
+}
+
+/** Result images are per workstream; show each image once on the card. */
+function cardImages(task: ProjectTaskView): ImageOutput[] {
+  const seen = new Set<string>();
+  const images: ImageOutput[] = [];
+  for (const ws of task.workstreams) {
+    for (const image of ws.resultImages) {
+      if (seen.has(image.id)) continue;
+      seen.add(image.id);
+      images.push(image);
+    }
+  }
+  return images.slice(0, 3);
+}
+
+function resultSummary(task: ProjectTaskView): string | null {
+  for (const ws of task.workstreams) {
+    if (ws.resultSummary) return ws.resultSummary;
+  }
+  return null;
+}
+
+function ProjectTaskCard({
+  state,
+  task,
+  columnTasks,
+  dragging,
+  dropTarget,
+  onOpen,
+  onSpawn,
+  onDragStart,
+  onDragEnd,
+  onDragOverCard,
+  onDropCard,
+  onMoveUp,
+  onMoveDown,
+}: {
+  state: UiState;
+  task: ProjectTaskView;
+  columnTasks: ProjectTaskView[];
+  dragging: boolean;
+  dropTarget: "before" | "after" | null;
+  onOpen: () => void;
+  onSpawn: () => void;
+  onDragStart: (event: React.DragEvent) => void;
+  onDragEnd: () => void;
+  onDragOverCard: (event: React.DragEvent, position: "before" | "after") => void;
+  onDropCard: (event: React.DragEvent, position: "before" | "after") => void;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+}) {
+  const index = columnTasks.findIndex((item) => item.id === task.id);
+  const images = cardImages(task);
+  const summary = resultSummary(task);
+  const done = task.workstreams.filter((ws) => ws.status === "done").length;
+
+  return (
+    <div
+      className="board-card"
+      role="button"
+      tabIndex={0}
+      draggable
+      data-dragging={dragging}
+      data-drop-target={dropTarget}
+      onClick={onOpen}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onOpen();
+        }
+      }}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      onDragOver={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = "move";
+        const rect = event.currentTarget.getBoundingClientRect();
+        onDragOverCard(event, event.clientY < rect.top + rect.height / 2 ? "before" : "after");
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const rect = event.currentTarget.getBoundingClientRect();
+        onDropCard(event, event.clientY < rect.top + rect.height / 2 ? "before" : "after");
+      }}
+    >
+      <div className="board-card-top">
+        <span className="board-card-title">{task.title}</span>
+        <span className="board-card-priority" aria-label="Priority controls">
+          <button
+            className="icon-btn tiny"
+            title="Raise priority"
+            aria-label={`Raise priority of ${task.title}`}
+            disabled={index <= 0}
+            onClick={(event) => {
+              event.stopPropagation();
+              onMoveUp();
+            }}
+          >
+            <I.IconChevron size={11} style={{ transform: "rotate(180deg)" }} />
+          </button>
+          <button
+            className="icon-btn tiny"
+            title="Lower priority"
+            aria-label={`Lower priority of ${task.title}`}
+            disabled={index < 0 || index >= columnTasks.length - 1}
+            onClick={(event) => {
+              event.stopPropagation();
+              onMoveDown();
+            }}
+          >
+            <I.IconChevron size={11} />
+          </button>
+        </span>
+      </div>
+
+      <div className="board-card-meta">
+        <span>{projectName(state, task.projectId)}</span>
+        {task.externalSource ? (
+          <span className="tag" title={task.externalUrl ?? task.externalId ?? ""}>
+            {task.externalSource}
+          </span>
+        ) : null}
+        {task.progress.total > 0 ? (
+          <span title={`${done} of ${task.progress.total} workstreams merged`}>
+            {done}/{task.progress.total} sub-tasks
+          </span>
+        ) : (
+          <span className="faint">not started</span>
+        )}
+      </div>
+
+      {task.progress.total > 0 ? (
+        <div className="board-card-workstreams">
+          {task.workstreams.slice(0, 3).map((ws) => (
+            <span className={`board-ws-chip ${statusTone(ws.status)}`} key={ws.id} title={ws.branch}>
+              <span className={`status-dot ${statusTone(ws.status)}`} />
+              {statusLabel(ws.status)}
+            </span>
+          ))}
+          {task.workstreams.length > 3 ? (
+            <span className="board-ws-chip dim">+{task.workstreams.length - 3}</span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {summary ? <div className="board-card-result">{summary.replace(/`/g, "")}</div> : null}
+      {images.length > 0 ? <ImageGallery images={images} compact className="board-card-images" /> : null}
+
+      <div className="board-card-foot">
+        <span className="board-card-stats">
+          {task.stats.filesChanged > 0 ? (
+            <>
+              {task.stats.filesChanged} file{task.stats.filesChanged === 1 ? "" : "s"}
+              <span className="add">+{task.stats.additions}</span>
+              <span className="del">−{task.stats.deletions}</span>
+            </>
+          ) : task.progress.needsAction > 0 ? (
+            <span className="warn">{task.progress.needsAction} need action</span>
+          ) : (
+            <span className="faint">No changes yet</span>
+          )}
+        </span>
+        <button
+          className="btn tiny board-spawn"
+          title="Spawn a worker agent for this task"
+          onClick={(event) => {
+            event.stopPropagation();
+            onSpawn();
+          }}
+        >
+          <I.IconPlay size={11} />
+          Spawn
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function ProjectTaskBoard({ state }: { state: UiState }) {
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dropStatus, setDropStatus] = useState<ProjectTaskStatus | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ taskId: string; position: "before" | "after" } | null>(null);
+  const filterRef = useRef<HTMLDivElement | null>(null);
+
+  const tasks = filterProjectTasks(state.projectTasks, state.projects, state.boardFilters);
+  const grouped = useMemo(() => {
+    const map = new Map<ProjectTaskStatus, ProjectTaskView[]>();
+    for (const status of PROJECT_TASK_STATUSES) map.set(status, []);
+    for (const task of tasks) {
+      const list = map.get(task.status) ?? [];
+      list.push(task);
+      map.set(task.status, list);
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt));
+    }
+    return map;
+  }, [tasks]);
+
+  useEffect(() => {
+    if (!filterOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (filterRef.current?.contains(event.target as Node)) return;
+      const target = event.target as Element | null;
+      if (target?.closest(".board-filter-btn")) return;
+      setFilterOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFilterOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [filterOpen]);
+
+  const openNew = (status: ProjectTaskStatus) =>
+    store.set({ projectTaskNew: true, projectTaskNewStatus: status, projectTaskEditId: null });
+
+  const spawn = (task: ProjectTaskView) =>
+    store.set({ composerOpen: true, composerTaskId: task.id, projectTaskEditId: null });
+
+  const move = (task: ProjectTaskView, direction: -1 | 1) => {
+    const column = grouped.get(task.status) ?? [];
+    const index = column.findIndex((item) => item.id === task.id);
+    const neighbour = column[index + direction];
+    if (!neighbour) return;
+    if (direction < 0) store.reorderProjectTask(task.id, task.status, neighbour.id, null);
+    else store.reorderProjectTask(task.id, task.status, null, neighbour.id);
+  };
+
+  const moveTo = (taskId: string, status: ProjectTaskStatus, beforeId?: string | null, afterId?: string | null) => {
+    store.reorderProjectTask(taskId, status, beforeId, afterId);
+    setDraggingId(null);
+    setDropStatus(null);
+    setDropTarget(null);
+  };
+
+  const selectedProjects = state.boardFilters.projectIds;
+  const activeFilterCount = selectedProjects.length + (state.boardFilters.query.trim() ? 1 : 0);
+
+  return (
+    <div className="board-view">
+      <div className="board-head">
+        <div className="board-title-block">
+          <span className="board-eyebrow">Project management</span>
+          <h1 className="board-title">Planning</h1>
+          <span className="board-sub">
+            {tasks.length} task{tasks.length === 1 ? "" : "s"}
+            {selectedProjects.length > 0
+              ? ` across ${selectedProjects.length} project${selectedProjects.length === 1 ? "" : "s"}`
+              : " across every project"}
+          </span>
+        </div>
+
+        <div className="board-controls">
+          <div className="board-search">
+            <I.IconSearch size={13} />
+            <input
+              value={state.boardFilters.query}
+              placeholder="Filter tasks…"
+              aria-label="Filter tasks"
+              onChange={(event) => store.setBoardFilters({ query: event.target.value })}
+            />
+          </div>
+
+          <button
+            className="btn board-filter-btn"
+            data-active={activeFilterCount > 0}
+            onClick={() => setFilterOpen((open) => !open)}
+            aria-label="Filter board by project"
+            aria-expanded={filterOpen}
+            title="Filter by project"
+          >
+            <I.IconFilter size={13} />
+            Projects
+            {selectedProjects.length > 0 ? <span className="count attention">{selectedProjects.length}</span> : null}
+          </button>
+
+          <button className="btn primary" onClick={() => openNew("backlog")}>
+            <I.IconPlus size={13} />
+            New task
+          </button>
+
+          {filterOpen && (
+            <div className="project-filter board-filter" role="dialog" aria-label="Filter board by project" ref={filterRef}>
+              <div className="project-filter-head">
+                <span>Projects on this board</span>
+                {activeFilterCount > 0 ? (
+                  <button className="btn tiny" onClick={() => store.clearBoardFilters()}>
+                    Clear
+                  </button>
+                ) : null}
+              </div>
+              <div className="filter-section">
+                <span className="section-title">Show work from</span>
+                <div className="org-list">
+                  {state.projects.map((project) => {
+                    const selected = selectedProjects.includes(project.id);
+                    return (
+                      <button
+                        key={project.id}
+                        className="org-chip"
+                        data-active={selected}
+                        aria-pressed={selected}
+                        onClick={() => store.toggleBoardProject(project.id)}
+                      >
+                        <span className="org-check">{selected ? <I.IconCheck size={11} /> : null}</span>
+                        <span className="grow">{project.name}</span>
+                        <span className="org-count">{project.organization ?? "Local"}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="project-filter-foot">
+                <span>Nothing selected shows every project.</span>
+                <span className="hint">Select several to see them on one board.</span>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {!state.projectTasksLoaded ? (
+        <div className="board-empty-hint">
+          <I.IconRefresh size={16} />
+          <span>Loading planning tasks…</span>
+        </div>
+      ) : tasks.length === 0 ? (
+        <div className="board-empty-hint">
+          <I.IconLayers size={16} />
+          <span>
+            No planning tasks match this view. Create one to describe what you intend to do — it does
+            not start an agent.
+          </span>
+        </div>
+      ) : null}
+
+      <div className="board-columns">
+          {COLUMNS.map((column) => {
+            const columnTasks = grouped.get(column.status) ?? [];
+            return (
+              <section
+                key={column.status}
+                className="board-column"
+                data-status={column.status}
+                data-drop-active={dropStatus === column.status}
+                aria-label={column.label}
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "move";
+                  setDropStatus(column.status);
+                }}
+                onDragLeave={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropStatus(null);
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  const taskId = event.dataTransfer.getData("text/plain") || draggingId;
+                  if (taskId) moveTo(taskId, column.status);
+                }}
+              >
+                <div className="board-column-head">
+                  <span className={`board-column-dot ${column.status}`} />
+                  <span className="board-column-label">{column.label}</span>
+                  <span className="count">{columnTasks.length}</span>
+                  <span className="grow" />
+                  <button
+                    className="icon-btn tiny"
+                    title={`New task in ${column.label}`}
+                    aria-label={`New task in ${column.label}`}
+                    onClick={() => openNew(column.status)}
+                  >
+                    <I.IconPlus size={12} />
+                  </button>
+                </div>
+
+                <div className="board-column-body">
+                  {columnTasks.length === 0 ? (
+                    <div className="board-column-empty">{column.empty}</div>
+                  ) : null}
+                  {columnTasks.map((task) => (
+                    <ProjectTaskCard
+                      key={task.id}
+                      state={state}
+                      task={task}
+                      columnTasks={columnTasks}
+                      dragging={draggingId === task.id}
+                      dropTarget={
+                        dropTarget?.taskId === task.id && draggingId !== task.id ? dropTarget.position : null
+                      }
+                      onOpen={() => store.set({ projectTaskEditId: task.id, projectTaskNew: false })}
+                      onSpawn={() => spawn(task)}
+                      onDragStart={(event) => {
+                        setDraggingId(task.id);
+                        event.dataTransfer.effectAllowed = "move";
+                        event.dataTransfer.setData("text/plain", task.id);
+                      }}
+                      onDragEnd={() => {
+                        setDraggingId(null);
+                        setDropStatus(null);
+                        setDropTarget(null);
+                      }}
+                      onDragOverCard={(_event, position) => {
+                        if (draggingId === task.id) return;
+                        setDropTarget({ taskId: task.id, position });
+                        setDropStatus(task.status);
+                      }}
+                      onDropCard={(event, position) => {
+                        const taskId = event.dataTransfer.getData("text/plain") || draggingId;
+                        if (!taskId || taskId === task.id) return;
+                        if (position === "before") moveTo(taskId, task.status, task.id, null);
+                        else moveTo(taskId, task.status, null, task.id);
+                      }}
+                      onMoveUp={() => move(task, -1)}
+                      onMoveDown={() => move(task, 1)}
+                    />
+                  ))}
+                </div>
+              </section>
+            );
+          })}
+      </div>
+    </div>
+  );
+}

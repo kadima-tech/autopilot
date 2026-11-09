@@ -190,6 +190,7 @@ function mapWorkstreamView(row: Row, attentions: Row[]): WorkstreamView {
   return {
     id: row.id,
     projectId: row.project_id,
+    projectTaskId: row.project_task_id ?? null,
     title: row.title,
     objective: row.objective ?? "",
     status: row.status,
@@ -256,6 +257,31 @@ export async function listWorkstreamViews(db: Db, archived = false): Promise<Wor
   const rows = await db.rows<Row>(`${WORKSTREAM_SELECT} where w.archived = $1 order by w.updated_at desc`, [
     archived,
   ]);
+  const attentions = await loadAttentions(
+    db,
+    rows.map((row) => row.id),
+  );
+  return rows.map((row) => mapWorkstreamView(row, attentions.get(row.id) ?? []));
+}
+
+/**
+ * Workstreams linked to a set of planning tasks.
+ *
+ * The board reads many tasks at once, so this keeps the existing single-query
+ * projection (latest run + run count) and batches the attention lookup rather
+ * than calling `loadWorkstreamView` per task.
+ */
+export async function listWorkstreamsForProjectTasks(
+  db: Db,
+  projectTaskIds: string[],
+): Promise<WorkstreamView[]> {
+  if (projectTaskIds.length === 0) return [];
+  const placeholders = projectTaskIds.map((_, index) => `$${index + 1}`).join(", ");
+  const rows = await db.rows<Row>(
+    `${WORKSTREAM_SELECT} where w.project_task_id in (${placeholders}) and w.archived = false
+      order by w.updated_at desc`,
+    projectTaskIds,
+  );
   const attentions = await loadAttentions(
     db,
     rows.map((row) => row.id),
