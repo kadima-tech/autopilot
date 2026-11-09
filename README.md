@@ -56,8 +56,8 @@ What the desktop shell adds:
   Existing attention is established as a baseline on launch (badge yes, noisy
   backlog notification no). While the window is focused, the in-app
   **n need attention** chip is used instead of an OS notification.
-* **Native menu and shortcuts.** New task (`⌘N`), search (`⌘K`),
-  sidebar (`⌘B`), Needs Attention (`⌘⇧U`).
+* **Native menu and shortcuts.** New task (`⌘N`), import projects (`⌘I`),
+  search (`⌘K`), sidebar (`⌘B`), Needs Attention (`⌘⇧U`).
 
 The app owns its Chromium profile inside `.data/desktop`, so a second checkout
 does not fight over a singleton lock or leak state into a shared Electron
@@ -169,7 +169,7 @@ run one workbench at a time or start the preview's Vite separately).
 
 ## Importing Conductor workspaces
 
-*Import* in the project bar reads the local Conductor catalog
+*File → Import Projects…* (or `⌘I`) reads the local Conductor catalog
 (`~/Library/Application Support/com.conductor.app/conductor.db`, overridable with
 `CONDUCTOR_DB_PATH`) and offers its repositories as projects. Conductor calls its
 worktrees "workspaces"; one repository becomes one project, carrying the open

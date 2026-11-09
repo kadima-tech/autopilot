@@ -38,7 +38,7 @@ if (LOCAL_ROOT) {
   app.setPath("userData", path.join(LOCAL_ROOT, ".data", "desktop"));
 }
 
-type DesktopCommand = "new-task" | "search" | "monitor" | "focus" | "toggle-sidebar" | "attention";
+type DesktopCommand = "new-task" | "import-projects" | "search" | "toggle-sidebar" | "attention";
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -591,6 +591,11 @@ function buildApplicationMenu(): void {
         click: () => sendCommand("new-task"),
       },
       {
+        label: "Import Projects…",
+        accelerator: "CommandOrControl+I",
+        click: () => sendCommand("import-projects"),
+      },
+      {
         label: "Search",
         accelerator: "CommandOrControl+K",
         click: () => sendCommand("search"),
@@ -648,6 +653,7 @@ function buildApplicationMenu(): void {
             detail: [
               "⌘⇧A / Ctrl+Shift+A   Show or hide Autopilot from anywhere",
               "⌘N                   New task",
+              "⌘I                   Import projects from Conductor",
               "⌘K                   Search",
               "⌘B                   Toggle sidebar",
               "⌘⇧U                  Needs attention",

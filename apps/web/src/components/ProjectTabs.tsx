@@ -152,14 +152,6 @@ export function ProjectTabs({ state }: { state: UiState }) {
           <I.IconFilter size={13} />
           {activeFilterCount > 0 && <span className="count attention">{visible.length}</span>}
         </button>
-        <button
-          className="btn"
-          onClick={() => store.set({ importOpen: true })}
-          title="Import workspaces from Conductor"
-        >
-          <I.IconPlus size={13} />
-          Import
-        </button>
       </div>
 
       {filterOpen && (

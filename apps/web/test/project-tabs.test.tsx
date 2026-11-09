@@ -49,3 +49,10 @@ test("the project filter is an icon-only control", () => {
   assert.match(html, /project-filter-btn/);
   assert.equal(html.includes(">Projects<"), false, "the filter control should not repeat its label");
 });
+
+test("import is not a project bar button", () => {
+  const html = renderToStaticMarkup(createElement(ProjectTabs, { state: tabsState() }));
+
+  assert.equal(html.includes(">Import<"), false);
+  assert.equal(html.includes("Import workspaces from Conductor"), false);
+});

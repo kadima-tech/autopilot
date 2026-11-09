@@ -75,6 +75,9 @@ export function App() {
         case "new-task":
           store.set({ composerOpen: true });
           break;
+        case "import-projects":
+          store.set({ importOpen: true });
+          break;
         case "search":
           store.set({ paletteOpen: true });
           break;
