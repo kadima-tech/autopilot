@@ -358,3 +358,37 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
         _ => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    fn read(path: &Path) -> Vec<u8> {
+        std::fs::read(path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
+    }
+
+    /// The bundler and tray need their own copies of the logo next to
+    /// `tauri.conf.json`. Keep them byte-identical to the canonical assets in
+    /// the desktop shell so a logo change cannot land in only one of the apps.
+    #[test]
+    fn bundled_logo_assets_match_the_desktop_shell() {
+        let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let desktop_assets = crate_dir.join("../../desktop/assets");
+        let icons = crate_dir.join("icons");
+
+        for name in [
+            "icon.png",
+            "icon.icns",
+            "tray.png",
+            "trayTemplate.png",
+            "trayTemplate@2x.png",
+        ] {
+            let tauri_icon = read(&icons.join(name));
+            let desktop_icon = read(&desktop_assets.join(name));
+            assert!(
+                tauri_icon == desktop_icon,
+                "apps/tauri/src-tauri/icons/{name} is out of sync with apps/desktop/assets/{name}"
+            );
+        }
+    }
+}
