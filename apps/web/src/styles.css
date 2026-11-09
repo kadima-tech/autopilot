@@ -1371,6 +1371,79 @@ a.pr-link:hover { text-decoration: underline; }
 .project-integration-oauth { display: flex; flex-direction: column; gap: 6px; }
 .project-integration-oauth-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .project-integration-foot { display: flex; align-items: center; gap: 8px; padding-top: 2px; }
+.github-repository-selected {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+.github-repository-selected .mono { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.github-repository-selected .hint { flex: 1; }
+.github-repository-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+.github-repository-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--faint);
+}
+.github-repository-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: 12px;
+}
+.github-repository-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.github-repository-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  text-align: left;
+}
+.github-repository-option:hover { background: var(--panel-3); }
+.github-repository-option[data-selected="true"] { border-color: var(--accent-dim); background: var(--panel-3); }
+.github-repository-option-name { color: var(--text); font-size: 12.5px; }
+.github-repository-option-meta {
+  display: flex;
+  gap: 8px;
+  color: var(--faint);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.github-repository-option-description {
+  color: var(--dim);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
 .external-ticket { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .external-ticket .board-external-link { display: inline-flex; align-items: center; gap: 6px; }
 .external-ticket-state,

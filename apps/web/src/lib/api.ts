@@ -90,6 +90,68 @@ export async function pollGithubOAuth(
   }
 }
 
+export interface GithubRepository {
+  fullName: string;
+  owner: string;
+  name: string;
+  private: boolean;
+  defaultBranch: string | null;
+  description: string | null;
+  htmlUrl: string;
+  pushedAt: string | null;
+}
+
+/** Whether this server has a GitHub OAuth App client id configured. */
+export async function fetchGithubOAuthStatus(): Promise<{
+  available: boolean;
+  scope: string | null;
+}> {
+  try {
+    const res = await fetch("/api/integrations/github/oauth/status");
+    const json = await res.json().catch(() => ({}));
+    return {
+      available: json.available === true,
+      scope: typeof json.scope === "string" ? json.scope : null,
+    };
+  } catch {
+    return { available: false, scope: null };
+  }
+}
+
+/**
+ * Repositories the connected GitHub account can link. The server filters by
+ * `query`, so the picker can search for accounts with many repositories.
+ */
+export async function fetchGithubRepositories(
+  projectId: string,
+  options: { integrationId?: string; query?: string } = {},
+): Promise<
+  | { ok: true; repositories: GithubRepository[]; truncated: boolean }
+  | { ok: false; error: string }
+> {
+  const params = new URLSearchParams();
+  if (options.integrationId) params.set("integrationId", options.integrationId);
+  if (options.query?.trim()) params.set("query", options.query.trim());
+  try {
+    const res = await fetch(
+      `/api/projects/${encodeURIComponent(projectId)}/integrations/github/repositories${
+        params.size > 0 ? `?${params.toString()}` : ""
+      }`,
+    );
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: typeof json.error === "string" ? json.error : `HTTP ${res.status}` };
+    }
+    return {
+      ok: true,
+      repositories: Array.isArray(json.repositories) ? json.repositories : [],
+      truncated: json.truncated === true,
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 export async function fetchChangeRequest(
   workstreamId: string,
 ): Promise<{ ok: boolean; change?: ChangeRequestStatus; error?: string }> {

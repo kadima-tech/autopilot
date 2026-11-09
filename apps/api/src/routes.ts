@@ -9,7 +9,7 @@ import type { ChangeRequestSync } from "./domain/change-sync";
 import type { CommandService } from "./domain/commands";
 import { loadConductorImportStatus } from "./domain/conductor";
 import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
-import { GithubOAuthService } from "./domain/github-oauth";
+import { GithubOAuthService, parseGithubOAuthSettings } from "./domain/github-oauth";
 import { integrationDriver } from "./domain/integration-providers";
 import { listProjectIntegrationViews } from "./domain/project-integrations";
 import type { RepoManager } from "./domain/repo-manager";
@@ -179,6 +179,51 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       );
       if (!result.ok) return reply.code(400).send(result);
       return result;
+    },
+  );
+
+  /**
+   * Whether this server can start GitHub's device flow.
+   *
+   * An unconnected project has no integration row to carry the flag, so the
+   * integrations panel asks here instead of guessing from the build. Only the
+   * boolean and default scope are public; the client id stays on the server.
+   */
+  app.get("/api/integrations/github/oauth/status", async () => {
+    try {
+      const settings = parseGithubOAuthSettings();
+      return { available: true, scope: settings.scope };
+    } catch {
+      return { available: false, scope: null };
+    }
+  });
+
+  /**
+   * Repositories the connected GitHub account can link.
+   *
+   * The picker reads this instead of asking the user for an `owner/name`
+   * string; search is applied before the response so the browser only receives
+   * the matching repositories.
+   */
+  app.get(
+    "/api/projects/:id/integrations/github/repositories",
+    async (
+      req: FastifyRequest<{
+        Params: { id: string };
+        Querystring: { integrationId?: string; query?: string };
+      }>,
+      reply,
+    ) => {
+      try {
+        return await githubOAuth.listRepositories(req.params.id, {
+          ...(req.query.integrationId ? { integrationId: String(req.query.integrationId) } : {}),
+          ...(req.query.query ? { query: String(req.query.query) } : {}),
+        });
+      } catch (err) {
+        return reply
+          .code(400)
+          .send({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
     },
   );
 

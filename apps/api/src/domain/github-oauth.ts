@@ -1,9 +1,11 @@
 import type { Db } from "../db";
 import {
   GITHUB_API_URL,
+  listGithubRepositories,
   mapGithubIntegration,
   parseGithubConfig,
   type GithubFetchLike,
+  type GithubRepositoryList,
 } from "./github";
 import { newId } from "./ids";
 import { mergeIntegrationConfig, parseJson } from "./project-integrations";
@@ -445,6 +447,35 @@ export class GithubOAuthService {
       scopes: token.scopes,
       integration: mapGithubIntegration(integration),
     };
+  }
+
+  /**
+   * Repositories the stored credential can link. Called after authorization so
+   * the browser never has to send a repository string (or a token) itself.
+   */
+  async listRepositories(
+    projectId: string,
+    options: { integrationId?: string; query?: string } = {},
+  ): Promise<GithubRepositoryList> {
+    const integration = options.integrationId
+      ? await this.db.one<Row>(
+          `select * from project_integrations where id = $1 and project_id = $2`,
+          [options.integrationId, projectId],
+        )
+      : await this.db.one<Row>(
+          `select * from project_integrations
+            where project_id = $1 and provider = 'github'
+            order by created_at asc limit 1`,
+          [projectId],
+        );
+    if (!integration) {
+      throw new Error("Connect GitHub before choosing a repository.");
+    }
+    if (String(integration.provider) !== "github") {
+      throw new Error("This integration is not a GitHub Issues connection");
+    }
+    const config = parseGithubConfig(integration.config, this.env());
+    return listGithubRepositories(config, this.fetchImpl(), { query: options.query });
   }
 
   private async storeToken(

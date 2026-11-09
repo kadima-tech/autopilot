@@ -15,10 +15,12 @@ import {
   claimGithubTask,
   githubIssueBranch,
   githubStateForStatus,
+  listGithubRepositories,
   parseGithubConfig,
   statusForGithubIssue,
   syncGithubIntegration,
   withGithubIssueClosingReference,
+  type GithubFetchLike,
 } from "./github";
 import { syncProjectIntegrations } from "./integration-sync";
 import { RepoManager } from "./repo-manager";
@@ -304,6 +306,88 @@ test("a GitHub task branch and its PR body carry the issue number", () => {
     "Summary\n\nCloses #42",
     "pairing is idempotent",
   );
+});
+
+test("repository discovery pages the account's list and filters before returning it", async () => {
+  const pages: Record<number, unknown[]> = {
+    1: [
+      {
+        full_name: "acme/web",
+        name: "web",
+        owner: { login: "acme" },
+        private: true,
+        default_branch: "main",
+        description: "Storefront",
+        html_url: "https://github.com/acme/web",
+        pushed_at: "2026-02-01T10:00:00.000Z",
+      },
+      {
+        full_name: "acme/api",
+        name: "api",
+        owner: { login: "acme" },
+        private: false,
+        default_branch: "trunk",
+        description: "Notes API",
+        html_url: "https://github.com/acme/api",
+        pushed_at: "2026-01-01T10:00:00.000Z",
+      },
+    ],
+    2: [
+      {
+        full_name: "acme/worker",
+        name: "worker",
+        owner: { login: "acme" },
+        private: true,
+        default_branch: "main",
+        description: null,
+        html_url: "https://github.com/acme/worker",
+        pushed_at: null,
+      },
+    ],
+  };
+  const requests: string[] = [];
+  const fetchImpl: GithubFetchLike = async (url) => {
+    requests.push(url);
+    const parsed = new URL(url);
+    const page = Number(parsed.searchParams.get("page") ?? 1);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => pages[page] ?? [],
+      text: async () => JSON.stringify(pages[page] ?? []),
+      headers: { get: () => null },
+    };
+  };
+
+  const all = await listGithubRepositories(
+    { token: "ghp_test", apiBaseUrl: "https://api.github.com" },
+    fetchImpl,
+  );
+  assert.deepEqual(
+    all.repositories.map((repo) => repo.fullName),
+    ["acme/web", "acme/api"],
+    "it stops after the short page and never asks for page 2",
+  );
+  assert.equal(all.truncated, false);
+  assert.match(requests[0]!, /\/user\/repos\?per_page=100&page=1&sort=full_name&direction=asc$/);
+
+  pages[1] = Array.from({ length: 100 }, (_, index) => ({
+    full_name: `acme/repo-${String(index).padStart(3, "0")}`,
+    name: `repo-${String(index).padStart(3, "0")}`,
+    owner: { login: "acme" },
+    private: false,
+    default_branch: "main",
+    description: index === 0 ? "A web console" : null,
+    html_url: `https://github.com/acme/repo-${index}`,
+    pushed_at: null,
+  }));
+  const capped = await listGithubRepositories(
+    { token: "ghp_test", apiBaseUrl: "https://api.github.com" },
+    fetchImpl,
+    { query: "web", maxRepositories: 1 },
+  );
+  assert.deepEqual(capped.repositories.map((repo) => repo.fullName), ["acme/repo-000"]);
+  assert.equal(capped.truncated, true);
 });
 
 test("GitHub config parses owner/name and keeps the token out of the public view", () => {

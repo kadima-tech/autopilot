@@ -1,3 +1,4 @@
+import "./env-bootstrap";
 import path from "node:path";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
@@ -17,6 +18,8 @@ import { ensureSeed } from "./seed";
 import { PlanningService } from "./domain/planning";
 import { registerPlanningRoutes } from "./planning-routes";
 
+// `env-bootstrap` runs before the other imports, so OAuth/provider values from
+// the checkout's .env are visible on every launch path; exported variables win.
 const DATA_DIR = path.resolve(process.env.DATA_DIR ?? ".data");
 const PORT = Number(process.env.PORT ?? 3001);
 

@@ -387,14 +387,16 @@ The planner is the authority for starting work:
 ### GitHub Issues
 
 A project can also connect one GitHub repository on the same *Integrations* tab.
-Fill in `owner/name` and click **Connect with GitHub**: Autopilot uses GitHub's
-OAuth device flow, so the server needs only a public
-`GITHUB_OAUTH_CLIENT_ID` from an OAuth App with Device Flow enabled — no personal
-access token is pasted into the UI and no client secret is stored. The polling
-cap, scopes, excluded labels and branch/PR pairing rules are documented in
-[docs/github-issues.md](docs/github-issues.md). Existing token-based
-connections keep working. Pull requests returned by the issues API are skipped,
-as are issues carrying an excluded label.
+Click **Connect with GitHub** to authorize through GitHub's OAuth device flow,
+then search and select the repository from the account's list — no `owner/name`
+string and no personal access token is pasted into the UI. The server needs only
+a public `GITHUB_OAUTH_CLIENT_ID` from an OAuth App with Device Flow enabled, and
+no client secret is stored. Put the value in the checkout's `.env`; the API
+loads that file itself, so `pnpm dev`, `pnpm dev:api` and desktop launches all
+see it. The polling cap, scopes, excluded labels and branch/PR pairing rules are
+documented in [docs/github-issues.md](docs/github-issues.md). Existing
+token-based connections keep working. Pull requests returned by the issues API
+are skipped, as are issues carrying an excluded label.
 
 GitHub Issues is two-way like Linear, but GitHub only has open/closed state:
 `Done` closes as completed, `Cancelled` closes as not planned, and every other

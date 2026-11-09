@@ -1,10 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ProjectView } from "@autopilot/contracts";
 import {
+  fetchGithubOAuthStatus,
+  fetchGithubRepositories,
   pollGithubOAuth,
   postCommand,
   startGithubOAuth,
   type GithubOAuthFlow,
+  type GithubRepository,
 } from "../lib/api";
 import { store } from "../lib/store";
 import * as I from "./icons";
@@ -14,8 +17,10 @@ import * as I from "./icons";
  *
  * GitHub is a second tracker behind the same project-scoped integration model
  * as Linear. It owns one repository and one credential, obtained through
- * GitHub's OAuth device flow rather than pasted in as a personal token; the
- * board and workstream model are unchanged.
+ * GitHub's OAuth device flow rather than pasted in as a personal token. After
+ * authorization the server lists the repositories the account can see, so the
+ * repository is selected (and searched) instead of typed as an `owner/name`
+ * string; the board and workstream model are unchanged.
  */
 export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
   const github = project.integrations?.find((integration) => integration.provider === "github") ?? null;
@@ -37,6 +42,13 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [oauthFlow, setOauthFlow] = useState<GithubOAuthFlow | null>(null);
+  const [oauthAvailable, setOauthAvailable] = useState<boolean | null>(null);
+  const [repositories, setRepositories] = useState<GithubRepository[]>([]);
+  const [repositoryQuery, setRepositoryQuery] = useState("");
+  const [repositoryPickerOpen, setRepositoryPickerOpen] = useState(false);
+  const [loadingRepositories, setLoadingRepositories] = useState(false);
+  const [repositoriesLoaded, setRepositoriesLoaded] = useState(false);
+  const [repositoriesTruncated, setRepositoriesTruncated] = useState(false);
 
   const tokenSource =
     typeof githubConfig.tokenSource === "string" ? githubConfig.tokenSource : null;
@@ -45,9 +57,55 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
   const oauthScopes = Array.isArray(githubConfig.oauthScopes)
     ? githubConfig.oauthScopes.map(String)
     : [];
-  // An unconnected project has no config to inspect; the server gives the
-  // actionable error when the client id is missing.
-  const oauthAvailable = github ? githubConfig.oauthAvailable !== false : true;
+  const hasToken = githubConfig.hasToken === true;
+
+  const filteredRepositories = useMemo(() => {
+    const query = repositoryQuery.trim().toLowerCase();
+    if (!query) return repositories;
+    return repositories.filter(
+      (repo) =>
+        repo.fullName.toLowerCase().includes(query) ||
+        (repo.description ?? "").toLowerCase().includes(query),
+    );
+  }, [repositories, repositoryQuery]);
+
+  const refresh = async () => {
+    await store.refreshSnapshot();
+    if (store.state.projectTasksLoaded) await store.refreshProjectTasks();
+  };
+
+  const connectionConfig = (repositoryOverride?: string) => {
+    const value = (repositoryOverride ?? repository).trim();
+    return {
+      ...(value ? { repository: value } : {}),
+      assigneeLogin: assigneeLogin.trim() || null,
+      excludeLabels: excludeLabels
+        .split(",")
+        .map((label) => label.trim())
+        .filter(Boolean),
+      importIssues,
+      exportTasks,
+      autoStart,
+    };
+  };
+
+  /** Load the account's repositories from GitHub once, then filter locally. */
+  const loadRepositories = async (options: { open?: boolean } = {}) => {
+    setLoadingRepositories(true);
+    setError(null);
+    const res = await fetchGithubRepositories(project.id, {
+      ...(github ? { integrationId: github.id } : {}),
+    });
+    setLoadingRepositories(false);
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+    setRepositories(res.repositories);
+    setRepositoriesTruncated(res.truncated);
+    setRepositoriesLoaded(true);
+    if (options.open !== false) setRepositoryPickerOpen(true);
+  };
 
   useEffect(() => {
     setError(null);
@@ -69,8 +127,40 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
     setImportIssues(config.importIssues !== false);
     setExportTasks(config.exportTasks !== false);
     setAutoStart(config.autoStart !== false);
+    setRepositories([]);
+    setRepositoryQuery("");
+    setRepositoryPickerOpen(false);
+    setRepositoriesLoaded(false);
+    setRepositoriesTruncated(false);
+    if (config.oauthAvailable !== undefined) {
+      setOauthAvailable(config.oauthAvailable !== false);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id, github?.id]);
+
+  // An unconnected project has no integration row carrying `oauthAvailable`.
+  // Ask the server, so the panel reflects the `.env` the API actually loaded
+  // instead of making the button look disabled when the client id is present.
+  useEffect(() => {
+    let cancelled = false;
+    void fetchGithubOAuthStatus().then((status) => {
+      if (!cancelled) setOauthAvailable(status.available);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id]);
+
+  // Once authorization stores a token but no repository is linked, open the
+  // picker and read the account's repositories. Reconnects keep the linked
+  // repository, so this only runs for a connection that still needs one.
+  useEffect(() => {
+    if (!github || !hasToken || repository || repositoriesLoaded) return;
+    void loadRepositories({ open: true });
+    // The loader closes over the current project/integration; re-running on
+    // every render would duplicate GitHub requests.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [github?.id, hasToken, repository, repositoriesLoaded, project.id]);
 
   /**
    * Poll GitHub only while this panel has an active device flow. Polling is
@@ -118,26 +208,13 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [oauthFlow?.flowId, project.id]);
 
-  const refresh = async () => {
-    await store.refreshSnapshot();
-    if (store.state.projectTasksLoaded) await store.refreshProjectTasks();
-  };
-
-  const connectionConfig = () => ({
-    repository: repository.trim(),
-    assigneeLogin: assigneeLogin.trim() || null,
-    excludeLabels: excludeLabels
-      .split(",")
-      .map((label) => label.trim())
-      .filter(Boolean),
-    importIssues,
-    exportTasks,
-    autoStart,
-  });
-
   const validRepository = () => {
     if (/^[^/\s]+\/[^/\s]+$/.test(repository.trim())) return true;
-    setError('Enter the repository as "owner/name", for example acme/checkout.');
+    setError(
+      hasToken
+        ? "Choose a repository from the picker before saving this connection."
+        : "Connect GitHub, then choose a repository for this project.",
+    );
     return false;
   };
 
@@ -164,7 +241,8 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
   };
 
   const connect = async () => {
-    if (!validRepository()) return;
+    // The repository is chosen after approval, from the account's real
+    // repository list, so there is no plaintext owner/name to validate here.
     setBusy(true);
     setError(null);
     setNote(null);
@@ -188,6 +266,36 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
   const cancelOauth = () => {
     setOauthFlow(null);
     setNote("GitHub connection cancelled.");
+  };
+
+  const chooseRepository = async (repo: GithubRepository) => {
+    if (!github) {
+      setError("Connect GitHub before choosing a repository.");
+      return;
+    }
+    setRepository(repo.fullName);
+    setRepositoryPickerOpen(false);
+    setRepositoryQuery("");
+    setBusy(true);
+    setError(null);
+    setNote(null);
+    // Choosing a repository is the point of the flow, so persist it
+    // immediately; the remaining toggles still save through the footer.
+    const res = await postCommand("project.integration.save", {
+      projectId: project.id,
+      integrationId: github.id,
+      provider: "github",
+      name: "GitHub Issues",
+      enabled: true,
+      config: connectionConfig(repo.fullName),
+    });
+    setBusy(false);
+    if (!res.ok) {
+      setError(res.error ?? "Could not link that GitHub repository.");
+      return;
+    }
+    await refresh();
+    setNote(`Linked ${repo.fullName}.`);
   };
 
   const sync = async () => {
@@ -243,7 +351,13 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
         <span className="grow" />
         <span
           className={`pill ${
-            github?.status.state === "error" ? "failed" : github?.configured ? "done" : "backlog"
+            github?.status.state === "error"
+              ? "failed"
+              : github?.configured
+                ? "done"
+                : hasToken
+                  ? "planned"
+                  : "backlog"
           }`}
         >
           {github
@@ -251,7 +365,9 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
               ? "Sync error"
               : github.configured
                 ? "Connected"
-                : "Configured"
+                : hasToken
+                  ? "Choose repository"
+                  : "Needs setup"
             : "Not connected"}
         </span>
       </div>
@@ -264,14 +380,30 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
 
       <div className="field-row">
         <div className="field">
-          <label htmlFor="github-repository">Repository</label>
-          <input
-            id="github-repository"
-            value={repository}
-            placeholder="owner/name"
-            onChange={(event) => setRepository(event.target.value)}
-          />
-          <span className="hint">The repository whose issues this project owns.</span>
+          <label>Repository</label>
+          <div className="github-repository-selected">
+            <span className={repository ? "mono" : "hint"}>
+              {repository || (hasToken ? "No repository linked yet" : "Connect GitHub to choose one")}
+            </span>
+            {hasToken ? (
+              <button
+                type="button"
+                className="btn"
+                disabled={busy || loadingRepositories}
+                onClick={() => {
+                  if (repositoriesLoaded) setRepositoryPickerOpen(true);
+                  else void loadRepositories({ open: true });
+                }}
+              >
+                {repository ? "Change" : "Choose repository"}
+              </button>
+            ) : null}
+          </div>
+          <span className="hint">
+            {hasToken
+              ? "Search the repositories your GitHub account can access; no owner/name needs to be typed."
+              : "Authorize Autopilot first; the repository picker appears after the connection completes."}
+          </span>
         </div>
         <div className="field">
           <label htmlFor="github-assignee">Claim as (login)</label>
@@ -283,6 +415,78 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
           />
         </div>
       </div>
+
+      {repositoryPickerOpen ? (
+        <div className="github-repository-picker">
+          <div className="github-repository-search">
+            <I.IconSearch size={13} />
+            <input
+              autoFocus
+              value={repositoryQuery}
+              placeholder="Search repositories…"
+              aria-label="Search GitHub repositories"
+              onChange={(event) => setRepositoryQuery(event.target.value)}
+            />
+          </div>
+          {loadingRepositories ? (
+            <div className="hint">Loading repositories from GitHub…</div>
+          ) : filteredRepositories.length > 0 ? (
+            <div className="github-repository-list" role="listbox" aria-label="GitHub repositories">
+              {filteredRepositories.map((repo) => (
+                <button
+                  key={repo.fullName}
+                  type="button"
+                  role="option"
+                  aria-selected={repo.fullName === repository}
+                  className="github-repository-option"
+                  data-selected={repo.fullName === repository}
+                  disabled={busy}
+                  onClick={() => void chooseRepository(repo)}
+                >
+                  <span className="github-repository-option-name mono">{repo.fullName}</span>
+                  <span className="github-repository-option-meta">
+                    <span>{repo.private ? "Private" : "Public"}</span>
+                    {repo.defaultBranch ? <span>{repo.defaultBranch}</span> : null}
+                  </span>
+                  {repo.description ? (
+                    <span className="github-repository-option-description">{repo.description}</span>
+                  ) : null}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="hint">
+              {repositoriesLoaded
+                ? "No repositories match that search."
+                : "No repositories were returned for this account."}
+            </div>
+          )}
+          {repositoriesTruncated ? (
+            <span className="hint">
+              Showing the first 1,000 repositories; refine the search to narrow the list.
+            </span>
+          ) : null}
+          <div className="project-integration-oauth-actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={loadingRepositories}
+              onClick={() => void loadRepositories({ open: true })}
+            >
+              Refresh
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={loadingRepositories}
+              onClick={() => setRepositoryPickerOpen(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       <div className="field">
         <label>GitHub account</label>
         {tokenSource === "oauth" && oauthLogin ? (
@@ -290,7 +494,7 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
             Connected as <span className="mono">@{oauthLogin}</span>
             {oauthScopes.length > 0 ? ` · scopes: ${oauthScopes.join(", ")}` : ""}
           </div>
-        ) : githubConfig.hasToken ? (
+        ) : hasToken ? (
           <div className="hint">
             This connection uses a saved access token. Reconnect with GitHub to replace it with an
             OAuth token.
@@ -321,15 +525,15 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
           <div className="project-integration-oauth-actions">
             <button
               className="btn primary"
-              disabled={busy || !oauthAvailable}
+              disabled={busy || oauthAvailable === false}
               onClick={() => void connect()}
             >
               {github?.configured ? "Reconnect with GitHub" : "Connect with GitHub"}
             </button>
-            {!oauthAvailable ? (
+            {oauthAvailable === false ? (
               <span className="hint">
-                Set <span className="mono">GITHUB_OAUTH_CLIENT_ID</span> and enable Device Flow on
-                that OAuth App.
+                Set <span className="mono">GITHUB_OAUTH_CLIENT_ID</span> in the checkout&apos;s{" "}
+                <span className="mono">.env</span> and enable Device Flow on that OAuth App.
               </span>
             ) : null}
           </div>
@@ -400,7 +604,7 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
           </button>
         ) : null}
         <span className="grow" />
-        {github ? (
+        {github?.configured ? (
           <button className="btn" disabled={busy} onClick={() => void sync()}>
             <I.IconRefresh size={12} />
             {busy ? "Working…" : "Sync now"}
