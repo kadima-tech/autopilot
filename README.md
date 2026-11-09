@@ -387,10 +387,14 @@ The planner is the authority for starting work:
 ### GitHub Issues
 
 A project can also connect one GitHub repository on the same *Integrations* tab.
-Fill in `owner/name` and a token (or set `GITHUB_TOKEN`); the token scopes,
-polling cap, excluded labels and branch/PR pairing rules are documented in
-[docs/github-issues.md](docs/github-issues.md). Pull requests returned by the
-issues API are skipped, as are issues carrying an excluded label.
+Fill in `owner/name` and click **Connect with GitHub**: Autopilot uses GitHub's
+OAuth device flow, so the server needs only a public
+`GITHUB_OAUTH_CLIENT_ID` from an OAuth App with Device Flow enabled — no personal
+access token is pasted into the UI and no client secret is stored. The polling
+cap, scopes, excluded labels and branch/PR pairing rules are documented in
+[docs/github-issues.md](docs/github-issues.md). Existing token-based
+connections keep working. Pull requests returned by the issues API are skipped,
+as are issues carrying an excluded label.
 
 GitHub Issues is two-way like Linear, but GitHub only has open/closed state:
 `Done` closes as completed, `Cancelled` closes as not planned, and every other
@@ -843,6 +847,8 @@ GET /api/providers     # github · gitlab · local, with who is authenticated
 ```
 
 * **GitHub** — `GITHUB_TOKEN` / `GH_TOKEN`, or the `gh` CLI's stored credentials.
+  This is the forge credential for pushing and opening pull requests; the
+  project issue-tracker connection above uses its own GitHub OAuth token.
 * **GitLab** — `GITLAB_TOKEN`, or `glab`.
 * **Local mirror** — no remote; integrates by fast-forward. Modelled as a provider so
   "unconfigured" always has a defined behaviour.

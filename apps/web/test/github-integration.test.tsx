@@ -70,8 +70,10 @@ test("an unconnected project shows the GitHub Issues connection card", () => {
   );
   assert.match(html, /GitHub Issues/);
   assert.match(html, /Not connected/);
-  assert.match(html, /Connect GitHub/);
+  assert.match(html, /Connect with GitHub/);
   assert.match(html, /owner\/name/);
+  assert.match(html, /No personal access token/);
+  assert.doesNotMatch(html, /type="password"/);
 });
 
 test("a configured GitHub connection shows the saved repository without the token", () => {
@@ -99,7 +101,10 @@ test("a configured GitHub connection shows the saved repository without the toke
   assert.match(html, /Connected/);
   assert.match(html, /value="acme\/web"/);
   assert.match(html, /wontfix/);
+  assert.match(html, /Reconnect with GitHub/);
+  assert.match(html, /saved access token/);
   assert.doesNotMatch(html, /ghp_test/);
+  assert.doesNotMatch(html, /type="password"/);
 });
 
 test("a GitHub-backed task shows its issue chip on the detail page", () => {
@@ -118,4 +123,39 @@ test("a GitHub-backed task shows its issue chip on the detail page", () => {
   assert.match(html, /GitHub Issues/);
   assert.match(html, /acme\/web#42/);
   assert.match(html, /https:\/\/github.com\/acme\/web\/issues\/42/);
+});
+
+test("an OAuth-connected GitHub integration shows the account, not the access token", () => {
+  const html = renderToStaticMarkup(
+    createElement(GithubIntegrationPanel, {
+      project: project({
+        integrations: [
+          {
+            id: "int_github",
+            projectId: "p1",
+            provider: "github",
+            name: "GitHub Issues",
+            enabled: true,
+            config: {
+              hasToken: true,
+              tokenSource: "oauth",
+              oauthLogin: "octocat",
+              oauthScopes: ["repo"],
+              oauthAvailable: true,
+              repository: "acme/web",
+            },
+            configured: true,
+            status: { state: "ok", message: null },
+            lastSyncedAt: null,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          },
+        ],
+      }),
+    }),
+  );
+  assert.match(html, /Connected as/);
+  assert.match(html, /@octocat/);
+  assert.match(html, /Reconnect with GitHub/);
+  assert.doesNotMatch(html, /gho_/);
 });

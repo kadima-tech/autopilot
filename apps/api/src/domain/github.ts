@@ -45,6 +45,16 @@ export interface GithubConfig {
    * the person moving the card in the planner is the strongest signal.
    */
   conflictPolicy: "local" | "remote";
+  /**
+   * Whether the server has a GitHub OAuth App client id configured. The UI uses
+   * this to explain the one-time setup instead of failing when the user clicks
+   * Connect with GitHub.
+   */
+  oauthAvailable: boolean;
+  /** Account and scopes recorded when the token came from the OAuth flow. */
+  oauthLogin: string | null;
+  oauthScopes: string[];
+  oauthConnectedAt: string | null;
 }
 
 export const GITHUB_API_URL = "https://api.github.com";
@@ -118,6 +128,14 @@ export function parseGithubConfig(
     excludeLabels: labelList(raw.excludeLabels),
     maxIssues,
     conflictPolicy: raw.conflictPolicy === "remote" ? "remote" : "local",
+    oauthAvailable: Boolean(
+      text(env.GITHUB_OAUTH_CLIENT_ID) || text(env.GITHUB_CLIENT_ID),
+    ),
+    oauthLogin: text(raw.oauthLogin) || null,
+    oauthScopes: Array.isArray(raw.oauthScopes)
+      ? raw.oauthScopes.filter((scope: unknown): scope is string => typeof scope === "string")
+      : [],
+    oauthConnectedAt: text(raw.oauthConnectedAt) || null,
   };
 }
 
@@ -128,6 +146,10 @@ export const githubIntegrationDriver: ProjectIntegrationDriver<GithubConfig> = {
   configured: (config) => Boolean(config.token && config.owner && config.repo),
   publicConfig: (config) => ({
     hasToken: Boolean(config.token),
+    tokenSource: config.oauthConnectedAt ? "oauth" : config.token ? "token" : null,
+    oauthLogin: config.oauthLogin,
+    oauthScopes: config.oauthScopes,
+    oauthAvailable: config.oauthAvailable,
     owner: config.owner,
     repo: config.repo,
     repository: config.owner && config.repo ? `${config.owner}/${config.repo}` : "",
@@ -253,7 +275,11 @@ export function githubIssueReference(issue: {
 }
 
 export function createGithubClient(config: GithubConfig, fetchImpl: GithubFetchLike): GithubClient {
-  if (!config.token) throw new Error("A GitHub token is required");
+  if (!config.token) {
+    throw new Error(
+      "GitHub Issues has no credential: connect the project with GitHub OAuth, or set GITHUB_TOKEN.",
+    );
+  }
   if (!config.owner || !config.repo) {
     throw new Error("A GitHub repository (owner/name) is required");
   }
@@ -304,7 +330,7 @@ export function createGithubClient(config: GithubConfig, fetchImpl: GithubFetchL
           : `HTTP ${response.status}`;
       if (response.status === 401) {
         throw new Error(
-          `GitHub rejected the token: ${detail}. Use a token with Issues read/write access to this repository.`,
+          `GitHub rejected the credential: ${detail}. Reconnect with GitHub OAuth or use a token with Issues read/write access to this repository.`,
         );
       }
       const remaining = response.headers?.get("x-ratelimit-remaining");
@@ -789,7 +815,7 @@ export async function syncGithubIntegration(
   const config = parseGithubConfig(row.config, options.env);
   if (!config.token) {
     throw new Error(
-      "GitHub Issues is not configured: add a token to the project integration, or set GITHUB_TOKEN.",
+      "GitHub Issues is not configured: connect the project with GitHub OAuth, or set GITHUB_TOKEN.",
     );
   }
   if (!config.owner || !config.repo) {

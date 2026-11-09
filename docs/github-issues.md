@@ -1,26 +1,73 @@
 # GitHub Issues integration
 
 Each project can have its own **GitHub Issues** connection. Open a project's
-*Integrations* tab and connect one repository (`owner/name`) with a token. The
-connection is project-scoped, so two projects can point at different
-repositories and disabling one does not affect the other.
+*Integrations* tab, set the repository (`owner/name`) and click **Connect with
+GitHub** to authorize Autopilot through GitHub's OAuth device flow. No personal
+access token is copied into the browser. The connection is project-scoped, so
+two projects can point at different repositories and disabling one does not
+affect the other.
 
 The implementation is the same provider-neutral pipeline as Linear:
 
 - `apps/api/src/domain/github.ts` owns the config, REST client, sync, claim and
   branch/PR pairing helpers.
+- `apps/api/src/domain/github-oauth.ts` owns the device-flow handshake and
+  writes the resulting access token onto the project integration.
 - `apps/api/src/domain/integration-providers.ts` registers `github` alongside
   `linear`; save, read and sync paths dispatch through it.
 - `apps/api/src/domain/integration-sync.ts` runs a project's connections for
   **Sync now** and for the background poll.
+
+## Connecting with GitHub OAuth
+
+Autopilot uses the OAuth **device authorization grant**, which is designed for
+apps that run on the user's machine: only a public client id is required, no
+client secret is stored, and there is no callback URL to register.
+
+1. In GitHub, open **Settings → Developer settings → OAuth Apps → New OAuth
+   App**. The homepage and callback URLs are not used by the device flow; set
+   them to the Autopilot URL you use (for example `http://127.0.0.1:5180`).
+2. Open the new app and enable **Device Flow**.
+3. Start the API with the app's client id:
+
+   ```bash
+   GITHUB_OAUTH_CLIENT_ID=Iv1.example GITHUB_OAUTH_SCOPE=repo pnpm dev
+   ```
+
+4. In the project's *Integrations* tab, fill in the repository and click
+   **Connect with GitHub**. Enter the short code shown in Autopilot at the
+   GitHub verification URL. The panel polls the server while it waits; once
+   approved, the token is stored on the integration and the connected account
+   is shown.
+
+| Environment variable | Meaning |
+| --- | --- |
+| `GITHUB_OAUTH_CLIENT_ID` | Client id of the OAuth App. `GITHUB_CLIENT_ID` is accepted as a fallback. |
+| `GITHUB_OAUTH_SCOPE` | Space-separated scopes. Default `repo`; use `public_repo` if every connected repository is public. |
+| `GITHUB_OAUTH_BASE_URL` | GitHub web host for GitHub Enterprise; defaults to `https://github.com`. |
+
+The device-flow endpoints live on the GitHub web host, while the issue API uses
+`https://api.github.com` (or the connection's `apiBaseUrl` on GitHub
+Enterprise). Autopilot derives the web host from `apiBaseUrl`, so an Enterprise
+connection with `apiBaseUrl: https://ghe.example/api/v3` uses
+`https://ghe.example/login/device/code`.
+
+A connection that already has a manually entered token keeps working. The
+Integrations tab no longer accepts a new token, but the server still honours a
+stored `token` field and the `GITHUB_TOKEN` fallback for headless installs;
+reconnecting with GitHub replaces that token with an OAuth token and records
+`tokenSource: "oauth"`.
 
 ## Configuration
 
 | Field | Meaning |
 | --- | --- |
 | `repository` | `owner/name` of the repository whose issues this project owns. |
-| `token` | A GitHub token. If omitted, the server uses `GITHUB_TOKEN`. |
-| `assigneeLogin` | Login assigned when Autopilot claims an issue. Blank uses the token owner. |
+| `token` | Access token stored by the OAuth flow. A legacy manual token or the `GITHUB_TOKEN` fallback is still accepted. |
+| `tokenSource` | `oauth` for a device-flow token; absent or `token` for a legacy credential. |
+| `oauthLogin` | Login returned by GitHub when the OAuth token was issued. |
+| `oauthScopes` | Scopes GitHub granted to the OAuth token. |
+| `assigneeLogin` | Login assigned when Autopilot claims an issue. Blank uses the connected account. |
 | `excludeLabels` | Labels that exclude an issue from import. Case-insensitive. |
 | `importIssues` | Import issues from the repository. Default `true`. |
 | `exportTasks` | Create issues for local cards that have no ticket. Default `true`. |
@@ -30,22 +77,24 @@ The implementation is the same provider-neutral pipeline as Linear:
 | `apiBaseUrl` | Defaults to `https://api.github.com`; intended for GitHub Enterprise and tests. |
 
 Credentials are stored on the project integration row and never returned to the
-browser: the read model exposes `hasToken`, not the token itself.
+browser: the read model exposes `hasToken`, `tokenSource`, `oauthLogin` and
+`oauthScopes`, not the token or any device code.
 
-## Token scopes
+## Scopes
 
-Use the narrowest token that can read and write issues in the configured
-repository:
+The default OAuth scope is `repo`, which can read and write issues in private
+repositories. Set `GITHUB_OAUTH_SCOPE=public_repo` for an install that only
+connects public repositories. A legacy credential needs the same access:
 
 - **Classic personal access token:** `repo` for a private repository, or
   `public_repo` for a public one.
 - **Fine-grained token:** *Issues* read/write and *Metadata* read, scoped to the
   selected repository.
 
-The token owner must be able to assign issues in the repository when claiming is
-enabled. GitHub rejects assignments for users who are not assignable. A `401`
-response is surfaced as a token/scope error, and a rate-limit response includes
-the reset time.
+The connected account must be able to assign issues in the repository when
+claiming is enabled. GitHub rejects assignments for users who are not
+assignable. A `401` response is surfaced as a token/scope error, and a
+rate-limit response includes the reset time.
 
 ## Polling and limits
 
@@ -90,8 +139,8 @@ planner does that.
 ## Claim and close flow
 
 - Moving a card to **In Progress** claims the issue by assigning it to
-  `assigneeLogin` (or the token owner) before the agent is queued. If the claim
-  fails, work is refused and the error is shown on the task.
+  `assigneeLogin` (or the connected OAuth account) before the agent is queued.
+  If the claim fails, work is refused and the error is shown on the task.
 - Moving the card to **Done** closes the issue as completed; **Cancelled**
   closes it as not planned. Moving it back to an open column reopens it.
 - Merging a paired pull request also closes the issue through GitHub's own
