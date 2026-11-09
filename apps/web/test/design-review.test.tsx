@@ -7,6 +7,11 @@ import type {
   ProjectTaskDesignSpec,
   ProjectTaskView,
 } from "@autopilot/contracts";
+import { DesignReview, designOutputStage } from "../src/components/DesignReview";
+import { DesignWorkspace, designWorkspaceTasks } from "../src/components/DesignWorkspace";
+import { NewDesignDialog } from "../src/components/NewDesignDialog";
+import { store, type UiState } from "../src/lib/store";
+import type { DesignReviewView, DesignVersionView } from "@autopilot/contracts";
 import { DesignModeOfferingGrid } from "../src/components/DesignReviewDialog";
 import { DesignTicketPanel, FeatureDesignPanel } from "../src/components/DesignTicketPanel";
 
@@ -104,8 +109,7 @@ test("unsupported output modes are rendered unavailable with a readable reason",
 test("a feature ticket carries a default-off Needs design flag without a worker action", () => {
   const html = renderToStaticMarkup(createElement(FeatureDesignPanel, { task: task() }));
   assert.match(html, /Needs design/);
-  assert.match(html, /New feature/);
-  assert.match(html, /Annotated low-fi spec/);
+  assert.doesNotMatch(html, /<select/);
   assert.match(html, /Create design ticket/);
   assert.equal(html.includes("Spawn worker"), false);
 });
@@ -161,8 +165,85 @@ test("a design ticket shows its current stage, pending gate and no worker spawn"
   assert.match(html, /Design run/);
   assert.match(html, /Directions/);
   assert.match(html, /G2 pending/);
-  assert.match(html, /Iteration/);
-  assert.match(html, /Open design review/);
-  assert.match(html, /No worker is started/);
+  assert.match(html, /Open in Design/);
+  assert.doesNotMatch(html, /role="dialog"/);
   assert.equal(html.includes("Spawn worker"), false);
+});
+
+
+const version = (n: number, stage = "spec"): DesignVersionView => ({
+  id: `version_${n}`, reviewId: "review", stage: stage as any, version: n,
+  artifact: { kind: stage as any, format: "html", title: "Checkout prototype", body: `<h1>Checkout iteration ${n}</h1>` },
+  mode: "html-prototype", packId: "discovery-shotgun", harness: "claude", harnessReason: "Project default",
+  generator: "harness-v2", prompt: "Design the selected direction", notes: n === 2 ? "Make the summary clearer" : "",
+  status: "draft", approvedAt: null, approvedBy: null, createdAt: "2026-11-09T09:00:00Z",
+});
+function reviewFixture(): DesignReviewView {
+  const versions = [version(1), version(2)];
+  return { id: "review", projectId: "proj_1", projectTaskId: "design", projectTaskTitle: "Checkout design",
+    designForTaskId: "feature", designForTaskTitle: "Checkout", intent: "new_feature", title: "Design: Checkout",
+    mode: "html-prototype", modeLabel: "Interactive HTML prototype", packId: "discovery-shotgun", packName: "Elephant–Goldfish + Design Shotgun",
+    status: "in_progress", stage: "spec", awaitingGate: "g3", pinnedSpecVersionId: null, handoffProjectTaskId: null,
+    updatedAt: "2026-11-09T09:00:00Z", brief: "Improve checkout", stageVersions: { brief: [], critique: [], directions: [], spec: versions, handoff: [] },
+    versions, gates: [], nextStage: "spec", chosenDirectionId: "workflow", chosenDirectionVersionId: "directions_1", pinnedSpec: null,
+    handoffVersionId: null, lastError: null, createdAt: "2026-11-09T08:00:00Z", executions: [],
+  };
+}
+
+test("Design renders the latest output inline with version comparison and feedback, with activity collapsed", () => {
+  const html = renderToStaticMarkup(createElement(DesignReview, { reviewId: "review", initialReview: reviewFixture() }));
+  assert.match(html, /Checkout iteration 2/);
+  assert.match(html, /aria-label="Artifact version"/);
+  assert.match(html, /aria-label="Compare with version"/);
+  assert.match(html, /Your feedback on v2/);
+  assert.match(html, /Output history/);
+  assert.match(html, /Make the summary clearer/);
+  assert.match(html, /sandbox="allow-scripts"/);
+  assert.match(html, /connect-src/);
+  assert.match(html, /<details class="design-activity-card"><summary>/);
+  assert.doesNotMatch(html, /overlay|role="dialog"/);
+});
+
+test("the initial output stays on the last produced artifact while the next stage is pending", () => {
+  const review = reviewFixture(); review.awaitingGate = null; review.versions = [version(1, "critique")]; review.nextStage = "directions";
+  assert.equal(designOutputStage(review), "critique");
+  review.awaitingGate = "g2";
+  assert.equal(designOutputStage(review), "directions");
+});
+
+function designState(): UiState {
+  return { ...store.getSnapshot(), view: "design", projectTasksLoaded: true,
+    projects: [{ id: "proj_1", name: "Checkout", organization: "Local", active: true } as any, { id: "proj_2", name: "Billing", organization: "Local" } as any],
+    projectId: "proj_1", projectFilters: { organizations: [], activeOnly: false, query: "" },
+    projectTasks: [task(), task({ id: "design", kind: "design", status: "in_review", designForTaskId: "feature", designForTaskTitle: "Checkout" }), task({ id: "other", kind: "design", projectId: "proj_2" })],
+  };
+}
+
+test("Design filters by ticket kind and project, preserving completed designs for history", () => {
+  const state = designState();
+  assert.deepEqual(designWorkspaceTasks(state).map(t => t.id), ["design"]);
+  assert.deepEqual(designWorkspaceTasks({ ...state, projectId: "all" }).map(t => t.id).sort(), ["design", "other"]);
+  assert.equal(designWorkspaceTasks(state, "missing").length, 0);
+  state.projectTasks[1].status = "done";
+  assert.equal(designWorkspaceTasks(state).length, 1);
+  const html = renderToStaticMarkup(createElement(DesignWorkspace, { state }));
+  assert.match(html, /Design tickets/); assert.match(html, /Design ticket status/); assert.doesNotMatch(html, /Spawn worker/);
+});
+
+test("new design captures the idea without tracker, harness or methodology setup", () => {
+  const html = renderToStaticMarkup(createElement(NewDesignDialog, { state: designState() }));
+  assert.match(html, /What would you like to design/);
+  assert.match(html, /Create design/);
+  assert.doesNotMatch(html, /Assignee|Tracker user|Output mode|Current route|Stage harness|Risk/);
+});
+
+test("opening a design ticket routes directly to Design", () => {
+  const before = store.getSnapshot();
+  const refresh = store.refreshProjectTasks, load = store.loadProjectTask;
+  store.refreshProjectTasks = async () => {}; store.loadProjectTask = async () => null;
+  try {
+    store.set(designState()); store.openProjectTask("design");
+    assert.equal(store.state.view, "design"); assert.equal(store.state.designTaskId, "design");
+    assert.equal(store.state.projectTaskDetailId, null);
+  } finally { store.refreshProjectTasks = refresh; store.loadProjectTask = load; store.set(before); }
 });

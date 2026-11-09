@@ -9,6 +9,7 @@ export type StreamMessage =
   | { kind: "event"; seq: number; event: StoredEvent }
   | { kind: "workstream"; workstream: WorkstreamView }
   | { kind: "planning"; projectId: string; conversationId: string }
+  | { kind: "design" }
   | { kind: "board" }
   | { kind: "projects" }
   | { kind: "runtime" }

@@ -16,6 +16,7 @@ import { TerminalManager } from "./domain/terminals";
 import { WorkerHub } from "./domain/worker-hub";
 import { registerRoutes } from "./routes";
 import { ensureSeed } from "./seed";
+import { DesignAgentService } from "./domain/design-agent";
 import { PlanningService } from "./domain/planning";
 import { registerPlanningRoutes } from "./planning-routes";
 
@@ -39,7 +40,10 @@ async function main() {
   const apiBaseUrl = process.env.AUTOPILOT_API_URL ?? `http://127.0.0.1:${PORT}`;
   const planning = new PlanningService(db, store, commands, DATA_DIR, apiBaseUrl);
   await planning.recover();
-  const hub = new WorkerHub(db, store, commands, repos, apiBaseUrl, planning);
+  const design = new DesignAgentService(db, store, DATA_DIR);
+  await design.recover();
+  commands.attachDesignExecution(design.execution);
+  const hub = new WorkerHub(db, store, commands, repos, apiBaseUrl, planning, design);
   commands.attachHub(hub);
 
   // No worker can survive a platform restart: every lease was in memory. Close

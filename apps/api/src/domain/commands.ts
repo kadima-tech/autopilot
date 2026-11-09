@@ -1,3 +1,4 @@
+import type { DesignStageExecution } from "./design-review";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
@@ -57,7 +58,7 @@ import {
   startDesignReview,
   startDesignTicket,
 } from "./design-review";
-import { clearDesignTicket, ensureDesignTicket } from "./design-tickets";
+import { clearDesignTicket, designWorkStarted, ensureDesignTicket } from "./design-tickets";
 import { integrationDriver } from "./integration-providers";
 import { syncProjectIntegrations as syncIntegrationsForProject } from "./integration-sync";
 import { claimLinearTask, parseLinearConfig } from "./linear";
@@ -131,6 +132,9 @@ export class CommandService {
   private interrupted = new Set<string>();
 
   private hub: RuntimeSink | null = null;
+  private designExecution: DesignStageExecution = {};
+
+  attachDesignExecution(execution: DesignStageExecution) { this.designExecution = execution; }
 
   constructor(
     private db: Db,
@@ -239,7 +243,7 @@ export class CommandService {
         case "project.syncConductor":
           return await this.resyncConductorWorkspaces(input.payload);
         case "design.ticket.start": {
-          const startedTicket = await startDesignTicket(this.db, input.payload);
+          const startedTicket = await startDesignTicket(this.db, input.payload, this.designExecution);
           if (!startedTicket.ok) return { ok: false, error: startedTicket.error };
           this.boardChanged();
           return { ok: true, result: { review: startedTicket.review, version: startedTicket.version } };
@@ -251,7 +255,7 @@ export class CommandService {
           return { ok: true, result: { review: started.review } };
         }
         case "design.stage.run": {
-          const run = await runDesignStage(this.db, input.payload);
+          const run = await runDesignStage(this.db, input.payload, this.designExecution);
           if (!run.ok) return { ok: false, error: run.error };
           if (run.contactedBoard) {
             this.boardChanged();
@@ -262,7 +266,23 @@ export class CommandService {
         case "design.gate.decide": {
           const decided = await decideDesignGate(this.db, input.payload, actorId);
           if (!decided.ok) return { ok: false, error: decided.error };
-          return { ok: true, result: { review: decided.review } };
+          let review = decided.review;
+          let continuationError: string | undefined;
+          if (this.designExecution.enqueue && review && review.status !== "handed_off") {
+            const stage = input.payload.decision === "rejected"
+              ? review.versions.find(v => v.id === input.payload.versionId)?.stage
+              : review.nextStage;
+            if (stage) {
+              const continued = await runDesignStage(this.db, {
+                reviewId: review.id, stage,
+                notes: input.payload.decision === "rejected" ? input.payload.note : "",
+              }, this.designExecution);
+              if (continued.ok) review = continued.review;
+              else continuationError = continued.error;
+            }
+          }
+          this.boardChanged();
+          return { ok: true, result: { review, ...(continuationError ? { continuationError } : {}) } };
         }
         case "app.settings.update":
           return await this.saveSettings(input.payload);
@@ -2265,7 +2285,7 @@ export class CommandService {
         title: `Design: ${String(payload.title).trim()}`,
         intent: payload.designIntent,
         mode: payload.designMode,
-        packId: payload.designPackId ?? null,
+        packId: payload.designPackId,
         context: payload.designContext ?? null,
       });
       if (!ensured.ok) {
@@ -2325,18 +2345,27 @@ export class CommandService {
     const nextNeedsDesign =
       payload.needsDesign === undefined ? task.needs_design === true : payload.needsDesign === true;
     if (kind === "design") {
+      if (projectId !== task.project_id) return { ok: false, error: "A design stays in the project of its linked feature ticket." };
+      if (await designWorkStarted(this.db, String(task.id))) {
+        const changesBrief = payload.objective !== undefined && payload.objective !== task.objective;
+        const changesWorkflow = [["designIntent", "design_intent"], ["designMode", "design_mode"], ["designPackId", "design_pack_id"]]
+          .some(([input, column]) => payload[input] !== undefined && payload[input] !== task[column]);
+        if (changesBrief || changesWorkflow) return { ok: false, error: "Design work has started. Give feedback in Design to create an iteration; the original brief and workflow are preserved." };
+      }
       if (payload.needsDesign === true) {
         return { ok: false, error: "A design ticket cannot itself need design." };
       }
       if (
         payload.designIntent !== undefined ||
         payload.designMode !== undefined ||
-        payload.designPackId !== undefined
+        payload.designPackId !== undefined || payload.objective !== undefined || payload.title !== undefined
       ) {
         const featureTaskId = task.design_for_task_id == null ? null : String(task.design_for_task_id);
         if (!featureTaskId) return { ok: false, error: "This design ticket is not linked to a feature." };
         const ensured = await ensureDesignTicket(this.db, {
           featureTaskId,
+          ...(payload.title === undefined ? {} : { title: String(payload.title) }),
+          ...(payload.objective === undefined ? {} : { brief: String(payload.objective) }),
           intent: payload.designIntent,
           mode: payload.designMode,
           packId: payload.designPackId,
@@ -2492,9 +2521,13 @@ export class CommandService {
   ): Promise<{ started: boolean; workstreamId?: string; error?: string }> {
     const task = await this.db.one<Row>(`select * from project_tasks where id = $1`, [taskId]);
     if (!task) return { started: false, error: "Unknown planning task" };
-    // Design tickets are started explicitly through the design loop; a board
-    // move must never create a workstream or a run for them.
-    if (String(task.kind ?? "feature") === "design") return { started: false };
+    // Design owns its runtime jobs and artifacts; it never enters Engineering.
+    if (String(task.kind ?? "feature") === "design") {
+      const review = await this.db.one<Row>(`select id from design_reviews where project_task_id=$1`, [taskId]);
+      if (review && await this.db.one(`select id from design_executions where review_id=$1 and status in ('queued','running')`, [review.id])) return { started: false };
+      const result = await startDesignTicket(this.db, { taskId }, this.designExecution);
+      return { started: result.ok, ...(result.ok ? {} : { error: result.error }) };
+    }
 
     // One card can own several workstreams, but a move must not spawn a second
     // agent while an existing one is still in flight.

@@ -1,4 +1,5 @@
 import {
+  DEFAULT_DESIGN_PACK_ID,
   DESIGN_MODE_DEFINITIONS,
   designSkillPack,
   type DesignContext,
@@ -101,7 +102,7 @@ export function buildDesignBrief(
       "",
       "## Existing patterns to keep",
       "",
-      bullets(context.patterns, "- Reuse the current project and ticket navigation patterns."),
+      bullets(context.patterns, "- Identify and reuse the existing product patterns."),
       "",
       "## What must stay",
       "",
@@ -122,12 +123,12 @@ export function buildDesignBrief(
     "",
     "## Existing patterns to reuse",
     "",
-    bullets(context.patterns, "- Reuse the existing planning board card and ticket detail patterns."),
+    bullets(context.patterns, "- Identify and reuse the existing product patterns."),
     "",
     "## Success criteria",
     "",
     "- A first-time user can describe what the surface is for without a walkthrough.",
-    "- The primary path is reachable from the ticket that requested it.",
+    "- The primary user goal has a clear path and a testable outcome.",
     "",
     "## States and edge cases to design",
     "",
@@ -182,7 +183,8 @@ export async function designWorkStarted(db: Db, designTaskId: string): Promise<b
     `select count(*)::int as n from design_gate_decisions where review_id = $1`,
     [String(review.id)],
   );
-  return Number(versions?.n ?? 0) > 0 || Number(gates?.n ?? 0) > 0;
+  const executions = await db.one<Row>(`select count(*)::int as n from design_executions where review_id = $1`, [String(review.id)]);
+  return Number(versions?.n ?? 0) > 0 || Number(gates?.n ?? 0) > 0 || Number(executions?.n ?? 0) > 0;
 }
 
 export interface EnsureDesignTicketInput {
@@ -228,7 +230,7 @@ export async function ensureDesignTicket(
   const mode = normalizeDesignMode(input.mode ?? existing?.design_mode ?? existingReview?.mode);
   const packId =
     input.packId === undefined
-      ? existing?.design_pack_id ?? existingReview?.pack_id ?? null
+      ? existing ? existing.design_pack_id ?? existingReview?.pack_id ?? null : DEFAULT_DESIGN_PACK_ID
       : input.packId || null;
   const context = input.context
     ? normalizeDesignContext(input.context)

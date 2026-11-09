@@ -2531,6 +2531,9 @@ export type WorkerHello = {
 };
 
 export type WorkerToControl =
+  | { type: "design.heartbeat"; runId: string; leaseId: string; epoch: number }
+  | { type: "design.event"; runId: string; leaseId: string; epoch: number; event: { type: string; payload: unknown } }
+  | { type: "design.complete"; runId: string; leaseId: string; epoch: number; status: "completed" | "failed" | "cancelled"; artifact?: unknown; error?: string }
   | { type: "planning.heartbeat"; runId: string; leaseId: string; epoch: number }
   | { type: "planning.event"; runId: string; leaseId: string; epoch: number; event: { type: string; payload: unknown } }
   | { type: "planning.complete"; runId: string; leaseId: string; epoch: number; status: "completed" | "failed" | "cancelled"; summary?: string; error?: string }
@@ -2577,7 +2580,7 @@ export type ControlToWorker =
   | {
       type: "lease";
       /** PM turns have a scratch directory, no code branch, and no git finalization. */
-      purpose?: "planning";
+      purpose?: "planning" | "design";
       leaseId: string;
       epoch: number;
       runId: string;

@@ -1,86 +1,72 @@
-# Design work as feature-linked tickets
+# Design workspace
 
-Design is optional, feature-scoped work on the same planning board. It is not a
-project-level review and it is not a new board, column or status.
+Design has its own top-level workbench view alongside Engineering, Planning and
+Projects. The design ticket stays on the normal planning board and serves one
+feature ticket. Its agent jobs, outputs and review decisions belong to Design;
+they never create an engineering workstream, code branch or pull request.
 
-## The loop
+## Start with intent
 
-1. A **feature ticket** has a default-off `Needs design` flag.
-2. Turning it on creates **exactly one linked design ticket** (`kind = design`)
-   and one `design_reviews` record owned by that ticket. The design ticket
-   records the feature it serves, the intent (`new_feature` or `iteration`) and
-   the chosen output mode. Turning the flag on again reuses the same ticket.
-3. Turning the flag off before any stage work deletes the design ticket and its
-   review in one transaction, leaving no orphan. Once a stage or gate exists the
-   flag cannot silently delete history; cancel the design ticket instead.
-4. The design ticket lives in the normal statuses and columns. It can be
-   dragged, filtered, reordered and synced like any other ticket, and its kind
-   is visible on the card and the detail page.
-5. `Start design` is the explicit human start action. It runs one next stage
-   through the shipped five-stage engine: **Brief → Critique → Directions →
-   Spec → Handoff**. It pauses at **G1**, **G2** and **G3**, showing the current
-   stage and pending gate on the ticket. It never creates a workstream or a run.
-6. G3 approves and pins the exact Spec version, compiles the Handoff artifact,
-   attaches the pinned spec to the linked implementation ticket, and
-   moves the design ticket to `done`. An existing implementation ticket is
-   reused; no duplicate is created.
+`New design` asks for a project, title and rough idea. It creates a feature ticket
+and its linked design ticket in Backlog, defaulting to an interactive prototype.
+An existing feature can also opt into `Needs design` without configuring routes,
+components, tracker accounts or harnesses. The agent formalizes the brief from
+the ticket instead of requiring the user to write a design specification upfront.
 
-A feature without design simply goes straight to engineering.
+Before the first job, the collapsed workflow settings in Design allow another
+registered skill pack or output mode to replace the default. A queued job counts
+as started work: the brief and workflow cannot change underneath it, and clearing
+`Needs design` cannot delete its history.
 
-## Intents
+## Execution and review
 
-- **New feature** — the brief is built from the idea and the existing product
-  patterns. Critique calls out missing states, edge cases and pattern conflicts.
-- **Iteration** — the brief is pre-filled from the current route, components,
-  screens and evidence. Critique is evidence-based and checks the built UI, and
-  the spec separates **changes** from **stays**.
+1. Moving a design ticket to **In Progress**, by dragging it or editing its status,
+   queues the next stage for a real design agent. `design.ticket.start` remains
+   available for explicit start/retry. The selected project's allowed/default
+   harness and account policy apply.
+2. The worker leases the job using shared runtime capacity. Each job has a fresh
+   scratch directory and the `design` purpose. Adapters use the design prompt,
+   scratch harness storage and output-only completion; they skip engineering's
+   git and PR finalization. Design has no engineering or PM mutation tools.
+3. **Brief → G1 → Critique → Directions → G2 → Spec → G3 → Handoff**. Approvals
+   continue automatically to the next human decision. Critique completion queues
+   Directions. Rejection with feedback queues a replacement for that stage.
+4. The worker writes `design-artifact.json`. The API checks its stage, format,
+   required content and direction ids before inserting a version. HTML specs
+   include written design annotations. Invalid/missing artifacts fail visibly;
+   production execution never substitutes the deterministic template compiler.
+5. The output takes most of the workspace. Stage navigation, version selection
+   and side-by-side comparison expose current and historical artifacts. Feedback
+   creates a new immutable version and records the source version in its notes.
+   Agent activity and prompt provenance stay in a collapsed details panel.
+6. G3 pins exactly the approved spec, compiles the handoff, attaches the spec to
+   the linked feature and marks the design ticket Done. Drafts and feedback never
+   replace that pin. Engineering starts separately from the feature ticket.
 
-Both intents use the same five fixed artifacts and the same three gates.
+The default `discovery-shotgun` pack combines Elephant–Goldfish's whole-problem
+framing and fresh-eye critique with Design Shotgun's three structurally different
+directions. Spec carries forward the chosen direction, constraints, feedback,
+states and acceptance criteria. The pack registry and fixed artifact/gate
+contract keep the methodology interchangeable; existing packs and explicit
+built-in prompts remain supported. A new review is needed after final handoff.
 
-## What was reused
+## Persistence and recovery
 
-- The v1 engine in `apps/api/src/domain/design-review.ts` and
-  `design-artifacts.ts`: five fixed artifact shapes, three gates, immutable
-  approved versions, pinned spec, harness capability probing, and the skill-pack
-  registry.
-- The existing `project_tasks` status set and kanban columns.
-- The existing `design_reviews`, `design_versions` and `design_gate_decisions`
-  tables; the design ticket is the review owner now.
-- The project **Design** tab, now a filtered index over the ticket data plus the
-  future design-system home.
+The existing `design_reviews`, `design_versions`, and `design_gate_decisions`
+tables continue to own review history. The additive `design_executions` table
+holds queued/running/completed/failed jobs, bounded activity, feedback, the exact
+stage request, runtime identity and a fenced lease. A partial unique index allows
+one active job per review. Gates cannot approve an output while its replacement
+is in flight. Runtime id, lease id, epoch and expiry fence late/duplicate writes.
 
-## Data model (additive)
+Running jobs fail with a retryable explanation after restart or heartbeat expiry;
+queued jobs remain queued. Missing or disallowed harnesses produce explicit
+errors. Native harness accounts are supported; accounts requiring OpenShell are
+rejected before dispatch. Generated-image mode remains unavailable until a
+harness actually supports it. HTML previews run in sandboxed frames with external
+network requests disabled.
 
-`project_tasks` gains `kind`, `needs_design`, `design_for_task_id`,
-`design_intent`, `design_mode`, `design_pack_id`, `design_spec_version_id` and
-`design_spec_review_id`. `design_reviews` gains `design_for_task_id`, `intent`
-and `context`. A partial unique index enforces one design ticket per feature.
-
-## Migration and legacy disposition
-
-- v1 **project-level review records** are backfilled at boot
-  (`migrateLegacyDesignReviews`): each review becomes the feature's design
-  ticket, or gets one implementation ticket and one design ticket when it had no
-  ticket. The migration is idempotent and also runs lazily on the design read
-  paths.
-- The old read routes (`GET /api/design/reviews`,
-  `GET /api/design/reviews/:id`) stay as compatibility reads. They now resolve
-  through design tickets and accept the feature ticket id via `projectTaskId`.
-- `design.review.start` without a feature ticket is rejected with the
-  feature-scoped path; `design.review.start` with a feature resolves to that
-  feature's one design ticket.
-- The v1 documentation and self-review output moved to
-  [`docs/archive/`](./archive/), with the v1 decisions preserved as history.
-
-## Follow-ups
-
-1. Execute stage prompts through the selected harness adapter; the v1
-   deterministic compiler is still the artifact generator.
-2. Design-system implementation (tokens, components, Figma import/export) in
-   the design-system home.
-3. A first-class "changes vs stays" review UI for iteration specs (the artifact
-   records it; the panel currently renders the Markdown).
-4. Review lifecycle: cancel/supersede a started design ticket without deleting
-   its gate history.
-5. Optional tracker sync for design tickets (the same external fields are
-   available, but only feature tickets are claimed today).
+Legacy project-level reviews still migrate idempotently to linked design tickets.
+The old review read routes remain compatible. The deterministic compiler remains
+for legacy engine tests and handoff compilation; application stage commands are
+wired to the runtime queue at server startup.

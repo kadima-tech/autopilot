@@ -645,4 +645,23 @@ export const MIGRATIONS: string[] = [
   // ordinary feature tickets (null link) out of the constraint.
   `create unique index if not exists project_tasks_one_design_per_feature_idx
      on project_tasks (design_for_task_id) where kind = 'design' and design_for_task_id is not null`,
+  `create table if not exists design_executions (
+     id text primary key,
+     review_id text not null references design_reviews(id) on delete cascade,
+     stage text not null,
+     status text not null default 'queued',
+     harness text not null,
+     request jsonb not null,
+     notes text not null default '',
+     progress text not null default '',
+     error text,
+     runtime_id text,
+     lease_id text,
+     epoch integer not null default 0,
+     expires_at timestamptz,
+     created_at timestamptz not null default now()
+   )`,
+  `create unique index if not exists design_execution_active_idx
+     on design_executions(review_id) where status in ('queued','running')`,
+
 ];

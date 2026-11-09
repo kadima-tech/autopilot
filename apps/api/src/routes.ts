@@ -57,7 +57,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
 
   const countActiveRuns = async () => {
     const row = await db.one<Row>(
-      `select ((select count(*) from runs where status in ('queued','leased','running')) + (select count(*) from planning_turns where status in ('queued','running')))::int as n`,
+      `select ((select count(*) from runs where status in ('queued','leased','running')) + (select count(*) from planning_turns where status in ('queued','running')) + (select count(*) from design_executions where status in ('queued','running')))::int as n`,
     );
     return Number(row?.n ?? 0);
   };

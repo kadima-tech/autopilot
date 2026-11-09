@@ -197,8 +197,11 @@ export interface UiState {
   connection: "connecting" | "live" | "reconnecting";
   /** Last main-thread stall seen by the frame monitor, for diagnosis. */
   uiStall?: { ms: number; view: string; at: number } | null;
-  /** Engineering, Planning, or the portfolio of projects. */
-  view: "workspace" | "board" | "projects";
+  /** Engineering, Design, Planning, or the portfolio of projects. */
+  view: "workspace" | "design" | "board" | "projects";
+  designTaskId?: string | null;
+  designNew?: boolean;
+  designVersion?: number;
   planningVersion?: number;
   selectedId: string | null;
   projectId: string | "all";
@@ -556,6 +559,7 @@ export class Store {
    * link before the board has loaded must still fetch the task.
    */
   openProjectTask(id: string) {
+    if (this.projectTask(id)?.kind === "design") { this.openDesignTask(id); return; }
     this.set({
       view: "board",
       projectTaskDetailId: id,
@@ -565,6 +569,16 @@ export class Store {
     // Always re-read: the task may have been created in another window since
     // the board was loaded, and the detail page is addressed by id.
     void this.refreshProjectTasks();
+  }
+
+  openDesignTask(id: string) {
+    const task = this.projectTask(id);
+    this.set({ view: "design", designTaskId: id, projectTaskDetailId: null,
+      projectTaskEditId: null, projectTaskNew: false,
+      ...(task && this.state.projectId !== "all" ? { projectId: task.projectId } : {}),
+    });
+    void this.refreshProjectTasks();
+    void this.loadProjectTask(id);
   }
 
   closeProjectTask() {
@@ -706,7 +720,7 @@ export class Store {
       if (typeof result.startError === "string" && result.startError) {
         this.set({ banner: result.startError });
       } else if (result.started === true) {
-        this.set({ banner: "Ticket claimed and an agent was started for this card." });
+        this.set({ banner: moving.kind === "design" ? "Design started. Open Design to review the output." : "Ticket claimed and an agent was started for this card." });
       }
       // The command updates the board through SSE, but re-reading makes the
       // new workstream/assignee visible even if that hint is missed.
@@ -1052,7 +1066,9 @@ export class Store {
       if (payload.kind === "snapshot") this.applySnapshot(payload.snapshot);
       else if (payload.kind === "event") this.appendEvent(payload.event);
       else if (payload.kind === "workstream") this.upsertWorkstream(payload.workstream);
-      else if (payload.kind === "planning") {
+      else if (payload.kind === "design") {
+        this.set({ designVersion: (this.state.designVersion ?? 0) + 1 });
+      } else if (payload.kind === "planning") {
         this.set({ planningVersion: (this.state.planningVersion ?? 0) + 1 });
       } else if (payload.kind === "board") {
         if (this.state.projectTasksLoaded) void this.refreshProjectTasks();

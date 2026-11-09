@@ -224,6 +224,7 @@ export interface DesignReviewView extends DesignReviewSummary {
   pinnedSpec: DesignVersionView | null;
   handoffVersionId: string | null;
   lastError: string | null;
+  executions?: DesignExecutionView[];
   createdAt: string;
 }
 
@@ -245,10 +246,12 @@ export interface DesignSkillPack {
   modes: DesignOutputMode[];
   needs: DesignHarnessNeed[];
   prompts: Partial<Record<DesignStage, string>>;
+  /** Structural alternatives required by this methodology; the base contract requires two. */
+  minimumDirections?: number;
   reference: string | null;
 }
 
-export const DESIGN_SKILL_PACKS: DesignSkillPack[] = [
+const REFERENCE_DESIGN_SKILL_PACKS: DesignSkillPack[] = [
   {
     id: "elephant-goldfish",
     name: "Google Elephant-Goldfish Model",
@@ -284,6 +287,7 @@ Be adversarial about the idea, never about the person. Do not invent requirement
   },
   {
     id: "design-shotgun",
+    minimumDirections: 3,
     name: "Design Shotgun",
     summary:
       "Generate several materially different directions, compare them against the same criteria, then feed the comparison into the critique. Covers Directions and Critique; other stages use the built-in prompts.",
@@ -332,6 +336,56 @@ Mark each finding blocker / follow-up / answered-by-brief.`,
     reference: null,
   },
 ];
+
+/** The default composes framing and exploration; another registered pack can replace it. */
+export const DEFAULT_DESIGN_PACK_ID = "discovery-shotgun";
+export const DESIGN_SKILL_PACKS: DesignSkillPack[] = [
+  {
+    id: DEFAULT_DESIGN_PACK_ID,
+    minimumDirections: 3,
+    name: "Elephant–Goldfish + Design Shotgun",
+    summary: "Frame the whole problem, challenge assumptions with fresh eyes, explore three structurally different directions, then specify the chosen design.",
+    source: "reference",
+    stages: ["brief", "critique", "directions", "spec"],
+    modes: ["annotated-spec", "html-prototype"],
+    needs: ["text", "files"],
+    prompts: {
+      brief: REFERENCE_DESIGN_SKILL_PACKS[0]!.prompts.brief!,
+      critique: REFERENCE_DESIGN_SKILL_PACKS[0]!.prompts.critique!,
+      directions: REFERENCE_DESIGN_SKILL_PACKS[1]!.prompts.directions!,
+      spec: "Formalize the G2-selected direction as a complete design spec. Carry forward the Elephant–Goldfish constraints and critique, the Design Shotgun comparison, and the user's feedback. Include layout, interaction, all states, accessibility, acceptance criteria and explicit changes vs stays for iterations. Produce a self-contained prototype when the output mode is html-prototype.",
+    },
+    reference: null,
+  },
+  ...REFERENCE_DESIGN_SKILL_PACKS,
+];
+
+export interface DesignExecutionView {
+  id: string;
+  stage: DesignStage;
+  status: "queued" | "running" | "completed" | "failed" | "cancelled";
+  harness: string;
+  notes: string;
+  progress: string;
+  error: string | null;
+  createdAt: string;
+}
+
+/** Validate the runtime's output before it can become a reviewable version. */
+export const DesignArtifactSchema = z.object({
+  kind: DesignStage,
+  format: z.enum(["markdown", "html"]),
+  title: z.string().trim().min(1).max(500),
+  body: z.string().trim().min(1).max(2000000),
+  directions: z.array(z.object({
+    id: z.string().trim().min(1).max(100),
+    name: z.string().trim().min(1).max(300),
+    summary: z.string().min(1).max(5000),
+    tradeoffs: z.array(z.string().max(5000)).max(20),
+    bestFor: z.string().min(1).max(5000),
+  })).max(10).optional(),
+  annotations: z.array(z.object({ id: z.string().min(1).max(100), target: z.string().min(1).max(500), note: z.string().min(1).max(20000) })).max(100).optional(),
+});
 
 /**
  * Built-in prompts are the fallback for the whole flow and for any stage a

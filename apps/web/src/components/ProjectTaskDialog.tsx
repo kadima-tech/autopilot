@@ -1,11 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  DESIGN_INTENTS,
-  DESIGN_INTENT_LABELS,
-  DESIGN_MODE_DEFINITIONS,
   PROJECT_TASK_STATUSES,
-  type DesignIntent,
-  type DesignOutputMode,
   type ProjectTaskStatus,
 } from "@autopilot/contracts";
 import { postCommand } from "../lib/api";
@@ -49,12 +44,6 @@ export function ProjectTaskDialog({ state }: { state: UiState }) {
   const [assigneeName, setAssigneeName] = useState("");
   const [assigneeEmail, setAssigneeEmail] = useState("");
   const [needsDesign, setNeedsDesign] = useState(false);
-  const [designIntent, setDesignIntent] = useState<DesignIntent>("new_feature");
-  const [designMode, setDesignMode] = useState<DesignOutputMode>("annotated-spec");
-  const [designRoute, setDesignRoute] = useState("");
-  const [designComponents, setDesignComponents] = useState("");
-  const [designScreens, setDesignScreens] = useState("");
-  const [designEvidence, setDesignEvidence] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -78,12 +67,6 @@ export function ProjectTaskDialog({ state }: { state: UiState }) {
       setAssigneeName(editing.assignee?.name ?? "");
       setAssigneeEmail(editing.assignee?.email ?? "");
       setNeedsDesign(editing.needsDesign);
-      setDesignIntent(editing.design?.intent ?? editing.designTicket?.intent ?? "new_feature");
-      setDesignMode(editing.design?.mode ?? editing.designTicket?.mode ?? "annotated-spec");
-      setDesignRoute("");
-      setDesignComponents("");
-      setDesignScreens("");
-      setDesignEvidence("");
     } else {
       setTitle("");
       setObjective("");
@@ -93,12 +76,6 @@ export function ProjectTaskDialog({ state }: { state: UiState }) {
       setAssigneeName("");
       setAssigneeEmail("");
       setNeedsDesign(false);
-      setDesignIntent("new_feature");
-      setDesignMode("annotated-spec");
-      setDesignRoute("");
-      setDesignComponents("");
-      setDesignScreens("");
-      setDesignEvidence("");
     }
     setError(null);
     // Reset only when the dialog target changes, not on every board refresh.
@@ -118,18 +95,6 @@ export function ProjectTaskDialog({ state }: { state: UiState }) {
     }
     setBusy(true);
     setError(null);
-    const csv = (value: string) => value.split(",").map((entry) => entry.trim()).filter(Boolean);
-    const designContext =
-      designIntent === "iteration" &&
-      (designRoute.trim() || designComponents.trim() || designScreens.trim() || designEvidence.trim())
-        ? {
-            route: designRoute.trim(),
-            components: csv(designComponents),
-            screens: csv(designScreens),
-            patterns: [],
-            evidence: designEvidence.trim(),
-          }
-        : undefined;
     const assigneePatch = {
       ...(assigneeId.trim() ? { assigneeId: assigneeId.trim() } : {}),
       ...(assigneeName.trim() ? { assigneeName: assigneeName.trim() } : {}),
@@ -142,9 +107,7 @@ export function ProjectTaskDialog({ state }: { state: UiState }) {
           objective,
           projectId,
           status,
-          ...(editing.kind === "design"
-            ? { designIntent, designMode, ...(designContext ? { designContext } : {}) }
-            : { needsDesign, designIntent, designMode, ...(designContext ? { designContext } : {}) }),
+          ...(editing.kind === "design" ? {} : { needsDesign }),
           // Explicit nulls clear an assignment in the editor.
           assigneeId: assigneeId.trim() || null,
           assigneeName: assigneeName.trim() || null,
@@ -156,7 +119,7 @@ export function ProjectTaskDialog({ state }: { state: UiState }) {
           objective,
           status,
           ...(needsDesign
-            ? { needsDesign: true, designIntent, designMode, ...(designContext ? { designContext } : {}) }
+            ? { needsDesign: true }
             : {}),
           ...assigneePatch,
         });
@@ -262,6 +225,7 @@ export function ProjectTaskDialog({ state }: { state: UiState }) {
             </div>
           </div>
 
+          {editing?.kind !== "design" ? <details className="design-activity-card"><summary>Assignment (optional)</summary>
           <div className="field-row">
             <div className="field">
               <label htmlFor="ptask-assignee-name">Assignee</label>
@@ -292,132 +256,12 @@ export function ProjectTaskDialog({ state }: { state: UiState }) {
             />
           </div>
 
-          {editing?.kind === "design" ? (
+          </details> : null}
+
+          {editing?.kind === "design" ? <p className="hint">Workflow and output choices are available in Design before the first iteration.</p> : (
             <div className="design-dialog-section">
-              <span className="section-title">Design settings</span>
-              <div className="field-row">
-                <div className="field">
-                  <label htmlFor="ptask-design-intent">Intent</label>
-                  <select
-                    id="ptask-design-intent"
-                    value={designIntent}
-                    onChange={(event) => setDesignIntent(event.target.value as DesignIntent)}
-                  >
-                    {DESIGN_INTENTS.map((value) => (
-                      <option key={value} value={value}>
-                        {DESIGN_INTENT_LABELS[value]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label htmlFor="ptask-design-mode">Output mode</label>
-                  <select
-                    id="ptask-design-mode"
-                    value={designMode}
-                    onChange={(event) => setDesignMode(event.target.value as DesignOutputMode)}
-                  >
-                    {DESIGN_MODE_DEFINITIONS.map((value) => (
-                      <option key={value.id} value={value.id}>
-                        {value.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              <span className="hint">
-                Intent and output mode are locked once the first design stage has run.
-              </span>
-            </div>
-          ) : (
-            <div className="design-dialog-section">
-              <label className="design-needs-toggle">
-                <input
-                  type="checkbox"
-                  checked={needsDesign}
-                  onChange={(event) => setNeedsDesign(event.target.checked)}
-                />
-                Needs design
-              </label>
-              <span className="hint">
-                Optional. On creates one linked design ticket on this board; off before any stage work
-                removes it. A feature without design goes straight to engineering.
-              </span>
-              {needsDesign ? (
-                <div className="field-row">
-                  <div className="field">
-                    <label htmlFor="ptask-design-intent">Intent</label>
-                    <select
-                      id="ptask-design-intent"
-                      value={designIntent}
-                      onChange={(event) => setDesignIntent(event.target.value as DesignIntent)}
-                    >
-                      {DESIGN_INTENTS.map((value) => (
-                        <option key={value} value={value}>
-                          {DESIGN_INTENT_LABELS[value]}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="field">
-                    <label htmlFor="ptask-design-mode">Output mode</label>
-                    <select
-                      id="ptask-design-mode"
-                      value={designMode}
-                      onChange={(event) => setDesignMode(event.target.value as DesignOutputMode)}
-                    >
-                      {DESIGN_MODE_DEFINITIONS.map((value) => (
-                        <option key={value.id} value={value.id}>
-                          {value.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              ) : null}
-              {needsDesign && designIntent === "iteration" ? (
-                <div className="design-dialog-context">
-                  <div className="field">
-                    <label htmlFor="ptask-design-route">Current route</label>
-                    <input
-                      id="ptask-design-route"
-                      value={designRoute}
-                      placeholder="/settings/billing"
-                      onChange={(event) => setDesignRoute(event.target.value)}
-                    />
-                  </div>
-                  <div className="field-row">
-                    <div className="field">
-                      <label htmlFor="ptask-design-components">Components</label>
-                      <input
-                        id="ptask-design-components"
-                        value={designComponents}
-                        placeholder="BillingSummary, EmptyState"
-                        onChange={(event) => setDesignComponents(event.target.value)}
-                      />
-                    </div>
-                    <div className="field">
-                      <label htmlFor="ptask-design-screens">Screens / states</label>
-                      <input
-                        id="ptask-design-screens"
-                        value={designScreens}
-                        placeholder="empty, error, long content"
-                        onChange={(event) => setDesignScreens(event.target.value)}
-                      />
-                    </div>
-                  </div>
-                  <div className="field">
-                    <label htmlFor="ptask-design-evidence">Evidence from the built UI</label>
-                    <textarea
-                      id="ptask-design-evidence"
-                      rows={2}
-                      value={designEvidence}
-                      placeholder="Analytics, screenshots or review notes"
-                      onChange={(event) => setDesignEvidence(event.target.value)}
-                    />
-                  </div>
-                </div>
-              ) : null}
+              <label className="design-needs-toggle"><input type="checkbox" checked={needsDesign} onChange={event => setNeedsDesign(event.target.checked)} />Needs design</label>
+              <p className="hint">Creates a linked design ticket. Move that ticket to In Progress to explore directions and review outputs in Design.</p>
             </div>
           )}
 
@@ -444,18 +288,13 @@ export function ProjectTaskDialog({ state }: { state: UiState }) {
             </div>
           ) : null}
 
-          {editing ? (
+          {editing && editing.kind !== "design" ? (
             <div className="project-task-results">
               <div className="project-task-results-head">
                 <span>Workstreams</span>
                 <span className="count">{editing.workstreams.length}</span>
                 <span className="grow" />
-                {editing.kind === "design" ? null : (
-                  <button className="btn tiny" disabled={status === "cancelled"} onClick={spawn}>
-                    <I.IconPlay size={11} />
-                    Spawn worker
-                  </button>
-                )}
+                <button className="btn tiny" disabled={status === "cancelled"} onClick={spawn}><I.IconPlay size={11} />Spawn worker</button>
               </div>
 
               {editing.workstreams.length === 0 ? (
@@ -499,7 +338,7 @@ export function ProjectTaskDialog({ state }: { state: UiState }) {
                 </div>
               )}
             </div>
-          ) : (
+          ) : editing?.kind === "design" ? null : (
             <div className="hint">
               Creating a task does not start an agent. Move it to In Progress (or use Spawn) when you are
               ready; the project and objective come from this task, and the harness, risk and config are
