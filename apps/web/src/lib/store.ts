@@ -285,7 +285,36 @@ const initial: UiState = {
 
 type Listener = () => void;
 
-const MAX_EVENTS = 4000;
+/**
+ * The live tail keeps the newest events, bounded by both count and bytes.
+ *
+ * A count cap alone assumes every event weighs the same, which agent output
+ * does not: one tool result can be larger than thousands of status events. The
+ * byte budget is what actually bounds the renderer's retained data, and it also
+ * bounds how much JSON the main thread has to copy and parse after a burst.
+ */
+export const MAX_LIVE_EVENTS = 4000;
+export const MAX_LIVE_EVENT_BYTES = 8 * 1024 * 1024;
+
+/** Approximate retained size of an event. UTF-16 code units, which is what V8 holds. */
+export function eventByteSize(event: StoredEvent): number {
+  // String fields are the bulk of an event and already available, so measuring
+  // them directly avoids rebuilding a second JSON copy of a large tool result.
+  let size = 128 + event.type.length + event.actorId.length + event.createdAt.length;
+  const values = Object.values(event.payload ?? {});
+  for (const value of values) {
+    if (typeof value === "string") size += value.length;
+    else if (typeof value === "number" || typeof value === "boolean") size += 8;
+    else if (value !== null && typeof value === "object") {
+      try {
+        size += JSON.stringify(value).length;
+      } catch {
+        // A cyclic payload cannot come from JSON, but it must not break the stream.
+      }
+    }
+  }
+  return size;
+}
 
 /**
  * Events live in their own subscription.
@@ -295,8 +324,10 @@ const MAX_EVENTS = 4000;
  * re-renders the timeline instead of the whole workbench (sidebar, lists,
  * toolbar and all).
  */
-class EventLog {
+export class EventLog {
   private events: StoredEvent[] = [];
+  private sizes: number[] = [];
+  private bytes = 0;
   private listeners = new Set<Listener>();
   private lastSeq = 0;
 
@@ -307,14 +338,35 @@ class EventLog {
 
   getSnapshot = () => this.events;
 
+  /** Diagnostics: how much the live tail currently retains. */
+  stats = () => ({ events: this.events.length, bytes: this.bytes });
+
   private notifyScheduled = false;
 
   append(event: StoredEvent): boolean {
     // SSE replays are seq-ordered; an old seq is a duplicate from a reconnect.
     if (event.seq <= this.lastSeq) return false;
     this.lastSeq = event.seq;
+    const size = eventByteSize(event);
     this.events = [...this.events, event];
-    if (this.events.length > MAX_EVENTS) this.events = this.events.slice(-MAX_EVENTS);
+    this.sizes = [...this.sizes, size];
+    this.bytes += size;
+
+    let drop = 0;
+    let droppedBytes = 0;
+    while (
+      this.events.length - drop > MAX_LIVE_EVENTS ||
+      (this.bytes - droppedBytes > MAX_LIVE_EVENT_BYTES && this.events.length - drop > 1)
+    ) {
+      droppedBytes += this.sizes[drop] ?? 0;
+      drop += 1;
+    }
+    if (drop > 0) {
+      this.events = this.events.slice(drop);
+      this.sizes = this.sizes.slice(drop);
+      this.bytes -= droppedBytes;
+    }
+
     // A streaming run emits many events per frame; notify once per frame so the
     // timeline re-renders at display rate instead of once per event.
     if (this.notifyScheduled) return true;
@@ -354,6 +406,26 @@ function scheduleFrame(fn: () => void): void {
   // frame) into one React render. Fall back to a task in non-DOM contexts.
   if (typeof requestAnimationFrame === "function") requestAnimationFrame(fn);
   else setTimeout(fn, 0);
+}
+
+/**
+ * Full planning tasks are fetched one at a time and carry their objective,
+ * which can be much larger than the card summary. Cache only a small window:
+ * opening an old task should not keep every task's body alive for the session.
+ */
+export const MAX_CACHED_PROJECT_TASKS = 20;
+
+export function cacheProjectTask(
+  current: Record<string, ProjectTaskView> | undefined,
+  id: string,
+  task: ProjectTaskView,
+  max = MAX_CACHED_PROJECT_TASKS,
+): Record<string, ProjectTaskView> {
+  const { [id]: _previous, ...rest } = current ?? {};
+  // Newest first, so the keys beyond the limit are the oldest entries.
+  const next: Record<string, ProjectTaskView> = { [id]: task, ...rest };
+  for (const key of Object.keys(next).slice(Math.max(0, max))) delete next[key];
+  return next;
 }
 
 export class Store {
@@ -455,7 +527,7 @@ export class Store {
       const data = await res.json();
       const task = data.task as ProjectTaskView | undefined;
       if (!task) return null;
-      this.set({ projectTasksFull: { ...(this.state.projectTasksFull ?? {}), [id]: task } });
+      this.set({ projectTasksFull: cacheProjectTask(this.state.projectTasksFull, id, task) });
       return task;
     } catch {
       return null;

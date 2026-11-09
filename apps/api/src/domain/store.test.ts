@@ -121,3 +121,68 @@ test("workstream pages report when the start of the history has been reached", a
   assert.equal(page.hasMore, false);
   assert.deepEqual(page.events.map((event) => event.seq), [1, 2]);
 });
+
+test("append bounds an oversized tool result before it reaches the database", async () => {
+  const inserts: unknown[][] = [];
+  const inner = {
+    rows: async () => [],
+    one: async (_sql: string, params: unknown[] = []) => {
+      inserts.push(params);
+      return { seq: 1, created_at: "2026-11-08T12:00:00.000Z" };
+    },
+    exec: async () => {},
+    close: async () => {},
+  } as unknown as Db;
+  const db = {
+    ...inner,
+    tx: async (fn: (tx: Db) => Promise<unknown>) => fn(inner),
+  } as Db;
+
+  const huge = "x".repeat(500_000);
+  const store = new EventStore(db);
+  const stored = await store.append("ws_big", [
+    {
+      type: "tool.call",
+      payload: {
+        runId: "run_1",
+        name: "bash",
+        args: { command: "cat huge.log", content: huge },
+        ok: true,
+        output: huge,
+      },
+    },
+  ]);
+
+  const payload = stored[0]!.payload as { output: string; args: unknown };
+  assert.ok(payload.output.length < 100_000, "tool output is bounded");
+  assert.match(payload.output, /characters truncated/);
+  assert.ok(JSON.stringify(payload.args).length < 100_000, "tool arguments are bounded");
+
+  const inserted = JSON.stringify(inserts[0]?.[3]);
+  assert.ok(inserted.length < 150_000, "the row written to the database is bounded");
+});
+
+test("history pages bound oversized payloads from older databases", async () => {
+  const huge = "y".repeat(500_000);
+  const row = {
+    seq: 1,
+    workstream_id: "ws_a",
+    run_id: "run_1",
+    type: "tool.call",
+    payload: { runId: "run_1", name: "bash", args: {}, ok: true, output: huge },
+    actor_id: "worker",
+    created_at: "2026-11-08T12:00:00.000Z",
+  };
+  const db = {
+    rows: async () => [row],
+    one: async () => null,
+    exec: async () => {},
+    tx: async () => {},
+    close: async () => {},
+  } as unknown as Db;
+
+  const page = await new EventStore(db).forWorkstreamPage("ws_a", { limit: 10 });
+  const output = (page.events[0]!.payload as { output: string }).output;
+  assert.ok(output.length < 100_000);
+  assert.match(output, /characters truncated/);
+});

@@ -273,3 +273,27 @@ test("archive commands and events are part of the contract", () => {
     payload: {},
   });
 });
+
+test("a projection refresh reads only the events it can project", async () => {
+  const sql: string[] = [];
+  const db = {
+    rows: async (statement: string) => {
+      sql.push(statement);
+      return [];
+    },
+    one: async () => null,
+    exec: async () => {},
+    tx: async (fn: (tx: unknown) => Promise<unknown>) => fn(db),
+    close: async () => {},
+  };
+  const { refreshWorkstream } = await import("./projector");
+
+  await refreshWorkstream(db as never, "ws_test");
+
+  const query = sql[0] ?? "";
+  assert.match(query, /type not in/);
+  assert.match(query, /agent\.message/);
+  assert.match(query, /tool\.call/);
+  assert.match(query, /run\.progress/);
+  assert.match(query, /payload->>'step'/);
+});
