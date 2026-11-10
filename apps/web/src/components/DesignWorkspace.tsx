@@ -221,7 +221,7 @@ export function DesignWorkspace({ state }: { state: UiState }) {
                   <div className="detail-sub">
                     <span className="pill">No design review</span>
                     {task.designForTaskTitle ? <span>For “{task.designForTaskTitle}”</span> : null}
-                    <select aria-label="Design ticket status" value={task.status} onChange={event => void store.reorderProjectTask(task.id, event.target.value as typeof task.status)}>{PROJECT_TASK_STATUSES.map(status => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}</select>
+                    <select aria-label="Design ticket status" value={task.status} onChange={event => void store.reorderProjectTask(task.id, event.target.value as typeof task.status, undefined, undefined, "status_edit")}>{PROJECT_TASK_STATUSES.map(status => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}</select>
                     <button className="btn tiny" onClick={() => store.set({ projectTaskEditId: task.id })}>Edit ticket</button>
                     {task.designForTaskId ? <button className="btn tiny" onClick={() => store.openProjectTask(task.designForTaskId!)}>Feature ticket <I.IconArrowRight size={11} /></button> : null}
                   </div>

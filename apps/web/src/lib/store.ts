@@ -833,6 +833,7 @@ export class Store {
     status: ProjectTaskStatus,
     beforeId?: string | null,
     afterId?: string | null,
+    trigger: "drag" | "reorder" | "keyboard" | "status_edit" | "board" = "board",
   ): Promise<{ ok: boolean; error?: string }> {
     const moving = this.projectTask(taskId);
     if (!moving) return { ok: false, error: "Unknown planning task" };
@@ -865,7 +866,10 @@ export class Store {
       const res = await fetch("/api/commands", {
         method: "POST",
         headers: { "content-type": "application/json", "x-idempotency-key": crypto.randomUUID() },
-        body: JSON.stringify({ type: "projectTask.reorder", payload: { taskId, status, taskIds: ordered } }),
+        body: JSON.stringify({
+          type: "projectTask.reorder",
+          payload: { taskId, status, taskIds: ordered, trigger },
+        }),
       });
       const body = await res.json().catch(() => null);
       if (!res.ok || !body?.ok) {
@@ -878,6 +882,15 @@ export class Store {
       const result = body.result ?? {};
       if (typeof result.startError === "string" && result.startError) {
         this.set({ banner: result.startError });
+      } else if (result.requiresApproval === true) {
+        this.set({
+          banner:
+            typeof result.startMessage === "string" && result.startMessage
+              ? result.startMessage
+              : "Approval requested. The worker starts once the approval card is approved.",
+        });
+      } else if (typeof result.startMessage === "string" && result.startMessage) {
+        this.set({ banner: result.startMessage });
       } else if (result.started === true) {
         this.set({ banner: moving.kind === "design" ? "Design started. Open Design to review the output." : "Ticket claimed and an agent was started for this card." });
       }

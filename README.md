@@ -313,9 +313,12 @@ Project manager settings support **Review changes**, **Manage board**, and
 **Delegate within limits**, plus the worker limit, harness/model choice, and
 project-specific planning instructions. These instructions can describe design,
 engineering, and research conventions; they are guidance for the PM, not a new
-workflow state machine. Worker starts remain separate from board status changes,
-and existing execution approval gates still apply. The same drag-and-drop board
-is available in the context panel; **Open full board** expands it.
+workflow state machine. A user drag into **In Progress** is the start action:
+under Delegate autonomy it queues one worker directly, while Review and Board
+autonomy keep the existing approval gate and create exactly one pending
+approval. Tracker sync, API writes and PM board changes never start work, and
+existing execution risk gates still apply. The same drag-and-drop board is
+available in the context panel; **Open full board** expands it.
 
 See [Planning implementation and tools](docs/planning.md) for the agent focus
 contract, recovery behavior, and API. PM conversations currently require native
@@ -331,7 +334,11 @@ agent. Drag a card between columns — on the full board or in the project conte
 panel — drag it up or down to prioritise it, or use the card's arrow buttons to
 move between columns or reorder without a pointer. The whole destination column is
 persisted; a stale drag from a second window is rejected, visibly rolled back, rather
-than corrupting the order.
+than corrupting the order. Dropping an eligible engineering or design ticket into
+**In Progress** starts it: one workstream (or one design job), or one pending approval
+when the project's autonomy asks before starting workers. A second drop reports the
+existing worker or approval, and a cancelled, blocked-by-design or ineligible ticket,
+or a full project worker limit, is refused with the reason shown on the board.
 
 A planning task owns zero or more workstreams. Clicking a card opens the task as a full
 page instead of a modal: the objective, tracker metadata, aggregate result stats and
