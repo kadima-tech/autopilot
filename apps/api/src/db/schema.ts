@@ -471,7 +471,58 @@ create table if not exists app_settings (
   updated_at  timestamptz not null default now()
 );
 
+-- External MCP clients authenticate with a bearer token. Only a SHA-256 hash
+-- and a short display prefix are stored; the plaintext token is returned once,
+-- when the client is created, and can never be read back or shown in a list.
+create table if not exists mcp_clients (
+  id            text primary key,
+  name          text not null,
+  token_hash    text not null unique,
+  token_prefix  text not null,
+  created_by    text not null default 'local-user',
+  last_used_at  timestamptz,
+  revoked_at    timestamptz,
+  revoked_by    text,
+  created_at    timestamptz not null default now()
+);
+
+-- A grant is the per-client, per-project scope list. Revoking a grant keeps
+-- the row for audit and can be re-enabled without minting a new token.
+create table if not exists mcp_grants (
+  id          text primary key,
+  client_id   text not null references mcp_clients(id) on delete cascade,
+  project_id  text not null references projects(id) on delete cascade,
+  scopes      jsonb not null default '[]'::jsonb,
+  created_by  text not null default 'local-user',
+  revoked_at  timestamptz,
+  revoked_by  text,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  unique (client_id, project_id)
+);
+create index if not exists mcp_grants_project_idx on mcp_grants (project_id, client_id);
+
+-- Every authenticated tool call is recorded with the client identity. Reads
+-- are audited too: "who saw this project" is part of attributable access.
+create table if not exists mcp_calls (
+  id          text primary key,
+  client_id   text not null,
+  client_name text not null,
+  project_id  text,
+  tool        text not null,
+  request_key text,
+  outcome     text not null,
+  detail      jsonb not null default '{}'::jsonb,
+  created_at  timestamptz not null default now(),
+  check (outcome in ('ok', 'refused', 'failed'))
+);
+create index if not exists mcp_calls_client_idx on mcp_calls (client_id, created_at desc);
+create index if not exists mcp_calls_project_idx on mcp_calls (project_id, created_at desc);
+
 -- PM conversations are planning state, never code branches or pull requests.
+-- The kind column separates an ordinary PM conversation from the visible
+-- approval surface used by external MCP clients. Both are planning state; an
+-- MCP conversation never talks to a harness and cannot fabricate a PM turn.
 create table if not exists planning_plans (
  project_id text primary key references projects(id) on delete cascade,
  body text not null, revision integer not null default 1,
@@ -479,9 +530,12 @@ create table if not exists planning_plans (
 );
 create table if not exists planning_conversations (
  id text primary key, project_id text not null references projects(id) on delete cascade,
- title text not null, created_at timestamptz not null default now(), updated_at timestamptz not null default now()
+ title text not null, kind text not null default 'pm',
+ created_at timestamptz not null default now(), updated_at timestamptz not null default now()
 );
 create index if not exists planning_conversations_project on planning_conversations(project_id, updated_at);
+create unique index if not exists planning_conversations_external_idx
+  on planning_conversations(project_id) where kind = 'mcp';
 create table if not exists planning_turns (
  id text primary key, conversation_id text not null references planning_conversations(id) on delete cascade,
  request_key text not null, status text not null default 'queued', adapter text not null, model text not null,
@@ -501,6 +555,9 @@ create table if not exists planning_actions (
  turn_id text not null references planning_turns(id), request_key text not null,
  action jsonb not null, reason text not null, expected_updated_at timestamptz,
  project_task_id text,
+ -- Who originated the action. PM actions leave these null; an MCP proposal
+ -- records the named client so an approval or start is attributable.
+ actor_kind text, actor_id text, actor_name text,
  status text not null default 'pending', result jsonb, created_at timestamptz not null default now(),
  unique(conversation_id,request_key)
 );
@@ -973,4 +1030,52 @@ export const MIGRATIONS: string[] = [
    )`,
   `create index if not exists project_note_transfers_note_idx
      on project_note_transfers (note_id, moved_at asc)`,
+
+  // External MCP access is a small settings extension over the existing
+  // single-user boundary, not a new admin/role model. These tables are also
+  // declared in SCHEMA; the migrations make them explicit for older installs.
+  `alter table planning_conversations add column if not exists kind text not null default 'pm'`,
+  `create unique index if not exists planning_conversations_external_idx
+     on planning_conversations(project_id) where kind = 'mcp'`,
+  `alter table planning_actions add column if not exists actor_kind text`,
+  `alter table planning_actions add column if not exists actor_id text`,
+  `alter table planning_actions add column if not exists actor_name text`,
+  `create table if not exists mcp_clients (
+     id            text primary key,
+     name          text not null,
+     token_hash    text not null unique,
+     token_prefix  text not null,
+     created_by    text not null default 'local-user',
+     last_used_at  timestamptz,
+     revoked_at    timestamptz,
+     revoked_by    text,
+     created_at    timestamptz not null default now()
+   )`,
+  `create table if not exists mcp_grants (
+     id          text primary key,
+     client_id   text not null references mcp_clients(id) on delete cascade,
+     project_id  text not null references projects(id) on delete cascade,
+     scopes      jsonb not null default '[]'::jsonb,
+     created_by  text not null default 'local-user',
+     revoked_at  timestamptz,
+     revoked_by  text,
+     created_at  timestamptz not null default now(),
+     updated_at  timestamptz not null default now(),
+     unique (client_id, project_id)
+   )`,
+  `create index if not exists mcp_grants_project_idx on mcp_grants (project_id, client_id)`,
+  `create table if not exists mcp_calls (
+     id          text primary key,
+     client_id   text not null,
+     client_name text not null,
+     project_id  text,
+     tool        text not null,
+     request_key text,
+     outcome     text not null,
+     detail      jsonb not null default '{}'::jsonb,
+     created_at  timestamptz not null default now(),
+     check (outcome in ('ok', 'refused', 'failed'))
+   )`,
+  `create index if not exists mcp_calls_client_idx on mcp_calls (client_id, created_at desc)`,
+  `create index if not exists mcp_calls_project_idx on mcp_calls (project_id, created_at desc)`,
 ];
