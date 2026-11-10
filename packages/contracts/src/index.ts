@@ -1674,6 +1674,15 @@ export interface ProjectNoteSummary {
   dismissedReason: string | null;
 }
 
+/**
+ * Where a note entered the store.
+ *
+ * `pm-chat` is a note the project manager filed on the user's instruction in a
+ * conversation. It is an ordinary raw note from then on; the value only keeps
+ * the provenance visible alongside capture and in-project creation.
+ */
+export type ProjectNoteCapturedVia = "global-capture" | "project-notes" | "pm-chat";
+
 /** A rough note with everything the editor needs. */
 export interface ProjectNoteView extends ProjectNoteSummary {
   body: string;
@@ -1684,10 +1693,11 @@ export interface ProjectNoteView extends ProjectNoteSummary {
   createdBy: string;
   updatedBy: string;
   /**
-   * Present when the note arrived through global capture. Omitted for notes
-   * created inside a project, so the existing editor payload is unchanged.
+   * Present when the note arrived through global capture or the PM chat.
+   * Omitted for notes created inside a project, so the existing editor payload
+   * is unchanged.
    */
-  capturedVia?: "global-capture" | "project-notes" | null;
+  capturedVia?: ProjectNoteCapturedVia | null;
   /** How the destination was chosen, recorded when the note was filed. */
   routing?: NoteRoutingInfo | null;
   /** Newest-last provenance, present only after a note has moved projects. */

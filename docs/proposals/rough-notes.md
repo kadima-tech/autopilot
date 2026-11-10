@@ -3,6 +3,11 @@
 > **Status:** proposed for review. This document is the deliverable; no
 > implementation has started.
 >
+> **Update (ptask_5827caa1ed):** the PM now has a capture-only note-create
+> tool. The no-PM-mutation boundary below still applies to shaping, promotion,
+> archiving, deletion and ticket creation; notes created from chat are ordinary
+> raw notes.
+>
 > **Approved direction:** G2 from design review `dreview_35f41784fd`, pinned
 > version `dver_bd177da107` (v1) — *Notes as a Planning tab: browse a collection
 > and edit at full height in a Notes tab beside Conversation, Decisions and

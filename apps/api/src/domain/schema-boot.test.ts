@@ -109,7 +109,14 @@ test("adds global capture to an existing project_notes table", async () => {
     `select column_name from information_schema.columns where table_name = 'project_notes'`,
   );
   const names = columns.rows.map((row) => row.column_name);
-  for (const column of ["capture_id", "captured_via", "route_basis", "route_confidence", "route_shorthand"]) {
+  for (const column of [
+    "capture_id",
+    "captured_via",
+    "route_basis",
+    "route_confidence",
+    "route_shorthand",
+    "origin_key",
+  ]) {
     assert.ok(names.includes(column), `project_notes.${column} is added`);
   }
 
@@ -119,6 +126,10 @@ test("adds global capture to an existing project_notes table", async () => {
   assert.ok(
     indexes.rows.some((row) => row.indexname === "project_notes_capture_idx"),
     "the capture index is created after the column exists",
+  );
+  assert.ok(
+    indexes.rows.some((row) => row.indexname === "project_notes_origin_key_idx"),
+    "the PM note idempotency index is created after the column exists",
   );
 
   await db.close();

@@ -55,7 +55,20 @@ autopilot planning context --input '{"taskId":"ptask_…"}'
 autopilot planning focus --input '{"panel":"task","taskId":"ptask_…","reason":"Review the acceptance criteria"}'
 autopilot planning focus --input '{"panel":"workers","workstreamId":"ws_…","reason":"This worker needs your attention"}'
 autopilot planning action --input-file proposal.json
+autopilot planning note --input '{"operation":"create","requestKey":"…","notes":[{"title":"","body":"A rough note"}]}'
 ```
+
+`note` is capture, not a board proposal. It writes one raw `project_notes` row
+per supplied note, in order, with `captured_via = "pm-chat"`, and returns a
+confirmation naming the project and every created note. The conversation
+project is the default. A `#shorthand` in the note body uses the same routing
+rules as the global capture control; an explicit `project`/`projectId` is
+resolved against the same project aliases. An unknown or ambiguous destination
+fails that note with candidates and creates nothing for it, so the PM asks
+instead of guessing. A batch can partially succeed. `requestKey` plus the note
+index is idempotent: retrying the same request returns the notes already filed
+and only creates items that failed. Note capture never creates a ticket, starts
+a worker or changes autonomy.
 
 A focus payload contains `panel` (`plan`, `board`, `workers`, `task`, `decision`),
 `reason`, and optional `taskId`, `workstreamId`, or `actionId`. A task panel requires

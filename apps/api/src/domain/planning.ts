@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
-import { PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, projectAllowsHarness, wrapPlanningContext, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type ControlToWorker, type NoteRefinementSession, type WorkerToControl } from "@autopilot/contracts";
+import { MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, projectAllowsHarness, wrapPlanningContext, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type ControlToWorker, type NoteRefinementSession, type WorkerToControl } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { CommandService } from "./commands";
@@ -21,13 +21,37 @@ import {
   scopeNotesForRefinement,
 } from "./note-refinement";
 import { loadProjectView, listWorkstreamViews } from "./views";
+import { createPmNotes } from "./pm-notes";
 
 type Row = Record<string, any>;
 const object = (v: any) => typeof v === "string" ? JSON.parse(v) : v ?? {};
 const keySchema = z.string().trim().min(1).max(120);
 export const messageSchema = z.object({ text: z.string().trim().min(1).max(30000), requestId: keySchema });
-export const toolSchema = z.object({ tool: z.enum(["context", "focus", "action", "plan", "refine"]), input: z.unknown().optional() });
+export const toolSchema = z.object({ tool: z.enum(["context", "focus", "action", "plan", "refine", "note"]), input: z.unknown().optional() });
 const actionRequest = z.object({ requestKey: keySchema, reason: z.string().trim().min(1).max(2000), action: PlanningActionSchema });
+const noteDraft = z.object({
+  // Bounds here only keep the tool payload finite. The note's own limits are
+  // checked per item so one oversized item is reported as failed while the
+  // rest of the batch is still filed.
+  title: z.string().max(MAX_PROJECT_NOTE_TITLE * 2).default(""),
+  body: z.string().max(MAX_PROJECT_NOTE_BODY * 2).default(""),
+  /** Per-note destination override; the batch fields apply otherwise. */
+  projectId: keySchema.optional(),
+  project: z.string().trim().min(1).max(160).optional(),
+});
+/**
+ * Capture-only note creation. This is deliberately not a PlanningAction: a
+ * rough note is raw material, not a board mutation that needs approval.
+ */
+const noteRequest = z.object({
+  operation: z.literal("create").default("create"),
+  requestKey: keySchema,
+  notes: z.array(noteDraft).min(1).max(50),
+  /** Optional batch destination; #shorthand inside a note still wins. */
+  projectId: keySchema.optional(),
+  project: z.string().trim().min(1).max(160).optional(),
+  reason: z.string().trim().min(1).max(500).optional(),
+});
 const refineRequest = z.discriminatedUnion("operation", [
   z.object({
     operation: z.literal("start"),
@@ -416,6 +440,7 @@ export class PlanningService {
       return {ok:true,result:{plan:await this.plan(t.project_id)}};
     }
     if(request.tool==="refine") return this.refineTool(t,c,request.input);
+    if(request.tool==="note") return this.noteTool(t,c,request.input);
     if(request.tool==="focus") {
       const focus=PlanningFocusSchema.parse(request.input);
       if(focus.taskId) await this.taskInProject(focus.taskId,t.project_id);
@@ -471,6 +496,45 @@ export class PlanningService {
       this.changed(t.project_id, c.id);
       return { ok: true, result: { actionId, status: automatic ? (outcome?.ok ? "applied" : "failed") : "pending", outcome, message: automatic ? "Action result is in outcome." : "Waiting for human approval; no change applied." } };
     });
+  }
+  /**
+   * The PM's capture tool: file one or many raw notes into the existing store.
+   *
+   * It is intentionally separate from the planning-action approval path: a
+   * rough note is the user's own material, not a board change. It creates no
+   * ticket, starts no worker and writes no proposal. The conversation project
+   * is the default destination; a note's #shorthand or an explicit project is
+   * resolved by the same routing rules as the shipped capture control.
+   */
+  private async noteTool(t: Row, c: Row, raw: unknown) {
+    const request = noteRequest.parse(raw ?? {});
+    const result = await createPmNotes(this.db, this.store, {
+      conversationId: String(c.id),
+      conversationProjectId: String(t.project_id),
+      requestKey: request.requestKey,
+      notes: request.notes,
+      projectId: request.projectId,
+      project: request.project,
+    });
+    await this.event(c, t.id, "notes.created", {
+      requestKey: request.requestKey,
+      created: result.created.map((entry) => ({
+        noteId: entry.noteId,
+        projectId: entry.projectId,
+        projectName: entry.projectName,
+        title: entry.note.title,
+        existed: entry.existed,
+      })),
+      failed: result.failed.map((entry) => ({
+        index: entry.index,
+        title: entry.title,
+        error: entry.error,
+        reason: entry.reason,
+        candidates: entry.candidates,
+      })),
+    });
+    this.changed(String(t.project_id), String(c.id));
+    return { ok: true, result };
   }
   /**
    * The PM's refinement tool: scope notes, read scoped context, propose one

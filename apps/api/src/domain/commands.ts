@@ -6,7 +6,6 @@ import {
   MAX_PROJECT_NOTE_TITLE,
   MAX_RUN_IMAGES,
   PlanningSettingsSchema,
-  refinementTicketObjective,
   changeRequestNumber,
   changeRequestReadiness,
   projectAllowsHarness,

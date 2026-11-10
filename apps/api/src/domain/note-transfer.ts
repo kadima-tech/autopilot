@@ -96,7 +96,7 @@ export async function transferProjectNote(
     if (linked) {
       return {
         ok: false,
-        error: "A note linked to a ticket cannot move: its ticket belongs to this project.",
+        error: "A promoted note linked to a ticket cannot move: its ticket belongs to this project.",
       } as const;
     }
     const revision = Number(note.revision ?? 1);
