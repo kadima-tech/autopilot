@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState, type KeyboardEvent } from "react";
-import type { PlanningAction, PlanningConversation, PlanningDetail, PlanningFocus, PlanningSettings, PlanningPlan, ProjectTaskSummary, ProjectTaskView } from "@autopilot/contracts";
+import type { NoteRefinementSession, PlanningAction, PlanningConversation, PlanningDetail, PlanningFocus, PlanningSettings, PlanningPlan, ProjectTaskSummary, ProjectTaskView } from "@autopilot/contracts";
+import { PROJECT_NOTE_STATUS_LABELS } from "@autopilot/contracts";
 import { readyHarnesses, store, type UiState } from "../lib/store";
 import { initialPlanningPanel, planningPanelReducer, planningRequest, planningHistoryEntry, isActivePlanningWorker, isLivePlanningAction } from "../lib/planning";
 import { handlePlanningComposerKey, sendPlanningReply } from "../lib/planningComposer";
@@ -78,6 +79,19 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
     buttons?.[nextIndex]?.focus();
   };
   const discussNote=(draft:{title:string;body:string})=>{setTab("conversation");setDraft(noteQuote(draft));};
+  /**
+   * Refinement entry stays in the one PM conversation: it names the selected
+   * notes in the existing composer and never sends a message itself.
+   */
+  const refineNotes=(notes:Array<{id:string;title:string}>)=>{
+    setTab("conversation");
+    setDraft([
+      notes.length===1?"Refine this note into planned work:":"Refine these notes in one refinement session:",
+      ...notes.map(note=>`- "${note.title}" (${note.id})`),
+      "",
+      "Propose one high-level ticket per independently valuable outcome. Wait for my approval before creating anything.",
+    ].join("\n"));
+  };
 
   useEffect(()=>{ if(!state.projectTasksLoaded) void store.refreshProjectTasks(); },[state.projectTasksLoaded]);
   useEffect(()=>{const node=body.current;if(!node||typeof ResizeObserver==="undefined")return;const observer=new ResizeObserver(entries=>setBodyWidth(entries[0].contentRect.width));observer.observe(node);return()=>observer.disconnect();},[]);
@@ -109,6 +123,8 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
   const safeWidth=Math.min(width,Math.max(280,bodyWidth-430));
   const settings=projectSettings??detail?.settings;
   const pending=detail?.actions.filter(a=>a.status==="pending")??[];
+  /** Refinement proposals render in their session card; board changes stay in ActionList. */
+  const genericPending=pending.filter(a=>a.action.kind!=="refine_note");
   const perform=async(fn:()=>Promise<unknown>)=>{setError(null);setBusy(true);try{await fn();await refresh();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}};
   const create=async(title:string)=>{
     const result=await planningRequest<{conversation:PlanningConversation}>(`/api/projects/${encodeURIComponent(projectId)}/planning`,"POST",{title});
@@ -140,6 +156,10 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
     await planningRequest(conversationBase(action.conversationId)+`/actions/${encodeURIComponent(action.id)}`,"POST",{decision});
     await store.refreshProjectTasks();await store.refreshSnapshot();
   });
+  const decideRefinement=(sessionId:string,decision:"apply"|"dismiss",actionIds?:string[])=>perform(async()=>{
+    await planningRequest(conversationBase(selected!)+`/refinements/${encodeURIComponent(sessionId)}/decisions`,"POST",{decision,...(actionIds?.length?{actionIds}:{})});
+    await store.refreshProjectTasks();await store.refreshSnapshot();
+  });
 
   const contextFocus=panel.target;
   const scopedState={...state,boardFilters:{...state.boardFilters,projectIds:[projectId],query:""}};
@@ -156,17 +176,18 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
       {history&&tab!=="notes"&&<div className="planning-history" role="dialog" aria-label="PM conversation history"><div className="row"><strong>Conversations</strong><span className="grow"/><button className="icon-btn" aria-label="Close history" onClick={()=>setHistory(false)}>×</button></div>{conversations.length?conversations.map(c=><button key={c.id} data-active={c.id===selected} onClick={()=>{setSelected(c.id);setHistory(false);}}><span>{c.title}</span><small>{relativeTime(c.updatedAt)}</small></button>):<p className="hint">Your first message starts a conversation.</p>}<button className="btn tiny" onClick={()=>{setHistory(false);setNewTitle("");}}>+ New conversation</button></div>}
       {error&&<div className="planning-error" role="alert">{error}<button className="icon-btn" aria-label="Dismiss error" onClick={()=>setError(null)}>×</button></div>}
       {panel.pending&&tab!=="notes"&&<div className="planning-focus-suggestion" role="status">The PM suggests: {panel.pending.reason}<button className="btn tiny" onClick={()=>dispatch({type:"follow"})}>Open suggestion</button></div>}
-      {tab==="notes"?<NotesWorkspace state={state} projectId={projectId} initialNoteId={state.planningNoteId} onDiscuss={discussNote} onCountChange={setNotesCount}/>:<>
+      {tab==="notes"?<NotesWorkspace state={state} projectId={projectId} initialNoteId={state.planningNoteId} onDiscuss={discussNote} onRefine={refineNotes} onCountChange={setNotesCount}/>:<>
       <div className="planning-transcript" ref={transcript} aria-label="PM conversation messages" onScroll={e=>{const node=e.currentTarget;transcriptPinned.current=node.scrollHeight-node.clientHeight-node.scrollTop<120;}}>
         {tab==="conversation"?<>
           {before?<div className="planning-history-page"><span className="hint">Earlier messages</span><button className="btn tiny" onClick={()=>{setBefore(undefined);transcriptPinned.current=true;}}>Back to latest</button></div>:null}
           {detail?.hasMoreEvents?<button className="btn tiny" onClick={()=>{dispatch({type:"pause"});transcriptPinned.current=false;setBefore(detail.events[0]?.seq);}}>Earlier messages</button>:null}
           {!detail?.events.some(e=>e.type==="user.message")&&<div className="planning-welcome"><h2>What should move forward?</h2><p>Your project manager can discuss priorities, organize the board, and coordinate workers.</p><div className="planning-prompts">{["What needs my decision?","Help me plan the next release","Triage the project backlog"].map(text=><button className="btn tiny" key={text} onClick={()=>setDraft(text)}>{text}</button>)}</div><p className="hint">Uses an available project harness. Changes follow the project's autonomy setting.</p></div>}
-          {detail?.events.filter(e=>["user.message","agent.message","action.proposed","action.result","panel.focus"].includes(e.type)).map(e=>e.type==="user.message"?<div className="planning-user-message" key={e.seq}><Markdown text={String(e.payload.text??"")}/></div>:e.type==="agent.message"?<div className="planning-agent-message" key={e.seq}><span className="planning-message-label">PROJECT MANAGER</span><Markdown text={String(e.payload.text??"")}/></div>:e.type==="panel.focus"?<button className="planning-focus-link" key={e.seq} onClick={()=>navigate(e.payload as PlanningFocus)}><I.IconPanel size={12}/> {e.payload.reason} <I.IconChevronRight size={11}/></button>:e.type==="action.proposed"?detail.actions.filter(a=>a.id===e.payload.actionId&&isLivePlanningAction(a)).map(a=><ActionList tasks={tasks} key={e.seq} actions={[a]} busy={busy} onDecision={act}/>):<button className="planning-action-link" key={e.seq} onClick={()=>navigate({panel:"decision",actionId:e.payload.actionId,reason:"Review the action outcome"})}>{planningHistoryEntry(e,detail.actions,tasks)?.title} <I.IconChevronRight size={11}/></button>)}
-          {!before&&pending.filter(a=>!detail?.events.some(e=>e.type==="action.proposed"&&e.payload.actionId===a.id)).map(a=><ActionList tasks={tasks} key={a.id} actions={[a]} busy={busy} onDecision={act}/>)}
+          {detail?.events.filter(e=>["user.message","agent.message","action.proposed","action.result","panel.focus","refinement.started"].includes(e.type)).map(e=>e.type==="user.message"?<div className="planning-user-message" key={e.seq}><Markdown text={String(e.payload.text??"")}/></div>:e.type==="agent.message"?<div className="planning-agent-message" key={e.seq}><span className="planning-message-label">PROJECT MANAGER</span><Markdown text={String(e.payload.text??"")}/></div>:e.type==="panel.focus"?<button className="planning-focus-link" key={e.seq} onClick={()=>navigate(e.payload as PlanningFocus)}><I.IconPanel size={12}/> {e.payload.reason} <I.IconChevronRight size={11}/></button>:e.type==="refinement.started"?(detail.refinements.find(session=>session.id===e.payload.sessionId)?<RefinementSessionCard key={e.seq} session={detail.refinements.find(session=>session.id===e.payload.sessionId)!} actions={detail.actions} busy={busy} onDecide={decideRefinement}/>:null):e.type==="action.proposed"?detail.actions.filter(a=>a.id===e.payload.actionId&&isLivePlanningAction(a)&&a.action.kind!=="refine_note").map(a=><ActionList tasks={tasks} key={e.seq} actions={[a]} busy={busy} onDecision={act}/>):<button className="planning-action-link" key={e.seq} onClick={()=>navigate({panel:"decision",actionId:e.payload.actionId,reason:"Review the action outcome"})}>{planningHistoryEntry(e,detail.actions,tasks)?.title} <I.IconChevronRight size={11}/></button>)}
+          {!before&&detail?.refinements.filter(session=>!detail.events.some(e=>e.type==="refinement.started"&&e.payload.sessionId===session.id)).map(session=><RefinementSessionCard key={session.id} session={session} actions={detail.actions} busy={busy} onDecide={decideRefinement}/>)}
+          {!before&&genericPending.filter(a=>!detail?.events.some(e=>e.type==="action.proposed"&&e.payload.actionId===a.id)).map(a=><ActionList tasks={tasks} key={a.id} actions={[a]} busy={busy} onDecision={act}/>)}
           {active&&<div className="planning-progress" role="status"><span className="dot"/>{detail?.turn?.status==="queued"?"Waiting for runtime capacity…":String(detail?.events.filter(e=>e.type==="agent.progress").at(-1)?.payload.message??"Project manager is working…")}</div>}
           {detail?.turn?.error&&<div className="planning-error" role="status">{detail.turn.error} {detail.turn.status==="failed"?"Send a follow-up to continue.":""}</div>}
-        </>:tab==="decisions"?<ActionList tasks={tasks} actions={pending} selectedId={undefined} busy={busy} onDecision={act}/>:<div className="planning-activity">{before?<button className="btn tiny" onClick={()=>setBefore(undefined)}>Back to latest</button>:null}{detail?.hasMoreEvents?<button className="btn tiny" onClick={()=>setBefore(detail.events[0]?.seq)}>Earlier history</button>:null}{detail?.events.map(e=>{const entry=planningHistoryEntry(e,detail.actions,tasks);return entry?<div key={e.seq}><strong>{entry.title}</strong>{entry.description?<small>{entry.description}</small>:null}<time>{relativeTime(e.createdAt)}</time></div>:null;})}{!detail?.events.length?<p className="hint">The PM’s decisions, plan updates and project changes will appear here.</p>:null}</div>}
+        </>:tab==="decisions"?<><div className="refinement-decisions">{detail?.refinements.map(session=><RefinementSessionCard key={session.id} session={session} actions={detail.actions} busy={busy} onDecide={decideRefinement}/>)}</div><ActionList tasks={tasks} actions={genericPending} selectedId={undefined} busy={busy} onDecision={act}/></>:<div className="planning-activity">{before?<button className="btn tiny" onClick={()=>setBefore(undefined)}>Back to latest</button>:null}{detail?.hasMoreEvents?<button className="btn tiny" onClick={()=>setBefore(detail.events[0]?.seq)}>Earlier history</button>:null}{detail?.events.map(e=>{const entry=planningHistoryEntry(e,detail.actions,tasks);return entry?<div key={e.seq}><strong>{entry.title}</strong>{entry.description?<small>{entry.description}</small>:null}<time>{relativeTime(e.createdAt)}</time></div>:null;})}{!detail?.events.length?<p className="hint">The PM’s decisions, plan updates and project changes will appear here.</p>:null}</div>}
       </div>
       <form className="planning-composer" onSubmit={e=>{e.preventDefault();void send();}}><textarea aria-label="Message project manager" placeholder="Message the project manager…" title="Return sends · Shift+Return adds a line" value={draft} onChange={e=>{setDraft(e.target.value);requestKey.current=null;}} disabled={busy} onKeyDown={e=>handlePlanningComposerKey({key:e.key,shiftKey:e.shiftKey,isComposing:e.nativeEvent.isComposing,keyCode:e.keyCode,preventDefault:()=>e.preventDefault()},()=>{void send();})}/><div><button type="button" className="btn tiny" onClick={()=>setSettingsOpen(true)}>Project settings</button><span className="hint">{project?.name} · {settings?policyLabels[settings.autonomy]:"Review changes"}</span><span className="grow"/>{active?<button type="button" className="btn tiny danger" disabled={busy} onClick={()=>void perform(()=>planningRequest(conversationBase(selected!)+"/stop","POST",{}))}>Stop</button>:<button className="btn tiny primary" type="submit" disabled={busy||!draft.trim()}>{busy?"Sending…":"Send ↑"}</button>}</div></form>
       </>}
@@ -183,10 +204,78 @@ export function ProjectPlan({plan}:{plan:PlanningPlan|null}) {
   return <section className="planning-current-plan" aria-label="Current project plan"><div className="row"><strong>Current plan</strong><span className="grow"/>{plan?<time className="hint">Updated {relativeTime(plan.updatedAt)}</time>:null}</div>{plan?<Markdown text={plan.body}/>:<p className="hint">Discuss the project’s goals and priorities with the PM to build a shared plan. It will stay up to date here as you decide what comes next.</p>}</section>;
 }
 
+/**
+ * One refinement session in the conversation: its note scope, per-note state
+ * and the one-ticket proposals grouped by note. The session is server-backed,
+ * so this is the same card after a reload.
+ *
+ * No proposal is created or applied by rendering this card. Approval and
+ * rejection call the same bulk decision path for one or many proposals; no
+ * ticket is created until the user explicitly clicks or asks the PM in chat.
+ */
+export function RefinementSessionCard({session,actions,busy,onDecide}:{session:NoteRefinementSession;actions:PlanningAction[];busy:boolean;onDecide:(sessionId:string,decision:"apply"|"dismiss",actionIds?:string[])=>unknown}) {
+  const pending=session.notes.flatMap(note=>note.proposals.filter(proposal=>proposal.status==="pending"));
+  const signature=pending.map(proposal=>proposal.actionId).join(",");
+  const [selected,setSelected]=useState<Set<string>>(new Set());
+  useEffect(()=>{setSelected(new Set(signature?signature.split(","):[]));},[signature]);
+  const actionFor=(actionId:string)=>actions.find(action=>action.id===actionId);
+  const toggle=(actionId:string)=>setSelected(current=>{
+    const next=new Set(current);
+    if(next.has(actionId))next.delete(actionId);else next.add(actionId);
+    return next;
+  });
+  const selectedIds=pending.map(proposal=>proposal.actionId).filter(id=>selected.has(id));
+  const decide=(decision:"apply"|"dismiss",ids?:string[])=>onDecide(session.id,decision,ids);
+  return <section className="refinement-session" aria-label="Note refinement session" data-session-id={session.id}>
+    <header className="refinement-session-head">
+      <div className="row"><strong>Refinement session</strong><span className={`pill refinement-${session.status}`}>{session.status==="completed"?"Completed":"In refinement"}</span><span className="grow"/><span className="hint">{session.notes.length} {session.notes.length===1?"note":"notes"}</span></div>
+      <p className="hint">One proposal per high-level ticket. Nothing is created until you approve it.</p>
+    </header>
+    <div className="refinement-notes">
+      {session.notes.map(note=><article key={note.noteId} className="refinement-note" data-note-state={note.state}>
+        <div className="row">
+          <strong>{note.title||"Untitled note"}</strong>
+          <span className={`pill note-${note.noteStatus}`}>{PROJECT_NOTE_STATUS_LABELS[note.noteStatus]??note.noteStatus}</span>
+          <span className={`pill refinement-state-${note.state}`}>{note.state}</span>
+        </div>
+        {note.state==="dismissed"?<p className="hint">Dismissed from this session: {note.reason||"no reason recorded"}. No ticket was created; the note is recoverable in Notes.</p>:null}
+        {note.producedTickets.length>0?<div className="refinement-ticket-links"><span className="hint">Produced tickets:</span>{note.producedTickets.map(ticket=><button key={ticket.id} className="btn tiny" onClick={()=>store.openProjectTask(ticket.id)}>{ticket.title} <I.IconArrowRight size={11}/></button>)}</div>:null}
+        {note.proposals.length?<div className="refinement-proposals">{note.proposals.map(proposal=>{
+          const action=actionFor(proposal.actionId);
+          const refinement=action?.action.kind==="refine_note"?action.action:null;
+          return <article key={proposal.actionId} className="refinement-proposal" data-proposal-status={proposal.status}>
+            <div className="row">
+              {proposal.status==="pending"?<input type="checkbox" aria-label={`Select proposal ${proposal.title}`} checked={selected.has(proposal.actionId)} onChange={()=>toggle(proposal.actionId)}/>:null}
+              <strong>{proposal.title}</strong>
+              <span className="tag">{proposal.intent==="update"?"Update linked ticket":"New ticket"}</span>
+              <span className="grow"/>
+              <span className="hint">{proposal.status}</span>
+            </div>
+            {refinement?<>
+              <p>{refinement.outcome}</p>
+              <details><summary>Boundaries and acceptance criteria</summary><p><strong>Boundaries</strong></p><p>{refinement.boundaries}</p><p><strong>Acceptance criteria</strong></p><p>{refinement.acceptanceCriteria}</p></details>
+            </>:null}
+            {proposal.status==="pending"?<div className="row"><button className="btn tiny primary" disabled={busy} onClick={()=>decide("apply",[proposal.actionId])}>Approve proposal</button><button className="btn tiny" disabled={busy} onClick={()=>decide("dismiss",[proposal.actionId])}>Reject</button></div>:null}
+            {proposal.taskId?<button className="btn tiny" onClick={()=>store.openProjectTask(proposal.taskId!)}>Open ticket <I.IconArrowRight size={11}/></button>:null}
+          </article>;
+        })}</div>:<p className="hint">No proposal yet for this note.</p>}
+      </article>)}
+    </div>
+    {pending.length?<footer className="refinement-session-foot">
+      <span className="hint">{selectedIds.length} of {pending.length} selected</span>
+      <span className="grow"/>
+      <button className="btn tiny primary" disabled={busy||selectedIds.length===0} onClick={()=>decide("apply",selectedIds)}>Approve selected</button>
+      <button className="btn tiny" disabled={busy||selectedIds.length===0} onClick={()=>decide("dismiss",selectedIds)}>Reject selected</button>
+      <button className="btn tiny" disabled={busy} onClick={()=>decide("apply")}>Approve all</button>
+      <button className="btn tiny" disabled={busy} onClick={()=>decide("dismiss")}>Reject all</button>
+    </footer>:null}
+  </section>;
+}
+
 export function ActionList({actions,selectedId,busy,onDecision,tasks=[]}:{actions:PlanningAction[];tasks?:{id:string;title:string}[];selectedId?:string;busy:boolean;onDecision:(action:PlanningAction,decision:"apply"|"dismiss")=>unknown}) {
   const ref=useRef<HTMLDivElement>(null);
   useEffect(()=>{if(selectedId)ref.current?.querySelector<HTMLElement>(`[data-action-id="${CSS.escape(selectedId)}"]`)?.scrollIntoView({block:"nearest"});},[selectedId]);
-  return <div className="planning-actions" ref={ref}>{!actions.length?<p className="hint">No proposed changes yet. Ask your project manager to prepare a plan.</p>:actions.map(action=><article key={action.id} data-action-id={action.id} data-focused={action.id===selectedId}><div className="row"><span className="tag">{action.action.kind.replaceAll("_"," ")}</span><span className="grow"/><span className="hint">{action.status}</span></div><strong>{"title" in action.action&&action.action.title?action.action.title:"taskId" in action.action?tasks.find(t=>t.id===(action.action as {taskId:string}).taskId)?.title??action.action.taskId:"Project change"}</strong><p>{action.reason}</p>{"objective" in action.action&&action.action.objective?<details><summary>Objective</summary><Markdown text={action.action.objective}/></details>:null}{"status" in action.action&&action.action.status?<p className="hint">Move to {statusLabels[action.action.status]}</p>:null}{action.action.kind==="update_task"&&action.action.status==="in_progress"?<p className="hint">This board update does not start a worker.</p>:null}{action.status==="pending"?<div className="row"><button className="btn tiny primary" disabled={busy} onClick={()=>onDecision(action,"apply")}>{action.action.kind==="delegate"?"Approve worker start":"Apply change"}</button><button className="btn tiny" disabled={busy} onClick={()=>onDecision(action,"dismiss")}>Dismiss</button></div>:null}{action.result?.error&&<p className="error-text">{String(action.result.error)}</p>}</article>)}</div>;
+  return <div className="planning-actions" ref={ref}>{!actions.length?<p className="hint">No proposed changes yet. Ask your project manager to prepare a plan.</p>:actions.map(action=><article key={action.id} data-action-id={action.id} data-focused={action.id===selectedId}><div className="row"><span className="tag">{action.action.kind.replaceAll("_"," ")}</span><span className="grow"/><span className="hint">{action.status}</span></div><strong>{"title" in action.action&&action.action.title?action.action.title:"taskId" in action.action?tasks.find(t=>t.id===(action.action as {taskId:string}).taskId)?.title??action.action.taskId:"Project change"}</strong><p>{action.reason}</p>{"objective" in action.action&&action.action.objective?<details><summary>Objective</summary><Markdown text={action.action.objective}/></details>:null}{"outcome" in action.action&&action.action.outcome?<><p>{action.action.outcome}</p><details><summary>Boundaries and acceptance criteria</summary><p><strong>Boundaries</strong></p><p>{action.action.boundaries}</p><p><strong>Acceptance criteria</strong></p><p>{action.action.acceptanceCriteria}</p></details></>:null}{"status" in action.action&&action.action.status&&action.action.kind!=="refine_note"?<p className="hint">Move to {statusLabels[action.action.status]}</p>:null}{action.action.kind==="refine_note"?<p className="hint">Pending only: no ticket exists until you approve this proposal.</p>:null}{action.action.kind==="update_task"&&action.action.status==="in_progress"?<p className="hint">This board update does not start a worker.</p>:null}{action.status==="pending"?<div className="row"><button className="btn tiny primary" disabled={busy} onClick={()=>onDecision(action,"apply")}>{action.action.kind==="delegate"?"Approve worker start":action.action.kind==="refine_note"?(action.action.intent==="update"?"Update ticket":"Create ticket"):"Apply change"}</button><button className="btn tiny" disabled={busy} onClick={()=>onDecision(action,"dismiss")}>Dismiss</button></div>:null}{action.result?.error&&<p className="error-text">{String(action.result.error)}</p>}</article>)}</div>;
 }
 
 export function PlanningContext({state,projectId,focus,tasks,actions,busy,onDecision,onFocus,onExpandBoard,plan}:{state:UiState;projectId:string;focus:PlanningFocus;tasks:ProjectTaskSummary[];actions:PlanningAction[];busy:boolean;onDecision:(a:PlanningAction,d:"apply"|"dismiss")=>unknown;onFocus:(focus:PlanningFocus)=>void;onExpandBoard:()=>void;plan:PlanningPlan|null}) {

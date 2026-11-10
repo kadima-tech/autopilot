@@ -143,13 +143,17 @@ create table if not exists project_notes (
   promoted_at       timestamptz,
   archived_at       timestamptz,
   archived_from     text,
+  dismissed_at      timestamptz,
+  dismissed_reason  text,
+  dismissed_from    text,
   revision          integer not null default 1,
   created_by        text not null default 'local-user',
   updated_by        text not null default 'local-user',
   created_at        timestamptz not null default now(),
   updated_at        timestamptz not null default now(),
-  check (status in ('raw', 'shaping', 'promoted', 'archived')),
+  check (status in ('raw', 'shaping', 'promoted', 'archived', 'dismissed')),
   check (archived_from is null or archived_from in ('raw', 'shaping')),
+  check (dismissed_from is null or dismissed_from in ('raw', 'shaping')),
   check (title <> '' or body <> '')
 );
 create index if not exists project_notes_project_updated_idx
@@ -159,6 +163,28 @@ create index if not exists project_notes_project_status_idx
 create unique index if not exists project_notes_promoted_task_idx
   on project_notes (promoted_task_id)
   where promoted_task_id is not null;
+
+-- A note may produce several independently valuable tickets. The link is the
+-- backlink from the archived note to every ticket, and the ticket read model
+-- joins through it. unique(task_id) keeps one origin note per ticket; the
+-- nullable proposal_id makes an approved refinement proposal create a ticket
+-- once even if two windows race the approval. promoted_task_id above remains
+-- the legacy single-pointer fallback for rows written before this table.
+create table if not exists project_note_tickets (
+  id          text primary key,
+  project_id  text not null references projects(id) on delete cascade,
+  note_id     text not null references project_notes(id) on delete cascade,
+  task_id     text not null references project_tasks(id) on delete cascade,
+  proposal_id text,
+  created_at  timestamptz not null default now(),
+  unique (note_id, task_id),
+  unique (task_id)
+);
+create index if not exists project_note_tickets_note_idx
+  on project_note_tickets (note_id, created_at);
+create unique index if not exists project_note_tickets_proposal_idx
+  on project_note_tickets (proposal_id)
+  where proposal_id is not null;
 
 -- Integrations are per project, not per install: two projects can point at
 -- different tickets, teams or providers, and disabling one must not affect the
@@ -398,6 +424,34 @@ create table if not exists planning_actions (
  status text not null default 'pending', result jsonb, created_at timestamptz not null default now(),
  unique(conversation_id,request_key)
 );
+
+-- A refinement session is the scope of one PM refinement run. Notes and their
+-- per-session state live here so the surface survives a reload; the proposals
+-- themselves stay in planning_actions rather than a second proposal store.
+create table if not exists note_refinement_sessions (
+ id text primary key,
+ project_id text not null references projects(id) on delete cascade,
+ conversation_id text not null references planning_conversations(id) on delete cascade,
+ status text not null default 'open',
+ created_at timestamptz not null default now(),
+ updated_at timestamptz not null default now(),
+ check (status in ('open','completed'))
+);
+create index if not exists note_refinement_sessions_conversation_idx
+  on note_refinement_sessions (conversation_id, created_at desc);
+create table if not exists note_refinement_items (
+ id text primary key,
+ session_id text not null references note_refinement_sessions(id) on delete cascade,
+ note_id text not null references project_notes(id) on delete cascade,
+ state text not null default 'proposed',
+ reason text not null default '',
+ created_at timestamptz not null default now(),
+ updated_at timestamptz not null default now(),
+ unique (session_id, note_id),
+ check (state in ('proposed','dismissed','promoted'))
+);
+create index if not exists note_refinement_items_note_idx
+  on note_refinement_items (note_id);
 
 -- Design reviews belong to one design ticket. They are deliberately not a
 -- board column and they never change a ticket's status by themselves: the ticket
@@ -722,5 +776,70 @@ export const MIGRATIONS: string[] = [
      on project_notes (project_id, status, updated_at desc)`,
   `create unique index if not exists project_notes_promoted_task_idx
      on project_notes (promoted_task_id) where promoted_task_id is not null`,
+  // A note may produce several tickets, so the single promoted_task_id pointer
+  // is joined by a link table. It is also the backlink collection on the
+  // archived note. proposal_id makes a raced approval idempotent.
+  `create table if not exists project_note_tickets (
+     id          text primary key,
+     project_id  text not null references projects(id) on delete cascade,
+     note_id     text not null references project_notes(id) on delete cascade,
+     task_id     text not null references project_tasks(id) on delete cascade,
+     proposal_id text,
+     created_at  timestamptz not null default now(),
+     unique (note_id, task_id),
+     unique (task_id)
+   )`,
+  `create index if not exists project_note_tickets_note_idx
+     on project_note_tickets (note_id, created_at)`,
+  `create unique index if not exists project_note_tickets_proposal_idx
+     on project_note_tickets (proposal_id) where proposal_id is not null`,
+  `insert into project_note_tickets(id, project_id, note_id, task_id, proposal_id)
+     select 'pnt_' || md5(id || ':' || promoted_task_id), project_id, id, promoted_task_id, null
+       from project_notes
+      where promoted_task_id is not null
+     on conflict do nothing`,
+  // Promotion archives the source note. Convert legacy `promoted` rows so one
+  // lifecycle rule covers every promoted note, and keep the backlink intact.
+  `update project_notes
+      set status = 'archived',
+          archived_at = coalesce(archived_at, promoted_at, now()),
+          archived_from = null
+    where status = 'promoted'`,
+  `alter table project_notes add column if not exists dismissed_at timestamptz`,
+  `alter table project_notes add column if not exists dismissed_reason text`,
+  `alter table project_notes add column if not exists dismissed_from text`,
+  `alter table project_notes drop constraint if exists project_notes_status_check`,
+  `alter table project_notes add constraint project_notes_status_check
+     check (status in ('raw','shaping','promoted','archived','dismissed'))`,
+  `alter table project_notes drop constraint if exists project_notes_dismissed_from_check`,
+  `alter table project_notes add constraint project_notes_dismissed_from_check
+     check (dismissed_from is null or dismissed_from in ('raw','shaping'))`,
+  // Refinement session scope and per-note state. Proposals stay in
+  // planning_actions; these rows only answer "what was in this session and
+  // what happened to each note" after a reload.
+  `create table if not exists note_refinement_sessions (
+     id text primary key,
+     project_id text not null references projects(id) on delete cascade,
+     conversation_id text not null references planning_conversations(id) on delete cascade,
+     status text not null default 'open',
+     created_at timestamptz not null default now(),
+     updated_at timestamptz not null default now(),
+     check (status in ('open','completed'))
+   )`,
+  `create index if not exists note_refinement_sessions_conversation_idx
+     on note_refinement_sessions (conversation_id, created_at desc)`,
+  `create table if not exists note_refinement_items (
+     id text primary key,
+     session_id text not null references note_refinement_sessions(id) on delete cascade,
+     note_id text not null references project_notes(id) on delete cascade,
+     state text not null default 'proposed',
+     reason text not null default '',
+     created_at timestamptz not null default now(),
+     updated_at timestamptz not null default now(),
+     unique (session_id, note_id),
+     check (state in ('proposed','dismissed','promoted'))
+   )`,
+  `create index if not exists note_refinement_items_note_idx
+     on note_refinement_items (note_id)`,
 
 ];

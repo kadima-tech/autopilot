@@ -29,6 +29,28 @@ export function registerPlanningRoutes(app: FastifyInstance, planning: PlanningS
     const input=z.object({decision:z.enum(["apply","dismiss"])}).parse(req.body);
     return input.decision==="apply"?planning.applyAction(req.params.actionId):planning.dismiss(req.params.actionId);
   }));
+  /**
+   * Bulk approve/reject refinement proposals by manual UI selection.
+   *
+   * It calls the same applyAction/dismiss path as a single proposal, so bulk
+   * decisions have the same effect and each approval creates exactly one
+   * ticket. The PM's `refine` tool uses the same service method for chat
+   * instructions.
+   */
+  app.post<{Params:{id:string;sessionId:string}}>("/api/planning/conversations/:id/refinements/:sessionId/decisions",(req,reply)=>respond(reply,async()=>{
+    const input=z.object({
+      decision:z.enum(["apply","dismiss"]),
+      actionIds:z.array(z.string().min(1)).min(1).optional(),
+    }).parse(req.body??{});
+    const detail=await planning.detail(req.params.id);
+    if(!detail.refinements.some(session=>session.id===req.params.sessionId))throw new Error("Refinement session not found in this conversation");
+    return planning.decideRefinement(
+      req.params.id,
+      req.params.sessionId,
+      input.decision==="apply"?"approve":"reject",
+      input.actionIds,
+    );
+  }));
   app.post("/api/planning/tools",(req,reply)=>respond(reply,async()=>{
     const auth=String(req.headers.authorization??"");
     return planning.tool(auth.startsWith("Bearer ")?auth.slice(7).trim():"",req.body);

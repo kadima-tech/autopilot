@@ -59,12 +59,15 @@ export function NotesWorkspace({
   projectId,
   initialNoteId,
   onDiscuss,
+  onRefine,
   onCountChange,
 }: {
   state: UiState;
   projectId: string;
   initialNoteId?: string | null;
   onDiscuss: (note: Pick<ProjectNoteView, "title" | "body">) => void;
+  /** Open the existing PM composer with these notes named; it never sends. */
+  onRefine?: (notes: Array<{ id: string; title: string }>) => void;
   onCountChange?: (count: number) => void;
 }) {
   const [notes, setNotes] = useState<ProjectNoteSummary[]>([]);
@@ -87,6 +90,7 @@ export function NotesWorkspace({
   const [busy, setBusy] = useState(false);
   const [promoteOpen, setPromoteOpen] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
+  const [refineSelection, setRefineSelection] = useState<Set<string>>(new Set());
 
   const titleRef = useRef<HTMLInputElement | null>(null);
   const noteRef = useRef<ProjectNoteView | null>(null);
@@ -138,7 +142,7 @@ export function NotesWorkspace({
   }, [setConflictValue, setDirtyValue]);
 
   const loadList = useCallback(async (signal?: AbortSignal) => {
-    const params = new URLSearchParams({ includeArchived: "1" });
+    const params = new URLSearchParams({ includeArchived: "1", includeDismissed: "1" });
     if (query.trim()) params.set("q", query.trim());
     try {
       const data = await readJson<{ notes?: ProjectNoteSummary[] }>(
@@ -147,7 +151,17 @@ export function NotesWorkspace({
       if (signal?.aborted) return;
       const list = Array.isArray(data.notes) ? data.notes : [];
       setNotes(list);
-      onCountChange?.(list.filter((item) => item.status !== "archived").length);
+      setRefineSelection((current) => {
+        const visible = new Set(
+          list
+            .filter((item) => item.status === "raw" || item.status === "shaping")
+            .map((item) => item.id),
+        );
+        return new Set([...current].filter((id) => visible.has(id)));
+      });
+      onCountChange?.(
+        list.filter((item) => item.status !== "archived" && item.status !== "dismissed").length,
+      );
       setListError(null);
     } catch (err) {
       if (signal?.aborted) return;
@@ -424,7 +438,30 @@ export function NotesWorkspace({
   };
 
   const filtered = filterNotes(notes, filter);
-  const activeCount = notes.filter((item) => item.status !== "archived").length;
+  const activeCount = notes.filter(
+    (item) => item.status !== "archived" && item.status !== "dismissed",
+  ).length;
+  const selectedNotes = notes.filter((item) => refineSelection.has(item.id));
+
+  const toggleRefineSelection = (noteId: string) => {
+    setRefineSelection((current) => {
+      const next = new Set(current);
+      if (next.has(noteId)) next.delete(noteId);
+      else next.add(noteId);
+      return next;
+    });
+  };
+
+  const refineNotes = (items: Array<{ id: string; title: string }>) => {
+    if (!onRefine || items.length === 0) return;
+    onRefine(items);
+  };
+
+  const refineCurrent = () => {
+    const current = noteRef.current;
+    if (!current) return;
+    refineNotes([{ id: current.id, title: noteDisplayTitle(current) }]);
+  };
   const displayTitle = noteDisplayTitle({ title, body });
   const saveText = conflict
     ? "Not saved — reload required"
@@ -457,6 +494,24 @@ export function NotesWorkspace({
             <I.IconPlus size={11} /> New note
           </button>
         </header>
+        {onRefine && selectedNotes.length > 0 ? (
+          <div className="notes-refine-selection" role="status">
+            <span>{selectedNotes.length} selected</span>
+            <button
+              className="btn tiny primary"
+              onClick={() =>
+                refineNotes(
+                  selectedNotes.map((item) => ({ id: item.id, title: noteDisplayTitle(item) })),
+                )
+              }
+            >
+              Refine selected with PM
+            </button>
+            <button className="btn tiny" onClick={() => setRefineSelection(new Set())}>
+              Clear
+            </button>
+          </div>
+        ) : null}
         <input
           type="search"
           className="notes-search"
@@ -524,6 +579,15 @@ export function NotesWorkspace({
                 className="notes-row"
                 data-active={selectedId === item.id}
               >
+                {item.status === "raw" || item.status === "shaping" ? (
+                  <input
+                    type="checkbox"
+                    className="notes-row-select"
+                    aria-label={`Select ${noteDisplayTitle(item)} for refinement`}
+                    checked={refineSelection.has(item.id)}
+                    onChange={() => toggleRefineSelection(item.id)}
+                  />
+                ) : null}
                 <button
                   className="notes-row-open"
                   aria-current={selectedId === item.id ? "true" : undefined}
@@ -540,7 +604,14 @@ export function NotesWorkspace({
                   </span>
                   <span className="notes-row-meta">
                     {relativeTime(item.updatedAt)}
-                    {item.promotedTask ? ` · ${item.promotedTask.title}` : ""}
+                    {item.producedTickets.length > 0
+                      ? ` · ${item.producedTickets.map((ticket) => ticket.title).join(", ")}`
+                      : item.promotedTask
+                        ? ` · ${item.promotedTask.title}`
+                        : ""}
+                    {item.status === "dismissed" && item.dismissedReason
+                      ? ` · ${item.dismissedReason}`
+                      : ""}
                   </span>
                 </button>
                 {item.status === "raw" || item.status === "shaping" ? (
@@ -618,7 +689,35 @@ export function NotesWorkspace({
               <span className="hint">{noteStatusLabel(note.status)} note</span>
             </div>
             <h1 className="notes-title-readonly">{noteDisplayTitle(note)}</h1>
-            {note.status === "promoted" && note.promotedTask ? (
+            {note.producedTickets.length > 0 ? (
+              <div className="notes-promoted-banner">
+                <span>
+                  Promoted; this archived note links to{" "}
+                  <strong>{note.producedTickets.length}</strong>{" "}
+                  {note.producedTickets.length === 1 ? "ticket" : "tickets"}:
+                </span>
+                <div className="notes-produced-tickets">
+                  {note.producedTickets.map((ticket) => (
+                    <button
+                      key={ticket.id}
+                      className="btn tiny"
+                      onClick={() => store.openProjectTask(ticket.id)}
+                    >
+                      {ticket.title} · {taskStatusLabel(ticket.status)}{" "}
+                      <I.IconArrowRight size={11} />
+                    </button>
+                  ))}
+                </div>
+                {onRefine ? (
+                  <button
+                    className="btn tiny primary"
+                    onClick={() => refineCurrent()}
+                  >
+                    Refine with PM to update a ticket
+                  </button>
+                ) : null}
+              </div>
+            ) : note.status === "promoted" && note.promotedTask ? (
               <div className="notes-promoted-banner">
                 <span>
                   Promoted to <strong>{note.promotedTask.title}</strong> ·{" "}
@@ -632,11 +731,23 @@ export function NotesWorkspace({
                 </button>
               </div>
             ) : null}
-            {note.status === "archived" ? (
+            {note.status === "archived" && note.producedTickets.length === 0 ? (
               <div className="notes-promoted-banner archived">
                 <span>Archived {note.archivedAt ? relativeTime(note.archivedAt) : ""}. Restore it to keep editing.</span>
                 <button className="btn tiny" disabled={busy} onClick={() => void restore()}>
                   <I.IconRestore size={11} /> Restore
+                </button>
+              </div>
+            ) : null}
+            {note.status === "dismissed" ? (
+              <div className="notes-promoted-banner archived">
+                <span>
+                  Dismissed from refinement
+                  {note.dismissedReason ? `: ${note.dismissedReason}` : "."} It created no
+                  ticket and remains recoverable.
+                </span>
+                <button className="btn tiny" disabled={busy} onClick={() => void restore()}>
+                  <I.IconRestore size={11} /> Recover
                 </button>
               </div>
             ) : null}
@@ -716,6 +827,11 @@ export function NotesWorkspace({
                 <I.IconArchive size={11} /> Archive
               </button>
               <span className="grow" />
+              {onRefine ? (
+                <button className="btn tiny primary" disabled={busy || saving} onClick={refineCurrent}>
+                  Refine with PM
+                </button>
+              ) : null}
               <button className="btn tiny" onClick={discuss}>
                 Discuss with PM
               </button>

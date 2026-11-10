@@ -5,6 +5,7 @@ import {
   MAX_PROJECT_NOTE_BODY,
   MAX_PROJECT_NOTE_TITLE,
   MAX_RUN_IMAGES,
+  refinementTicketObjective,
   changeRequestNumber,
   changeRequestReadiness,
   projectAllowsHarness,
@@ -257,6 +258,22 @@ export class CommandService {
         }
         case "projectNote.promote": {
           const result = await this.promoteProjectNote(input.payload);
+          if (result.ok) {
+            this.notesChanged(String(input.payload.projectId));
+            this.boardChanged();
+          }
+          return result;
+        }
+        case "projectNote.refineCreate": {
+          const result = await this.createTicketFromRefinement(input.payload);
+          if (result.ok) {
+            this.notesChanged(String(input.payload.projectId));
+            this.boardChanged();
+          }
+          return result;
+        }
+        case "projectNote.refineUpdate": {
+          const result = await this.updateTicketFromRefinement(input.payload);
           if (result.ok) {
             this.notesChanged(String(input.payload.projectId));
             this.boardChanged();
@@ -2306,6 +2323,12 @@ export class CommandService {
     if (status === "archived") {
       return { ok: false, error: "This note is archived. Restore it before editing." };
     }
+    if (status === "dismissed") {
+      return {
+        ok: false,
+        error: "This note was dismissed from a refinement session. Restore it before editing.",
+      };
+    }
     return { ok: false, error: "This note cannot be changed in its current state." };
   }
 
@@ -2403,6 +2426,7 @@ export class CommandService {
         const updated = await tx.rows<Row>(
           `update project_notes
               set status = 'archived', archived_from = $3, archived_at = now(),
+                  dismissed_at = null, dismissed_reason = null, dismissed_from = null,
                   revision = revision + 1, updated_at = now()
             where id = $1 and project_id = $2 and status in ('raw','shaping') and revision = $4
             returning id`,
@@ -2410,19 +2434,45 @@ export class CommandService {
         );
         if (updated.length === 0) return this.noteRevisionConflict();
       } else {
-        if (status !== "archived") {
-          return { ok: false, error: "Only an archived note can be restored." };
+        if (status !== "archived" && status !== "dismissed") {
+          return {
+            ok: false,
+            error: "Only an archived or dismissed note can be restored.",
+          };
         }
-        const restored = note.archived_from === "shaping" ? "shaping" : "raw";
+        if (status === "archived" && note.archived_from == null) {
+          return {
+            ok: false,
+            error:
+              "This note was promoted and keeps its ticket links. Refine it to update the linked ticket.",
+          };
+        }
+        const from =
+          status === "dismissed"
+            ? note.dismissed_from === "shaping"
+              ? "shaping"
+              : "raw"
+            : note.archived_from === "shaping"
+              ? "shaping"
+              : "raw";
         const updated = await tx.rows<Row>(
           `update project_notes
               set status = $3, archived_from = null, archived_at = null,
+                  dismissed_at = null, dismissed_reason = null, dismissed_from = null,
                   revision = revision + 1, updated_at = now()
-            where id = $1 and project_id = $2 and status = 'archived' and revision = $4
+            where id = $1 and project_id = $2 and status = $4 and revision = $5
             returning id`,
-          [noteId, projectId, restored, revision],
+          [noteId, projectId, from, status, revision],
         );
         if (updated.length === 0) return this.noteRevisionConflict();
+        if (status === "dismissed") {
+          await tx.rows(
+            `update note_refinement_items
+                set state = 'proposed', reason = '', updated_at = now()
+              where note_id = $1 and state = 'dismissed'`,
+            [noteId],
+          );
+        }
       }
 
       return {
@@ -2437,12 +2487,13 @@ export class CommandService {
   }
 
   /**
-   * Promote one shaping note into one new planning task.
+   * Promote one shaping note into one new planning task from the notes UI.
    *
-   * The note row is locked before the insert, so a concurrent second promotion
-   * loses with a conflict instead of creating an orphan ticket. The task insert
-   * and pointer write share this transaction; there is no half-linked state and
-   * no worker, design ticket, run or PM message is created.
+   * This is the direct, single-ticket path. It creates the ticket link and
+   * archives the note in the same transaction; later refinement proposals may
+   * add more tickets to the same archived note. The note row lock plus the
+   * link check is what stops a concurrent second direct promotion. No worker,
+   * design ticket, run or PM message is created.
    */
   private async promoteProjectNote(payload: Record<string, any>): Promise<CommandResult> {
     const projectId = String(payload.projectId);
@@ -2469,11 +2520,21 @@ export class CommandService {
         if (expectedRevision != null && expectedRevision !== Number(note.revision ?? 1)) {
           return this.noteRevisionConflict();
         }
-        if (String(note.status) === "promoted") {
+        if (
+          String(note.status) === "promoted" ||
+          (String(note.status) === "archived" && note.promoted_at != null) ||
+          (await tx.one(`select id from project_note_tickets where note_id = $1 limit 1`, [noteId]))
+        ) {
           return { ok: false, error: "This note has already been promoted." } as CommandResult;
         }
         if (String(note.status) !== "shaping") {
-          return { ok: false, error: "Only a shaping note can be promoted to a ticket." } as CommandResult;
+          return {
+            ok: false,
+            error:
+              String(note.status) === "dismissed"
+                ? "This note was dismissed from a refinement session. Restore it before promoting it."
+                : "Only a shaping note can be promoted to a ticket.",
+          } as CommandResult;
         }
         if (!String(note.title ?? "").trim()) {
           return { ok: false, error: "Give the note a title before promoting it." } as CommandResult;
@@ -2496,9 +2557,16 @@ export class CommandService {
            values ($1,$2,$3,$4,$5,$6,'feature',false)`,
           [taskId, projectId, title, objective, status, Number(order?.next ?? 0)],
         );
+        await tx.rows(
+          `insert into project_note_tickets(id, project_id, note_id, task_id)
+           values ($1,$2,$3,$4)`,
+          [newId("pnt"), projectId, noteId, taskId],
+        );
         const updated = await tx.rows<Row>(
           `update project_notes
-              set status = 'promoted', promoted_task_id = $3, promoted_at = now(),
+              set status = 'archived', promoted_task_id = $3, promoted_at = now(),
+                  archived_at = now(), archived_from = null,
+                  dismissed_at = null, dismissed_reason = null, dismissed_from = null,
                   revision = revision + 1, updated_at = now()
             where id = $1 and project_id = $2 and status = 'shaping'
             returning id`,
@@ -2519,6 +2587,202 @@ export class CommandService {
         ok: true,
         result: { projectId, noteId, taskId, note, task },
       };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
+   * Create one ticket from an approved refinement proposal.
+   *
+   * The proposal check is the caller's responsibility, but `proposalId` is
+   * unique in the link table, so a raced double approval cannot create two
+   * tickets. A note that already produced tickets stays archived and gains one
+   * more backlink; a raw/shaping note is archived by this transaction.
+   */
+  private async createTicketFromRefinement(payload: Record<string, any>): Promise<CommandResult> {
+    const projectId = String(payload.projectId);
+    const noteId = String(payload.noteId);
+    const proposalId = String(payload.proposalId ?? "");
+    const title = String(payload.title ?? "").trim();
+    const outcome = String(payload.outcome ?? "").trim();
+    const boundaries = String(payload.boundaries ?? "").trim();
+    const acceptanceCriteria = String(payload.acceptanceCriteria ?? "").trim();
+    const status = payload.status === "planned" ? "planned" : "backlog";
+    if (!proposalId) return { ok: false, error: "An approved proposal is required." };
+    if (!title) return { ok: false, error: "A ticket title is required." };
+    if (title.length > MAX_PROJECT_NOTE_TITLE) {
+      return { ok: false, error: `A ticket title can be at most ${MAX_PROJECT_NOTE_TITLE} characters.` };
+    }
+    if (!outcome || !boundaries || !acceptanceCriteria) {
+      return {
+        ok: false,
+        error: "A ticket needs an outcome, boundaries and acceptance criteria.",
+      };
+    }
+    const objective = refinementTicketObjective({ outcome, boundaries, acceptanceCriteria });
+    if (objective.length > MAX_PROJECT_NOTE_BODY) {
+      return {
+        ok: false,
+        error: `A ticket objective can be at most ${MAX_PROJECT_NOTE_BODY} characters.`,
+      };
+    }
+    try {
+      const created = await this.db.tx(async (tx) => {
+        const note = await tx.one<Row>(
+          `select * from project_notes where id = $1 and project_id = $2 for update`,
+          [noteId, projectId],
+        );
+        if (!note) return { ok: false, error: "Unknown note" } as CommandResult;
+        const noteState = String(note.status);
+        if (noteState === "dismissed") {
+          return {
+            ok: false,
+            error: "This note was dismissed from the refinement session, so it cannot create a ticket.",
+          } as CommandResult;
+        }
+        if (noteState === "archived" && note.archived_from != null) {
+          return {
+            ok: false,
+            error: "This note is archived. Restore it before creating a ticket from it.",
+          } as CommandResult;
+        }
+        const existingLinks = await tx.rows<Row>(
+          `select id from project_note_tickets where note_id = $1`,
+          [noteId],
+        );
+        if (
+          noteState === "archived" &&
+          !note.promoted_at &&
+          existingLinks.length === 0
+        ) {
+          return {
+            ok: false,
+            error: "This note is archived. Restore it before creating a ticket from it.",
+          } as CommandResult;
+        }
+        if (await tx.one(`select id from project_note_tickets where proposal_id = $1`, [proposalId])) {
+          return {
+            ok: false,
+            error: "This proposal already created a ticket.",
+          } as CommandResult;
+        }
+        const order = await tx.one<Row>(
+          `select coalesce(max(sort_order), -1) + 1 as next from project_tasks where status = $1`,
+          [status],
+        );
+        const taskId = newId("ptask");
+        await tx.rows(
+          `insert into project_tasks
+             (id, project_id, title, objective, status, sort_order, kind, needs_design)
+           values ($1,$2,$3,$4,$5,$6,'feature',false)`,
+          [taskId, projectId, title, objective, status, Number(order?.next ?? 0)],
+        );
+        await tx.rows(
+          `insert into project_note_tickets(id, project_id, note_id, task_id, proposal_id)
+           values ($1,$2,$3,$4,$5)`,
+          [newId("pnt"), projectId, noteId, taskId, proposalId],
+        );
+        await tx.rows(
+          `update project_notes
+              set status = 'archived',
+                  promoted_task_id = coalesce(promoted_task_id, $3),
+                  promoted_at = coalesce(promoted_at, now()),
+                  archived_at = coalesce(archived_at, now()),
+                  archived_from = null,
+                  dismissed_at = null, dismissed_reason = null, dismissed_from = null,
+                  revision = revision + 1, updated_at = now()
+            where id = $1 and project_id = $2`,
+          [noteId, projectId, taskId],
+        );
+        return { ok: true, result: { taskId } } as CommandResult;
+      });
+      if (!created.ok) return created;
+      const taskId = String(created.result?.taskId);
+      const [note, task] = await Promise.all([
+        getProjectNoteView(this.db, projectId, noteId),
+        getProjectTaskView(this.db, taskId),
+      ]);
+      return { ok: true, result: { projectId, noteId, taskId, note, task } };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
+   * Update the ticket already linked to a re-refined note.
+   *
+   * No link row and no ticket are created: the proposal offered an update, so
+   * the existing origin ticket changes in place.
+   */
+  private async updateTicketFromRefinement(payload: Record<string, any>): Promise<CommandResult> {
+    const projectId = String(payload.projectId);
+    const noteId = String(payload.noteId);
+    const taskId = String(payload.taskId ?? "");
+    const title = String(payload.title ?? "").trim();
+    const outcome = String(payload.outcome ?? "").trim();
+    const boundaries = String(payload.boundaries ?? "").trim();
+    const acceptanceCriteria = String(payload.acceptanceCriteria ?? "").trim();
+    if (!taskId) return { ok: false, error: "An update proposal needs a linked ticket." };
+    if (!title) return { ok: false, error: "A ticket title is required." };
+    if (title.length > MAX_PROJECT_NOTE_TITLE) {
+      return { ok: false, error: `A ticket title can be at most ${MAX_PROJECT_NOTE_TITLE} characters.` };
+    }
+    if (!outcome || !boundaries || !acceptanceCriteria) {
+      return {
+        ok: false,
+        error: "A ticket needs an outcome, boundaries and acceptance criteria.",
+      };
+    }
+    const objective = refinementTicketObjective({ outcome, boundaries, acceptanceCriteria });
+    if (objective.length > MAX_PROJECT_NOTE_BODY) {
+      return {
+        ok: false,
+        error: `A ticket objective can be at most ${MAX_PROJECT_NOTE_BODY} characters.`,
+      };
+    }
+    try {
+      const updated = await this.db.tx(async (tx) => {
+        const note = await tx.one<Row>(
+          `select * from project_notes where id = $1 and project_id = $2 for update`,
+          [noteId, projectId],
+        );
+        if (!note) return { ok: false, error: "Unknown note" } as CommandResult;
+        if (String(note.status) === "dismissed") {
+          return {
+            ok: false,
+            error: "This note was dismissed from the refinement session, so it cannot update a ticket.",
+          } as CommandResult;
+        }
+        const link = await tx.one<Row>(
+          `select id from project_note_tickets
+            where note_id = $1 and task_id = $2 and project_id = $3`,
+          [noteId, taskId, projectId],
+        );
+        if (!link) {
+          return {
+            ok: false,
+            error: "This ticket is not linked to the note, so the proposal cannot update it.",
+          } as CommandResult;
+        }
+        const task = await tx.one<Row>(
+          `select id from project_tasks where id = $1 and project_id = $2`,
+          [taskId, projectId],
+        );
+        if (!task) return { ok: false, error: "Unknown ticket" } as CommandResult;
+        await tx.rows(
+          `update project_tasks set title = $3, objective = $4, updated_at = now()
+            where id = $1 and project_id = $2`,
+          [taskId, projectId, title, objective],
+        );
+        return { ok: true, result: { taskId } } as CommandResult;
+      });
+      if (!updated.ok) return updated;
+      const [note, task] = await Promise.all([
+        getProjectNoteView(this.db, projectId, noteId),
+        getProjectTaskView(this.db, taskId),
+      ]);
+      return { ok: true, result: { projectId, noteId, taskId, note, task } };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -2609,7 +2873,10 @@ export class CommandService {
       // A ticket promoted from a note is the note's origin record; moving it
       // would break the one-project boundary the note and ticket share.
       const origin = await this.db.one<Row>(
-        `select id from project_notes where promoted_task_id = $1`,
+        `select 1 as present from project_note_tickets where task_id = $1
+         union all
+         select 1 as present from project_notes where promoted_task_id = $1
+         limit 1`,
         [task.id],
       );
       if (origin) {
@@ -3023,25 +3290,61 @@ export class CommandService {
       `select count(*)::int as n from workstreams where project_task_id = $1`,
       [taskId],
     );
-    const origin = await this.db.one<Row>(
-      `select id, project_id from project_notes where promoted_task_id = $1`,
+    const links = await this.db.rows<Row>(
+      `select note_id, project_id from project_note_tickets where task_id = $1`,
       [taskId],
     );
+    const legacyOrigins = await this.db.rows<Row>(
+      `select id as note_id, project_id from project_notes where promoted_task_id = $1`,
+      [taskId],
+    );
+    const originByNote = new Map<string, Row>();
+    for (const row of [...links, ...legacyOrigins]) {
+      originByNote.set(String(row.note_id), row);
+    }
+    let reverted: Row | null = null;
     await this.db.tx(async (tx) => {
       // Deleting the plan must not delete the work already done for it. The
       // workstreams stay readable; they simply lose the board link.
       await tx.rows(`update workstreams set project_task_id = null where project_task_id = $1`, [taskId]);
-      // The note is the origin record, so it returns to editing in the same
-      // transaction that removes the ticket. The defensive FK also clears the
-      // pointer, but losing the status transition would strand a promoted note.
-      if (origin) {
-        await tx.rows(
+      // The link row is the backlink. Removing it can leave the note with other
+      // tickets; only the last link returns the note to editing.
+      await tx.rows(`delete from project_note_tickets where task_id = $1`, [taskId]);
+      for (const [noteId] of originByNote) {
+        const remaining = await tx.rows<Row>(
+          `select task_id from project_note_tickets
+            where note_id = $1 order by created_at asc limit 1`,
+          [noteId],
+        );
+        if (remaining.length > 0) {
+          await tx.rows(
+            `update project_notes
+                set status = 'archived', promoted_task_id = $2,
+                    promoted_at = coalesce(promoted_at, now()),
+                    archived_at = coalesce(archived_at, now()), archived_from = null,
+                    revision = revision + 1, updated_at = now()
+              where id = $1 and status in ('archived','promoted')`,
+            [noteId, String(remaining[0]!.task_id)],
+          );
+          continue;
+        }
+        const changed = await tx.rows<Row>(
           `update project_notes
               set status = 'shaping', promoted_task_id = null, promoted_at = null,
+                  archived_at = null, archived_from = null,
                   revision = revision + 1, updated_at = now()
-            where promoted_task_id = $1 and status = 'promoted'`,
-          [taskId],
+            where id = $1 and status in ('archived','promoted') and archived_from is null
+            returning id, project_id`,
+          [noteId],
         );
+        if (changed.length > 0) {
+          reverted = changed[0]!;
+          await tx.rows(
+            `update note_refinement_items set state = 'proposed', reason = '', updated_at = now()
+              where note_id = $1 and state = 'promoted'`,
+            [noteId],
+          );
+        }
       }
       await tx.rows(`delete from project_tasks where id = $1`, [taskId]);
     });
@@ -3050,8 +3353,11 @@ export class CommandService {
       result: {
         taskId,
         detachedWorkstreams: Number(linked?.n ?? 0),
-        ...(origin
-          ? { revertedNoteId: String(origin.id), noteProjectId: String(origin.project_id) }
+        ...(reverted
+          ? {
+              revertedNoteId: String((reverted as Row).id),
+              noteProjectId: String((reverted as Row).project_id),
+            }
           : {}),
       },
     };

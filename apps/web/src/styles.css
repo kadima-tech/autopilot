@@ -3996,6 +3996,7 @@ a.pr-link:hover { text-decoration: underline; }
 .pill.note-shaping { color: #b9a7f7; border-color: #322a4a; background: #1c1830; }
 .pill.note-promoted { color: #86ce93; border-color: #253c2c; background: #132219; }
 .pill.note-archived { color: var(--faint); border-style: dashed; }
+.pill.note-dismissed { color: #d7b47a; border-color: #4a3a22; background: #241d13; border-style: dashed; }
 
 .notes-workspace {
   flex: 1;
@@ -4201,6 +4202,56 @@ a.pr-link:hover { text-decoration: underline; }
   font-size: 11.5px;
 }
 .notes-promoted-banner.archived { border-color: var(--line); background: var(--panel-2); color: var(--dim); }
+.notes-produced-tickets { display: flex; flex-direction: column; gap: 5px; width: 100%; align-items: flex-start; }
+.notes-row-select { flex: none; align-self: center; margin: 0 0 0 8px; accent-color: var(--accent); }
+.notes-refine-selection {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--panel-2);
+  color: var(--dim);
+  font-size: 11px;
+}
+
+.refinement-session {
+  margin: 14px 13px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.refinement-session-head { padding: 11px 12px 8px; border-bottom: 1px solid var(--line-soft); }
+.refinement-session-head p { margin-top: 5px; font-size: 11px; }
+.refinement-notes { display: flex; flex-direction: column; }
+.refinement-note { padding: 11px 12px; border-bottom: 1px solid var(--line-soft); }
+.refinement-note:last-child { border-bottom: 0; }
+.refinement-note > .row { flex-wrap: wrap; gap: 7px; }
+.refinement-note > .row strong { overflow-wrap: anywhere; }
+.refinement-ticket-links { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.refinement-proposals { display: flex; flex-direction: column; gap: 9px; margin-top: 9px; }
+.refinement-proposal { border: 1px solid var(--line-soft); border-radius: 6px; padding: 9px 10px; background: var(--bg); }
+.refinement-proposal > p { color: var(--dim); font-size: 11.5px; line-height: 1.55; margin: 7px 0; }
+.refinement-proposal details { font-size: 11.5px; color: var(--dim); margin: 7px 0; }
+.refinement-proposal details p { margin: 4px 0 8px; }
+.refinement-proposal > .row { flex-wrap: wrap; gap: 7px; }
+.refinement-proposal .tag { text-transform: capitalize; }
+.refinement-session-foot {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line-soft);
+  background: var(--panel-2);
+}
+.pill.refinement-open { color: #b9a7f7; border-color: #322a4a; background: #1c1830; }
+.pill.refinement-completed { color: #86ce93; border-color: #253c2c; background: #132219; }
+.pill.refinement-state-proposed { color: #9fb3bd; border-color: #263a42; background: #111d22; }
+.pill.refinement-state-dismissed { color: #d7b47a; border-color: #4a3a22; background: #241d13; }
+.pill.refinement-state-promoted { color: #86ce93; border-color: #253c2c; background: #132219; }
 .notes-promote-modal { width: min(660px, 94vw); }
 .notes-promote-modal .modal-body { max-height: 70vh; overflow-y: auto; }
 .notes-promote-source { color: var(--dim); font-size: 11.5px; line-height: 1.5; }
