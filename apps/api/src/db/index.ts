@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
-import { MIGRATIONS, SCHEMA } from "./schema";
+import { MIGRATIONS, SCHEMA, splitSchema } from "./schema";
 
 export interface Db {
   rows<T = any>(sql: string, params?: unknown[]): Promise<T[]>;
@@ -79,8 +79,12 @@ async function openPglite(dataDir: string): Promise<Db> {
     },
   });
 
-  await db.exec(SCHEMA);
+  // Tables first, then column migrations, then indexes: an index may reference a
+  // column only a migration can add.
+  const schema = splitSchema(SCHEMA);
+  await db.exec(schema.tables);
   for (const migration of MIGRATIONS) await db.exec(migration);
+  if (schema.indexes) await db.exec(schema.indexes);
   return db;
 }
 
@@ -122,8 +126,12 @@ async function openPg(url: string): Promise<Db> {
     },
   });
 
-  await db.exec(SCHEMA);
+  // Tables first, then column migrations, then indexes: an index may reference a
+  // column only a migration can add.
+  const schema = splitSchema(SCHEMA);
+  await db.exec(schema.tables);
   for (const migration of MIGRATIONS) await db.exec(migration);
+  if (schema.indexes) await db.exec(schema.indexes);
   return db;
 }
 

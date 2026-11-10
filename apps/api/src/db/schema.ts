@@ -1079,3 +1079,25 @@ export const MIGRATIONS: string[] = [
   `create index if not exists mcp_calls_client_idx on mcp_calls (client_id, created_at desc)`,
   `create index if not exists mcp_calls_project_idx on mcp_calls (project_id, created_at desc)`,
 ];
+
+/**
+ * Split the bootstrap SQL into tables and indexes.
+ *
+ * `create table if not exists` does not alter an existing table, so a column
+ * added to a definition only reaches existing installs through a migration.
+ * An index that mentions such a column must therefore be built *after* the
+ * migrations — otherwise boot dies with `column "…" does not exist` the moment
+ * anyone upgrades (this happened twice: repos.sort_order, then
+ * planning_conversations.kind).
+ *
+ * Indexes are hoisted out of the schema text mechanically so the ordering can
+ * never depend on remembering where to put one.
+ */
+export function splitSchema(sql: string): { tables: string; indexes: string } {
+  const indexes: string[] = [];
+  const tables = sql.replace(/(^|\n)(create\s+(?:unique\s+)?index[\s\S]*?;)/gi, (_match, lead: string, statement: string) => {
+    indexes.push(statement);
+    return lead;
+  });
+  return { tables, indexes: indexes.join("\n") };
+}
