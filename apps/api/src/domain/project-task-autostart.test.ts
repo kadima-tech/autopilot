@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
+import { parseCommand } from "@autopilot/contracts";
 import { PGlite } from "@electric-sql/pglite";
 import { MIGRATIONS, SCHEMA } from "../db/schema";
 import type { Db } from "../db";
@@ -124,7 +125,9 @@ test("moving a Linear-backed card to In Progress claims the ticket and starts an
   await git(["commit", "-m", "init"], repoPath);
 
   await db.rows(
-    `insert into projects (id, name, slug) values ('proj_1','Checkout','checkout')`,
+    `insert into projects (id, name, slug, configuration)
+     values ('proj_1','Checkout','checkout',$1::jsonb)`,
+    [JSON.stringify({ planning: { autonomy: "delegate", maxWorkers: 2 } })],
   );
   await db.rows(
     `insert into repos (id, project_id, name, mirror_path, source_path, default_branch)
@@ -201,7 +204,7 @@ test("moving a Linear-backed card to In Progress claims the ticket and starts an
   );
   const result = await commands.execute({
     type: "projectTask.reorder",
-    payload: { taskId: "ptask_1", status: "in_progress", taskIds: ["ptask_1"] },
+    payload: { taskId: "ptask_1", status: "in_progress", taskIds: ["ptask_1"], trigger: "drag" },
   });
 
   assert.equal(result.ok, true, result.error);
@@ -217,4 +220,322 @@ test("moving a Linear-backed card to In Progress claims the ticket and starts an
   assert.equal(Number(workstreams?.n ?? 0), 1);
   const runs = await db.one<Record<string, any>>(`select count(*)::int as n from runs`);
   assert.equal(Number(runs?.n ?? 0), 1);
+});
+
+interface StartFixture {
+  root: string;
+  repoPath: string;
+  dataDir: string;
+  db: Db;
+  client: PGlite;
+  commands: CommandService;
+}
+
+/**
+ * A local project and repository with one planned feature ticket. The real
+ * createTask path needs a git repository because an eligible start creates a
+ * workstream worktree, so the fixture commits an empty README rather than
+ * stubbing that step out.
+ */
+async function startFixture(
+  t: { after: (fn: () => Promise<void>) => void },
+  options: { autonomy?: "review" | "board" | "delegate"; maxWorkers?: number; task?: Record<string, unknown> } = {},
+): Promise<StartFixture> {
+  const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-board-start-"));
+  const repoPath = path.join(root, "repo");
+  const dataDir = path.join(root, "data");
+  const { db, client } = await makeDb();
+  t.after(async () => {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+  });
+
+  await git(["init", "-b", "main", repoPath], root);
+  await writeFile(path.join(repoPath, "README.md"), "# test\n");
+  await git(["add", "."], repoPath);
+  await git(["commit", "-m", "init"], repoPath);
+
+  await db.rows(
+    `insert into projects (id, name, slug, configuration)
+     values ('proj_1','Checkout','checkout',$1::jsonb)`,
+    [
+      JSON.stringify({
+        planning: {
+          autonomy: options.autonomy ?? "delegate",
+          maxWorkers: options.maxWorkers ?? 2,
+        },
+      }),
+    ],
+  );
+  await db.rows(
+    `insert into repos (id, project_id, name, mirror_path, source_path, default_branch)
+     values ('repo_1','proj_1','local',$1,$2,'main')`,
+    [path.join(root, "mirror"), repoPath],
+  );
+  const task = {
+    id: "ptask_1",
+    title: "Ship onboarding",
+    objective: "Make the first run obvious.",
+    status: "planned",
+    ...(options.task ?? {}),
+  };
+  await db.rows(
+    `insert into project_tasks (id, project_id, title, objective, status, sort_order)
+     values ($1,'proj_1',$2,$3,$4,0)`,
+    [task.id, task.title, task.objective, task.status],
+  );
+
+  const commands = new CommandService(
+    db,
+    new EventStore(db),
+    new RepoManager(dataDir),
+    {} as AppUpdater,
+  );
+  return { root, repoPath, dataDir, db, client, commands };
+}
+
+async function drop(
+  commands: CommandService,
+  taskId = "ptask_1",
+  trigger: "drag" | "reorder" | "keyboard" | "status_edit" | "board" = "drag",
+  actorId = "local-user",
+) {
+  return commands.execute(
+    parseCommand({
+      type: "projectTask.reorder",
+      payload: { taskId, status: "in_progress", taskIds: [taskId], trigger },
+    }),
+    actorId,
+  );
+}
+
+test("a user drop starts one worker and records the trigger and actor", async (t) => {
+  const f = await startFixture(t);
+
+  const result = await drop(f.commands);
+
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.result?.started, true);
+  assert.equal(result.result?.startState, "started");
+  assert.equal(typeof result.result?.workstreamId, "string");
+
+  const workstreams = await f.db.rows<Record<string, any>>(`select * from workstreams`);
+  assert.equal(workstreams.length, 1);
+  assert.equal(workstreams[0]?.project_task_id, "ptask_1");
+  const runs = await f.db.rows<Record<string, any>>(`select * from runs`);
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0]?.status, "queued");
+
+  const startedEvent = await f.db.one<Record<string, any>>(
+    `select actor_id, payload from events
+      where workstream_id = $1 and type = 'project_task.started'`,
+    [String(workstreams[0]?.id)],
+  );
+  assert.equal(startedEvent?.actor_id, "local-user");
+  assert.equal(startedEvent?.payload?.trigger, "drag");
+  assert.equal(startedEvent?.payload?.projectTaskId, "ptask_1");
+
+  const task = await f.db.one<Record<string, any>>(`select sync_state from project_tasks where id = 'ptask_1'`);
+  assert.equal(task?.sync_state?.lastStart?.actor, "local-user");
+  assert.equal(task?.sync_state?.lastStart?.trigger, "drag");
+  assert.equal(task?.sync_state?.lastStart?.state, "started");
+});
+
+test("a second drop and a concurrent double drop cannot start a second worker", async (t) => {
+  const f = await startFixture(t);
+
+  const first = await drop(f.commands);
+  assert.equal(first.result?.started, true);
+  const second = await drop(f.commands);
+  assert.equal(second.ok, true, second.error);
+  assert.equal(second.result?.started, false);
+  assert.equal(second.result?.startState, "already_running");
+  assert.match(String(second.result?.startMessage ?? ""), /active worker/i);
+  assert.equal(
+    Number((await f.db.one<Record<string, any>>(`select count(*)::int as n from workstreams`))?.n ?? 0),
+    1,
+  );
+
+  // A fresh ticket gets two board requests before either start has committed.
+  // The first card is parked back in Planned so the In Progress destination
+  // column is a clean single-card list for the new drop.
+  await f.db.rows(`update project_tasks set status = 'planned' where id = 'ptask_1'`);
+  await f.db.rows(
+    `insert into project_tasks (id, project_id, title, objective, status, sort_order)
+     values ('ptask_2','proj_1','Second ticket','Double drop.','planned',1)`,
+  );
+  const [a, b] = await Promise.all([drop(f.commands, "ptask_2"), drop(f.commands, "ptask_2")]);
+  assert.equal(a.ok, true, a.error);
+  assert.equal(b.ok, true, b.error);
+  assert.equal(
+    Number(
+      (await f.db.one<Record<string, any>>(
+        `select count(*)::int as n from workstreams where project_task_id = 'ptask_2'`,
+      ))?.n ?? 0,
+    ),
+    1,
+    "one board gesture wins and the other reports the existing worker",
+  );
+  assert.equal(
+    Number((await f.db.one<Record<string, any>>(`select count(*)::int as n from runs`))?.n ?? 0),
+    2,
+    "one run for each of the two started tickets",
+  );
+});
+
+test("external and editor status changes never start a worker", async (t) => {
+  const f = await startFixture(t);
+
+  // This is the shape the tracker sync uses: it writes the agreed status
+  // straight to the row and never goes through the board command.
+  await f.db.rows(`update project_tasks set status = 'in_progress' where id = 'ptask_1'`);
+  assert.equal(
+    Number((await f.db.one<Record<string, any>>(`select count(*)::int as n from workstreams`))?.n ?? 0),
+    0,
+  );
+
+  // The generic API/editor update path also records status without starting an
+  // engineering worker. Starting engineering remains the drag or Spawn action.
+  await f.db.rows(
+    `insert into project_tasks (id, project_id, title, objective, status, sort_order)
+     values ('ptask_2','proj_1','API moved','External write.','planned',1)`,
+  );
+  const updated = await f.commands.execute(
+    parseCommand({
+      type: "projectTask.update",
+      payload: { taskId: "ptask_2", status: "in_progress", trigger: "status_edit" },
+    }),
+  );
+  assert.equal(updated.ok, true, updated.error);
+  assert.equal(updated.result?.started, undefined);
+  assert.equal(
+    Number(
+      (await f.db.one<Record<string, any>>(
+        `select count(*)::int as n from workstreams where project_task_id = 'ptask_2'`,
+      ))?.n ?? 0,
+    ),
+    0,
+  );
+
+  // A design status write from the API has the same rule: only the editor's
+  // explicit status edit is a user start. The command path alone is not enough.
+  await f.db.rows(
+    `insert into project_tasks (id, project_id, title, objective, status, sort_order, kind, design_for_task_id)
+     values ('ptask_design_api','proj_1','Design via API','No start.','planned',2,'design','ptask_2')`,
+  );
+  const designUpdate = await f.commands.execute(
+    parseCommand({
+      type: "projectTask.update",
+      payload: { taskId: "ptask_design_api", status: "in_progress" },
+    }),
+  );
+  assert.equal(designUpdate.ok, true, designUpdate.error);
+  assert.equal(designUpdate.result?.started, undefined);
+  assert.equal(
+    Number((await f.db.one<Record<string, any>>(`select count(*)::int as n from design_executions`))?.n ?? 0),
+    0,
+  );
+});
+
+test("a feature blocked by an unapproved design refuses with a readable message", async (t) => {
+  const f = await startFixture(t, { task: { needsDesign: true } });
+  await f.db.rows(`update project_tasks set needs_design = true where id = 'ptask_1'`);
+  await f.db.rows(
+    `insert into project_tasks (id, project_id, title, objective, status, sort_order, kind, design_for_task_id)
+     values ('ptask_design','proj_1','Design: checkout','Design the checkout.','planned',0,'design','ptask_1')`,
+  );
+  await f.db.rows(
+    `insert into design_reviews
+       (id, project_id, project_task_id, design_for_task_id, title, brief, mode, status, stage)
+     values ('dreview_1','proj_1','ptask_design','ptask_1','Checkout design','Brief.','annotated-spec','in_progress','brief')`,
+  );
+
+  const result = await drop(f.commands);
+
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.result?.started, false);
+  assert.equal(result.result?.startState, "refused");
+  assert.match(String(result.result?.startError ?? ""), /blocked by design/i);
+  assert.match(String(result.result?.startError ?? ""), /Design: checkout/);
+  assert.equal(
+    Number((await f.db.one<Record<string, any>>(`select count(*)::int as n from workstreams`))?.n ?? 0),
+    0,
+  );
+  const task = await f.db.one<Record<string, any>>(`select sync_state from project_tasks where id = 'ptask_1'`);
+  assert.match(String(task?.sync_state?.lastStartError ?? ""), /blocked by design/i);
+});
+
+test("a cancelled ticket refuses instead of starting", async (t) => {
+  const f = await startFixture(t, { task: { status: "cancelled" } });
+
+  const result = await drop(f.commands);
+
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.result?.started, false);
+  assert.equal(result.result?.startState, "refused");
+  assert.match(String(result.result?.startError ?? ""), /Reopen this cancelled planning task/);
+  assert.equal(
+    Number((await f.db.one<Record<string, any>>(`select count(*)::int as n from workstreams`))?.n ?? 0),
+    0,
+  );
+});
+
+test("a full worker cap refuses the drop with the current limit", async (t) => {
+  const f = await startFixture(t, { maxWorkers: 1 });
+  await f.db.rows(
+    `insert into workstreams (id, project_id, title, branch, status)
+     values ('ws_running','proj_1','Running work','agent/running','running')`,
+  );
+  await f.db.rows(
+    `insert into tasks (id, workstream_id, title) values ('task_running','ws_running','Running work')`,
+  );
+  await f.db.rows(
+    `insert into runs (id, task_id, workstream_id, adapter, status)
+     values ('run_running','task_running','ws_running','codex','running')`,
+  );
+
+  const result = await drop(f.commands);
+
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.result?.started, false);
+  assert.equal(result.result?.startState, "refused");
+  assert.match(String(result.result?.startError ?? ""), /worker limit reached \(1 of 1 active\)/i);
+  assert.equal(
+    Number((await f.db.one<Record<string, any>>(`select count(*)::int as n from workstreams`))?.n ?? 0),
+    1,
+    "the running workstream is untouched and no new one was created",
+  );
+});
+
+test("project autonomy requiring approval creates exactly one pending approval", async (t) => {
+  const f = await startFixture(t, { autonomy: "board", maxWorkers: 2 });
+
+  const result = await drop(f.commands);
+
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.result?.started, true);
+  assert.equal(result.result?.startState, "approval");
+  assert.equal(result.result?.requiresApproval, true);
+  assert.equal(typeof result.result?.approvalId, "string");
+  assert.equal(
+    Number((await f.db.one<Record<string, any>>(`select count(*)::int as n from workstreams`))?.n ?? 0),
+    1,
+  );
+  const run = await f.db.one<Record<string, any>>(`select * from runs`);
+  assert.equal(run?.status, "pending_approval");
+  assert.equal(
+    Number((await f.db.one<Record<string, any>>(`select count(*)::int as n from approvals`))?.n ?? 0),
+    1,
+  );
+
+  const second = await drop(f.commands);
+  assert.equal(second.ok, true, second.error);
+  assert.equal(second.result?.started, false);
+  assert.equal(second.result?.startState, "already_running");
+  assert.match(String(second.result?.startMessage ?? ""), /waiting for approval/i);
+  assert.equal(
+    Number((await f.db.one<Record<string, any>>(`select count(*)::int as n from approvals`))?.n ?? 0),
+    1,
+    "a second drop does not create a second approval card",
+  );
 });

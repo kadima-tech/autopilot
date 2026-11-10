@@ -107,6 +107,7 @@ export function ProjectTaskDialog({ state }: { state: UiState }) {
           objective,
           projectId,
           status,
+          trigger: "status_edit",
           ...(editing.kind === "design" ? {} : { needsDesign }),
           // Explicit nulls clear an assignment in the editor.
           assigneeId: assigneeId.trim() || null,

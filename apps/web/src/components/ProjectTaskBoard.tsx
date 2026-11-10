@@ -435,12 +435,18 @@ export function ProjectTaskBoard({
     const index = column.findIndex((item) => item.id === task.id);
     const neighbour = column[index + direction];
     if (!neighbour) return;
-    if (direction < 0) void store.reorderProjectTask(task.id, task.status, neighbour.id, null);
-    else void store.reorderProjectTask(task.id, task.status, null, neighbour.id);
+    if (direction < 0) void store.reorderProjectTask(task.id, task.status, neighbour.id, null, "reorder");
+    else void store.reorderProjectTask(task.id, task.status, null, neighbour.id, "reorder");
   };
 
-  const moveTo = (taskId: string, status: ProjectTaskStatus, beforeId?: string | null, afterId?: string | null) => {
-    void store.reorderProjectTask(taskId, status, beforeId, afterId);
+  const moveTo = (
+    taskId: string,
+    status: ProjectTaskStatus,
+    beforeId?: string | null,
+    afterId?: string | null,
+    trigger: "drag" | "keyboard" = "keyboard",
+  ) => {
+    void store.reorderProjectTask(taskId, status, beforeId, afterId, trigger);
     draggingRef.current = null;
     setDraggingId(null);
     setDropStatus(null);
@@ -631,7 +637,7 @@ export function ProjectTaskBoard({
                   event.stopPropagation();
                   if (!isBoardDrag(event.dataTransfer)) return;
                   const taskId = draggedTaskId(event.dataTransfer, draggingRef.current ?? draggingId);
-                  if (taskId) moveTo(taskId, column.status);
+                  if (taskId) moveTo(taskId, column.status, undefined, undefined, "drag");
                 }}
               >
                 <div className="board-column-head">
@@ -692,8 +698,12 @@ export function ProjectTaskBoard({
                         if (!isBoardDrag(event.dataTransfer)) return;
                         const taskId = draggedTaskId(event.dataTransfer, draggingRef.current ?? draggingId);
                         if (!taskId || taskId === task.id) return;
-                        if (position === "before") moveTo(taskId, task.status, task.id, null);
-                        else moveTo(taskId, task.status, null, task.id);
+                        // A cross-column card drop is still a user drag; a
+                        // same-column drop only changes priority, so it must
+                        // not retry a worker start.
+                        const trigger = store.projectTask(taskId)?.status === task.status ? "keyboard" : "drag";
+                        if (position === "before") moveTo(taskId, task.status, task.id, null, trigger);
+                        else moveTo(taskId, task.status, null, task.id, trigger);
                       }}
                       onMoveUp={() => move(task, -1)}
                       onMoveDown={() => move(task, 1)}

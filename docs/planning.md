@@ -125,6 +125,18 @@ rejects a stale move, the optimistic card returns to its previous column and the
 board shows the reason. Each card also has previous/next column and priority
 buttons, so the board remains usable without a pointer.
 
+Dropping an eligible engineering or design ticket into **In Progress** is the
+user start action. It runs the existing start path once: a design ticket queues
+one design stage, an engineering ticket creates one workstream, and a project
+whose autonomy is Review or Board creates one pending execution approval
+through the same gate as the composer. Delegate autonomy queues the run
+directly. A second drop, a concurrent double drop or an already-active worker
+returns a readable already-running state; tracker sync, a generic engineering
+status write and PM board changes never reach the start path (a design ticket
+keeps its explicit editor start). A cancelled ticket, a feature still blocked by
+design, or a full project worker limit is refused with the reason recorded on
+the card.
+
 Task status is the delivery ledger: starting a worker moves the card to In
 Progress, opening its PR/MR moves it to In Review, and only a provider-confirmed
 merge moves it to Done. Finishing a run never completes the ticket by itself.

@@ -301,7 +301,7 @@ test("a cross-column move sends the complete destination column", async () => {
     assert.deepEqual(commands, [
       {
         type: "projectTask.reorder",
-        payload: { taskId: "ptask_1", status: "in_review", taskIds: ["ptask_3", "ptask_1"] },
+        payload: { taskId: "ptask_1", status: "in_review", taskIds: ["ptask_3", "ptask_1"], trigger: "board" },
       },
     ]);
   } finally {

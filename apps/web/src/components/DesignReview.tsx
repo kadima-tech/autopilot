@@ -470,7 +470,7 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
               {review.designForTaskTitle ? <span>For “{review.designForTaskTitle}”</span> : null}
               <span>{relativeTime(review.updatedAt)}</span>
               {ticket ? <>
-                <select aria-label="Design ticket status" value={ticket.status} onChange={event => void store.reorderProjectTask(ticket.id, event.target.value as typeof ticket.status)}>{PROJECT_TASK_STATUSES.map(status => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}</select>
+                <select aria-label="Design ticket status" value={ticket.status} onChange={event => void store.reorderProjectTask(ticket.id, event.target.value as typeof ticket.status, undefined, undefined, "status_edit")}>{PROJECT_TASK_STATUSES.map(status => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}</select>
                 <button className="btn tiny" onClick={() => store.set({ projectTaskEditId: ticket.id })}>Edit ticket</button>
               </> : null}
             </div>
