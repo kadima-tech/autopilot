@@ -8,6 +8,7 @@ import {
   type WorkstreamStatus,
 } from "@autopilot/contracts";
 import { store, filterProjectTasks, type UiState } from "../lib/store";
+import { BOARD_TASK_MIME, draggedTaskId, isBoardTaskTransfer, type BoardTaskTransfer } from "../lib/boardDrag";
 import { ImageGallery } from "./ImageGallery";
 import * as I from "./icons";
 
@@ -138,6 +139,17 @@ function ProjectTaskCard({
   const previous = columnIndex > 0 ? COLUMNS[columnIndex - 1] : null;
   const next = columnIndex >= 0 ? COLUMNS[columnIndex + 1] : null;
 
+  /**
+   * Where a release over this card inserts the moving card: the top half means
+   * before it, the bottom half means after it. The same measurement drives
+   * dragenter, dragover and drop so the insertion line cannot disagree with
+   * where the card actually lands.
+   */
+  const dropPosition = (event: React.DragEvent): "before" | "after" => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    return event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+  };
+
   return (
     <div
       className="board-card"
@@ -159,18 +171,23 @@ function ProjectTaskCard({
       }}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
+      onDragEnter={(event) => {
+        // WebKit only makes an element a drop target once dragenter is
+        // cancelled. The column beside this card needs the same treatment.
+        event.preventDefault();
+        event.stopPropagation();
+        onDragOverCard(event, dropPosition(event));
+      }}
       onDragOver={(event) => {
         event.preventDefault();
         event.stopPropagation();
         event.dataTransfer.dropEffect = "move";
-        const rect = event.currentTarget.getBoundingClientRect();
-        onDragOverCard(event, event.clientY < rect.top + rect.height / 2 ? "before" : "after");
+        onDragOverCard(event, dropPosition(event));
       }}
       onDrop={(event) => {
         event.preventDefault();
         event.stopPropagation();
-        const rect = event.currentTarget.getBoundingClientRect();
-        onDropCard(event, event.clientY < rect.top + rect.height / 2 ? "before" : "after");
+        onDropCard(event, dropPosition(event));
       }}
     >
       <div className="board-card-top">
@@ -350,13 +367,22 @@ export function ProjectTaskBoard({
 }) {
   const [filterOpen, setFilterOpen] = useState(false);
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  // `draggingId` drives the render (dimmed card, insertion line). The ref is
+  // the synchronous copy the drop handlers use: on some browsers a drop can
+  // arrive before React has committed the dragstart state, and its
+  // DataTransfer payload may be unreadable.
+  const draggingRef = useRef<string | null>(null);
   // A planner can hold thousands of tasks. Rendering every card on every store
   // update blocks the main thread for hundreds of milliseconds (40k+ DOM nodes
   // for a real board), which reads as the UI freezing. Columns open with a page
   // and grow on demand.
   const [columnPage, setColumnPage] = useState<Record<string, number>>({});
   const [dropStatus, setDropStatus] = useState<ProjectTaskStatus | null>(null);
-  const [dropTarget, setDropTarget] = useState<{ taskId: string; position: "before" | "after" } | null>(null);
+  const [dropTarget, setDropTarget] = useState<{
+    taskId: string;
+    position: "before" | "after";
+    status: ProjectTaskStatus;
+  } | null>(null);
   const filterRef = useRef<HTMLDivElement | null>(null);
 
   const tasks = filterProjectTasks(state.projectTasks, state.projects, state.boardFilters);
@@ -415,6 +441,7 @@ export function ProjectTaskBoard({
 
   const moveTo = (taskId: string, status: ProjectTaskStatus, beforeId?: string | null, afterId?: string | null) => {
     void store.reorderProjectTask(taskId, status, beforeId, afterId);
+    draggingRef.current = null;
     setDraggingId(null);
     setDropStatus(null);
     setDropTarget(null);
@@ -430,6 +457,19 @@ export function ProjectTaskBoard({
     const target = COLUMNS[index + direction];
     if (!target) return;
     moveTo(task.id, target.status);
+  };
+
+  /**
+   * Whether this drag can move a planning card.
+   *
+   * The private MIME type is authoritative. Older callers (and synthetic
+   * events) may only provide `text/plain`, so that is accepted when it names a
+   * task on the board; a project tab id or a random text selection is not.
+   */
+  const isBoardDrag = (transfer: BoardTaskTransfer | null | undefined): boolean => {
+    if (isBoardTaskTransfer(transfer) || draggingRef.current) return true;
+    const candidate = draggedTaskId(transfer);
+    return Boolean(candidate && store.projectTask(candidate));
   };
 
   const selectedProjects = state.boardFilters.projectIds;
@@ -562,17 +602,35 @@ export function ProjectTaskBoard({
                 data-status={column.status}
                 data-drop-active={dropStatus === column.status}
                 aria-label={column.label}
+                onDragEnter={(event) => {
+                  if (!isBoardDrag(event.dataTransfer)) return;
+                  // WebKit requires dragenter to be cancelled before the
+                  // element becomes a drop target; Chromium is happy with
+                  // dragover alone, but doing both is harmless there.
+                  event.preventDefault();
+                  setDropStatus(column.status);
+                }}
                 onDragOver={(event) => {
+                  if (!isBoardDrag(event.dataTransfer)) return;
                   event.preventDefault();
                   event.dataTransfer.dropEffect = "move";
                   setDropStatus(column.status);
+                  // Entering the column directly means the pointer is no
+                  // longer over the card whose insertion line is showing.
+                  setDropTarget((current) => (current && current.status !== column.status ? null : current));
                 }}
                 onDragLeave={(event) => {
-                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropStatus(null);
+                  if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+                  // Another column may already have claimed the hover. Only
+                  // the column that currently owns it may clear it.
+                  setDropStatus((current) => (current === column.status ? null : current));
+                  setDropTarget((current) => (current?.status === column.status ? null : current));
                 }}
                 onDrop={(event) => {
                   event.preventDefault();
-                  const taskId = event.dataTransfer.getData("text/plain") || draggingId;
+                  event.stopPropagation();
+                  if (!isBoardDrag(event.dataTransfer)) return;
+                  const taskId = draggedTaskId(event.dataTransfer, draggingRef.current ?? draggingId);
                   if (taskId) moveTo(taskId, column.status);
                 }}
               >
@@ -612,22 +670,27 @@ export function ProjectTaskBoard({
                       }}
                       onSpawn={() => spawn(task)}
                       onDragStart={(event) => {
+                        draggingRef.current = task.id;
                         setDraggingId(task.id);
                         event.dataTransfer.effectAllowed = "move";
+                        event.dataTransfer.setData(BOARD_TASK_MIME, task.id);
                         event.dataTransfer.setData("text/plain", task.id);
                       }}
                       onDragEnd={() => {
+                        draggingRef.current = null;
                         setDraggingId(null);
                         setDropStatus(null);
                         setDropTarget(null);
                       }}
-                      onDragOverCard={(_event, position) => {
-                        if (draggingId === task.id) return;
-                        setDropTarget({ taskId: task.id, position });
+                      onDragOverCard={(event, position) => {
+                        if (draggingRef.current === task.id || draggingId === task.id) return;
+                        if (!isBoardDrag(event.dataTransfer)) return;
+                        setDropTarget({ taskId: task.id, position, status: task.status });
                         setDropStatus(task.status);
                       }}
                       onDropCard={(event, position) => {
-                        const taskId = event.dataTransfer.getData("text/plain") || draggingId;
+                        if (!isBoardDrag(event.dataTransfer)) return;
+                        const taskId = draggedTaskId(event.dataTransfer, draggingRef.current ?? draggingId);
                         if (!taskId || taskId === task.id) return;
                         if (position === "before") moveTo(taskId, task.status, task.id, null);
                         else moveTo(taskId, task.status, null, task.id);

@@ -2177,8 +2177,9 @@ a.pr-link:hover { text-decoration: underline; }
   transition: border-color 0.12s ease, background-color 0.12s ease;
 }
 .board-column[data-drop-active="true"] {
-  border-color: var(--accent-dim);
+  border-color: var(--accent);
   background: rgba(29, 32, 37, 0.9);
+  box-shadow: inset 0 0 0 1px var(--accent-dim);
 }
 
 .board-column-head {
@@ -2232,6 +2233,16 @@ a.pr-link:hover { text-decoration: underline; }
 .board-card:hover { border-color: #343943; }
 .board-card:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
 .board-card:active { cursor: grabbing; }
+/*
+ * Links and result images are natively draggable. Without this, grabbing a
+ * card over its ticket link or a screenshot starts a link/image drag and the
+ * board never receives the card id. The whole card must stay one drag source.
+ */
+.board-card a,
+.board-card img {
+  -webkit-user-drag: none;
+  user-select: none;
+}
 .board-card[data-dragging="true"] { opacity: 0.4; }
 .board-card[data-drop-target="before"]::before,
 .board-card[data-drop-target="after"]::after {
