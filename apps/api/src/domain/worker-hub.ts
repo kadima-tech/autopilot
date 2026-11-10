@@ -7,6 +7,7 @@ import type { AgentToolAccess, ControlToWorker, DetectedSandbox, EventInput, Wor
 import { parseEvent } from "@autopilot/contracts";
 import type { Db } from "../db";
 import type { CommandService } from "./commands";
+import { buildWorkerKickoffTask } from "./design-handoff";
 import { newId } from "./ids";
 import { profilePayload } from "./harness-profiles";
 import { providerForRemote } from "./providers";
@@ -509,7 +510,8 @@ export class WorkerHub {
     );
 
     const candidates = await this.db.rows<Row>(
-      `select r.*, w.branch as ws_branch, w.base_branch as ws_base, w.id as ws_id, t.title as task_title,
+      `select r.*, w.branch as ws_branch, w.base_branch as ws_base, w.id as ws_id,
+              w.project_task_id as ws_project_task_id, t.title as task_title,
               t.objective as task_objective, t.risk as task_risk, t.routing as task_routing
          from runs r
          join workstreams w on w.id = r.workstream_id
@@ -641,6 +643,22 @@ export class WorkerHub {
       data: attachment.data,
     }));
 
+    // A ticket with an approved design carries a reference to the one pinned
+    // artifact, materialised in the worktree the harness already reads. A
+    // broken reference throws here, before a lease exists, so the run fails
+    // with that message instead of the worker guessing at a draft.
+    const task = await buildWorkerKickoffTask(
+      this.db,
+      run.ws_project_task_id ?? null,
+      worktreePath,
+      {
+        title: run.task_title,
+        objective: run.task_objective,
+        risk: run.task_risk,
+        attachments,
+      },
+    );
+
     const epochRow = await this.db.one<Row>(`select coalesce(max(epoch),0)::int as e from leases where run_id = $1`, [run.id]);
     const epoch = Number(epochRow?.e ?? 0) + 1;
     const leaseId = newId("lease");
@@ -677,12 +695,7 @@ export class WorkerHub {
       workstreamId: wsId,
       adapter: run.adapter,
       model: run.model ?? "",
-      task: {
-        title: run.task_title,
-        objective: run.task_objective,
-        risk: run.task_risk,
-        attachments,
-      },
+      task,
       tools,
       resumeSessionId,
       // Conflict-resolution runs get one narrow Git exception in their prompt.

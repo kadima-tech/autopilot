@@ -201,6 +201,25 @@ export interface DesignArtifact {
   meta?: Record<string, unknown>;
 }
 
+/**
+ * The approved, pinned design an engineering worker must build.
+ *
+ * This is a reference, not the spec itself: the review record remains the
+ * source of truth. `path` is a read-only snapshot materialised into the run's
+ * worktree so the harness can read it without new sandbox or network access.
+ */
+export interface DesignHandoffReference {
+  reviewId: string;
+  versionId: string;
+  /** Pinned version number; the only version this worker may implement. */
+  version: number;
+  title: string;
+  mode: DesignOutputMode;
+  format: DesignArtifactFormat;
+  /** Absolute path inside the run's worktree. */
+  path: string;
+}
+
 export interface DesignVersionView {
   id: string;
   reviewId: string;

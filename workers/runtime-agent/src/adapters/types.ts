@@ -1,4 +1,4 @@
-import type { AgentToolAccess, AttachmentData } from "@autopilot/contracts";
+import type { AgentToolAccess, AttachmentData, DesignHandoffReference } from "@autopilot/contracts";
 
 /** An attachment as the worker sees it: bytes plus the path it was written to. */
 export interface TaskAttachment extends AttachmentData {
@@ -35,7 +35,14 @@ export interface AdapterContext {
   /** This run exists to merge the latest base and resolve conflicts. */
   conflictFix?: boolean;
   model: string;
-  task: { title: string; objective: string; risk: string; attachments?: TaskAttachment[] };
+  task: {
+    title: string;
+    objective: string;
+    risk: string;
+    attachments?: TaskAttachment[];
+    /** Approved, pinned design reference materialised into the worktree. */
+    design?: DesignHandoffReference;
+  };
   emit: (type: string, payload: Record<string, unknown>) => void;
   signal: AbortSignal;
   log: (msg: string) => void;
