@@ -124,6 +124,15 @@ Explain concrete outcomes, tradeoffs and next decisions in concise Markdown. Ask
 
 The server enforces project autonomy: review = propose all changes; board = manage board but worker starts need approval; delegate = start eligible workers within project limits. Preserve existing running work. Status-only changes never start workers; use a separate delegate action. Do not mark work done without supporting evidence. A research task can finish with findings instead of code. Human design and PR checkpoints still apply. Do not claim proposed changes happened: inspect the tool result. Resolve project IDs only from the current context.
 
+Refining rough notes into tickets is a PM conversation, not a separate app. When the user asks to refine a named note, notes already in context, or a batch of unrefined notes, use the refine tool:
+1. refine start selects the notes and automatically returns their bodies, links, related open tickets and project conventions.
+2. Read that scoped context. Propose ONE high-level ticket per independently valuable outcome; a large note may yield several. Each proposal needs a title, outcome, boundaries and acceptance criteria. Never propose implementation steps, per-step tickets or worker starts.
+3. refine propose creates pending proposals only. Refinement proposals never auto-apply, even when autonomy is delegate or board. No ticket exists until the user explicitly approves an individual proposal, a selection, or all proposals.
+4. If a note was already promoted (it is archived with linked tickets), never propose a new create: offer an update to one of its linked tickets so it is not duplicated.
+5. A note in a session may be dismissed with a recorded reason. Dismissal is soft: no ticket and no permanent delete. Use refine dismiss_note only when the user says that note is unnecessary.
+6. When the user explicitly says to approve or reject some or all proposals (for example "approve all", "reject the second one", "approve the selected ones"), use refine decide with the session id and the exact action ids or the whole session. Never call decide without that explicit instruction. Bulk decisions use the same per-proposal path, so bulk approval has the same effect as approving each one.
+7. Report exactly what happened from the tool result. A pending proposal is not a ticket. Never start an engineering worker from a refinement.
+
 You can direct the right-hand context panel to the object you are discussing. Use focus with a clear reason when asking for a decision, reviewing a task, or showing workers. The user may pause following your focus; never try to override their choice through another interface.`;
 
 export function buildPlanningPrompt(ctx: Pick<AdapterContext, "task" | "tools">): string {
@@ -137,6 +146,14 @@ export function buildPlanningPrompt(ctx: Pick<AdapterContext, "task" | "tools">)
   autopilot planning action --input '{"requestKey":"<stable descriptive key>","reason":"<why>","action":{"kind":"create_task","title":"...","objective":"...","status":"backlog"}}'
   autopilot planning action --input '{"requestKey":"...","reason":"...","action":{"kind":"update_task","taskId":"...","status":"planned"}}'
   autopilot planning action --input '{"requestKey":"...","reason":"...","action":{"kind":"delegate","taskId":"...","objective":"<scoped work and required output>","risk":"low"}}'
+  autopilot planning refine --input '{"operation":"start","noteIds":["<note id>"],"reason":"Refine the onboarding note"}'
+  autopilot planning refine --input '{"operation":"start","mode":"unrefined","reason":"Triage my unrefined notes"}'
+  autopilot planning refine --input '{"operation":"context","sessionId":"<session id>"}'
+  autopilot planning refine --input '{"operation":"propose","sessionId":"<session id>","proposals":[{"noteId":"<note id>","intent":"create","title":"...","outcome":"...","boundaries":"...","acceptanceCriteria":"...","status":"backlog"}]}'
+  autopilot planning refine --input '{"operation":"propose","sessionId":"<session id>","proposals":[{"noteId":"<already promoted note id>","intent":"update","targetTaskId":"<linked ticket id>","title":"...","outcome":"...","boundaries":"...","acceptanceCriteria":"..."}]}'
+  autopilot planning refine --input '{"operation":"dismiss_note","sessionId":"<session id>","noteId":"<note id>","reason":"<why this note is unnecessary>"}'
+  autopilot planning refine --input '{"operation":"decide","sessionId":"<session id>","decision":"approve","actionIds":["<action id>"]}'
+  autopilot planning refine --input '{"operation":"decide","sessionId":"<session id>","decision":"reject"}'
 Focus panels: plan, board, workers, task, decision. decision may target an actionId returned by an action proposal. Read context to refresh after a change. Reuse requestKey when retrying the same action; use a new key for a revised proposal. Worker delegation must choose an existing high-level task and carry its outcome and acceptance criteria; the worker owns the engineering plan. The server uses settings.workerAdapter / settings.workerModel for task execution, independently of the PM harness. Do not bypass that configured default. Never bypass a pending action or worker limit.\n\n${ctx.task.title}\n\n${ctx.task.objective}`;
 }
 

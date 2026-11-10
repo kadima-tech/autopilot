@@ -46,13 +46,17 @@ export function livePlanningActions<T extends {status:string}>(actions:T[]):T[] 
 export function planningHistoryEntry(event: PlanningEvent, actions: import("@autopilot/contracts").PlanningAction[], tasks: {id:string;title:string}[] = []) {
   const action=actions.find(a=>a.id===event.payload.actionId)??(event.payload.action?{action:event.payload.action as import("@autopilot/contracts").PlanningActionInput,reason:String(event.payload.reason??"")}:undefined);
   const target=action ? ("title" in action.action && action.action.title ? action.action.title : "taskId" in action.action ? tasks.find(t=>t.id===(action.action as {taskId:string}).taskId)?.title??action.action.taskId : "task") : "task";
-  const operation=action?.action.kind==="create_task"?`Create task: ${target}`:action?.action.kind==="update_task"?`${action.action.status==="cancelled"?"Cancel":"Update"} task: ${target}`:action?.action.kind==="delegate"?`Start worker for ${target}`:"Project change";
+  const operation=action?.action.kind==="create_task"?`Create task: ${target}`:action?.action.kind==="update_task"?`${action.action.status==="cancelled"?"Cancel":"Update"} task: ${target}`:action?.action.kind==="delegate"?`Start worker for ${target}`:action?.action.kind==="refine_note"?`${action.action.intent==="update"?"Update ticket from note":"Create ticket from note"}: ${target}`:"Project change";
   const description=action?.reason??"";
   switch(event.type) {
     case "action.proposed": return {title:`Proposed · ${operation}`,description:event.payload.reason??description};
     case "action.superseded": return {title:`Superseded · ${operation}`,description:String(event.payload.message??description)};
     case "action.result": return {title:`${event.payload.ok?"Applied":"Could not apply"} · ${operation}`,description:event.payload.error??description};
     case "action.dismissed": return {title:`Dismissed · ${operation}`,description};
+    case "refinement.started": return {title:"Started a note refinement session",description:String(event.payload.reason??"Read scoped note context before proposing tickets.")};
+    case "refinement.note_dismissed": return {title:"Dismissed a note from refinement",description:String(event.payload.reason??"No ticket was created; the note remains recoverable.")};
+    case "refinement.proposal_rejected": return {title:"Rejected a refinement proposal",description:"The note was left untouched and no ticket was created."};
+    case "refinement.decided": return {title:`${event.payload.decision==="approve"?"Approved":"Rejected"} refinement proposals`,description:`${event.payload.applied??0} applied, ${event.payload.failed??0} could not be applied.`};
     case "plan.updated": return {title:"Updated the project plan",description:String(event.payload.summary??"")};
     case "panel.focus": return {title:"Highlighted context",description:String(event.payload.reason??"")};
     case "turn.status": return {title:({queued:"Waiting for a PM runtime",running:"Reviewing your request",completed:"Finished responding",cancelled:"Stopped at your request",failed:"Could not finish responding"} as Record<string,string>)[String(event.payload.status)]??"PM status changed",description:String(event.payload.error??"")};

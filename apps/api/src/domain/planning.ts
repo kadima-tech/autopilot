@@ -1,7 +1,7 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
-import { PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, projectHarnessPolicy, projectHarnessAccount, projectAllowsHarness, wrapPlanningContext, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type ControlToWorker, type WorkerToControl } from "@autopilot/contracts";
+import { PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, projectAllowsHarness, wrapPlanningContext, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type ControlToWorker, type NoteRefinementSession, type WorkerToControl } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { CommandService } from "./commands";
@@ -9,14 +9,51 @@ import type { EventStore } from "./store";
 import { newId } from "./ids";
 import { profilePayload } from "./harness-profiles";
 import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
+import { getProjectNoteView, listProjectNoteViews } from "./project-notes";
+import {
+  createRefinementSession,
+  dismissNoteInRefinement,
+  getRefinementSession,
+  listRefinementSessions,
+  loadRefinementContext,
+  markNotePromotedInRefinements,
+  refreshRefinementSessionState,
+  scopeNotesForRefinement,
+} from "./note-refinement";
 import { loadProjectView, listWorkstreamViews } from "./views";
 
 type Row = Record<string, any>;
 const object = (v: any) => typeof v === "string" ? JSON.parse(v) : v ?? {};
 const keySchema = z.string().trim().min(1).max(120);
 export const messageSchema = z.object({ text: z.string().trim().min(1).max(30000), requestId: keySchema });
-export const toolSchema = z.object({ tool: z.enum(["context", "focus", "action", "plan"]), input: z.unknown().optional() });
+export const toolSchema = z.object({ tool: z.enum(["context", "focus", "action", "plan", "refine"]), input: z.unknown().optional() });
 const actionRequest = z.object({ requestKey: keySchema, reason: z.string().trim().min(1).max(2000), action: PlanningActionSchema });
+const refineRequest = z.discriminatedUnion("operation", [
+  z.object({
+    operation: z.literal("start"),
+    noteIds: z.array(keySchema).min(1).max(50).optional(),
+    mode: z.enum(["named", "unrefined"]).default("named"),
+    reason: z.string().trim().min(1).max(500).default("Refine rough notes into planned work"),
+  }),
+  z.object({ operation: z.literal("context"), sessionId: keySchema }),
+  z.object({
+    operation: z.literal("propose"),
+    sessionId: keySchema,
+    proposals: z.array(RefineNoteProposalSchema).min(1).max(20),
+  }),
+  z.object({
+    operation: z.literal("dismiss_note"),
+    sessionId: keySchema,
+    noteId: keySchema,
+    reason: z.string().trim().min(1).max(2000),
+  }),
+  z.object({
+    operation: z.literal("decide"),
+    sessionId: keySchema,
+    decision: z.enum(["approve", "reject"]),
+    actionIds: z.array(keySchema).min(1).optional(),
+  }),
+]);
 
 /** A workstream in one of these states still owns its ticket. */
 const ACTIVE_WORKSTREAM_STATUSES = ["queued", "running", "in_progress", "needs_action", "ready_for_review", "ready_to_merge"];
@@ -220,8 +257,9 @@ export class PlanningService {
     for(const event of page.slice(0,100)){const size=JSON.stringify(event.payload).length*2;if(bytes+size>1_000_000&&events.length)break;events.unshift(event);bytes+=size;}
     const hasMoreEvents=page.length>events.length;
     const actions = await this.db.rows<Row>(`select * from planning_actions where conversation_id=$1 order by (status='pending') desc,created_at desc,id limit 300`,[id]);
+    const refinements = await listRefinementSessions(this.db, String(c.project_id), id);
     const turn = await this.db.one<Row>(`select id,status,adapter,error from planning_turns where conversation_id=$1 order by created_at desc,id desc limit 1`,[id]);
-    return {plan:await this.plan(c.project_id),hasMoreEvents,conversation:{id,projectId:c.project_id,title:c.title,updatedAt:toIso(c.updated_at)!}, events:events.map(e=>({seq:Number(e.seq),turnId:e.turn_id,type:e.type,payload:object(e.payload),createdAt:toIso(e.created_at)!})),actions:actions.map(a=>({id:a.id,conversationId:id,action:object(a.action),reason:a.reason,status:a.status,result:a.result?object(a.result):null,createdAt:toIso(a.created_at)!})),turn:turn as PlanningDetail["turn"],settings:await this.settings(c.project_id)};
+    return {plan:await this.plan(c.project_id),hasMoreEvents,conversation:{id,projectId:c.project_id,title:c.title,updatedAt:toIso(c.updated_at)!}, events:events.map(e=>({seq:Number(e.seq),turnId:e.turn_id,type:e.type,payload:object(e.payload),createdAt:toIso(e.created_at)!})),actions:actions.map(a=>({id:a.id,conversationId:id,action:object(a.action),reason:a.reason,status:a.status,result:a.result?object(a.result):null,createdAt:toIso(a.created_at)!})),refinements,turn:turn as PlanningDetail["turn"],settings:await this.settings(c.project_id)};
   }
   async message(id: string, input: unknown) {
     const body = messageSchema.parse(input);
@@ -260,9 +298,11 @@ export class PlanningService {
     await this.reconcileDelegations(projectId);
     const tasks = await listProjectTaskViews(this.db,[projectId]);
     const workstreams = (await listWorkstreamViews(this.db)).filter(w=>w.projectId===projectId&&!w.archived);
+    const settings = await this.settings(projectId);
+    const notes = await listProjectNoteViews(this.db, projectId, { includeArchived: true, includeDismissed: true });
     const recentPlanning = await this.db.rows<Row>(`select e.type,e.payload from planning_events e join planning_conversations c on c.id=e.conversation_id where c.project_id=$1 and e.type in ('user.message','action.result') order by e.seq desc limit 30`,[projectId]);
     const pendingActions = await this.db.rows<Row>(`select a.id,a.action,a.reason,a.created_at from planning_actions a join planning_conversations c on c.id=a.conversation_id where c.project_id=$1 and a.status='pending' order by a.created_at desc limit 20`,[projectId]);
-    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:JSON.stringify(event.payload).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings:await this.settings(projectId),taskCount:tasks.length,tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,externalIdentifier:task.externalIdentifier,externalState:task.externalState,progress:task.progress})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions})),observedAt:new Date().toISOString()};
+    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:JSON.stringify(event.payload).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings,conventions:settings.instructions??"",taskCount:tasks.length,tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,externalIdentifier:task.externalIdentifier,externalState:task.externalState,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions})),observedAt:new Date().toISOString()};
   }
   /** Called by the normal runtime dispatcher; PM turns share its capacity. */
   async lease(runtimeId: string, adapters: string[]): Promise<Extract<ControlToWorker,{type:"lease"}> | null> {
@@ -375,6 +415,7 @@ export class PlanningService {
       this.changed(t.project_id,c.id);
       return {ok:true,result:{plan:await this.plan(t.project_id)}};
     }
+    if(request.tool==="refine") return this.refineTool(t,c,request.input);
     if(request.tool==="focus") {
       const focus=PlanningFocusSchema.parse(request.input);
       if(focus.taskId) await this.taskInProject(focus.taskId,t.project_id);
@@ -431,6 +472,347 @@ export class PlanningService {
       return { ok: true, result: { actionId, status: automatic ? (outcome?.ok ? "applied" : "failed") : "pending", outcome, message: automatic ? "Action result is in outcome." : "Waiting for human approval; no change applied." } };
     });
   }
+  /**
+   * The PM's refinement tool: scope notes, read scoped context, propose one
+   * high-level ticket per outcome, dismiss a note, or approve/reject a
+   * selection. Proposals always start pending; autonomy never auto-applies a
+   * refinement, so no ticket is created without explicit approval.
+   */
+  private async refineTool(t: Row, c: Row, raw: unknown) {
+    const request = refineRequest.parse(raw ?? {});
+    const projectId = String(t.project_id);
+    if (request.operation === "start") {
+      const scope = request.mode === "named" && request.noteIds ? request.noteIds : undefined;
+      const notes = await scopeNotesForRefinement(this.db, projectId, scope);
+      if (notes.length === 0) {
+        throw new Error(
+          scope
+            ? "None of those notes can be refined in this project."
+            : "There are no unrefined notes in this project.",
+        );
+      }
+      const blocked = notes.find(
+        (note) =>
+          note.status === "dismissed" ||
+          (note.status === "archived" && note.producedTickets.length === 0),
+      );
+      if (blocked) {
+        throw new Error(
+          blocked.status === "dismissed"
+            ? `The note "${blocked.title || blocked.id}" was dismissed. Restore it before refining it again.`
+            : `The note "${blocked.title || blocked.id}" is archived. Restore it before refining it into a ticket.`,
+        );
+      }
+      const session = await createRefinementSession(this.db, {
+        projectId,
+        conversationId: String(c.id),
+        noteIds: notes.map((note) => note.id),
+      });
+      for (const note of notes) {
+        if (note.producedTickets.length > 0) {
+          await markNotePromotedInRefinements(this.db, note.id);
+        }
+      }
+      const current = (await getRefinementSession(this.db, projectId, String(c.id), session.id))!;
+      await this.event(c, t.id, "refinement.started", {
+        sessionId: current.id,
+        reason: request.reason,
+        notes: current.notes.map((note) => ({
+          noteId: note.noteId,
+          title: note.title,
+          state: note.state,
+          producedTickets: note.producedTickets,
+        })),
+      });
+      this.changed(projectId, String(c.id));
+      const settings = await this.settings(projectId);
+      const context = await loadRefinementContext(
+        this.db,
+        projectId,
+        current,
+        settings.instructions ?? "",
+      );
+      return { ok: true, result: context };
+    }
+    const session = await getRefinementSession(this.db, projectId, String(c.id), request.sessionId);
+    if (!session) throw new Error("Unknown refinement session for this conversation.");
+    if (request.operation === "context") {
+      const settings = await this.settings(projectId);
+      return {
+        ok: true,
+        result: await loadRefinementContext(
+          this.db,
+          projectId,
+          session,
+          settings.instructions ?? "",
+        ),
+      };
+    }
+    if (request.operation === "propose") {
+      return this.serializeProposal(() => this.proposeRefinement(t, c, session, request.proposals));
+    }
+    if (request.operation === "dismiss_note") {
+      const dismissed = await dismissNoteInRefinement(this.db, {
+        projectId,
+        conversationId: String(c.id),
+        sessionId: session.id,
+        noteId: request.noteId,
+        reason: request.reason,
+      });
+      const pending = await this.db.rows<Row>(
+        `select id from planning_actions
+          where conversation_id = $1 and status = 'pending'
+            and action->>'kind' = 'refine_note'
+            and action->>'sessionId' = $2
+            and action->>'noteId' = $3`,
+        [c.id, session.id, request.noteId],
+      );
+      for (const row of pending) {
+        await this.supersedeAction(
+          String(row.id),
+          "The note was dismissed from this refinement session, so its proposal can no longer create a ticket.",
+        );
+      }
+      await refreshRefinementSessionState(this.db, session.id);
+      await this.event(c, t.id, "refinement.note_dismissed", {
+        sessionId: session.id,
+        noteId: request.noteId,
+        reason: request.reason,
+      });
+      this.changed(projectId, String(c.id));
+      const current = await getRefinementSession(this.db, projectId, String(c.id), session.id);
+      return { ok: true, result: { note: dismissed.note, session: current } };
+    }
+    const decided = await this.decideRefinement(
+      String(c.id),
+      session.id,
+      request.decision,
+      request.actionIds,
+    );
+    await this.event(c, t.id, "refinement.decided", {
+      sessionId: session.id,
+      decision: request.decision,
+      actionIds: decided.results.map((entry) => entry.actionId),
+      applied: decided.results.filter((entry) => entry.ok).length,
+      failed: decided.results.filter((entry) => !entry.ok).length,
+    });
+    this.changed(projectId, String(c.id));
+    return { ok: true, result: decided };
+  }
+
+  private async proposeRefinement(
+    t: Row,
+    c: Row,
+    session: NoteRefinementSession,
+    proposals: Array<{
+      noteId: string;
+      intent: "create" | "update";
+      targetTaskId?: string;
+      title: string;
+      outcome: string;
+      boundaries: string;
+      acceptanceCriteria: string;
+      status: "backlog" | "planned";
+    }>,
+  ) {
+    const projectId = String(t.project_id);
+    const itemByNote = new Map(session.notes.map((item) => [item.noteId, item]));
+    // Validate the whole proposal set before writing anything: a bad second
+    // item must not leave a half-created refinement card in the conversation.
+    const prepared: Array<{
+      proposal: (typeof proposals)[number];
+      title: string;
+      action: PlanningActionInput;
+      requestKey: string;
+    }> = [];
+    for (const proposal of proposals) {
+      const item = itemByNote.get(proposal.noteId);
+      if (!item) throw new Error("This note is not part of the refinement session.");
+      const note = await getProjectNoteView(this.db, projectId, proposal.noteId);
+      if (!note) throw new Error("Unknown note for this project.");
+      if (note.status === "dismissed") {
+        throw new Error(`The note "${note.title || note.id}" was dismissed and cannot be proposed.`);
+      }
+      if (note.status === "archived" && note.producedTickets.length === 0) {
+        throw new Error(`The note "${note.title || note.id}" is archived. Restore it before refining it.`);
+      }
+      const promoted = note.producedTickets.length > 0;
+      if (promoted) {
+        if (proposal.intent !== "update") {
+          throw new Error(
+            `The note "${note.title || note.id}" was already promoted. Propose an update to one of its linked tickets instead of duplicating it.`,
+          );
+        }
+        if (
+          !proposal.targetTaskId ||
+          !note.producedTickets.some((ticket) => ticket.id === proposal.targetTaskId)
+        ) {
+          throw new Error(
+            `Choose one of the note's linked tickets as the update target: ${note.producedTickets
+              .map((ticket) => `${ticket.title} (${ticket.id})`)
+              .join(", ")}.`,
+          );
+        }
+      } else {
+        if (proposal.intent === "update") {
+          throw new Error("This note has not produced a ticket yet, so propose a new ticket instead.");
+        }
+        if (proposal.targetTaskId) {
+          throw new Error("A new ticket proposal must not name an existing target ticket.");
+        }
+      }
+      const action: PlanningActionInput = {
+        kind: "refine_note",
+        sessionId: session.id,
+        noteId: proposal.noteId,
+        intent: proposal.intent,
+        ...(proposal.targetTaskId ? { targetTaskId: proposal.targetTaskId } : {}),
+        title: proposal.title,
+        outcome: proposal.outcome,
+        boundaries: proposal.boundaries,
+        acceptanceCriteria: proposal.acceptanceCriteria,
+        status: proposal.status,
+      };
+      prepared.push({
+        proposal,
+        title: item.title || note.title || "note",
+        action,
+        requestKey: `refine:${createHash("sha256")
+          .update(JSON.stringify(action))
+          .digest("hex")}`,
+      });
+    }
+
+    const actionIds: string[] = [];
+    for (const entry of prepared) {
+      const { proposal, action, requestKey } = entry;
+      const existing = await this.db.one<Row>(
+        `select id,status,result from planning_actions where conversation_id = $1 and request_key = $2`,
+        [c.id, requestKey],
+      );
+      if (existing) {
+        actionIds.push(String(existing.id));
+        continue;
+      }
+      const actionId = newId("paction");
+      await this.db.rows(
+        `insert into planning_actions(id,conversation_id,turn_id,request_key,action,reason,expected_updated_at,project_task_id)
+         values($1,$2,$3,$4,$5::jsonb,$6,(select updated_at from project_tasks where id=$7),$7)`,
+        [
+          actionId,
+          c.id,
+          t.id,
+          requestKey,
+          JSON.stringify(action),
+          proposal.intent === "update"
+            ? "Update the linked ticket instead of duplicating it"
+            : "One independently valuable outcome from the note",
+          proposal.targetTaskId ?? null,
+        ],
+      );
+      await this.event(c, t.id, "action.proposed", {
+        actionId,
+        reason:
+          proposal.intent === "update"
+            ? `Refine ${entry.title} into an update of its linked ticket`
+            : `Refine ${entry.title} into one planned ticket`,
+        action,
+      });
+      actionIds.push(actionId);
+    }
+    // Refinement proposals render inline in the transcript; do not steal the
+    // right-hand decision panel for a second, panel-shaped copy.
+    await refreshRefinementSessionState(this.db, session.id);
+    this.changed(projectId, String(c.id));
+    return {
+      ok: true,
+      result: {
+        sessionId: session.id,
+        actionIds,
+        session: await getRefinementSession(this.db, projectId, String(c.id), session.id),
+        message:
+          "Proposals are pending. Approve each one, or approve a selection, to create exactly one ticket per proposal.",
+      },
+    };
+  }
+
+  /**
+   * Apply or reject refinement proposals in one operation.
+   *
+   * Bulk decisions call the same applyAction/dismiss path as a single card, so
+   * a bulk approval has exactly the effect of approving each proposal
+   * individually. A rejected proposal creates nothing and leaves its note
+   * untouched.
+   */
+  async decideRefinement(
+    conversationId: string,
+    sessionId: string,
+    decision: "approve" | "reject",
+    actionIds?: string[],
+  ) {
+    const c = await this.conversation(conversationId);
+    const session = await getRefinementSession(
+      this.db,
+      String(c.project_id),
+      conversationId,
+      sessionId,
+    );
+    if (!session) throw new Error("Unknown refinement session for this conversation.");
+    const params: unknown[] = [conversationId, sessionId];
+    const where = [
+      `conversation_id = $1`,
+      `status = 'pending'`,
+      `action->>'kind' = 'refine_note'`,
+      `action->>'sessionId' = $2`,
+    ];
+    if (actionIds && actionIds.length > 0) {
+      params.push([...new Set(actionIds)]);
+      where.push(`id = any($${params.length}::text[])`);
+    }
+    const rows = await this.db.rows<Row>(
+      `select id, action from planning_actions where ${where.join(" and ")} order by created_at asc, id asc`,
+      params,
+    );
+    if (actionIds && rows.length !== new Set(actionIds).size) {
+      throw new Error("Every selected proposal must still be pending in this refinement session.");
+    }
+    const results: Array<{ actionId: string; ok: boolean; error?: string; result?: unknown }> = [];
+    for (const row of rows) {
+      const id = String(row.id);
+      try {
+        if (decision === "approve") {
+          const result = await this.applyAction(id);
+          results.push({
+            actionId: id,
+            ok: result.ok,
+            ...(result.ok ? { result } : { error: (result as { error?: string }).error }),
+          });
+        } else {
+          await this.dismiss(id);
+          results.push({ actionId: id, ok: true });
+        }
+      } catch (err) {
+        results.push({
+          actionId: id,
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    await refreshRefinementSessionState(this.db, sessionId);
+    return {
+      sessionId,
+      decision,
+      results,
+      session: await getRefinementSession(
+        this.db,
+        String(c.project_id),
+        conversationId,
+        sessionId,
+      ),
+    };
+  }
+
   async applyAction(id:string) {
     // Board mutations/delegations serialize, so concurrent PM turns cannot both pass the worker-limit check.
     const previous=this.actionQueue;
@@ -467,6 +849,31 @@ export class PlanningService {
         task=await this.taskInProject(action.taskId,a.project_id);
         if(!(await this.db.one(`select t.id from project_tasks t join planning_actions a on t.id=a.action->>'taskId' where a.id=$1 and t.updated_at=a.expected_updated_at`,[id])))throw new Error("This task changed after the proposal. Ask the PM to refresh its plan before applying it.");
       }
+      if(action.kind==="refine_note") {
+        const check=await this.db.one<Row>(
+          `select s.id, n.id as note_id, n.status as note_status
+             from note_refinement_sessions s
+             join note_refinement_items i on i.session_id=s.id and i.note_id=$3
+             join project_notes n on n.id=i.note_id and n.project_id=s.project_id
+            where s.id=$1 and s.conversation_id=$2 and s.project_id=$4`,
+          [action.sessionId,a.conversation_id,action.noteId,a.project_id],
+        );
+        if(!check)throw new Error("This refinement session does not belong to the conversation or project.");
+        if(String(check.note_status)==="dismissed")throw new Error("The note was dismissed from this refinement session, so this proposal can no longer create a ticket.");
+        if(action.intent==="update") {
+          if(!action.targetTaskId)throw new Error("An update proposal needs a linked ticket.");
+          task=await this.taskInProject(action.targetTaskId,a.project_id);
+          if(!(await this.db.one(
+            `select id from project_note_tickets where note_id=$1 and task_id=$2 and project_id=$3`,
+            [action.noteId, action.targetTaskId, a.project_id],
+          ))) {
+            throw new Error("This ticket is no longer linked to the note.");
+          }
+          if(a.expected_updated_at && !(await this.db.one(`select 1 as ok from project_tasks where id=$1 and updated_at=$2`,[action.targetTaskId,a.expected_updated_at])))throw new Error("This task changed after the proposal. Ask the PM to refresh its plan before applying it.");
+        } else if(action.targetTaskId) {
+          throw new Error("A new ticket proposal must not name an existing ticket.");
+        }
+      }
       if(action.kind==="delegate") {
         if(task!.status==="cancelled"||task!.status==="done")throw new Error("Reopen this task before starting a worker.");
         // A ticket already owned by a live workstream can never start a second
@@ -485,6 +892,11 @@ export class PlanningService {
       let command:any;
       if(action.kind==="create_task")command={type:"projectTask.create",payload:{projectId:a.project_id,title:action.title,objective:action.objective,status:action.status}};
       else if(action.kind==="update_task")command={type:"projectTask.update",payload:action};
+      else if(action.kind==="refine_note") {
+        command=action.intent==="update"
+          ? {type:"projectNote.refineUpdate",payload:{projectId:a.project_id,noteId:action.noteId,taskId:action.targetTaskId,title:action.title,outcome:action.outcome,boundaries:action.boundaries,acceptanceCriteria:action.acceptanceCriteria}}
+          : {type:"projectNote.refineCreate",payload:{projectId:a.project_id,noteId:action.noteId,proposalId:id,title:action.title,outcome:action.outcome,boundaries:action.boundaries,acceptanceCriteria:action.acceptanceCriteria,status:action.status}};
+      }
       else {const settings=await this.settings(a.project_id);command={type:"task.create",payload:{adapter:settings.workerAdapter,model:settings.workerModel,projectId:a.project_id,projectTaskId:action.taskId,repoId:action.repoId,title:task!.title,objective:action.objective,risk:action.risk}};}
       const result=await this.commands.execute(command,`planning:${a.conversation_id}`);
       await this.db.rows(`update planning_actions set status=$2,result=$3::jsonb where id=$1`,[id,result.ok?"applied":"failed",JSON.stringify(result)]);
@@ -493,6 +905,10 @@ export class PlanningService {
       // Even if an older build missed supersession at proposal time, the first
       // successful start makes every sibling proposal dead.
       if(action.kind==="delegate" && result.ok) await this.supersedeTaskDelegates(action.taskId, ALREADY_STARTED);
+      if(action.kind==="refine_note" && result.ok) {
+        await markNotePromotedInRefinements(this.db, action.noteId);
+        await refreshRefinementSessionState(this.db, action.sessionId);
+      }
       this.changed(a.project_id,c.id);
       return result;
     } finally {this.actionBusy.delete(id);}
@@ -504,7 +920,13 @@ export class PlanningService {
     const a=await this.db.one<Row>(`update planning_actions set status='dismissed' where id=$1 and status='pending' returning conversation_id,turn_id,action,reason`,[id]);
     if(!a)throw new Error("Pending action not found");
     const c=await this.conversation(a.conversation_id);
-    await this.event(c,a.turn_id,"action.dismissed",{actionId:id,action:object(a.action),reason:a.reason});this.changed(c.project_id,c.id);
+    const dismissed=object(a.action);
+    await this.event(c,a.turn_id,"action.dismissed",{actionId:id,action:dismissed,reason:a.reason});
+    if(dismissed.kind==="refine_note") {
+      await refreshRefinementSessionState(this.db,String(dismissed.sessionId));
+      await this.event(c,a.turn_id,"refinement.proposal_rejected",{sessionId:dismissed.sessionId,noteId:dismissed.noteId,actionId:id});
+    }
+    this.changed(c.project_id,c.id);
     return {ok:true};
   }
 }

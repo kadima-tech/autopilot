@@ -191,7 +191,8 @@ test("a note must always keep a title or a body and promoted notes are read-only
   const promoted = await promoteNote(commands, shaped);
   assert.equal(promoted.ok, true, promoted.error);
   const promotedNote = promoted.result?.note as ProjectNoteView;
-  assert.equal(promotedNote.status, "promoted");
+  assert.equal(promotedNote.status, "archived");
+  assert.equal(promotedNote.producedTickets.length, 1);
 
   for (const [type, payload] of [
     ["projectNote.update", { title: "Changed" }],
@@ -205,7 +206,7 @@ test("a note must always keep a title or a body and promoted notes are read-only
       ...payload,
     });
     assert.equal(result.ok, false, `${type} must reject a promoted note`);
-    assert.match(result.error ?? "", /promoted|read-only/i);
+    assert.match(result.error ?? "", /archived|promoted|read-only/i);
   }
 });
 
@@ -224,9 +225,11 @@ test("promotion creates exactly one feature ticket and the origin link both ways
   const promotedNote = promoted.result?.note as ProjectNoteView;
   const task = promoted.result?.task as ProjectTaskView;
 
-  assert.equal(promotedNote.status, "promoted");
+  assert.equal(promotedNote.status, "archived");
   assert.equal(promotedNote.promotedTask?.id, task.id);
   assert.equal(promotedNote.promotedTask?.status, "planned");
+  assert.deepEqual(promotedNote.producedTickets.map((ticket) => ticket.id), [task.id]);
+  assert.ok(promotedNote.promotedAt);
   assert.equal(task.title, "Ship onboarding");
   assert.equal(task.objective, "## Outcome\nNew users reach their first note.");
   assert.equal(task.status, "planned");
@@ -235,7 +238,7 @@ test("promotion creates exactly one feature ticket and the origin link both ways
   assert.deepEqual(task.originNote, {
     id: note.id,
     title: note.title,
-    status: "promoted",
+    status: "archived",
   });
 
   // Promotion records intent only: no worker, run, design work or PM message.
@@ -385,6 +388,7 @@ test("boot repair returns only invalid promoted notes to shaping", async (t) => 
   assert.equal(repaired?.status, "shaping");
   assert.equal(repaired?.promotedAt, null);
   assert.equal(repaired?.revision, 5);
-  assert.equal((await getProjectNoteView(db, "p1", valid.id))?.status, "promoted");
+  assert.equal((await getProjectNoteView(db, "p1", valid.id))?.status, "archived");
+  assert.equal((await getProjectNoteView(db, "p1", valid.id))?.producedTickets.length, 1);
   assert.equal(await repairPromotedNotes(db), 0);
 });

@@ -384,7 +384,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     async (
       req: FastifyRequest<{
         Params: { projectId: string };
-        Querystring: { status?: string; q?: string; includeArchived?: string };
+        Querystring: {
+          status?: string;
+          q?: string;
+          includeArchived?: string;
+          includeDismissed?: string;
+        };
       }>,
       reply,
     ) => {
@@ -396,11 +401,14 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       }
       const includeArchived =
         req.query.includeArchived === "1" || req.query.includeArchived === "true";
+      const includeDismissed =
+        req.query.includeDismissed === "1" || req.query.includeDismissed === "true";
       return {
         notes: await listProjectNoteViews(db, req.params.projectId, {
           ...(requested ? { status: requested as (typeof PROJECT_NOTE_STATUSES)[number] } : {}),
           query: req.query.q ?? "",
           includeArchived,
+          includeDismissed,
         }),
       };
     },

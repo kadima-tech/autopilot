@@ -60,8 +60,8 @@ export const NOTE_FILTERS: Array<{ value: NoteFilter; label: string }> = [
   { value: "all", label: "All" },
   { value: "raw", label: "Raw" },
   { value: "shaping", label: "Shaping" },
-  { value: "promoted", label: "Promoted" },
   { value: "archived", label: "Archived" },
+  { value: "dismissed", label: "Dismissed" },
 ];
 
 /**
@@ -71,6 +71,13 @@ export const NOTE_FILTERS: Array<{ value: NoteFilter; label: string }> = [
  * are instant so switching between All/Raw/Shaping does not refetch.
  */
 export function filterNotes(notes: ProjectNoteSummary[], filter: NoteFilter): ProjectNoteSummary[] {
-  if (filter === "all") return notes.filter((note) => note.status !== "archived");
+  if (filter === "all") {
+    return notes.filter((note) => note.status !== "archived" && note.status !== "dismissed");
+  }
   return notes.filter((note) => note.status === filter);
+}
+
+/** Notes that can start or continue a PM refinement. */
+export function refinableNotes(notes: ProjectNoteSummary[]): ProjectNoteSummary[] {
+  return notes.filter((note) => note.status === "raw" || note.status === "shaping");
 }

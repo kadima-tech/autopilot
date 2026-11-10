@@ -36,12 +36,16 @@ function note(overrides: Partial<ProjectNoteView> = {}): ProjectNoteView {
     excerpt: "Make the first run feel obvious.",
     status: "raw",
     promotedTask: null,
+    producedTickets: [],
     revision: 1,
     createdAt: "2026-11-08T10:00:00.000Z",
     updatedAt: "2026-11-08T10:00:00.000Z",
     promotedAt: null,
     archivedAt: null,
+    dismissedAt: null,
+    dismissedReason: null,
     archivedFrom: null,
+    dismissedFrom: null,
     createdBy: "local-user",
     updatedBy: "local-user",
     ...overrides,
@@ -175,6 +179,83 @@ test("the collection hides archived notes until the Archived filter is selected"
     assert.equal(discussed.length, 1);
     assert.equal(discussed[0]?.title, "Onboarding idea");
     assert.match(discussed[0]?.body ?? "", /Make the first run/);
+  } finally {
+    await workspace.unmount();
+  }
+});
+
+test("a shaping note refines through the inline PM chat, not a promotion modal", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const shaping = note({ id: "pnote_shaping", status: "shaping", title: "Shape this" });
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/notes?")) return response({ notes: [shaping] });
+    if (url.endsWith("/notes/pnote_shaping")) return response({ note: shaping });
+    throw new Error(`unexpected fetch ${url}`);
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const refined: Array<Array<{ id: string; title: string }>> = [];
+  const workspace = mount(
+    createElement(NotesWorkspace, {
+      state: state(),
+      projectId: "p1",
+      initialNoteId: shaping.id,
+      onDiscuss: () => undefined,
+      onRefine: (notes: Array<{ id: string; title: string }>) => refined.push(notes),
+    }),
+  );
+  try {
+    await workspace.render();
+    await settle(260);
+    assert.equal(workspace.host.querySelector('[role="dialog"]'), null);
+    assert.doesNotMatch(workspace.host.textContent ?? "", /Promote to ticket/);
+    assert.match(
+      workspace.host.textContent ?? "",
+      /Tickets are created from the inline PM refinement session\./,
+    );
+    await act(async () => button(workspace.host, "Refine with PM").click());
+    assert.deepEqual(refined, [[{ id: shaping.id, title: shaping.title }]]);
+  } finally {
+    await workspace.unmount();
+  }
+});
+
+test("a multi-note selection starts the existing PM composer with the notes named", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const first = note({ id: "pnote_1", title: "First idea" });
+  const second = note({ id: "pnote_2", title: "Second idea", body: "Another idea" });
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/notes?")) return response({ notes: [first, second] });
+    if (url.endsWith("/notes/pnote_1")) return response({ note: first });
+    if (url.endsWith("/notes/pnote_2")) return response({ note: second });
+    throw new Error(`unexpected fetch ${url}`);
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const refined: Array<Array<{ id: string; title: string }>> = [];
+  const workspace = mount(
+    createElement(NotesWorkspace, {
+      state: state(),
+      projectId: "p1",
+      onDiscuss: () => undefined,
+      onRefine: (notes: Array<{ id: string; title: string }>) => refined.push(notes),
+    }),
+  );
+  try {
+    await workspace.render();
+    await settle(260);
+    const boxes = [...workspace.host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    assert.equal(boxes.length, 2);
+    for (const box of boxes) await act(async () => box.click());
+    await act(async () => button(workspace.host, "Refine selected with PM").click());
+    assert.equal(refined.length, 1);
+    assert.deepEqual(refined[0]?.map((item) => item.id).sort(), ["pnote_1", "pnote_2"]);
   } finally {
     await workspace.unmount();
   }

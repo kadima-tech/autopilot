@@ -84,7 +84,13 @@ export const PROJECT_TASK_STATUSES: ProjectTaskStatus[] = [
  * the only transition that creates work, and it is always an explicit user
  * action. `archived` remembers the state it came from so restore is honest.
  */
-export const ProjectNoteStatus = z.enum(["raw", "shaping", "promoted", "archived"]);
+export const ProjectNoteStatus = z.enum([
+  "raw",
+  "shaping",
+  "promoted",
+  "archived",
+  "dismissed",
+]);
 export type ProjectNoteStatus = z.infer<typeof ProjectNoteStatus>;
 
 export const PROJECT_NOTE_STATUSES: ProjectNoteStatus[] = [
@@ -92,6 +98,7 @@ export const PROJECT_NOTE_STATUSES: ProjectNoteStatus[] = [
   "shaping",
   "promoted",
   "archived",
+  "dismissed",
 ];
 
 export const PROJECT_NOTE_STATUS_LABELS: Record<ProjectNoteStatus, string> = {
@@ -99,6 +106,7 @@ export const PROJECT_NOTE_STATUS_LABELS: Record<ProjectNoteStatus, string> = {
   shaping: "Shaping",
   promoted: "Promoted",
   archived: "Archived",
+  dismissed: "Dismissed",
 };
 
 /** The title and body limits shared by the editor, the commands and promotion. */
@@ -1104,6 +1112,41 @@ export const CommandPayloads = {
     status: z.enum(["backlog", "planned"]).default("backlog"),
   }),
   /**
+   * Create one planning ticket from an approved refinement proposal.
+   *
+   * `proposalId` is the planning action that was approved. It is recorded on
+   * the note→ticket link so the same proposal can never create two tickets,
+   * even if two windows race the approval.
+   */
+  "projectNote.refineCreate": z.object({
+    projectId: Id,
+    noteId: Id,
+    proposalId: Id,
+    title: z.string().trim().min(1, "A ticket title is required").max(MAX_PROJECT_NOTE_TITLE),
+    outcome: z.string().trim().min(1, "An outcome is required").max(MAX_PROJECT_NOTE_BODY),
+    boundaries: z.string().trim().min(1, "Boundaries are required").max(MAX_PROJECT_NOTE_BODY),
+    acceptanceCriteria: z
+      .string()
+      .trim()
+      .min(1, "Acceptance criteria are required")
+      .max(MAX_PROJECT_NOTE_BODY),
+    status: z.enum(["backlog", "planned"]).default("backlog"),
+  }),
+  /** Apply an update proposal to the ticket already linked to the note. */
+  "projectNote.refineUpdate": z.object({
+    projectId: Id,
+    noteId: Id,
+    taskId: Id,
+    title: z.string().trim().min(1, "A ticket title is required").max(MAX_PROJECT_NOTE_TITLE),
+    outcome: z.string().trim().min(1, "An outcome is required").max(MAX_PROJECT_NOTE_BODY),
+    boundaries: z.string().trim().min(1, "Boundaries are required").max(MAX_PROJECT_NOTE_BODY),
+    acceptanceCriteria: z
+      .string()
+      .trim()
+      .min(1, "Acceptance criteria are required")
+      .max(MAX_PROJECT_NOTE_BODY),
+  }),
+  /**
    * Create or update a project-scoped integration.
    *
    * `config` is deliberately open-ended: each provider driver validates the
@@ -1472,6 +1515,13 @@ export interface ProjectTaskOriginNote {
   status: ProjectNoteStatus;
 }
 
+/** One ticket a note produced; the note's backlink collection. */
+export interface ProjectNoteTicketLink {
+  id: string;
+  title: string;
+  status: ProjectTaskStatus;
+}
+
 /**
  * A rough note as the collection reads it.
  *
@@ -1485,16 +1535,21 @@ export interface ProjectNoteSummary {
   title: string;
   excerpt: string;
   status: ProjectNoteStatus;
+  /** The first ticket this note produced, kept for the single-link read model. */
   promotedTask: {
     id: string;
     title: string;
     status: ProjectTaskStatus;
   } | null;
+  /** Every ticket this note produced, newest last. */
+  producedTickets: ProjectNoteTicketLink[];
   revision: number;
   createdAt: string;
   updatedAt: string;
   promotedAt: string | null;
   archivedAt: string | null;
+  dismissedAt: string | null;
+  dismissedReason: string | null;
 }
 
 /** A rough note with everything the editor needs. */
@@ -1502,6 +1557,8 @@ export interface ProjectNoteView extends ProjectNoteSummary {
   body: string;
   /** The lifecycle state an archived note returns to on restore. */
   archivedFrom: "raw" | "shaping" | null;
+  /** The lifecycle state a dismissed note returns to on restore. */
+  dismissedFrom: "raw" | "shaping" | null;
   createdBy: string;
   updatedBy: string;
 }
