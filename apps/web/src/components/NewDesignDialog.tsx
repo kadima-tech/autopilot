@@ -29,13 +29,13 @@ export function NewDesignDialog({ state }: { state: UiState }) {
       onSubmit={event => { event.preventDefault(); if (!busy) void submit(); }}>
       <div className="modal-head"><span>New design</span><button type="button" className="icon-btn" aria-label="Close" disabled={busy} onClick={close}>×</button></div>
       <div className="modal-body">
-        <p className="hint">Start with the idea. Your design agent will frame the problem, explore directions, and turn your feedback into a spec and prototype.</p>
+        <p className="hint">Start with the idea. Your design agent will work out the brief with you, draw four visual designs, and hand the one you pick to engineering.</p>
         <label className="field"><span>Project</span><select value={projectId} onChange={e => setProjectId(e.target.value)} required>
           {state.projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
         </select></label>
         <label className="field"><span>Title</span><input autoFocus value={title} onChange={e => setTitle(e.target.value)} maxLength={300} placeholder="A clearer checkout experience" required /></label>
         <label className="field"><span>What would you like to design?</span><textarea rows={5} value={objective} onChange={e => setObjective(e.target.value)} placeholder="Describe the problem, who it affects, and what you want to improve. Rough notes are fine." /></label>
-        <p className="hint">Move the design ticket to In Progress when you’re ready to begin.</p>
+        <p className="hint">You’ll land in the Design studio. Use Start discovery there when you’re ready; the agent asks questions in the conversation.</p>
         {error ? <p className="banner" role="alert">{error}</p> : null}
       </div>
       <div className="modal-foot"><button type="button" className="btn" disabled={busy} onClick={close}>Cancel</button><button className="btn primary" disabled={busy || !projectId}>{busy ? "Creating…" : "Create design"}</button></div>

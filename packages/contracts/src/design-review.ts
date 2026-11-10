@@ -21,6 +21,30 @@ export const DESIGN_STAGE_LABELS: Record<DesignStage, string> = {
   handoff: "Handoff",
 };
 
+/**
+ * The three things a reviewer actually thinks about.
+ *
+ * The fixed stages stay in the control plane for history and tests, but the
+ * studio presents them as Discovery (brief + critique + directions), Designs
+ * (the four visual options) and Handoff. That keeps the visible flow small
+ * without inventing a second source of truth.
+ */
+export type DesignPhase = "discovery" | "designs" | "handoff";
+
+export const DESIGN_PHASES: DesignPhase[] = ["discovery", "designs", "handoff"];
+
+export const DESIGN_PHASE_LABELS: Record<DesignPhase, string> = {
+  discovery: "Discovery",
+  designs: "Designs",
+  handoff: "Handoff",
+};
+
+export function designPhaseForStage(stage: DesignStage): DesignPhase {
+  if (stage === "handoff") return "handoff";
+  if (stage === "directions" || stage === "spec") return "designs";
+  return "discovery";
+}
+
 export const DesignOutputMode = z.enum(["annotated-spec", "html-prototype", "generated-image"]);
 export type DesignOutputMode = z.infer<typeof DesignOutputMode>;
 
@@ -138,6 +162,24 @@ export interface DesignAnnotation {
   note: string;
 }
 
+/**
+ * One visual design the studio can show side by side with its siblings.
+ *
+ * A design direction is the decision-level description; a visual option is what
+ * the reviewer actually looks at. They share an id so choosing an option still
+ * records the chosen direction at G2. `html` is a self-contained preview the
+ * visualizer renders in a sandboxed frame; `body` is the readable fallback when
+ * a harness could not emit HTML.
+ */
+export interface DesignVisualOption {
+  id: string;
+  name: string;
+  summary: string;
+  html?: string;
+  body?: string;
+  annotations?: DesignAnnotation[];
+}
+
 export interface DesignArtifactImage {
   prompt: string;
   alt: string;
@@ -152,6 +194,8 @@ export interface DesignArtifact {
   title: string;
   body: string;
   directions?: DesignDirectionVariant[];
+  /** Concrete visual designs a reviewer can compare and choose from. */
+  options?: DesignVisualOption[];
   annotations?: DesignAnnotation[];
   image?: DesignArtifactImage;
   meta?: Record<string, unknown>;
@@ -225,6 +269,35 @@ export interface DesignReviewView extends DesignReviewSummary {
   handoffVersionId: string | null;
   lastError: string | null;
   executions?: DesignExecutionView[];
+  /** A chronological transcript derived from the immutable review record. */
+  conversation?: DesignConversationEntry[];
+  createdAt: string;
+}
+
+export type DesignConversationRole = "user" | "agent" | "system";
+export type DesignConversationKind =
+  | "brief"
+  | "message"
+  | "stage"
+  | "question"
+  | "gate"
+  | "handoff"
+  | "error";
+
+/**
+ * One row of the design studio transcript.
+ *
+ * Design has no separate chat database: the review record is the source of
+ * truth. User notes, artifacts, gate decisions and failures are projected into
+ * this shape so the conversation cannot drift from what was actually decided.
+ */
+export interface DesignConversationEntry {
+  id: string;
+  role: DesignConversationRole;
+  kind: DesignConversationKind;
+  body: string;
+  stage: DesignStage | null;
+  versionId: string | null;
   createdAt: string;
 }
 
@@ -287,10 +360,10 @@ Be adversarial about the idea, never about the person. Do not invent requirement
   },
   {
     id: "design-shotgun",
-    minimumDirections: 3,
+    minimumDirections: 4,
     name: "Design Shotgun",
     summary:
-      "Generate several materially different directions, compare them against the same criteria, then feed the comparison into the critique. Covers Directions and Critique; other stages use the built-in prompts.",
+      "Generate four materially different directions with visual previews, compare them against the same criteria, then feed the comparison into the critique. Covers Directions and Critique; other stages use the built-in prompts.",
     source: "reference",
     stages: ["directions", "critique"],
     modes: ["annotated-spec", "html-prototype"],
@@ -298,7 +371,7 @@ Be adversarial about the idea, never about the person. Do not invent requirement
     prompts: {
       directions: `You are running the Directions stage with the Design Shotgun reference pack.
 
-Produce three directions that differ in structure, not cosmetics:
+Produce exactly four directions that differ in structure, not cosmetics:
 - one that fits the existing surface with the fewest new concepts;
 - one that changes the interaction model;
 - one that changes who does the work or when the decision is made.
@@ -342,9 +415,9 @@ export const DEFAULT_DESIGN_PACK_ID = "discovery-shotgun";
 export const DESIGN_SKILL_PACKS: DesignSkillPack[] = [
   {
     id: DEFAULT_DESIGN_PACK_ID,
-    minimumDirections: 3,
+    minimumDirections: 4,
     name: "Elephant–Goldfish + Design Shotgun",
-    summary: "Frame the whole problem, challenge assumptions with fresh eyes, explore three structurally different directions, then specify the chosen design.",
+    summary: "Frame the whole problem, challenge assumptions with fresh eyes, then produce four materially different visual designs and hand the chosen one to engineering.",
     source: "reference",
     stages: ["brief", "critique", "directions", "spec"],
     modes: ["annotated-spec", "html-prototype"],
@@ -352,8 +425,10 @@ export const DESIGN_SKILL_PACKS: DesignSkillPack[] = [
     prompts: {
       brief: REFERENCE_DESIGN_SKILL_PACKS[0]!.prompts.brief!,
       critique: REFERENCE_DESIGN_SKILL_PACKS[0]!.prompts.critique!,
-      directions: REFERENCE_DESIGN_SKILL_PACKS[1]!.prompts.directions!,
-      spec: "Formalize the G2-selected direction as a complete design spec. Carry forward the Elephant–Goldfish constraints and critique, the Design Shotgun comparison, and the user's feedback. Include layout, interaction, all states, accessibility, acceptance criteria and explicit changes vs stays for iterations. Produce a self-contained prototype when the output mode is html-prototype.",
+      directions: `${REFERENCE_DESIGN_SKILL_PACKS[1]!.prompts.directions!}
+
+Return exactly four materially different design options, not three textual sketches. Each direction must also include an options entry with the same id, a name, a one-sentence summary and a self-contained HTML preview in the html field. The four previews must differ in layout and interaction model, not just colour. State the user question each option answers and any open question you could not settle yourself.`,
+      spec: "Formalize the G2-selected design option as the implementation spec. Carry forward the Elephant–Goldfish constraints and critique, the Design Shotgun comparison, and the user's feedback. Include layout, interaction, all states, accessibility, acceptance criteria and explicit changes vs stays for iterations. Produce a self-contained prototype when the output mode is html-prototype.",
     },
     reference: null,
   },
@@ -386,6 +461,14 @@ export const DesignArtifactSchema = z.object({
     tradeoffs: z.array(z.string().max(5000)).max(20),
     bestFor: z.string().min(1).max(5000),
   })).max(10).optional(),
+  options: z.array(z.object({
+    id: z.string().trim().min(1).max(100),
+    name: z.string().trim().min(1).max(300),
+    summary: z.string().min(1).max(5000),
+    html: z.string().max(2000000).optional(),
+    body: z.string().max(2000000).optional(),
+    annotations: z.array(z.object({ id: z.string().min(1).max(100), target: z.string().min(1).max(500), note: z.string().min(1).max(20000) })).max(100).optional(),
+  })).max(12).optional(),
   annotations: z.array(z.object({ id: z.string().min(1).max(100), target: z.string().min(1).max(500), note: z.string().min(1).max(20000) })).max(100).optional(),
 });
 
@@ -407,12 +490,12 @@ Produce the fixed Critique artifact: an adversarial read of the approved brief. 
 Mark each finding blocker / follow-up / answered-by-brief.`,
   directions: `Run the Directions stage.
 
-Produce the fixed Directions artifact with at least two materially different directions. Each direction names its premise, tradeoffs and best-fit situation. Finish with a comparison and a recommendation. G2 selects exactly one of these direction ids.`,
+Produce exactly four materially different design options for the brief you have already discussed. Each direction names its premise, tradeoffs and best-fit situation. Each option must include a self-contained HTML preview in the html field so the reviewer can see the design rather than read about it. Finish with a comparison and a recommendation. The reviewer picks one option, which hands it to engineering.`,
   spec: `Run the Spec stage.
 
-Produce the fixed Spec artifact for the G2-selected direction, in the review's chosen output mode. Include the layout/flow, states (empty, loading, error, long content), accessibility and keyboard behaviour, data/API changes, non-goals, and testable acceptance criteria.
+Produce the fixed Spec artifact for the design option the reviewer picked, in the review's chosen output mode. Prefer the selected option's own HTML as the spec body when the output mode is html-prototype. Include the layout/flow, states (empty, loading, error, long content), accessibility and keyboard behaviour, data/API changes, non-goals, and testable acceptance criteria.
 
-G3 approves and pins this exact version. Later drafts never replace the pinned version used by handoff.`,
+The reviewer's pick pins this exact version. Later drafts never replace the pinned version used by handoff.`,
   handoff: `Run the Handoff stage.
 
 Produce the fixed Handoff artifact for the G3-approved pinned spec: the pinned version id, the chosen direction, the scope delivered by the implementation ticket, acceptance criteria, and explicit follow-ups that are out of scope.

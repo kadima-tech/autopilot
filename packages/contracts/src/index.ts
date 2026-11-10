@@ -1094,6 +1094,31 @@ export const CommandPayloads = {
     harness: z.string().trim().min(1).optional(),
     notes: z.string().max(20000).default(""),
   }),
+  /**
+   * Reply to the design agent from the studio.
+   *
+   * The reply becomes the notes for the next runnable stage, so an answer
+   * during discovery refines the brief/critique, and an answer while the four
+   * designs are pending produces a new, informed set of options.
+   */
+  "design.message.send": z.object({
+    reviewId: Id,
+    text: z.string().trim().min(1, "Write a message first").max(20000),
+    harness: z.string().trim().min(1).optional(),
+    model: z.string().trim().max(200).optional(),
+  }),
+  /**
+   * Finalize the design step by choosing one of the visual options.
+   *
+   * This records G2 for the option, compiles the spec from it and pins the
+   * spec into handoff in one human action. The implementation ticket is the
+   * only thing created; no worker starts.
+   */
+  "design.design.pick": z.object({
+    reviewId: Id,
+    optionId: z.string().trim().min(1),
+    note: z.string().max(4000).default(""),
+  }),
   "app.settings.update": z.object({
     autoUpdate: z.boolean().optional(),
   }),

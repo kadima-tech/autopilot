@@ -54,7 +54,9 @@ import {
 } from "./github";
 import {
   decideDesignGate,
+  pickDesignOption,
   runDesignStage,
+  sendDesignMessage,
   startDesignReview,
   startDesignTicket,
 } from "./design-review";
@@ -262,6 +264,22 @@ export class CommandService {
             this.projectsChanged();
           }
           return { ok: true, result: { review: run.review, version: run.version } };
+        }
+        case "design.message.send": {
+          const sent = await sendDesignMessage(this.db, input.payload, this.designExecution);
+          if (!sent.ok) return { ok: false, error: sent.error };
+          if (sent.contactedBoard) {
+            this.boardChanged();
+            this.projectsChanged();
+          }
+          return { ok: true, result: { review: sent.review, version: sent.version } };
+        }
+        case "design.design.pick": {
+          const picked = await pickDesignOption(this.db, input.payload, actorId);
+          if (!picked.ok) return { ok: false, error: picked.error };
+          this.boardChanged();
+          this.projectsChanged();
+          return { ok: true, result: { review: picked.review } };
         }
         case "design.gate.decide": {
           const decided = await decideDesignGate(this.db, input.payload, actorId);
