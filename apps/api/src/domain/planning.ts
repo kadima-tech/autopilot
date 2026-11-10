@@ -720,14 +720,8 @@ export class PlanningService {
       });
       actionIds.push(actionId);
     }
-    const first = actionIds[0];
-    if (first) {
-      await this.event(c, t.id, "panel.focus", {
-        panel: "decision",
-        actionId: first,
-        reason: "Review the refinement proposals. No ticket is created until you approve one.",
-      });
-    }
+    // Refinement proposals render inline in the transcript; do not steal the
+    // right-hand decision panel for a second, panel-shaped copy.
     await refreshRefinementSessionState(this.db, session.id);
     this.changed(projectId, String(c.id));
     return {

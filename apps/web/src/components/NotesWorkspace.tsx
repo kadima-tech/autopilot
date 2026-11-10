@@ -3,7 +3,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type FormEvent,
   type KeyboardEvent,
 } from "react";
 import {
@@ -88,7 +87,6 @@ export function NotesWorkspace({
   const [conflict, setConflict] = useState<string | null>(null);
   const [preview, setPreview] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [promoteOpen, setPromoteOpen] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
   const [refineSelection, setRefineSelection] = useState<Set<string>>(new Set());
 
@@ -418,17 +416,6 @@ export function NotesWorkspace({
     } finally {
       setBusy(false);
     }
-  };
-
-  const openPromote = async () => {
-    if (!(await flush())) return;
-    if (!noteRef.current) return;
-    if (!draftRef.current.title.trim()) {
-      setError("Give the note a title before promoting it.");
-      titleRef.current?.focus();
-      return;
-    }
-    setPromoteOpen(true);
   };
 
   const discuss = () => {
@@ -819,9 +806,7 @@ export function NotesWorkspace({
                 </button>
               ) : null}
               {note?.status === "shaping" ? (
-                <button className="btn tiny primary" disabled={busy || saving} onClick={() => void openPromote()}>
-                  Promote to ticket
-                </button>
+                <span className="hint">Tickets are created from the inline PM refinement session.</span>
               ) : null}
               <button className="btn tiny" disabled={busy || saving} onClick={() => void archive()}>
                 <I.IconArchive size={11} /> Archive
@@ -844,22 +829,6 @@ export function NotesWorkspace({
         )}
       </section>
 
-      {promoteOpen && note ? (
-        <PromoteNoteDialog
-          note={note}
-          projectId={projectId}
-          onClose={() => setPromoteOpen(false)}
-          onPromoted={(view) => {
-            applyNote(view);
-            setPromoteOpen(false);
-            setBanner(
-              `Promoted to ${view.promotedTask?.title ?? "a planning ticket"}.`,
-            );
-            void loadList();
-            void store.refreshProjectTasks();
-          }}
-        />
-      ) : null}
     </div>
   );
 }
@@ -872,141 +841,6 @@ function maxLengthSummary(title: string, body: string): string {
     return `${body.length}/${MAX_PROJECT_NOTE_BODY} body`;
   }
   return `${body.trim() ? body.trim().split(/\s+/).length : 0} words`;
-}
-
-function PromoteNoteDialog({
-  note,
-  projectId,
-  onClose,
-  onPromoted,
-}: {
-  note: ProjectNoteView;
-  projectId: string;
-  onClose: () => void;
-  onPromoted: (note: ProjectNoteView) => void;
-}) {
-  const [title, setTitle] = useState(note.title);
-  const [objective, setObjective] = useState(note.body);
-  const [status, setStatus] = useState<"backlog" | "planned">("backlog");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const response = await postCommand("projectNote.promote", {
-        projectId,
-        noteId: note.id,
-        expectedRevision: note.revision,
-        title,
-        objective,
-        status,
-      });
-      if (!response.ok) {
-        setError(response.error ?? "The note could not be promoted.");
-        return;
-      }
-      const view = response.result?.note as ProjectNoteView | undefined;
-      if (!view) {
-        setError("The ticket was created but the note could not be read back.");
-        return;
-      }
-      onPromoted(view);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div
-      className="overlay"
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && !busy) onClose();
-      }}
-    >
-      <form
-        className="modal notes-promote-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Promote note to ticket"
-        onSubmit={submit}
-      >
-        <div className="modal-head">
-          Promote note to ticket
-          <button type="button" className="icon-btn" aria-label="Close promotion dialog" onClick={onClose} disabled={busy}>
-            ×
-          </button>
-        </div>
-        <div className="modal-body">
-          <p className="notes-promote-source">
-            From note: <strong>{noteDisplayTitle(note)}</strong>{" "}
-            <span className={`pill note-${note.status}`}>{PROJECT_NOTE_STATUS_LABELS[note.status]}</span>
-          </p>
-          <label className="field">
-            <span>Ticket title</span>
-            <input
-              autoFocus
-              value={title}
-              maxLength={MAX_PROJECT_NOTE_TITLE}
-              onChange={(event) => setTitle(event.target.value)}
-              required
-            />
-          </label>
-          <label className="field">
-            <span>Objective</span>
-            <textarea
-              rows={10}
-              value={objective}
-              maxLength={MAX_PROJECT_NOTE_BODY}
-              onChange={(event) => setObjective(event.target.value)}
-            />
-          </label>
-          <fieldset className="notes-promote-column">
-            <legend>Column</legend>
-            <label>
-              <input
-                type="radio"
-                name="promote-column"
-                checked={status === "backlog"}
-                onChange={() => setStatus("backlog")}
-              />
-              Backlog
-            </label>
-            <label>
-              <input
-                type="radio"
-                name="promote-column"
-                checked={status === "planned"}
-                onChange={() => setStatus("planned")}
-              />
-              Planned
-            </label>
-          </fieldset>
-          <p className="hint">
-            Creates one feature ticket. It does not start a worker or open a PM conversation.
-          </p>
-          {error ? (
-            <p className="error-text" role="alert">
-              {error}
-            </p>
-          ) : null}
-        </div>
-        <div className="modal-foot">
-          <button type="button" className="btn" onClick={onClose} disabled={busy}>
-            Cancel
-          </button>
-          <button type="submit" className="btn primary" disabled={busy || !title.trim()}>
-            {busy ? "Promoting…" : "Promote to ticket"}
-          </button>
-        </div>
-      </form>
-    </div>
-  );
 }
 
 // Re-exported so the quote contract is easy to inspect beside the component.

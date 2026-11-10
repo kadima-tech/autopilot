@@ -184,6 +184,45 @@ test("the collection hides archived notes until the Archived filter is selected"
   }
 });
 
+test("a shaping note refines through the inline PM chat, not a promotion modal", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const shaping = note({ id: "pnote_shaping", status: "shaping", title: "Shape this" });
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/notes?")) return response({ notes: [shaping] });
+    if (url.endsWith("/notes/pnote_shaping")) return response({ note: shaping });
+    throw new Error(`unexpected fetch ${url}`);
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const refined: Array<Array<{ id: string; title: string }>> = [];
+  const workspace = mount(
+    createElement(NotesWorkspace, {
+      state: state(),
+      projectId: "p1",
+      initialNoteId: shaping.id,
+      onDiscuss: () => undefined,
+      onRefine: (notes: Array<{ id: string; title: string }>) => refined.push(notes),
+    }),
+  );
+  try {
+    await workspace.render();
+    await settle(260);
+    assert.equal(workspace.host.querySelector('[role="dialog"]'), null);
+    assert.doesNotMatch(workspace.host.textContent ?? "", /Promote to ticket/);
+    assert.match(
+      workspace.host.textContent ?? "",
+      /Tickets are created from the inline PM refinement session\./,
+    );
+    await act(async () => button(workspace.host, "Refine with PM").click());
+    assert.deepEqual(refined, [[{ id: shaping.id, title: shaping.title }]]);
+  } finally {
+    await workspace.unmount();
+  }
+});
+
 test("a multi-note selection starts the existing PM composer with the notes named", async (t) => {
   const originalFetch = globalThis.fetch;
   const first = note({ id: "pnote_1", title: "First idea" });

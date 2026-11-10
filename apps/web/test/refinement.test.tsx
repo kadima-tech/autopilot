@@ -86,6 +86,8 @@ test("a refinement session renders note states and one card per ticket proposal"
     }),
   );
   assert.match(html, /Refinement session/);
+  assert.doesNotMatch(html, /role="dialog"|aria-modal/);
+  assert.match(html, /aria-label="Note refinement session"/);
   assert.match(html, /Onboarding idea/);
   assert.match(html, /Ship onboarding/);
   assert.match(html, /Explain first run/);
