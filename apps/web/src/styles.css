@@ -4214,3 +4214,10 @@ a.pr-link:hover { text-decoration: underline; }
   .notes-editor-body, .notes-readonly-body { padding-left: 14px; padding-right: 14px; }
   .notes-editor-foot { padding-left: 14px; padding-right: 14px; }
 }
+
+.offline-banner {
+  margin: 8px 12px 0;
+  border-color: var(--amber);
+  color: var(--text);
+}
+.offline-banner strong { color: var(--amber); }

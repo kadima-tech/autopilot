@@ -12,16 +12,59 @@ export function attachmentUrl(id: string): string {
   return `/api/attachments/${encodeURIComponent(id)}`;
 }
 
+/**
+ * What to tell the user when a request never produced a usable answer.
+ *
+ * A dead control plane used to surface whatever the browser's fetch or JSON
+ * parser said — WebKit's "The string did not match the expected pattern." for a
+ * truncated body — which reads like a validation bug rather than "the server is
+ * gone". The message is the product here: it has to name the actual situation.
+ */
+export function controlPlaneFailure(detail: { status?: number; unreachable?: boolean } = {}): string {
+  if (detail.unreachable) {
+    return "Autopilot's control plane is not responding. It may have crashed or be restarting — reconnecting automatically.";
+  }
+  if (detail.status && detail.status >= 500) {
+    return `Autopilot's control plane failed while handling this request (HTTP ${detail.status}). Check the terminal for the server error.`;
+  }
+  return "Autopilot's control plane returned a response this app could not read.";
+}
+
+async function readJson<T>(res: Response): Promise<T | null> {
+  // Read the body as text so a non-JSON error page (a proxy, a crash page) is
+  // reported as such instead of as a parse exception.
+  if (typeof (res as { text?: unknown }).text === "function") {
+    const text = await res.text().catch(() => "");
+    if (!text) return null;
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      return null;
+    }
+  }
+  // Response-shaped stubs (tests) may only implement json().
+  if (typeof (res as { json?: unknown }).json === "function") {
+    return (await res.json().catch(() => null)) as T | null;
+  }
+  return null;
+}
+
 export async function postCommand(type: string, payload: unknown): Promise<{ ok: boolean; result?: any; error?: string }> {
-  const res = await fetch("/api/commands", {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-idempotency-key": crypto.randomUUID(),
-    },
-    body: JSON.stringify({ type, payload }),
-  });
-  const json = await res.json().catch(() => ({ ok: false, error: "invalid response" }));
+  let res: Response;
+  try {
+    res = await fetch("/api/commands", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-idempotency-key": crypto.randomUUID(),
+      },
+      body: JSON.stringify({ type, payload }),
+    });
+  } catch {
+    return { ok: false, error: controlPlaneFailure({ unreachable: true }) };
+  }
+  const json = await readJson<{ ok: boolean; result?: any; error?: string }>(res);
+  if (!json) return { ok: false, error: controlPlaneFailure({ status: res.status }) };
   return json;
 }
 
