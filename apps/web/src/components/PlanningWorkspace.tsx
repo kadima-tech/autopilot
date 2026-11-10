@@ -15,6 +15,25 @@ import * as I from "./icons";
 
 const policyLabels: Record<PlanningSettings["autonomy"], string> = { review: "Review changes", board: "Manage board", delegate: "Delegate within limits" };
 const statusLabels: Record<string,string> = { backlog:"Backlog",planned:"Planned",in_progress:"In Progress",in_review:"In Review",done:"Done",cancelled:"Cancelled" };
+
+/**
+ * The design decision a proposal carries. It is shown before approval so the
+ * user decides on the ticket and its design pass in one gesture; older pending
+ * proposals without a recorded decision simply render nothing.
+ */
+function designDecisionForAction(action: PlanningAction["action"]): { decision: "required" | "not_required"; reason: string } | null {
+  if (action.kind !== "create_task" && action.kind !== "update_task" && action.kind !== "refine_note") return null;
+  if (!action.designDecision) return null;
+  return { decision: action.designDecision, reason: action.designReason ?? "" };
+}
+
+function DesignDecisionBadge({ action }: { action: PlanningAction["action"] }) {
+  const decision = designDecisionForAction(action);
+  if (!decision) return null;
+  return <p className="design-decision" data-design-decision={decision.decision}>
+    <strong>Design:</strong> {decision.decision === "required" ? "Required" : "Not required"} — {decision.reason}
+  </p>;
+}
 const conversationBase = (id: string) => `/api/planning/conversations/${encodeURIComponent(id)}`;
 type PlanningTab = "conversation" | "decisions" | "history" | "notes";
 const PLANNING_TABS: Array<{ value: PlanningTab; label: string }> = [
@@ -262,6 +281,7 @@ export function RefinementSessionCard({session,actions,busy,onDecide}:{session:N
             </div>
             {refinement?<>
               <p>{refinement.outcome}</p>
+              <DesignDecisionBadge action={refinement}/>
               <details><summary>Boundaries and acceptance criteria</summary><p><strong>Boundaries</strong></p><p>{refinement.boundaries}</p><p><strong>Acceptance criteria</strong></p><p>{refinement.acceptanceCriteria}</p></details>
             </>:null}
             {proposal.status==="pending"?<div className="row"><button className="btn tiny primary" disabled={busy} onClick={()=>decide("apply",[proposal.actionId])}>Approve proposal</button><button className="btn tiny" disabled={busy} onClick={()=>decide("dismiss",[proposal.actionId])}>Reject</button></div>:null}
@@ -284,7 +304,7 @@ export function RefinementSessionCard({session,actions,busy,onDecide}:{session:N
 export function ActionList({actions,selectedId,busy,onDecision,tasks=[]}:{actions:PlanningAction[];tasks?:{id:string;title:string}[];selectedId?:string;busy:boolean;onDecision:(action:PlanningAction,decision:"apply"|"dismiss")=>unknown}) {
   const ref=useRef<HTMLDivElement>(null);
   useEffect(()=>{if(selectedId)ref.current?.querySelector<HTMLElement>(`[data-action-id="${CSS.escape(selectedId)}"]`)?.scrollIntoView({block:"nearest"});},[selectedId]);
-  return <div className="planning-actions" ref={ref}>{!actions.length?<p className="hint">No proposed changes yet. Ask your project manager to prepare a plan.</p>:actions.map(action=><article key={action.id} data-action-id={action.id} data-focused={action.id===selectedId}><div className="row"><span className="tag">{action.action.kind.replaceAll("_"," ")}</span><span className="grow"/><span className="hint">{action.status}</span></div><strong>{"title" in action.action&&action.action.title?action.action.title:"taskId" in action.action?tasks.find(t=>t.id===(action.action as {taskId:string}).taskId)?.title??action.action.taskId:"Project change"}</strong><p>{action.reason}</p>{action.actor?<p className="hint">Requested by {action.actor.name} · external MCP client</p>:null}{"objective" in action.action&&action.action.objective?<details><summary>Objective</summary><Markdown text={action.action.objective}/></details>:null}{"outcome" in action.action&&action.action.outcome?<><p>{action.action.outcome}</p><details><summary>Boundaries and acceptance criteria</summary><p><strong>Boundaries</strong></p><p>{action.action.boundaries}</p><p><strong>Acceptance criteria</strong></p><p>{action.action.acceptanceCriteria}</p></details></>:null}{"status" in action.action&&action.action.status&&action.action.kind!=="refine_note"?<p className="hint">Move to {statusLabels[action.action.status]}</p>:null}{action.action.kind==="refine_note"?<p className="hint">Pending only: no ticket exists until you approve this proposal.</p>:null}{action.action.kind==="update_task"&&action.action.status==="in_progress"?<p className="hint">This board update does not start a worker.</p>:null}{action.status==="pending"?<div className="row"><button className="btn tiny primary" disabled={busy} onClick={()=>onDecision(action,"apply")}>{action.action.kind==="delegate"?"Approve worker start":action.action.kind==="refine_note"?(action.action.intent==="update"?"Update ticket":"Create ticket"):"Apply change"}</button><button className="btn tiny" disabled={busy} onClick={()=>onDecision(action,"dismiss")}>Dismiss</button></div>:null}{action.result?.error&&<p className="error-text">{String(action.result.error)}</p>}</article>)}</div>;
+  return <div className="planning-actions" ref={ref}>{!actions.length?<p className="hint">No proposed changes yet. Ask your project manager to prepare a plan.</p>:actions.map(action=><article key={action.id} data-action-id={action.id} data-focused={action.id===selectedId}><div className="row"><span className="tag">{action.action.kind.replaceAll("_"," ")}</span><span className="grow"/><span className="hint">{action.status}</span></div><strong>{"title" in action.action&&action.action.title?action.action.title:"taskId" in action.action?tasks.find(t=>t.id===(action.action as {taskId:string}).taskId)?.title??action.action.taskId:"Project change"}</strong><p>{action.reason}</p>{action.actor?<p className="hint">Requested by {action.actor.name} · external MCP client</p>:null}<DesignDecisionBadge action={action.action}/>{"objective" in action.action&&action.action.objective?<details><summary>Objective</summary><Markdown text={action.action.objective}/></details>:null}{"outcome" in action.action&&action.action.outcome?<><p>{action.action.outcome}</p><details><summary>Boundaries and acceptance criteria</summary><p><strong>Boundaries</strong></p><p>{action.action.boundaries}</p><p><strong>Acceptance criteria</strong></p><p>{action.action.acceptanceCriteria}</p></details></>:null}{"status" in action.action&&action.action.status&&action.action.kind!=="refine_note"?<p className="hint">Move to {statusLabels[action.action.status]}</p>:null}{action.action.kind==="refine_note"?<p className="hint">Pending only: no ticket exists until you approve this proposal.</p>:null}{action.action.kind==="update_task"&&action.action.status==="in_progress"?<p className="hint">This board update does not start a worker.</p>:null}{action.status==="pending"?<div className="row"><button className="btn tiny primary" disabled={busy} onClick={()=>onDecision(action,"apply")}>{action.action.kind==="delegate"?"Approve worker start":action.action.kind==="refine_note"?(action.action.intent==="update"?"Update ticket":"Create ticket"):"Apply change"}</button><button className="btn tiny" disabled={busy} onClick={()=>onDecision(action,"dismiss")}>Dismiss</button></div>:null}{action.result?.error&&<p className="error-text">{String(action.result.error)}</p>}</article>)}</div>;
 }
 
 export function PlanningContext({state,projectId,focus,tasks,actions,busy,onDecision,onFocus,onExpandBoard,plan}:{state:UiState;projectId:string;focus:PlanningFocus;tasks:ProjectTaskSummary[];actions:PlanningAction[];busy:boolean;onDecision:(a:PlanningAction,d:"apply"|"dismiss")=>unknown;onFocus:(focus:PlanningFocus)=>void;onExpandBoard:()=>void;plan:PlanningPlan|null}) {

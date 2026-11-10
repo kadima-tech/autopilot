@@ -8,6 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import { PGlite } from "@electric-sql/pglite";
+import { projectTaskDelivery } from "@autopilot/contracts";
 import { MIGRATIONS, SCHEMA } from "../db/schema";
 import type { Db } from "../db";
 import { CommandService } from "./commands";
@@ -15,7 +16,9 @@ import {
   claimGithubTask,
   githubIssueBranch,
   githubStateForStatus,
+  isGithubAuthError,
   listGithubRepositories,
+  mapGithubIntegration,
   parseGithubConfig,
   statusForGithubIssue,
   syncGithubIntegration,
@@ -99,6 +102,8 @@ async function startGithubStub(initial: {
   issues: StubIssue[];
   users?: StubUser[];
   perPageLimit?: number;
+  /** What the OAuth refresh endpoint returns; defaults to a working token. */
+  refreshedToken?: Record<string, unknown>;
 }) {
   const state = {
     issues: initial.issues.map((entry) => ({ ...entry })),
@@ -121,7 +126,11 @@ async function startGithubStub(initial: {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
     const raw = Buffer.concat(chunks).toString("utf8");
-    return raw ? (JSON.parse(raw) as Record<string, any>) : {};
+    if (!raw) return {};
+    if (String(req.headers["content-type"] ?? "").includes("application/x-www-form-urlencoded")) {
+      return Object.fromEntries(new URLSearchParams(raw));
+    }
+    return JSON.parse(raw) as Record<string, any>;
   };
 
   const server = createServer((req, res) => {
@@ -131,6 +140,17 @@ async function startGithubStub(initial: {
       const body = await readBody(req);
       state.requests.push({ method, path: url.pathname, authorization: req.headers.authorization ?? null, body });
 
+      if (method === "POST" && url.pathname === "/login/oauth/access_token") {
+        return send(res, 200, {
+          access_token: "ghp_test",
+          token_type: "bearer",
+          scope: "repo",
+          expires_in: 3600,
+          refresh_token: "ghr_new",
+          refresh_token_expires_in: 15_897_600,
+          ...(initial.refreshedToken ?? {}),
+        });
+      }
       if (req.headers.authorization !== "Bearer ghp_test") {
         return send(res, 401, { message: "Bad credentials" });
       }
@@ -450,6 +470,151 @@ test("sync imports issues, skips pull requests and excluded labels", async (t) =
     "Bearer ghp_test",
     "the token is sent as a bearer token",
   );
+});
+
+test("a rejected device-flow credential becomes an explicit, durable needs-reauthorization state", async (t) => {
+  const { db, client } = await makeDb();
+  const stub = await startGithubStub({ issues: [issue()] });
+  t.after(async () => {
+    await stub.close();
+    await client.close();
+  });
+  await seedIntegration(db, stub.url, {
+    token: "gho_revoked_secret",
+    tokenSource: "oauth",
+    oauthLogin: "octocat",
+    oauthConnectedAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  const result = await syncProjectIntegrations(db, "proj_1");
+  assert.equal(result.integrations.length, 0);
+  assert.match(result.errors.join(" "), /rejected the saved credential/i);
+
+  const row = await db.one<Record<string, any>>(
+    `select * from project_integrations where id = 'int_1'`,
+  );
+  assert.equal(row?.status.auth, "needs_reauth");
+  assert.equal(row?.status.state, "error");
+  assert.match(String(row?.status.authMessage), /Reconnect GitHub/);
+  assert.doesNotMatch(JSON.stringify(row?.status), /gho_revoked_secret/);
+  assert.equal(
+    row?.config.token,
+    "gho_revoked_secret",
+    "the rejected credential stays stored so the UI can explain and replace it",
+  );
+
+  const view = mapGithubIntegration(row!);
+  assert.equal(view.auth.state, "needs_reauth");
+  assert.match(view.auth.message ?? "", /Reconnect GitHub/);
+  assert.doesNotMatch(JSON.stringify(view), /gho_revoked_secret/);
+
+  const delivery = projectTaskDelivery({ externalSource: "github" }, [view]);
+  assert.equal(delivery.source, "platform");
+  assert.equal(delivery.needsReauthorization, true);
+  assert.match(delivery.reason ?? "", /needs reauthorization/i);
+  assert.doesNotMatch(JSON.stringify(delivery), /gho_revoked_secret/);
+
+  // Restart: the state comes from the row, not from process memory.
+  const restarted = mapGithubIntegration(
+    (await db.one<Record<string, any>>(`select * from project_integrations where id = 'int_1'`))!,
+  );
+  assert.equal(restarted.auth.state, "needs_reauth");
+});
+
+test("an expired OAuth token without a refresh token is never sent to GitHub", async (t) => {
+  const { db, client } = await makeDb();
+  t.after(async () => {
+    await client.close();
+  });
+  await seedIntegration(db, "http://127.0.0.1:9", {
+    token: "gho_expired_secret",
+    tokenSource: "oauth",
+    oauthLogin: "octocat",
+    oauthExpiresAt: new Date(Date.now() - 60_000).toISOString(),
+  });
+
+  let requests = 0;
+  const fetchImpl: GithubFetchLike = async () => {
+    requests += 1;
+    throw new Error("the expired token must not be sent");
+  };
+  await assert.rejects(
+    () => syncGithubIntegration(db, "int_1", { fetchImpl }),
+    /authorization has expired/i,
+  );
+  assert.equal(requests, 0, "an expired token is rejected before a request is made");
+
+  const row = await db.one<Record<string, any>>(
+    `select * from project_integrations where id = 'int_1'`,
+  );
+  assert.equal(row?.status.auth, "needs_reauth");
+  assert.equal(mapGithubIntegration(row!).auth.state, "needs_reauth");
+});
+
+test("an expiring OAuth token is renewed and persisted before the sync uses it", async (t) => {
+  const { db, client } = await makeDb();
+  const stub = await startGithubStub({ issues: [issue()] });
+  t.after(async () => {
+    await stub.close();
+    await client.close();
+  });
+  await seedIntegration(db, stub.url, {
+    token: "gho_expired_secret",
+    tokenSource: "oauth",
+    oauthLogin: "octocat",
+    oauthExpiresAt: new Date(Date.now() - 60_000).toISOString(),
+    oauthRefreshToken: "ghr_old_secret",
+    oauthRefreshTokenExpiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+  });
+
+  const fetchImpl = globalThis.fetch as unknown as GithubFetchLike;
+  const summary = await syncGithubIntegration(db, "int_1", {
+    fetchImpl,
+    env: { GITHUB_OAUTH_CLIENT_ID: "client_test" },
+  });
+  assert.equal(summary.imported, 1);
+
+  const refreshRequest = stub.state.requests.find(
+    (request) => request.method === "POST" && request.path === "/login/oauth/access_token",
+  );
+  assert.ok(refreshRequest, "the expiring token was refreshed");
+  assert.equal(refreshRequest!.body.grant_type, "refresh_token");
+  assert.equal(refreshRequest!.body.refresh_token, "ghr_old_secret");
+  assert.equal(refreshRequest!.body.client_id, "client_test");
+  assert.equal(
+    stub.state.requests.some((request) => request.authorization === "Bearer ghp_test"),
+    true,
+    "the refreshed token is what the issue API sees",
+  );
+
+  const row = await db.one<Record<string, any>>(
+    `select * from project_integrations where id = 'int_1'`,
+  );
+  assert.equal(row?.config.token, "ghp_test");
+  assert.equal(row?.config.oauthRefreshToken, "ghr_new");
+  assert.equal(row?.status.auth, "connected");
+  assert.ok(Date.parse(String(row?.config.oauthExpiresAt)) > Date.now());
+
+  // A later sync reuses the renewed credential instead of refreshing again.
+  const before = stub.state.requests.filter(
+    (request) => request.path === "/login/oauth/access_token",
+  ).length;
+  await syncGithubIntegration(db, "int_1", {
+    fetchImpl,
+    env: { GITHUB_OAUTH_CLIENT_ID: "client_test" },
+  });
+  const after = stub.state.requests.filter(
+    (request) => request.path === "/login/oauth/access_token",
+  ).length;
+  assert.equal(after, before, "a valid stored token survives a restart without another refresh");
+});
+
+test("GitHub auth messages redact token-shaped values", async () => {
+  const { githubReauthorizationMessage } = await import("./github");
+  const message = githubReauthorizationMessage("Bad credentials for gho_secret_token_123456");
+  assert.doesNotMatch(message, /gho_secret_token_123456/);
+  assert.match(message, /\[redacted\]/);
+  assert.match(message, /Reconnect GitHub/);
 });
 
 test("an inbound issue edit is applied within one sync", async (t) => {

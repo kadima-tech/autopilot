@@ -205,6 +205,15 @@ export interface EnsureDesignTicketResult {
   created?: boolean;
 }
 
+export interface EnsureDesignTicketOptions {
+  /**
+   * The caller already owns a transaction and passes its handle as `db`.
+   * Do not open a nested transaction; retries and partial failures must roll
+   * back with the caller's own approval write.
+   */
+  inTransaction?: boolean;
+}
+
 /**
  * Ensure exactly one design ticket (and its one review) exists for a feature.
  *
@@ -215,7 +224,10 @@ export interface EnsureDesignTicketResult {
 export async function ensureDesignTicket(
   db: Db,
   input: EnsureDesignTicketInput,
+  options: EnsureDesignTicketOptions = {},
 ): Promise<EnsureDesignTicketResult> {
+  const runTransaction = <T>(fn: (tx: Db) => Promise<T>): Promise<T> =>
+    options.inTransaction ? fn(db) : db.tx(fn);
   const feature = await db.one<Row>(`select * from project_tasks where id = $1`, [input.featureTaskId]);
   if (!feature) return { ok: false, error: "Unknown feature ticket" };
   if (String(feature.kind ?? "feature") === "design") {
@@ -264,7 +276,7 @@ export async function ensureDesignTicket(
     ]);
     if (!started) {
       const title = String(input.title ?? existing.title ?? `Design: ${feature.title}`).slice(0, 300);
-      await db.tx(async (tx) => {
+      await runTransaction(async (tx) => {
         await tx.rows(
           `update project_tasks
               set title = $2, objective = $3, design_intent = $4, design_mode = $5,
@@ -317,7 +329,7 @@ export async function ensureDesignTicket(
   const reviewId = newId("dreview");
   const title = String(input.title ?? `Design: ${feature.title}`).slice(0, 300);
   const sortOrder = await nextOrder(db, "backlog");
-  await db.tx(async (tx) => {
+  await runTransaction(async (tx) => {
     await tx.rows(
       `insert into project_tasks
          (id, project_id, title, objective, status, sort_order, kind, needs_design,

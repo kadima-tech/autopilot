@@ -192,6 +192,60 @@ test("the text filter also matches a task's workstream titles", () => {
   assert.match(html, /Ship onboarding/);
 });
 
+test("a GitHub auth failure on the board is labelled and offers the reconnect action", () => {
+  const reauthTask = task({
+    externalSource: "github",
+    externalIdentifier: "acme/web#42",
+    externalUrl: "https://github.com/acme/web/issues/42",
+    delivery: {
+      source: "platform",
+      label: "Platform",
+      provider: "github",
+      active: false,
+      reason:
+        "GitHub Issues needs reauthorization before it can sync tickets. The Autopilot board is the source of truth until then.",
+      needsReauthorization: true,
+    },
+  });
+  const projects = [
+    {
+      id: "p1",
+      name: "Notes API",
+      slug: "notes-api",
+      integrations: [
+        {
+          id: "int_github",
+          projectId: "p1",
+          provider: "github",
+          name: "GitHub Issues",
+          enabled: true,
+          config: { hasToken: true, repository: "acme/web", oauthAvailable: true },
+          configured: true,
+          auth: {
+            state: "needs_reauth",
+            message:
+              "GitHub rejected the saved credential. Reconnect GitHub to authorize this project again.",
+            reconnectable: true,
+          },
+          status: { state: "error", message: "GitHub rejected the saved credential." },
+          lastSyncedAt: null,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+      ],
+    },
+  ] as unknown as UiState["projects"];
+
+  const html = renderToStaticMarkup(
+    createElement(ProjectTaskBoard, {
+      state: state({ projects, projectTasks: [reauthTask] }),
+    }),
+  );
+  assert.match(html, /GitHub auth needed/);
+  assert.match(html, /needs reauthorization before it can sync tickets/);
+  assert.doesNotMatch(html, /gho_|ghp_|ghr_/);
+});
+
 test("a feature blocked by an unapproved design is hidden by default and counted", () => {
   const blocked = task({
     id: "ptask_blocked",

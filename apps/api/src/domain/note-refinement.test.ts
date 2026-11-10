@@ -72,6 +72,8 @@ const proposal = (noteId: string, title: string, overrides: Record<string, unkno
   boundaries: `${title} boundaries`,
   acceptanceCriteria: `${title} acceptance`,
   status: "backlog",
+  designDecision: "not_required",
+  designReason: `${title} does not need a new design surface`,
   ...overrides,
 });
 
@@ -113,6 +115,11 @@ test("a single note becomes one pending high-level proposal and only approval cr
   assert.match(task.objective, /## Outcome\nShip onboarding outcome/);
   assert.match(task.objective, /## Boundaries\nShip onboarding boundaries/);
   assert.match(task.objective, /## Acceptance criteria\nShip onboarding acceptance/);
+  assert.match(task.objective, /## Design decision\n\nNot required/);
+  assert.match(task.objective, /does not need a new design surface/);
+  assert.equal(task.needsDesign, false);
+  assert.equal(task.designTicket, null);
+  assert.equal(task.designBlock, null);
   assert.doesNotMatch(task.objective, /implementation/i);
   assert.deepEqual(task.originNote && { id: task.originNote.id, status: task.originNote.status }, {
     id: note.id,
@@ -395,4 +402,118 @@ test("the last deleted ticket returns a promoted note to shaping while other lin
   assert.equal(reverted.status, "shaping");
   assert.deepEqual(reverted.producedTickets, []);
   assert.equal(reverted.promotedAt, null);
+});
+
+
+test("a design-needed refinement proposal creates one linked design ticket and blocks engineering until approval", async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const note = await f.createNote("Checkout design", "Rework the checkout surface.");
+  const started = await f.refine({ operation: "start", noteIds: [note.id] });
+  const proposed = await f.refine({
+    operation: "propose",
+    sessionId: started.session.id,
+    proposals: [
+      proposal(note.id, "Rework checkout", {
+        designDecision: "required",
+        designReason: "The checkout flow needs a reviewed screen before implementation.",
+      }),
+    ],
+  });
+  const pending = await f.service.detail(f.conversation.id);
+  const action = pending.actions.find((entry) => entry.id === proposed.actionIds[0]);
+  assert.equal(action?.action.kind, "refine_note");
+  assert.equal((action?.action as any).designDecision, "required");
+  assert.match(String((action?.action as any).designReason), /reviewed screen/);
+
+  const applied = await f.service.applyAction(proposed.actionIds[0]);
+  assert.equal(applied.ok, true, (applied as { error?: string }).error);
+  const feature = (applied.result as any).task as ProjectTaskView;
+  assert.equal(feature.needsDesign, true);
+  assert.ok(feature.designTicket, "the feature carries its linked design ticket");
+  assert.ok(feature.designBlock, "the feature is blocked by the unapproved design");
+  assert.match(String(feature.designBlock?.designTaskTitle), /Design: Rework checkout/);
+  assert.match(feature.objective, /## Design decision\n\nRequired/);
+  assert.match(feature.objective, /reviewed screen/);
+
+  const designRows = await f.db.rows<any>(
+    `select id, status, design_for_task_id from project_tasks where kind = 'design'`,
+  );
+  assert.equal(designRows.length, 1, "exactly one design ticket exists for the feature");
+  assert.equal(designRows[0].design_for_task_id, feature.id);
+  const review = await f.db.one<any>(
+    `select status, stage, pinned_spec_version_id from design_reviews where design_for_task_id = $1`,
+    [feature.id],
+  );
+  assert.equal(review?.status, "in_progress");
+  assert.equal(review?.stage, "brief");
+  assert.equal(review?.pinned_spec_version_id, null, "the PM never pins or approves design");
+  assert.equal(
+    Number((await f.db.one<any>(`select count(*)::int as n from design_gate_decisions`))?.n ?? 0),
+    0,
+  );
+
+  // A repeated approval is idempotent at the proposal boundary and cannot
+  // duplicate the design ticket.
+  await f.service.applyAction(proposed.actionIds[0]);
+  assert.equal(
+    Number((await f.db.one<any>(`select count(*)::int as n from project_tasks where kind = 'design'`))?.n ?? 0),
+    1,
+  );
+
+  // Human design approval unblocks engineering without inventing a new ticket.
+  await f.db.rows(
+    `update design_reviews set status = 'approved', stage = 'spec' where design_for_task_id = $1`,
+    [feature.id],
+  );
+  const approved = (await getProjectTaskView(f.db, feature.id))!;
+  assert.equal(approved.designBlock, null);
+  assert.equal(
+    Number((await f.db.one<any>(`select count(*)::int as n from project_tasks where kind = 'design'`))?.n ?? 0),
+    1,
+    "approval reuses the existing design ticket",
+  );
+});
+
+test("an existing feature that lacks a design pass can be given one by an update proposal", async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const note = await f.createNote("Checkout polish", "Polish the checkout flow.");
+  const started = await f.refine({ operation: "start", noteIds: [note.id] });
+  const created = await f.refine({
+    operation: "propose",
+    sessionId: started.session.id,
+    proposals: [proposal(note.id, "Polish checkout")],
+  });
+  const applied = await f.service.applyAction(created.actionIds[0]);
+  assert.equal(applied.ok, true, (applied as { error?: string }).error);
+  const feature = (applied.result as any).task as ProjectTaskView;
+  assert.equal(feature.designTicket, null);
+  assert.equal(feature.designBlock, null);
+
+  const again = await f.refine({ operation: "start", noteIds: [note.id] });
+  const update = await f.refine({
+    operation: "propose",
+    sessionId: again.session.id,
+    proposals: [
+      proposal(note.id, "Polish checkout", {
+        intent: "update",
+        targetTaskId: feature.id,
+        designDecision: "required",
+        designReason: "The polish changes the visible checkout screen.",
+      }),
+    ],
+  });
+  const updated = await f.service.applyAction(update.actionIds[0]);
+  assert.equal(updated.ok, true, (updated as { error?: string }).error);
+  const refreshed = (updated.result as any).task as ProjectTaskView;
+  assert.equal(refreshed.id, feature.id);
+  assert.equal(refreshed.needsDesign, true);
+  assert.ok(refreshed.designTicket);
+  assert.ok(refreshed.designBlock);
+  assert.match(refreshed.objective, /## Design decision\n\nRequired/);
+  assert.equal(
+    Number((await f.db.one<any>(`select count(*)::int as n from project_tasks where kind = 'design'`))?.n ?? 0),
+    1,
+  );
 });

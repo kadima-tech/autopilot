@@ -76,3 +76,12 @@ test('History describes a superseded proposal without making it actionable',()=>
  assert.equal(entry?.title,'Superseded · Start worker for Connect GitHub Issues');
  assert.match(entry?.description??'',/newer worker-start proposal/);
 });
+
+test('a planning action shows its design decision and reason before approval',()=>{
+ const action:PlanningAction={id:'d',conversationId:'c',action:{kind:'create_task',title:'Checkout screen',objective:'Rework checkout.',status:'backlog',designDecision:'required',designReason:'The screen needs a reviewed design before engineering.'},status:'pending',reason:'One independently valuable outcome',result:null,createdAt:''};
+ const html=renderToStaticMarkup(createElement(ActionList,{actions:[action],busy:false,onDecision:()=>{}}));
+ assert.match(html,/Design:/);
+ assert.match(html,/Required/);
+ assert.match(html,/reviewed design before engineering/);
+ assert.match(html,/Create task|create task/);
+});

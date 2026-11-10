@@ -40,6 +40,7 @@ function integration(overrides: Partial<ProjectIntegrationView> = {}): ProjectIn
     enabled: true,
     config: { repository: "acme/web" },
     configured: true,
+    auth: { state: "connected", message: null, reconnectable: false },
     status: { state: "ok", message: null },
     lastSyncedAt: now,
     createdAt: now,
@@ -165,6 +166,24 @@ test("a working tracker owns delivery, and an unusable one falls back to the pla
     assert.equal(delivery.active, false);
     assert.match(delivery.reason ?? "", /Autopilot board is the source of truth/);
   }
+});
+
+test("a credential that needs reauthorization says so and offers repair, not a generic failure", () => {
+  const reauth = integration({
+    auth: {
+      state: "needs_reauth",
+      message: "GitHub rejected the saved credential. Reconnect GitHub to authorize this project again.",
+      reconnectable: true,
+    },
+    status: { state: "error", message: "Bad credentials" },
+  });
+  const delivery = projectTaskDelivery({ externalSource: "github" }, [reauth]);
+  assert.equal(delivery.source, "platform");
+  assert.equal(delivery.active, false);
+  assert.equal(delivery.needsReauthorization, true);
+  assert.match(delivery.reason ?? "", /needs reauthorization/i);
+  assert.match(delivery.reason ?? "", /Reconnect GitHub/);
+  assert.doesNotMatch(delivery.reason ?? "", /Bad credentials/);
 });
 
 test("a local card stays on the platform until a tracker adopts it", () => {
