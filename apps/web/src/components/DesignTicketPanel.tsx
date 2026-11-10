@@ -16,7 +16,7 @@ export function DesignTicketPanel({ task }: { task: ProjectTaskView }) {
     <div className="task-page-panel-head"><span>Design run</span><span className="tag board-kind design">Design ticket</span></div>
     <p>{task.design ? DESIGN_STAGE_LABELS[task.design.stage] : "Ready to design"}
       {task.design?.awaitingGate ? ` · ${task.design.awaitingGate.toUpperCase()} pending` : ""}</p>
-    <p className="hint">Move to In Progress to start. Review outputs, history and feedback in Design.</p>
+    <p className="hint">Open Design to talk the brief through with the agent, review the four visual designs and pick one to hand off.</p>
     <button className="btn primary" onClick={() => store.openDesignTask(task.id)}>Open in Design <I.IconArrowRight size={12} /></button>
   </section>;
 }

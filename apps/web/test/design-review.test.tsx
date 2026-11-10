@@ -190,18 +190,60 @@ function reviewFixture(): DesignReviewView {
   };
 }
 
-test("Design renders the latest output inline with version comparison and feedback, with activity collapsed", () => {
-  const html = renderToStaticMarkup(createElement(DesignReview, { reviewId: "review", initialReview: reviewFixture() }));
-  assert.match(html, /Checkout iteration 2/);
-  assert.match(html, /aria-label="Artifact version"/);
-  assert.match(html, /aria-label="Compare with version"/);
-  assert.match(html, /Your feedback on v2/);
-  assert.match(html, /Output history/);
-  assert.match(html, /Make the summary clearer/);
-  assert.match(html, /sandbox="allow-scripts"/);
-  assert.match(html, /connect-src/);
-  assert.match(html, /<details class="design-activity-card"><summary>/);
-  assert.doesNotMatch(html, /overlay|role="dialog"/);
+function directionsVersion() {
+  const directions = ["surface", "guided", "ticket", "conversation"].map((id, index) => ({
+    id, name: `Direction ${index + 1}`,
+    summary: `Explore ${id}`, tradeoffs: ["Requires a usability test"],
+    bestFor: "Design reviewers",
+  }));
+  return {
+    id: "directions_1", reviewId: "review", stage: "directions" as const, version: 1,
+    artifact: {
+      kind: "directions" as const, format: "markdown" as const, title: "Designs — Checkout", body: "# Designs",
+      directions,
+      options: directions.map((direction) => ({
+        id: direction.id, name: direction.name, summary: direction.summary,
+        html: `<!doctype html><h1>${direction.name}</h1>`,
+      })),
+    },
+    mode: "html-prototype" as const, packId: "discovery-shotgun", harness: "claude", harnessReason: "Project default",
+    generator: "harness-v2", prompt: "Draw four designs", notes: "",
+    status: "draft" as const, approvedAt: null, approvedBy: null, createdAt: "2026-11-09T09:00:00Z",
+  };
+}
+
+test("Design shows a conversation and a separate four-design review tab", () => {
+  const before = store.getSnapshot();
+  try {
+    store.set({ designTab: "conversation" });
+    const conversation = renderToStaticMarkup(createElement(DesignReview, { reviewId: "review", initialReview: reviewFixture() }));
+    assert.match(conversation, /Design conversation/);
+    assert.match(conversation, /Make the summary clearer/);
+    assert.match(conversation, /aria-label="Message the design agent"/);
+    assert.match(conversation, /Approve &amp; hand off/);
+    assert.match(conversation, /Conversation/);
+    assert.match(conversation, /Designs/);
+    assert.doesNotMatch(conversation, /role="dialog"/);
+
+    const review = reviewFixture();
+    const directions = directionsVersion();
+    review.stageVersions.directions = [directions];
+    review.stageVersions.spec = [];
+    review.versions = [directions];
+    review.awaitingGate = "g2";
+    review.nextStage = "directions";
+    review.chosenDirectionId = null;
+    review.chosenDirectionVersionId = null;
+    store.set({ designTab: "designs" });
+    const designs = renderToStaticMarkup(createElement(DesignReview, { reviewId: "review", initialReview: review }));
+    assert.match(designs, /Design options/);
+    assert.equal((designs.match(/Choose this design/g) ?? []).length, 4);
+    assert.equal((designs.match(/sandbox="allow-scripts"/g) ?? []).length, 4);
+    assert.match(designs, /Reference in chat/);
+    assert.match(designs, /connect-src/);
+  } finally {
+    store.set(before);
+  }
 });
 
 test("the initial output stays on the last produced artifact while the next stage is pending", () => {

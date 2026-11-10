@@ -202,6 +202,11 @@ export interface UiState {
   designTaskId?: string | null;
   designNew?: boolean;
   designVersion?: number;
+  /** Conversation vs. the visual design review inside the design studio. */
+  designTab?: "conversation" | "designs";
+  /** Harness and model chosen for the next design agent turn. */
+  designHarness?: string;
+  designModel?: string;
   planningVersion?: number;
   selectedId: string | null;
   projectId: string | "all";
@@ -258,6 +263,9 @@ const initial: UiState = {
   providers: [],
   connection: "connecting",
   view: "workspace",
+  designTab: "conversation",
+  designHarness: "",
+  designModel: "",
   selectedId: null,
   projectId: "all",
   projectFilters: loadProjectFilters(),
@@ -574,7 +582,7 @@ export class Store {
   openDesignTask(id: string) {
     const task = this.projectTask(id);
     this.set({ view: "design", designTaskId: id, projectTaskDetailId: null,
-      projectTaskEditId: null, projectTaskNew: false,
+      projectTaskEditId: null, projectTaskNew: false, designTab: "conversation",
       ...(task && this.state.projectId !== "all" ? { projectId: task.projectId } : {}),
     });
     void this.refreshProjectTasks();

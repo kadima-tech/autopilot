@@ -454,3 +454,80 @@ test("a stage dispatches the operator's model, or none at all", async () => {
   assert.equal(unqualified.ok, false);
   assert.match(unqualified.error ?? "", /qualified by its harness/);
 });
+
+test("discovery produces four visual designs and a studio transcript", async (t) => {
+  const { db, client } = await makeDb();
+  t.after(async () => client.close());
+  await seed(db, { withTask: true });
+  const commands = service(db);
+
+  const review = reviewOf(await start(commands, { mode: "html-prototype" }));
+  const brief = versionOf(await run(commands, review.id, "brief"));
+  reviewOf(await gate(commands, review.id, "g1", brief.id));
+  versionOf(await run(commands, review.id, "critique"));
+  const directions = versionOf(await run(commands, review.id, "directions"));
+
+  assert.equal(directions.artifact.directions?.length, 4);
+  assert.equal(directions.artifact.options?.length, 4);
+  assert.ok(directions.artifact.options?.every((option: any) => typeof option.html === "string" && option.html.length > 0));
+
+  const view = await loadDesignReviewView(db, review.id);
+  assert.ok(view?.conversation?.some((entry) => entry.role === "user" && entry.kind === "brief"));
+  assert.ok(view?.conversation?.some((entry) => entry.kind === "question"), "the brief's open questions are visible in the conversation");
+  assert.ok(view?.conversation?.some((entry) => entry.stage === "directions" && entry.role === "agent"));
+});
+
+test("picking one design records G2 and pins the chosen option through handoff", async (t) => {
+  const { db, client } = await makeDb();
+  t.after(async () => client.close());
+  await seed(db, { withTask: true });
+  const commands = service(db);
+
+  const review = reviewOf(await start(commands, { mode: "html-prototype" }));
+  const brief = versionOf(await run(commands, review.id, "brief"));
+  reviewOf(await gate(commands, review.id, "g1", brief.id));
+  versionOf(await run(commands, review.id, "critique"));
+  const directions = versionOf(await run(commands, review.id, "directions"));
+  const option = directions.artifact.options![2];
+
+  const picked = await commands.execute({
+    type: "design.design.pick",
+    payload: { reviewId: review.id, optionId: option.id },
+  } as any);
+  assert.equal(picked.ok, true, picked.error);
+  const handedOff = (picked.result as any).review;
+  assert.equal(handedOff.status, "handed_off");
+  assert.equal(handedOff.chosenDirectionId, option.id);
+  assert.equal(handedOff.pinnedSpec.artifact.meta.optionId, option.id);
+  assert.equal(handedOff.pinnedSpec.artifact.body, option.html, "the pinned spec uses the chosen visual");
+  assert.ok(handedOff.gates.some((entry: any) => entry.gate === "g2" && entry.decision === "approved"));
+  assert.ok(handedOff.gates.some((entry: any) => entry.gate === "g3" && entry.decision === "approved"));
+  assert.equal((await db.rows(`select id from workstreams`)).length, 0, "handoff never starts engineering");
+  const feature = await db.one<any>(`select design_spec_version_id from project_tasks where id = 'ptask_source'`);
+  assert.equal(feature?.design_spec_version_id, handedOff.pinnedSpecVersionId);
+});
+
+test("a studio reply becomes the notes for a fresh set of designs", async (t) => {
+  const { db, client } = await makeDb();
+  t.after(async () => client.close());
+  await seed(db, { withTask: true });
+  const commands = service(db);
+
+  const review = reviewOf(await start(commands));
+  const brief = versionOf(await run(commands, review.id, "brief"));
+  reviewOf(await gate(commands, review.id, "g1", brief.id));
+  versionOf(await run(commands, review.id, "critique"));
+  versionOf(await run(commands, review.id, "directions"));
+
+  const sent = await commands.execute({
+    type: "design.message.send",
+    payload: { reviewId: review.id, text: "Make the second option less dense and keep the ticket context." },
+  } as any);
+  assert.equal(sent.ok, true, sent.error);
+  const next = (sent.result as any).review;
+  assert.equal(next.stageVersions.directions.length, 2);
+  assert.equal(next.stageVersions.directions.at(-1).notes, "Make the second option less dense and keep the ticket context.");
+  assert.equal(next.stageVersions.directions.at(-1).artifact.options?.length, 4);
+  assert.equal(next.awaitingGate, "g2");
+  assert.ok(next.conversation.some((entry: any) => entry.role === "user" && entry.body.includes("less dense")));
+});

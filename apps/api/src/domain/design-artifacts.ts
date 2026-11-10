@@ -10,6 +10,7 @@ import {
   type DesignSkillPack,
   type DesignStage,
   type DesignVersionView,
+  type DesignVisualOption,
 } from "@autopilot/contracts";
 
 type ReviewForArtifact = {
@@ -335,7 +336,7 @@ function critiqueArtifact(context: DesignStageContext): DesignArtifact {
 }
 
 function directionVariants(context: DesignStageContext): DesignDirectionVariant[] {
-  const title = context.review.title;
+  const title = context.review.title.replace(/^Design:\s*/, "");
   if (context.pack?.id === "design-shotgun") {
     return [
       {
@@ -367,6 +368,16 @@ function directionVariants(context: DesignStageContext): DesignDirectionVariant[
           "Project-level reviews without a ticket need a clear entry path of their own.",
         ],
         bestFor: "Planning boards where every design effort starts from a ticket.",
+      },
+      {
+        id: "direction-conversation",
+        name: "Conversation-led studio",
+        summary: `Make ${title} a working conversation with the design agent, with the four visual options in a separate review tab that can be referenced from the conversation.`,
+        tradeoffs: [
+          "Questions and feedback stay next to the reasoning that produced each design.",
+          "A separate visual tab is needed so the conversation never buries the designs.",
+        ],
+        bestFor: "Ambiguous briefs where the first job is deciding what to design.",
       },
     ];
   }
@@ -401,27 +412,97 @@ function directionVariants(context: DesignStageContext): DesignDirectionVariant[
       ],
       bestFor: "Ticket-driven design execution.",
     },
+    {
+      id: "direction-conversation",
+      name: "Conversation-led studio",
+      summary: `Discuss ${title} with the design agent, then compare the four visual options in a dedicated review tab that keeps earlier designs referenceable.`,
+      tradeoffs: [
+        "Resolves ambiguity before pixels are spent on it.",
+        "Requires the conversation and the visualizer to stay in sync.",
+      ],
+      bestFor: "Briefs whose real question is still being discovered.",
+    },
   ];
+}
+
+function directionMockup(index: number, direction: DesignDirectionVariant, title: string): string {
+  const product = escapeHtml(title.replace(/^Design:\s*/, ""));
+  const variants = [
+    `<div class="frame"><div class="nav"><span></span><span></span><span></span></div>
+     <div class="split"><aside><b>Projects</b><i></i><i></i><i></i></aside><section><h1>Surface review</h1><p>${product}</p><div class="row"></div><div class="row"></div><div class="row short"></div></section></div></div>`,
+    `<div class="frame center"><div class="card"><h1>Review one decision</h1><p>${product}</p><div class="choice"></div><div class="choice"></div><button>Continue</button></div></div>`,
+    `<div class="frame top"><div class="bar"></div><main><h1>${product}</h1><div class="grid"><div></div><div></div><div></div><div></div></div></main></div>`,
+    `<div class="frame chat"><div class="bubbles"><span></span><span class="me"></span><span></span></div><div class="canvas"><h1>Four options</h1><div class="tiles"><i></i><i></i><i></i><i></i></div></div></div>`,
+  ];
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 12px; font-family: ui-sans-serif, -apple-system, "Segoe UI", sans-serif; background: #f5f2ec; color: #211f24; height: 240px; overflow: hidden; }
+    .frame { border: 1px solid #d9d1c5; border-radius: 10px; background: #fffdf9; padding: 10px; height: 214px; overflow: hidden; }
+    .nav { display: flex; gap: 5px; align-items: center; margin-bottom: 8px; }
+    .nav span { width: 7px; height: 7px; border-radius: 50%; background: #d9d1c5; }
+    .split { display: grid; grid-template-columns: 92px 1fr; gap: 10px; }
+    aside { background: #f2eee6; border-radius: 7px; padding: 8px; display: flex; flex-direction: column; gap: 7px; font-size: 9px; }
+    aside i { height: 6px; border-radius: 3px; background: #ddd5c7; }
+    section h1, .card h1 { font-size: 13px; margin: 0; }
+    section p { font-size: 9px; margin: 2px 0 0; color: #7a7064; }
+    .row { height: 13px; border-radius: 4px; background: #eee9df; margin-top: 7px; }
+    .row.short { width: 65%; }
+    .center { display: grid; place-items: center; background: #e9e4da; }
+    .card { width: 78%; background: #fffdf9; border: 1px solid #d9d1c5; border-radius: 10px; padding: 12px; box-shadow: 0 8px 18px #3b31271a; }
+    .card p { font-size: 9px; margin: 2px 0 0; color: #7a7064; }
+    .choice { height: 26px; border: 1px solid #d9d1c5; border-radius: 7px; margin-top: 7px; display: flex; align-items: center; padding: 0 8px; font-size: 9px; }
+    button { margin-top: 8px; border: 0; border-radius: 6px; background: #211f24; color: #fff; padding: 6px 10px; font-size: 9px; }
+    .bar { height: 22px; border-radius: 6px; background: #211f24; margin-bottom: 10px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+    .grid div { height: 52px; border-radius: 7px; background: linear-gradient(135deg, #efe9df, #e4dccd); }
+    .chat { display: grid; grid-template-columns: 1fr 1.1fr; gap: 8px; }
+    .bubbles { display: flex; flex-direction: column; gap: 6px; }
+    .bubbles span { height: 18px; width: 78%; border-radius: 9px; background: #efe9df; }
+    .bubbles .me { align-self: flex-end; background: #211f24; width: 58%; }
+    .canvas { background: #f7f3ec; border-radius: 7px; padding: 8px; }
+    .canvas h1 { font-size: 11px; margin: 0; }
+    .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-top: 7px; }
+    .tiles i { height: 38px; border-radius: 5px; background: #e2dacd; border: 1px solid #cfc5b5; }
+  </style></head><body>${variants[index] ?? variants[0]}</body></html>`;
+}
+
+function visualOptions(directions: DesignDirectionVariant[], title: string): DesignVisualOption[] {
+  return directions.map((direction, index) => ({
+    id: direction.id,
+    name: direction.name,
+    summary: direction.summary,
+    html: directionMockup(index, direction, title),
+    body: [
+      `## ${direction.name}`,
+      "",
+      direction.summary,
+      "",
+      ...direction.tradeoffs.map((tradeoff) => `- ${tradeoff}`),
+      "",
+      `**Best for:** ${direction.bestFor}`,
+    ].join("\n"),
+  }));
 }
 
 function directionsArtifact(context: DesignStageContext): DesignArtifact {
   const directions = directionVariants(context);
   const comparison = [
-    "| Direction | New concepts | Gate clarity | Version traceability | Best fit |",
+    "| Option | New concepts | Decision clarity | Version traceability | Best fit |",
     "| --- | --- | --- | --- | --- |",
     ...directions.map((direction, index) => {
-      const concepts = ["low", "medium", "low"][index] ?? "medium";
-      const gates = ["medium", "high", "medium"][index] ?? "medium";
-      const trace = ["high", "high", "high"][index] ?? "high";
+      const concepts = ["low", "medium", "low", "medium"][index] ?? "medium";
+      const gates = ["medium", "high", "medium", "high"][index] ?? "medium";
+      const trace = ["high", "high", "high", "high"][index] ?? "high";
       return `| ${direction.name} | ${concepts} | ${gates} | ${trace} | ${direction.bestFor} |`;
     }),
   ].join("\n");
   const body = [
-    `# Directions — ${context.review.title}`,
+    `# Designs — ${context.review.title}`,
     "",
     reviewPrefix(context),
     "",
-    "## Directions",
+    "## Four design options",
     "",
     ...directions.flatMap((direction, index) => [
       `### ${index + 1}. ${direction.name}`,
@@ -440,14 +521,14 @@ function directionsArtifact(context: DesignStageContext): DesignArtifact {
     "",
     "## Recommendation",
     "",
-    `Recommend **${directions[0]!.name}** for v1 because it keeps the review inside the existing project surface while still preserving the fixed stage record. Choose exactly one direction at G2; the choices are material, not visual variants.`,
+    `Recommend **${directions[0]!.name}** because it keeps the review inside the existing project surface while preserving the fixed stage record. Pick exactly one design; the choices are material, not colour variants.`,
     "",
-    "## G2 checklist",
+    "## Checklist",
     "",
-    "- [ ] The directions differ in structure or workflow, not only styling.",
-    "- [ ] Each direction names a real tradeoff.",
-    "- [ ] The recommended direction is testable in v1.",
-    "- [ ] Choosing one direction will lock this version.",
+    "- [ ] The four designs differ in structure or workflow, not only styling.",
+    "- [ ] Each design names a real tradeoff.",
+    "- [ ] The recommended design is testable in v1.",
+    "- [ ] Picking one design hands it to engineering.",
     "",
     "## Author notes",
     "",
@@ -457,9 +538,10 @@ function directionsArtifact(context: DesignStageContext): DesignArtifact {
   return {
     kind: "directions",
     format: "markdown",
-    title: `Directions — ${context.review.title}`,
+    title: `Designs — ${context.review.title}`,
     body,
     directions,
+    options: visualOptions(directions, context.review.title),
     meta: {
       generator: "builtin-v1",
       packId: context.pack?.id ?? null,
@@ -721,8 +803,16 @@ function specArtifact(context: DesignStageContext): DesignArtifact {
     );
   }
   const format: DesignArtifactFormat = context.review.mode === "html-prototype" ? "html" : "markdown";
+  const selectedOption = [...context.priorVersions]
+    .reverse()
+    .find((version) => version.stage === "directions" && version.artifact.options?.length)
+    ?.artifact.options?.find((option) => option.id === direction.id);
   const body =
-    format === "html" ? prototypeHtml(context, direction) : specMarkdown(context, direction);
+    format === "html" && selectedOption?.html
+      ? selectedOption.html
+      : format === "html"
+        ? prototypeHtml(context, direction)
+        : specMarkdown(context, direction);
   return {
     kind: "spec",
     format,
@@ -731,12 +821,15 @@ function specArtifact(context: DesignStageContext): DesignArtifact {
         ? `Interactive prototype — ${context.review.title}`
         : `Annotated spec — ${context.review.title}`,
     body,
-    annotations: specAnnotations(context, direction),
+    annotations: selectedOption?.annotations?.length
+      ? selectedOption.annotations
+      : specAnnotations(context, direction),
     meta: {
       generator: "builtin-v1",
       packId: context.pack?.id ?? null,
       directionId: direction.id,
       directionName: direction.name,
+      optionId: selectedOption?.id ?? null,
       mode: context.review.mode,
     },
   };

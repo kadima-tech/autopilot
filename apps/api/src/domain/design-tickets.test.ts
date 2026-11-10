@@ -475,7 +475,7 @@ test("platform restart fails in-flight design work and preserves queued work for
 
 function runtimeArtifact(stage: string, body = "# A real design output") {
   return { kind: stage, format: "markdown", title: `${stage} output`, body,
-    ...(stage === "directions" ? { directions: ["surface", "workflow", "delegation"].map(id => ({ id, name: id, summary: `Explore ${id}`, tradeoffs: ["Requires a usability test"], bestFor: "Design reviewers" })) } : {}) };
+    ...(stage === "directions" ? { directions: ["surface", "workflow", "delegation", "conversation"].map(id => ({ id, name: id, summary: `Explore ${id}`, tradeoffs: ["Requires a usability test"], bestFor: "Design reviewers" })) } : {}) };
 }
 
 async function agentSetup(t: any, settings: Record<string, unknown> = {}) {
