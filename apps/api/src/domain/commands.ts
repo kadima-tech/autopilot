@@ -66,7 +66,8 @@ import { clearDesignTicket, designWorkStarted, ensureDesignTicket } from "./desi
 import { integrationDriver } from "./integration-providers";
 import { syncProjectIntegrations as syncIntegrationsForProject } from "./integration-sync";
 import { claimLinearTask, parseLinearConfig } from "./linear";
-import { getProjectNoteView } from "./project-notes";
+import { getProjectNoteView, transferProjectNote } from "./project-notes";
+import type { NoteCaptureService } from "./note-capture";
 import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
 import {
   deleteProjectIntegration,
@@ -138,8 +139,14 @@ export class CommandService {
 
   private hub: RuntimeSink | null = null;
   private designExecution: DesignStageExecution = {};
+  private noteCaptures: NoteCaptureService | null = null;
 
   attachDesignExecution(execution: DesignStageExecution) { this.designExecution = execution; }
+
+  /** Global note capture owns intake/routing; commands only delegate to it. */
+  attachNoteCapture(service: NoteCaptureService) {
+    this.noteCaptures = service;
+  }
 
   constructor(
     private db: Db,
@@ -262,6 +269,49 @@ export class CommandService {
             this.boardChanged();
           }
           return result;
+        }
+        case "projectNote.transfer": {
+          const result = await transferProjectNote(this.db, {
+            noteId: String(input.payload.noteId),
+            fromProjectId: String(input.payload.projectId),
+            targetProjectId: String(input.payload.targetProjectId),
+            expectedRevision:
+              input.payload.expectedRevision == null
+                ? null
+                : Number(input.payload.expectedRevision),
+            actorId,
+          });
+          if (result.ok) {
+            this.notesChanged(result.fromProjectId);
+            this.notesChanged(result.targetProjectId);
+            // The capture tray points at this note too; its destination moved.
+            this.store.bus.emit("message", { kind: "note-captures" });
+          }
+          return result;
+        }
+        case "note.capture": {
+          if (!this.noteCaptures) return { ok: false, error: "Note capture is not available." };
+          const result = await this.noteCaptures.capture(input.payload, actorId);
+          return result.ok ? { ok: true, result } : result;
+        }
+        case "note.capture.resolve": {
+          if (!this.noteCaptures) return { ok: false, error: "Note capture is not available." };
+          const result = await this.noteCaptures.resolve(
+            String(input.payload.captureId),
+            String(input.payload.projectId),
+            actorId,
+          );
+          return result.ok ? { ok: true, result } : result;
+        }
+        case "note.capture.retry": {
+          if (!this.noteCaptures) return { ok: false, error: "Note capture is not available." };
+          const result = await this.noteCaptures.retry(String(input.payload.captureId));
+          return result.ok ? { ok: true, result } : result;
+        }
+        case "note.capture.ack": {
+          if (!this.noteCaptures) return { ok: false, error: "Note capture is not available." };
+          const capture = await this.noteCaptures.acknowledge(String(input.payload.captureId));
+          return capture ? { ok: true, result: { capture } } : { ok: false, error: "Unknown note capture" };
         }
         case "project.integration.save": {
           const result = await this.saveProjectIntegration(input.payload);

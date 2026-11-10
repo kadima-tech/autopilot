@@ -24,6 +24,15 @@ export function CommandPalette({ state }: { state: UiState }) {
         run: () => store.set({ paletteOpen: false, composerOpen: true, composerTaskId: null }),
       },
       {
+        id: "capture-note",
+        label: "Capture a note",
+        type: "Action",
+        run: () => {
+          store.set({ paletteOpen: false });
+          store.openCapture();
+        },
+      },
+      {
         id: "all-work",
         label: "All Work",
         type: "Project",
