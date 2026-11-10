@@ -149,14 +149,18 @@ create table if not exists project_notes (
   revision          integer not null default 1,
   created_by        text not null default 'local-user',
   updated_by        text not null default 'local-user',
-  -- Global capture reuses this table instead of introducing a second note
-  -- store. These columns record how the destination was chosen; notes created
-  -- inside a project leave them null. All are additive.
+  -- Global capture and the PM chat reuse this table instead of introducing a
+  -- second note store. These columns record how the destination was chosen;
+  -- notes created in the project editor leave them null. All are additive.
   capture_id        text,
   captured_via      text,
   route_basis       text,
   route_confidence  numeric,
   route_shorthand   text,
+  -- Stable per-request key for notes the PM filed from chat. The unique
+  -- partial index makes a retried request return its original note instead of
+  -- creating a duplicate; ordinary notes leave this null.
+  origin_key        text,
   created_at        timestamptz not null default now(),
   updated_at        timestamptz not null default now(),
   check (status in ('raw', 'shaping', 'promoted', 'archived', 'dismissed')),
@@ -927,6 +931,12 @@ export const MIGRATIONS: string[] = [
   `alter table project_notes add column if not exists route_shorthand text`,
   `create unique index if not exists project_notes_capture_idx
      on project_notes (capture_id) where capture_id is not null`,
+  // PM chat note creation is idempotent per (conversation, request, item), so
+  // a retried batch returns the notes it already filed instead of duplicating
+  // them. The index is partial because ordinary notes have no origin key.
+  `alter table project_notes add column if not exists origin_key text`,
+  `create unique index if not exists project_notes_origin_key_idx
+     on project_notes (origin_key) where origin_key is not null`,
   `create table if not exists note_captures (
      id                text primary key,
      title             text not null default '',

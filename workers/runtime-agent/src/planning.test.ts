@@ -35,5 +35,7 @@ test('PM scope keeps integration requests at outcome level and maintains a livin
  assert.match(prompt,/one high-level ticket per independently valuable user outcome/);
  assert.match(prompt,/engineering workers once the user starts that task/);
  assert.match(prompt,/autopilot planning plan/);assert.match(prompt,/expectedRevision/);
+ assert.match(prompt,/autopilot planning note/);assert.match(prompt,/one entry per note, in the order/);
+ assert.match(prompt,/#shorthand/);assert.match(prompt,/never creates a ticket/);
  assert.match(prompt,/not a changelog/);assert.match(prompt,/settings.workerAdapter/);
 });

@@ -148,7 +148,9 @@ export function mapProjectNoteView(
     createdBy: String(row.created_by ?? "local-user"),
     updatedBy: String(row.updated_by ?? "local-user"),
     capturedVia:
-      row.captured_via === "global-capture" || row.captured_via === "project-notes"
+      row.captured_via === "global-capture" ||
+      row.captured_via === "project-notes" ||
+      row.captured_via === "pm-chat"
         ? row.captured_via
         : null,
     routing:

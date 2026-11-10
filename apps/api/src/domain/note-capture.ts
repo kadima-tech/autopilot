@@ -149,6 +149,32 @@ function shorthandMatches(project: RouteProject, token: string): boolean {
   });
 }
 
+/**
+ * Resolve an explicit destination the same way a `#shorthand` is matched.
+ *
+ * The PM may pass a project id straight from context, or a human name/slug. Id
+ * wins; otherwise the project alias rules decide, and two matches stay
+ * ambiguous so the caller asks instead of guessing.
+ */
+export function matchProjectReference(
+  reference: string,
+  projects: RouteProject[],
+): { project: RouteProject | null; matches: RouteProject[] } {
+  const raw = String(reference ?? "").trim().replace(/^#+/, "");
+  const normalized = normalize(raw);
+  if (!normalized) return { project: null, matches: [] };
+  const byId = projects.find((project) => project.id === raw);
+  if (byId) return { project: byId, matches: [byId] };
+  // An explicit name/slug is more precise than a shorthand token: prefer a
+  // complete alias match before the whole-word tolerance used by #tokens.
+  const exact = projects.filter((project) => projectAliases(project).includes(normalized));
+  if (exact.length === 1) return { project: exact[0]!, matches: exact };
+  const matches = exact.length > 1
+    ? exact
+    : projects.filter((project) => shorthandMatches(project, normalized));
+  return { project: matches.length === 1 ? matches[0]! : null, matches };
+}
+
 function phraseMatch(haystack: string, needle: string): boolean {
   if (!needle) return false;
   const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -402,6 +428,34 @@ const CAPTURE_SELECT = `select c.*, p.name as project_name
 export const MAX_NOTE_CAPTURES = 30;
 
 /**
+ * The project facts the deterministic router uses.
+ *
+ * Shared with the PM note tool so a `#shorthand` filed from chat resolves
+ * exactly as it does from the global capture control.
+ */
+export async function loadRouteProjects(db: Db): Promise<RouteProject[]> {
+  const projects = await db.rows<Row>(
+    `select id, name, slug, description, organization from projects
+      order by sort_order asc, created_at asc`,
+  );
+  const repos = await db.rows<Row>(`select project_id, name from repos`);
+  const byProject = new Map<string, string[]>();
+  for (const repo of repos) {
+    const list = byProject.get(String(repo.project_id)) ?? [];
+    list.push(String(repo.name ?? ""));
+    byProject.set(String(repo.project_id), list);
+  }
+  return projects.map((project) => ({
+    id: String(project.id),
+    name: String(project.name ?? ""),
+    slug: String(project.slug ?? ""),
+    description: String(project.description ?? ""),
+    organization: project.organization == null ? null : String(project.organization),
+    repoNames: byProject.get(String(project.id)) ?? [],
+  }));
+}
+
+/**
  * Capture intake and asynchronous routing.
  *
  * A capture is written and returned before routing runs, so the UI can show
@@ -420,25 +474,7 @@ export class NoteCaptureService {
   ) {}
 
   private async projectCatalog(): Promise<RouteProject[]> {
-    const projects = await this.db.rows<Row>(
-      `select id, name, slug, description, organization from projects
-        order by sort_order asc, created_at asc`,
-    );
-    const repos = await this.db.rows<Row>(`select project_id, name from repos`);
-    const byProject = new Map<string, string[]>();
-    for (const repo of repos) {
-      const list = byProject.get(String(repo.project_id)) ?? [];
-      list.push(String(repo.name ?? ""));
-      byProject.set(String(repo.project_id), list);
-    }
-    return projects.map((project) => ({
-      id: String(project.id),
-      name: String(project.name ?? ""),
-      slug: String(project.slug ?? ""),
-      description: String(project.description ?? ""),
-      organization: project.organization == null ? null : String(project.organization),
-      repoNames: byProject.get(String(project.id)) ?? [],
-    }));
+    return loadRouteProjects(this.db);
   }
 
   async list(limit = MAX_NOTE_CAPTURES): Promise<NoteCaptureView[]> {
