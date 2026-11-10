@@ -1,6 +1,7 @@
 import type {
   AttentionItem,
   HarnessView,
+  NoteCaptureView,
   ProjectStage,
   ProjectTaskStatus,
   ProjectTaskSummary,
@@ -331,6 +332,15 @@ export interface UiState {
   planningVersion?: number;
   /** Bumped when a note mutation lands, so other windows refresh the list. */
   notesVersion?: number;
+  /** Recent globally captured notes; the intake/routing tray reads this. */
+  noteCaptures: NoteCaptureView[];
+  noteCapturesLoaded: boolean;
+  /** The global quick-capture panel is open. */
+  captureOpen: boolean;
+  /** The dedicated modal for notes whose destination is unresolved. */
+  captureResolveOpen: boolean;
+  /** A filed capture to surface as a transient toast, on any screen. */
+  captureNotice: NoteCaptureView | null;
   /** The Planning tab selected from inside the workspace or a ticket backlink. */
   planningTab?: "conversation" | "decisions" | "history" | "notes";
   /** Note selected by a ticket's From note backlink. */
@@ -392,6 +402,11 @@ const initial: UiState = {
   view: "workspace",
   designTab: "conversation",
   notesVersion: 0,
+  noteCaptures: [],
+  noteCapturesLoaded: false,
+  captureOpen: false,
+  captureResolveOpen: false,
+  captureNotice: null,
   planningTab: "conversation",
   planningNoteId: null,
   designHarness: "",
@@ -742,6 +757,77 @@ export class Store {
       planningNoteId: noteId,
     });
     if (!this.state.projectTasksLoaded) void this.refreshProjectTasks();
+  }
+
+  /** Open the global quick-capture panel from any screen. */
+  openCapture() {
+    this.set({ captureOpen: true, captureResolveOpen: false });
+    void this.refreshNoteCaptures();
+  }
+
+  closeCapture() {
+    this.set({ captureOpen: false });
+  }
+
+  /** Open the dedicated modal that resolves notes without a destination. */
+  openCaptureResolve() {
+    this.set({ captureResolveOpen: true, captureOpen: false });
+    void this.refreshNoteCaptures();
+  }
+
+  closeCaptureResolve() {
+    this.set({ captureResolveOpen: false });
+  }
+
+  async refreshNoteCaptures() {
+    try {
+      const res = await fetch("/api/note-captures");
+      if (!res.ok) return;
+      const data = await res.json();
+      const captures = Array.isArray(data.captures) ? (data.captures as NoteCaptureView[]) : [];
+      this.set({ noteCaptures: captures, noteCapturesLoaded: true });
+    } catch {
+      // The tray is an enhancement, not the note store; a failed read leaves
+      // the last known list in place and the next stream hint retries it.
+    }
+  }
+
+  /** Apply one capture pushed by the server without a full list read. */
+  upsertNoteCapture(capture: NoteCaptureView) {
+    const rest = this.state.noteCaptures.filter((item) => item.id !== capture.id);
+    this.set({
+      noteCaptures: [capture, ...rest]
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, 30),
+      noteCapturesLoaded: true,
+    });
+  }
+
+  /** Route a failed/unresolved capture to a chosen project. */
+  async resolveNoteCapture(captureId: string, projectId: string) {
+    return postCommand("note.capture.resolve", { captureId, projectId });
+  }
+
+  async retryNoteCapture(captureId: string) {
+    return postCommand("note.capture.retry", { captureId });
+  }
+
+  async acknowledgeNoteCapture(captureId: string) {
+    return postCommand("note.capture.ack", { captureId });
+  }
+
+  /** Move a filed note; the capture tray must follow the note's new project. */
+  async transferNote(capture: NoteCaptureView, targetProjectId: string) {
+    if (!capture.projectNoteId || !capture.projectId) {
+      return { ok: false as const, error: "This note is not filed yet." };
+    }
+    const result = await postCommand("projectNote.transfer", {
+      projectId: capture.projectId,
+      noteId: capture.projectNoteId,
+      targetProjectId,
+    });
+    if (result.ok) void this.refreshNoteCaptures();
+    return result;
   }
 
   /** Open one project in the portfolio without leaving the projects page. */
@@ -1222,6 +1308,7 @@ export class Store {
       void this.refreshHarnesses();
       void this.refreshProviders();
       void this.refreshArchived();
+      void this.refreshNoteCaptures();
     };
 
     source.onerror = () => {
@@ -1244,6 +1331,15 @@ export class Store {
         this.set({ planningVersion: (this.state.planningVersion ?? 0) + 1 });
       } else if (payload.kind === "notes") {
         this.set({ notesVersion: (this.state.notesVersion ?? 0) + 1 });
+      } else if (payload.kind === "note-capture" && payload.capture) {
+        const capture = payload.capture as NoteCaptureView;
+        this.upsertNoteCapture(capture);
+        // Only a successful filing is a transient toast. Unresolved and failed
+        // captures drive the persistent prompt, so they cannot be dismissed
+        // into a lost note.
+        if (capture.status === "filed") this.set({ captureNotice: capture });
+      } else if (payload.kind === "note-captures") {
+        void this.refreshNoteCaptures();
       } else if (payload.kind === "board") {
         if (this.state.projectTasksLoaded) void this.refreshProjectTasks();
       } else if (payload.kind === "projects") {

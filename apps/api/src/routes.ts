@@ -13,11 +13,10 @@ import {
   loadDesignCapabilities,
   loadDesignReviewView,
 } from "./domain/design-review";
-import {
-  getProjectNoteView,
-  listProjectNoteViews,
-} from "./domain/project-notes";
+import { listProjectNoteViews } from "./domain/project-notes";
+import { getProjectNoteViewWithTransfers } from "./domain/note-transfer";
 import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
+import type { NoteCaptureService } from "./domain/note-capture";
 import { GithubOAuthService, parseGithubOAuthSettings } from "./domain/github-oauth";
 import { integrationDriver } from "./domain/integration-providers";
 import { listProjectIntegrationViews } from "./domain/project-integrations";
@@ -45,6 +44,7 @@ interface Deps {
   updates: AppUpdater;
   changes: ChangeRequestSync;
   terminals: TerminalManager;
+  noteCaptures: NoteCaptureService;
 }
 
 function sseWrite(reply: FastifyReply, payload: string) {
@@ -52,7 +52,7 @@ function sseWrite(reply: FastifyReply, payload: string) {
 }
 
 export function registerRoutes(app: FastifyInstance, deps: Deps) {
-  const { db, store, commands, repos, updates, changes, terminals } = deps;
+  const { db, store, commands, repos, updates, changes, terminals, noteCaptures } = deps;
   const githubOAuth = new GithubOAuthService(db);
 
   app.get("/api/health", async () => ({ ok: true, now: new Date().toISOString() }));
@@ -420,9 +420,27 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     async (req: FastifyRequest<{ Params: { projectId: string; noteId: string } }>, reply) => {
       const project = await db.one<Row>(`select id from projects where id = $1`, [req.params.projectId]);
       if (!project) return reply.code(404).send({ ok: false, error: "Unknown project" });
-      const note = await getProjectNoteView(db, req.params.projectId, req.params.noteId);
+      const note = await getProjectNoteViewWithTransfers(db, req.params.projectId, req.params.noteId);
       if (!note) return reply.code(404).send({ ok: false, error: "Unknown note" });
       return { note };
+    },
+  );
+
+  /**
+   * The global capture tray.
+   *
+   * This is the only note list that is not scoped to a project: it contains
+   * intake/routing records, not the note store. Filed rows point at their
+   * project note so "open" stays one action.
+   */
+  app.get("/api/note-captures", async () => ({ captures: await noteCaptures.list() }));
+
+  app.get(
+    "/api/note-captures/:id",
+    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+      const capture = await noteCaptures.get(req.params.id);
+      if (!capture) return reply.code(404).send({ ok: false, error: "Unknown note capture" });
+      return { capture };
     },
   );
 

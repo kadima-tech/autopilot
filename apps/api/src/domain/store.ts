@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import type { EventInput, StoredEvent, WorkstreamView } from "@autopilot/contracts";
+import type { EventInput, NoteCaptureView, StoredEvent, WorkstreamView } from "@autopilot/contracts";
 import { capEventPayload, capStoredEvent, parseEvent } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
@@ -12,6 +12,8 @@ export type StreamMessage =
   | { kind: "design" }
   | { kind: "board" }
   | { kind: "notes"; projectId: string }
+  | { kind: "note-capture"; capture: NoteCaptureView }
+  | { kind: "note-captures" }
   | { kind: "projects" }
   | { kind: "runtime" }
   | { kind: "ready" };

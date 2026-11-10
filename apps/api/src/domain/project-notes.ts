@@ -1,5 +1,6 @@
 import {
   PROJECT_NOTE_EXCERPT_LENGTH,
+  type NoteRoutingBasis,
   type ProjectNoteStatus,
   type ProjectNoteSummary,
   type ProjectNoteTicketLink,
@@ -146,6 +147,21 @@ export function mapProjectNoteView(
         : null,
     createdBy: String(row.created_by ?? "local-user"),
     updatedBy: String(row.updated_by ?? "local-user"),
+    capturedVia:
+      row.captured_via === "global-capture" || row.captured_via === "project-notes"
+        ? row.captured_via
+        : null,
+    routing:
+      row.route_basis === "shorthand" ||
+      row.route_basis === "content" ||
+      row.route_basis === "manual"
+        ? {
+            basis: row.route_basis as NoteRoutingBasis,
+            confidence: Number(row.route_confidence ?? 0),
+            shorthand: row.route_shorthand == null ? null : String(row.route_shorthand),
+          }
+        : null,
+    transfers: [],
   };
 }
 

@@ -69,3 +69,57 @@ test("boots twice, because every statement is idempotent", async () => {
 
   await db.close();
 });
+
+test("adds global capture to an existing project_notes table", async () => {
+  const db = new PGlite();
+  await db.waitReady;
+
+  // The note table as it existed before global capture existed.
+  await db.exec(`
+    create table projects (
+      id text primary key,
+      name text not null,
+      slug text not null unique,
+      created_at timestamptz not null default now()
+    );
+    create table project_notes (
+      id                text primary key,
+      project_id        text not null references projects(id) on delete cascade,
+      title             text not null default '',
+      body              text not null default '',
+      status            text not null default 'raw',
+      promoted_task_id  text,
+      promoted_at       timestamptz,
+      archived_at       timestamptz,
+      archived_from     text,
+      revision          integer not null default 1,
+      created_by        text not null default 'local-user',
+      updated_by        text not null default 'local-user',
+      created_at        timestamptz not null default now(),
+      updated_at        timestamptz not null default now(),
+      check (status in ('raw', 'shaping', 'promoted', 'archived')),
+      check (archived_from is null or archived_from in ('raw', 'shaping')),
+      check (title <> '' or body <> '')
+    );
+  `);
+
+  await assert.doesNotReject(() => boot(db), "old notes databases must migrate instead of failing boot");
+
+  const columns = await db.query<{ column_name: string }>(
+    `select column_name from information_schema.columns where table_name = 'project_notes'`,
+  );
+  const names = columns.rows.map((row) => row.column_name);
+  for (const column of ["capture_id", "captured_via", "route_basis", "route_confidence", "route_shorthand"]) {
+    assert.ok(names.includes(column), `project_notes.${column} is added`);
+  }
+
+  const indexes = await db.query<{ indexname: string }>(
+    `select indexname from pg_indexes where tablename = 'project_notes'`,
+  );
+  assert.ok(
+    indexes.rows.some((row) => row.indexname === "project_notes_capture_idx"),
+    "the capture index is created after the column exists",
+  );
+
+  await db.close();
+});

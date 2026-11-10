@@ -86,6 +86,10 @@ export function NotesWorkspace({
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<string | null>(null);
   const [preview, setPreview] = useState(false);
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [moveTarget, setMoveTarget] = useState("");
+  const [moveError, setMoveError] = useState<string | null>(null);
+  const [moveBusy, setMoveBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
   const [refineSelection, setRefineSelection] = useState<Set<string>>(new Set());
@@ -424,6 +428,41 @@ export function NotesWorkspace({
     onDiscuss({ title: draftRef.current.title, body: draftRef.current.body });
   };
 
+  const openMove = () => {
+    setMoveTarget("");
+    setMoveError(null);
+    setMoveOpen(true);
+  };
+
+  const moveNote = async () => {
+    if (!moveTarget || !(await flush())) return;
+    const current = noteRef.current;
+    if (!current) return;
+    setMoveBusy(true);
+    setMoveError(null);
+    try {
+      const response = await postCommand("projectNote.transfer", {
+        projectId,
+        noteId: current.id,
+        targetProjectId: moveTarget,
+        expectedRevision: current.revision,
+      });
+      if (!response.ok) {
+        setMoveError(response.error ?? "The note could not be moved.");
+        return;
+      }
+      setMoveOpen(false);
+      // The note no longer belongs to this project's route; open it at its
+      // destination instead of leaving a 404 editor behind.
+      store.openNote(moveTarget, current.id);
+    } finally {
+      setMoveBusy(false);
+    }
+  };
+
+  const moveOptions = state.projects.filter((project) => project.id !== projectId);
+  const projectName = state.projects.find((project) => project.id === projectId)?.name ?? "this project";
+
   const filtered = filterNotes(notes, filter);
   const activeCount = notes.filter(
     (item) => item.status !== "archived" && item.status !== "dismissed",
@@ -471,6 +510,83 @@ export function NotesWorkspace({
 
   return (
     <div className="notes-workspace" role="tabpanel" aria-label="Rough notes">
+      {moveOpen && note ? (
+        <div
+          className="overlay"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !moveBusy) setMoveOpen(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !moveBusy) setMoveOpen(false);
+          }}
+        >
+          <div
+            className="modal notes-move-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Move note to another project"
+          >
+            <div className="modal-head">
+              Move note
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close move dialog"
+                onClick={() => setMoveOpen(false)}
+                disabled={moveBusy}
+              >
+                ×
+              </button>
+            </div>
+            <div className="modal-body">
+              <p className="notes-promote-source">
+                From <strong>{projectName}</strong>. The note keeps its text, author and
+                capture time, and both project histories record the move.
+              </p>
+              <label className="field">
+                <span>Destination project</span>
+                <select
+                  aria-label="Destination project"
+                  autoFocus
+                  value={moveTarget}
+                  onChange={(event) => setMoveTarget(event.target.value)}
+                >
+                  <option value="">Choose a project…</option>
+                  {moveOptions.map((project) => (
+                    <option key={project.id} value={project.id}>
+                      {project.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {moveError ? (
+                <p className="error-text" role="alert">
+                  {moveError}
+                </p>
+              ) : null}
+            </div>
+            <div className="modal-foot">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setMoveOpen(false)}
+                disabled={moveBusy}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn primary"
+                disabled={moveBusy || !moveTarget}
+                onClick={() => void moveNote()}
+              >
+                {moveBusy ? "Moving…" : "Move note"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       <aside className="notes-collection" aria-label="Notes collection">
         <header className="notes-collection-head">
           <div>
@@ -779,6 +895,11 @@ export function NotesWorkspace({
                 >
                   {preview ? "Edit" : "Preview"}
                 </button>
+                {note && (note.status === "raw" || note.status === "shaping") && moveOptions.length > 0 ? (
+                  <button className="btn tiny" disabled={busy || saving} onClick={openMove}>
+                    Move to project…
+                  </button>
+                ) : null}
               </div>
             </div>
             <div className="notes-editor-body">

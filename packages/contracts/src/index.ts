@@ -116,6 +116,91 @@ export const MAX_PROJECT_NOTE_BODY = 30_000;
 export const PROJECT_NOTE_EXCERPT_LENGTH = 220;
 
 /**
+ * The lifecycle of a globally captured note.
+ *
+ * Capture is deliberately separate from the note's own `raw`/`shaping` state:
+ * a note is accepted before its destination is known, so the intake record has
+ * to survive pending, a failed route and a router that needs the user to decide.
+ * Once filed, `project_notes` is the one note store and this row is the routing
+ * history that links back to it.
+ */
+export const NoteCaptureStatus = z.enum(["pending", "filed", "needs_project", "failed"]);
+export type NoteCaptureStatus = z.infer<typeof NoteCaptureStatus>;
+
+export const NOTE_CAPTURE_STATUSES: NoteCaptureStatus[] = [
+  "pending",
+  "filed",
+  "needs_project",
+  "failed",
+];
+
+export const NOTE_CAPTURE_STATUS_LABELS: Record<NoteCaptureStatus, string> = {
+  pending: "Routing…",
+  filed: "Filed",
+  needs_project: "Needs a project",
+  failed: "Failed",
+};
+
+/** How a destination was chosen. Recorded on the note and the intake row. */
+export type NoteRoutingBasis = "shorthand" | "content" | "manual";
+
+export interface NoteRoutingInfo {
+  basis: NoteRoutingBasis;
+  /** 0–1. Shorthand/manual matches are decisive; inferred matches carry a gap. */
+  confidence: number;
+  /** The `#token` that selected the project, when one was used. */
+  shorthand: string | null;
+}
+
+/** A possible destination offered when inference cannot confidently choose. */
+export interface NoteRouteCandidate {
+  projectId: string;
+  projectName: string;
+  score: number;
+  /** A short, human explanation such as “matches the project name”. */
+  reason: string;
+}
+
+/**
+ * An accepted note before or after it reaches a project.
+ *
+ * `body` is intentionally present for every row: a failed or unresolved capture
+ * is recoverable without a second fetch. The list is bounded server-side.
+ */
+export interface NoteCaptureView {
+  id: string;
+  title: string;
+  body: string;
+  excerpt: string;
+  status: NoteCaptureStatus;
+  projectId: string | null;
+  projectName: string | null;
+  projectNoteId: string | null;
+  routing: NoteRoutingInfo | null;
+  candidates: NoteRouteCandidate[];
+  /** Human-readable reason for `needs_project` or `failed`. */
+  reason: string | null;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+  filedAt: string | null;
+  acknowledgedAt: string | null;
+}
+
+/** One recorded move of a note between projects. */
+export interface ProjectNoteTransfer {
+  id: string;
+  fromProjectId: string;
+  fromProjectName: string | null;
+  toProjectId: string;
+  toProjectName: string | null;
+  movedAt: string;
+  movedBy: string;
+  /** The note revision created by the move. */
+  noteRevision: number;
+}
+
+/**
  * The lifecycle stage of a project in the portfolio.
  *
  * This is not the status of its planning tasks or workstreams: those describe
@@ -1273,6 +1358,36 @@ export const CommandPayloads = {
     /** Runtime that should install the sandbox. Defaults to the local runtime. */
     runtimeId: Id.optional(),
   }),
+  /**
+   * Move a filed note to another project.
+   *
+   * The note keeps its body, author and capture time. The source project stops
+   * listing it and the move is recorded so both project histories stay honest.
+   * Promotion links a ticket to one project, so promoted notes cannot move.
+   */
+  "projectNote.transfer": z.object({
+    projectId: Id,
+    noteId: Id,
+    targetProjectId: Id,
+    expectedRevision: z.number().int().positive().optional(),
+  }),
+  /**
+   * Capture a note from anywhere, with no project required.
+   *
+   * The command returns the accepted `pending` record immediately; routing
+   * happens in the background. An inline `#project` token is optional and is
+   * interpreted by the server, never by a picker.
+   */
+  "note.capture": z.object({
+    title: z.string().max(MAX_PROJECT_NOTE_TITLE).default(""),
+    body: z.string().trim().min(1, "Write a note first").max(MAX_PROJECT_NOTE_BODY),
+  }),
+  /** Answer an ambiguous/unknown route by choosing the destination yourself. */
+  "note.capture.resolve": z.object({ captureId: Id, projectId: Id }),
+  /** Re-run the router for a capture whose processing failed. */
+  "note.capture.retry": z.object({ captureId: Id }),
+  /** Mark a filed/failed notification as seen. */
+  "note.capture.ack": z.object({ captureId: Id }),
 } as const;
 
 export type CommandType = keyof typeof CommandPayloads;
@@ -1508,6 +1623,13 @@ export interface ProjectTaskDesignSpec extends ProjectTaskDesignSpecSummary {
  * a later Linear/GitHub Issues sync can adopt the same row rather than needing
  * a parallel task model.
  */
+/** One ticket a note produced; the note's backlink collection. */
+export interface ProjectNoteTicketLink {
+  id: string;
+  title: string;
+  status: ProjectTaskStatus;
+}
+
 /** The note a planning task was promoted from, shown on the ticket detail. */
 export interface ProjectTaskOriginNote {
   id: string;
@@ -1561,6 +1683,15 @@ export interface ProjectNoteView extends ProjectNoteSummary {
   dismissedFrom: "raw" | "shaping" | null;
   createdBy: string;
   updatedBy: string;
+  /**
+   * Present when the note arrived through global capture. Omitted for notes
+   * created inside a project, so the existing editor payload is unchanged.
+   */
+  capturedVia?: "global-capture" | "project-notes" | null;
+  /** How the destination was chosen, recorded when the note was filed. */
+  routing?: NoteRoutingInfo | null;
+  /** Newest-last provenance, present only after a note has moved projects. */
+  transfers?: ProjectNoteTransfer[];
 }
 
 export interface ProjectTaskView {

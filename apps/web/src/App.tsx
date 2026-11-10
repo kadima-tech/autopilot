@@ -2,6 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { DesignWorkspace } from "./components/DesignWorkspace";
 import { NewDesignDialog } from "./components/NewDesignDialog";
 import { AttentionChip } from "./components/AttentionChip";
+import { CaptureNotice } from "./components/CaptureNotice";
+import { CapturePrompt } from "./components/CapturePrompt";
+import { CaptureResolve } from "./components/CaptureResolve";
+import { CaptureWorkspace } from "./components/CaptureWorkspace";
 import { CommandPalette } from "./components/CommandPalette";
 import { HarnessPanel } from "./components/HarnessPanel";
 import { DetailPane } from "./components/DetailPane";
@@ -173,6 +177,12 @@ export function App() {
       } else if (meta && event.key.toLowerCase() === "i") {
         event.preventDefault();
         store.set({ importOpen: !store.state.importOpen });
+      } else if (meta && event.shiftKey && event.key.toLowerCase() === "m") {
+        // Global capture: available regardless of the current view, and it
+        // never asks for a project before accepting the note.
+        event.preventDefault();
+        if (store.state.captureOpen) store.closeCapture();
+        else store.openCapture();
       } else if (event.key === "Escape") {
         store.set({
           paletteOpen: false,
@@ -183,6 +193,8 @@ export function App() {
           projectTaskEditId: null,
           projectDialogOpen: false,
           projectManageId: null,
+          captureOpen: false,
+          captureResolveOpen: false,
         });
       }
     };
@@ -194,6 +206,9 @@ export function App() {
   const selected = store.workstream(store.state.selectedId);
   const composerTask = store.projectTask(state.composerTaskId);
   const online = state.runtimes.filter((r) => r.status === "online").length;
+  const capturesAwaiting = state.noteCaptures.filter(
+    (capture) => capture.status === "needs_project" || capture.status === "failed",
+  ).length;
   const openHarness = state.harnessOpen ? (state.harnesses.find((h) => h.id === state.harnessOpen) ?? null) : null;
   const projectTaskDialogOpen = Boolean(state.projectTaskEditId || state.projectTaskNew);
 
@@ -259,6 +274,16 @@ export function App() {
               Projects
             </button>
           </div>
+          <button
+            className="btn capture-trigger"
+            title="Capture a note from any screen (⌘⇧M)"
+            aria-label="Capture a note"
+            onClick={() => store.openCapture()}
+          >
+            <I.IconInbox size={13} />
+            Capture
+            {capturesAwaiting > 0 ? <span className="count attention">{capturesAwaiting}</span> : null}
+          </button>
           <AttentionChip state={state} />
         </div>
       </header>
@@ -347,6 +372,10 @@ export function App() {
       <ProjectDialog state={state} />
       <ImportProjectsDialog open={state.importOpen} />
       {openHarness ? <HarnessPanel harness={openHarness} /> : null}
+      <CaptureWorkspace state={state} />
+      <CaptureResolve state={state} />
+      <CapturePrompt state={state} />
+      <CaptureNotice state={state} />
       {!state.ready && <div className="centered">Connecting…</div>}
     </div>
   );

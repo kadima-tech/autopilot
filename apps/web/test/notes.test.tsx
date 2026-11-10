@@ -11,6 +11,7 @@ globals.document = dom.window.document;
 globals.HTMLElement = dom.window.HTMLElement;
 globals.HTMLInputElement = dom.window.HTMLInputElement;
 globals.HTMLTextAreaElement = dom.window.HTMLTextAreaElement;
+globals.HTMLSelectElement = dom.window.HTMLSelectElement;
 globals.Node = dom.window.Node;
 globals.Event = dom.window.Event;
 globals.IS_REACT_ACT_ENVIRONMENT = true;
@@ -52,8 +53,8 @@ function note(overrides: Partial<ProjectNoteView> = {}): ProjectNoteView {
   };
 }
 
-function state(notesVersion = 0): UiState {
-  return { notesVersion } as UiState;
+function state(notesVersion = 0, projects: UiState["projects"] = []): UiState {
+  return { notesVersion, projects } as UiState;
 }
 
 function response(body: unknown, ok = true, status = 200): Response {
@@ -89,15 +90,21 @@ function button(host: HTMLElement, text: string): HTMLButtonElement {
   return match;
 }
 
-function setValue(element: HTMLInputElement | HTMLTextAreaElement, value: string) {
+function setValue(
+  element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
+  value: string,
+) {
   const prototype =
     element instanceof dom.window.HTMLTextAreaElement
       ? dom.window.HTMLTextAreaElement.prototype
-      : dom.window.HTMLInputElement.prototype;
+      : element instanceof dom.window.HTMLSelectElement
+        ? dom.window.HTMLSelectElement.prototype
+        : dom.window.HTMLInputElement.prototype;
   const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
   assert.ok(setter, "native value setter exists");
   setter.call(element, value);
   element.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  element.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
 }
 
 test("note presentation helpers keep untitled notes readable and quotes bounded", () => {
@@ -362,6 +369,71 @@ test("a promoted note is read-only and its banner opens the ticket", async (t) =
 
     await act(async () => button(workspace.host, "Open ticket").click());
     assert.deepEqual(opened, ["ptask_1"]);
+  } finally {
+    await workspace.unmount();
+  }
+});
+
+test("a note can be moved to another project from the editor", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const originalOpen = store.openNote;
+  const current = note({ id: "pnote_move", status: "raw", revision: 3 });
+  const moved = note({ ...current, projectId: "p2", revision: 4 });
+  const commands: any[] = [];
+  const opened: Array<[string, string]> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes("/notes?")) return response({ notes: [current] });
+    if (url.endsWith("/notes/pnote_move")) return response({ note: current });
+    if (url === "/api/commands") {
+      const command = JSON.parse(String(init?.body ?? "{}"));
+      commands.push(command);
+      return response({ ok: true, result: { note: moved } });
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  }) as typeof fetch;
+  store.openNote = ((projectId: string, noteId: string) => {
+    opened.push([projectId, noteId]);
+  }) as typeof store.openNote;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    store.openNote = originalOpen;
+  });
+
+  const projects = [
+    { id: "p1", name: "Onboarding" },
+    { id: "p2", name: "Billing" },
+  ] as unknown as UiState["projects"];
+  const workspace = mount(
+    createElement(NotesWorkspace, {
+      state: state(0, projects),
+      projectId: "p1",
+      initialNoteId: current.id,
+      onDiscuss: () => undefined,
+    }),
+  );
+  try {
+    await workspace.render();
+    await settle(260);
+
+    await act(async () => button(workspace.host, "Move to project…").click());
+    const select = workspace.host.querySelector<HTMLSelectElement>(
+      'select[aria-label="Destination project"]',
+    );
+    assert.ok(select, "the move dialog renders a destination project select");
+    await act(async () => setValue(select, "p2"));
+    await act(async () => button(workspace.host, "Move note").click());
+    await settle(20);
+
+    assert.equal(commands.length, 1);
+    assert.equal(commands[0].type, "projectNote.transfer");
+    assert.deepEqual(commands[0].payload, {
+      projectId: "p1",
+      noteId: "pnote_move",
+      targetProjectId: "p2",
+      expectedRevision: 3,
+    });
+    assert.deepEqual(opened, [["p2", "pnote_move"]]);
   } finally {
     await workspace.unmount();
   }

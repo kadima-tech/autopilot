@@ -69,6 +69,8 @@ import { integrationDriver } from "./integration-providers";
 import { syncProjectIntegrations as syncIntegrationsForProject } from "./integration-sync";
 import { claimLinearTask, parseLinearConfig } from "./linear";
 import { getProjectNoteView } from "./project-notes";
+import { transferProjectNote } from "./note-transfer";
+import type { NoteCaptureService } from "./note-capture";
 import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
 import {
   activeProjectTaskWork,
@@ -135,6 +137,24 @@ export function repositoryNameFromRemote(remoteUrl: string | null | undefined): 
   return parts.at(-1) ?? null;
 }
 
+/** The objective shape used by approved note-refinement proposals. */
+function refinementTicketObjective(input: {
+  outcome: string;
+  boundaries: string;
+  acceptanceCriteria: string;
+}): string {
+  return [
+    "## Outcome",
+    input.outcome.trim(),
+    "",
+    "## Boundaries",
+    input.boundaries.trim(),
+    "",
+    "## Acceptance criteria",
+    input.acceptanceCriteria.trim(),
+  ].join("\n");
+}
+
 function repositoryHasIdentity(input: RepositoryInput): boolean {
   return Boolean(input.name?.trim() || input.remoteUrl?.trim() || input.sourcePath?.trim());
 }
@@ -176,6 +196,13 @@ export class CommandService {
   private boardStartQueue: Promise<void> = Promise.resolve();
 
   attachDesignExecution(execution: DesignStageExecution) { this.designExecution = execution; }
+
+  private noteCaptures: NoteCaptureService | null = null;
+
+  /** Global note capture owns intake/routing; commands only delegate to it. */
+  attachNoteCapture(service: NoteCaptureService) {
+    this.noteCaptures = service;
+  }
 
   constructor(
     private db: Db,
@@ -310,6 +337,49 @@ export class CommandService {
           const result = await this.updateProjectNote(input.payload, "restore");
           if (result.ok) this.notesChanged(String(input.payload.projectId));
           return result;
+        }
+        case "projectNote.transfer": {
+          const result = await transferProjectNote(this.db, {
+            noteId: String(input.payload.noteId),
+            fromProjectId: String(input.payload.projectId),
+            targetProjectId: String(input.payload.targetProjectId),
+            expectedRevision:
+              input.payload.expectedRevision == null
+                ? null
+                : Number(input.payload.expectedRevision),
+            actorId,
+          });
+          if (result.ok) {
+            this.notesChanged(result.fromProjectId);
+            this.notesChanged(result.targetProjectId);
+            // The capture tray points at this note too; its destination moved.
+            this.store.bus.emit("message", { kind: "note-captures" });
+          }
+          return result;
+        }
+        case "note.capture": {
+          if (!this.noteCaptures) return { ok: false, error: "Note capture is not available." };
+          const result = await this.noteCaptures.capture(input.payload, actorId);
+          return result.ok ? { ok: true, result } : result;
+        }
+        case "note.capture.resolve": {
+          if (!this.noteCaptures) return { ok: false, error: "Note capture is not available." };
+          const result = await this.noteCaptures.resolve(
+            String(input.payload.captureId),
+            String(input.payload.projectId),
+            actorId,
+          );
+          return result.ok ? { ok: true, result } : result;
+        }
+        case "note.capture.retry": {
+          if (!this.noteCaptures) return { ok: false, error: "Note capture is not available." };
+          const result = await this.noteCaptures.retry(String(input.payload.captureId));
+          return result.ok ? { ok: true, result } : result;
+        }
+        case "note.capture.ack": {
+          if (!this.noteCaptures) return { ok: false, error: "Note capture is not available." };
+          const capture = await this.noteCaptures.acknowledge(String(input.payload.captureId));
+          return capture ? { ok: true, result: { capture } } : { ok: false, error: "Unknown note capture" };
         }
         case "projectNote.promote": {
           const result = await this.promoteProjectNote(input.payload);

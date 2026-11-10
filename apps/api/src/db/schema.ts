@@ -149,6 +149,14 @@ create table if not exists project_notes (
   revision          integer not null default 1,
   created_by        text not null default 'local-user',
   updated_by        text not null default 'local-user',
+  -- Global capture reuses this table instead of introducing a second note
+  -- store. These columns record how the destination was chosen; notes created
+  -- inside a project leave them null. All are additive.
+  capture_id        text,
+  captured_via      text,
+  route_basis       text,
+  route_confidence  numeric,
+  route_shorthand   text,
   created_at        timestamptz not null default now(),
   updated_at        timestamptz not null default now(),
   check (status in ('raw', 'shaping', 'promoted', 'archived', 'dismissed')),
@@ -163,6 +171,74 @@ create index if not exists project_notes_project_status_idx
 create unique index if not exists project_notes_promoted_task_idx
   on project_notes (promoted_task_id)
   where promoted_task_id is not null;
+-- The capture index depends on a migrated column, so it is created in
+-- MIGRATIONS after the ALTER; creating it here would break an existing install.
+
+-- The intake row for global capture. A note is accepted here before its
+-- destination is known, so pending/failed/needs_project survives reload and a
+-- restart. Once filed, project_notes is the single note store and this row is
+-- the routing history that links back to it.
+create table if not exists note_captures (
+  id                text primary key,
+  title             text not null default '',
+  body              text not null,
+  status            text not null default 'pending',
+  project_id        text references projects(id) on delete set null,
+  project_note_id   text references project_notes(id) on delete set null,
+  route_basis       text,
+  route_confidence  numeric,
+  route_shorthand   text,
+  reason            text,
+  error             text,
+  candidates        jsonb not null default '[]'::jsonb,
+  acknowledged_at   timestamptz,
+  created_by        text not null default 'local-user',
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null default now(),
+  filed_at          timestamptz,
+  check (status in ('pending', 'filed', 'needs_project', 'failed')),
+  check (title <> '' or body <> '')
+);
+create index if not exists note_captures_status_idx
+  on note_captures (status, created_at desc);
+create index if not exists note_captures_project_note_idx
+  on note_captures (project_note_id);
+
+-- Append-only provenance for a note that moved projects. Project names are
+-- resolved on read so this stays honest even if a project is later renamed.
+create table if not exists project_note_transfers (
+  id                text primary key,
+  note_id           text not null references project_notes(id) on delete cascade,
+  from_project_id   text not null,
+  to_project_id     text not null,
+  moved_by          text not null default 'local-user',
+  moved_at          timestamptz not null default now(),
+  note_revision     integer not null default 1
+);
+create index if not exists project_note_transfers_note_idx
+  on project_note_transfers (note_id, moved_at asc);
+
+-- A note may produce several independently valuable tickets. The link is the
+-- backlink from the archived note to every ticket, and the ticket read model
+-- joins through it. unique(task_id) keeps one origin note per ticket; the
+-- nullable proposal_id makes an approved refinement proposal create a ticket
+-- once even if two windows race the approval. promoted_task_id above remains
+-- the legacy single-pointer fallback for rows written before this table.
+create table if not exists project_note_tickets (
+  id          text primary key,
+  project_id  text not null references projects(id) on delete cascade,
+  note_id     text not null references project_notes(id) on delete cascade,
+  task_id     text not null references project_tasks(id) on delete cascade,
+  proposal_id text,
+  created_at  timestamptz not null default now(),
+  unique (note_id, task_id),
+  unique (task_id)
+);
+create index if not exists project_note_tickets_note_idx
+  on project_note_tickets (note_id, created_at);
+create unique index if not exists project_note_tickets_proposal_idx
+  on project_note_tickets (proposal_id)
+  where proposal_id is not null;
 
 -- A note may produce several independently valuable tickets. The link is the
 -- backlink from the archived note to every ticket, and the ticket read model
@@ -842,4 +918,49 @@ export const MIGRATIONS: string[] = [
   `create index if not exists note_refinement_items_note_idx
      on note_refinement_items (note_id)`,
 
+  // Global capture extends the existing note model additively. The note content
+  // still lands in project_notes; only routing/provenance columns are added.
+  `alter table project_notes add column if not exists capture_id text`,
+  `alter table project_notes add column if not exists captured_via text`,
+  `alter table project_notes add column if not exists route_basis text`,
+  `alter table project_notes add column if not exists route_confidence numeric`,
+  `alter table project_notes add column if not exists route_shorthand text`,
+  `create unique index if not exists project_notes_capture_idx
+     on project_notes (capture_id) where capture_id is not null`,
+  `create table if not exists note_captures (
+     id                text primary key,
+     title             text not null default '',
+     body              text not null,
+     status            text not null default 'pending',
+     project_id        text references projects(id) on delete set null,
+     project_note_id   text references project_notes(id) on delete set null,
+     route_basis       text,
+     route_confidence  numeric,
+     route_shorthand   text,
+     reason            text,
+     error             text,
+     candidates        jsonb not null default '[]'::jsonb,
+     acknowledged_at   timestamptz,
+     created_by        text not null default 'local-user',
+     created_at        timestamptz not null default now(),
+     updated_at        timestamptz not null default now(),
+     filed_at          timestamptz,
+     check (status in ('pending', 'filed', 'needs_project', 'failed')),
+     check (title <> '' or body <> '')
+   )`,
+  `create index if not exists note_captures_status_idx
+     on note_captures (status, created_at desc)`,
+  `create index if not exists note_captures_project_note_idx
+     on note_captures (project_note_id)`,
+  `create table if not exists project_note_transfers (
+     id                text primary key,
+     note_id           text not null references project_notes(id) on delete cascade,
+     from_project_id   text not null,
+     to_project_id     text not null,
+     moved_by          text not null default 'local-user',
+     moved_at          timestamptz not null default now(),
+     note_revision     integer not null default 1
+   )`,
+  `create index if not exists project_note_transfers_note_idx
+     on project_note_transfers (note_id, moved_at asc)`,
 ];

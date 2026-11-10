@@ -9,6 +9,7 @@ import { CommandService } from "./domain/commands";
 import { syncConductorWorkspaces } from "./domain/conductor";
 import { syncAllIntegrations } from "./domain/integration-sync";
 import { migrateLegacyDesignReviews } from "./domain/design-tickets";
+import { NoteCaptureService } from "./domain/note-capture";
 import { repairPromotedNotes } from "./domain/project-notes";
 import { RepoManager } from "./domain/repo-manager";
 import { rebuildAllWorkstreams } from "./domain/projector";
@@ -48,6 +49,8 @@ async function main() {
   const repos = new RepoManager(DATA_DIR);
   const updates = await AppUpdater.create(DATA_DIR);
   const commands = new CommandService(db, store, repos, updates);
+  const noteCaptures = new NoteCaptureService(db, store);
+  commands.attachNoteCapture(noteCaptures);
   const changes = new ChangeRequestSync(db, store, {
     onMerged: async (workstreamId, change) => {
       const result = await commands.reconcileMergedChange(workstreamId, "provider-sync", change);
@@ -70,6 +73,12 @@ async function main() {
   await db.rows(`update runtimes set status = 'offline'`);
 
   await ensureSeed(db, repos, DATA_DIR);
+  // A capture is accepted before routing runs. Resume any row a restart left
+  // pending now that projects are available, so no accepted note is stranded.
+  const resumedCaptures = await noteCaptures.recover();
+  if (resumedCaptures > 0) {
+    console.log(`[api] resumed ${resumedCaptures} pending note capture(s)`);
+  }
   // "Promoted implies a pointer" is repaired at boot as a defensive fallback;
   // the normal ticket-delete path clears both in one transaction.
   const repairedNotes = await repairPromotedNotes(db);
@@ -110,7 +119,7 @@ async function main() {
   const terminals = new TerminalManager(repos);
   const app = Fastify({ logger: false, bodyLimit: 24 * 1024 * 1024 });
   await app.register(cors, { origin: true, exposedHeaders: ["x-idempotency-key"] });
-  registerRoutes(app, { db, store, commands, repos, updates, changes, terminals });
+  registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, noteCaptures });
   registerPlanningRoutes(app, planning, hub);
 
   await app.listen({ port: PORT, host: "127.0.0.1" });
