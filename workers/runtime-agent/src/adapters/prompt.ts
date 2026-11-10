@@ -1,3 +1,4 @@
+import { designHandoffSection } from "@autopilot/contracts";
 import type { AdapterContext } from "./types";
 
 /**
@@ -71,10 +72,12 @@ Publish one image per state worth reviewing (before/after, desktop/mobile). It a
 export function buildTaskPrompt(ctx: Pick<AdapterContext, "task" | "tools" | "purpose" | "conflictFix">): string {
   if (ctx.purpose === "design") return buildDesignPrompt(ctx);
   if (ctx.purpose === "planning") return buildPlanningPrompt(ctx);
+  const design = designHandoffSection(ctx.task.design);
   return [
     ctx.task.title,
     "",
     ctx.task.objective || "Complete the task described above.",
+    ...(design ? ["", design] : []),
     ...(ctx.tools?.openChangeUrl
       ? [
           "",

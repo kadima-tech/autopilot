@@ -1,3 +1,5 @@
+import type { DesignHandoffReference } from "./design-review";
+
 /**
  * The portable pull-request contract.
  *
@@ -16,6 +18,32 @@ export interface AgentPromptInput {
   baseBranch?: string;
   /** The workstream branch this run branch was forked from. */
   workstreamBranch?: string;
+  /** The approved, pinned design this ticket must implement, when one is attached. */
+  design?: DesignHandoffReference | null;
+}
+
+/**
+ * Tell the worker which design version is authoritative and how to read it.
+ *
+ * The reference points at the materialised pinned artifact. It deliberately
+ * does not restate the spec: the design review record is the source of truth,
+ * and the file is a read-only snapshot of the one approved version.
+ */
+export function designHandoffSection(design: DesignHandoffReference | null | undefined): string {
+  if (!design) return "";
+  return [
+    "## Pinned design (authoritative)",
+    "",
+    "This ticket has an approved, pinned design. Implement exactly this version; do not substitute a draft or a later run.",
+    "",
+    `- Design review: \`${design.reviewId}\``,
+    `- Pinned version: **${design.version}** (\`${design.versionId}\`) — authoritative`,
+    `- Title: ${design.title}`,
+    `- Mode: \`${design.mode}\``,
+    `- Location: \`${design.path}\``,
+    "",
+    "The design review record is the source of truth. The location above is that exact pinned version materialised read-only for this worktree; read it with your file-reading tool before planning implementation. Do not edit or replace it.",
+  ].join("\n");
 }
 
 export const PULL_REQUEST_SKILL = `# Pull request skill
@@ -176,6 +204,7 @@ export function composeAgentPrompt(input: AgentPromptInput): string {
   const baseBranch = input.baseBranch?.trim() || "main";
   const workstreamBranch = input.workstreamBranch?.trim() || input.branch;
   const objective = input.objective?.trim() || "Complete the task described above.";
+  const design = designHandoffSection(input.design);
 
   return [
     "# Task",
@@ -183,6 +212,7 @@ export function composeAgentPrompt(input: AgentPromptInput): string {
     input.title,
     "",
     objective,
+    ...(design ? ["", design] : []),
     "",
     "## Workspace",
     "",

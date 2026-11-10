@@ -3,6 +3,7 @@ import { z } from "zod";
 export * from "./pr-skill";
 import {
   DesignGate,
+  DesignHandoffReference,
   DesignIntent,
   DesignOutputMode,
   DesignReviewStatus,
@@ -2620,6 +2621,8 @@ export type ControlToWorker =
         risk: string;
         /** Images travel with the work, so a worker does not need to call back. */
         attachments?: AttachmentData[];
+        /** Approved, pinned design attached to the ticket, when there is one. */
+        design?: DesignHandoffReference;
       };
       /**
        * A harness conversation to continue, from the previous run on this

@@ -18,6 +18,27 @@ test("an empty objective still produces a complete task", () => {
   assert.match(buildTaskPrompt({ task: { ...task, objective: "" } }), /Complete the task described above\./);
 });
 
+test("an engineering kick-off points at the authoritative pinned design and how to read it", () => {
+  const design = {
+    reviewId: "dreview_1",
+    versionId: "dver_spec",
+    version: 2,
+    title: "Checkout review spec",
+    mode: "annotated-spec" as const,
+    format: "markdown" as const,
+    path: "/tmp/worktree/.autopilot/design/dreview_1/dver_spec-v2.md",
+  };
+  const prompt = buildTaskPrompt({ task: { ...task, design } });
+
+  assert.match(prompt, /## Pinned design \(authoritative\)/);
+  assert.match(prompt, /Design review: `dreview_1`/);
+  assert.match(prompt, /Pinned version: \*\*2\*\* \(`dver_spec`\) — authoritative/);
+  assert.match(prompt, /Location: `\/tmp\/worktree\/\.autopilot\/design\/dreview_1\/dver_spec-v2\.md`/);
+  assert.match(prompt, /design review record is the source of truth/);
+  assert.match(prompt, /materialised read-only for this worktree/);
+  assert.doesNotMatch(buildTaskPrompt({ task }), /## Pinned design \(authoritative\)/);
+});
+
 test("the rules cover the platform contract", () => {
   for (const phrase of ["platform handles git", "unattended", "pull/merge request", "subagent"]) {
     assert.match(AUTOPILOT_RULES, new RegExp(phrase, "i"));

@@ -432,6 +432,7 @@ export function buildPrompt(ctx: AdapterContext): string {
       branch: ctx.branch,
       baseBranch: ctx.baseBranch,
       workstreamBranch: ctx.workstreamBranch,
+      design: ctx.task.design ?? null,
     }),
     // The exception comes after the portable PR contract so it is the last word
     // on this run's narrower git permission.

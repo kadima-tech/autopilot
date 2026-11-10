@@ -94,6 +94,39 @@ test("an imported run model reaches the harness, while bare adapter defaults do 
   assert.equal(harnessModel(ctx(""), "claude"), undefined);
 });
 
+test("the combined adapter prompt carries the pinned design reference", () => {
+  const ctx = {
+    runId: "run_test",
+    worktree: "/tmp/worktree",
+    branch: "feature",
+    baseBranch: "main",
+    model: "test/model",
+    profile: null,
+    task: {
+      title: "Implement checkout",
+      objective: "Build the approved design.",
+      risk: "low",
+      design: {
+        reviewId: "dreview_1",
+        versionId: "dver_spec",
+        version: 2,
+        title: "Checkout review spec",
+        mode: "annotated-spec",
+        format: "markdown",
+        path: "/tmp/worktree/.autopilot/design/dreview_1/dver_spec-v2.md",
+      },
+    },
+    emit: () => {},
+    signal: new AbortController().signal,
+    log: () => {},
+  } as AdapterContext;
+
+  const prompt = buildPrompt(ctx);
+  assert.match(prompt, /## Pinned design \(authoritative\)/);
+  assert.match(prompt, /dreview_1/);
+  assert.match(prompt, /dver_spec-v2\.md/);
+});
+
 test("the conflict-fix git exception reaches the combined adapter prompt last", () => {
   const ctx = {
     runId: "run_test",
