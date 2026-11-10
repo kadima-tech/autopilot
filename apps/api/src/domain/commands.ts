@@ -87,6 +87,7 @@ import {
 import { imagesFromEvents } from "./run-images";
 import { parseRepoSlug, providerForRemote } from "./providers";
 import { baseRefFor, type RepoManager } from "./repo-manager";
+import { RepoModelService } from "./repo-model";
 import { projectSlug, slugify } from "./slug";
 import type { EventStore } from "./store";
 import { listProjectViews, loadProjectView, parseImportedSession, projectStageFrom } from "./views";
@@ -208,7 +209,31 @@ export class CommandService {
     private store: EventStore,
     private repos: RepoManager,
     private updates: AppUpdater,
+    /**
+     * The repository map is derived from the mirror's base branch. Tests that
+     * never merge can keep the four-argument construction; the default service
+     * reads the same db/repos they already pass.
+     */
+    private repoModels: RepoModelService = new RepoModelService(db, repos),
   ) {}
+
+  /**
+   * Rebuild the repository map after a merge.
+   *
+   * The map is advisory, so a modelling failure must never turn a successful
+   * merge into an error; it is logged and the next read reports staleness.
+   */
+  private async refreshRepositoryModel(repoId: string, by: string): Promise<void> {
+    try {
+      await this.repoModels.refresh(repoId, { by });
+    } catch (err) {
+      console.warn(
+        `[api] could not refresh the repository model for ${repoId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+  }
 
   attachHub(hub: RuntimeSink) {
     this.hub = hub;
@@ -713,6 +738,96 @@ export class CommandService {
         image,
         url: `/api/attachments/${encodeURIComponent(image.id)}`,
         message: "Image published. It appears in the run activity and on the completed task.",
+      },
+    };
+  }
+
+  /**
+   * Record a mismatch between the repository map and the tree the worker sees.
+   *
+   * The report is provenance, not model input: it is appended to the workstream
+   * event log and immediately triggers a refresh from the merged base branch.
+   * The worker is told to continue from the code; the map is advisory.
+   */
+  async reportRepoModelMismatch(input: {
+    token?: string;
+    detail?: string;
+    paths?: string[] | string;
+    kind?: string;
+  }): Promise<CommandResult> {
+    const token = String(input.token ?? "").trim();
+    if (!token) return { ok: false, error: "Missing run token" };
+
+    const lease = await this.db.one<Row>(
+      `select * from leases
+        where tool_token = $1 and status = 'active' and expires_at > now()
+        order by created_at desc limit 1`,
+      [token],
+    );
+    if (!lease) return { ok: false, error: "This run token is invalid or expired" };
+
+    const run = await this.db.one<Row>(`select * from runs where id = $1`, [lease.run_id]);
+    if (!run) return { ok: false, error: "The run for this token no longer exists" };
+    if (!["leased", "running"].includes(String(run.status))) {
+      return { ok: false, error: "The run has already finished; it cannot report a repository model mismatch" };
+    }
+    const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [run.workstream_id]);
+    if (!ws) return { ok: false, error: "Unknown workstream" };
+    if (!ws.repo_id) return { ok: false, error: "No repository is linked to this workstream" };
+
+    const detail = String(input.detail ?? "").trim();
+    if (!detail) {
+      return {
+        ok: false,
+        error: "Describe what disagreed with the repository model, for example: expected src/server.ts but the tree has src/api.ts.",
+      };
+    }
+    const paths = Array.isArray(input.paths)
+      ? input.paths
+      : typeof input.paths === "string"
+        ? input.paths.split(",")
+        : [];
+    const result = await this.repoModels.reportMismatch({
+      repoId: String(ws.repo_id),
+      detail,
+      paths,
+      kind: input.kind,
+      workstreamId: run.workstream_id,
+      runId: run.id,
+      reportedBy: `worker:${run.runtime_id ?? "runtime"}`,
+    });
+
+    await this.store.append(
+      ws.id,
+      [
+        {
+          type: "repo.model_mismatch",
+          payload: {
+            ...result.report,
+            modelCommit: result.status.commit,
+            refreshed: result.refreshed,
+            refreshError: result.refreshError,
+          },
+        },
+      ],
+      "system:repo-model",
+    );
+
+    return {
+      ok: true,
+      result: {
+        message: result.refreshed
+          ? "Mismatch recorded. The repository model was refreshed from the merged base branch; the code remains authoritative."
+          : "Mismatch recorded. The repository model could not be refreshed yet; the code remains authoritative.",
+        refreshed: result.refreshed,
+        refreshError: result.refreshError,
+        model: {
+          commit: result.status.commit,
+          shortCommit: result.status.shortCommit,
+          state: result.status.state,
+          staleReason: result.status.staleReason,
+          refreshedAt: result.status.refreshedAt,
+        },
       },
     };
   }
@@ -3993,6 +4108,8 @@ export class CommandService {
           error: `The provider merged, but the local ${ws.base_branch} mirror did not advance to ${fetched.sha}.`,
         };
       }
+      // The merge is now real in the mirror; rebuild the map from that commit.
+      await this.refreshRepositoryModel(String(repo.id), "merge");
 
       if (change) {
         const mergedStatus: ChangeRequestStatus = {
@@ -4276,6 +4393,8 @@ export class CommandService {
         if (!after || after === before) {
           return { ok: false, error: `${ws.base_branch} did not advance; nothing was integrated.` };
         }
+        // A local fast-forward is the merge: rebuild the map at the new base.
+        await this.refreshRepositoryModel(String(repo.id), "merge");
         await this.store.append(
           workstreamId,
           [{ type: "workstream.integrated", payload: { branch: ws.base_branch, sha: after } }],
@@ -4342,6 +4461,8 @@ export class CommandService {
           error: `The provider merged, but the local ${ws.base_branch} mirror did not advance to the merged sha.`,
         };
       }
+      // The provider's merge is mirrored locally; rebuild from the merged base.
+      await this.refreshRepositoryModel(String(repo.id), "merge");
 
       // Cache the provider's own verdict before the projection broadcasts the
       // workstream as done, so every view keeps showing "merged" rather than

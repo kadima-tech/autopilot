@@ -16,6 +16,7 @@ const run = promisify(execFile);
  *
  *   autopilot pr open …     — describe the pull request the platform will open
  *   autopilot image add …   — publish a screenshot so the user can see the change
+ *   autopilot repo mismatch — report that the advisory repository map is wrong
  *
  * The executable lives in the run's git dir, not the worktree: it must not be
  * committed, and it is reclaimed with the worktree.
@@ -29,6 +30,7 @@ const TOOL_SCRIPT = String.raw`#!/usr/bin/env node
  *   autopilot pr open --title "..." --body-file notes.md
  *   autopilot image add <file> [--caption "..."]
  *   autopilot screenshot <file> [--caption "..."]
+ *   autopilot repo mismatch --detail "..." [--path "..."] [--kind "..."]
  */
 const fs = require("node:fs");
 const path = require("node:path");
@@ -49,6 +51,7 @@ function runConfig() {
 const config = runConfig();
 const prUrl = process.env.AUTOPILOT_TOOL_URL || config.openChangeUrl || "";
 const imageUrl = process.env.AUTOPILOT_IMAGE_URL || config.imageUrl || "";
+const repoMismatchUrl = process.env.AUTOPILOT_REPO_MISMATCH_URL || config.repoMismatchUrl || "";
 const token = process.env.AUTOPILOT_TOOL_TOKEN || config.token || "";
 const planningUrl = config.planningUrl || "";
 
@@ -58,6 +61,7 @@ function usage(message) {
   console.error('  autopilot pr open --title "..." [--body "..."] [--body-file FILE] [--draft]');
   console.error('  autopilot image add <file> [--caption "..."]');
   console.error('  autopilot screenshot <file> [--caption "..."]');
+  console.error('  autopilot repo mismatch --detail "..." [--path "..."] [--kind "..."]');
   console.error('  autopilot planning context|focus|action|plan|refine|note [--input JSON | --input-file FILE]');
   process.exit(2);
 }
@@ -185,6 +189,35 @@ function openPullRequest(argv) {
   });
 }
 
+function reportRepoMismatch(argv) {
+  let detail = "";
+  let kind = "";
+  const paths = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--detail" || arg === "-d") {
+      detail = takeValue(argv, i, arg);
+      i += 1;
+    } else if (arg === "--path" || arg === "-p") {
+      paths.push(takeValue(argv, i, arg));
+      i += 1;
+    } else if (arg === "--kind" || arg === "-k") {
+      kind = takeValue(argv, i, arg);
+      i += 1;
+    } else if (arg === "--help" || arg === "-h") {
+      usage();
+    } else {
+      usage("unknown option " + arg);
+    }
+  }
+  if (!detail.trim()) usage("repo mismatch needs --detail describing what disagreed");
+  post(repoMismatchUrl, { detail: detail.trim(), paths: paths, kind: kind || undefined }, (response) => {
+    const result = response.result || {};
+    console.log(result.message || "Repository model mismatch recorded.");
+    if (result.model && result.model.commit) console.log("Model commit: " + result.model.commit);
+  });
+}
+
 function planningTool(argv) {
   const tool = argv.shift();
   if (!["context", "focus", "action", "plan", "refine", "note"].includes(tool)) usage("planning supports context, focus, action, plan, refine and note");
@@ -198,6 +231,7 @@ function planningTool(argv) {
 }
 const argv = process.argv.slice(2);
 if (argv[0] === "planning") { planningTool(argv.slice(1)); }
+else if (argv[0] === "repo" && argv[1] === "mismatch") reportRepoMismatch(argv.slice(2));
 else
 if (argv[0] === "pr" && argv[1] === "open") openPullRequest(argv.slice(2));
 else if (argv[0] === "open-pr" || argv[0] === "open_pull_request") openPullRequest(argv.slice(1));
@@ -236,7 +270,13 @@ export async function agentToolEnv(ctx: AdapterContext): Promise<Record<string, 
   await writeFile(
     path.join(binDir, "autopilot-tool.json"),
     JSON.stringify(
-      { openChangeUrl: ctx.tools.openChangeUrl ?? null, imageUrl: ctx.tools.imageUrl, planningUrl: ctx.tools.planningUrl, token: ctx.tools.token },
+      {
+        openChangeUrl: ctx.tools.openChangeUrl ?? null,
+        imageUrl: ctx.tools.imageUrl,
+        planningUrl: ctx.tools.planningUrl,
+        repoMismatchUrl: ctx.tools.repoMismatchUrl,
+        token: ctx.tools.token,
+      },
       null,
       2,
     ),
@@ -247,6 +287,7 @@ export async function agentToolEnv(ctx: AdapterContext): Promise<Record<string, 
     PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}`,
     AUTOPILOT_TOOL_URL: ctx.tools.openChangeUrl ?? "",
     AUTOPILOT_IMAGE_URL: ctx.tools.imageUrl,
+    AUTOPILOT_REPO_MISMATCH_URL: ctx.tools.repoMismatchUrl ?? "",
     AUTOPILOT_TOOL_TOKEN: ctx.tools.token,
   };
 }

@@ -1,12 +1,9 @@
-import { execFile } from "node:child_process";
-import { appendFile, chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
 import type { DesignArtifactFormat, DesignHandoffReference, DesignOutputMode } from "@autopilot/contracts";
 import type { Db } from "../db";
+import { excludeScratchDir } from "./scratch";
 
-const run = promisify(execFile);
-const SCRATCH_PATTERN = ".autopilot/";
 type Row = Record<string, any>;
 
 interface ResolvedPinnedDesign {
@@ -207,38 +204,6 @@ async function resolvePinnedDesign(
     format,
     body,
   };
-}
-
-/**
- * Keep the materialised design out of the platform-owned commit.
- *
- * `.autopilot/` is platform input, not work the agent produced. The finalizer
- * strips it from the index too, but a local exclude keeps it out of a harness
- * that commits on its own and keeps a no-op run from looking dirty.
- */
-async function excludeScratchDir(worktree: string): Promise<void> {
-  try {
-    const { stdout } = await run("git", ["rev-parse", "--git-common-dir"], { cwd: worktree });
-    const common = stdout.trim();
-    if (!common) return;
-    const commonDir = path.isAbsolute(common) ? common : path.resolve(worktree, common);
-    const excludePath = path.join(commonDir, "info", "exclude");
-    let existing = "";
-    try {
-      existing = await readFile(excludePath, "utf8");
-    } catch {
-      /* created below */
-    }
-    if (existing.split(/\r?\n/).some((line) => line.trim() === SCRATCH_PATTERN)) return;
-    await mkdir(path.dirname(excludePath), { recursive: true });
-    await appendFile(
-      excludePath,
-      `${existing && !existing.endsWith("\n") ? "\n" : ""}${SCRATCH_PATTERN}\n`,
-      "utf8",
-    );
-  } catch {
-    /* Non-git worktrees are fine, and the finalizer excludes the path anyway. */
-  }
 }
 
 /**

@@ -68,6 +68,9 @@ function affectsProjection(event: EventInput): boolean {
     case "agent.image":
     case "tool.call":
     case "user.message":
+    // A model-mismatch report is provenance for the advisory map; it does not
+    // change workstream status or stats, so replaying the projection is waste.
+    case "repo.model_mismatch":
       return false;
     case "run.progress": {
       const payload = event.payload as { step?: unknown; total?: unknown };

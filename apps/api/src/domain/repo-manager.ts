@@ -167,6 +167,52 @@ export class RepoManager {
   }
 
   /**
+   * The commit a repository model may describe.
+   *
+   * Only the base branch is eligible. Prefer the local base branch (the target
+   * every integration fast-forwards), then the fetched tracking ref. A model is
+   * never built from a worktree or a run branch, so an in-flight change can
+   * never leak into the map.
+   */
+  async resolveBaseCommit(
+    repoPath: string,
+    defaultBranch: string,
+  ): Promise<{ sha: string; ref: string } | null> {
+    const candidates = [`refs/heads/${defaultBranch}`, `refs/remotes/origin/${defaultBranch}`];
+    for (const ref of candidates) {
+      try {
+        const sha = await this.revParse(repoPath, ref);
+        if (sha) return { sha, ref };
+      } catch {
+        /* try the next candidate */
+      }
+    }
+    return null;
+  }
+
+  /** Tracked paths at a commit. Git's own exclusion rules decide what is listed. */
+  async listTreeFiles(repoPath: string, commit: string): Promise<string[]> {
+    const out = await git(["-C", repoPath, "ls-tree", "-r", "--name-only", "--full-tree", commit]);
+    return out.split("\n").filter(Boolean);
+  }
+
+  /** One tracked file's text at a commit. Callers bound what they read. */
+  async readFileAt(repoPath: string, commit: string, filePath: string): Promise<string> {
+    return git(["-C", repoPath, "show", `${commit}:${filePath}`]);
+  }
+
+  /** Number of commits in `from..to`, or null when the range cannot be read. */
+  async commitCount(repoPath: string, from: string, to: string): Promise<number | null> {
+    try {
+      const out = await git(["-C", repoPath, "rev-list", "--count", `${from}..${to}`]);
+      const count = Number(out);
+      return Number.isFinite(count) ? count : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * Fetch one base branch into an explicit tracking ref.
    *
    * `git clone --bare` does not create `refs/remotes/origin/*`, so a plain

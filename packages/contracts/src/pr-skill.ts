@@ -1,4 +1,5 @@
 import type { DesignHandoffReference } from "./design-review";
+import { repositoryModelSection, type RepositoryModelReference } from "./repository-model";
 
 /**
  * The portable pull-request contract.
@@ -20,6 +21,8 @@ export interface AgentPromptInput {
   workstreamBranch?: string;
   /** The approved, pinned design this ticket must implement, when one is attached. */
   design?: DesignHandoffReference | null;
+  /** The maintained repository map for this run, when one exists. */
+  repository?: RepositoryModelReference | null;
 }
 
 /**
@@ -205,6 +208,7 @@ export function composeAgentPrompt(input: AgentPromptInput): string {
   const workstreamBranch = input.workstreamBranch?.trim() || input.branch;
   const objective = input.objective?.trim() || "Complete the task described above.";
   const design = designHandoffSection(input.design);
+  const repository = repositoryModelSection(input.repository);
 
   return [
     "# Task",
@@ -212,6 +216,7 @@ export function composeAgentPrompt(input: AgentPromptInput): string {
     input.title,
     "",
     objective,
+    ...(repository ? ["", repository] : []),
     ...(design ? ["", design] : []),
     "",
     "## Workspace",

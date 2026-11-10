@@ -6,6 +6,7 @@ import type { Db } from "../db";
 import { toIso } from "../db";
 import type { CommandService } from "./commands";
 import type { EventStore } from "./store";
+import type { RepoModelService } from "./repo-model";
 import { newId } from "./ids";
 import { profilePayload } from "./harness-profiles";
 import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
@@ -114,7 +115,19 @@ export class PlanningService {
   private actionBusy = new Set<string>();
   private actionQueue: Promise<void> = Promise.resolve();
   private proposalQueue: Promise<void> = Promise.resolve();
-  constructor(private db: Db, private store: EventStore, private commands: CommandService, private dataDir: string, private apiUrl: string) {}
+  constructor(
+    private db: Db,
+    private store: EventStore,
+    private commands: CommandService,
+    private dataDir: string,
+    private apiUrl: string,
+    /**
+     * Optional so existing unit tests can keep the five-argument construction.
+     * When present, the PM snapshot carries the full repository map plus its
+     * freshness, so the PM can answer "where does X live" without discovery.
+     */
+    private repoModels?: RepoModelService,
+  ) {}
   get activeCount() { return this.active.size; }
   activeForRuntime(id: string) { return [...this.active.values()].filter(runtimeId=>runtimeId===id).length; }
   private changed(projectId: string, conversationId: string) { this.store.bus.emit("message", { kind: "planning", projectId, conversationId }); }
@@ -326,7 +339,16 @@ export class PlanningService {
     const notes = await listProjectNoteViews(this.db, projectId, { includeArchived: true, includeDismissed: true });
     const recentPlanning = await this.db.rows<Row>(`select e.type,e.payload from planning_events e join planning_conversations c on c.id=e.conversation_id where c.project_id=$1 and e.type in ('user.message','action.result') order by e.seq desc limit 30`,[projectId]);
     const pendingActions = await this.db.rows<Row>(`select a.id,a.action,a.reason,a.created_at from planning_actions a join planning_conversations c on c.id=a.conversation_id where c.project_id=$1 and a.status='pending' order by a.created_at desc limit 20`,[projectId]);
-    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:JSON.stringify(event.payload).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings,conventions:settings.instructions??"",taskCount:tasks.length,tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,externalIdentifier:task.externalIdentifier,externalState:task.externalState,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions})),observedAt:new Date().toISOString()};
+    const repositories = await Promise.all((project.repositories ?? []).map(async r => {
+      if (!this.repoModels) return { id: r.id, name: r.name, defaultBranch: r.defaultBranch };
+      try {
+        const loaded = await this.repoModels.get(r.id);
+        return { id: r.id, name: r.name, defaultBranch: r.defaultBranch, model: loaded.model, modelStatus: loaded.status };
+      } catch {
+        return { id: r.id, name: r.name, defaultBranch: r.defaultBranch, model: null, modelStatus: null };
+      }
+    }));
+    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:JSON.stringify(event.payload).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories},settings,conventions:settings.instructions??"",taskCount:tasks.length,tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,externalIdentifier:task.externalIdentifier,externalState:task.externalState,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions})),observedAt:new Date().toISOString()};
   }
   /** Called by the normal runtime dispatcher; PM turns share its capacity. */
   async lease(runtimeId: string, adapters: string[]): Promise<Extract<ControlToWorker,{type:"lease"}> | null> {

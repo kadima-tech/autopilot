@@ -39,6 +39,29 @@ test("an engineering kick-off points at the authoritative pinned design and how 
   assert.doesNotMatch(buildTaskPrompt({ task }), /## Pinned design \(authoritative\)/);
 });
 
+test("an engineering kick-off points at the advisory repository map", () => {
+  const repository = {
+    repoId: "repo_1",
+    commit: "0123456789abcdef",
+    shortCommit: "0123456",
+    defaultBranch: "main",
+    refreshedAt: "2026-01-02T03:04:05.000Z",
+    path: "/tmp/worktree/.autopilot/repository-model.md",
+    stale: true,
+    staleReason: "The merged base branch has advanced by 2 commits since the model was refreshed.",
+    mismatchCount: 1,
+  };
+  const prompt = buildTaskPrompt({ task: { ...task, repository } });
+
+  assert.match(prompt, /## Repository model \(advisory\)/);
+  assert.match(prompt, /`\/tmp\/worktree\/\.autopilot\/repository-model\.md`/);
+  assert.match(prompt, /Describes commit: `0123456` on `main`/);
+  assert.match(prompt, /\*\*Stale:\*\* The merged base branch has advanced/);
+  assert.match(prompt, /autopilot repo mismatch --detail/);
+  assert.match(prompt, /the code always wins/i);
+  assert.equal(buildTaskPrompt({ task }).includes("## Repository model"), false);
+});
+
 test("the rules cover the platform contract", () => {
   for (const phrase of ["platform handles git", "unattended", "pull/merge request", "subagent"]) {
     assert.match(AUTOPILOT_RULES, new RegExp(phrase, "i"));

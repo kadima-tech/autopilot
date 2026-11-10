@@ -21,6 +21,7 @@ import { GithubOAuthService, parseGithubOAuthSettings } from "./domain/github-oa
 import { integrationDriver } from "./domain/integration-providers";
 import { listProjectIntegrationViews } from "./domain/project-integrations";
 import type { RepoManager } from "./domain/repo-manager";
+import type { RepoModelService } from "./domain/repo-model";
 import type { EventStore, StreamMessage } from "./domain/store";
 import type { TerminalManager } from "./domain/terminals";
 import { detectProviders } from "./domain/providers";
@@ -45,6 +46,7 @@ interface Deps {
   changes: ChangeRequestSync;
   terminals: TerminalManager;
   noteCaptures: NoteCaptureService;
+  repoModels: RepoModelService;
 }
 
 function sseWrite(reply: FastifyReply, payload: string) {
@@ -52,7 +54,7 @@ function sseWrite(reply: FastifyReply, payload: string) {
 }
 
 export function registerRoutes(app: FastifyInstance, deps: Deps) {
-  const { db, store, commands, repos, updates, changes, terminals, noteCaptures } = deps;
+  const { db, store, commands, repos, updates, changes, terminals, noteCaptures, repoModels } = deps;
   const githubOAuth = new GithubOAuthService(db);
 
   app.get("/api/health", async () => ({ ok: true, now: new Date().toISOString() }));
@@ -218,6 +220,47 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       };
     },
   );
+
+  /**
+   * The maintained structural map for one repository.
+   *
+   * The status is computed against the mirror's base branch on every read, so
+   * a caller can tell the map is stale without trusting a cached flag. The
+   * model itself is a projection; this endpoint never writes one.
+   */
+  app.get("/api/repos/:id/model", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    try {
+      const loaded = await repoModels.get(req.params.id);
+      return {
+        repository: {
+          id: String(loaded.repo.id),
+          name: String(loaded.repo.name),
+          defaultBranch: String(loaded.repo.default_branch ?? "main"),
+        },
+        model: loaded.model,
+        status: loaded.status,
+      };
+    } catch {
+      return reply.code(404).send({ error: "unknown repository" });
+    }
+  });
+
+  /**
+   * Rebuild a repository map from the merged base branch on demand.
+   *
+   * This is the explicit recovery path when a mismatch report could not refresh
+   * (or an operator wants to confirm the map). It deliberately has no branch
+   * argument: the base branch is the only eligible source.
+   */
+  app.post("/api/repos/:id/model/refresh", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    try {
+      const result = await repoModels.refresh(req.params.id, { by: "manual" });
+      if (!result.refreshed) return reply.code(409).send({ ok: false, error: result.error });
+      return { ok: true, status: result.status };
+    } catch {
+      return reply.code(404).send({ ok: false, error: "unknown repository" });
+    }
+  });
 
   app.post(
     "/api/projects/:id/integrations/:integrationId/sync",
@@ -975,6 +1018,26 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
           },
         },
       },
+      {
+        name: "report_repository_mismatch",
+        description:
+          "Report that the advisory repository model disagrees with the tree. The mismatch is recorded on the workstream and the model is refreshed from the merged base; the code remains authoritative.",
+        method: "POST",
+        endpoint: "/api/agent/tools/repo-mismatch",
+        input: {
+          type: "object",
+          required: ["detail"],
+          properties: {
+            detail: { type: "string", description: "What disagreed, e.g. an expected path that is missing or moved." },
+            paths: {
+              type: "array",
+              items: { type: "string" },
+              description: "Repository-relative paths involved in the mismatch.",
+            },
+            kind: { type: "string", description: "Optional classification, e.g. missing-file or wrong-location." },
+          },
+        },
+      },
     ],
   }));
 
@@ -985,12 +1048,40 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.post("/api/agent/tools/open-pull-request", openChangeTool);
   app.post("/api/agent/tools/open-pr", openChangeTool);
   app.post("/api/agent/tools/pr", openChangeTool);
+
+  /**
+   * Report that the advisory repository map disagreed with the tree.
+   *
+   * The report is recorded on the workstream and refreshes from the merged
+   * base; it never changes worker autonomy or the code. The worker is expected
+   * to continue from the code, not to silently edit around the map.
+   */
+  const reportRepoMismatchTool = async (req: FastifyRequest, reply: FastifyReply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await commands.reportRepoModelMismatch({
+      token: runToken(req.headers as Record<string, unknown>, body),
+      detail: typeof body.detail === "string" ? body.detail : undefined,
+      paths: Array.isArray(body.paths)
+        ? body.paths.filter((value): value is string => typeof value === "string")
+        : typeof body.paths === "string"
+          ? body.paths
+          : undefined,
+      kind: typeof body.kind === "string" ? body.kind : undefined,
+    });
+    const status = result.ok ? 200 : /token/i.test(result.error ?? "") ? 401 : 400;
+    return reply.code(status).send(result);
+  };
+  app.post("/api/agent/tools/repo-mismatch", reportRepoMismatchTool);
+  app.post("/api/agent/tools/repository-mismatch", reportRepoMismatchTool);
   // One dispatcher for clients that model tools as a name + arguments.
   app.post("/api/agent/tools", async (req, reply) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const name = String(body.tool ?? body.name ?? "open_pull_request");
     if (["publish_image", "attach_image", "add_image", "screenshot"].includes(name)) {
       return publishImageTool(req, reply);
+    }
+    if (["report_repository_mismatch", "repo_mismatch", "repository_mismatch"].includes(name)) {
+      return reportRepoMismatchTool(req, reply);
     }
     if (!["open_pull_request", "open_change", "open_pr", "create_pull_request"].includes(name)) {
       return reply.code(400).send({ ok: false, error: `Unknown tool: ${name}` });

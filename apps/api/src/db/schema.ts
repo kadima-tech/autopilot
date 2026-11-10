@@ -51,6 +51,24 @@ create table if not exists repos (
   created_at     timestamptz not null default now(),
   updated_at     timestamptz not null default now()
 );
+-- A maintained, advisory map of a repository. The model is a projection of the
+-- merged base-branch commit (never an in-flight branch): it records where
+-- things live, not source bodies. Refresh replaces it wholesale, so there is
+-- one derived source and no hand-edited copy to drift.
+create table if not exists repo_models (
+  repo_id           text primary key references repos(id) on delete cascade,
+  commit_sha        text not null,
+  default_branch    text not null,
+  model             jsonb not null,
+  refreshed_at      timestamptz not null default now(),
+  refreshed_by      text not null default 'merge',
+  last_error        text,
+  mismatch_count    integer not null default 0,
+  last_mismatch_at  timestamptz,
+  last_mismatch     jsonb,
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null default now()
+);
 -- Indexes that depend on migrated columns are created after the migrations run;
 -- see MIGRATIONS. Creating them here would fail on a database whose tables
 -- predate those columns, because "create table if not exists" does not alter.
@@ -644,6 +662,23 @@ export const MIGRATIONS: string[] = [
   `alter table repos add column if not exists updated_at timestamptz not null default now()`,
   `create index if not exists repos_project_idx on repos (project_id, sort_order, created_at)`,
   `alter table repos add column if not exists source_path text`,
+  // The repository map is a derived projection of a merged commit. It was
+  // introduced after the first multi-repository model, so an existing install
+  // needs the table; the foreign key keeps it scoped to one repository.
+  `create table if not exists repo_models (
+     repo_id           text primary key references repos(id) on delete cascade,
+     commit_sha        text not null,
+     default_branch    text not null,
+     model             jsonb not null,
+     refreshed_at      timestamptz not null default now(),
+     refreshed_by      text not null default 'merge',
+     last_error        text,
+     mismatch_count    integer not null default 0,
+     last_mismatch_at  timestamptz,
+     last_mismatch     jsonb,
+     created_at        timestamptz not null default now(),
+     updated_at        timestamptz not null default now()
+   )`,
   `alter table workstreams add column if not exists external_source text`,
   `alter table workstreams add column if not exists external_id text`,
   `create unique index if not exists projects_external_idx on projects (external_source, external_id)`,

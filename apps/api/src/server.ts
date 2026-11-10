@@ -12,6 +12,7 @@ import { migrateLegacyDesignReviews } from "./domain/design-tickets";
 import { NoteCaptureService } from "./domain/note-capture";
 import { repairPromotedNotes } from "./domain/project-notes";
 import { RepoManager } from "./domain/repo-manager";
+import { RepoModelService } from "./domain/repo-model";
 import { rebuildAllWorkstreams } from "./domain/projector";
 import { EventStore } from "./domain/store";
 import { TerminalManager } from "./domain/terminals";
@@ -48,7 +49,8 @@ async function main() {
   const store = new EventStore(db);
   const repos = new RepoManager(DATA_DIR);
   const updates = await AppUpdater.create(DATA_DIR);
-  const commands = new CommandService(db, store, repos, updates);
+  const repoModels = new RepoModelService(db, repos);
+  const commands = new CommandService(db, store, repos, updates, repoModels);
   const noteCaptures = new NoteCaptureService(db, store);
   commands.attachNoteCapture(noteCaptures);
   const changes = new ChangeRequestSync(db, store, {
@@ -58,12 +60,12 @@ async function main() {
     },
   });
   const apiBaseUrl = process.env.AUTOPILOT_API_URL ?? `http://127.0.0.1:${PORT}`;
-  const planning = new PlanningService(db, store, commands, DATA_DIR, apiBaseUrl);
+  const planning = new PlanningService(db, store, commands, DATA_DIR, apiBaseUrl, repoModels);
   await planning.recover();
   const design = new DesignAgentService(db, store, DATA_DIR);
   await design.recover();
   commands.attachDesignExecution(design.execution);
-  const hub = new WorkerHub(db, store, commands, repos, apiBaseUrl, planning, design);
+  const hub = new WorkerHub(db, store, commands, repos, apiBaseUrl, planning, design, repoModels);
   commands.attachHub(hub);
 
   // No worker can survive a platform restart: every lease was in memory. Close
@@ -73,6 +75,16 @@ async function main() {
   await db.rows(`update runtimes set status = 'offline'`);
 
   await ensureSeed(db, repos, DATA_DIR);
+  // A merge can happen while the platform is down, so a boot-time reconcile
+  // rebuilds missing or stale maps from the merged base branch. This is the
+  // same read-only path a post-merge refresh uses, never an in-flight branch.
+  const reconciledModels = await repoModels.reconcile();
+  if (reconciledModels.refreshed > 0 || reconciledModels.failed > 0) {
+    console.log(
+      `[api] refreshed ${reconciledModels.refreshed} repository model(s)` +
+        (reconciledModels.failed > 0 ? `; ${reconciledModels.failed} could not be refreshed` : ""),
+    );
+  }
   // A capture is accepted before routing runs. Resume any row a restart left
   // pending now that projects are available, so no accepted note is stranded.
   const resumedCaptures = await noteCaptures.recover();
@@ -119,7 +131,7 @@ async function main() {
   const terminals = new TerminalManager(repos);
   const app = Fastify({ logger: false, bodyLimit: 24 * 1024 * 1024 });
   await app.register(cors, { origin: true, exposedHeaders: ["x-idempotency-key"] });
-  registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, noteCaptures });
+  registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, noteCaptures, repoModels });
   registerPlanningRoutes(app, planning, hub);
 
   await app.listen({ port: PORT, host: "127.0.0.1" });

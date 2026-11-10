@@ -9,6 +9,7 @@ import {
   DesignReviewStatus,
   DesignStage,
 } from "./design-review";
+import type { RepositoryModelReference } from "./repository-model";
 
 export const Id = z.string().min(1);
 export const Risk = z.enum(["low", "medium", "high", "critical"]);
@@ -693,6 +694,20 @@ export const EventPayloads = {
   "workstream.integrated": z.object({
     branch: z.string(),
     sha: z.string().default(""),
+  }),
+  // A worker disagreed with the advisory repository map. This is provenance
+  // for a refresh, not a workstream status change.
+  "repo.model_mismatch": z.object({
+    detail: z.string(),
+    paths: z.array(z.string()).default([]),
+    kind: z.string().nullable().default(null),
+    reportedAt: z.string(),
+    reportedBy: z.string(),
+    workstreamId: z.string().nullable().default(null),
+    runId: z.string().nullable().default(null),
+    modelCommit: z.string().nullable().default(null),
+    refreshed: z.boolean().default(false),
+    refreshError: z.string().nullable().default(null),
   }),
   "workstream.archived": z.object({
     reason: z.string().optional(),
@@ -2900,6 +2915,11 @@ export interface AgentToolAccess {
   openChangeUrl: string | null;
   /** Endpoint that stores a screenshot/image produced by the run. */
   imageUrl: string;
+  /**
+   * Endpoint that records a disagreement between the advisory repository map
+   * and the tree. Optional because only a run with a repository has a map.
+   */
+  repoMismatchUrl?: string;
   /** Bearer token scoped to the current run. */
   token: string;
 }
@@ -2994,6 +3014,11 @@ export type ControlToWorker =
         attachments?: AttachmentData[];
         /** Approved, pinned design attached to the ticket, when there is one. */
         design?: DesignHandoffReference;
+        /**
+         * A maintained map of the repository at a merged commit, materialised
+         * read-only in the run's worktree. Advisory: the code wins.
+         */
+        repository?: RepositoryModelReference;
       };
       /**
        * A harness conversation to continue, from the previous run on this
@@ -3038,3 +3063,5 @@ export type ControlToWorker =
 export * from "./planning";
 
 export * from "./design-review";
+
+export * from "./repository-model";

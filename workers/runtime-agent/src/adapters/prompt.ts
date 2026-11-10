@@ -1,4 +1,4 @@
-import { designHandoffSection } from "@autopilot/contracts";
+import { designHandoffSection, repositoryModelSection } from "@autopilot/contracts";
 import type { AdapterContext } from "./types";
 
 /**
@@ -73,10 +73,12 @@ export function buildTaskPrompt(ctx: Pick<AdapterContext, "task" | "tools" | "pu
   if (ctx.purpose === "design") return buildDesignPrompt(ctx);
   if (ctx.purpose === "planning") return buildPlanningPrompt(ctx);
   const design = designHandoffSection(ctx.task.design);
+  const repository = repositoryModelSection(ctx.task.repository);
   return [
     ctx.task.title,
     "",
     ctx.task.objective || "Complete the task described above.",
+    ...(repository ? ["", repository] : []),
     ...(design ? ["", design] : []),
     ...(ctx.tools?.openChangeUrl
       ? [

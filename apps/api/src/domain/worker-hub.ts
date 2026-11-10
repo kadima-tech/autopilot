@@ -12,6 +12,7 @@ import { newId } from "./ids";
 import { profilePayload } from "./harness-profiles";
 import { providerForRemote } from "./providers";
 import type { RepoManager } from "./repo-manager";
+import { RepoModelService } from "./repo-model";
 import type { EventStore, StreamMessage } from "./store";
 
 type Row = Record<string, any>;
@@ -88,6 +89,11 @@ export class WorkerHub {
     private apiBaseUrl = process.env.AUTOPILOT_API_URL ?? "http://127.0.0.1:3001",
     private planning?: PlanningService,
     private design?: DesignAgentService,
+    /**
+     * Reads and materialises the advisory repository map for a lease. Optional
+     * only so tests can construct the hub without git fixtures.
+     */
+    private repoModels: RepoModelService = new RepoModelService(db, repos),
   ) {}
 
   attach(server: Server) {
@@ -608,6 +614,7 @@ export class WorkerHub {
     const tools: AgentToolAccess = {
       openChangeUrl,
       imageUrl: `${this.apiBaseUrl}/api/agent/tools/attach-image`,
+      repoMismatchUrl: repoRow ? `${this.apiBaseUrl}/api/agent/tools/repo-mismatch` : undefined,
       token: toolToken,
     };
 
@@ -647,7 +654,7 @@ export class WorkerHub {
     // artifact, materialised in the worktree the harness already reads. A
     // broken reference throws here, before a lease exists, so the run fails
     // with that message instead of the worker guessing at a draft.
-    const task = await buildWorkerKickoffTask(
+    const baseTask = await buildWorkerKickoffTask(
       this.db,
       run.ws_project_task_id ?? null,
       worktreePath,
@@ -658,6 +665,15 @@ export class WorkerHub {
         attachments,
       },
     );
+    // The worker gets a pointer to a read-only map materialised in its own
+    // worktree. Failure to build one never blocks the run; the prompt simply
+    // has no map and the worker falls back to reading the code.
+    const repository = repoRow?.id
+      ? await this.repoModels
+          .prepareWorkerReference(String(repoRow.id), worktreePath)
+          .catch(() => null)
+      : null;
+    const task = repository ? { ...baseTask, repository } : baseTask;
 
     const epochRow = await this.db.one<Row>(`select coalesce(max(epoch),0)::int as e from leases where run_id = $1`, [run.id]);
     const epoch = Number(epochRow?.e ?? 0) + 1;

@@ -67,7 +67,8 @@ const emptyStats = (): WorkstreamStats => ({
  * `affectsProjection` in the store.
  */
 export const PROJECTION_EVENT_FILTER = `type not in (
-          'agent.message', 'agent.thinking', 'agent.image', 'tool.call', 'user.message'
+          'agent.message', 'agent.thinking', 'agent.image', 'tool.call', 'user.message',
+          'repo.model_mismatch'
         )
         and (
           type <> 'run.progress'
