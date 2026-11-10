@@ -70,6 +70,37 @@ function saveProjectFilters(filters: ProjectFilters) {
 }
 
 /**
+ * The board's scoped views.
+ *
+ * All three are cuts of the same columns and the same task read model; they
+ * are not separate boards. "Ready" reuses the derived design block instead of
+ * introducing a second blocked flag.
+ */
+export type BoardScope = "all" | "mine" | "ready";
+
+export const BOARD_SCOPES: BoardScope[] = ["all", "mine", "ready"];
+
+export const BOARD_SCOPE_LABELS: Record<BoardScope, string> = {
+  all: "Everyone",
+  mine: "My work",
+  ready: "Ready to pick up",
+};
+
+/**
+ * The local viewer's identity.
+ *
+ * This install has no authentication, so "me" is a browser preference like
+ * the filters. It is matched against the ticket's provider-neutral assignee:
+ * a tracker id or email wins over the display name.
+ */
+export interface BoardViewer {
+  /** Optional tracker user id, matching `ProjectTaskAssignee.id`. */
+  id: string | null;
+  name: string;
+  email: string | null;
+}
+
+/**
  * The board is a portfolio view: choosing several projects (or none, for all)
  * is the primary filter. It is a browser preference like the tab filter, not
  * domain state.
@@ -84,15 +115,33 @@ export interface BoardFilters {
    * is a browser preference and survives a reload with the other filters.
    */
   showDesignBlocked: boolean;
+  /** Which scoped view is active. Persisted with the other filters. */
+  scope: BoardScope;
+  /** Who "me" is for the My work scope. Null means not configured yet. */
+  viewer: BoardViewer | null;
 }
 
 export const DEFAULT_BOARD_FILTERS: BoardFilters = {
   projectIds: [],
   query: "",
   showDesignBlocked: false,
+  scope: "all",
+  viewer: null,
 };
 
 export const BOARD_FILTER_STORAGE_KEY = "autopilot.board-filters.v1";
+
+function normalizeViewer(value: unknown): BoardViewer | null {
+  if (!value || typeof value !== "object") return null;
+  const parsed = value as Partial<BoardViewer>;
+  const name = typeof parsed.name === "string" ? parsed.name.trim() : "";
+  if (!name) return null;
+  return {
+    id: typeof parsed.id === "string" && parsed.id.trim() ? parsed.id.trim() : null,
+    name,
+    email: typeof parsed.email === "string" && parsed.email.trim() ? parsed.email.trim() : null,
+  };
+}
 
 export function loadBoardFilters(): BoardFilters {
   try {
@@ -103,6 +152,8 @@ export function loadBoardFilters(): BoardFilters {
       projectIds: Array.isArray(parsed.projectIds) ? [...new Set(parsed.projectIds.map(String))] : [],
       query: typeof parsed.query === "string" ? parsed.query : "",
       showDesignBlocked: parsed.showDesignBlocked === true,
+      scope: BOARD_SCOPES.includes(parsed.scope as BoardScope) ? (parsed.scope as BoardScope) : "all",
+      viewer: normalizeViewer(parsed.viewer),
     };
   } catch {
     return DEFAULT_BOARD_FILTERS;
@@ -161,12 +212,66 @@ export function filterProjects(
 }
 
 /**
+ * Whether a ticket belongs to the local viewer.
+ *
+ * A provider id is authoritative when both sides have one. Otherwise email,
+ * then the display name, is the best the provider-neutral assignee offers.
+ */
+export function taskAssignedTo(task: ProjectTaskSummary, viewer: BoardViewer | null | undefined): boolean {
+  if (!viewer || !viewer.name.trim() || !task.assignee) return false;
+  const { assignee } = task;
+  if (viewer.id && assignee.id) return viewer.id === assignee.id;
+  if (viewer.email && assignee.email) {
+    return viewer.email.trim().toLowerCase() === assignee.email.trim().toLowerCase();
+  }
+  return viewer.name.trim().toLowerCase() === assignee.name.trim().toLowerCase();
+}
+
+/**
+ * A ticket is already running when any workstream is queued/in progress or the
+ * card itself sits in the In Progress column. Both are read-model state, so the
+ * scope never has to infer activity from a local action.
+ */
+export function isTaskRunning(task: ProjectTaskSummary): boolean {
+  return task.status === "in_progress" || task.progress.running > 0;
+}
+
+/**
+ * Ready to pick up means nobody owns it, no unapproved design blocks it, and no
+ * work has started. Backlog and Planned are the pick-up-able columns; In
+ * Review/Done need a human decision and Cancelled is no longer work.
+ *
+ * `designBlock` is the same derived value the blocked-by-design filter uses,
+ * so the two rules cannot disagree.
+ */
+export function isTaskReadyToPickUp(task: ProjectTaskSummary): boolean {
+  if (task.assignee) return false;
+  if (task.designBlock) return false;
+  if (isTaskRunning(task)) return false;
+  return task.status === "backlog" || task.status === "planned";
+}
+
+/** Apply the active scoped view to an already project/text filtered list. */
+export function applyBoardScope(tasks: ProjectTaskSummary[], filters: BoardFilters): ProjectTaskSummary[] {
+  const scope = filters.scope ?? "all";
+  if (scope === "mine") {
+    const viewer = filters.viewer ?? null;
+    if (!viewer) return [];
+    return tasks.filter((task) => taskAssignedTo(task, viewer));
+  }
+  if (scope === "ready") return tasks.filter(isTaskReadyToPickUp);
+  return tasks;
+}
+
+/**
  * Board filtering is a pure function over the read model.
  *
  * The board component uses it directly instead of reaching into the store, so
  * an SSR render (or a second window with different filters) never depends on
  * whichever filters the singleton happens to hold. Design-blocked features are
- * filtered here too, so the full board and the compact context pane agree.
+ * filtered here too, so the full board and the compact context pane agree. The
+ * scope is applied last: it composes with the project, text and design filters
+ * instead of replacing them.
  */
 export function filterProjectTasks(
   tasks: ProjectTaskSummary[],
@@ -179,17 +284,20 @@ export function filterProjectTasks(
   const needle = filters.query.trim().toLowerCase();
   const projectName = (id: string) => projects.find((project) => project.id === id)?.name ?? "";
 
-  return tasks.filter((task) => {
-    if (selected.size > 0 && !selected.has(task.projectId)) return false;
-    if (!filters.showDesignBlocked && task.designBlock) return false;
-    if (!needle) return true;
-    // The objective is not part of the board payload; search covers what is here.
-    return `${task.title} ${task.kind} ${projectName(task.projectId)} ${task.designForTaskTitle ?? ""} ${task.workstreams
-      .map((ws) => ws.title)
-      .join(" ")}`
-      .toLowerCase()
-      .includes(needle);
-  });
+  return applyBoardScope(
+    tasks.filter((task) => {
+      if (selected.size > 0 && !selected.has(task.projectId)) return false;
+      if (!filters.showDesignBlocked && task.designBlock) return false;
+      if (!needle) return true;
+      // The objective is not part of the board payload; search covers what is here.
+      return `${task.title} ${task.kind} ${projectName(task.projectId)} ${task.designForTaskTitle ?? ""} ${task.workstreams
+        .map((ws) => ws.title)
+        .join(" ")}`
+        .toLowerCase()
+        .includes(needle);
+    }),
+    filters,
+  );
 }
 
 export interface UiState {

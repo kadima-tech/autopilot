@@ -1,11 +1,12 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import {
   PROJECT_NOTE_STATUS_LABELS,
+  type ProjectTaskAssignee,
   type ProjectTaskStatus,
   type ProjectTaskSummary,
   type WorkstreamStatus,
 } from "@autopilot/contracts";
-import { relativeTime } from "../lib/api";
+import { postCommand, relativeTime } from "../lib/api";
 import { store, type UiState } from "../lib/store";
 import { ImageGallery } from "./ImageGallery";
 import { DesignTicketPanel, FeatureDesignPanel } from "./DesignTicketPanel";
@@ -74,6 +75,178 @@ function openWorkstream(task: ProjectTaskSummary, workstreamId: string) {
     projectTaskDetailId: null,
     projectTaskEditId: null,
   });
+}
+
+/**
+ * Assign or reassign the ticket's owner without leaving the detail page.
+ *
+ * Owner is a field on the ticket, so this writes the existing
+ * `projectTask.assign` command and re-reads the board. "Assign to me" uses the
+ * same local viewer identity as the My work scope; there is no second owner
+ * list to keep in sync.
+ */
+function TaskAssigneeEditor({ task, state }: { task: ProjectTaskSummary; state: UiState }) {
+  const viewer = state.boardFilters?.viewer ?? null;
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState(task.assignee?.name ?? "");
+  const [email, setEmail] = useState(task.assignee?.email ?? "");
+  const [trackerId, setTrackerId] = useState(task.assignee?.id ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setName(task.assignee?.name ?? "");
+    setEmail(task.assignee?.email ?? "");
+    setTrackerId(task.assignee?.id ?? "");
+    setError(null);
+  }, [task.id, task.assignee?.id, task.assignee?.name, task.assignee?.email]);
+
+  const assign = async (assignee: ProjectTaskAssignee | null) => {
+    setBusy(true);
+    setError(null);
+    let res: Awaited<ReturnType<typeof postCommand>>;
+    try {
+      res = await postCommand("projectTask.assign", {
+        taskId: task.id,
+        assigneeId: assignee?.id ?? null,
+        assigneeName: assignee?.name ?? null,
+        assigneeEmail: assignee?.email ?? null,
+      });
+    } catch {
+      setBusy(false);
+      setError("Could not reach the server to update the owner.");
+      return;
+    }
+    if (!res.ok) {
+      setBusy(false);
+      setError(res.error ?? "Could not update the owner.");
+      return;
+    }
+    // The board read model owns the visible owner; refresh it rather than
+    // keeping a second copy in this component.
+    await store.refreshProjectTasks();
+    setBusy(false);
+    setOpen(false);
+  };
+
+  const save = () => {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setError("An owner needs a name. Use Unassign to clear it.");
+      return;
+    }
+    void assign({
+      id: trackerId.trim() || null,
+      name: trimmed,
+      email: email.trim() || null,
+    });
+  };
+
+  return (
+    <div className="task-page-assignee-editor">
+      <div className="task-page-assignee-current">
+        {task.assignee ? (
+          <span className="task-page-assignee">
+            <span className="board-assignee-avatar">{assigneeInitials(task.assignee.name)}</span>
+            <span>
+              {task.assignee.name}
+              {task.assignee.email ? (
+                <span className="task-page-meta-sub">{task.assignee.email}</span>
+              ) : null}
+            </span>
+          </span>
+        ) : (
+          <span className="faint">Unassigned</span>
+        )}
+      </div>
+      <div className="task-page-assignee-actions">
+        <button
+          type="button"
+          className="btn tiny"
+          disabled={!viewer || busy}
+          title={
+            viewer
+              ? `Assign this ticket to ${viewer.name}`
+              : "Set who you are on the planning board first"
+          }
+          onClick={() =>
+            viewer &&
+            void assign({ id: viewer.id, name: viewer.name, email: viewer.email })
+          }
+        >
+          Assign to me
+        </button>
+        {task.assignee ? (
+          <button type="button" className="btn tiny" disabled={busy} onClick={() => void assign(null)}>
+            Unassign
+          </button>
+        ) : null}
+        <button type="button" className="btn tiny" disabled={busy} onClick={() => setOpen((value) => !value)}>
+          {open ? "Cancel" : "Change owner"}
+        </button>
+      </div>
+      {!viewer ? (
+        <p className="hint">
+          Set <strong>who you are</strong> in the planning board&apos;s view bar to use Assign to me.
+        </p>
+      ) : null}
+      {open ? (
+        <div className="task-assignee-form">
+          <label className="field">
+            Owner name
+            <input
+              aria-label="Owner name"
+              value={name}
+              placeholder="Unassigned"
+              onChange={(event) => setName(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            Owner email
+            <input
+              aria-label="Owner email"
+              type="email"
+              value={email}
+              placeholder="Optional"
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            Tracker user id
+            <input
+              aria-label="Owner tracker user id"
+              value={trackerId}
+              placeholder="Linear user id — used when claiming or syncing"
+              onChange={(event) => setTrackerId(event.target.value)}
+            />
+          </label>
+          <div className="row">
+            <button type="button" className="btn tiny primary" disabled={busy} onClick={save}>
+              Save owner
+            </button>
+            <button
+              type="button"
+              className="btn tiny"
+              disabled={busy}
+              onClick={() => {
+                setName("");
+                setEmail("");
+                setTrackerId("");
+                void assign(null);
+              }}
+            >
+              Clear owner
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {error ? (
+        <p className="error-text" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
 }
 
 /**
@@ -430,21 +603,7 @@ export function ProjectTaskDetail({ state }: { state: UiState }) {
               <div>
                 <dt>Assignee</dt>
                 <dd>
-                  {task.assignee ? (
-                    <span className="task-page-assignee">
-                      <span className="board-assignee-avatar">
-                        {assigneeInitials(task.assignee.name)}
-                      </span>
-                      <span>
-                        {task.assignee.name}
-                        {task.assignee.email ? (
-                          <span className="task-page-meta-sub">{task.assignee.email}</span>
-                        ) : null}
-                      </span>
-                    </span>
-                  ) : (
-                    <span className="faint">Unassigned</span>
-                  )}
+                  <TaskAssigneeEditor task={task} state={state} />
                 </dd>
               </div>
               <div>
