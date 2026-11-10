@@ -11,6 +11,7 @@ import type {
   ProjectTaskDesignSpecSummary,
   ProjectTaskDesignView,
   ProjectTaskKind,
+  ProjectTaskOriginNote,
   ProjectTaskStatus,
   ProjectTaskSummary,
   ProjectTaskView,
@@ -26,6 +27,7 @@ import type { Db } from "../db";
 import { toIso } from "../db";
 import { normalizeDesignIntent, normalizeDesignMode, ensureLegacyDesignReviewsMigrated } from "./design-tickets";
 import { integrationDriver } from "./integration-providers";
+import { getProjectTaskOriginNote } from "./project-notes";
 import { mapProjectIntegrationView } from "./project-integrations";
 import { listWorkstreamsForProjectTasks } from "./views";
 
@@ -441,6 +443,7 @@ function mapTask(
   workstreams: ProjectTaskWorkstreamView[],
   integrations: ProjectIntegrationView[] = [],
   designMeta: DesignMeta = EMPTY_DESIGN_META(),
+  originNote: ProjectTaskOriginNote | null = null,
 ): ProjectTaskView {
   const stats = workstreams.reduce(
     (acc, ws) => ({
@@ -475,6 +478,7 @@ function mapTask(
       ? designViewFromReview(designMeta, designReview, row.kind === "design" ? row : null)
       : null,
     designSpec: designSpecView(designMeta, row, featureReview),
+    originNote,
     externalSource: row.external_source ?? null,
     externalId: row.external_id ?? null,
     externalIdentifier:
@@ -520,7 +524,7 @@ function mapTaskSummary(
   integrations: ProjectIntegrationView[] = [],
   designMeta: DesignMeta = EMPTY_DESIGN_META(),
 ): ProjectTaskSummary {
-  const { objective: _objective, designSpec, ...summary } = mapTask(
+  const { objective: _objective, designSpec, originNote: _originNote, ...summary } = mapTask(
     row,
     workstreams,
     integrations,
@@ -538,10 +542,11 @@ export async function getProjectTaskView(db: Db, id: string): Promise<ProjectTas
   await ensureLegacyDesignReviewsMigrated(db);
   const row = await db.one<Row>(`select * from project_tasks where id = $1`, [id]);
   if (!row) return null;
-  const [workstreams, integrations, designMeta] = await Promise.all([
+  const [workstreams, integrations, designMeta, originNote] = await Promise.all([
     listWorkstreamsForProjectTasks(db, [id]),
     loadIntegrationsForProjects(db, [String(row.project_id)]),
     loadDesignMeta(db, [row]),
+    getProjectTaskOriginNote(db, id, String(row.project_id)),
   ]);
   const results = await loadRunResults(
     db,
@@ -554,6 +559,7 @@ export async function getProjectTaskView(db: Db, id: string): Promise<ProjectTas
       .map((ws) => mapWorkstream(ws, results.get(ws.id))),
     integrations.get(String(row.project_id)) ?? [],
     designMeta,
+    originNote,
   );
 }
 

@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, type KeyboardEvent } from "react";
 import type { PlanningAction, PlanningConversation, PlanningDetail, PlanningFocus, PlanningSettings, PlanningPlan, ProjectTaskSummary, ProjectTaskView } from "@autopilot/contracts";
 import { readyHarnesses, store, type UiState } from "../lib/store";
 import { initialPlanningPanel, planningPanelReducer, planningRequest, planningHistoryEntry, isActivePlanningWorker, isLivePlanningAction } from "../lib/planning";
 import { handlePlanningComposerKey, sendPlanningReply } from "../lib/planningComposer";
 import { relativeTime } from "../lib/api";
+import { noteQuote } from "../lib/notes";
 import { Markdown } from "./Markdown";
+import { NotesWorkspace } from "./NotesWorkspace";
 import { PaneResizer } from "./PaneResizer";
 import { ProjectTaskBoard } from "./ProjectTaskBoard";
 import { ImageGallery } from "./ImageGallery";
@@ -13,6 +15,13 @@ import * as I from "./icons";
 const policyLabels: Record<PlanningSettings["autonomy"], string> = { review: "Review changes", board: "Manage board", delegate: "Delegate within limits" };
 const statusLabels: Record<string,string> = { backlog:"Backlog",planned:"Planned",in_progress:"In Progress",in_review:"In Review",done:"Done",cancelled:"Cancelled" };
 const conversationBase = (id: string) => `/api/planning/conversations/${encodeURIComponent(id)}`;
+type PlanningTab = "conversation" | "decisions" | "history" | "notes";
+const PLANNING_TABS: Array<{ value: PlanningTab; label: string }> = [
+  { value: "conversation", label: "Conversation" },
+  { value: "decisions", label: "Decisions" },
+  { value: "history", label: "History" },
+  { value: "notes", label: "Notes" },
+];
 
 export function PlanningWorkspace({ state }: { state: UiState }) {
   const projectId = state.projectId !== "all" ? state.projectId : state.boardFilters.projectIds.length === 1 ? state.boardFilters.projectIds[0] : null;
@@ -28,6 +37,7 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
   const [detail,setDetail]=useState<PlanningDetail|null>(null);
   const [projectPlan,setProjectPlan]=useState<PlanningPlan|null>(null);
   const [projectSettings,setProjectSettings]=useState<PlanningSettings|null>(null);
+  const [notesCount,setNotesCount]=useState<number|null>(null);
   const [error,setError]=useState<string|null>(null);
   const [busy,setBusy]=useState(false);
   const [draft,setDraft]=useState("");
@@ -35,7 +45,7 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
   const [newTitle,setNewTitle]=useState<string|null>(null);
   const [settingsOpen,setSettingsOpen]=useState(false);
   const [before,setBefore]=useState<number|undefined>();
-  const [tab,setTab]=useState<"conversation"|"decisions"|"history">("conversation");
+  const [tab,setTab]=useState<PlanningTab>(state.planningTab ?? "conversation");
   const [panel,dispatch]=useReducer(planningPanelReducer,initialPlanningPanel);
   const [expandedBoard,setExpandedBoard]=useState(false);
   const [width,setWidth]=useState(()=>{try{return Math.max(280,Math.min(600,Number(localStorage.getItem("autopilot.planning-context-width"))||360));}catch{return 360;}});
@@ -49,6 +59,25 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
   const active=detail?.turn ? ["queued","running"].includes(detail.turn.status) : false;
   const tasks=state.projectTasks.filter(t=>t.projectId===projectId);
   const workers=state.workstreams.filter(w=>w.projectId===projectId&&isActivePlanningWorker(w));
+
+  // The store carries tab/note selection so a ticket's "From note" backlink can
+  // set them while this workspace is (re)mounting.
+  useEffect(()=>{ if(state.planningTab && state.planningTab!==tab) setTab(state.planningTab); },[state.planningTab,projectId]);
+  useEffect(()=>{ if(state.planningTab!==tab) store.set({planningTab:tab}); },[tab,state.planningTab]);
+  // The requested note is a one-shot navigation signal; selecting another note
+  // afterwards must not be undone by a later remount of this tab.
+  useEffect(()=>{ if(state.planningNoteId) store.set({planningNoteId:null}); },[state.planningNoteId]);
+  const onTabKeyDown=(event:KeyboardEvent<HTMLButtonElement>)=>{
+    const keys=["ArrowLeft","ArrowRight","Home","End"];
+    if(!keys.includes(event.key))return;
+    event.preventDefault();
+    const index=PLANNING_TABS.findIndex(item=>item.value===tab);
+    const nextIndex=event.key==="Home"?0:event.key==="End"?PLANNING_TABS.length-1:event.key==="ArrowRight"?(index+1)%PLANNING_TABS.length:(index-1+PLANNING_TABS.length)%PLANNING_TABS.length;
+    setTab(PLANNING_TABS[nextIndex]!.value);
+    const buttons=event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    buttons?.[nextIndex]?.focus();
+  };
+  const discussNote=(draft:{title:string;body:string})=>{setTab("conversation");setDraft(noteQuote(draft));};
 
   useEffect(()=>{ if(!state.projectTasksLoaded) void store.refreshProjectTasks(); },[state.projectTasksLoaded]);
   useEffect(()=>{const node=body.current;if(!node||typeof ResizeObserver==="undefined")return;const observer=new ResizeObserver(entries=>setBodyWidth(entries[0].contentRect.width));observer.observe(node);return()=>observer.disconnect();},[]);
@@ -117,10 +146,17 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
   if(expandedBoard)return <div className="planning-board-expanded"><button className="btn tiny" onClick={()=>setExpandedBoard(false)}>← Project manager</button><ProjectTaskBoard state={scopedState}/></div>;
   return <div className="planning-room" ref={body} style={{gridTemplateColumns:panel.open?`minmax(0,1fr) var(--splitter-width) ${safeWidth}px`:"minmax(0,1fr)"}}>
     <section className="planning-conversation" id="planning-conversation">
-      <header className="detail-head"><div className="detail-title-row"><div className="grow"><div className="detail-title">{detail?.conversation.title??"Project manager"}<button className="icon-btn" title="Conversation history" aria-label="Conversation history" onClick={()=>setHistory(!history)}><I.IconLayers size={14}/></button></div><div className="detail-sub"><span className="pill">Project manager</span><span>{project?.name}</span><button className="planning-policy" onClick={()=>setSettingsOpen(true)}>{settings?policyLabels[settings.autonomy]:"Project settings"} ▾</button></div></div><button className="icon-btn" aria-label="New PM conversation" onClick={()=>setNewTitle("")}><I.IconPlus size={14}/></button><button className="btn tiny" onClick={()=>dispatch({type:"toggle"})}>{panel.open?"Hide context":"Show context"}</button></div><nav className="tabs-strip" aria-label="Planning conversation"><button data-active={tab==="conversation"} onClick={()=>setTab("conversation")}>Conversation</button><button data-active={tab==="decisions"} onClick={()=>setTab("decisions")}>Decisions {pending.length>0?<span className="count attention">{pending.length}</span>:null}</button><button data-active={tab==="history"} onClick={()=>setTab("history")}>History</button></nav></header>
-      {history&&<div className="planning-history" role="dialog" aria-label="PM conversation history"><div className="row"><strong>Conversations</strong><span className="grow"/><button className="icon-btn" aria-label="Close history" onClick={()=>setHistory(false)}>×</button></div>{conversations.length?conversations.map(c=><button key={c.id} data-active={c.id===selected} onClick={()=>{setSelected(c.id);setHistory(false);}}><span>{c.title}</span><small>{relativeTime(c.updatedAt)}</small></button>):<p className="hint">Your first message starts a conversation.</p>}<button className="btn tiny" onClick={()=>{setHistory(false);setNewTitle("");}}>+ New conversation</button></div>}
+      <header className="detail-head">
+        {tab==="notes"?<div className="detail-title-row"><div className="grow"><div className="detail-title">Notes</div><div className="detail-sub"><span className="pill note-raw">Rough notes</span><span>{project?.name}</span>{notesCount!==null?<span className="count">{notesCount}</span>:null}<span className="hint">Capture an idea before it becomes a ticket.</span></div></div><button className="btn tiny" onClick={()=>dispatch({type:"toggle"})}>{panel.open?"Hide context":"Show context"}</button></div>
+        :<div className="detail-title-row"><div className="grow"><div className="detail-title">{detail?.conversation.title??"Project manager"}<button className="icon-btn" title="Conversation history" aria-label="Conversation history" onClick={()=>setHistory(!history)}><I.IconLayers size={14}/></button></div><div className="detail-sub"><span className="pill">Project manager</span><span>{project?.name}</span><button className="planning-policy" onClick={()=>setSettingsOpen(true)}>{settings?policyLabels[settings.autonomy]:"Project settings"} ▾</button></div></div><button className="icon-btn" aria-label="New PM conversation" onClick={()=>setNewTitle("")}><I.IconPlus size={14}/></button><button className="btn tiny" onClick={()=>dispatch({type:"toggle"})}>{panel.open?"Hide context":"Show context"}</button></div>}
+        <nav className="tabs-strip" role="tablist" aria-label="Planning workspace">
+          {PLANNING_TABS.map(item=><button key={item.value} role="tab" aria-selected={tab===item.value} data-active={tab===item.value} onClick={()=>setTab(item.value)} onKeyDown={onTabKeyDown}>{item.label}{item.value==="decisions"&&pending.length>0?<span className="count attention">{pending.length}</span>:null}</button>)}
+        </nav>
+      </header>
+      {history&&tab!=="notes"&&<div className="planning-history" role="dialog" aria-label="PM conversation history"><div className="row"><strong>Conversations</strong><span className="grow"/><button className="icon-btn" aria-label="Close history" onClick={()=>setHistory(false)}>×</button></div>{conversations.length?conversations.map(c=><button key={c.id} data-active={c.id===selected} onClick={()=>{setSelected(c.id);setHistory(false);}}><span>{c.title}</span><small>{relativeTime(c.updatedAt)}</small></button>):<p className="hint">Your first message starts a conversation.</p>}<button className="btn tiny" onClick={()=>{setHistory(false);setNewTitle("");}}>+ New conversation</button></div>}
       {error&&<div className="planning-error" role="alert">{error}<button className="icon-btn" aria-label="Dismiss error" onClick={()=>setError(null)}>×</button></div>}
-      {panel.pending&&<div className="planning-focus-suggestion" role="status">The PM suggests: {panel.pending.reason}<button className="btn tiny" onClick={()=>dispatch({type:"follow"})}>Open suggestion</button></div>}
+      {panel.pending&&tab!=="notes"&&<div className="planning-focus-suggestion" role="status">The PM suggests: {panel.pending.reason}<button className="btn tiny" onClick={()=>dispatch({type:"follow"})}>Open suggestion</button></div>}
+      {tab==="notes"?<NotesWorkspace state={state} projectId={projectId} initialNoteId={state.planningNoteId} onDiscuss={discussNote} onCountChange={setNotesCount}/>:<>
       <div className="planning-transcript" ref={transcript} aria-label="PM conversation messages" onScroll={e=>{const node=e.currentTarget;transcriptPinned.current=node.scrollHeight-node.clientHeight-node.scrollTop<120;}}>
         {tab==="conversation"?<>
           {before?<div className="planning-history-page"><span className="hint">Earlier messages</span><button className="btn tiny" onClick={()=>{setBefore(undefined);transcriptPinned.current=true;}}>Back to latest</button></div>:null}
@@ -133,6 +169,7 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
         </>:tab==="decisions"?<ActionList tasks={tasks} actions={pending} selectedId={undefined} busy={busy} onDecision={act}/>:<div className="planning-activity">{before?<button className="btn tiny" onClick={()=>setBefore(undefined)}>Back to latest</button>:null}{detail?.hasMoreEvents?<button className="btn tiny" onClick={()=>setBefore(detail.events[0]?.seq)}>Earlier history</button>:null}{detail?.events.map(e=>{const entry=planningHistoryEntry(e,detail.actions,tasks);return entry?<div key={e.seq}><strong>{entry.title}</strong>{entry.description?<small>{entry.description}</small>:null}<time>{relativeTime(e.createdAt)}</time></div>:null;})}{!detail?.events.length?<p className="hint">The PM’s decisions, plan updates and project changes will appear here.</p>:null}</div>}
       </div>
       <form className="planning-composer" onSubmit={e=>{e.preventDefault();void send();}}><textarea aria-label="Message project manager" placeholder="Message the project manager…" title="Return sends · Shift+Return adds a line" value={draft} onChange={e=>{setDraft(e.target.value);requestKey.current=null;}} disabled={busy} onKeyDown={e=>handlePlanningComposerKey({key:e.key,shiftKey:e.shiftKey,isComposing:e.nativeEvent.isComposing,keyCode:e.keyCode,preventDefault:()=>e.preventDefault()},()=>{void send();})}/><div><button type="button" className="btn tiny" onClick={()=>setSettingsOpen(true)}>Project settings</button><span className="hint">{project?.name} · {settings?policyLabels[settings.autonomy]:"Review changes"}</span><span className="grow"/>{active?<button type="button" className="btn tiny danger" disabled={busy} onClick={()=>void perform(()=>planningRequest(conversationBase(selected!)+"/stop","POST",{}))}>Stop</button>:<button className="btn tiny primary" type="submit" disabled={busy||!draft.trim()}>{busy?"Sending…":"Send ↑"}</button>}</div></form>
+      </>}
     </section>
     {panel.open&&<><PaneResizer label="Resize PM conversation" controls="planning-conversation" value={Math.max(0,bodyWidth-safeWidth-7)} min={Math.max(280,bodyWidth-607)} max={Math.max(430,bodyWidth-287)} defaultValue={Math.max(430,bodyWidth-367)} onChange={value=>{const next=Math.max(280,Math.min(600,bodyWidth-value-7));setWidth(next);try{localStorage.setItem("autopilot.planning-context-width",String(next));}catch{}}}/><aside className="planning-context" aria-label="Project context panel"><header><div className="row"><strong>Project context</strong><span className="grow"/><button className="btn tiny" aria-pressed={panel.follow} onClick={()=>dispatch({type:panel.follow?"pause":"follow"})}>{panel.follow?"Following PM":"Follow PM"}</button></div><nav className="tabs-strip" aria-label="Project context views">{(["plan","board","workers"] as const).map(value=><button key={value} data-active={contextFocus.panel===value} onClick={()=>navigate({panel:value,reason:""})}>{value[0].toUpperCase()+value.slice(1)}</button>)}{contextFocus.panel==="task"||contextFocus.panel==="decision"?<button data-active="true">{contextFocus.panel==="task"?"Task":"Decision"}</button>:null}</nav></header>{contextFocus.reason&&<div className="planning-focus-reason" role="status"><I.IconPanel size={12}/><span>PM focus: {contextFocus.reason}</span></div>}
       <PlanningContext state={state} projectId={projectId} focus={contextFocus} tasks={tasks} actions={pending} busy={busy} onDecision={act} onFocus={navigate} onExpandBoard={()=>{dispatch({type:"navigate",target:{panel:"board",reason:""}});setExpandedBoard(true);}} plan={projectPlan}/>

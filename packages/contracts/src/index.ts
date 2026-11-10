@@ -78,6 +78,36 @@ export const PROJECT_TASK_STATUSES: ProjectTaskStatus[] = [
 ];
 
 /**
+ * The lifecycle of a rough note.
+ *
+ * A note is the rough material; a planning task is the commitment. Promotion is
+ * the only transition that creates work, and it is always an explicit user
+ * action. `archived` remembers the state it came from so restore is honest.
+ */
+export const ProjectNoteStatus = z.enum(["raw", "shaping", "promoted", "archived"]);
+export type ProjectNoteStatus = z.infer<typeof ProjectNoteStatus>;
+
+export const PROJECT_NOTE_STATUSES: ProjectNoteStatus[] = [
+  "raw",
+  "shaping",
+  "promoted",
+  "archived",
+];
+
+export const PROJECT_NOTE_STATUS_LABELS: Record<ProjectNoteStatus, string> = {
+  raw: "Raw",
+  shaping: "Shaping",
+  promoted: "Promoted",
+  archived: "Archived",
+};
+
+/** The title and body limits shared by the editor, the commands and promotion. */
+export const MAX_PROJECT_NOTE_TITLE = 300;
+export const MAX_PROJECT_NOTE_BODY = 30_000;
+/** The list never carries a whole body; this is the plain-text excerpt bound. */
+export const PROJECT_NOTE_EXCERPT_LENGTH = 220;
+
+/**
  * The lifecycle stage of a project in the portfolio.
  *
  * This is not the status of its planning tasks or workstreams: those describe
@@ -1002,6 +1032,50 @@ export const CommandPayloads = {
   }),
   "projectTask.delete": z.object({ taskId: Id }),
   /**
+   * Rough notes are project-scoped scratch material above the planning board.
+   *
+   * Every note command carries the project id so a note can never be read or
+   * mutated through another project's route. There is deliberately no command
+   * that moves a note between projects.
+   */
+  "projectNote.create": z.object({
+    projectId: Id,
+    title: z.string().max(MAX_PROJECT_NOTE_TITLE).default(""),
+    body: z.string().max(MAX_PROJECT_NOTE_BODY).default(""),
+  }),
+  "projectNote.update": z.object({
+    projectId: Id,
+    noteId: Id,
+    title: z.string().max(MAX_PROJECT_NOTE_TITLE).optional(),
+    body: z.string().max(MAX_PROJECT_NOTE_BODY).optional(),
+    /** Optimistic-concurrency guard; a stale value is a conflict, not a save. */
+    expectedRevision: z.number().int().positive().optional(),
+  }),
+  "projectNote.shape": z.object({
+    projectId: Id,
+    noteId: Id,
+    expectedRevision: z.number().int().positive().optional(),
+  }),
+  "projectNote.archive": z.object({
+    projectId: Id,
+    noteId: Id,
+    expectedRevision: z.number().int().positive().optional(),
+  }),
+  "projectNote.restore": z.object({
+    projectId: Id,
+    noteId: Id,
+    expectedRevision: z.number().int().positive().optional(),
+  }),
+  "projectNote.promote": z.object({
+    projectId: Id,
+    noteId: Id,
+    expectedRevision: z.number().int().positive().optional(),
+    title: z.string().trim().min(1, "A ticket title is required").max(MAX_PROJECT_NOTE_TITLE),
+    /** Omitted copies the note body, which is the editor's normal outcome. */
+    objective: z.string().max(MAX_PROJECT_NOTE_BODY).optional(),
+    status: z.enum(["backlog", "planned"]).default("backlog"),
+  }),
+  /**
    * Create or update a project-scoped integration.
    *
    * `config` is deliberately open-ended: each provider driver validates the
@@ -1345,6 +1419,47 @@ export interface ProjectTaskDesignSpec extends ProjectTaskDesignSpecSummary {
  * a later Linear/GitHub Issues sync can adopt the same row rather than needing
  * a parallel task model.
  */
+/** The note a planning task was promoted from, shown on the ticket detail. */
+export interface ProjectTaskOriginNote {
+  id: string;
+  title: string;
+  status: ProjectNoteStatus;
+}
+
+/**
+ * A rough note as the collection reads it.
+ *
+ * `excerpt` is plain text derived from the body so the list never ships a long
+ * note whole. The full body is read with `ProjectNoteView` when one is opened.
+ */
+export interface ProjectNoteSummary {
+  id: string;
+  projectId: string;
+  /** May be empty for a raw note; the editor falls back to the first body line. */
+  title: string;
+  excerpt: string;
+  status: ProjectNoteStatus;
+  promotedTask: {
+    id: string;
+    title: string;
+    status: ProjectTaskStatus;
+  } | null;
+  revision: number;
+  createdAt: string;
+  updatedAt: string;
+  promotedAt: string | null;
+  archivedAt: string | null;
+}
+
+/** A rough note with everything the editor needs. */
+export interface ProjectNoteView extends ProjectNoteSummary {
+  body: string;
+  /** The lifecycle state an archived note returns to on restore. */
+  archivedFrom: "raw" | "shaping" | null;
+  createdBy: string;
+  updatedBy: string;
+}
+
 export interface ProjectTaskView {
   id: string;
   projectId: string;
@@ -1365,6 +1480,13 @@ export interface ProjectTaskView {
   design: ProjectTaskDesignView | null;
   /** Present on the implementation ticket once G3 pins a spec. */
   designSpec: ProjectTaskDesignSpec | null;
+  /**
+   * The rough note this ticket was promoted from, when there is one.
+   *
+   * Loaded by the single-ticket read, not by the board list; the board payload
+   * must stay honest about not carrying the note join.
+   */
+  originNote: ProjectTaskOriginNote | null;
   externalSource: string | null;
   externalId: string | null;
   /** Human-facing ticket key from the provider, e.g. "ENG-123". */
@@ -1422,7 +1544,7 @@ export interface ProjectTaskView {
  * they are fetched with the task itself, when one is opened, not with every
  * card.
  */
-export type ProjectTaskSummary = Omit<ProjectTaskView, "objective" | "designSpec"> & {
+export type ProjectTaskSummary = Omit<ProjectTaskView, "objective" | "designSpec" | "originNote"> & {
   /** Pinned spec metadata, without the (potentially large) artifact body. */
   designSpecSummary: ProjectTaskDesignSpecSummary | null;
 };

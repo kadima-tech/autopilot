@@ -208,6 +208,12 @@ export interface UiState {
   designHarness?: string;
   designModel?: string;
   planningVersion?: number;
+  /** Bumped when a note mutation lands, so other windows refresh the list. */
+  notesVersion?: number;
+  /** The Planning tab selected from inside the workspace or a ticket backlink. */
+  planningTab?: "conversation" | "decisions" | "history" | "notes";
+  /** Note selected by a ticket's From note backlink. */
+  planningNoteId?: string | null;
   selectedId: string | null;
   projectId: string | "all";
   projectFilters: ProjectFilters;
@@ -264,6 +270,9 @@ const initial: UiState = {
   connection: "connecting",
   view: "workspace",
   designTab: "conversation",
+  notesVersion: 0,
+  planningTab: "conversation",
+  planningNoteId: null,
   designHarness: "",
   designModel: "",
   selectedId: null,
@@ -591,6 +600,27 @@ export class Store {
 
   closeProjectTask() {
     this.set({ projectTaskDetailId: null, projectTaskEditId: null, projectTaskNew: false });
+  }
+
+  /**
+   * Open one rough note from a ticket's origin link.
+   *
+   * Set the project, Planning tab and note selection before clearing the task
+   * page: the detail page unmounts in the same update, so navigation state must
+   * live in the shared store rather than in component locals.
+   */
+  openNote(projectId: string, noteId: string) {
+    this.set({
+      view: "board",
+      projectId,
+      projectDetailId: null,
+      projectTaskDetailId: null,
+      projectTaskEditId: null,
+      projectTaskNew: false,
+      planningTab: "notes",
+      planningNoteId: noteId,
+    });
+    if (!this.state.projectTasksLoaded) void this.refreshProjectTasks();
   }
 
   /** Open one project in the portfolio without leaving the projects page. */
@@ -1078,6 +1108,8 @@ export class Store {
         this.set({ designVersion: (this.state.designVersion ?? 0) + 1 });
       } else if (payload.kind === "planning") {
         this.set({ planningVersion: (this.state.planningVersion ?? 0) + 1 });
+      } else if (payload.kind === "notes") {
+        this.set({ notesVersion: (this.state.notesVersion ?? 0) + 1 });
       } else if (payload.kind === "board") {
         if (this.state.projectTasksLoaded) void this.refreshProjectTasks();
       } else if (payload.kind === "projects") {

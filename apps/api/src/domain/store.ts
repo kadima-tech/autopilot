@@ -11,6 +11,7 @@ export type StreamMessage =
   | { kind: "planning"; projectId: string; conversationId: string }
   | { kind: "design" }
   | { kind: "board" }
+  | { kind: "notes"; projectId: string }
   | { kind: "projects" }
   | { kind: "runtime" }
   | { kind: "ready" };

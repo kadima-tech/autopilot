@@ -128,6 +128,38 @@ create table if not exists project_tasks (
 create index if not exists project_tasks_board_idx on project_tasks (status, sort_order);
 create index if not exists project_tasks_project_idx on project_tasks (project_id, status, sort_order);
 
+-- Rough notes are the project-scoped capture layer above the planning board.
+-- A note always belongs to exactly one project and never becomes a second chat,
+-- ticket or wiki. promoted_task_id is the only origin link; the ticket row is
+-- not modified. The partial unique index makes one ticket have at most one
+-- origin note, while the promotion transaction enforces one ticket per note.
+create table if not exists project_notes (
+  id                text primary key,
+  project_id        text not null references projects(id) on delete cascade,
+  title             text not null default '',
+  body              text not null default '',
+  status            text not null default 'raw',
+  promoted_task_id  text references project_tasks(id) on delete set null,
+  promoted_at       timestamptz,
+  archived_at       timestamptz,
+  archived_from     text,
+  revision          integer not null default 1,
+  created_by        text not null default 'local-user',
+  updated_by        text not null default 'local-user',
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null default now(),
+  check (status in ('raw', 'shaping', 'promoted', 'archived')),
+  check (archived_from is null or archived_from in ('raw', 'shaping')),
+  check (title <> '' or body <> '')
+);
+create index if not exists project_notes_project_updated_idx
+  on project_notes (project_id, updated_at desc);
+create index if not exists project_notes_project_status_idx
+  on project_notes (project_id, status, updated_at desc);
+create unique index if not exists project_notes_promoted_task_idx
+  on project_notes (promoted_task_id)
+  where promoted_task_id is not null;
+
 -- Integrations are per project, not per install: two projects can point at
 -- different tickets, teams or providers, and disabling one must not affect the
 -- others. provider is the extension point for future trackers; the provider
@@ -663,5 +695,32 @@ export const MIGRATIONS: string[] = [
    )`,
   `create unique index if not exists design_execution_active_idx
      on design_executions(review_id) where status in ('queued','running')`,
+  // Rough notes were introduced after the first planning board. The table and
+  // its indexes are additive; no existing task/project column changes.
+  `create table if not exists project_notes (
+     id                text primary key,
+     project_id        text not null references projects(id) on delete cascade,
+     title             text not null default '',
+     body              text not null default '',
+     status            text not null default 'raw',
+     promoted_task_id  text references project_tasks(id) on delete set null,
+     promoted_at       timestamptz,
+     archived_at       timestamptz,
+     archived_from     text,
+     revision          integer not null default 1,
+     created_by        text not null default 'local-user',
+     updated_by        text not null default 'local-user',
+     created_at        timestamptz not null default now(),
+     updated_at        timestamptz not null default now(),
+     check (status in ('raw', 'shaping', 'promoted', 'archived')),
+     check (archived_from is null or archived_from in ('raw', 'shaping')),
+     check (title <> '' or body <> '')
+   )`,
+  `create index if not exists project_notes_project_updated_idx
+     on project_notes (project_id, updated_at desc)`,
+  `create index if not exists project_notes_project_status_idx
+     on project_notes (project_id, status, updated_at desc)`,
+  `create unique index if not exists project_notes_promoted_task_idx
+     on project_notes (promoted_task_id) where promoted_task_id is not null`,
 
 ];
