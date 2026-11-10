@@ -348,6 +348,15 @@ The board filters by any combination of projects (empty means all) and by text a
 task titles, objectives and workstream titles. Filters are browser preferences; the
 server can also scope the read model with `GET /api/project-tasks?projectIds=a,b`.
 
+The same six columns can be viewed as **Everyone**, **My work** or **Ready to pick up**.
+The scope is a browser preference and persists with the other filters. My work matches a
+ticket's owner against a locally stored identity (tracker id, then email, then name),
+because this single-user install has no sign-in. Ready to pick up is unassigned, not
+blocked by an unapproved design and not already running; it composes with the project,
+text and blocked-by-design filters rather than replacing them. Column counts and the
+"hidden by" indicators always describe the active scope. A ticket's owner can be changed
+from its detail page with **Assign to me**, **Change owner** or **Unassign**.
+
 Planning tasks carry `external_source`, `external_id`, `external_identifier`,
 `external_number` and `external_url`. Those columns are intentionally on the same row as
 local tasks, so a tracker sync adopts an existing task instead of creating a parallel one.
