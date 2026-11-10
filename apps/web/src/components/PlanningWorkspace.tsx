@@ -142,7 +142,7 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
   });
 
   const contextFocus=panel.target;
-  const scopedState={...state,boardFilters:{projectIds:[projectId],query:""}};
+  const scopedState={...state,boardFilters:{...state.boardFilters,projectIds:[projectId],query:""}};
   if(expandedBoard)return <div className="planning-board-expanded"><button className="btn tiny" onClick={()=>setExpandedBoard(false)}>← Project manager</button><ProjectTaskBoard state={scopedState}/></div>;
   return <div className="planning-room" ref={body} style={{gridTemplateColumns:panel.open?`minmax(0,1fr) var(--splitter-width) ${safeWidth}px`:"minmax(0,1fr)"}}>
     <section className="planning-conversation" id="planning-conversation">
@@ -199,7 +199,7 @@ export function PlanningContext({state,projectId,focus,tasks,actions,busy,onDeci
   if(focus.panel==="plan")return <ProjectPlan plan={plan}/>;
   if(focus.panel==="decision")return <ActionList tasks={tasks} actions={actions} selectedId={focus.actionId} busy={busy} onDecision={onDecision}/>;
   if(focus.panel==="board") {
-    const boardState={...state,boardFilters:{projectIds:[projectId],query:""}};
+    const boardState={...state,boardFilters:{...state.boardFilters,projectIds:[projectId],query:""}};
     return <div className="planning-context-board"><div className="row"><strong>{tasks.length} planning tasks</strong><span className="grow"/><button className="btn tiny" onClick={onExpandBoard}>Open full board</button><button className="btn tiny" onClick={()=>store.set({projectTaskNew:true,projectTaskNewStatus:"backlog",projectTaskEditId:null})}><I.IconPlus size={11}/> New task</button></div><ProjectTaskBoard state={boardState} compact onOpenTask={task=>onFocus({panel:"task",taskId:task.id,reason:""})}/></div>;
   }
   if(focus.panel==="workers")return <div className="planning-worker-list" ref={container}>{!workers.length?<p className="hint">No active or waiting workers. Completed work is available from its task on the board.</p>:workers.map(w=><article key={w.id} data-worker-id={w.id} data-focused={focus.workstreamId===w.id}><span className={`pill ${w.status}`}>{w.status.replaceAll("_"," ")}</span><strong>{w.title}</strong>{w.attentions.map(a=><p key={a.id} className="planning-worker-attention">{a.title}</p>)}<button className="btn tiny" onClick={()=>store.focusWorkstream(w.id)}>Open Engineering <I.IconChevronRight size={11}/></button></article>)}</div>;

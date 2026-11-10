@@ -42,7 +42,7 @@ function state(overrides: Partial<UiState> = {}): UiState {
     selectedId: null,
     projectId: "all",
     projectFilters: { organizations: [], activeOnly: false, query: "" },
-    boardFilters: { projectIds: [], query: "" },
+    boardFilters: { projectIds: [], query: "", showDesignBlocked: false },
     groups: {
       needs_action: true,
       running: true,

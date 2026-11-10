@@ -2244,6 +2244,56 @@ a.pr-link:hover { text-decoration: underline; }
   user-select: none;
 }
 .board-card[data-dragging="true"] { opacity: 0.4; }
+
+/*
+ * A feature whose linked design is not approved shows here only when the
+ * viewer opts in. It stays visibly inert (greyed) and says exactly what blocks
+ * it; the shared drag behaviour is unchanged.
+ */
+.board-card[data-blocked="true"] {
+  opacity: 0.5;
+  filter: saturate(0.35);
+  border-style: dashed;
+}
+.board-card[data-blocked="true"]:hover,
+.board-card[data-blocked="true"]:focus-within { opacity: 0.8; }
+.board-card-blocked {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px dashed rgba(210, 153, 34, 0.45);
+  border-radius: 6px;
+  background: rgba(210, 153, 34, 0.07);
+  color: var(--amber);
+  text-align: left;
+  font-size: 10px;
+  line-height: 1.35;
+}
+.board-card-blocked:hover { border-color: var(--amber); color: #f0b95a; }
+.board-card-blocked:focus-visible { outline: 1px solid var(--amber); outline-offset: 1px; }
+.board-card-blocked > svg { flex: none; margin-top: 1px; }
+.board-card-blocked-text { display: flex; flex-direction: column; min-width: 0; }
+.board-card-blocked-title { overflow-wrap: anywhere; font-weight: 600; }
+.board-card-blocked-detail { color: var(--dim); }
+.board-blocked-summary { color: var(--amber); }
+.board-blocked-btn[data-active="true"] {
+  border-color: rgba(210, 153, 34, 0.65);
+  color: var(--text);
+  background: rgba(210, 153, 34, 0.08);
+}
+.board-compact-blocked {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  border: 1px dashed rgba(210, 153, 34, 0.4);
+  border-radius: 6px;
+  color: var(--amber);
+  font-size: 10.5px;
+}
+
 .board-card[data-drop-target="before"]::before,
 .board-card[data-drop-target="after"]::after {
   content: "";

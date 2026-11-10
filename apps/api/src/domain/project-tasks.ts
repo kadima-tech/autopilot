@@ -6,6 +6,7 @@ import type {
   DesignStage,
   ImageOutput,
   ProjectIntegrationView,
+  ProjectTaskDesignBlock,
   ProjectTaskDesignLink,
   ProjectTaskDesignSpec,
   ProjectTaskDesignSpecSummary,
@@ -408,6 +409,44 @@ function designTicketLink(
   };
 }
 
+/**
+ * A design is approved once its review reaches approval/handoff or pins a spec.
+ *
+ * The check is on the review, not on the feature's attached spec: an approved
+ * design must show its feature unblocked even before the spec write lands. No
+ * approval state is stored on the feature, so there is nothing to keep in sync.
+ */
+function designApproved(review: Row | null): boolean {
+  if (!review) return false;
+  const status = String(review.status ?? "in_progress");
+  return status === "approved" || status === "handed_off" || review.pinned_spec_version_id != null;
+}
+
+/**
+ * Derive the board's blocked-by-design state from the #82 design link.
+ *
+ * Only a feature with an existing design ticket can be blocked. Cancelling the
+ * design ticket is the explicit way to say it no longer gates the feature, so a
+ * cancelled design stops blocking without inventing another flag.
+ */
+function designBlockFor(
+  meta: DesignMeta,
+  feature: Row,
+  ticket: Row | null,
+  review: Row | null,
+): ProjectTaskDesignBlock | null {
+  if (!ticket) return null;
+  if (String(feature.kind ?? "feature") === "design") return null;
+  if (String(ticket.status) === "cancelled") return null;
+  if (designApproved(review)) return null;
+  return {
+    designTaskId: String(ticket.id),
+    designTaskTitle: String(ticket.title),
+    stage: review ? (String(review.stage) as DesignStage) : null,
+    awaitingGate: review ? designAwaitingGate(meta, review) : null,
+  };
+}
+
 function designSpecView(
   meta: DesignMeta,
   row: Row,
@@ -474,6 +513,7 @@ function mapTask(
     designForTaskId: row.design_for_task_id == null ? null : String(row.design_for_task_id),
     designForTaskTitle: feature ? String(feature.title) : null,
     designTicket: designTicketLink(designMeta, designTicket),
+    designBlock: designBlockFor(designMeta, row, designTicket, featureReview),
     design: designReview
       ? designViewFromReview(designMeta, designReview, row.kind === "design" ? row : null)
       : null,
