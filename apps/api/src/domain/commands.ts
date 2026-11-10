@@ -5,6 +5,7 @@ import {
   MAX_PROJECT_NOTE_BODY,
   MAX_PROJECT_NOTE_TITLE,
   MAX_RUN_IMAGES,
+  PlanningSettingsSchema,
   refinementTicketObjective,
   changeRequestNumber,
   changeRequestReadiness,
@@ -70,6 +71,13 @@ import { claimLinearTask, parseLinearConfig } from "./linear";
 import { getProjectNoteView } from "./project-notes";
 import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
 import {
+  activeProjectTaskWork,
+  boardStartRequiresApproval,
+  projectTaskDesignBlock,
+  projectTaskDesignBlockMessage,
+  projectWorkerLoad,
+} from "./project-task-start";
+import {
   deleteProjectIntegration,
   mapProjectIntegrationView,
   parseJson,
@@ -86,6 +94,24 @@ export interface CommandResult {
   ok: boolean;
   result?: Record<string, unknown>;
   error?: string;
+}
+
+interface ProjectTaskStartOutcome {
+  started: boolean;
+  state: "started" | "approval" | "already_running" | "refused";
+  kind?: "feature" | "design";
+  message?: string;
+  error?: string;
+  workstreamId?: string;
+  approvalId?: string;
+  requiresApproval?: boolean;
+}
+
+function workerCapMessage(active: number, maxWorkers: number): string {
+  return (
+    `Project worker limit reached (${active} of ${maxWorkers} active). ` +
+    "Wait for running work to finish before starting this ticket."
+  );
 }
 
 interface RuntimeSink {
@@ -139,6 +165,15 @@ export class CommandService {
 
   private hub: RuntimeSink | null = null;
   private designExecution: DesignStageExecution = {};
+  /**
+   * Worker starts are serialized per control plane.
+   *
+   * Two board requests for the same ticket can both pass the read-only
+   * eligibility check before either workstream exists. Holding one small queue
+   * across "check + create" makes the second request see the first start and
+   * return the readable already-running state instead of spawning a duplicate.
+   */
+  private boardStartQueue: Promise<void> = Promise.resolve();
 
   attachDesignExecution(execution: DesignStageExecution) { this.designExecution = execution; }
 
@@ -151,6 +186,20 @@ export class CommandService {
 
   attachHub(hub: RuntimeSink) {
     this.hub = hub;
+  }
+
+  private async serializeBoardStart<T>(fn: () => Promise<T>): Promise<T> {
+    const previous = this.boardStartQueue;
+    let release!: () => void;
+    this.boardStartQueue = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
   }
 
   async execute(input: CommandInput, actorId = "local-user"): Promise<CommandResult> {
@@ -206,7 +255,11 @@ export class CommandService {
           return result;
         }
         case "projectTask.update": {
-          const result = await this.updateProjectTask(input.payload, !actorId.startsWith("planning:"));
+          const result = await this.updateProjectTask(input.payload, {
+            allowAutoStart: !actorId.startsWith("planning:"),
+            actorId,
+            trigger: input.payload.trigger,
+          });
           if (result.ok) this.boardChanged();
           return result;
         }
@@ -215,6 +268,8 @@ export class CommandService {
             input.payload.taskId,
             input.payload.status,
             input.payload.taskIds,
+            actorId,
+            input.payload.trigger,
           );
           if (result.ok) this.boardChanged();
           return result;
@@ -2862,7 +2917,10 @@ export class CommandService {
     };
   }
 
-  private async updateProjectTask(payload: Record<string, any>, allowAutoStart = true): Promise<CommandResult> {
+  private async updateProjectTask(
+    payload: Record<string, any>,
+    options: { allowAutoStart: boolean; actorId: string; trigger: string },
+  ): Promise<CommandResult> {
     const task = await this.db.one<Row>(`select * from project_tasks where id = $1`, [payload.taskId]);
     if (!task) return { ok: false, error: "Unknown planning task" };
 
@@ -3000,19 +3058,25 @@ export class CommandService {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
 
-    // Moving a card to In Progress in our planner is the one local signal that
-    // starts work. The sync engine writes the same column without calling this
-    // method, which is what keeps an external Linear move from starting a run.
+    // The editor is a human board write, but an engineering worker starts only
+    // from the drag/reorder path or the explicit Spawn composer. A design
+    // ticket keeps its existing editor start because that is its documented
+    // "move to In Progress" action. Sync writes the row directly, and planning
+    // automation passes allowAutoStart:false, so neither can start a worker.
     const start =
-      allowAutoStart && status === "in_progress" && previousStatus !== "in_progress"
-        ? await this.autoStartProjectTask(payload.taskId)
+      options.allowAutoStart &&
+      options.trigger === "status_edit" &&
+      status === "in_progress" &&
+      previousStatus !== "in_progress" &&
+      String(task.kind ?? "feature") === "design"
+        ? await this.autoStartProjectTask(payload.taskId, options.actorId, options.trigger, previousStatus)
         : null;
 
     return {
       ok: true,
       result: {
         taskId: payload.taskId,
-        ...(start ? { started: start.started, ...(start.error ? { startError: start.error } : {}) } : {}),
+        ...(start ? this.startResultFields(start) : {}),
         ...(await this.projectTaskResult(payload.taskId, projectId)),
       },
     };
@@ -3028,6 +3092,8 @@ export class CommandService {
     taskId: string,
     status: ProjectTaskStatus,
     taskIds: string[],
+    actorId: string,
+    trigger: string,
   ): Promise<CommandResult> {
     const task = await this.db.one<Row>(`select * from project_tasks where id = $1`, [taskId]);
     if (!task) return { ok: false, error: "Unknown planning task" };
@@ -3068,10 +3134,17 @@ export class CommandService {
       }
     });
 
-    const start =
-      status === "in_progress" && previousStatus !== "in_progress"
-        ? await this.autoStartProjectTask(taskId)
-        : null;
+    // A user gesture into In Progress is the start trigger. A same-column drop
+    // is a start retry: it lets a refused/blocked card try again, while the
+    // active-work guard still makes a second drop return a readable state
+    // instead of spawning a duplicate. A reorder within the column is only a
+    // priority change and never starts anything.
+    const shouldStart =
+      status === "in_progress" &&
+      (previousStatus !== "in_progress" || trigger === "drag");
+    const start = shouldStart
+      ? await this.autoStartProjectTask(taskId, actorId, trigger, previousStatus)
+      : null;
 
     return {
       ok: true,
@@ -3079,41 +3152,159 @@ export class CommandService {
         taskId,
         status,
         taskIds: ordered,
-        ...(start ? { started: start.started, ...(start.error ? { startError: start.error } : {}) } : {}),
+        ...(start ? this.startResultFields(start) : {}),
       },
     };
   }
 
+  private startResultFields(start: ProjectTaskStartOutcome): Record<string, unknown> {
+    return {
+      started: start.started,
+      startState: start.state,
+      ...(start.kind ? { startKind: start.kind } : {}),
+      ...(start.message ? { startMessage: start.message } : {}),
+      ...(start.error ? { startError: start.error } : {}),
+      ...(start.workstreamId ? { workstreamId: start.workstreamId } : {}),
+      ...(start.approvalId ? { approvalId: start.approvalId } : {}),
+      ...(start.requiresApproval === undefined ? {} : { requiresApproval: start.requiresApproval }),
+    };
+  }
+
   /**
-   * Start work for a card that just moved into In Progress on our board.
+   * Start work for a card that a user moved into In Progress on our board.
    *
-   * This is the only path that starts an agent from a board move. It is
-   * deliberately separate from the sync engine: a Linear status change updates
-   * the card, while a planner move claims the ticket and starts execution.
+   * This is the one start path for engineering and design tickets. It is
+   * deliberately separate from the sync engine: a tracker writes the card row
+   * directly, planning automation calls the update command as a `planning:`
+   * actor, and only a user board write reaches this method.
    */
   private async autoStartProjectTask(
     taskId: string,
-  ): Promise<{ started: boolean; workstreamId?: string; error?: string }> {
+    actorId: string,
+    trigger: string,
+    previousStatus?: string,
+  ): Promise<ProjectTaskStartOutcome> {
+    return this.serializeBoardStart(() =>
+      this.autoStartProjectTaskNow(taskId, actorId, trigger, previousStatus),
+    );
+  }
+
+  private async autoStartProjectTaskNow(
+    taskId: string,
+    actorId: string,
+    trigger: string,
+    previousStatus?: string,
+  ): Promise<ProjectTaskStartOutcome> {
     const task = await this.db.one<Row>(`select * from project_tasks where id = $1`, [taskId]);
-    if (!task) return { started: false, error: "Unknown planning task" };
-    // Design owns its runtime jobs and artifacts; it never enters Engineering.
-    if (String(task.kind ?? "feature") === "design") {
-      const review = await this.db.one<Row>(`select id from design_reviews where project_task_id=$1`, [taskId]);
-      if (review && await this.db.one(`select id from design_executions where review_id=$1 and status in ('queued','running')`, [review.id])) return { started: false };
-      const result = await startDesignTicket(this.db, { taskId }, this.designExecution);
-      return { started: result.ok, ...(result.ok ? {} : { error: result.error }) };
+    if (!task) return { started: false, state: "refused", error: "Unknown planning task" };
+    const kind = String(task.kind ?? "feature") === "design" ? "design" : "feature";
+    const projectId = String(task.project_id);
+
+    if (String(task.status) === "cancelled" || previousStatus === "cancelled") {
+      return this.refuseProjectTaskStart(task, {
+        actorId,
+        trigger,
+        kind,
+        error: "Reopen this cancelled planning task before starting a worker.",
+      });
     }
 
-    // One card can own several workstreams, but a move must not spawn a second
-    // agent while an existing one is still in flight.
-    const active = await this.db.one<Row>(
-      `select count(*)::int as n from workstreams
-        where project_task_id = $1 and archived = false
-          and status in ('queued','running','needs_action','ready_for_review','ready_to_merge')`,
-      [taskId],
-    );
-    if (Number(active?.n ?? 0) > 0) {
-      return { started: false, workstreamId: undefined, error: undefined };
+    // A ticket already owned by a live workstream (or one parked on an
+    // approval) can never start a second worker. This is checked before any
+    // expensive claim/worktree work so a duplicate drop is cheap and readable.
+    const active = await activeProjectTaskWork(this.db, taskId);
+    if (active) {
+      const message = active.awaitingApproval
+        ? "This ticket is already waiting for approval. Resolve the existing approval card instead of dropping it again."
+        : "This ticket already has an active worker. Open it in Engineering instead of starting a second one.";
+      await this.recordProjectTaskStart(task, {
+        actorId,
+        trigger,
+        kind,
+        state: "already_running",
+        message,
+        workstreamId: active.workstreamId,
+      });
+      return {
+        started: false,
+        state: "already_running",
+        kind,
+        message,
+        workstreamId: active.workstreamId,
+      };
+    }
+
+    const settings = await this.projectStartSettings(projectId);
+
+    // Design owns its runtime jobs and artifacts; it never enters Engineering.
+    if (kind === "design") {
+      const running = await this.db.one<Row>(
+        `select e.id
+           from design_executions e join design_reviews r on r.id = e.review_id
+          where r.project_task_id = $1 and e.status in ('queued','running')
+          limit 1`,
+        [taskId],
+      );
+      if (running) {
+        const message = "A design stage is already running for this ticket. Open Design to follow it instead of starting another.";
+        await this.recordProjectTaskStart(task, {
+          actorId,
+          trigger,
+          kind,
+          state: "already_running",
+          message,
+        });
+        return { started: false, state: "already_running", kind, message };
+      }
+
+      const load = await projectWorkerLoad(this.db, projectId);
+      if (load.total >= settings.maxWorkers) {
+        return this.refuseProjectTaskStart(task, {
+          actorId,
+          trigger,
+          kind,
+          error: workerCapMessage(load.total, settings.maxWorkers),
+        });
+      }
+
+      const result = await startDesignTicket(this.db, { taskId }, this.designExecution);
+      if (!result.ok) {
+        return this.refuseProjectTaskStart(task, {
+          actorId,
+          trigger,
+          kind,
+          error: result.error ?? "The design ticket could not be started.",
+        });
+      }
+      const message = "Design started. Open Design to review the output.";
+      await this.recordProjectTaskStart(task, {
+        actorId,
+        trigger,
+        kind,
+        state: "started",
+        message,
+      });
+      return { started: true, state: "started", kind, message };
+    }
+
+    const block = await projectTaskDesignBlock(this.db, task);
+    if (block) {
+      return this.refuseProjectTaskStart(task, {
+        actorId,
+        trigger,
+        kind,
+        error: projectTaskDesignBlockMessage(block),
+      });
+    }
+
+    const load = await projectWorkerLoad(this.db, projectId);
+    if (load.total >= settings.maxWorkers) {
+      return this.refuseProjectTaskStart(task, {
+        actorId,
+        trigger,
+        kind,
+        error: workerCapMessage(load.total, settings.maxWorkers),
+      });
     }
 
     const tracker = task.external_source === "github" ? "github" : "linear";
@@ -3121,7 +3312,7 @@ export class CommandService {
       `select * from project_integrations
         where project_id = $1 and provider = $2 and enabled = true
         order by created_at asc limit 1`,
-      [String(task.project_id), tracker],
+      [projectId, tracker],
     );
     if (integration) {
       const autoStart =
@@ -3129,70 +3320,181 @@ export class CommandService {
           ? parseGithubConfig(integration.config).autoStart
           : parseLinearConfig(integration.config).autoStart;
       if (autoStart === false) {
-        return {
-          started: false,
+        return this.refuseProjectTaskStart(task, {
+          actorId,
+          trigger,
+          kind,
           error: `Automatic start is disabled for this project's ${
             tracker === "github" ? "GitHub Issues" : "Linear"
           } integration.`,
-        };
+        });
       }
     }
 
     // Claim before starting. For a tracker-backed ticket this is the strict
     // assignment rule: an unclaimed ticket must not silently run as if it were
-    // ours. A purely local card has nothing to claim, and keeps the existing
-    // Linear no-op path.
+    // ours. A purely local card has nothing to claim.
     const claim =
       tracker === "github"
         ? await claimGithubTask(this.db, taskId, { notify: () => this.boardChanged() })
         : await claimLinearTask(this.db, taskId, { notify: () => this.boardChanged() });
     if (!claim.ok && claim.required) {
-      const error =
-        claim.error ??
-        `${tracker === "github" ? "The GitHub issue" : "The Linear ticket"} could not be claimed.`;
-      await this.recordProjectTaskStartError(taskId, error);
-      return { started: false, error };
+      return this.refuseProjectTaskStart(task, {
+        actorId,
+        trigger,
+        kind,
+        error:
+          claim.error ??
+          `${tracker === "github" ? "The GitHub issue" : "The Linear ticket"} could not be claimed.`,
+      });
     }
 
+    // Review and Board already ask before starting a worker, so a board start
+    // becomes exactly one pending execution approval through the existing
+    // createTask gate. Delegate may queue the run directly. This reads the
+    // project's autonomy; it does not change it.
+    const requiresApproval = boardStartRequiresApproval(settings.autonomy);
     const created = await this.createTask(
       {
-        projectId: String(task.project_id),
+        projectId,
         title: String(task.title ?? ""),
         objective: String(task.objective ?? ""),
         projectTaskId: taskId,
+        requiresApproval,
       },
-      "system:board",
+      actorId,
     );
     if (!created.ok) {
-      const error = created.error ?? "The worker could not be started.";
-      await this.recordProjectTaskStartError(taskId, error);
-      return { started: false, error };
+      return this.refuseProjectTaskStart(task, {
+        actorId,
+        trigger,
+        kind,
+        error: created.error ?? "The worker could not be started.",
+      });
     }
-    await this.clearProjectTaskStartError(taskId);
+
+    const workstreamId = typeof created.result?.workstreamId === "string"
+      ? created.result.workstreamId
+      : undefined;
+    const approvalId =
+      requiresApproval && workstreamId
+        ? (
+            await this.db.one<Row>(
+              `select a.id
+                 from approvals a join runs r on r.id = a.run_id
+                where r.workstream_id = $1 and a.action = 'execute' and a.status = 'pending'
+                order by a.requested_at desc limit 1`,
+              [workstreamId],
+            )
+          )?.id as string | undefined
+        : undefined;
+    const message = requiresApproval
+      ? "Approval requested. The worker starts once the approval card is approved."
+      : "Ticket claimed and an agent was started for this card.";
+    if (workstreamId) {
+      await this.store.append(
+        workstreamId,
+        [
+          {
+            type: "project_task.started",
+            payload: {
+              projectTaskId: taskId,
+              projectId,
+              trigger,
+              mode: requiresApproval ? "approval" : "workstream",
+              ...(approvalId ? { approvalId } : {}),
+              message,
+            },
+          },
+        ],
+        actorId,
+      );
+    }
+    await this.recordProjectTaskStart(task, {
+      actorId,
+      trigger,
+      kind,
+      state: requiresApproval ? "approval" : "started",
+      message,
+      ...(workstreamId ? { workstreamId } : {}),
+      ...(approvalId ? { approvalId } : {}),
+    });
     return {
       started: true,
-      ...(typeof created.result?.workstreamId === "string"
-        ? { workstreamId: created.result.workstreamId }
-        : {}),
+      state: requiresApproval ? "approval" : "started",
+      kind,
+      message,
+      ...(workstreamId ? { workstreamId } : {}),
+      ...(approvalId ? { approvalId } : {}),
+      requiresApproval,
     };
   }
 
-  private async recordProjectTaskStartError(taskId: string, message: string): Promise<void> {
-    const task = await this.db.one<Row>(`select sync_state from project_tasks where id = $1`, [taskId]);
-    const snapshot = parseJson(task?.sync_state);
-    await this.db.rows(
-      `update project_tasks set sync_state = $2::jsonb, updated_at = now() where id = $1`,
-      [taskId, JSON.stringify({ ...snapshot, lastStartError: message })],
-    );
+  private async projectStartSettings(projectId: string): Promise<{ autonomy: string; maxWorkers: number }> {
+    const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [projectId]);
+    const parsed = PlanningSettingsSchema.safeParse(parseJson(project?.configuration).planning ?? {});
+    return parsed.success
+      ? { autonomy: parsed.data.autonomy, maxWorkers: parsed.data.maxWorkers }
+      : { autonomy: "review", maxWorkers: 2 };
   }
 
-  private async clearProjectTaskStartError(taskId: string): Promise<void> {
-    const task = await this.db.one<Row>(`select sync_state from project_tasks where id = $1`, [taskId]);
-    const snapshot = parseJson(task?.sync_state);
-    if (!snapshot.lastStartError) return;
+  private async refuseProjectTaskStart(
+    task: Row,
+    input: { actorId: string; trigger: string; kind: "feature" | "design"; error: string },
+  ): Promise<ProjectTaskStartOutcome> {
+    await this.recordProjectTaskStart(task, {
+      actorId: input.actorId,
+      trigger: input.trigger,
+      kind: input.kind,
+      state: "refused",
+      error: input.error,
+    });
+    return { started: false, state: "refused", kind: input.kind, error: input.error };
+  }
+
+  /**
+   * Keep the last start attempt readable on the card and auditable later.
+   *
+   * The actor and trigger are stored with the state, not inferred from the
+   * current session. A refused attempt records the human-readable reason in
+   * the same place the board already surfaces `lastStartError`.
+   */
+  private async recordProjectTaskStart(
+    task: Row,
+    input: {
+      actorId: string;
+      trigger: string;
+      kind: "feature" | "design";
+      state: "started" | "approval" | "already_running" | "refused";
+      message?: string;
+      error?: string;
+      workstreamId?: string;
+      approvalId?: string;
+    },
+  ): Promise<void> {
+    const latest = await this.db.one<Row>(`select sync_state from project_tasks where id = $1`, [String(task.id)]);
+    const snapshot = parseJson(latest?.sync_state ?? task.sync_state);
+    const lastStart = {
+      at: new Date().toISOString(),
+      actor: input.actorId,
+      trigger: input.trigger,
+      kind: input.kind,
+      state: input.state,
+      ...(input.workstreamId ? { workstreamId: input.workstreamId } : {}),
+      ...(input.approvalId ? { approvalId: input.approvalId } : {}),
+      ...(input.error ? { error: input.error } : {}),
+      ...(input.message ? { message: input.message } : {}),
+    };
     await this.db.rows(
       `update project_tasks set sync_state = $2::jsonb, updated_at = now() where id = $1`,
-      [taskId, JSON.stringify({ ...snapshot, lastStartError: null })],
+      [
+        String(task.id),
+        JSON.stringify({
+          ...snapshot,
+          lastStart,
+          lastStartError: input.error ?? null,
+        }),
+      ],
     );
   }
 

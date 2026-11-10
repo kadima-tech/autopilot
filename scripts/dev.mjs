@@ -63,6 +63,7 @@ const children = [];
 const COLORS = { api: "\u001b[36m", worker: "\u001b[35m", web: "\u001b[32m" };
 const RESET = "\u001b[0m";
 let restarting = false;
+let shuttingDown = false;
 let watcher = null;
 
 function start({ name, args, cwd, env }) {
@@ -87,7 +88,19 @@ function start({ name, args, cwd, env }) {
   pipe(child.stdout, false);
   pipe(child.stderr, true);
   child.on("exit", (code, signal) => {
-    if (code !== 0 && code !== null) console.error(`${prefix} exited with ${code} ${signal ?? ""}`);
+    const how = signal ? `signal ${signal}` : `code ${code ?? "unknown"}`;
+    if (shuttingDown) return;
+    // A crashed service used to leave the UI talking to nothing, with no line in
+    // the terminal saying so. Name it, and restart it.
+    console.error(`${prefix} stopped unexpectedly (${how})`);
+    if (name === "api" || name === "worker") {
+      console.error(`${prefix} restarting in 2s — the workbench reconnects automatically`);
+      const index = children.indexOf(child);
+      if (index >= 0) children.splice(index, 1);
+      setTimeout(() => {
+        if (!shuttingDown) start({ name, args, cwd, env });
+      }, 2000);
+    }
   });
   children.push(child);
   return child;
@@ -149,7 +162,9 @@ async function startAll() {
 
   const healthy = await waitForHealth(`http://127.0.0.1:${apiPort}/api/health`);
   if (!healthy) {
-    console.error("[dev] API did not become healthy; aborting");
+    console.error(
+      "[dev] the API did not become healthy in time — it may have crashed during boot. See the [api] lines above for the error.",
+    );
     return false;
   }
 
@@ -185,6 +200,7 @@ async function startAll() {
 }
 
 const shutdown = () => {
+  shuttingDown = true;
   watcher?.close();
   watcher = null;
   void stopAll().then(() => process.exit(0));

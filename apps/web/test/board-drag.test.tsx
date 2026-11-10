@@ -192,7 +192,7 @@ test("a card dropped on another column moves through the shared board", async ()
     await board.render();
     const { target } = await dragCardToColumn(board.host, "Ship onboarding", "in_review");
 
-    assert.deepEqual(calls, [["ptask_1", "in_review", undefined, undefined]]);
+    assert.deepEqual(calls, [["ptask_1", "in_review", undefined, undefined, "drag"]]);
     assert.equal(target.dataset.dropActive, "false", "the drop clears the accept state");
     assert.equal(cardByTitle(board.host, "Ship onboarding").dataset.dragging, "false");
   } finally {
@@ -217,7 +217,7 @@ test("the compact context-pane board uses the same cross-column drop", async () 
     await board.render();
     assert.equal(board.host.querySelector('[data-board-variant="compact"]') !== null, true);
     await dragCardToColumn(board.host, "Ship onboarding", "done");
-    assert.deepEqual(calls, [["ptask_1", "done", undefined, undefined]]);
+    assert.deepEqual(calls, [["ptask_1", "done", undefined, undefined, "drag"]]);
   } finally {
     store.reorderProjectTask = original;
     await board.unmount();
@@ -356,7 +356,7 @@ test("a picked-up card still drops when DataTransfer hides its payload", async (
       dispatch(target, "drop", unreadable);
     });
 
-    assert.deepEqual(calls, [["ptask_1", "in_review", undefined, undefined]]);
+    assert.deepEqual(calls, [["ptask_1", "in_review", undefined, undefined, "drag"]]);
   } finally {
     store.reorderProjectTask = original;
     await board.unmount();

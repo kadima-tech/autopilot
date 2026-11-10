@@ -23,6 +23,22 @@ import { registerPlanningRoutes } from "./planning-routes";
 
 // `env-bootstrap` runs before the other imports, so OAuth/provider values from
 // the checkout's .env are visible on every launch path; exported variables win.
+/**
+ * Fail loudly, once.
+ *
+ * An unhandled rejection used to kill the process with Node's default output,
+ * which interleaves with the request log and does not say "the control plane
+ * died". Logging the stack here means the crash is visible in the terminal the
+ * runner is watching (and it restarts the process).
+ */
+process.on("unhandledRejection", (reason) => {
+  console.error("[api] unhandled promise rejection:", reason instanceof Error ? reason.stack : reason);
+});
+process.on("uncaughtException", (error) => {
+  console.error("[api] uncaught exception:", error instanceof Error ? error.stack : error);
+  process.exit(1);
+});
+
 const DATA_DIR = path.resolve(process.env.DATA_DIR ?? ".data");
 const PORT = Number(process.env.PORT ?? 3001);
 

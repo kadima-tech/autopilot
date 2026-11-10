@@ -313,9 +313,12 @@ Project manager settings support **Review changes**, **Manage board**, and
 **Delegate within limits**, plus the worker limit, harness/model choice, and
 project-specific planning instructions. These instructions can describe design,
 engineering, and research conventions; they are guidance for the PM, not a new
-workflow state machine. Worker starts remain separate from board status changes,
-and existing execution approval gates still apply. The same drag-and-drop board
-is available in the context panel; **Open full board** expands it.
+workflow state machine. A user drag into **In Progress** is the start action:
+under Delegate autonomy it queues one worker directly, while Review and Board
+autonomy keep the existing approval gate and create exactly one pending
+approval. Tracker sync, API writes and PM board changes never start work, and
+existing execution risk gates still apply. The same drag-and-drop board is
+available in the context panel; **Open full board** expands it.
 
 See [Planning implementation and tools](docs/planning.md) for the agent focus
 contract, recovery behavior, and API. PM conversations currently require native
@@ -331,7 +334,11 @@ agent. Drag a card between columns — on the full board or in the project conte
 panel — drag it up or down to prioritise it, or use the card's arrow buttons to
 move between columns or reorder without a pointer. The whole destination column is
 persisted; a stale drag from a second window is rejected, visibly rolled back, rather
-than corrupting the order.
+than corrupting the order. Dropping an eligible engineering or design ticket into
+**In Progress** starts it: one workstream (or one design job), or one pending approval
+when the project's autonomy asks before starting workers. A second drop reports the
+existing worker or approval, and a cancelled, blocked-by-design or ineligible ticket,
+or a full project worker limit, is refused with the reason shown on the board.
 
 A planning task owns zero or more workstreams. Clicking a card opens the task as a full
 page instead of a modal: the objective, tracker metadata, aggregate result stats and
@@ -347,6 +354,15 @@ engineering view for the full activity, terminal and diff.
 The board filters by any combination of projects (empty means all) and by text across
 task titles, objectives and workstream titles. Filters are browser preferences; the
 server can also scope the read model with `GET /api/project-tasks?projectIds=a,b`.
+
+The same six columns can be viewed as **Everyone**, **My work** or **Ready to pick up**.
+The scope is a browser preference and persists with the other filters. My work matches a
+ticket's owner against a locally stored identity (tracker id, then email, then name),
+because this single-user install has no sign-in. Ready to pick up is unassigned, not
+blocked by an unapproved design and not already running; it composes with the project,
+text and blocked-by-design filters rather than replacing them. Column counts and the
+"hidden by" indicators always describe the active scope. A ticket's owner can be changed
+from its detail page with **Assign to me**, **Change owner** or **Unassign**.
 
 Planning tasks carry `external_source`, `external_id`, `external_identifier`,
 `external_number` and `external_url`. Those columns are intentionally on the same row as

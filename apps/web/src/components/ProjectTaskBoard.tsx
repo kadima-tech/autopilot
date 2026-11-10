@@ -9,7 +9,7 @@ import {
   type ProjectTaskView,
   type WorkstreamStatus,
 } from "@autopilot/contracts";
-import { store, filterProjectTasks, type UiState } from "../lib/store";
+import { store, filterProjectTasks, BOARD_SCOPES, BOARD_SCOPE_LABELS, type BoardScope, type UiState } from "../lib/store";
 import { BOARD_TASK_MIME, draggedTaskId, isBoardTaskTransfer, type BoardTaskTransfer } from "../lib/boardDrag";
 import { ImageGallery } from "./ImageGallery";
 import * as I from "./icons";
@@ -422,19 +422,75 @@ export function ProjectTaskBoard({
     status: ProjectTaskStatus;
   } | null>(null);
   const filterRef = useRef<HTMLDivElement | null>(null);
+  const identityRef = useRef<HTMLDivElement | null>(null);
+  const [identityOpen, setIdentityOpen] = useState(false);
+  const [viewerName, setViewerName] = useState("");
+  const [viewerEmail, setViewerEmail] = useState("");
+  const [viewerId, setViewerId] = useState("");
+  const [identityError, setIdentityError] = useState<string | null>(null);
 
   const filters = state.boardFilters;
-  // The unfiltered-by-design list is the base for the hidden count. The board
+  const scope: BoardScope = filters.scope ?? "all";
+  const viewer = filters.viewer ?? null;
+  // The unfiltered-by-scope list is the base for the hidden count. The board
   // must never make a card disappear without saying how many it hid.
-  const matchingTasks = filterProjectTasks(state.projectTasks, state.projects, {
+  const baseTasks = filterProjectTasks(state.projectTasks, state.projects, {
+    ...filters,
+    showDesignBlocked: true,
+    scope: "all",
+  });
+  // Design blocks are shown here so the blocked count and the scope count are
+  // independent of the blocked-by-design toggle.
+  const scopedDesignShown = filterProjectTasks(state.projectTasks, state.projects, {
     ...filters,
     showDesignBlocked: true,
   });
   const tasks = filterProjectTasks(state.projectTasks, state.projects, filters);
-  const blockedCount = matchingTasks.filter((task) => task.designBlock).length;
+  const blockedCount = scopedDesignShown.filter((task) => task.designBlock).length;
   const hiddenBlockedCount = filters.showDesignBlocked ? 0 : blockedCount;
+  const hiddenByScope = baseTasks.length - scopedDesignShown.length;
+  const scopeCount = (value: BoardScope) =>
+    filterProjectTasks(state.projectTasks, state.projects, { ...filters, scope: value }).length;
+  const scopeHiddenByColumn = useMemo(() => {
+    const counts = new Map<ProjectTaskStatus, number>();
+    for (const task of baseTasks) counts.set(task.status, (counts.get(task.status) ?? 0) + 1);
+    for (const task of scopedDesignShown) {
+      counts.set(task.status, Math.max(0, (counts.get(task.status) ?? 0) - 1));
+    }
+    return counts;
+  }, [baseTasks, scopedDesignShown]);
   const toggleDesignBlocked = () =>
     store.setBoardFilters({ showDesignBlocked: !filters.showDesignBlocked });
+
+  const openIdentity = () => {
+    setViewerName(viewer?.name ?? "");
+    setViewerEmail(viewer?.email ?? "");
+    setViewerId(viewer?.id ?? "");
+    setIdentityError(null);
+    setIdentityOpen(true);
+  };
+
+  const saveIdentity = () => {
+    const name = viewerName.trim();
+    if (!name) {
+      setIdentityError("A name is required so the board can tell which tickets are yours.");
+      return;
+    }
+    store.setBoardFilters({
+      viewer: {
+        id: viewerId.trim() || null,
+        name,
+        email: viewerEmail.trim() || null,
+      },
+    });
+    setIdentityOpen(false);
+  };
+
+  const clearIdentity = () => {
+    store.setBoardFilters({ viewer: null, ...(scope === "mine" ? { scope: "all" as BoardScope } : {}) });
+    setIdentityOpen(false);
+  };
+
   const grouped = useMemo(() => {
     const map = new Map<ProjectTaskStatus, ProjectTaskSummary[]>();
     for (const status of PROJECT_TASK_STATUSES) map.set(status, []);
@@ -468,6 +524,25 @@ export function ProjectTaskBoard({
     };
   }, [filterOpen]);
 
+  useEffect(() => {
+    if (!identityOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (identityRef.current?.contains(event.target as Node)) return;
+      const target = event.target as Element | null;
+      if (target?.closest(".board-identity-btn")) return;
+      setIdentityOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setIdentityOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [identityOpen]);
+
   const openNew = (status: ProjectTaskStatus) =>
     store.set({ projectTaskNew: true, projectTaskNewStatus: status, projectTaskEditId: null });
 
@@ -484,12 +559,18 @@ export function ProjectTaskBoard({
     const index = column.findIndex((item) => item.id === task.id);
     const neighbour = column[index + direction];
     if (!neighbour) return;
-    if (direction < 0) void store.reorderProjectTask(task.id, task.status, neighbour.id, null);
-    else void store.reorderProjectTask(task.id, task.status, null, neighbour.id);
+    if (direction < 0) void store.reorderProjectTask(task.id, task.status, neighbour.id, null, "reorder");
+    else void store.reorderProjectTask(task.id, task.status, null, neighbour.id, "reorder");
   };
 
-  const moveTo = (taskId: string, status: ProjectTaskStatus, beforeId?: string | null, afterId?: string | null) => {
-    void store.reorderProjectTask(taskId, status, beforeId, afterId);
+  const moveTo = (
+    taskId: string,
+    status: ProjectTaskStatus,
+    beforeId?: string | null,
+    afterId?: string | null,
+    trigger: "drag" | "keyboard" = "keyboard",
+  ) => {
+    void store.reorderProjectTask(taskId, status, beforeId, afterId, trigger);
     draggingRef.current = null;
     setDraggingId(null);
     setDropStatus(null);
@@ -524,6 +605,21 @@ export function ProjectTaskBoard({
   const selectedProjects = state.boardFilters.projectIds;
   const activeFilterCount = selectedProjects.length + (state.boardFilters.query.trim() ? 1 : 0);
   const taskCountLabel = `${tasks.length} task${tasks.length === 1 ? "" : "s"}`;
+  const activeScopeLabel = BOARD_SCOPE_LABELS[scope];
+  const scopeEmptyMessage =
+    scope === "mine"
+      ? viewer
+        ? `No tickets are assigned to ${viewer.name} in this view.`
+        : "No one is set as you yet, so the board cannot tell which tickets are yours."
+      : scope === "ready"
+        ? "Nothing is ready to pick up in this view."
+        : null;
+  const columnEmptyMessage = (status: ProjectTaskStatus, fallback: string) => {
+    if (scope === "mine" && viewer) return `Nothing assigned to ${viewer.name} here`;
+    if (scope === "mine") return "Set who you are to fill this view";
+    if (scope === "ready" && status !== "cancelled" && status !== "done") return "Nothing ready to pick up here";
+    return fallback;
+  };
 
   return (
     <div className={compact ? "board-view board-view-compact" : "board-view"} data-board-variant={compact ? "compact" : "full"}>
@@ -640,6 +736,130 @@ export function ProjectTaskBoard({
       </div>
       )}
 
+      <div
+        className={compact ? "board-scope-bar compact" : "board-scope-bar"}
+        role="group"
+        aria-label="Board scope"
+      >
+        <span className="board-scope-label">View</span>
+        {BOARD_SCOPES.map((value) => (
+          <button
+            key={value}
+            className="btn tiny board-scope-btn"
+            data-scope={value}
+            data-active={scope === value}
+            aria-pressed={scope === value}
+            aria-label={`Show ${BOARD_SCOPE_LABELS[value]}`}
+            title={
+              value === "mine"
+                ? "Tickets assigned to you"
+                : value === "ready"
+                  ? "Unassigned tickets that are not blocked and not already running"
+                  : "Every ticket in the current project and text filters"
+            }
+            onClick={() => store.setBoardFilters({ scope: value })}
+          >
+            {BOARD_SCOPE_LABELS[value]}
+            <span className="count">{scopeCount(value)}</span>
+          </button>
+        ))}
+        <span className={scope === "all" ? "board-scope-hint" : "board-scope-hidden"} role="status">
+          {scope === "all"
+            ? "Every ticket that matches the project and text filters"
+            : hiddenByScope > 0
+              ? `${hiddenByScope} hidden by ${activeScopeLabel}`
+              : `${activeScopeLabel} hides nothing here`}
+        </span>
+        <span className="grow" />
+        <div className="board-identity-wrap" ref={identityRef}>
+          <button
+            type="button"
+            className="btn tiny board-identity-btn"
+            data-active={Boolean(viewer)}
+            aria-expanded={identityOpen}
+            aria-label={viewer ? `Board identity: ${viewer.name}` : "Set who you are on the board"}
+            title={
+              viewer
+                ? `My work matches tickets assigned to ${viewer.name}`
+                : "Tell the board who you are so My work can find your tickets"
+            }
+            onClick={() => (identityOpen ? setIdentityOpen(false) : openIdentity())}
+          >
+            {viewer ? `You: ${viewer.name}` : "Set who you are"}
+          </button>
+          {identityOpen ? (
+            <form
+              className="project-filter board-identity"
+              role="dialog"
+              aria-label="Who you are"
+              onSubmit={(event) => {
+                event.preventDefault();
+                saveIdentity();
+              }}
+            >
+              <div className="project-filter-head">
+                <span>Who you are</span>
+                <button
+                  type="button"
+                  className="icon-btn tiny"
+                  aria-label="Close identity settings"
+                  onClick={() => setIdentityOpen(false)}
+                >
+                  ×
+                </button>
+              </div>
+              <p className="hint">
+                The board has no sign-in. This stays in this browser and is matched to a ticket&apos;s
+                owner by tracker id, then email, then name.
+              </p>
+              <label className="field">
+                Your name
+                <input
+                  aria-label="Your name"
+                  value={viewerName}
+                  placeholder="e.g. Ada Lovelace"
+                  onChange={(event) => setViewerName(event.target.value)}
+                />
+              </label>
+              <label className="field">
+                Email (optional)
+                <input
+                  aria-label="Your email"
+                  type="email"
+                  value={viewerEmail}
+                  placeholder="ada@example.com"
+                  onChange={(event) => setViewerEmail(event.target.value)}
+                />
+              </label>
+              <label className="field">
+                Tracker user id (optional)
+                <input
+                  aria-label="Your tracker user id"
+                  value={viewerId}
+                  placeholder="Linear user id"
+                  onChange={(event) => setViewerId(event.target.value)}
+                />
+              </label>
+              {identityError ? (
+                <p className="error-text" role="alert">
+                  {identityError}
+                </p>
+              ) : null}
+              <div className="row">
+                <button type="submit" className="btn primary tiny">
+                  Save identity
+                </button>
+                {viewer ? (
+                  <button type="button" className="btn tiny" onClick={clearIdentity}>
+                    Clear
+                  </button>
+                ) : null}
+              </div>
+            </form>
+          ) : null}
+        </div>
+      </div>
+
       {state.boardError ? (
         <div className="banner board-error" role="alert">
           <span>{state.boardError}</span>
@@ -678,15 +898,28 @@ export function ProjectTaskBoard({
           <span>Loading planning tasks…</span>
         </div>
       ) : tasks.length === 0 ? (
-        <div className="board-empty-hint">
+        <div className="board-empty-hint" data-empty-scope={scope}>
           <I.IconLayers size={16} />
-          <span>
-            No planning tasks match this view. Create one to describe what you intend to do — it does
-            not start an agent.
+          <span className="grow">
+            {scopeEmptyMessage ??
+              "No planning tasks match this view. Create one to describe what you intend to do — it does not start an agent."}
+            {scope !== "all" && hiddenByScope > 0
+              ? ` ${hiddenByScope} ticket${hiddenByScope === 1 ? " is" : "s are"} hidden by ${activeScopeLabel}.`
+              : ""}
             {hiddenBlockedCount > 0
               ? ` ${hiddenBlockedCount} ticket${hiddenBlockedCount === 1 ? " is" : "s are"} hidden because ${hiddenBlockedCount === 1 ? "its" : "their"} design is not approved.`
               : ""}
           </span>
+          {scope === "mine" && !viewer ? (
+            <button className="btn tiny" onClick={openIdentity}>
+              Set who you are
+            </button>
+          ) : null}
+          {scope !== "all" ? (
+            <button className="btn tiny" onClick={() => store.setBoardFilters({ scope: "all" })}>
+              Show everyone
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -732,13 +965,30 @@ export function ProjectTaskBoard({
                   event.stopPropagation();
                   if (!isBoardDrag(event.dataTransfer)) return;
                   const taskId = draggedTaskId(event.dataTransfer, draggingRef.current ?? draggingId);
-                  if (taskId) moveTo(taskId, column.status);
+                  if (taskId) moveTo(taskId, column.status, undefined, undefined, "drag");
                 }}
               >
                 <div className="board-column-head">
                   <span className={`board-column-dot ${column.status}`} />
                   <span className="board-column-label">{column.label}</span>
-                  <span className="count">{columnTasks.length}</span>
+                  <span
+                    className="count"
+                    title={
+                      (scopeHiddenByColumn.get(column.status) ?? 0) > 0
+                        ? `${columnTasks.length} shown after ${activeScopeLabel}; ${scopeHiddenByColumn.get(column.status)} hidden by this view`
+                        : `${columnTasks.length} in ${column.label}`
+                    }
+                  >
+                    {columnTasks.length}
+                  </span>
+                  {(scopeHiddenByColumn.get(column.status) ?? 0) > 0 ? (
+                    <span
+                      className="board-column-hidden"
+                      title={`${scopeHiddenByColumn.get(column.status)} hidden by ${activeScopeLabel}`}
+                    >
+                      +{scopeHiddenByColumn.get(column.status)}
+                    </span>
+                  ) : null}
                   <span className="grow" />
                   <button
                     className="icon-btn tiny"
@@ -752,7 +1002,7 @@ export function ProjectTaskBoard({
 
                 <div className="board-column-body">
                   {columnTasks.length === 0 ? (
-                    <div className="board-column-empty">{column.empty}</div>
+                    <div className="board-column-empty">{columnEmptyMessage(column.status, column.empty)}</div>
                   ) : null}
                   {visible.map((task) => (
                     <ProjectTaskCard
@@ -793,8 +1043,12 @@ export function ProjectTaskBoard({
                         if (!isBoardDrag(event.dataTransfer)) return;
                         const taskId = draggedTaskId(event.dataTransfer, draggingRef.current ?? draggingId);
                         if (!taskId || taskId === task.id) return;
-                        if (position === "before") moveTo(taskId, task.status, task.id, null);
-                        else moveTo(taskId, task.status, null, task.id);
+                        // A cross-column card drop is still a user drag; a
+                        // same-column drop only changes priority, so it must
+                        // not retry a worker start.
+                        const trigger = store.projectTask(taskId)?.status === task.status ? "keyboard" : "drag";
+                        if (position === "before") moveTo(taskId, task.status, task.id, null, trigger);
+                        else moveTo(taskId, task.status, null, task.id, trigger);
                       }}
                       onMoveUp={() => move(task, -1)}
                       onMoveDown={() => move(task, 1)}

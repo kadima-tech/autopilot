@@ -263,6 +263,13 @@ export function App() {
         </div>
       </header>
 
+      {state.connection === "reconnecting" ? (
+        <div className="banner offline-banner" role="status">
+          <strong>Autopilot's control plane is not responding.</strong> It may have crashed or be restarting — this
+          window reconnects automatically, and nothing you typed is lost.
+        </div>
+      ) : null}
+
       {state.view === "design" ? (
         <DesignWorkspace state={state} />
       ) : state.view === "board" ? (

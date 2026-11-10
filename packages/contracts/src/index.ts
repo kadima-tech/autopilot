@@ -471,6 +471,23 @@ export const EventPayloads = {
     requiresApproval: z.boolean().default(false),
     attachments: z.array(AttachmentRef).default([]),
   }),
+  /**
+   * A user moved a planning card into In Progress and the board asked the
+   * worker-start path to begin work.
+   *
+   * The actor is the event's `actorId`; this payload records the gesture that
+   * triggered it. Sync and automation never append this event, so the history
+   * can tell a human start apart from an external status change.
+   */
+  "project_task.started": z.object({
+    projectTaskId: Id,
+    projectId: Id,
+    trigger: z.string().default("board"),
+    mode: z.enum(["workstream", "approval", "design"]).default("workstream"),
+    workstreamId: Id.optional(),
+    approvalId: Id.optional(),
+    message: z.string().default(""),
+  }),
   "routing.decided": z.object({
     taskId: Id,
     adapter: z.string(),
@@ -676,6 +693,7 @@ export function parseEvent(input: { type: string; payload: unknown }): EventInpu
  */
 export const EVENT_TEXT_LIMITS: Record<string, Record<string, number>> = {
   "task.created": { objective: 1_000_000 },
+  "project_task.started": { message: 2_000 },
   "workstream.created": { goal: 1_000_000 },
   "user.message": { text: 1_000_000 },
   "agent.message": { text: 256_000 },
@@ -797,6 +815,8 @@ export const RepositoryInput = z.object({
   sourcePath: z.string().trim().optional(),
 });
 export type RepositoryInput = z.infer<typeof RepositoryInput>;
+
+const BoardStartTrigger = z.enum(["drag", "reorder", "keyboard", "status_edit", "board"]);
 
 export const CommandPayloads = {
   "task.create": z.object({
@@ -985,6 +1005,8 @@ export const CommandPayloads = {
     title: z.string().min(1).optional(),
     objective: z.string().optional(),
     status: ProjectTaskStatus.optional(),
+    /** The gesture that caused this write; recorded on a start, never trusted for eligibility. */
+    trigger: BoardStartTrigger.default("board"),
     /**
      * Toggling this on a feature ticket creates or links one design ticket;
      * toggling it off before any stage work removes that ticket without an
@@ -1037,6 +1059,12 @@ export const CommandPayloads = {
     taskId: Id,
     status: ProjectTaskStatus,
     taskIds: z.array(Id).min(1),
+    /**
+     * The gesture that caused the move. Only a board command can reach the
+     * start path; sync writes the row directly and planning automation uses a
+     * `planning:` actor, so neither can start a worker.
+     */
+    trigger: BoardStartTrigger.default("board"),
   }),
   "projectTask.delete": z.object({ taskId: Id }),
   /**

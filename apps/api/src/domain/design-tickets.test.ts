@@ -85,7 +85,7 @@ async function updateFeature(
   patch: Record<string, unknown>,
 ): Promise<void> {
   const result = await commands.execute(
-    parseCommand({ type: "projectTask.update", payload: { taskId, ...patch } }),
+    parseCommand({ type: "projectTask.update", payload: { taskId, trigger: "status_edit", ...patch } }),
   );
   assert.equal(result.ok, true, result.error);
 }
