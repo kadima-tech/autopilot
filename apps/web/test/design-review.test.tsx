@@ -8,7 +8,7 @@ import type {
   ProjectTaskView,
 } from "@autopilot/contracts";
 import { DesignReview, designOutputStage } from "../src/components/DesignReview";
-import { DesignWorkspace, designWorkspaceTasks } from "../src/components/DesignWorkspace";
+import { DesignWorkspace, designWorkspaceGroup, designWorkspaceTasks, groupDesignWorkspaceTasks } from "../src/components/DesignWorkspace";
 import { NewDesignDialog } from "../src/components/NewDesignDialog";
 import { store, type UiState } from "../src/lib/store";
 import type { DesignReviewView, DesignVersionView } from "@autopilot/contracts";
@@ -212,7 +212,7 @@ function directionsVersion() {
   };
 }
 
-test("Design shows a conversation and a separate four-design review tab", () => {
+test("Design shows the editor conversation beside a persistent four-design canvas", () => {
   const before = store.getSnapshot();
   try {
     store.set({ designTab: "conversation" });
@@ -222,7 +222,8 @@ test("Design shows a conversation and a separate four-design review tab", () => 
     assert.match(conversation, /aria-label="Message the design agent"/);
     assert.match(conversation, /Approve &amp; hand off/);
     assert.match(conversation, /Conversation/);
-    assert.match(conversation, /Designs/);
+    assert.match(conversation, /History/);
+    assert.match(conversation, /Design canvas/);
     assert.doesNotMatch(conversation, /role="dialog"/);
 
     const review = reviewFixture();
@@ -234,16 +235,56 @@ test("Design shows a conversation and a separate four-design review tab", () => 
     review.nextStage = "directions";
     review.chosenDirectionId = null;
     review.chosenDirectionVersionId = null;
-    store.set({ designTab: "designs" });
     const designs = renderToStaticMarkup(createElement(DesignReview, { reviewId: "review", initialReview: review }));
-    assert.match(designs, /Design options/);
-    assert.equal((designs.match(/Choose this design/g) ?? []).length, 4);
+    assert.match(designs, /Design canvas/);
+    assert.match(designs, /Four materially different directions/);
     assert.equal((designs.match(/sandbox="allow-scripts"/g) ?? []).length, 4);
-    assert.match(designs, /Reference in chat/);
+    assert.equal((designs.match(/>Choose<\/button>/g) ?? []).length, 4);
+    assert.match(designs, /Open gallery/);
     assert.match(designs, /connect-src/);
   } finally {
     store.set(before);
   }
+});
+
+test("a legacy HTML spec row is summarized instead of dumping markup into the conversation", () => {
+  const before = store.getSnapshot();
+  try {
+    store.set({ designTab: "conversation" });
+    const review = reviewFixture();
+    review.stageVersions.spec = [];
+    review.versions = [];
+    review.awaitingGate = null;
+    review.conversation = [{
+      id: "stage_spec", role: "agent", kind: "stage",
+      body: "Interactive prototype — Checkout. <!doctype html><html><head><style>.app{display:grid}</style></head><body>Checkout</body></html>",
+      stage: "spec", versionId: "version_1", createdAt: "2026-11-09T09:00:00Z",
+    }];
+    const html = renderToStaticMarkup(createElement(DesignReview, { reviewId: "review", initialReview: review }));
+    assert.doesNotMatch(html, /<!doctype html>/);
+    assert.match(html, /Spec tab of the canvas/);
+  } finally {
+    store.set(before);
+  }
+});
+
+test("design tickets are grouped by what the reviewer needs to do next", () => {
+  const design = (overrides: Record<string, unknown> = {}) => ({
+    reviewId: "dreview_1", intent: "iteration", mode: "html-prototype", packId: null,
+    stage: "directions", awaitingGate: null, status: "in_progress",
+    pinnedSpecVersionId: null, featureTaskId: null, featureTaskTitle: null, ...overrides,
+  }) as ProjectTaskView["design"];
+  const tickets = [
+    task({ id: "gate", kind: "design", status: "in_progress", design: design({ awaitingGate: "g2" }) }),
+    task({ id: "build", kind: "design", status: "in_progress", design: design() }),
+    task({ id: "review", kind: "design", status: "in_review", design: design({ stage: "spec" }) }),
+    task({ id: "done", kind: "design", status: "done", design: design({ stage: "handoff", status: "handed_off" }) }),
+  ];
+  assert.deepEqual(tickets.map(ticket => designWorkspaceGroup(ticket)), ["needs_you", "designing", "in_review", "recent"]);
+  assert.deepEqual(
+    groupDesignWorkspaceTasks(tickets).map(group => [group.key, group.tasks.map(ticket => ticket.id)]),
+    [["needs_you", ["gate"]], ["designing", ["build"]], ["in_review", ["review"]], ["recent", ["done"]]],
+  );
 });
 
 test("the initial output stays on the last produced artifact while the next stage is pending", () => {
@@ -269,7 +310,7 @@ test("Design filters by ticket kind and project, preserving completed designs fo
   state.projectTasks[1].status = "done";
   assert.equal(designWorkspaceTasks(state).length, 1);
   const html = renderToStaticMarkup(createElement(DesignWorkspace, { state }));
-  assert.match(html, /Design tickets/); assert.match(html, /Design ticket status/); assert.doesNotMatch(html, /Spawn worker/);
+  assert.match(html, /Workspace/); assert.match(html, /New design/); assert.match(html, /Design ticket status/); assert.match(html, /Harnesses/); assert.doesNotMatch(html, /Spawn worker/);
 });
 
 test("new design captures the idea without tracker, harness or methodology setup", () => {

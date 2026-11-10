@@ -502,6 +502,10 @@ test("picking one design records G2 and pins the chosen option through handoff",
   assert.equal(handedOff.pinnedSpec.artifact.body, option.html, "the pinned spec uses the chosen visual");
   assert.ok(handedOff.gates.some((entry: any) => entry.gate === "g2" && entry.decision === "approved"));
   assert.ok(handedOff.gates.some((entry: any) => entry.gate === "g3" && entry.decision === "approved"));
+  const specEntry = handedOff.conversation.find((entry: any) => entry.stage === "spec" && entry.role === "agent");
+  assert.ok(specEntry, "the spec stage appears in the transcript");
+  assert.doesNotMatch(specEntry.body, /<!doctype|<html|<style/i, "raw prototype markup never becomes transcript prose");
+  assert.match(specEntry.body, /Spec tab of the canvas/);
   assert.equal((await db.rows(`select id from workstreams`)).length, 0, "handoff never starts engineering");
   const feature = await db.one<any>(`select design_spec_version_id from project_tasks where id = 'ptask_source'`);
   assert.equal(feature?.design_spec_version_id, handedOff.pinnedSpecVersionId);

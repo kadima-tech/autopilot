@@ -202,8 +202,8 @@ export interface UiState {
   designTaskId?: string | null;
   designNew?: boolean;
   designVersion?: number;
-  /** Conversation vs. the visual design review inside the design studio. */
-  designTab?: "conversation" | "designs";
+  /** Conversation vs. reviewed-output history in the design studio. */
+  designTab?: "conversation" | "history";
   /** Harness and model chosen for the next design agent turn. */
   designHarness?: string;
   designModel?: string;
