@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  DESIGN_STAGE_LABELS,
   PROJECT_TASK_STATUSES,
   type ImageOutput,
+  type ProjectTaskDesignBlock,
   type ProjectTaskStatus,
   type ProjectTaskSummary,
   type ProjectTaskView,
@@ -77,6 +79,21 @@ function designLabel(task: ProjectTaskSummary): string | null {
   return `Design · ${task.design.stage}${gate}`;
 }
 
+/**
+ * What the blocked-by label says: the linked design ticket, then where it is.
+ *
+ * The board never computes the block itself; the API read model derives it from
+ * the design review so the label and the filter cannot disagree.
+ */
+function blockedByLabel(block: ProjectTaskDesignBlock): { title: string; detail: string } {
+  const stage = block.stage ? DESIGN_STAGE_LABELS[block.stage] : "Not started";
+  const gate = block.awaitingGate ? `${block.awaitingGate.toUpperCase()} pending` : "";
+  return {
+    title: `Blocked by ${block.designTaskTitle}`,
+    detail: gate ? `${stage} · ${gate}` : stage,
+  };
+}
+
 /** Result images are per workstream; show each image once on the card. */
 function cardImages(task: ProjectTaskSummary): ImageOutput[] {
   const seen = new Set<string>();
@@ -138,6 +155,7 @@ function ProjectTaskCard({
   const columnIndex = COLUMNS.findIndex((column) => column.status === task.status);
   const previous = columnIndex > 0 ? COLUMNS[columnIndex - 1] : null;
   const next = columnIndex >= 0 ? COLUMNS[columnIndex + 1] : null;
+  const blockedLabel = task.designBlock ? blockedByLabel(task.designBlock) : null;
 
   /**
    * Where a release over this card inserts the moving card: the top half means
@@ -159,6 +177,7 @@ function ProjectTaskCard({
       data-dragging={dragging}
       data-drop-target={dropTarget}
       data-compact={compact}
+      data-blocked={task.designBlock ? "true" : "false"}
       onClick={onOpen}
       onKeyDown={(event) => {
         // Buttons inside the card handle their own keys. Without this guard
@@ -243,6 +262,25 @@ function ProjectTaskCard({
           </button>
         </span>
       </div>
+
+      {blockedLabel && task.designBlock ? (
+        <button
+          type="button"
+          className="board-card-blocked"
+          aria-label={`Open design ticket ${task.designBlock.designTaskTitle} blocking ${task.title}`}
+          title={`${blockedLabel.title} · ${blockedLabel.detail}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            store.openProjectTask(task.designBlock!.designTaskId);
+          }}
+        >
+          <I.IconShield size={9} />
+          <span className="board-card-blocked-text">
+            <span className="board-card-blocked-title">{blockedLabel.title}</span>
+            <span className="board-card-blocked-detail">{blockedLabel.detail}</span>
+          </span>
+        </button>
+      ) : null}
 
       <div className="board-card-meta">
         <span>{projectName(state, task.projectId)}</span>
@@ -385,7 +423,18 @@ export function ProjectTaskBoard({
   } | null>(null);
   const filterRef = useRef<HTMLDivElement | null>(null);
 
-  const tasks = filterProjectTasks(state.projectTasks, state.projects, state.boardFilters);
+  const filters = state.boardFilters;
+  // The unfiltered-by-design list is the base for the hidden count. The board
+  // must never make a card disappear without saying how many it hid.
+  const matchingTasks = filterProjectTasks(state.projectTasks, state.projects, {
+    ...filters,
+    showDesignBlocked: true,
+  });
+  const tasks = filterProjectTasks(state.projectTasks, state.projects, filters);
+  const blockedCount = matchingTasks.filter((task) => task.designBlock).length;
+  const hiddenBlockedCount = filters.showDesignBlocked ? 0 : blockedCount;
+  const toggleDesignBlocked = () =>
+    store.setBoardFilters({ showDesignBlocked: !filters.showDesignBlocked });
   const grouped = useMemo(() => {
     const map = new Map<ProjectTaskStatus, ProjectTaskSummary[]>();
     for (const status of PROJECT_TASK_STATUSES) map.set(status, []);
@@ -488,6 +537,13 @@ export function ProjectTaskBoard({
               {selectedProjects.length > 0
                 ? ` across ${selectedProjects.length} project${selectedProjects.length === 1 ? "" : "s"}`
                 : " across every project"}
+              {blockedCount > 0 ? (
+                <span className="board-blocked-summary">
+                  {hiddenBlockedCount > 0
+                    ? ` · ${hiddenBlockedCount} blocked by design hidden`
+                    : ` · ${blockedCount} blocked by design shown`}
+                </span>
+              ) : null}
             </span>
           </div>
 
@@ -513,6 +569,29 @@ export function ProjectTaskBoard({
             <I.IconFilter size={13} />
             Projects
             {selectedProjects.length > 0 ? <span className="count attention">{selectedProjects.length}</span> : null}
+          </button>
+
+          <button
+            className="btn board-blocked-btn"
+            data-active={filters.showDesignBlocked}
+            aria-pressed={filters.showDesignBlocked}
+            aria-label={
+              filters.showDesignBlocked
+                ? "Hide tickets blocked by an unapproved design"
+                : "Show tickets blocked by an unapproved design"
+            }
+            title={
+              filters.showDesignBlocked
+                ? "Hide tickets whose linked design is not approved yet"
+                : "Show tickets whose linked design is not approved yet"
+            }
+            onClick={toggleDesignBlocked}
+          >
+            <I.IconShield size={13} />
+            Blocked by design
+            {blockedCount > 0 ? (
+              <span className={`count${hiddenBlockedCount > 0 ? " attention" : ""}`}>{blockedCount}</span>
+            ) : null}
           </button>
 
           <button className="btn primary" onClick={() => openNew("backlog")}>
@@ -574,6 +653,25 @@ export function ProjectTaskBoard({
         </div>
       ) : null}
 
+      {compact && (blockedCount > 0 || filters.showDesignBlocked) ? (
+        <div className="board-compact-blocked" role="status">
+          <I.IconShield size={11} />
+          <span>
+            {hiddenBlockedCount > 0
+              ? `${hiddenBlockedCount} blocked by design hidden`
+              : `${blockedCount} blocked by design shown`}
+          </span>
+          <span className="grow" />
+          <button
+            className="btn tiny"
+            aria-pressed={filters.showDesignBlocked}
+            onClick={toggleDesignBlocked}
+          >
+            {filters.showDesignBlocked ? "Hide" : "Show"}
+          </button>
+        </div>
+      ) : null}
+
       {!state.projectTasksLoaded ? (
         <div className="board-empty-hint">
           <I.IconRefresh size={16} />
@@ -585,6 +683,9 @@ export function ProjectTaskBoard({
           <span>
             No planning tasks match this view. Create one to describe what you intend to do — it does
             not start an agent.
+            {hiddenBlockedCount > 0
+              ? ` ${hiddenBlockedCount} ticket${hiddenBlockedCount === 1 ? " is" : "s are"} hidden because ${hiddenBlockedCount === 1 ? "its" : "their"} design is not approved.`
+              : ""}
           </span>
         </div>
       ) : null}

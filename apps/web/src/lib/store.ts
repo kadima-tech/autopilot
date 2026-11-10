@@ -78,13 +78,23 @@ export interface BoardFilters {
   /** Empty means every project. */
   projectIds: string[];
   query: string;
+  /**
+   * Reveal feature tickets whose linked design is not approved yet. Off by
+   * default so the board shows only work that can actually start; the choice
+   * is a browser preference and survives a reload with the other filters.
+   */
+  showDesignBlocked: boolean;
 }
 
-export const DEFAULT_BOARD_FILTERS: BoardFilters = { projectIds: [], query: "" };
+export const DEFAULT_BOARD_FILTERS: BoardFilters = {
+  projectIds: [],
+  query: "",
+  showDesignBlocked: false,
+};
 
-const BOARD_FILTER_STORAGE_KEY = "autopilot.board-filters.v1";
+export const BOARD_FILTER_STORAGE_KEY = "autopilot.board-filters.v1";
 
-function loadBoardFilters(): BoardFilters {
+export function loadBoardFilters(): BoardFilters {
   try {
     const raw = localStorage.getItem(BOARD_FILTER_STORAGE_KEY);
     if (!raw) return DEFAULT_BOARD_FILTERS;
@@ -92,6 +102,7 @@ function loadBoardFilters(): BoardFilters {
     return {
       projectIds: Array.isArray(parsed.projectIds) ? [...new Set(parsed.projectIds.map(String))] : [],
       query: typeof parsed.query === "string" ? parsed.query : "",
+      showDesignBlocked: parsed.showDesignBlocked === true,
     };
   } catch {
     return DEFAULT_BOARD_FILTERS;
@@ -154,7 +165,8 @@ export function filterProjects(
  *
  * The board component uses it directly instead of reaching into the store, so
  * an SSR render (or a second window with different filters) never depends on
- * whichever filters the singleton happens to hold.
+ * whichever filters the singleton happens to hold. Design-blocked features are
+ * filtered here too, so the full board and the compact context pane agree.
  */
 export function filterProjectTasks(
   tasks: ProjectTaskSummary[],
@@ -169,6 +181,7 @@ export function filterProjectTasks(
 
   return tasks.filter((task) => {
     if (selected.size > 0 && !selected.has(task.projectId)) return false;
+    if (!filters.showDesignBlocked && task.designBlock) return false;
     if (!needle) return true;
     // The objective is not part of the board payload; search covers what is here.
     return `${task.title} ${task.kind} ${projectName(task.projectId)} ${task.designForTaskTitle ?? ""} ${task.workstreams

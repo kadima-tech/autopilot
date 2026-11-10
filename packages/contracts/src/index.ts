@@ -1303,6 +1303,24 @@ export interface ProjectTaskDesignLink {
 }
 
 /**
+ * Why a feature ticket is waiting on its design.
+ *
+ * This is derived from the linked design ticket and its one review; it is not
+ * a stored flag. A feature with no design link, or whose design is approved,
+ * has no block. When a block exists the board hides the card by default unless
+ * the viewer opts in.
+ */
+export interface ProjectTaskDesignBlock {
+  /** The linked design ticket the label opens. */
+  designTaskId: string;
+  designTaskTitle: string;
+  /** Current design stage; null when the review has not started. */
+  stage: DesignStage | null;
+  /** The human gate the design is waiting on, if any. */
+  awaitingGate: DesignGate | null;
+}
+
+/**
  * The design loop state shown on a design ticket.
  *
  * This is derived from the one design review attached to the ticket, so the
@@ -1361,6 +1379,11 @@ export interface ProjectTaskView {
   designForTaskTitle: string | null;
   /** The design ticket linked to a feature ticket, when one exists. */
   designTicket: ProjectTaskDesignLink | null;
+  /**
+   * Present only while a feature's linked design is not yet approved. Derived
+   * from the design review; approving the design clears it with no extra write.
+   */
+  designBlock: ProjectTaskDesignBlock | null;
   /** Present only on a design ticket. */
   design: ProjectTaskDesignView | null;
   /** Present on the implementation ticket once G3 pins a spec. */

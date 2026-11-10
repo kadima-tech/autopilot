@@ -316,7 +316,7 @@ export function ProjectDetail({
   const openBoard = () => {
     store.set({
       view: "board",
-      boardFilters: { projectIds: [project.id], query: "" },
+      boardFilters: { ...state.boardFilters, projectIds: [project.id], query: "" },
     });
     if (!state.projectTasksLoaded) void store.refreshProjectTasks();
   };

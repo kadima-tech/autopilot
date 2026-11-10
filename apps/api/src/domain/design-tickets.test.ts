@@ -145,6 +145,48 @@ test("Needs design creates exactly one linked design ticket with intent and mode
   assert.equal(designView?.design?.featureTaskId, featureId);
 });
 
+test("a feature is blocked by an unapproved design and approved designs stop blocking", async (t) => {
+  const { db, client } = await makeDb();
+  t.after(async () => client.close());
+  await seedProject(db);
+  const commands = service(db);
+
+  const featureId = await createFeature(commands, {
+    needsDesign: true,
+    title: "Checkout review surface",
+  });
+  const design = await designTicketFor(db, featureId);
+
+  const feature = await getProjectTaskView(db, featureId);
+  assert.equal(feature?.designBlock?.designTaskId, String(design.id));
+  assert.equal(feature?.designBlock?.designTaskTitle, String(design.title));
+  assert.equal(feature?.designBlock?.stage, "brief");
+  assert.equal(feature?.designBlock?.awaitingGate, null);
+  // The same derivation is on the board list payload, not just the detail read.
+  const board = await listProjectTaskViews(db, ["proj_1"]);
+  assert.equal(
+    board.find((view) => view.id === featureId)?.designBlock?.designTaskId,
+    String(design.id),
+  );
+
+  // A ticket with no design is never hidden.
+  const plainId = await createFeature(commands, { title: "Plain checkout work" });
+  assert.equal((await getProjectTaskView(db, plainId))?.designBlock, null);
+
+  // The design ticket is not blocked by its own review.
+  assert.equal((await getProjectTaskView(db, String(design.id)))?.designBlock, null);
+
+  // Approval unblocks based on the review, even before a spec is attached to
+  // the feature: the boundary says an approved design is shown unblocked.
+  await db.rows(
+    `update design_reviews set status = 'approved', stage = 'spec' where design_for_task_id = $1`,
+    [featureId],
+  );
+  const approved = await getProjectTaskView(db, featureId);
+  assert.equal(approved?.designBlock, null);
+  assert.equal(approved?.designSpec, null);
+});
+
 test("clearing Needs design before work starts leaves no orphan", async (t) => {
   const { db, client } = await makeDb();
   t.after(async () => client.close());
@@ -250,6 +292,9 @@ test("start pauses at G1/G2/G3, pinning hands the spec to the linked feature, an
   let ticket = await getProjectTaskView(db, designId);
   assert.equal(ticket?.status, "in_review", "the ticket pauses at the human gate");
   assert.equal(ticket?.design?.awaitingGate, "g1");
+  let feature = await getProjectTaskView(db, featureId);
+  assert.equal(feature?.designBlock?.stage, "brief");
+  assert.equal(feature?.designBlock?.awaitingGate, "g1");
 
   const blocked = await start();
   assert.equal(blocked.ok, false);
@@ -286,7 +331,8 @@ test("start pauses at G1/G2/G3, pinning hands the spec to the linked feature, an
 
   ticket = await getProjectTaskView(db, designId);
   assert.equal(ticket?.status, "done", "the design ticket reaches done at G3");
-  const feature = await getProjectTaskView(db, featureId);
+  feature = await getProjectTaskView(db, featureId);
+  assert.equal(feature?.designBlock, null, "approving the design unblocks the feature automatically");
   assert.equal(feature?.designSpec?.versionId, spec.id);
   assert.match(String(feature?.designSpec?.body), /Pin/);
   assert.equal(feature?.designSpec?.version, 1);

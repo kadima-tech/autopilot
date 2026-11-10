@@ -31,7 +31,7 @@ function state(overrides: Partial<UiState> = {}): UiState {
     selectedId: null,
     projectId: "all",
     projectFilters: { organizations: [], activeOnly: false, query: "" },
-    boardFilters: { projectIds: [], query: "" },
+    boardFilters: { projectIds: [], query: "", showDesignBlocked: false },
     groups: {
       needs_action: true,
       running: true,
@@ -154,7 +154,7 @@ test("project filters show several projects on one board", () => {
     createElement(ProjectTaskBoard, {
       state: state({
         projectTasks: [task(), other],
-        boardFilters: { projectIds: ["p1", "p2"], query: "" },
+        boardFilters: { projectIds: ["p1", "p2"], query: "", showDesignBlocked: false },
       }),
     }),
   );
@@ -170,7 +170,7 @@ test("a project filter hides cards from other projects", () => {
     createElement(ProjectTaskBoard, {
       state: state({
         projectTasks: [task(), other],
-        boardFilters: { projectIds: ["p1"], query: "" },
+        boardFilters: { projectIds: ["p1"], query: "", showDesignBlocked: false },
       }),
     }),
   );
@@ -184,12 +184,87 @@ test("the text filter also matches a task's workstream titles", () => {
     createElement(ProjectTaskBoard, {
       state: state({
         projectTasks: [task()],
-        boardFilters: { projectIds: [], query: "onboarding checklist" },
+        boardFilters: { projectIds: [], query: "onboarding checklist", showDesignBlocked: false },
       }),
     }),
   );
 
   assert.match(html, /Ship onboarding/);
+});
+
+test("a feature blocked by an unapproved design is hidden by default and counted", () => {
+  const blocked = task({
+    id: "ptask_blocked",
+    title: "Checkout redesign",
+    designBlock: {
+      designTaskId: "ptask_design",
+      designTaskTitle: "Design: Checkout review",
+      stage: "spec",
+      awaitingGate: "g3",
+    },
+  });
+  const plain = task({ id: "ptask_plain", title: "Charge cards" });
+  const html = renderToStaticMarkup(
+    createElement(ProjectTaskBoard, { state: state({ projectTasks: [blocked, plain] }) }),
+  );
+
+  assert.equal(html.includes("Checkout redesign"), false);
+  assert.match(html, /Charge cards/);
+  assert.match(html, /1 blocked by design hidden/);
+  assert.match(html, /aria-pressed="false"/);
+});
+
+test("the design filter reveals a greyed card labelled with its blocking design", () => {
+  const blocked = task({
+    id: "ptask_blocked",
+    title: "Checkout redesign",
+    designBlock: {
+      designTaskId: "ptask_design",
+      designTaskTitle: "Design: Checkout review",
+      stage: "spec",
+      awaitingGate: "g3",
+    },
+  });
+  const html = renderToStaticMarkup(
+    createElement(ProjectTaskBoard, {
+      state: state({
+        projectTasks: [blocked],
+        boardFilters: { projectIds: [], query: "", showDesignBlocked: true },
+      }),
+    }),
+  );
+
+  assert.match(html, /Checkout redesign/);
+  assert.match(html, /data-blocked="true"/);
+  assert.match(html, /Blocked by Design: Checkout review/);
+  assert.match(html, /Spec · G3 pending/);
+  assert.match(html, /Open design ticket Design: Checkout review blocking Checkout redesign/);
+  assert.match(html, /1 blocked by design shown/);
+});
+
+test("tickets without a design and with an approved design stay visible", () => {
+  const plain = task({ id: "ptask_plain", title: "No design ticket" });
+  const approved = task({
+    id: "ptask_approved",
+    title: "Approved design",
+    designTicket: {
+      id: "ptask_design",
+      title: "Design: Approved work",
+      status: "done",
+      stage: "handoff",
+      awaitingGate: null,
+      intent: "new_feature",
+      mode: "annotated-spec",
+    },
+    designBlock: null,
+  });
+  const html = renderToStaticMarkup(
+    createElement(ProjectTaskBoard, { state: state({ projectTasks: [plain, approved] }) }),
+  );
+
+  assert.match(html, /No design ticket/);
+  assert.match(html, /Approved design/);
+  assert.equal(html.includes("blocked by design hidden"), false);
 });
 
 test("the task editor shows linked results instead of only the objective", () => {
