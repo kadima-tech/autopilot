@@ -22,6 +22,8 @@ import { ensureSeed } from "./seed";
 import { DesignAgentService } from "./domain/design-agent";
 import { PlanningService } from "./domain/planning";
 import { registerPlanningRoutes } from "./planning-routes";
+import { McpService } from "./domain/mcp";
+import { registerMcpRoutes } from "./mcp-routes";
 
 // `env-bootstrap` runs before the other imports, so OAuth/provider values from
 // the checkout's .env are visible on every launch path; exported variables win.
@@ -133,6 +135,9 @@ async function main() {
   await app.register(cors, { origin: true, exposedHeaders: ["x-idempotency-key"] });
   registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, noteCaptures, repoModels });
   registerPlanningRoutes(app, planning, hub);
+  // External agents authenticate with a per-client token and act only through
+  // the same project/ticket, note and delegation paths exposed to the PM.
+  registerMcpRoutes(app, db, new McpService(db, store, planning));
 
   await app.listen({ port: PORT, host: "127.0.0.1" });
   hub.attach(app.server);

@@ -1702,7 +1702,7 @@ export interface ProjectNoteSummary {
  * conversation. It is an ordinary raw note from then on; the value only keeps
  * the provenance visible alongside capture and in-project creation.
  */
-export type ProjectNoteCapturedVia = "global-capture" | "project-notes" | "pm-chat";
+export type ProjectNoteCapturedVia = "global-capture" | "project-notes" | "pm-chat" | "mcp";
 
 /** A rough note with everything the editor needs. */
 export interface ProjectNoteView extends ProjectNoteSummary {
@@ -3127,3 +3127,5 @@ export * from "./planning";
 export * from "./design-review";
 
 export * from "./repository-model";
+
+export * from "./mcp";

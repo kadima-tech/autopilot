@@ -15,6 +15,7 @@ import { readyHarnesses, store, type UiState } from "../lib/store";
 import { DesignSurface } from "./DesignSurface";
 import { GithubIntegrationPanel } from "./GithubIntegrationPanel";
 import { LinearIntegrationPanel } from "./LinearIntegrationPanel";
+import { McpAccessPanel } from "./McpAccessPanel";
 import { ProjectStageBadge } from "./ProjectStageBadge";
 import { usageSummary } from "./HarnessUsage";
 import * as I from "./icons";
@@ -25,6 +26,7 @@ export type ProjectDetailTab =
   | "repositories"
   | "harnesses"
   | "integrations"
+  | "agents"
   | "rules"
   | "skills";
 
@@ -34,6 +36,7 @@ const TABS: Array<{ id: ProjectDetailTab; label: string; icon: (props: { size?: 
   { id: "repositories", label: "Repositories", icon: (props) => <I.IconBranch {...props} /> },
   { id: "harnesses", label: "Harnesses", icon: (props) => <I.IconSettings {...props} /> },
   { id: "integrations", label: "Integrations", icon: (props) => <I.IconShield {...props} /> },
+  { id: "agents", label: "Agents", icon: (props) => <I.IconTerminal {...props} /> },
   { id: "rules", label: "Rules", icon: (props) => <I.IconShield {...props} /> },
   { id: "skills", label: "Skills", icon: (props) => <I.IconSparkles {...props} /> },
 ];
@@ -741,6 +744,8 @@ export function ProjectDetail({
             </section>
           </div>
         ) : null}
+
+        {tab === "agents" ? <McpAccessPanel project={project} /> : null}
 
         {tab === "rules" ? (
           <div className="project-detail-columns">
