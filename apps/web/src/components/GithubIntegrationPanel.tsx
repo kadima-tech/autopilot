@@ -3,13 +3,11 @@ import { projectTaskDelivery, type ProjectView } from "@autopilot/contracts";
 import {
   fetchGithubOAuthStatus,
   fetchGithubRepositories,
-  pollGithubOAuth,
   postCommand,
-  startGithubOAuth,
-  type GithubOAuthFlow,
   type GithubRepository,
 } from "../lib/api";
 import { store } from "../lib/store";
+import { GithubReconnect } from "./GithubReconnect";
 import * as I from "./icons";
 
 /**
@@ -45,7 +43,6 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const [oauthFlow, setOauthFlow] = useState<GithubOAuthFlow | null>(null);
   const [oauthAvailable, setOauthAvailable] = useState<boolean | null>(null);
   const [repositories, setRepositories] = useState<GithubRepository[]>([]);
   const [repositoryQuery, setRepositoryQuery] = useState("");
@@ -62,6 +59,13 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
     ? githubConfig.oauthScopes.map(String)
     : [];
   const hasToken = githubConfig.hasToken === true;
+  const authState = github?.auth?.state ?? (hasToken ? "connected" : "disconnected");
+  const needsReauth = authState === "needs_reauth";
+  const reconnectDisabled = oauthAvailable === false || busy;
+  const reconnectDisabledHint =
+    oauthAvailable === false
+      ? "Set GITHUB_OAUTH_CLIENT_ID in the checkout's .env and enable Device Flow on that OAuth App."
+      : null;
 
   const filteredRepositories = useMemo(() => {
     const query = repositoryQuery.trim().toLowerCase();
@@ -103,6 +107,9 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
     setLoadingRepositories(false);
     if (!res.ok) {
       setError(res.error);
+      // A rejected credential is recorded by the server; refresh so the
+      // needs-reauthorization banner (and its reconnect action) appears in place.
+      await refresh();
       return;
     }
     setRepositories(res.repositories);
@@ -114,13 +121,11 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
   useEffect(() => {
     setError(null);
     setNote(null);
-    setOauthFlow(null);
   }, [project.id]);
 
   // Reset the form when the project or the connection changes, not on every
   // snapshot refresh: a background sync must not wipe what the user is typing.
   useEffect(() => {
-    setOauthFlow(null);
     const integration = project.integrations?.find((item) => item.provider === "github") ?? null;
     const config = (integration?.config ?? {}) as Record<string, unknown>;
     setRepository(typeof config.repository === "string" ? config.repository : "");
@@ -166,52 +171,6 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [github?.id, hasToken, repository, repositoriesLoaded, project.id]);
 
-  /**
-   * Poll GitHub only while this panel has an active device flow. Polling is
-   * driven by the open tab, so closing it stops the traffic; the device code
-   * expires on its own.
-   */
-  useEffect(() => {
-    if (!oauthFlow) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const tick = async () => {
-      const result = await pollGithubOAuth(project.id, oauthFlow.flowId);
-      if (cancelled) return;
-      if (!result.ok) {
-        setError(result.error);
-        setOauthFlow(null);
-        return;
-      }
-      if (result.poll.state === "complete") {
-        setOauthFlow(null);
-        setNote(
-          result.poll.login
-            ? `Connected to GitHub as @${result.poll.login}.`
-            : "Connected to GitHub.",
-        );
-        await store.refreshSnapshot();
-        if (store.state.projectTasksLoaded) await store.refreshProjectTasks();
-        return;
-      }
-      if (result.poll.state === "error") {
-        setError(result.poll.error);
-        setOauthFlow(null);
-        return;
-      }
-      const seconds = Math.max(5, Number(result.poll.intervalSeconds) || 5);
-      timer = setTimeout(() => void tick(), seconds * 1000);
-    };
-    timer = setTimeout(() => void tick(), Math.max(5, oauthFlow.intervalSeconds) * 1000);
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-    };
-    // The flow id is the identity of one attempt; interval updates come back in
-    // the poll result instead of changing the effect.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [oauthFlow?.flowId, project.id]);
-
   const validRepository = () => {
     if (/^[^/\s]+\/[^/\s]+$/.test(repository.trim())) return true;
     setError(
@@ -242,34 +201,6 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
     }
     await refresh();
     setNote(github ? "GitHub Issues connection updated." : "GitHub Issues connection saved.");
-  };
-
-  const connect = async () => {
-    // The repository is chosen after approval, from the account's real
-    // repository list, so there is no plaintext owner/name to validate here.
-    setBusy(true);
-    setError(null);
-    setNote(null);
-    setOauthFlow(null);
-    const res = await startGithubOAuth(project.id, {
-      ...(github ? { integrationId: github.id } : {}),
-      config: connectionConfig(),
-    });
-    setBusy(false);
-    if (!res.ok) {
-      setError(res.error);
-      return;
-    }
-    setOauthFlow(res.flow);
-    setNote(`Enter the code ${res.flow.userCode} on GitHub to finish connecting.`);
-    if (typeof window !== "undefined") {
-      window.open(res.flow.verificationUri, "_blank", "noopener,noreferrer");
-    }
-  };
-
-  const cancelOauth = () => {
-    setOauthFlow(null);
-    setNote("GitHub connection cancelled.");
   };
 
   const chooseRepository = async (repo: GithubRepository) => {
@@ -313,6 +244,7 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
     setBusy(false);
     if (!res.ok) {
       setError(res.error ?? "Could not sync with GitHub Issues.");
+      await refresh();
       return;
     }
     await refresh();
@@ -355,7 +287,7 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
         <span className="grow" />
         <span
           className={`pill ${
-            github?.status.state === "error"
+            needsReauth || github?.status.state === "error"
               ? "failed"
               : github?.configured
                 ? "done"
@@ -365,13 +297,15 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
           }`}
         >
           {github
-            ? github.status.state === "error"
-              ? "Sync error"
-              : github.configured
-                ? "Connected"
-                : hasToken
-                  ? "Choose repository"
-                  : "Needs setup"
+            ? needsReauth
+              ? "Needs reauthorization"
+              : github.status.state === "error"
+                ? "Sync error"
+                : github.configured
+                  ? "Connected"
+                  : hasToken
+                    ? "Choose repository"
+                    : "Needs setup"
             : "Not connected"}
         </span>
       </div>
@@ -385,6 +319,27 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
         <strong>Delivery source of truth:</strong> {delivery.label}
         {delivery.reason ? ` — ${delivery.reason}` : ""}
       </div>
+      {needsReauth ? (
+        <div className="banner">
+          <div>
+            <strong>GitHub needs reauthorization.</strong>{" "}
+            {github?.auth?.message ??
+              "The saved credential was rejected. Reconnect to resume issue sync and delivery."}
+          </div>
+          <GithubReconnect
+            projectId={project.id}
+            {...(github ? { integrationId: github.id } : {})}
+            config={connectionConfig()}
+            label="Reconnect GitHub"
+            disabled={reconnectDisabled}
+            disabledHint={reconnectDisabledHint}
+            onReconnected={(message) => {
+              setError(null);
+              setNote(message);
+            }}
+          />
+        </div>
+      ) : null}
 
       <div className="field-row">
         <div className="field">
@@ -512,39 +467,24 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
             Authorize Autopilot in the browser. No personal access token needs to be copied here.
           </div>
         )}
-        {oauthFlow ? (
-          <div className="banner neutral project-integration-oauth">
-            <div>
-              Enter this code on GitHub: <span className="mono">{oauthFlow.userCode}</span>
-            </div>
-            <div>
-              <a href={oauthFlow.verificationUri} target="_blank" rel="noreferrer">
-                Open GitHub device authorization
-              </a>
-            </div>
-            <div className="hint">Waiting for approval… this panel checks automatically.</div>
-            <div className="project-integration-oauth-actions">
-              <button className="btn" disabled={busy} onClick={cancelOauth}>
-                Cancel
-              </button>
-            </div>
+        {needsReauth ? (
+          <div className="hint">
+            Reauthorize with the reconnect action above to restore the saved credential and resume
+            sync.
           </div>
         ) : (
-          <div className="project-integration-oauth-actions">
-            <button
-              className="btn primary"
-              disabled={busy || oauthAvailable === false}
-              onClick={() => void connect()}
-            >
-              {github?.configured ? "Reconnect with GitHub" : "Connect with GitHub"}
-            </button>
-            {oauthAvailable === false ? (
-              <span className="hint">
-                Set <span className="mono">GITHUB_OAUTH_CLIENT_ID</span> in the checkout&apos;s{" "}
-                <span className="mono">.env</span> and enable Device Flow on that OAuth App.
-              </span>
-            ) : null}
-          </div>
+          <GithubReconnect
+            projectId={project.id}
+            {...(github ? { integrationId: github.id } : {})}
+            config={connectionConfig()}
+            label={hasToken ? "Reconnect with GitHub" : "Connect with GitHub"}
+            disabled={reconnectDisabled}
+            disabledHint={reconnectDisabledHint}
+            onReconnected={(message) => {
+              setError(null);
+              setNote(message);
+            }}
+          />
         )}
       </div>
       <div className="field">
@@ -601,7 +541,9 @@ export function GithubIntegrationPanel({ project }: { project: ProjectView }) {
             : ""}
         </div>
       ) : null}
-      {github?.status.message ? <div className="banner">{github.status.message}</div> : null}
+      {github?.status.message && !needsReauth ? (
+        <div className="banner">{github.status.message}</div>
+      ) : null}
       {note ? <div className="banner neutral">{note}</div> : null}
       {error ? <div className="banner">{error}</div> : null}
 

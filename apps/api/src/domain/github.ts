@@ -1,9 +1,11 @@
 import type { ProjectTaskStatus } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { deliveryClosingPhrase } from "./delivery";
+import { parseGithubOAuthSettings } from "./github-oauth-settings";
 import { newId } from "./ids";
 import {
   mapProjectIntegrationView,
+  markIntegrationStatus,
   parseJson,
   type ProjectIntegrationDriver,
 } from "./project-integrations";
@@ -56,12 +58,124 @@ export interface GithubConfig {
   oauthLogin: string | null;
   oauthScopes: string[];
   oauthConnectedAt: string | null;
+  /** When the current OAuth access token expires; null for non-expiring tokens. */
+  oauthExpiresAt: string | null;
+  /** Secret: used to renew an expiring token. Never sent to the browser. */
+  refreshToken: string | null;
+  oauthRefreshTokenExpiresAt: string | null;
 }
 
 export const GITHUB_API_URL = "https://api.github.com";
 export const GITHUB_DEFAULT_MAX_ISSUES = 1_000;
 export const GITHUB_MAX_ISSUES = 5_000;
 const GITHUB_PAGE_SIZE = 100;
+/** Refresh a little before the token actually expires. */
+const GITHUB_TOKEN_REFRESH_SKEW_MS = 60_000;
+
+/**
+ * Never put a credential into a user-visible message, even if GitHub (or a
+ * proxy in front of it) echoes one back. The UI, logs and stored status all
+ * read these messages.
+ */
+const SECRET_TOKEN_PATTERN =
+  /\b(?:gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]+|Bearer\s+[A-Za-z0-9._-]+)\b/gi;
+
+export function redactGithubSecrets(value: string): string {
+  return value.replace(SECRET_TOKEN_PATTERN, "[redacted]");
+}
+
+/** A credential GitHub no longer accepts; only a reconnect (or refresh) fixes it. */
+export class GithubAuthError extends Error {
+  readonly code = "needs_reauthorization";
+  constructor(message: string) {
+    super(message);
+    this.name = "GithubAuthError";
+  }
+}
+
+export function isGithubAuthError(err: unknown): err is GithubAuthError {
+  return (
+    err instanceof GithubAuthError ||
+    (typeof err === "object" && err !== null && (err as { code?: unknown }).code === "needs_reauthorization")
+  );
+}
+
+const AUTH_FAILURE_PATTERN =
+  /bad credentials|rejected the credential|\b401\b|unauthorized|token (?:has )?(?:expired|been revoked)|resource not accessible|insufficient (?:scope|permission)|saml|sso/i;
+
+/** A secret-free, actionable message for a rejected credential. */
+export function githubReauthorizationMessage(detail?: string | null): string {
+  const clean = redactGithubSecrets(String(detail ?? "").trim())
+    .replace(/\s+/g, " ")
+    .slice(0, 240);
+  const reason = clean ? ` (${clean})` : "";
+  return `GitHub rejected the saved credential${reason}. Reconnect GitHub to authorize this project again.`;
+}
+
+/** True when the stored OAuth access token is at or near its recorded expiry. */
+function githubTokenExpiresSoon(config: GithubConfig, now = Date.now()): boolean {
+  if (!config.oauthExpiresAt) return false;
+  const expiresAt = Date.parse(config.oauthExpiresAt);
+  return Number.isFinite(expiresAt) && expiresAt <= now + GITHUB_TOKEN_REFRESH_SKEW_MS;
+}
+
+/** True when the stored refresh token (if any) can still be exchanged. */
+function githubRefreshTokenUsable(config: GithubConfig, now = Date.now()): boolean {
+  if (!config.refreshToken) return false;
+  if (!config.oauthRefreshTokenExpiresAt) return true;
+  const expiresAt = Date.parse(config.oauthRefreshTokenExpiresAt);
+  return !Number.isFinite(expiresAt) || expiresAt > now;
+}
+
+/**
+ * The reason a stored token can no longer authenticate, or null when it can.
+ * An expired token with a usable refresh token is not a reauthorization case:
+ * `resolveGithubCredential` renews it before the next request.
+ */
+function githubCredentialExpiry(config: GithubConfig, now = Date.now()): string | null {
+  if (!githubTokenExpiresSoon(config, now)) return null;
+  if (githubRefreshTokenUsable(config, now)) return null;
+  return "The GitHub authorization has expired. Reconnect GitHub to authorize this project again.";
+}
+
+function mapGithubAuth(
+  config: GithubConfig,
+  status: {
+    state: "idle" | "ok" | "error" | "syncing";
+    message: string | null;
+    auth: "connected" | "needs_reauth" | "disconnected" | null;
+    authMessage: string | null;
+  },
+): {
+  state: "connected" | "needs_reauth" | "disconnected";
+  message: string | null;
+  reconnectable: boolean;
+} {
+  if (!config.token) {
+    return { state: "disconnected", message: null, reconnectable: config.oauthAvailable };
+  }
+  const expiry = githubCredentialExpiry(config);
+  if (expiry) {
+    return { state: "needs_reauth", message: expiry, reconnectable: config.oauthAvailable };
+  }
+  if (status.auth === "needs_reauth") {
+    return {
+      state: "needs_reauth",
+      message: status.authMessage ?? githubReauthorizationMessage("the saved credential was rejected"),
+      reconnectable: config.oauthAvailable,
+    };
+  }
+  // Rows written before the explicit auth state existed still carry the generic
+  // "Bad credentials" sync error; treat that as repairable rather than healthy.
+  if (status.state === "error" && status.message && AUTH_FAILURE_PATTERN.test(status.message)) {
+    return {
+      state: "needs_reauth",
+      message: githubReauthorizationMessage(status.message),
+      reconnectable: config.oauthAvailable,
+    };
+  }
+  return { state: "connected", message: null, reconnectable: false };
+}
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -137,6 +251,9 @@ export function parseGithubConfig(
       ? raw.oauthScopes.filter((scope: unknown): scope is string => typeof scope === "string")
       : [],
     oauthConnectedAt: text(raw.oauthConnectedAt) || null,
+    oauthExpiresAt: text(raw.oauthExpiresAt) || null,
+    refreshToken: text(raw.oauthRefreshToken) || null,
+    oauthRefreshTokenExpiresAt: text(raw.oauthRefreshTokenExpiresAt) || null,
   };
 }
 
@@ -147,9 +264,12 @@ export const githubIntegrationDriver: ProjectIntegrationDriver<GithubConfig> = {
   configured: (config) => Boolean(config.token && config.owner && config.repo),
   publicConfig: (config) => ({
     hasToken: Boolean(config.token),
+    hasRefreshToken: Boolean(config.refreshToken),
     tokenSource: config.oauthConnectedAt ? "oauth" : config.token ? "token" : null,
     oauthLogin: config.oauthLogin,
     oauthScopes: config.oauthScopes,
+    oauthConnectedAt: config.oauthConnectedAt,
+    oauthExpiresAt: config.oauthExpiresAt,
     oauthAvailable: config.oauthAvailable,
     owner: config.owner,
     repo: config.repo,
@@ -162,6 +282,7 @@ export const githubIntegrationDriver: ProjectIntegrationDriver<GithubConfig> = {
     maxIssues: config.maxIssues,
     conflictPolicy: config.conflictPolicy,
   }),
+  auth: mapGithubAuth,
 };
 
 /* ------------------------------------------------------------------ */
@@ -266,18 +387,24 @@ async function githubApiRequest(
       typeof payload?.message === "string" && payload.message
         ? payload.message
         : `HTTP ${response.status}`;
-    if (response.status === 401) {
-      throw new Error(
-        `GitHub rejected the credential: ${detail}. Reconnect with GitHub OAuth or use a token with Issues read/write access to this repository.`,
-      );
-    }
     const remaining = response.headers?.get("x-ratelimit-remaining");
     if ((response.status === 403 || response.status === 429) && remaining === "0") {
       const reset = response.headers?.get("x-ratelimit-reset");
       const when = reset ? new Date(Number(reset) * 1000).toISOString() : "later";
       throw new Error(`GitHub API rate limit reached; retry after ${when}`);
     }
-    throw new Error(`GitHub rejected the request: ${detail}`);
+    // A rejected credential, a revoked authorization or a missing scope is not
+    // a sync bug: only the project owner can repair it by reconnecting. Throw a
+    // distinct error so sync persists `needs_reauth` instead of a generic
+    // failure that leaves the token in place forever.
+    const scopeHint = response.headers?.get("x-accepted-oauth-scopes");
+    if (
+      response.status === 401 ||
+      (response.status === 403 && (Boolean(scopeHint) || AUTH_FAILURE_PATTERN.test(detail)))
+    ) {
+      throw new GithubAuthError(githubReauthorizationMessage(detail));
+    }
+    throw new Error(`GitHub rejected the request: ${redactGithubSecrets(detail)}`);
   }
   return payload;
 }
@@ -552,6 +679,185 @@ export function createGithubClient(config: GithubConfig, fetchImpl: GithubFetchL
       });
     },
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* Credential state and renewal                                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Persist the explicit "only the user can fix this" state.
+ *
+ * Written to the integration row (not process memory) so a restart still shows
+ * needs-reauthorization instead of silently retrying a dead token.
+ */
+export async function markGithubNeedsReauthorization(
+  db: Db,
+  integrationId: string,
+  message: string,
+): Promise<void> {
+  const safe = redactGithubSecrets(message);
+  await markIntegrationStatus(db, integrationId, {
+    state: "error",
+    message: safe,
+    auth: "needs_reauth",
+    authMessage: safe,
+  });
+}
+
+async function readGithubPayload(response: {
+  json(): Promise<any>;
+  text?(): Promise<string>;
+}): Promise<any> {
+  if (typeof response.text === "function") {
+    const raw = await response.text().catch(() => "");
+    if (!raw) return {};
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return { message: raw.slice(0, 300) };
+    }
+  }
+  return response.json().catch(() => ({}));
+}
+
+export interface RefreshedGithubToken {
+  accessToken: string;
+  refreshToken: string;
+  scopes: string[];
+  expiresAt: string | null;
+  refreshTokenExpiresAt: string | null;
+}
+
+/**
+ * Exchange a GitHub refresh token for a new user access token.
+ *
+ * Device-flow responses for GitHub Apps include `expires_in` and a
+ * `refresh_token`; renewing them is the difference between an eight-hour
+ * connection and one that keeps dying with "Bad credentials". A rejected
+ * refresh token is an authorization error, not a transient failure.
+ */
+export async function refreshGithubOAuthAccessToken(
+  config: GithubConfig,
+  fetchImpl: GithubFetchLike,
+  env: NodeJS.ProcessEnv = process.env,
+  now = Date.now(),
+): Promise<RefreshedGithubToken> {
+  if (!config.refreshToken) {
+    throw new GithubAuthError(
+      "The GitHub authorization expired and cannot be renewed. Reconnect GitHub to authorize this project again.",
+    );
+  }
+  const settings = parseGithubOAuthSettings(env, config.apiBaseUrl);
+  let response;
+  try {
+    response = await fetchImpl(`${settings.baseUrl}/login/oauth/access_token`, {
+      method: "POST",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({
+        client_id: settings.clientId,
+        grant_type: "refresh_token",
+        refresh_token: config.refreshToken,
+      }).toString(),
+    });
+  } catch (err) {
+    throw new Error(
+      `Could not reach GitHub to renew the authorization: ${
+        err instanceof Error ? redactGithubSecrets(err.message) : "network error"
+      }`,
+    );
+  }
+  const payload = await readGithubPayload(response);
+  const error = text(payload?.error);
+  if (!response.ok || error || !text(payload?.access_token)) {
+    const detail = text(payload?.error_description) || error || `HTTP ${response.status}`;
+    if (
+      ["bad_refresh_token", "invalid_grant", "expired_token", "access_denied"].includes(error) ||
+      response.status === 401
+    ) {
+      throw new GithubAuthError(githubReauthorizationMessage(detail));
+    }
+    throw new Error(`GitHub could not renew the authorization: ${redactGithubSecrets(detail)}`);
+  }
+  const scopes = text(payload.scope)
+    .split(/\s+/)
+    .map((scope) => scope.trim())
+    .filter(Boolean);
+  const expiresIn = Number(payload.expires_in);
+  const refreshExpiresIn = Number(payload.refresh_token_expires_in);
+  return {
+    accessToken: text(payload.access_token),
+    refreshToken: text(payload.refresh_token) || config.refreshToken,
+    scopes: scopes.length > 0 ? scopes : config.oauthScopes,
+    expiresAt:
+      Number.isFinite(expiresIn) && expiresIn > 0
+        ? new Date(now + expiresIn * 1000).toISOString()
+        : null,
+    refreshTokenExpiresAt:
+      Number.isFinite(refreshExpiresIn) && refreshExpiresIn > 0
+        ? new Date(now + refreshExpiresIn * 1000).toISOString()
+        : config.oauthRefreshTokenExpiresAt,
+  };
+}
+
+/**
+ * Return a config whose access token can be used right now.
+ *
+ * A token that expired cannot authenticate, so it is never reported connected
+ * and never retried blindly: if a refresh token is available the credential is
+ * renewed and persisted first; otherwise the connection becomes explicitly
+ * `needs_reauth`.
+ */
+export async function resolveGithubCredential(
+  db: Db,
+  integration: Row,
+  fetchImpl: GithubFetchLike,
+  options: { env?: NodeJS.ProcessEnv; now?: number } = {},
+): Promise<GithubConfig> {
+  const now = options.now ?? Date.now();
+  const config = parseGithubConfig(integration.config, options.env);
+  if (!config.token || !githubTokenExpiresSoon(config, now)) return config;
+  if (!githubRefreshTokenUsable(config, now)) {
+    const message =
+      "The GitHub authorization has expired. Reconnect GitHub to authorize this project again.";
+    await markGithubNeedsReauthorization(db, String(integration.id), message);
+    throw new GithubAuthError(message);
+  }
+
+  let refreshed: RefreshedGithubToken;
+  try {
+    refreshed = await refreshGithubOAuthAccessToken(config, fetchImpl, options.env, now);
+  } catch (err) {
+    // The stored token is already unusable, so a renewal failure must not leave
+    // the connection looking healthy (or keep retrying the expired token).
+    const detail = redactGithubSecrets(err instanceof Error ? err.message : String(err));
+    const message = isGithubAuthError(err)
+      ? err.message
+      : `GitHub could not renew the authorization: ${detail} Reconnect GitHub to authorize this project again.`;
+    await markGithubNeedsReauthorization(db, String(integration.id), message);
+    throw new GithubAuthError(message);
+  }
+  const patch = {
+    token: refreshed.accessToken,
+    oauthRefreshToken: refreshed.refreshToken,
+    oauthScopes: refreshed.scopes,
+    oauthExpiresAt: refreshed.expiresAt,
+    oauthRefreshTokenExpiresAt: refreshed.refreshTokenExpiresAt,
+  };
+  const nextRaw = { ...(parseJson(integration.config) as Record<string, unknown>), ...patch };
+  await db.rows(
+    `update project_integrations
+        set config = config || $2::jsonb,
+            status = coalesce(status, '{}'::jsonb) ||
+                     '{"auth":"connected","authMessage":null}'::jsonb,
+            updated_at = now()
+      where id = $1`,
+    [String(integration.id), JSON.stringify(patch)],
+  );
+  return parseGithubConfig(nextRaw, options.env);
 }
 
 /* ------------------------------------------------------------------ */
@@ -937,7 +1243,12 @@ export async function syncGithubIntegration(
   }
   if (row.enabled === false) throw new Error("This GitHub Issues integration is disabled");
 
-  const config = parseGithubConfig(row.config, options.env);
+  const fetchImpl = options.fetchImpl ?? (globalThis.fetch as unknown as GithubFetchLike | undefined);
+  if (!fetchImpl) throw new Error("No fetch implementation is available to talk to GitHub");
+
+  // Renew an expiring OAuth token first, or mark the row needs_reauth. This is
+  // the only place the credential becomes usable, so every caller gets it.
+  const config = await resolveGithubCredential(db, row, fetchImpl, { env: options.env });
   if (!config.token) {
     throw new Error(
       "GitHub Issues is not configured: connect the project with GitHub OAuth, or set GITHUB_TOKEN.",
@@ -946,13 +1257,25 @@ export async function syncGithubIntegration(
   if (!config.owner || !config.repo) {
     throw new Error('GitHub Issues is not configured: add the repository as "owner/name".');
   }
-  const fetchImpl = options.fetchImpl ?? (globalThis.fetch as unknown as GithubFetchLike | undefined);
-  if (!fetchImpl) throw new Error("No fetch implementation is available to talk to GitHub");
 
   const client = createGithubClient(config, fetchImpl);
   const summary = emptySummary(integrationId, String(row.project_id));
+  let authFailure: string | null = null;
+  const noteAuthFailure = async (err: unknown): Promise<void> => {
+    if (!isGithubAuthError(err)) return;
+    authFailure = err.message;
+    await markGithubNeedsReauthorization(db, integrationId, err.message);
+  };
+
   const maxIssues = options.maxIssues ?? config.maxIssues;
-  const { issues, truncated } = await client.issues({ max: maxIssues });
+  let issues: GithubIssue[];
+  let truncated: boolean;
+  try {
+    ({ issues, truncated } = await client.issues({ max: maxIssues }));
+  } catch (err) {
+    await noteAuthFailure(err);
+    throw err;
+  }
   if (truncated) {
     summary.errors.push(
       `Stopped at the ${maxIssues}-issue polling cap; raise maxIssues on the connection to read more.`,
@@ -1076,6 +1399,7 @@ export async function syncGithubIntegration(
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         summary.errors.push(`${identifier}: ${message}`);
+        await noteAuthFailure(err);
         await recordSyncError(db, existing.id, message);
       }
     } else if (pull) {
@@ -1163,23 +1487,28 @@ export async function syncGithubIntegration(
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         summary.errors.push(`${task.title}: ${message}`);
+        await noteAuthFailure(err);
         await recordSyncError(db, task.id, message);
       }
     }
   }
 
-  await db.rows(
-    `update project_integrations
-        set status = $2::jsonb, last_synced_at = now(), updated_at = now()
-      where id = $1`,
-    [
-      integrationId,
-      JSON.stringify({
-        state: summary.errors.length > 0 ? "error" : "ok",
-        message: summary.errors.length > 0 ? summary.errors.slice(0, 3).join("; ") : null,
-        stats: summarize(summary),
-      }),
-    ],
+  const message = authFailure
+    ? authFailure
+    : summary.errors.length > 0
+      ? redactGithubSecrets(summary.errors.slice(0, 3).join("; "))
+      : null;
+  await markIntegrationStatus(
+    db,
+    integrationId,
+    {
+      state: summary.errors.length > 0 ? "error" : "ok",
+      message,
+      stats: summarize(summary),
+      auth: authFailure ? "needs_reauth" : "connected",
+      authMessage: authFailure,
+    },
+    { lastSyncedAt: true },
   );
   options.notify?.();
   return summary;
@@ -1231,14 +1560,15 @@ export async function syncGithubProject(
         }),
       );
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = redactGithubSecrets(err instanceof Error ? err.message : String(err));
       result.errors.push(message);
-      await db.rows(
-        `update project_integrations
-            set status = $2::jsonb, updated_at = now()
-          where id = $1`,
-        [String(row.id), JSON.stringify({ state: "error", message })],
-      );
+      await markIntegrationStatus(db, String(row.id), {
+        state: "error",
+        message,
+        ...(isGithubAuthError(err)
+          ? { auth: "needs_reauth" as const, authMessage: message }
+          : {}),
+      });
     }
   }
   options.notify?.();
@@ -1269,14 +1599,15 @@ export async function syncAllGithubIntegrations(
       projects.add(String(row.project_id));
       integrations += 1;
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = redactGithubSecrets(err instanceof Error ? err.message : String(err));
       errors.push(message);
-      await db.rows(
-        `update project_integrations
-            set status = $2::jsonb, updated_at = now()
-          where id = $1`,
-        [String(row.id), JSON.stringify({ state: "error", message })],
-      );
+      await markIntegrationStatus(db, String(row.id), {
+        state: "error",
+        message,
+        ...(isGithubAuthError(err)
+          ? { auth: "needs_reauth" as const, authMessage: message }
+          : {}),
+      });
     }
   }
   if (integrations > 0) options.notify?.();
@@ -1347,17 +1678,6 @@ export async function claimGithubTask(
         "This issue has no enabled GitHub Issues connection; work can still start, but it was not claimed in GitHub.",
     };
   }
-  const config = parseGithubConfig(integration.config, options.env);
-  if (!config.token || !config.owner || !config.repo) {
-    return {
-      ok: false,
-      claimed: false,
-      required: true,
-      assignee: null,
-      integrationId: String(integration.id),
-      error: "GitHub Issues is not configured for this project; the issue could not be claimed.",
-    };
-  }
   const fetchImpl = options.fetchImpl ?? (globalThis.fetch as unknown as GithubFetchLike | undefined);
   if (!fetchImpl) {
     return {
@@ -1367,6 +1687,33 @@ export async function claimGithubTask(
       assignee: null,
       integrationId: String(integration.id),
       error: "No fetch implementation is available to claim the GitHub issue.",
+    };
+  }
+  let config: GithubConfig;
+  try {
+    config = await resolveGithubCredential(db, integration, fetchImpl, { env: options.env });
+  } catch (err) {
+    const message = redactGithubSecrets(err instanceof Error ? err.message : String(err));
+    if (isGithubAuthError(err)) {
+      await markGithubNeedsReauthorization(db, String(integration.id), message);
+    }
+    return {
+      ok: false,
+      claimed: false,
+      required: true,
+      assignee: null,
+      integrationId: String(integration.id),
+      error: `Could not claim the GitHub issue: ${message}`,
+    };
+  }
+  if (!config.token || !config.owner || !config.repo) {
+    return {
+      ok: false,
+      claimed: false,
+      required: true,
+      assignee: null,
+      integrationId: String(integration.id),
+      error: "GitHub Issues is not configured for this project; the issue could not be claimed.",
     };
   }
   const client = createGithubClient(config, fetchImpl);
@@ -1440,7 +1787,10 @@ export async function claimGithubTask(
       error: null,
     };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = redactGithubSecrets(err instanceof Error ? err.message : String(err));
+    if (isGithubAuthError(err)) {
+      await markGithubNeedsReauthorization(db, String(integration.id), message);
+    }
     await recordSyncError(db, taskId, message);
     return {
       ok: false,

@@ -1,14 +1,25 @@
 import type { Db } from "../db";
 import {
   GITHUB_API_URL,
+  isGithubAuthError,
   listGithubRepositories,
   mapGithubIntegration,
+  markGithubNeedsReauthorization,
   parseGithubConfig,
+  redactGithubSecrets,
+  resolveGithubCredential,
   type GithubFetchLike,
   type GithubRepositoryList,
 } from "./github";
+import {
+  parseGithubOAuthSettings,
+  type GithubOAuthSettings,
+} from "./github-oauth-settings";
 import { newId } from "./ids";
 import { mergeIntegrationConfig, parseJson } from "./project-integrations";
+
+export { githubOAuthBaseUrl, parseGithubOAuthSettings } from "./github-oauth-settings";
+export type { GithubOAuthSettings } from "./github-oauth-settings";
 
 type Row = Record<string, any>;
 
@@ -25,21 +36,16 @@ type Row = Record<string, any>;
  * client reads. OAuth adds provenance (`tokenSource`, `oauthLogin`,
  * `oauthScopes`) so the UI can show which account is connected without ever
  * receiving the token itself.
+ *
+ * Device-flow responses can also carry a lifetime (`expires_in`) and a
+ * `refresh_token`; both are persisted so an expiring user token can be renewed
+ * instead of being retried until GitHub returns "Bad credentials".
  */
 
-const DEFAULT_OAUTH_BASE_URL = "https://github.com";
-const DEFAULT_OAUTH_SCOPE = "repo";
 const DEVICE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code";
 const DEFAULT_DEVICE_CODE_TTL_SECONDS = 900;
 const DEFAULT_POLL_INTERVAL_SECONDS = 5;
 const SLOW_DOWN_SECONDS = 5;
-
-export interface GithubOAuthSettings {
-  clientId: string;
-  scope: string;
-  /** GitHub web host that serves the OAuth endpoints (not api.github.com). */
-  baseUrl: string;
-}
 
 export interface GithubOAuthStartView {
   flowId: string;
@@ -76,7 +82,14 @@ interface DeviceCodeResponse {
 
 type TokenPollResult =
   | { state: "pending"; intervalSeconds: number }
-  | { state: "complete"; accessToken: string; scopes: string[] }
+  | {
+      state: "complete";
+      accessToken: string;
+      scopes: string[];
+      refreshToken: string | null;
+      expiresInSeconds: number | null;
+      refreshTokenExpiresInSeconds: number | null;
+    }
   | { state: "error"; error: string };
 
 interface OAuthFlow extends DeviceCodeResponse {
@@ -99,32 +112,9 @@ function positiveNumber(value: unknown, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 }
 
-/**
- * The OAuth endpoints live on the web host, while the REST client talks to
- * `api.github.com` (or `<host>/api/v3` on GitHub Enterprise).
- */
-export function githubOAuthBaseUrl(apiBaseUrl?: string): string {
-  const raw = text(apiBaseUrl) || DEFAULT_OAUTH_BASE_URL;
-  const withoutTrailingSlash = raw.replace(/\/+$/, "");
-  if (/^https?:\/\/api\.github\.com$/i.test(withoutTrailingSlash)) return DEFAULT_OAUTH_BASE_URL;
-  return withoutTrailingSlash.replace(/\/api\/v3$/i, "");
-}
-
-export function parseGithubOAuthSettings(
-  env: NodeJS.ProcessEnv = process.env,
-  apiBaseUrl?: string,
-): GithubOAuthSettings {
-  const clientId = text(env.GITHUB_OAUTH_CLIENT_ID) || text(env.GITHUB_CLIENT_ID);
-  if (!clientId) {
-    throw new Error(
-      "GitHub OAuth is not configured: set GITHUB_OAUTH_CLIENT_ID to the client id of a GitHub OAuth App with device flow enabled.",
-    );
-  }
-  return {
-    clientId,
-    scope: text(env.GITHUB_OAUTH_SCOPE) || DEFAULT_OAUTH_SCOPE,
-    baseUrl: githubOAuthBaseUrl(apiBaseUrl || text(env.GITHUB_OAUTH_BASE_URL)),
-  };
+function optionalPositiveNumber(value: unknown): number | null {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : null;
 }
 
 async function readPayload(response: {
@@ -171,12 +161,12 @@ async function postForm(
 }
 
 function oauthDetail(payload: any, status: number): string {
-  return (
+  const detail =
     text(payload?.error_description) ||
     text(payload?.error) ||
     text(payload?.message) ||
-    `HTTP ${status}`
-  );
+    `HTTP ${status}`;
+  return redactGithubSecrets(detail).slice(0, 240);
 }
 
 function deviceCodeError(payload: any, status: number): string {
@@ -259,6 +249,11 @@ async function pollDeviceToken(
     state: "complete",
     accessToken: text(payload.access_token),
     scopes: scopesFrom(payload.scope),
+    // GitHub App user tokens expire and come with a refresh token; OAuth App
+    // tokens usually omit both. Persist whichever the response provides.
+    refreshToken: text(payload.refresh_token) || null,
+    expiresInSeconds: optionalPositiveNumber(payload.expires_in),
+    refreshTokenExpiresInSeconds: optionalPositiveNumber(payload.refresh_token_expires_in),
   };
 }
 
@@ -296,19 +291,42 @@ async function readViewerLogin(
 }
 
 function oauthTokenConfig(
-  token: string,
-  scopes: string[],
+  token: {
+    accessToken: string;
+    scopes: string[];
+    refreshToken: string | null;
+    expiresInSeconds: number | null;
+    refreshTokenExpiresInSeconds: number | null;
+  },
   login: string | null,
   now: number,
 ): Record<string, unknown> {
   return {
-    token,
+    token: token.accessToken,
     tokenSource: "oauth",
     oauthLogin: login,
-    oauthScopes: scopes,
+    oauthScopes: token.scopes,
     oauthConnectedAt: new Date(now).toISOString(),
+    // A GitHub App user token expires; without these fields the stored token
+    // would be retried until GitHub answered "Bad credentials".
+    oauthExpiresAt:
+      token.expiresInSeconds === null
+        ? null
+        : new Date(now + token.expiresInSeconds * 1000).toISOString(),
+    oauthRefreshToken: token.refreshToken,
+    oauthRefreshTokenExpiresAt:
+      token.refreshTokenExpiresInSeconds === null
+        ? null
+        : new Date(now + token.refreshTokenExpiresInSeconds * 1000).toISOString(),
   };
 }
+
+const CONNECTED_STATUS = {
+  state: "ok",
+  message: null,
+  auth: "connected",
+  authMessage: null,
+};
 
 /**
  * In-memory registry of device-flow attempts.
@@ -439,7 +457,7 @@ export class GithubOAuthService {
     }
 
     const login = await readViewerLogin(this.fetchImpl(), flow.apiBaseUrl, token.accessToken);
-    const integration = await this.storeToken(flow, token.accessToken, token.scopes, login);
+    const integration = await this.storeToken(flow, token, login);
     this.flows.delete(flowId);
     return {
       state: "complete",
@@ -474,29 +492,40 @@ export class GithubOAuthService {
     if (String(integration.provider) !== "github") {
       throw new Error("This integration is not a GitHub Issues connection");
     }
-    const config = parseGithubConfig(integration.config, this.env());
-    return listGithubRepositories(config, this.fetchImpl(), { query: options.query });
+    const config = await resolveGithubCredential(this.db, integration, this.fetchImpl(), {
+      env: this.env(),
+    });
+    try {
+      return await listGithubRepositories(config, this.fetchImpl(), { query: options.query });
+    } catch (err) {
+      if (isGithubAuthError(err)) {
+        await markGithubNeedsReauthorization(this.db, String(integration.id), err.message);
+      }
+      throw err;
+    }
   }
 
   private async storeToken(
     flow: OAuthFlow,
-    token: string,
-    scopes: string[],
+    token: Extract<TokenPollResult, { state: "complete" }>,
     login: string | null,
   ): Promise<Row> {
     const now = this.now();
     const config = {
       ...flow.config,
-      ...oauthTokenConfig(token, scopes, login, now),
+      ...oauthTokenConfig(token, login, now),
     };
+    const status = JSON.stringify(CONNECTED_STATUS);
 
     if (flow.integrationId) {
       const updated = await this.db.one<Row>(
         `update project_integrations
-            set config = $3::jsonb, enabled = true, status = '{}'::jsonb, updated_at = now()
+            set config = $3::jsonb, enabled = true,
+                status = coalesce(status, '{}'::jsonb) || $4::jsonb,
+                updated_at = now()
           where id = $1 and project_id = $2
           returning *`,
-        [flow.integrationId, flow.projectId, JSON.stringify(config)],
+        [flow.integrationId, flow.projectId, JSON.stringify(config), status],
       );
       if (!updated) throw new Error("The integration was removed before authorization completed");
       return updated;
@@ -514,19 +543,26 @@ export class GithubOAuthService {
     if (raced) {
       const updated = await this.db.one<Row>(
         `update project_integrations
-            set config = $3::jsonb, enabled = true, status = '{}'::jsonb, updated_at = now()
+            set config = $3::jsonb, enabled = true,
+                status = coalesce(status, '{}'::jsonb) || $4::jsonb,
+                updated_at = now()
           where id = $1 and project_id = $2
           returning *`,
-        [String(raced.id), flow.projectId, JSON.stringify({ ...parseJson(raced.config), ...config })],
+        [
+          String(raced.id),
+          flow.projectId,
+          JSON.stringify({ ...parseJson(raced.config), ...config }),
+          status,
+        ],
       );
       if (updated) return updated;
     }
 
     const created = await this.db.one<Row>(
-      `insert into project_integrations (id, project_id, provider, name, enabled, config)
-       values ($1,$2,'github','GitHub Issues',true,$3::jsonb)
+      `insert into project_integrations (id, project_id, provider, name, enabled, config, status)
+       values ($1,$2,'github','GitHub Issues',true,$3::jsonb,$4::jsonb)
        returning *`,
-      [newId("int"), flow.projectId, JSON.stringify(config)],
+      [newId("int"), flow.projectId, JSON.stringify(config), status],
     );
     if (!created) throw new Error("Could not save the GitHub Issues connection");
     return created;

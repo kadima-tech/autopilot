@@ -227,6 +227,7 @@ test("an OAuth-connected GitHub integration shows the account, not the access to
               repository: "acme/web",
             },
             configured: true,
+            auth: { state: "connected", message: null, reconnectable: false },
             status: { state: "ok", message: null },
             lastSyncedAt: null,
             createdAt: new Date().toISOString(),
@@ -240,4 +241,77 @@ test("an OAuth-connected GitHub integration shows the account, not the access to
   assert.match(html, /@octocat/);
   assert.match(html, /Reconnect with GitHub/);
   assert.doesNotMatch(html, /gho_/);
+});
+
+function reauthIntegration(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "int_github",
+    projectId: "p1",
+    provider: "github",
+    name: "GitHub Issues",
+    enabled: true,
+    config: {
+      hasToken: true,
+      hasRefreshToken: false,
+      tokenSource: "oauth",
+      oauthLogin: "octocat",
+      oauthScopes: ["repo"],
+      oauthAvailable: true,
+      repository: "acme/web",
+    },
+    configured: true,
+    auth: {
+      state: "needs_reauth",
+      message:
+        "GitHub rejected the saved credential (Bad credentials). Reconnect GitHub to authorize this project again.",
+      reconnectable: true,
+    },
+    status: { state: "error", message: "GitHub rejected the saved credential." },
+    lastSyncedAt: new Date().toISOString(),
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    ...overrides,
+  };
+}
+
+test("a rejected GitHub credential is shown as needs reauthorization with the reconnect action in place", () => {
+  const html = renderToStaticMarkup(
+    createElement(GithubIntegrationPanel, {
+      project: project({ integrations: [reauthIntegration()] }),
+    }),
+  );
+  assert.match(html, /Needs reauthorization/);
+  assert.match(html, /GitHub needs reauthorization/);
+  assert.match(html, /Reconnect GitHub/);
+  assert.match(html, /needs reauthorization before it can sync tickets/);
+  assert.doesNotMatch(html, /gho_|ghp_|ghr_/);
+});
+
+test("the task page shows the needs-reauthorization state with an in-place reconnect action", () => {
+  const task = githubTask({
+    delivery: {
+      source: "platform",
+      label: "Platform",
+      provider: "github",
+      active: false,
+      reason:
+        "GitHub Issues needs reauthorization before it can sync tickets. The Autopilot board is the source of truth until then.",
+      needsReauthorization: true,
+    },
+  });
+  const html = renderToStaticMarkup(
+    createElement(ProjectTaskDetail, {
+      state: {
+        projects: [project({ integrations: [reauthIntegration()] })],
+        projectTasks: [task],
+        projectTasksLoaded: true,
+        projectTaskDetailId: task.id,
+        projectTasksFull: {},
+      } as any,
+    }),
+  );
+  assert.match(html, /GitHub needs reauthorization/);
+  assert.match(html, /Reconnect GitHub/);
+  assert.match(html, /needs reauthorization before it can sync tickets/);
+  assert.doesNotMatch(html, /gho_|ghp_|ghr_/);
 });
