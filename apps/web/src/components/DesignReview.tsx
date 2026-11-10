@@ -17,6 +17,13 @@ import { store } from "../lib/store";
 import { clampPaneWidth } from "../lib/paneLayout";
 import { Markdown } from "./Markdown";
 import { PaneResizer } from "./PaneResizer";
+import {
+  DesignProposalViewer,
+  designPreviewDocument,
+  designProposalFromOption,
+  designProposalFromVersion,
+  type DesignProposal,
+} from "./DesignProposalViewer";
 import * as I from "./icons";
 
 const CANVAS_MIN = 300;
@@ -41,10 +48,6 @@ function latestVersion(review: DesignReviewView, stage: DesignStage) { return re
 export function designOutputStage(review: DesignReviewView): DesignStage {
   return DESIGN_GATES.find(gate => gate.id === review.awaitingGate)?.stage
     ?? [...review.versions].reverse()[0]?.stage ?? review.nextStage ?? review.stage;
-}
-
-function previewDocument(body: string): string {
-  return `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">${body}`;
 }
 
 function stageSummary(version: DesignVersionView): string {
@@ -158,19 +161,24 @@ function ConversationEntry({ entry, onOpenCanvas }: { entry: DesignConversationE
   </div>;
 }
 
-function CanvasOption({ option, index, chosen, canPick, handedOff, busy, onPick, onReference }: {
+function CanvasOption({ option, index, chosen, canPick, handedOff, busy, onPick, onReference, onExpand }: {
   option: DesignVisualOption; index: number; chosen: boolean; canPick: boolean; handedOff: boolean; busy: boolean;
-  onPick: () => void; onReference: () => void;
+  onPick: () => void; onReference: () => void; onExpand: () => void;
 }) {
   return <article className="design-canvas-option" data-chosen={chosen}>
-    {option.html ? <iframe
-      referrerPolicy="no-referrer"
-      loading="lazy"
-      className="design-canvas-preview"
-      title={`${option.name} design preview`}
-      sandbox="allow-scripts"
-      srcDoc={previewDocument(option.html)}
-    /> : option.body ? <div className="design-canvas-philosophy" aria-hidden="true"><i /><i /><i /></div> : <div className="design-canvas-missing">No visual</div>}
+    <div className="design-canvas-preview-wrap">
+      {option.html ? <iframe
+        referrerPolicy="no-referrer"
+        loading="lazy"
+        className="design-canvas-preview"
+        title={`${option.name} design preview`}
+        sandbox="allow-scripts"
+        srcDoc={designPreviewDocument(option.html)}
+      /> : option.body ? <div className="design-canvas-philosophy" aria-hidden="true"><i /><i /><i /></div> : <div className="design-canvas-missing">No visual</div>}
+      <button type="button" className="design-proposal-open" aria-label={`Open ${option.name} full screen`} title="Open full screen" onClick={onExpand}>
+        <I.IconExpand size={11} /> Full screen
+      </button>
+    </div>
     <div className="design-canvas-option-body">
       <strong>{option.name}</strong>
       <p>{option.summary}</p>
@@ -185,9 +193,9 @@ function CanvasOption({ option, index, chosen, canPick, handedOff, busy, onPick,
   </article>;
 }
 
-function DesignOptionCard({ option, index, chosen, canPick, handedOff, busy, onPick, onReference }: {
+function DesignOptionCard({ option, index, chosen, canPick, handedOff, busy, onPick, onReference, onExpand }: {
   option: DesignVisualOption; index: number; chosen: boolean; canPick: boolean; handedOff: boolean; busy: boolean;
-  onPick: () => void; onReference: () => void;
+  onPick: () => void; onReference: () => void; onExpand: () => void;
 }) {
   return <article className="design-option-card" data-chosen={chosen}>
     <header className="design-option-head">
@@ -195,13 +203,18 @@ function DesignOptionCard({ option, index, chosen, canPick, handedOff, busy, onP
       <div className="design-option-heading"><strong>{option.name}</strong><span className="hint">{option.summary}</span></div>
       {chosen ? <span className="tag green"><I.IconCheck size={10} /> Chosen</span> : null}
     </header>
-    {option.html ? <iframe
-      referrerPolicy="no-referrer"
-      className="design-option-preview"
-      title={`${option.name} design preview`}
-      sandbox="allow-scripts"
-      srcDoc={previewDocument(option.html)}
-    /> : option.body ? <div className="design-option-text"><Markdown text={option.body} /></div> : <div className="design-option-missing">No visual was produced for this option.</div>}
+    <div className="design-option-preview-wrap">
+      {option.html ? <iframe
+        referrerPolicy="no-referrer"
+        className="design-option-preview"
+        title={`${option.name} design preview`}
+        sandbox="allow-scripts"
+        srcDoc={designPreviewDocument(option.html)}
+      /> : option.body ? <div className="design-option-text"><Markdown text={option.body} /></div> : <div className="design-option-missing">No visual was produced for this option.</div>}
+      <button type="button" className="design-proposal-open" aria-label={`Open ${option.name} full screen`} title="Open full screen" onClick={onExpand}>
+        <I.IconExpand size={11} /> Full screen
+      </button>
+    </div>
     <footer className="design-option-foot">
       <button className="btn tiny" onClick={onReference} title="Put this design's id in the conversation box">Reference in chat</button>
       <button className="btn primary tiny" disabled={!canPick || chosen || handedOff || busy} onClick={onPick}>
@@ -224,6 +237,7 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
   const [earlierSetId, setEarlierSetId] = useState("");
   const [canvasTab, setCanvasTab] = useState<CanvasTab>("options");
   const [galleryOpen, setGalleryOpen] = useState(false);
+  const [expandedProposal, setExpandedProposal] = useState<DesignProposal | null>(null);
   const [canvasWidth, setCanvasWidth] = useState(readCanvasWidth);
   const [roomWidth, setRoomWidth] = useState(0);
   const alive = useRef(true);
@@ -307,6 +321,8 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
     setCanvasWidth(clamped);
     try { window.localStorage.setItem(CANVAS_STORAGE_KEY, String(clamped)); } catch { /* local preference only */ }
   };
+  const openOption = (option: DesignVisualOption) => setExpandedProposal(designProposalFromOption(option));
+  const openVersion = (version: DesignVersionView) => setExpandedProposal(designProposalFromVersion(version));
   const openStage = (next: "discovery" | "designs" | "handoff") => {
     setTab("conversation");
     setCanvasTab(next === "designs" ? "options" : next === "handoff" ? "spec" : "brief");
@@ -599,11 +615,20 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
           <Markdown text={review.brief} />
         </div> : canvasTab === "spec" ? (spec ? <div className="design-canvas-doc">
           <div className="design-canvas-doc-head">
-            <strong>{spec.artifact.title}</strong>
-            <span>v{spec.version} · {spec.status}{spec.approvedAt ? ` · ${relativeTime(spec.approvedAt)}` : ""}</span>
+            <div><strong>{spec.artifact.title}</strong>
+              <span>v{spec.version} · {spec.status}{spec.approvedAt ? ` · ${relativeTime(spec.approvedAt)}` : ""}</span>
+            </div>
+            <button type="button" className="btn tiny" aria-label={`Open ${spec.artifact.title} full screen`} onClick={() => openVersion(spec)}>
+              <I.IconExpand size={11} /> Full screen
+            </button>
           </div>
           {spec.artifact.format === "html"
-            ? <iframe referrerPolicy="no-referrer" className="design-spec-preview" title={`${spec.artifact.title} preview`} sandbox="allow-scripts" srcDoc={previewDocument(spec.artifact.body)} />
+            ? <div className="design-canvas-preview-wrap">
+              <iframe referrerPolicy="no-referrer" className="design-spec-preview" title={`${spec.artifact.title} preview`} sandbox="allow-scripts" srcDoc={designPreviewDocument(spec.artifact.body)} />
+              <button type="button" className="design-proposal-open" aria-label={`Open ${spec.artifact.title} full screen`} title="Open full screen" onClick={() => openVersion(spec)}>
+                <I.IconExpand size={11} /> Full screen
+              </button>
+            </div>
             : <Markdown text={spec.artifact.body} />}
           {spec.artifact.annotations?.length ? <div className="design-annotations"><span className="section-title">Annotations</span><ul>
             {spec.artifact.annotations.map(annotation => <li key={annotation.id}><strong>{annotation.id} · {annotation.target}</strong><span>{annotation.note}</span></li>)}
@@ -617,7 +642,7 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
           <div className="design-canvas-grid">
             {options.map((option, index) => <CanvasOption key={option.id} option={option} index={index}
               chosen={chosenId === option.id} canPick={canPick} handedOff={handedOff} busy={busy}
-              onPick={() => void pick(option)} onReference={() => referenceInChat(option)} />)}
+              onPick={() => void pick(option)} onReference={() => referenceInChat(option)} onExpand={() => openOption(option)} />)}
           </div>
           {options.length < 4 ? <p className="hint design-canvas-note-text">This set has {options.length} option{options.length === 1 ? "" : "s"}; the default workflow asks the agent for four. Sending feedback regenerates a full set.</p> : null}
           {directionVersions.length > 1 ? <section className="design-earlier-sets">
@@ -641,8 +666,18 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
             </ol>
           </section>
         </> : spec ? <div className="design-canvas-doc">
-          <div className="design-canvas-doc-head"><strong>{spec.artifact.title}</strong><span>v{spec.version} · {spec.status}</span></div>
-          {spec.artifact.format === "html" ? <iframe referrerPolicy="no-referrer" className="design-spec-preview" title={`${spec.artifact.title} preview`} sandbox="allow-scripts" srcDoc={previewDocument(spec.artifact.body)} /> : <Markdown text={spec.artifact.body} />}
+          <div className="design-canvas-doc-head">
+            <div><strong>{spec.artifact.title}</strong><span>v{spec.version} · {spec.status}</span></div>
+            <button type="button" className="btn tiny" aria-label={`Open ${spec.artifact.title} full screen`} onClick={() => openVersion(spec)}>
+              <I.IconExpand size={11} /> Full screen
+            </button>
+          </div>
+          {spec.artifact.format === "html" ? <div className="design-canvas-preview-wrap">
+            <iframe referrerPolicy="no-referrer" className="design-spec-preview" title={`${spec.artifact.title} preview`} sandbox="allow-scripts" srcDoc={designPreviewDocument(spec.artifact.body)} />
+            <button type="button" className="design-proposal-open" aria-label={`Open ${spec.artifact.title} preview full screen`} title="Open full screen" onClick={() => openVersion(spec)}>
+              <I.IconExpand size={11} /> Full screen
+            </button>
+          </div> : <Markdown text={spec.artifact.body} />}
         </div> : <div className="design-canvas-empty">
           <I.IconImage size={24} />
           <h2>{active ? "The agent is drawing the options" : "No designs yet"}</h2>
@@ -673,10 +708,12 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
         <div className="design-option-grid" data-count={Math.max(options.length, 1)}>
           {options.map((option, index) => <DesignOptionCard key={option.id} option={option} index={index}
             chosen={chosenId === option.id} canPick={canPick} handedOff={handedOff} busy={busy}
-            onPick={() => void pick(option)} onReference={() => referenceInChat(option)} />)}
+            onPick={() => void pick(option)} onReference={() => referenceInChat(option)} onExpand={() => openOption(option)} />)}
         </div>
         {shownDirections ? <div className="design-gallery-meta">Set v{shownDirections.version} · {relativeTime(shownDirections.createdAt)} · {shownDirections.harness || "built-in"}</div> : null}
       </div>
     </div> : null}
+
+    {expandedProposal ? <DesignProposalViewer proposal={expandedProposal} onClose={() => setExpandedProposal(null)} /> : null}
   </div>;
 }

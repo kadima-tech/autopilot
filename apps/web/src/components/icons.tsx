@@ -148,6 +148,13 @@ export const IconX = (p: P) => (
   </Svg>
 );
 
+/** Four outward corners: open the artifact in the full-screen viewer. */
+export const IconExpand = (p: P) => (
+  <Svg {...p}>
+    <path d="M2.8 6.2V2.8h3.4M9.8 2.8h3.4v3.4M2.8 9.8v3.4h3.4M13.2 9.8v3.4H9.8" />
+  </Svg>
+);
+
 export const IconCheck = (p: P) => (
   <Svg {...p}>
     <path d="m3.4 8.4 3 3 6.2-6.8" />
