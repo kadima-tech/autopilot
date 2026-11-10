@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent } from "react";
 import type { PlanningAction, PlanningConversation, PlanningDetail, PlanningFocus, PlanningSettings, PlanningPlan, ProjectTaskSummary, ProjectTaskView } from "@autopilot/contracts";
 import { readyHarnesses, store, type UiState } from "../lib/store";
 import { initialPlanningPanel, planningPanelReducer, planningRequest, planningHistoryEntry, isActivePlanningWorker, isLivePlanningAction } from "../lib/planning";
@@ -52,6 +52,10 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
   const [bodyWidth,setBodyWidth]=useState(1100);
   const body=useRef<HTMLDivElement>(null);
   const transcript=useRef<HTMLDivElement>(null);
+  // The board replaces the transcript in the same component, so the draft
+  // survives for free. Scroll position lives on the DOM node that unmounts, so
+  // remember it before opening and put it back when the chat returns.
+  const conversationScroll=useRef(0);
   const transcriptPinned=useRef(true);
   const requestKey=useRef<string|null>(null);
   const sending=useRef(false);
@@ -106,6 +110,7 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
   useEffect(()=>{if(!active)return;const timer=setInterval(()=>void refresh().catch(()=>{}),4000);return()=>clearInterval(timer);},[active,refresh]);
   useEffect(()=>{if(panel.follow&&panel.target.reason)setExpandedBoard(false);},[panel.target,panel.follow]);
   useEffect(()=>{const node=transcript.current;if(node&&transcriptPinned.current)node.scrollTop=node.scrollHeight;},[detail?.events.length,detail?.events.at(-1)?.seq]);
+  useLayoutEffect(()=>{if(expandedBoard)return;const node=transcript.current;if(node)node.scrollTop=conversationScroll.current;},[expandedBoard]);
   const safeWidth=Math.min(width,Math.max(280,bodyWidth-430));
   const settings=projectSettings??detail?.settings;
   const pending=detail?.actions.filter(a=>a.status==="pending")??[];
@@ -136,6 +141,8 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
     finally { setBusy(false); }
   };
   const navigate=(target:PlanningFocus)=>dispatch({type:"navigate",target});
+  const openFullBoard=()=>{conversationScroll.current=transcript.current?.scrollTop??0;setExpandedBoard(true);};
+  const closeFullBoard=()=>setExpandedBoard(false);
   const act=(action:PlanningAction,decision:"apply"|"dismiss")=>perform(async()=>{
     await planningRequest(conversationBase(action.conversationId)+`/actions/${encodeURIComponent(action.id)}`,"POST",{decision});
     await store.refreshProjectTasks();await store.refreshSnapshot();
@@ -143,12 +150,12 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
 
   const contextFocus=panel.target;
   const scopedState={...state,boardFilters:{...state.boardFilters,projectIds:[projectId],query:""}};
-  if(expandedBoard)return <div className="planning-board-expanded"><button className="btn tiny" onClick={()=>setExpandedBoard(false)}>← Project manager</button><ProjectTaskBoard state={scopedState}/></div>;
+  if(expandedBoard)return <div className="planning-board-expanded"><button className="btn tiny" aria-label="Back to project manager conversation" onClick={closeFullBoard}>← Back to conversation</button><ProjectTaskBoard state={scopedState}/></div>;
   return <div className="planning-room" ref={body} style={{gridTemplateColumns:panel.open?`minmax(0,1fr) var(--splitter-width) ${safeWidth}px`:"minmax(0,1fr)"}}>
     <section className="planning-conversation" id="planning-conversation">
       <header className="detail-head">
         {tab==="notes"?<div className="detail-title-row"><div className="grow"><div className="detail-title">Notes</div><div className="detail-sub"><span className="pill note-raw">Rough notes</span><span>{project?.name}</span>{notesCount!==null?<span className="count">{notesCount}</span>:null}<span className="hint">Capture an idea before it becomes a ticket.</span></div></div><button className="btn tiny" onClick={()=>dispatch({type:"toggle"})}>{panel.open?"Hide context":"Show context"}</button></div>
-        :<div className="detail-title-row"><div className="grow"><div className="detail-title">{detail?.conversation.title??"Project manager"}<button className="icon-btn" title="Conversation history" aria-label="Conversation history" onClick={()=>setHistory(!history)}><I.IconLayers size={14}/></button></div><div className="detail-sub"><span className="pill">Project manager</span><span>{project?.name}</span><button className="planning-policy" onClick={()=>setSettingsOpen(true)}>{settings?policyLabels[settings.autonomy]:"Project settings"} ▾</button></div></div><button className="icon-btn" aria-label="New PM conversation" onClick={()=>setNewTitle("")}><I.IconPlus size={14}/></button><button className="btn tiny" onClick={()=>dispatch({type:"toggle"})}>{panel.open?"Hide context":"Show context"}</button></div>}
+        :<div className="detail-title-row"><div className="grow"><div className="detail-title">{detail?.conversation.title??"Project manager"}<button className="icon-btn" title="Conversation history" aria-label="Conversation history" onClick={()=>setHistory(!history)}><I.IconLayers size={14}/></button></div><div className="detail-sub"><span className="pill">Project manager</span><span>{project?.name}</span><button className="planning-policy" onClick={()=>setSettingsOpen(true)}>{settings?policyLabels[settings.autonomy]:"Project settings"} ▾</button></div></div><div className="planning-chat-actions"><button type="button" className="btn tiny planning-full-board" title="Open the full planning board for this project" aria-label={`Open full planning board for ${project?.name??"this project"}`} onClick={openFullBoard}><I.IconLayers size={12}/>Full board</button><button className="icon-btn" aria-label="New PM conversation" onClick={()=>setNewTitle("")}><I.IconPlus size={14}/></button><button className="btn tiny" onClick={()=>dispatch({type:"toggle"})}>{panel.open?"Hide context":"Show context"}</button></div></div>}
         <nav className="tabs-strip" role="tablist" aria-label="Planning workspace">
           {PLANNING_TABS.map(item=><button key={item.value} role="tab" aria-selected={tab===item.value} data-active={tab===item.value} onClick={()=>setTab(item.value)} onKeyDown={onTabKeyDown}>{item.label}{item.value==="decisions"&&pending.length>0?<span className="count attention">{pending.length}</span>:null}</button>)}
         </nav>
@@ -172,7 +179,7 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
       </>}
     </section>
     {panel.open&&<><PaneResizer label="Resize PM conversation" controls="planning-conversation" value={Math.max(0,bodyWidth-safeWidth-7)} min={Math.max(280,bodyWidth-607)} max={Math.max(430,bodyWidth-287)} defaultValue={Math.max(430,bodyWidth-367)} onChange={value=>{const next=Math.max(280,Math.min(600,bodyWidth-value-7));setWidth(next);try{localStorage.setItem("autopilot.planning-context-width",String(next));}catch{}}}/><aside className="planning-context" aria-label="Project context panel"><header><div className="row"><strong>Project context</strong><span className="grow"/><button className="btn tiny" aria-pressed={panel.follow} onClick={()=>dispatch({type:panel.follow?"pause":"follow"})}>{panel.follow?"Following PM":"Follow PM"}</button></div><nav className="tabs-strip" aria-label="Project context views">{(["plan","board","workers"] as const).map(value=><button key={value} data-active={contextFocus.panel===value} onClick={()=>navigate({panel:value,reason:""})}>{value[0].toUpperCase()+value.slice(1)}</button>)}{contextFocus.panel==="task"||contextFocus.panel==="decision"?<button data-active="true">{contextFocus.panel==="task"?"Task":"Decision"}</button>:null}</nav></header>{contextFocus.reason&&<div className="planning-focus-reason" role="status"><I.IconPanel size={12}/><span>PM focus: {contextFocus.reason}</span></div>}
-      <PlanningContext state={state} projectId={projectId} focus={contextFocus} tasks={tasks} actions={pending} busy={busy} onDecision={act} onFocus={navigate} onExpandBoard={()=>{dispatch({type:"navigate",target:{panel:"board",reason:""}});setExpandedBoard(true);}} plan={projectPlan}/>
+      <PlanningContext state={state} projectId={projectId} focus={contextFocus} tasks={tasks} actions={pending} busy={busy} onDecision={act} onFocus={navigate} onExpandBoard={()=>{dispatch({type:"navigate",target:{panel:"board",reason:""}});openFullBoard();}} plan={projectPlan}/>
     </aside></>}
     {newTitle!==null&&<div className="overlay" onKeyDown={e=>{if(e.key==="Escape")setNewTitle(null);}}><form className="modal planning-modal" role="dialog" aria-modal="true" aria-label="New PM conversation" onSubmit={e=>{e.preventDefault();void perform(()=>create(newTitle.trim()||"Project manager"));}}><div className="modal-head">New conversation<button type="button" className="icon-btn" aria-label="Close new conversation" onClick={()=>setNewTitle(null)}>×</button></div><div className="modal-body"><label htmlFor="pm-conversation-title">Topic</label><input id="pm-conversation-title" autoFocus value={newTitle} onChange={e=>setNewTitle(e.target.value)} placeholder="Project manager" maxLength={160}/><p className="hint">Project context is shared. Each conversation keeps its own transcript.</p><button className="btn primary" disabled={busy}>Create conversation</button></div></form></div>}
     {settingsOpen&&<PlanningSettingsDialog projectId={projectId} settings={settings} state={state} onClose={()=>setSettingsOpen(false)} onSave={()=>{void refresh();void loadConversations();}}/>}
