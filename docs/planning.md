@@ -78,8 +78,14 @@ cannot carry URLs, scripts, arbitrary routes, or a different project ID.
 A proposal contains `requestKey`, `reason` and `action`. Supported action kinds:
 `create_task` (title, objective, backlog/planned status), `update_task` (taskId and
 optional title/objective/status), and `delegate` (taskId, objective, optional repoId
-and risk). Inspect the returned action status and outcome; a proposal is not an
-applied change. Review-mode actions also produce a decision focus event.
+and risk). `create_task`, `update_task` and refinement proposals also carry a
+`designDecision` (`required` or `not_required`) and a `designReason`; the decision
+is recorded on the ticket objective and shown before approval. A required decision
+reuses the shipped `Needs design` path to create or link exactly one design ticket,
+and an engineering start stays blocked until a human approves and pins that design.
+A `not_required` decision never clears an existing design pass; that stays an explicit `Needs design` gesture. The PM cannot approve, pin or bypass a design gate. Inspect the returned action
+status and outcome; a proposal is not an applied change. Review-mode actions also
+produce a decision focus event.
 
 ## Client focus behavior
 

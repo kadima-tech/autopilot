@@ -9,6 +9,7 @@ import {
   DesignReviewStatus,
   DesignStage,
 } from "./design-review";
+import { DESIGN_DECISION_MAX_REASON, DesignDecisionSchema } from "./planning";
 
 export const Id = z.string().min(1);
 export const Risk = z.enum(["low", "medium", "high", "critical"]);
@@ -1216,6 +1217,9 @@ export const CommandPayloads = {
       .min(1, "Acceptance criteria are required")
       .max(MAX_PROJECT_NOTE_BODY),
     status: z.enum(["backlog", "planned"]).default("backlog"),
+    /** `required` creates the feature and its one linked design ticket. */
+    designDecision: DesignDecisionSchema,
+    designReason: z.string().trim().min(1).max(DESIGN_DECISION_MAX_REASON),
   }),
   /** Apply an update proposal to the ticket already linked to the note. */
   "projectNote.refineUpdate": z.object({
@@ -1230,6 +1234,8 @@ export const CommandPayloads = {
       .trim()
       .min(1, "Acceptance criteria are required")
       .max(MAX_PROJECT_NOTE_BODY),
+    designDecision: DesignDecisionSchema,
+    designReason: z.string().trim().min(1).max(DESIGN_DECISION_MAX_REASON),
   }),
   /**
    * Create or update a project-scoped integration.

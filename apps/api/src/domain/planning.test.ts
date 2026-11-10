@@ -299,3 +299,68 @@ test('a stale worker-start proposal stops being pending',async t=>{
  assert.equal((await f.db.one<any>(`select status from planning_actions where id=$1`,[id]))?.status,'superseded');
  await assert.rejects(f.service.applyAction(id),/changed after/i);
 });
+
+test('PM planning actions carry a design decision and reuse the one design ticket',async t=>{
+ const f=await fixture();t.after(f.close);
+ const required=await f.service.tool(f.token,action('design-create',{
+  kind:'create_task',title:'Checkout screen',objective:'Rework the checkout screen.',
+  designDecision:'required',designReason:'The checkout screen needs a reviewed design before engineering.',
+ }));
+ const created=await f.service.applyAction((required.result as any).actionId);
+ assert.equal(created.ok,true,(created as {error?:string}).error);
+ const feature=(created.result as any).task;
+ assert.equal(feature.needsDesign,true);
+ assert.ok(feature.designTicket);
+ assert.ok(feature.designBlock);
+ const featureObjective=(await f.db.one<any>(`select objective from project_tasks where id=$1`,[feature.id]))?.objective;
+ assert.match(featureObjective,/## Design decision\n\nRequired/);
+ assert.equal(
+  Number((await f.db.one<any>(`select count(*)::int as n from project_tasks where kind='design'`))?.n??0),
+  1,
+ );
+
+ // An existing feature that lacks a design pass can gain one through update_task.
+ const update=await f.service.tool(f.token,action('design-update',{
+  kind:'update_task',taskId:'task1',designDecision:'required',
+  designReason:'Existing onboarding work needs a visual pass.',
+ }));
+ const updated=await f.service.applyAction((update.result as any).actionId);
+ assert.equal(updated.ok,true,(updated as {error?:string}).error);
+ const existing=(updated.result as any).task;
+ assert.equal(existing.id,'task1');
+ assert.equal(existing.needsDesign,true);
+ assert.ok(existing.designTicket);
+ assert.ok(existing.designBlock);
+ const existingObjective=(await f.db.one<any>(`select objective from project_tasks where id='task1'`))?.objective;
+ assert.match(existingObjective,/Existing onboarding work needs a visual pass/);
+ assert.equal(
+  Number((await f.db.one<any>(`select count(*)::int as n from project_tasks where kind='design'`))?.n??0),
+  2,
+ );
+
+ // A not-required action creates only the feature ticket.
+ const plain=await f.service.tool(f.token,action('design-none',{
+  kind:'create_task',title:'Copy tweak',objective:'Clarify one line of copy.',
+  designDecision:'not_required',designReason:'No visible design decision is needed.',
+ }));
+ const plainCreated=await f.service.applyAction((plain.result as any).actionId);
+ assert.equal(plainCreated.ok,true,(plainCreated as {error?:string}).error);
+ const plainTask=(plainCreated.result as any).task;
+ assert.equal(plainTask.needsDesign,false);
+ assert.equal(plainTask.designTicket,null);
+ assert.equal(plainTask.designBlock,null);
+ const plainObjective=(await f.db.one<any>(`select objective from project_tasks where id=$1`,[plainTask.id]))?.objective;
+ assert.match(plainObjective,/## Design decision\n\nNot required/);
+ assert.equal(
+  Number((await f.db.one<any>(`select count(*)::int as n from project_tasks where kind='design'`))?.n??0),
+  2,
+  'a not-required decision never creates a design ticket',
+ );
+});
+
+test('design decisions require a reason before a proposal can be made',async t=>{
+ const f=await fixture();t.after(f.close);
+ await assert.rejects(
+  f.service.tool(f.token,action('design-no-reason',{kind:'create_task',title:'Unscoped design',designDecision:'required'})),
+ );
+});

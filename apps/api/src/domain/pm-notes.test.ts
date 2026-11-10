@@ -290,6 +290,8 @@ test("a PM-created note is selectable and refinable into a ticket by the shipped
         boundaries: "Only the first-run path; no onboarding redesign.",
         acceptanceCriteria: "The first-run flow is obvious and covered by a test.",
         status: "backlog",
+        designDecision: "not_required",
+        designReason: "The first-run copy and routing change needs no new visual design pass.",
       },
     ],
   });
