@@ -16,6 +16,13 @@ An existing feature can also opt into `Needs design` without configuring routes,
 components, tracker accounts or harnesses. The agent formalizes the brief from
 the ticket instead of requiring the user to write a design specification upfront.
 
+A refinement proposal or a PM-created/updated ticket records whether design is
+required and why. Approving a required proposal creates the feature and its one
+linked design ticket in the same transaction, through the same `Needs design`
+path; a `not_required` decision creates only the feature. The linked design still
+blocks an engineering start until a human approves and pins it, and the PM has no
+tool that can approve, pin or bypass that gate.
+
 Before the first job, the collapsed workflow settings in Design allow another
 registered skill pack or output mode to replace the default. A queued job counts
 as started work: the brief and workflow cannot change underneath it, and clearing

@@ -412,7 +412,11 @@ loads that file itself, so `pnpm dev`, `pnpm dev:api` and desktop launches all
 see it. The polling cap, scopes, excluded labels and branch/PR pairing rules are
 documented in [docs/github-issues.md](docs/github-issues.md). Existing
 token-based connections keep working. Pull requests returned by the issues API
-are skipped, as are issues carrying an excluded label.
+are skipped, as are issues carrying an excluded label. An expired or revoked
+OAuth credential is renewed automatically when GitHub supplied a refresh token;
+otherwise the connection becomes **needs reauthorization** and the Integrations
+tab, planning board and task page all offer the same in-place **Reconnect
+GitHub** action.
 
 GitHub Issues is two-way like Linear, but GitHub only has open/closed state:
 `Done` closes as completed, `Cancelled` closes as not planned, and every other

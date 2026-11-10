@@ -8,7 +8,12 @@ import {
   githubOAuthBaseUrl,
   parseGithubOAuthSettings,
 } from "./github-oauth";
-import { mapGithubIntegration } from "./github";
+import {
+  createGithubClient,
+  mapGithubIntegration,
+  parseGithubConfig,
+  syncGithubIntegration,
+} from "./github";
 import type { GithubFetchLike } from "./github";
 
 async function makeDb(): Promise<{ db: Db; client: PGlite }> {
@@ -56,6 +61,7 @@ function oauthFetch(options: {
   tokenResponses?: unknown[];
   viewer?: unknown;
   repositories?: unknown[];
+  issues?: unknown[];
   onRequest?: (request: CapturedRequest) => void;
 }): GithubFetchLike {
   const tokenResponses = [...(options.tokenResponses ?? [])];
@@ -82,6 +88,24 @@ function oauthFetch(options: {
     }
     if (url.includes("/user/repos")) {
       return response(200, options.repositories ?? []);
+    }
+    if (url.includes("/repos/acme/web/issues")) {
+      if (init?.method === "POST") {
+        return response(201, {
+          id: 99,
+          number: 99,
+          title: "Created from Autopilot",
+          body: "",
+          state: "open",
+          state_reason: null,
+          html_url: "https://github.com/acme/web/issues/99",
+          updated_at: "2026-01-02T00:00:00.000Z",
+          labels: [],
+          assignee: null,
+          assignees: [],
+        });
+      }
+      return response(200, options.issues ?? []);
     }
     return response(404, { message: "Not Found" });
   };
@@ -158,6 +182,81 @@ test("the device flow stores an OAuth token on the project connection without ex
   assert.match(requests.at(-1)?.url ?? "", /\/user$/);
   assert.equal(requests.at(-1)?.authorization, "Bearer gho_test");
   await assert.rejects(() => service.poll("proj_1", flow.flowId), /Unknown or expired/);
+});
+
+test("a fresh device-flow authorization is immediately usable for issue reads and writes", async (t) => {
+  const { db, client } = await makeDb();
+  t.after(async () => {
+    await client.close();
+  });
+  await db.rows(`insert into projects (id, name, slug) values ('proj_1','Checkout','checkout')`);
+
+  const requests: CapturedRequest[] = [];
+  const fetchImpl = oauthFetch({
+    tokenResponses: [
+      {
+        access_token: "gho_fresh",
+        token_type: "bearer",
+        scope: "repo",
+        expires_in: 3600,
+        refresh_token: "ghr_fresh",
+        refresh_token_expires_in: 15_897_600,
+      },
+    ],
+    issues: [
+      {
+        id: 7,
+        number: 1,
+        title: "Ship onboarding",
+        body: "Make the first run obvious.",
+        state: "open",
+        state_reason: null,
+        html_url: "https://github.com/acme/web/issues/1",
+        updated_at: "2026-01-01T10:00:00.000Z",
+        labels: [],
+        assignee: null,
+        assignees: [],
+      },
+    ],
+    onRequest: (request) => requests.push(request),
+  });
+  const service = new GithubOAuthService(db, {
+    env: { GITHUB_OAUTH_CLIENT_ID: "client_test" },
+    fetchImpl,
+  });
+
+  const flow = await service.start({
+    projectId: "proj_1",
+    config: { repository: "acme/web" },
+  });
+  const complete = await service.poll("proj_1", flow.flowId);
+  assert.equal(complete.state, "complete");
+  if (complete.state !== "complete") throw new Error("unreachable");
+
+  const row = await db.one<Record<string, any>>(
+    `select * from project_integrations where project_id = 'proj_1'`,
+  );
+  assert.equal(row?.config.token, "gho_fresh");
+  assert.equal(row?.config.oauthRefreshToken, "ghr_fresh");
+  assert.ok(Date.parse(String(row?.config.oauthExpiresAt)) > Date.now());
+  assert.equal(row?.status.auth, "connected", "authorization marks the connection connected");
+  assert.doesNotMatch(JSON.stringify(mapGithubIntegration(row!)), /gho_fresh|ghr_fresh/);
+
+  const summary = await syncGithubIntegration(db, String(row?.id), { fetchImpl });
+  assert.equal(summary.imported, 1, "the stored device-flow token reads issues");
+  const imported = await db.one<Record<string, any>>(
+    `select * from project_tasks where project_id = 'proj_1'`,
+  );
+  assert.equal(imported?.external_identifier, "acme/web#1");
+
+  const clientConfig = parseGithubConfig(row!.config);
+  const created = await createGithubClient(clientConfig, fetchImpl).createIssue({
+    title: "Created from Autopilot",
+  });
+  assert.equal(created.number, 99, "the same token writes an issue");
+  const write = requests.at(-1);
+  assert.equal(write?.authorization, "Bearer gho_fresh");
+  assert.match(write?.url ?? "", /\/repos\/acme\/web\/issues$/);
 });
 
 test("connecting a project with no integration creates the connection after approval", async (t) => {

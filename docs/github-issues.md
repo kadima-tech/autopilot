@@ -64,6 +64,37 @@ stored `token` field and the `GITHUB_TOKEN` fallback for headless installs;
 reconnecting with GitHub replaces that token with an OAuth token and records
 `tokenSource: "oauth"`.
 
+### Credential lifetime and renewal
+
+GitHub's device-flow response can carry `expires_in`, `refresh_token` and
+`refresh_token_expires_in` (GitHub App user tokens do; OAuth App tokens usually
+do not). Autopilot persists them with the connection. Before a sync, repository
+list or claim request, an expiring access token is exchanged for a new one and
+the new token/refresh token are written back to the same integration row. If the
+refresh token is gone or rejected, the connection becomes
+**needs reauthorization** instead of retrying a dead access token.
+
+The connection reports exactly one authentication state:
+
+| State | Meaning |
+| --- | --- |
+| `connected` | A non-expired credential is stored and the last authenticated request succeeded. |
+| `needs_reauth` | GitHub rejected or invalidated the credential. Issue sync and writes stop; the board is the source of truth until it is repaired. |
+| `disconnected` | No credential is stored for the project. |
+
+The state is persisted in the integration row's `status`, so it survives a
+restart. The Integrations tab, the planning board card and the task page all
+show it, and all three render the same **Reconnect GitHub** action. That action
+completes a fresh device-flow authorization in place: the short user code stays
+on the current page, the page polls GitHub, and the surface refreshes itself as
+soon as the new token is stored. A failed reconnect shows the reason and the
+next step (normally: confirm Device Flow is enabled and
+`GITHUB_OAUTH_CLIENT_ID` is set) without asking the user to reload.
+
+A rejected token is never deleted on the user's behalf. It is replaced only by a
+successful reconnect, and no credential is ever written to logs, error text,
+HTTP responses or the browser.
+
 ## Configuration
 
 | Field | Meaning |
@@ -73,6 +104,10 @@ reconnecting with GitHub replaces that token with an OAuth token and records
 | `tokenSource` | `oauth` for a device-flow token; absent or `token` for a legacy credential. |
 | `oauthLogin` | Login returned by GitHub when the OAuth token was issued. |
 | `oauthScopes` | Scopes GitHub granted to the OAuth token. |
+| `oauthConnectedAt` | When the current authorization was completed. |
+| `oauthExpiresAt` | When the access token expires, when GitHub supplied a lifetime. |
+| `oauthRefreshToken` | Internal secret used to renew an expiring token; never exposed by the API. |
+| `oauthRefreshTokenExpiresAt` | When the refresh token expires, when GitHub supplied a lifetime. |
 | `assigneeLogin` | Login assigned when Autopilot claims an issue. Blank uses the connected account. |
 | `excludeLabels` | Labels that exclude an issue from import. Case-insensitive. |
 | `importIssues` | Import issues from the repository. Default `true`. |
@@ -82,9 +117,9 @@ reconnecting with GitHub replaces that token with an OAuth token and records
 | `maxIssues` | Per-pass polling cap. Default 1,000, maximum 5,000. |
 | `apiBaseUrl` | Defaults to `https://api.github.com`; intended for GitHub Enterprise and tests. |
 
-Credentials are stored on the project integration row and never returned to the
-browser: the read model exposes `hasToken`, `tokenSource`, `oauthLogin` and
-`oauthScopes`, not the token or any device code.
+The read model exposes `hasToken`, `hasRefreshToken`, `tokenSource`,
+`oauthLogin`, `oauthScopes` and `oauthExpiresAt`, plus the computed `auth`
+state. It never exposes the access token, the refresh token or a device code.
 
 ## Scopes
 
@@ -162,9 +197,12 @@ branch and PR are still paired with the same planning card and issue.
 
 When no GitHub Issues connection exists, the connection is disabled or
 unconfigured, or its last sync failed, the Autopilot board is the source of
-truth. The board card, task detail and Integrations tab show the active delivery
-source and the reason, instead of implying that an unusable connection owns the
-ticket.
+truth. A rejected or expired credential is called out as **needs
+reauthorization** on the board card, the task page and the Integrations tab,
+with the same in-place reconnect action; the fallback is never presented as a
+healthy sync. The card, task detail and Integrations tab show the active
+delivery source and the reason instead of implying that an unusable connection
+owns the ticket.
 
 ## Claim and close flow
 

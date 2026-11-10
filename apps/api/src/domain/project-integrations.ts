@@ -1,4 +1,6 @@
 import type {
+  ProjectIntegrationAuth,
+  ProjectIntegrationAuthState,
   ProjectIntegrationProvider,
   ProjectIntegrationView,
 } from "@autopilot/contracts";
@@ -26,9 +28,31 @@ export interface ProjectIntegrationDriver<Config = any> {
   configured(config: Config, env?: NodeJS.ProcessEnv): boolean;
   /** Remove credentials before the config is sent to the browser. */
   publicConfig(config: Config): Record<string, unknown>;
+  /**
+   * Durable authentication state derived from the stored config and the last
+   * recorded status. A provider that cannot authenticate from config alone
+   * (because the credential may be revoked or expired) must also read the
+   * persisted `needs_reauth` marker, so the state survives a restart.
+   */
+  auth?(
+    config: Config,
+    status: {
+      state: ProjectIntegrationView["status"]["state"];
+      message: string | null;
+      auth: ProjectIntegrationAuthState | null;
+      authMessage: string | null;
+    },
+  ): ProjectIntegrationAuth;
 }
 
-const SECRET_FIELDS = new Set(["apiKey", "api_key", "token", "accessToken", "webhookSecret"]);
+const SECRET_FIELDS = new Set([
+  "apiKey",
+  "api_key",
+  "token",
+  "accessToken",
+  "webhookSecret",
+  "oauthRefreshToken",
+]);
 
 export function parseJson(value: unknown): any {
   if (value == null) return {};
@@ -146,6 +170,27 @@ export function mapProjectIntegrationView(
     stored.stats && typeof stored.stats === "object" && !Array.isArray(stored.stats)
       ? (stored.stats as Record<string, number>)
       : undefined;
+  const statusMessage =
+    typeof stored.message === "string" && stored.message ? stored.message : null;
+  const storedAuth =
+    stored.auth === "connected" || stored.auth === "needs_reauth" || stored.auth === "disconnected"
+      ? stored.auth
+      : null;
+  const authMessage =
+    typeof stored.authMessage === "string" && stored.authMessage ? stored.authMessage : null;
+  const auth: ProjectIntegrationAuth =
+    driver?.auth && parsed
+      ? driver.auth(parsed, {
+          state,
+          message: statusMessage,
+          auth: storedAuth,
+          authMessage,
+        })
+      : {
+          state: configured ? "connected" : "disconnected",
+          message: null,
+          reconnectable: false,
+        };
   return {
     id: String(row.id),
     projectId: String(row.project_id),
@@ -154,9 +199,10 @@ export function mapProjectIntegrationView(
     enabled: row.enabled !== false,
     config,
     configured,
+    auth,
     status: {
       state,
-      message: typeof stored.message === "string" && stored.message ? stored.message : null,
+      message: statusMessage,
       ...(stats ? { stats } : {}),
     },
     lastSyncedAt: toIso(row.last_synced_at),
@@ -245,7 +291,14 @@ export async function deleteProjectIntegration(
 export async function markIntegrationStatus(
   db: Db,
   integrationId: string,
-  status: { state: "idle" | "ok" | "error" | "syncing"; message?: string | null; stats?: Record<string, number> },
+  status: {
+    state: "idle" | "ok" | "error" | "syncing";
+    message?: string | null;
+    stats?: Record<string, number>;
+    /** Persist the credential state alongside the sync result. */
+    auth?: ProjectIntegrationAuthState | null;
+    authMessage?: string | null;
+  },
   options: { lastSyncedAt?: boolean } = {},
 ): Promise<void> {
   const payload: Record<string, unknown> = {
@@ -253,9 +306,13 @@ export async function markIntegrationStatus(
     message: status.message ?? null,
   };
   if (status.stats) payload.stats = status.stats;
+  if (status.auth !== undefined) {
+    payload.auth = status.auth;
+    payload.authMessage = status.auth === "needs_reauth" ? (status.authMessage ?? null) : null;
+  }
   await db.rows(
     `update project_integrations
-        set status = $2::jsonb,
+        set status = coalesce(status, '{}'::jsonb) || $2::jsonb,
             last_synced_at = case when $3::boolean then now() else last_synced_at end,
             updated_at = now()
       where id = $1`,

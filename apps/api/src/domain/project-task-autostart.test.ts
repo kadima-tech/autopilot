@@ -463,6 +463,22 @@ test("a feature blocked by an unapproved design refuses with a readable message"
   );
   const task = await f.db.one<Record<string, any>>(`select sync_state from project_tasks where id = 'ptask_1'`);
   assert.match(String(task?.sync_state?.lastStartError ?? ""), /blocked by design/i);
+
+  // Approving the design clears the derived gate; the same ticket then starts
+  // without creating a second design ticket.
+  await f.db.rows(
+    `update design_reviews set status = 'approved', stage = 'spec'
+      where design_for_task_id = 'ptask_1'`,
+  );
+  const approved = await drop(f.commands);
+  assert.equal(approved.ok, true, approved.error);
+  assert.equal(approved.result?.started, true);
+  assert.equal(approved.result?.startState, "started");
+  assert.equal(
+    Number((await f.db.one<Record<string, any>>(`select count(*)::int as n from project_tasks where kind = 'design'`))?.n ?? 0),
+    1,
+    "approval reuses the linked design ticket",
+  );
 });
 
 test("a cancelled ticket refuses instead of starting", async (t) => {

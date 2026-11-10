@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
-import { MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, projectAllowsHarness, wrapPlanningContext, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type ControlToWorker, type NoteRefinementSession, type WorkerToControl } from "@autopilot/contracts";
+import { MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, projectAllowsHarness, withDesignDecision, wrapPlanningContext, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type ControlToWorker, type NoteRefinementSession, type WorkerToControl } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { CommandService } from "./commands";
@@ -348,7 +348,7 @@ export class PlanningService {
         return { id: r.id, name: r.name, defaultBranch: r.defaultBranch, model: null, modelStatus: null };
       }
     }));
-    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:JSON.stringify(event.payload).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories},settings,conventions:settings.instructions??"",taskCount:tasks.length,tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,externalIdentifier:task.externalIdentifier,externalState:task.externalState,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions})),observedAt:new Date().toISOString()};
+    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:JSON.stringify(event.payload).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories},settings,conventions:settings.instructions??"",taskCount:tasks.length,tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,externalIdentifier:task.externalIdentifier,externalState:task.externalState,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions})),observedAt:new Date().toISOString()};
   }
   /** Called by the normal runtime dispatcher; PM turns share its capacity. */
   async lease(runtimeId: string, adapters: string[]): Promise<Extract<ControlToWorker,{type:"lease"}> | null> {
@@ -699,6 +699,8 @@ export class PlanningService {
       boundaries: string;
       acceptanceCriteria: string;
       status: "backlog" | "planned";
+      designDecision: "required" | "not_required";
+      designReason: string;
     }>,
   ) {
     const projectId = String(t.project_id);
@@ -758,6 +760,8 @@ export class PlanningService {
         boundaries: proposal.boundaries,
         acceptanceCriteria: proposal.acceptanceCriteria,
         status: proposal.status,
+        designDecision: proposal.designDecision,
+        designReason: proposal.designReason,
       };
       prepared.push({
         proposal,
@@ -976,12 +980,30 @@ export class PlanningService {
       const claimed=await this.db.one(`update planning_actions set status='applying' where id=$1 and status='pending' returning id`,[id]);
       if(!claimed)throw new Error("Action was already processed");
       let command:any;
-      if(action.kind==="create_task")command={type:"projectTask.create",payload:{projectId:a.project_id,title:action.title,objective:action.objective,status:action.status}};
-      else if(action.kind==="update_task")command={type:"projectTask.update",payload:action};
+      if(action.kind==="create_task") {
+        const objective=action.designDecision&&action.designReason
+          ? withDesignDecision(action.objective,action.designDecision,action.designReason)
+          : action.objective;
+        command={type:"projectTask.create",payload:{projectId:a.project_id,title:action.title,objective,status:action.status,...(action.designDecision?{needsDesign:action.designDecision==="required"}:{})}};
+      }
+      else if(action.kind==="update_task") {
+        // A not-required decision creates no design ticket but never silently
+        // deletes an existing design pass; only an explicit Needs design
+        // gesture clears it. Required reuses/creates the one linked ticket.
+        const hasDecision=Boolean(action.designDecision&&action.designReason);
+        const objective=hasDecision
+          ? withDesignDecision(action.objective ?? String(task?.objective??""),action.designDecision!,action.designReason!)
+          : action.objective;
+        command={type:"projectTask.update",payload:{...action,...(objective===undefined?{}:{objective}),...(hasDecision&&action.designDecision==="required"?{needsDesign:true}:{})}};
+      }
       else if(action.kind==="refine_note") {
+        // Pending proposals written before the decision existed default to no
+        // design pass rather than refusing an otherwise valid approval.
+        const designDecision=action.designDecision??"not_required";
+        const designReason=action.designReason??"No design decision was recorded on this older proposal.";
         command=action.intent==="update"
-          ? {type:"projectNote.refineUpdate",payload:{projectId:a.project_id,noteId:action.noteId,taskId:action.targetTaskId,title:action.title,outcome:action.outcome,boundaries:action.boundaries,acceptanceCriteria:action.acceptanceCriteria}}
-          : {type:"projectNote.refineCreate",payload:{projectId:a.project_id,noteId:action.noteId,proposalId:id,title:action.title,outcome:action.outcome,boundaries:action.boundaries,acceptanceCriteria:action.acceptanceCriteria,status:action.status}};
+          ? {type:"projectNote.refineUpdate",payload:{projectId:a.project_id,noteId:action.noteId,taskId:action.targetTaskId,title:action.title,outcome:action.outcome,boundaries:action.boundaries,acceptanceCriteria:action.acceptanceCriteria,designDecision,designReason}}
+          : {type:"projectNote.refineCreate",payload:{projectId:a.project_id,noteId:action.noteId,proposalId:id,title:action.title,outcome:action.outcome,boundaries:action.boundaries,acceptanceCriteria:action.acceptanceCriteria,status:action.status,designDecision,designReason}};
       }
       else {const settings=await this.settings(a.project_id);command={type:"task.create",payload:{adapter:settings.workerAdapter,model:settings.workerModel,projectId:a.project_id,projectTaskId:action.taskId,repoId:action.repoId,title:task!.title,objective:action.objective,risk:action.risk}};}
       const result=await this.commands.execute(command,`planning:${a.conversation_id}`);

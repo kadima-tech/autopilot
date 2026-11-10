@@ -20,6 +20,9 @@ export interface RefinementRelatedTicket {
   id: string;
   title: string;
   status: ProjectTaskStatus;
+  kind: "feature" | "design";
+  /** True once this feature has a Needs design flag (and its linked ticket). */
+  needsDesign: boolean;
   externalIdentifier: string | null;
   source: "linked" | "related";
 }
@@ -325,7 +328,7 @@ export async function loadRefinementContext(
     notes.map((note) => note.id),
   );
   const openTasks = await db.rows<Row>(
-    `select id, title, status, objective, external_identifier
+    `select id, title, status, objective, external_identifier, kind, needs_design
        from project_tasks
       where project_id = $1 and status not in ('done','cancelled')
       order by updated_at desc, id asc
@@ -335,13 +338,26 @@ export async function loadRefinementContext(
   const linkedIds = new Set(
     [...links.values()].flat().map((ticket) => ticket.id),
   );
+  const linkedMeta = new Map<string, Row>();
+  if (linkedIds.size > 0) {
+    const ids = [...linkedIds];
+    const rows = await db.rows<Row>(
+      `select id, kind, needs_design from project_tasks
+        where project_id = $1 and id in (${ids.map((_, index) => `$${index + 2}`).join(", ")})`,
+      [projectId, ...ids],
+    );
+    for (const row of rows) linkedMeta.set(String(row.id), row);
+  }
   const relatedTickets: Array<RefinementRelatedTicket & { noteId: string }> = [];
   for (const note of notes) {
     for (const ticket of links.get(note.id) ?? []) {
+      const meta = linkedMeta.get(ticket.id);
       relatedTickets.push({
         id: ticket.id,
         title: ticket.title,
         status: ticket.status,
+        kind: String(meta?.kind ?? "feature") === "design" ? "design" : "feature",
+        needsDesign: meta?.needs_design === true,
         externalIdentifier: null,
         source: "linked",
         noteId: note.id,
@@ -364,6 +380,8 @@ export async function loadRefinementContext(
         id: String(task.id),
         title: String(task.title ?? ""),
         status: String(task.status ?? "backlog") as ProjectTaskStatus,
+        kind: String(task.kind ?? "feature") === "design" ? "design" : "feature",
+        needsDesign: task.needs_design === true,
         externalIdentifier:
           task.external_identifier == null ? null : String(task.external_identifier),
         source: "related",
