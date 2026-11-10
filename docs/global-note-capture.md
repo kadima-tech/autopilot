@@ -16,7 +16,11 @@ workstream (`ws_3d8b78e649`) can merge without rebuilding.
   capture only adds nullable routing/provenance columns there; it does not
   change the note lifecycle, commands or per-project notes UI.
 - A transfer command and an append-only `project_note_transfers` audit table.
-- An in-app toast that names the destination and opens the note in one action.
+- One-field quick capture (Return submits, Shift+Return adds a line). There is
+  no title form, project picker or recent-captures list.
+- A persistent bottom-right prompt for notes the router could not place, with a
+  dedicated resolve modal. The prompt stays until the note is filed or retried.
+- A filed-note toast that names the destination and opens the note in one action.
 
 ## Global mount points
 
@@ -25,10 +29,13 @@ workstream (`ws_3d8b78e649`) can merge without rebuilding.
 | Capture control | `apps/web/src/App.tsx` (`topbar`) | Always rendered, on every view. |
 | Keyboard shortcut | `apps/web/src/App.tsx` | `⌘⇧M` / `Ctrl+Shift+M` toggles capture. Escape closes the panel too. |
 | Command palette | `apps/web/src/components/CommandPalette.tsx` | "Capture a note" action. |
-| Capture panel | `apps/web/src/components/CaptureWorkspace.tsx` | Quick capture plus the persisted routing list, retry, choose-project and move controls. |
-| Route toast | `apps/web/src/components/CaptureNotice.tsx` | Mounted beside the other global dialogs in `App.tsx`. |
-| Client state | `apps/web/src/lib/store.ts` | `noteCaptures`, `captureOpen`, `captureNotice`; SSE `note-capture` / `note-captures`. |
+| Quick capture modal | `apps/web/src/components/CaptureWorkspace.tsx` | One free-text field and one button; Return submits, Shift+Return adds a line. |
+| Persistent unresolved prompt | `apps/web/src/components/CapturePrompt.tsx` | Bottom-right, no dismiss; disappears only when the note is resolved. |
+| Dedicated resolve modal | `apps/web/src/components/CaptureResolve.tsx` | Lists only notes that still lack a destination, with candidate/project choice and retry. |
+| Filed toast | `apps/web/src/components/CaptureNotice.tsx` | Names the destination, opens the note in one action, auto-dismisses. |
+| Client state | `apps/web/src/lib/store.ts` | `noteCaptures`, `captureOpen`, `captureResolveOpen`, `captureNotice`; SSE `note-capture` / `note-captures`. |
 | Server service | `apps/api/src/domain/note-capture.ts` | Intake, deterministic router, async processing, recovery. |
+| Transfer/provenance | `apps/api/src/domain/note-transfer.ts` | Move transaction, transfer history and the enriched note view. |
 | HTTP/commands | `apps/api/src/routes.ts`, `apps/api/src/domain/commands.ts` | `GET /api/note-captures`, `note.capture*`, `projectNote.transfer`. |
 | Persistence | `apps/api/src/db/schema.ts` | `note_captures`, `project_note_transfers`, additive `project_notes` columns. |
 
@@ -57,11 +64,11 @@ explain is worse than asking.
 4. **One project only** → filed to it, because there is no choice to get wrong.
 
 The decision is recorded on the note itself (`route_basis`,
-`route_confidence`, `route_shorthand`) and on the intake row. Opening the note
-shows the provenance in the capture tray ("Routed by #…", "Inferred from note
-content · 80% confidence", or "Filed by you"). `ProjectNoteView.routing` carries
-the same values to the per-project editor without changing its payload shape for
-older notes.
+`route_confidence`, `route_shorthand`) and on the intake row. The resolve modal
+shows the provenance ("#unknown did not resolve", "Inferred from note content ·
+80% confidence", or "Filed by you"). `ProjectNoteView.routing` carries the same
+values to the per-project editor without changing its payload shape for older
+notes.
 
 ## Background and persistence
 
@@ -75,39 +82,56 @@ resolved to a chosen project.
 
 ## Notification and correction path
 
-- **Filed:** toast "Filed to \<project\>" with **Open note**, which switches to
-  Planning → Notes in that project. The same row is in the capture panel.
-- **Failed:** toast names the reason; **Retry** re-runs the router. The body is
-  still in the intake row.
-- **Needs a project:** toast asks which project; **Choose project** opens the
-  panel with candidate buttons and a project select. Filing there uses the
-  `manual` basis.
-- **Wrong destination:** a filed row has **Move**, which calls
-  `projectNote.transfer`. The note keeps body, author and capture time, the
-  source project stops listing it, the target lists it, the revision advances
-  and `project_note_transfers` records from/to/actor. The capture row follows
-  the note so the tray does not claim the old project. A promoted note cannot
-  move, because its ticket and origin link belong to one project.
+- **Filed:** transient toast "Filed to \<project\>" with **Open note**, which
+  switches to Planning → Notes in that project.
+- **Needs a project or failed:** a persistent bottom-right prompt says Autopilot
+  couldn't place the note and offers **Choose project**. It has no dismiss
+  action and survives a reload; it disappears when the note is filed or retried
+  successfully.
+- **Dedicated resolve modal:** opened from that prompt. It shows only the
+  unresolved/failed captures with the reason, optional content-based
+  suggestions, an explicit project select (no implicit default) and **File
+  note**; failed captures also offer **Retry**. Filing uses the `manual` basis.
+- **Wrong destination:** the per-project note editor has **Move to project…**
+  for a raw or shaping note. It calls `projectNote.transfer`; the note keeps
+  body, author and capture time, the source project stops listing it, the
+  target lists it, the revision advances and `project_note_transfers` records
+  from/to/actor. The linked capture row follows the note. A promoted note
+  cannot move, because its ticket and origin link belong to one project.
 
 ## What the refinement PR should know
 
-- Existing note commands and the per-project Notes tab are untouched. New
-  fields on `ProjectNoteView` are optional (`capturedVia`, `routing`,
-  `transfers`); notes created in-project have `routing: null` and no transfers.
+- The refinement PR (#99) merged while this branch was open. Its note model
+  changes were taken as the base: `project_note_tickets`, dismissed notes and
+  the refinement commands coexist with capture. The overlap was resolved in
+  this worktree and a three-way merge of every shared file against current
+  `origin/main` is clean.
+- Existing note commands and the per-project Notes tab are unchanged except
+  for the additive **Move to project…** action. New fields on
+  `ProjectNoteView` are optional (`capturedVia`, `routing`, `transfers`); notes
+  created in-project have `routing: null` and no transfers.
 - `project_notes` gained only nullable columns; `note_captures` is a new intake
   table, not a second note store. Once filed, `project_notes` is canonical.
-- `projectNote.transfer` is new and rejects `promoted` notes.
+- `projectNote.transfer` is new and rejects promoted notes and notes linked to
+  tickets (`project_note_tickets`), because those tickets belong to the source
+  project.
 - The PM chat/proposal/message surface was not changed.
 
 ## Verification
 
 - `pnpm typecheck` — pass (contracts, api, web, desktop, runtime-agent).
-- `pnpm test` — pass: 38 runtime-agent, 287 API, 12 desktop, 158 web.
+- `pnpm test` — pass: 38 runtime-agent, 287 API, 12 desktop, 161 web.
+- Merge with current `origin/main`: every file changed by both this branch and
+  the refinement PR was resolved in the worktree; a three-way `git merge-file`
+  of each shared file against `origin/main` exits clean with no conflict
+  markers.
 - Focused: `node --import tsx --test src/domain/note-capture.test.ts`,
   `node --import tsx --test src/domain/schema-boot.test.ts`,
-  `npx tsx --test test/capture.test.tsx` — pass.
+  `npx tsx --test test/capture.test.tsx test/notes.test.tsx` — pass.
 
 Tests cover shorthand routing, inferred routing, unknown and ambiguous
-shorthand, pending/filed/failed persistence and restart recovery, notification
-copy, and transfer (content/author/capture-time preservation, source removal,
-target listing, both-project invalidation and promoted-note rejection).
+shorthand, pending/filed/failed persistence and restart recovery, the one-field
+quick modal and Return/Shift+Return behaviour, persistent prompt and dedicated
+resolve modal, notification copy, and transfer (content/author/capture-time
+preservation, source removal, target listing, editor move action, both-project
+invalidation and promoted-note rejection).

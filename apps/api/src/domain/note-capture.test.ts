@@ -6,7 +6,8 @@ import type { Db } from "../db";
 import { MIGRATIONS, SCHEMA } from "../db/schema";
 import { CommandService } from "./commands";
 import { NoteCaptureService, routeNote, type RouteProject } from "./note-capture";
-import { getProjectNoteView, listProjectNoteViews, transferProjectNote } from "./project-notes";
+import { getProjectNoteView, listProjectNoteViews } from "./project-notes";
+import { transferProjectNote } from "./note-transfer";
 import { EventStore } from "./store";
 
 async function fixture(

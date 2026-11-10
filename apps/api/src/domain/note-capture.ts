@@ -286,7 +286,7 @@ export function routeNote(body: string, projects: RouteProject[]): NoteRouteDeci
         matches.length === 0
           ? `No project matches #${shorthand}. Choose where this note should go.`
           : `#${shorthand} matches more than one project. Choose where this note should go.`,
-      candidates: scored.slice(0, 5).map(toCandidate),
+      candidates: scored.filter((item) => item.score > 0).slice(0, 5).map(toCandidate),
     };
   }
 

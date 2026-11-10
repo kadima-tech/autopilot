@@ -1,14 +1,20 @@
 import type { NoteCaptureStatus, NoteCaptureView } from "@autopilot/contracts";
 
-export type CaptureNoticeAction = "open" | "choose" | "retry" | "review";
+export type CaptureNoticeAction = "open";
 
 export interface CaptureNotice {
-  /** Short heading shown in the toast and the tray row. */
   title: string;
-  /** The destination/reason the user needs, in one line. */
+  /** The destination the user needs, in one line. */
   body: string;
   action: CaptureNoticeAction;
   actionLabel: string;
+}
+
+export interface CapturePrompt {
+  title: string;
+  body: string;
+  /** How many captures are waiting for a destination or a retry. */
+  count: number;
 }
 
 export function captureStatusLabel(status: NoteCaptureStatus): string {
@@ -35,41 +41,52 @@ export function captureDestination(capture: NoteCaptureView): string {
 }
 
 /**
- * The user-facing notification for a route outcome.
- *
- * Filing names the destination and offers the one action that opens the note
- * there. Failure states the reason and leaves the note recoverable (retry or
- * choose a project). `pending` deliberately has no notification.
+ * Filing is the only transient toast. Unresolved/failed routes are represented
+ * by a persistent prompt instead, so closing a toast can never lose the note.
  */
 export function captureNotice(capture: NoteCaptureView): CaptureNotice | null {
-  if (capture.status === "filed") {
-    return {
-      title: captureDestination(capture),
-      body: capture.title.trim() || capture.excerpt || "Your note was filed.",
-      action: "open",
-      actionLabel: "Open note",
-    };
-  }
-  if (capture.status === "failed") {
-    return {
-      title: "Note could not be filed",
-      body: capture.error || capture.reason || "Choose a project and try again.",
-      action: "retry",
-      actionLabel: "Retry",
-    };
-  }
-  if (capture.status === "needs_project") {
-    return {
-      title: "Which project should this note go to?",
-      body: capture.reason || "The router could not confidently choose a project.",
-      action: "choose",
-      actionLabel: "Choose project",
-    };
-  }
-  return null;
+  if (capture.status !== "filed") return null;
+  return {
+    title: captureDestination(capture),
+    body: capture.title.trim() || capture.excerpt || "Your note was filed.",
+    action: "open",
+    actionLabel: "Open note",
+  };
 }
 
-/** One-line routing provenance for the tray row. */
+/** Notes Autopilot accepted but could not file on its own. */
+export function unresolvedCaptures(captures: NoteCaptureView[]): NoteCaptureView[] {
+  return captures.filter(
+    (capture) => capture.status === "needs_project" || capture.status === "failed",
+  );
+}
+
+/**
+ * The persistent bottom-right prompt.
+ *
+ * It deliberately does not auto-dismiss: while a note has no destination, the
+ * user needs a durable way back into the dedicated resolve modal.
+ */
+export function capturePrompt(captures: NoteCaptureView[]): CapturePrompt | null {
+  const waiting = unresolvedCaptures(captures);
+  if (waiting.length === 0) return null;
+  const first = waiting[0]!;
+  const count = waiting.length;
+  return {
+    title:
+      count === 1
+        ? "Autopilot couldn't place a note"
+        : `Autopilot couldn't place ${count} notes`,
+    body:
+      first.error ||
+      first.reason ||
+      first.excerpt ||
+      "Choose where this note should go and it will be filed without being lost.",
+    count,
+  };
+}
+
+/** One-line routing provenance for the resolve modal. */
 export function captureRoutingLabel(capture: NoteCaptureView): string | null {
   const routing = capture.routing;
   if (!routing) return null;

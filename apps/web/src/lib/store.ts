@@ -227,9 +227,11 @@ export interface UiState {
   /** Recent globally captured notes; the intake/routing tray reads this. */
   noteCaptures: NoteCaptureView[];
   noteCapturesLoaded: boolean;
-  /** The global capture panel is open. */
+  /** The global quick-capture panel is open. */
   captureOpen: boolean;
-  /** One capture result to surface as a toast, on any screen. */
+  /** The dedicated modal for notes whose destination is unresolved. */
+  captureResolveOpen: boolean;
+  /** A filed capture to surface as a transient toast, on any screen. */
   captureNotice: NoteCaptureView | null;
   /** The Planning tab selected from inside the workspace or a ticket backlink. */
   planningTab?: "conversation" | "decisions" | "history" | "notes";
@@ -295,6 +297,7 @@ const initial: UiState = {
   noteCaptures: [],
   noteCapturesLoaded: false,
   captureOpen: false,
+  captureResolveOpen: false,
   captureNotice: null,
   planningTab: "conversation",
   planningNoteId: null,
@@ -648,14 +651,24 @@ export class Store {
     if (!this.state.projectTasksLoaded) void this.refreshProjectTasks();
   }
 
-  /** Open the global capture panel from any screen. */
+  /** Open the global quick-capture panel from any screen. */
   openCapture() {
-    this.set({ captureOpen: true });
+    this.set({ captureOpen: true, captureResolveOpen: false });
     void this.refreshNoteCaptures();
   }
 
   closeCapture() {
     this.set({ captureOpen: false });
+  }
+
+  /** Open the dedicated modal that resolves notes without a destination. */
+  openCaptureResolve() {
+    this.set({ captureResolveOpen: true, captureOpen: false });
+    void this.refreshNoteCaptures();
+  }
+
+  closeCaptureResolve() {
+    this.set({ captureResolveOpen: false });
   }
 
   async refreshNoteCaptures() {
@@ -1200,9 +1213,10 @@ export class Store {
       } else if (payload.kind === "note-capture" && payload.capture) {
         const capture = payload.capture as NoteCaptureView;
         this.upsertNoteCapture(capture);
-        // A route outcome is the notification: filed with a destination,
-        // failed with a reason, or needs_project with a question.
-        if (capture.status !== "pending") this.set({ captureNotice: capture });
+        // Only a successful filing is a transient toast. Unresolved and failed
+        // captures drive the persistent prompt, so they cannot be dismissed
+        // into a lost note.
+        if (capture.status === "filed") this.set({ captureNotice: capture });
       } else if (payload.kind === "note-captures") {
         void this.refreshNoteCaptures();
       } else if (payload.kind === "board") {

@@ -3,6 +3,8 @@ import { DesignWorkspace } from "./components/DesignWorkspace";
 import { NewDesignDialog } from "./components/NewDesignDialog";
 import { AttentionChip } from "./components/AttentionChip";
 import { CaptureNotice } from "./components/CaptureNotice";
+import { CapturePrompt } from "./components/CapturePrompt";
+import { CaptureResolve } from "./components/CaptureResolve";
 import { CaptureWorkspace } from "./components/CaptureWorkspace";
 import { CommandPalette } from "./components/CommandPalette";
 import { HarnessPanel } from "./components/HarnessPanel";
@@ -192,6 +194,7 @@ export function App() {
           projectDialogOpen: false,
           projectManageId: null,
           captureOpen: false,
+          captureResolveOpen: false,
         });
       }
     };
@@ -370,6 +373,8 @@ export function App() {
       <ImportProjectsDialog open={state.importOpen} />
       {openHarness ? <HarnessPanel harness={openHarness} /> : null}
       <CaptureWorkspace state={state} />
+      <CaptureResolve state={state} />
+      <CapturePrompt state={state} />
       <CaptureNotice state={state} />
       {!state.ready && <div className="centered">Connecting…</div>}
     </div>

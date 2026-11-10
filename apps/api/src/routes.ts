@@ -13,10 +13,8 @@ import {
   loadDesignCapabilities,
   loadDesignReviewView,
 } from "./domain/design-review";
-import {
-  getProjectNoteView,
-  listProjectNoteViews,
-} from "./domain/project-notes";
+import { listProjectNoteViews } from "./domain/project-notes";
+import { getProjectNoteViewWithTransfers } from "./domain/note-transfer";
 import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
 import type { NoteCaptureService } from "./domain/note-capture";
 import { GithubOAuthService, parseGithubOAuthSettings } from "./domain/github-oauth";
@@ -414,7 +412,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     async (req: FastifyRequest<{ Params: { projectId: string; noteId: string } }>, reply) => {
       const project = await db.one<Row>(`select id from projects where id = $1`, [req.params.projectId]);
       if (!project) return reply.code(404).send({ ok: false, error: "Unknown project" });
-      const note = await getProjectNoteView(db, req.params.projectId, req.params.noteId);
+      const note = await getProjectNoteViewWithTransfers(db, req.params.projectId, req.params.noteId);
       if (!note) return reply.code(404).send({ ok: false, error: "Unknown note" });
       return { note };
     },

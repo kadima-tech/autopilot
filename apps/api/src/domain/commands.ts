@@ -66,7 +66,8 @@ import { clearDesignTicket, designWorkStarted, ensureDesignTicket } from "./desi
 import { integrationDriver } from "./integration-providers";
 import { syncProjectIntegrations as syncIntegrationsForProject } from "./integration-sync";
 import { claimLinearTask, parseLinearConfig } from "./linear";
-import { getProjectNoteView, transferProjectNote } from "./project-notes";
+import { getProjectNoteView } from "./project-notes";
+import { transferProjectNote } from "./note-transfer";
 import type { NoteCaptureService } from "./note-capture";
 import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
 import {
@@ -109,6 +110,24 @@ export function repositoryNameFromRemote(remoteUrl: string | null | undefined): 
   return parts.at(-1) ?? null;
 }
 
+/** The objective shape used by approved note-refinement proposals. */
+function refinementTicketObjective(input: {
+  outcome: string;
+  boundaries: string;
+  acceptanceCriteria: string;
+}): string {
+  return [
+    "## Outcome",
+    input.outcome.trim(),
+    "",
+    "## Boundaries",
+    input.boundaries.trim(),
+    "",
+    "## Acceptance criteria",
+    input.acceptanceCriteria.trim(),
+  ].join("\n");
+}
+
 function repositoryHasIdentity(input: RepositoryInput): boolean {
   return Boolean(input.name?.trim() || input.remoteUrl?.trim() || input.sourcePath?.trim());
 }
@@ -139,9 +158,19 @@ export class CommandService {
 
   private hub: RuntimeSink | null = null;
   private designExecution: DesignStageExecution = {};
-  private noteCaptures: NoteCaptureService | null = null;
+  /**
+   * Worker starts are serialized per control plane.
+   *
+   * Two board requests for the same ticket can both pass the read-only
+   * eligibility check before either workstream exists. Holding one small queue
+   * across "check + create" makes the second request see the first start and
+   * return the readable already-running state instead of spawning a duplicate.
+   */
+  private boardStartQueue: Promise<void> = Promise.resolve();
 
   attachDesignExecution(execution: DesignStageExecution) { this.designExecution = execution; }
+
+  private noteCaptures: NoteCaptureService | null = null;
 
   /** Global note capture owns intake/routing; commands only delegate to it. */
   attachNoteCapture(service: NoteCaptureService) {
@@ -262,14 +291,6 @@ export class CommandService {
           if (result.ok) this.notesChanged(String(input.payload.projectId));
           return result;
         }
-        case "projectNote.promote": {
-          const result = await this.promoteProjectNote(input.payload);
-          if (result.ok) {
-            this.notesChanged(String(input.payload.projectId));
-            this.boardChanged();
-          }
-          return result;
-        }
         case "projectNote.transfer": {
           const result = await transferProjectNote(this.db, {
             noteId: String(input.payload.noteId),
@@ -312,6 +333,30 @@ export class CommandService {
           if (!this.noteCaptures) return { ok: false, error: "Note capture is not available." };
           const capture = await this.noteCaptures.acknowledge(String(input.payload.captureId));
           return capture ? { ok: true, result: { capture } } : { ok: false, error: "Unknown note capture" };
+        }
+        case "projectNote.promote": {
+          const result = await this.promoteProjectNote(input.payload);
+          if (result.ok) {
+            this.notesChanged(String(input.payload.projectId));
+            this.boardChanged();
+          }
+          return result;
+        }
+        case "projectNote.refineCreate": {
+          const result = await this.createTicketFromRefinement(input.payload);
+          if (result.ok) {
+            this.notesChanged(String(input.payload.projectId));
+            this.boardChanged();
+          }
+          return result;
+        }
+        case "projectNote.refineUpdate": {
+          const result = await this.updateTicketFromRefinement(input.payload);
+          if (result.ok) {
+            this.notesChanged(String(input.payload.projectId));
+            this.boardChanged();
+          }
+          return result;
         }
         case "project.integration.save": {
           const result = await this.saveProjectIntegration(input.payload);
@@ -2569,6 +2614,202 @@ export class CommandService {
         ok: true,
         result: { projectId, noteId, taskId, note, task },
       };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
+   * Create one ticket from an approved refinement proposal.
+   *
+   * The proposal check is the caller's responsibility, but `proposalId` is
+   * unique in the link table, so a raced double approval cannot create two
+   * tickets. A note that already produced tickets stays archived and gains one
+   * more backlink; a raw/shaping note is archived by this transaction.
+   */
+  private async createTicketFromRefinement(payload: Record<string, any>): Promise<CommandResult> {
+    const projectId = String(payload.projectId);
+    const noteId = String(payload.noteId);
+    const proposalId = String(payload.proposalId ?? "");
+    const title = String(payload.title ?? "").trim();
+    const outcome = String(payload.outcome ?? "").trim();
+    const boundaries = String(payload.boundaries ?? "").trim();
+    const acceptanceCriteria = String(payload.acceptanceCriteria ?? "").trim();
+    const status = payload.status === "planned" ? "planned" : "backlog";
+    if (!proposalId) return { ok: false, error: "An approved proposal is required." };
+    if (!title) return { ok: false, error: "A ticket title is required." };
+    if (title.length > MAX_PROJECT_NOTE_TITLE) {
+      return { ok: false, error: `A ticket title can be at most ${MAX_PROJECT_NOTE_TITLE} characters.` };
+    }
+    if (!outcome || !boundaries || !acceptanceCriteria) {
+      return {
+        ok: false,
+        error: "A ticket needs an outcome, boundaries and acceptance criteria.",
+      };
+    }
+    const objective = refinementTicketObjective({ outcome, boundaries, acceptanceCriteria });
+    if (objective.length > MAX_PROJECT_NOTE_BODY) {
+      return {
+        ok: false,
+        error: `A ticket objective can be at most ${MAX_PROJECT_NOTE_BODY} characters.`,
+      };
+    }
+    try {
+      const created = await this.db.tx(async (tx) => {
+        const note = await tx.one<Row>(
+          `select * from project_notes where id = $1 and project_id = $2 for update`,
+          [noteId, projectId],
+        );
+        if (!note) return { ok: false, error: "Unknown note" } as CommandResult;
+        const noteState = String(note.status);
+        if (noteState === "dismissed") {
+          return {
+            ok: false,
+            error: "This note was dismissed from the refinement session, so it cannot create a ticket.",
+          } as CommandResult;
+        }
+        if (noteState === "archived" && note.archived_from != null) {
+          return {
+            ok: false,
+            error: "This note is archived. Restore it before creating a ticket from it.",
+          } as CommandResult;
+        }
+        const existingLinks = await tx.rows<Row>(
+          `select id from project_note_tickets where note_id = $1`,
+          [noteId],
+        );
+        if (
+          noteState === "archived" &&
+          !note.promoted_at &&
+          existingLinks.length === 0
+        ) {
+          return {
+            ok: false,
+            error: "This note is archived. Restore it before creating a ticket from it.",
+          } as CommandResult;
+        }
+        if (await tx.one(`select id from project_note_tickets where proposal_id = $1`, [proposalId])) {
+          return {
+            ok: false,
+            error: "This proposal already created a ticket.",
+          } as CommandResult;
+        }
+        const order = await tx.one<Row>(
+          `select coalesce(max(sort_order), -1) + 1 as next from project_tasks where status = $1`,
+          [status],
+        );
+        const taskId = newId("ptask");
+        await tx.rows(
+          `insert into project_tasks
+             (id, project_id, title, objective, status, sort_order, kind, needs_design)
+           values ($1,$2,$3,$4,$5,$6,'feature',false)`,
+          [taskId, projectId, title, objective, status, Number(order?.next ?? 0)],
+        );
+        await tx.rows(
+          `insert into project_note_tickets(id, project_id, note_id, task_id, proposal_id)
+           values ($1,$2,$3,$4,$5)`,
+          [newId("pnt"), projectId, noteId, taskId, proposalId],
+        );
+        await tx.rows(
+          `update project_notes
+              set status = 'archived',
+                  promoted_task_id = coalesce(promoted_task_id, $3),
+                  promoted_at = coalesce(promoted_at, now()),
+                  archived_at = coalesce(archived_at, now()),
+                  archived_from = null,
+                  dismissed_at = null, dismissed_reason = null, dismissed_from = null,
+                  revision = revision + 1, updated_at = now()
+            where id = $1 and project_id = $2`,
+          [noteId, projectId, taskId],
+        );
+        return { ok: true, result: { taskId } } as CommandResult;
+      });
+      if (!created.ok) return created;
+      const taskId = String(created.result?.taskId);
+      const [note, task] = await Promise.all([
+        getProjectNoteView(this.db, projectId, noteId),
+        getProjectTaskView(this.db, taskId),
+      ]);
+      return { ok: true, result: { projectId, noteId, taskId, note, task } };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
+   * Update the ticket already linked to a re-refined note.
+   *
+   * No link row and no ticket are created: the proposal offered an update, so
+   * the existing origin ticket changes in place.
+   */
+  private async updateTicketFromRefinement(payload: Record<string, any>): Promise<CommandResult> {
+    const projectId = String(payload.projectId);
+    const noteId = String(payload.noteId);
+    const taskId = String(payload.taskId ?? "");
+    const title = String(payload.title ?? "").trim();
+    const outcome = String(payload.outcome ?? "").trim();
+    const boundaries = String(payload.boundaries ?? "").trim();
+    const acceptanceCriteria = String(payload.acceptanceCriteria ?? "").trim();
+    if (!taskId) return { ok: false, error: "An update proposal needs a linked ticket." };
+    if (!title) return { ok: false, error: "A ticket title is required." };
+    if (title.length > MAX_PROJECT_NOTE_TITLE) {
+      return { ok: false, error: `A ticket title can be at most ${MAX_PROJECT_NOTE_TITLE} characters.` };
+    }
+    if (!outcome || !boundaries || !acceptanceCriteria) {
+      return {
+        ok: false,
+        error: "A ticket needs an outcome, boundaries and acceptance criteria.",
+      };
+    }
+    const objective = refinementTicketObjective({ outcome, boundaries, acceptanceCriteria });
+    if (objective.length > MAX_PROJECT_NOTE_BODY) {
+      return {
+        ok: false,
+        error: `A ticket objective can be at most ${MAX_PROJECT_NOTE_BODY} characters.`,
+      };
+    }
+    try {
+      const updated = await this.db.tx(async (tx) => {
+        const note = await tx.one<Row>(
+          `select * from project_notes where id = $1 and project_id = $2 for update`,
+          [noteId, projectId],
+        );
+        if (!note) return { ok: false, error: "Unknown note" } as CommandResult;
+        if (String(note.status) === "dismissed") {
+          return {
+            ok: false,
+            error: "This note was dismissed from the refinement session, so it cannot update a ticket.",
+          } as CommandResult;
+        }
+        const link = await tx.one<Row>(
+          `select id from project_note_tickets
+            where note_id = $1 and task_id = $2 and project_id = $3`,
+          [noteId, taskId, projectId],
+        );
+        if (!link) {
+          return {
+            ok: false,
+            error: "This ticket is not linked to the note, so the proposal cannot update it.",
+          } as CommandResult;
+        }
+        const task = await tx.one<Row>(
+          `select id from project_tasks where id = $1 and project_id = $2`,
+          [taskId, projectId],
+        );
+        if (!task) return { ok: false, error: "Unknown ticket" } as CommandResult;
+        await tx.rows(
+          `update project_tasks set title = $3, objective = $4, updated_at = now()
+            where id = $1 and project_id = $2`,
+          [taskId, projectId, title, objective],
+        );
+        return { ok: true, result: { taskId } } as CommandResult;
+      });
+      if (!updated.ok) return updated;
+      const [note, task] = await Promise.all([
+        getProjectNoteView(this.db, projectId, noteId),
+        getProjectTaskView(this.db, taskId),
+      ]);
+      return { ok: true, result: { projectId, noteId, taskId, note, task } };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }

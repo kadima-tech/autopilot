@@ -18,8 +18,17 @@ globals.IS_REACT_ACT_ENVIRONMENT = true;
 
 const { createElement, act } = await import("react");
 const { createRoot } = await import("react-dom/client");
+const { CaptureNotice } = await import("../src/components/CaptureNotice");
+const { CapturePrompt } = await import("../src/components/CapturePrompt");
+const { CaptureResolve } = await import("../src/components/CaptureResolve");
 const { CaptureWorkspace } = await import("../src/components/CaptureWorkspace");
-const { captureNotice, captureRoutingLabel, captureDestination } = await import("../src/lib/noteCapture");
+const {
+  captureDestination,
+  captureNotice,
+  capturePrompt,
+  captureRoutingLabel,
+  unresolvedCaptures,
+} = await import("../src/lib/noteCapture");
 const { store } = await import("../src/lib/store");
 
 function capture(overrides: Partial<NoteCaptureView> = {}): NoteCaptureView {
@@ -44,18 +53,49 @@ function capture(overrides: Partial<NoteCaptureView> = {}): NoteCaptureView {
   };
 }
 
+const filed = capture({
+  status: "filed",
+  projectId: "p1",
+  projectName: "Onboarding",
+  projectNoteId: "pnote_1",
+  routing: { basis: "content", confidence: 1, shorthand: null },
+});
+
+const ambiguous = capture({
+  id: "ncap_ambiguous",
+  status: "needs_project",
+  reason: "The note could point to more than one project.",
+  candidates: [
+    { projectId: "p1", projectName: "Onboarding", score: 4, reason: "name" },
+    { projectId: "p2", projectName: "Billing", score: 4, reason: "name" },
+  ],
+});
+
 const projects = [
   { id: "p1", name: "Onboarding" },
   { id: "p2", name: "Billing" },
 ] as unknown as UiState["projects"];
 
-function state(captures: NoteCaptureView[], open = true): UiState {
+function state(overrides: Partial<UiState> = {}): UiState {
   return {
-    captureOpen: open,
-    projects,
-    noteCaptures: captures,
+    captureOpen: false,
+    captureResolveOpen: false,
+    captureNotice: null,
+    noteCaptures: [],
     noteCapturesLoaded: true,
+    projects,
+    ...overrides,
   } as UiState;
+}
+
+function resetStore() {
+  store.set({
+    captureOpen: false,
+    captureResolveOpen: false,
+    captureNotice: null,
+    noteCaptures: [],
+    noteCapturesLoaded: false,
+  });
 }
 
 function response(body: unknown, ok = true, status = 200): Response {
@@ -104,14 +144,7 @@ function setValue(
   element.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
 }
 
-test("notification content names the destination and keeps failure recoverable", () => {
-  const filed = capture({
-    status: "filed",
-    projectId: "p1",
-    projectName: "Onboarding",
-    projectNoteId: "pnote_1",
-    routing: { basis: "content", confidence: 1, shorthand: null },
-  });
+test("filing is a toast while an unresolved route is a persistent prompt", () => {
   assert.equal(captureDestination(filed), "Filed to Onboarding");
   assert.equal(captureRoutingLabel(filed), "Inferred from note content · 100% confidence");
   assert.deepEqual(captureNotice(filed), {
@@ -120,236 +153,280 @@ test("notification content names the destination and keeps failure recoverable",
     action: "open",
     actionLabel: "Open note",
   });
+  assert.equal(captureNotice(ambiguous), null);
+  assert.equal(captureNotice(capture({ status: "failed", error: "boom" })), null);
 
-  const failed = capture({
-    status: "failed",
-    error: "The note could not be routed: database unavailable",
-  });
-  assert.equal(captureNotice(failed)?.action, "retry");
-  assert.match(captureNotice(failed)?.body ?? "", /database unavailable/);
+  const prompt = capturePrompt([ambiguous]);
+  assert.equal(prompt?.title, "Autopilot couldn't place a note");
+  assert.equal(prompt?.body, "The note could point to more than one project.");
+  assert.equal(prompt?.count, 1);
 
-  const ambiguous = capture({
-    status: "needs_project",
-    reason: "The note could point to more than one project.",
-    candidates: [{ projectId: "p2", projectName: "Billing", score: 3, reason: "name" }],
-  });
-  assert.equal(captureNotice(ambiguous)?.action, "choose");
-  assert.equal(captureNotice(ambiguous)?.title, "Which project should this note go to?");
+  const failed = capture({ id: "ncap_failed", status: "failed", error: "The route failed." });
+  const multiple = capturePrompt([ambiguous, failed]);
+  assert.equal(multiple?.title, "Autopilot couldn't place 2 notes");
+  assert.equal(multiple?.body, "The note could point to more than one project.");
+  assert.deepEqual(unresolvedCaptures([filed, ambiguous, failed]).map((item) => item.id), [
+    "ncap_ambiguous",
+    "ncap_failed",
+  ]);
 
   const unknownShorthand = capture({
     status: "needs_project",
     routing: { basis: "shorthand", confidence: 0, shorthand: "unknown" },
   });
   assert.match(captureRoutingLabel(unknownShorthand) ?? "", /did not resolve/);
-
-  assert.equal(captureNotice(capture()), null);
+  assert.equal(capturePrompt([capture(), filed]), null);
 });
 
-test("capture accepts a note with no project and shows pending then filed", async (t) => {
+test("quick capture is one free-text field, with no recent-captures list or title form", async (t) => {
   const originalFetch = globalThis.fetch;
-  const originalOpen = store.openNote;
   const commands: any[] = [];
-  const pending = capture();
-  const filed = capture({
-    status: "filed",
-    projectId: "p1",
-    projectName: "Onboarding",
-    projectNoteId: "pnote_1",
-    routing: { basis: "content", confidence: 1, shorthand: null },
-  });
+  resetStore();
+  store.set({ captureOpen: true });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    if (url === "/api/note-captures") return response({ captures: [] });
     if (url === "/api/commands") {
       const command = JSON.parse(String(init?.body ?? "{}"));
       commands.push(command);
-      return response({ ok: true, result: { capture: pending } });
+      return response({ ok: true, result: { capture: capture() } });
     }
     throw new Error(`unexpected fetch ${url}`);
   }) as typeof fetch;
-  const opened: Array<[string, string]> = [];
-  store.openNote = ((projectId: string, noteId: string) => {
-    opened.push([projectId, noteId]);
-    store.set({ captureOpen: false });
-  }) as typeof store.openNote;
   t.after(() => {
     globalThis.fetch = originalFetch;
-    store.openNote = originalOpen;
+    resetStore();
   });
 
-  const workspace = mount(createElement(CaptureWorkspace, { state: state([]) }));
+  const view = mount(createElement(CaptureWorkspace, { state: state({ captureOpen: true }) }));
   try {
-    await workspace.render();
+    await view.render();
     await settle();
 
-    const body = workspace.host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Rough note"]');
-    assert.ok(body, "the global capture body renders");
+    assert.equal(
+      view.host.querySelector('input[aria-label="Note title"]'),
+      null,
+      "the quick modal has no title field",
+    );
+    assert.doesNotMatch(view.host.textContent ?? "", /Recent captures/);
+    assert.doesNotMatch(view.host.textContent ?? "", /Title \(optional\)/);
+    const body = view.host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Rough note"]');
+    assert.ok(body, "the single free-text field renders");
+
     await act(async () => setValue(body, "Make the first run feel obvious."));
-    await act(async () => button(workspace.host, "Capture note").click());
+    await act(async () => {
+      body.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+    });
     await settle(20);
 
     assert.equal(commands.length, 1);
     assert.equal(commands[0].type, "note.capture");
-    assert.equal(commands[0].payload.body, "Make the first run feel obvious.");
-    assert.equal("projectId" in commands[0].payload, false, "capture never asks for a project");
-    assert.match(workspace.host.textContent ?? "", /Captured\. Routing in the background/);
+    assert.deepEqual(commands[0].payload, { body: "Make the first run feel obvious." });
+    assert.equal(store.state.captureOpen, false, "Return closes the quick modal after accepting");
     assert.equal(store.state.noteCaptures[0]?.status, "pending");
 
-    await workspace.render(createElement(CaptureWorkspace, { state: state([filed]) }));
-    assert.match(workspace.host.textContent ?? "", /Filed to Onboarding/);
-    assert.match(workspace.host.textContent ?? "", /Open note/);
-    await act(async () => button(workspace.host, "Open note").click());
-    assert.deepEqual(opened, [["p1", "pnote_1"]]);
+    // Shift+Return keeps composing instead of submitting.
+    store.set({ captureOpen: true });
+    await view.render(createElement(CaptureWorkspace, { state: state({ captureOpen: true }) }));
+    const again = view.host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Rough note"]');
+    assert.ok(again);
+    await act(async () => setValue(again, "Second line"));
+    await act(async () => {
+      again.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true }),
+      );
+    });
+    await settle(20);
+    assert.equal(commands.length, 1, "Shift+Return does not submit");
   } finally {
-    await workspace.unmount();
+    await view.unmount();
   }
 });
 
-test("an ambiguous route asks and files to the chosen project", async (t) => {
+test("the persistent prompt opens the dedicated resolve modal", async (t) => {
+  resetStore();
+  t.after(resetStore);
+  const view = mount(
+    createElement(CapturePrompt, { state: state({ noteCaptures: [ambiguous] }) }),
+  );
+  try {
+    await view.render();
+    await settle();
+    assert.match(view.host.textContent ?? "", /Autopilot couldn't place a note/);
+    assert.match(view.host.textContent ?? "", /point to more than one project/);
+    assert.equal(
+      view.host.querySelector('button[aria-label*="Dismiss"]'),
+      null,
+      "the unresolved prompt has no dismiss action",
+    );
+
+    await act(async () => button(view.host, "Choose project").click());
+    assert.equal(store.state.captureResolveOpen, true);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("the resolve modal files the note into the chosen project", async (t) => {
   const originalFetch = globalThis.fetch;
   const commands: any[] = [];
-  const unresolved = capture({
-    id: "ncap_ambiguous",
-    status: "needs_project",
-    reason: "The note could point to more than one project.",
-    candidates: [
-      { projectId: "p1", projectName: "Onboarding", score: 4, reason: "name" },
-      { projectId: "p2", projectName: "Billing", score: 4, reason: "name" },
-    ],
-  });
-  const filed = capture({
-    ...unresolved,
-    status: "filed",
-    projectId: "p2",
-    projectName: "Billing",
-    projectNoteId: "pnote_2",
-    routing: { basis: "manual", confidence: 1, shorthand: null },
-  });
+  resetStore();
+  store.set({ captureResolveOpen: true });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    if (url === "/api/note-captures") return response({ captures: [unresolved] });
+    if (url === "/api/note-captures") return response({ captures: [ambiguous] });
     if (url === "/api/commands") {
       const command = JSON.parse(String(init?.body ?? "{}"));
       commands.push(command);
-      return response({ ok: true, result: { capture: filed } });
+      return response({
+        ok: true,
+        result: {
+          capture: {
+            ...ambiguous,
+            status: "filed",
+            projectId: "p2",
+            projectName: "Billing",
+            projectNoteId: "pnote_2",
+            routing: { basis: "manual", confidence: 1, shorthand: null },
+          },
+        },
+      });
     }
     throw new Error(`unexpected fetch ${url}`);
   }) as typeof fetch;
   t.after(() => {
     globalThis.fetch = originalFetch;
+    resetStore();
   });
 
-  const workspace = mount(createElement(CaptureWorkspace, { state: state([unresolved]) }));
+  const view = mount(
+    createElement(CaptureResolve, {
+      state: state({ captureResolveOpen: true, noteCaptures: [ambiguous] }),
+    }),
+  );
   try {
-    await workspace.render();
+    await view.render();
     await settle();
-    assert.match(workspace.host.textContent ?? "", /point to more than one project/);
+    assert.match(view.host.textContent ?? "", /Where should this note go\?/);
 
-    await act(async () => button(workspace.host, "Billing").click());
+    await act(async () => button(view.host, "Billing").click());
     await settle(20);
+
     assert.equal(commands.length, 1);
     assert.equal(commands[0].type, "note.capture.resolve");
     assert.equal(commands[0].payload.captureId, "ncap_ambiguous");
     assert.equal(commands[0].payload.projectId, "p2");
-    assert.match(workspace.host.textContent ?? "", /Filed to Billing/);
+    assert.equal(store.state.noteCaptures[0]?.status, "filed");
+    assert.equal(store.state.captureResolveOpen, false, "resolving the last note closes the modal");
   } finally {
-    await workspace.unmount();
+    await view.unmount();
   }
 });
 
-test("a filed note can be moved and the tray follows the destination", async (t) => {
+test("a failed route stays in the prompt and can be retried from the resolve modal", async (t) => {
   const originalFetch = globalThis.fetch;
   const commands: any[] = [];
-  const filed = capture({
-    id: "ncap_move",
-    status: "filed",
-    projectId: "p1",
-    projectName: "Onboarding",
-    projectNoteId: "pnote_move",
-    routing: { basis: "shorthand", confidence: 1, shorthand: "onboarding" },
+  const failed = capture({
+    id: "ncap_failed",
+    status: "failed",
+    error: "The note could not be routed: no projects.",
   });
-  const moved = capture({
-    ...filed,
-    projectId: "p2",
-    projectName: "Billing",
-  });
+  resetStore();
+  store.set({ captureResolveOpen: true });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    if (url === "/api/note-captures") return response({ captures: [moved] });
+    if (url === "/api/note-captures") return response({ captures: [failed] });
     if (url === "/api/commands") {
       const command = JSON.parse(String(init?.body ?? "{}"));
       commands.push(command);
-      return response({ ok: true, result: { note: {} } });
+      return response({ ok: true, result: { capture: { ...failed, status: "pending", error: null } } });
     }
     throw new Error(`unexpected fetch ${url}`);
   }) as typeof fetch;
   t.after(() => {
     globalThis.fetch = originalFetch;
+    resetStore();
   });
 
-  const workspace = mount(createElement(CaptureWorkspace, { state: state([filed]) }));
+  const prompt = mount(createElement(CapturePrompt, { state: state({ noteCaptures: [failed] }) }));
   try {
-    await workspace.render();
-    await settle();
-    assert.match(workspace.host.textContent ?? "", /Routed by #onboarding/);
-
-    await act(async () => button(workspace.host, "Move").click());
-    const select = workspace.host.querySelector<HTMLSelectElement>(
-      'select[aria-label="Move note to another project"]',
-    );
-    assert.ok(select, "the transfer destination select renders");
-    await act(async () => setValue(select, "p2"));
-    await act(async () => button(workspace.host, "Move note").click());
-    await settle(20);
-
-    assert.equal(commands.length, 1);
-    assert.equal(commands[0].type, "projectNote.transfer");
-    assert.deepEqual(commands[0].payload, {
-      projectId: "p1",
-      noteId: "pnote_move",
-      targetProjectId: "p2",
-    });
-
-    await workspace.render(createElement(CaptureWorkspace, { state: state([moved]) }));
-    assert.match(workspace.host.textContent ?? "", /Filed to Billing/);
+    await prompt.render();
+    assert.match(prompt.host.textContent ?? "", /Autopilot couldn't place a note/);
+    assert.match(prompt.host.textContent ?? "", /could not be routed/);
   } finally {
-    await workspace.unmount();
+    await prompt.unmount();
+  }
+
+  const view = mount(
+    createElement(CaptureResolve, {
+      state: state({ captureResolveOpen: true, noteCaptures: [failed] }),
+    }),
+  );
+  try {
+    await view.render();
+    await settle();
+    await act(async () => button(view.host, "Retry").click());
+    await settle(20);
+    assert.equal(commands.length, 1);
+    assert.equal(commands[0].type, "note.capture.retry");
+    assert.equal(commands[0].payload.captureId, "ncap_failed");
+  } finally {
+    await view.unmount();
   }
 });
 
-test("a persisted filed capture is re-read on a fresh open", async (t) => {
-  const originalFetch = globalThis.fetch;
-  const filed = capture({
-    status: "filed",
-    projectId: "p1",
-    projectName: "Onboarding",
-    projectNoteId: "pnote_persisted",
+test("the filed toast opens the note in its destination", async (t) => {
+  const originalOpen = store.openNote;
+  resetStore();
+  const opened: Array<[string, string]> = [];
+  store.openNote = ((projectId: string, noteId: string) => {
+    opened.push([projectId, noteId]);
+  }) as typeof store.openNote;
+  t.after(() => {
+    store.openNote = originalOpen;
+    resetStore();
   });
+
+  const view = mount(
+    createElement(CaptureNotice, {
+      state: state({ captureNotice: filed, noteCaptures: [ambiguous] }),
+    }),
+  );
+  try {
+    await view.render();
+    assert.match(view.host.textContent ?? "", /Filed to Onboarding/);
+    assert.match(view.host.querySelector(".capture-notice")?.className ?? "", /with-prompt/);
+    await act(async () => button(view.host, "Open note").click());
+    assert.deepEqual(opened, [["p1", "pnote_1"]]);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("unresolved captures are re-read on a fresh open", async (t) => {
+  const originalFetch = globalThis.fetch;
+  resetStore();
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url === "/api/note-captures") return response({ captures: [filed] });
+    if (url === "/api/note-captures") return response({ captures: [ambiguous] });
     throw new Error(`unexpected fetch ${url}`);
   }) as typeof fetch;
   t.after(() => {
     globalThis.fetch = originalFetch;
+    resetStore();
   });
 
-  store.set({ noteCaptures: [], noteCapturesLoaded: false });
   await act(async () => {
     await store.refreshNoteCaptures();
   });
-  assert.equal(store.state.noteCaptures[0]?.status, "filed");
-  assert.equal(store.state.noteCaptures[0]?.projectName, "Onboarding");
+  assert.equal(store.state.noteCaptures[0]?.status, "needs_project");
 
-  const workspace = mount(
-    createElement(CaptureWorkspace, { state: { ...store.state, captureOpen: true } }),
-  );
+  const view = mount(createElement(CapturePrompt, { state: { ...store.state } }));
   try {
-    await workspace.render();
-    await settle();
-    assert.match(workspace.host.textContent ?? "", /Filed to Onboarding/);
-    assert.match(workspace.host.textContent ?? "", /Open note/);
+    await view.render();
+    assert.match(view.host.textContent ?? "", /Autopilot couldn't place a note/);
   } finally {
-    await workspace.unmount();
+    await view.unmount();
   }
 });

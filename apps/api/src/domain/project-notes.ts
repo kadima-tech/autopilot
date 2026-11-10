@@ -1,17 +1,15 @@
 import {
   PROJECT_NOTE_EXCERPT_LENGTH,
   type NoteRoutingBasis,
-  type NoteRoutingInfo,
   type ProjectNoteStatus,
   type ProjectNoteSummary,
-  type ProjectNoteTransfer,
+  type ProjectNoteTicketLink,
   type ProjectNoteView,
   type ProjectTaskOriginNote,
   type ProjectTaskStatus,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
-import { newId } from "./ids";
 
 type Row = Record<string, any>;
 
@@ -29,7 +27,10 @@ const NOTE_SELECT = `select n.*,
     on t.id = n.promoted_task_id and t.project_id = n.project_id`;
 
 function noteStatus(value: unknown): ProjectNoteStatus {
-  return value === "shaping" || value === "promoted" || value === "archived"
+  return value === "shaping" ||
+    value === "promoted" ||
+    value === "archived" ||
+    value === "dismissed"
     ? value
     : "raw";
 }
@@ -51,7 +52,56 @@ export function projectNoteExcerpt(body: string, max = PROJECT_NOTE_EXCERPT_LENG
   return `${plain.slice(0, Math.max(0, max - 1)).trimEnd()}…`;
 }
 
-function promotedTask(row: Row): ProjectNoteSummary["promotedTask"] {
+function createdAt(value: unknown): string {
+  return toIso(value) ?? new Date().toISOString();
+}
+
+/**
+ * Tickets produced by the notes in this project, grouped by note.
+ *
+ * One query for the whole collection keeps the list from turning into N+1
+ * reads and keeps the link table as the single source of the backlink.
+ */
+export async function loadNoteTicketLinks(
+  db: Db,
+  projectId: string,
+  noteIds: string[],
+): Promise<Map<string, ProjectNoteTicketLink[]>> {
+  const grouped = new Map<string, ProjectNoteTicketLink[]>();
+  if (noteIds.length === 0) return grouped;
+  const params: unknown[] = [projectId];
+  const placeholders = noteIds.map((id) => {
+    params.push(id);
+    return `$${params.length}`;
+  });
+  const rows = await db.rows<Row>(
+    `select l.note_id, t.id, t.title, t.status
+       from project_note_tickets l
+       join project_tasks t on t.id = l.task_id and t.project_id = l.project_id
+      where l.project_id = $1 and l.note_id in (${placeholders.join(", ")})
+      order by l.created_at asc, t.id asc`,
+    params,
+  );
+  for (const row of rows) {
+    const noteId = String(row.note_id);
+    const list = grouped.get(noteId) ?? [];
+    list.push({
+      id: String(row.id),
+      title: String(row.title ?? ""),
+      status: String(row.status ?? "backlog") as ProjectTaskStatus,
+    });
+    grouped.set(noteId, list);
+  }
+  return grouped;
+}
+
+function promotedTask(
+  row: Row,
+  links: ProjectNoteTicketLink[],
+): ProjectNoteSummary["promotedTask"] {
+  const linked = links[0];
+  if (linked) return { id: linked.id, title: linked.title, status: linked.status };
+  // Defensive fallback for rows written before the link table was backfilled.
   if (!row.promoted_task_id) return null;
   return {
     id: String(row.promoted_task_id),
@@ -60,77 +110,59 @@ function promotedTask(row: Row): ProjectNoteSummary["promotedTask"] {
   };
 }
 
-export function mapProjectNoteSummary(row: Row): ProjectNoteSummary {
+export function mapProjectNoteSummary(
+  row: Row,
+  links: ProjectNoteTicketLink[] = [],
+): ProjectNoteSummary {
   return {
     id: String(row.id),
     projectId: String(row.project_id),
     title: String(row.title ?? ""),
     excerpt: projectNoteExcerpt(String(row.body ?? "")),
     status: noteStatus(row.status),
-    promotedTask: promotedTask(row),
+    promotedTask: promotedTask(row, links),
+    producedTickets: links,
     revision: Number(row.revision ?? 1),
-    createdAt: toIso(row.created_at) ?? new Date().toISOString(),
-    updatedAt: toIso(row.updated_at) ?? new Date().toISOString(),
+    createdAt: createdAt(row.created_at),
+    updatedAt: createdAt(row.updated_at),
     promotedAt: toIso(row.promoted_at),
     archivedAt: toIso(row.archived_at),
+    dismissedAt: toIso(row.dismissed_at),
+    dismissedReason: row.dismissed_reason == null ? null : String(row.dismissed_reason),
   };
 }
 
-function noteRouting(row: Row): NoteRoutingInfo | null {
-  const basis = row.route_basis;
-  if (basis !== "shorthand" && basis !== "content" && basis !== "manual") return null;
+export function mapProjectNoteView(
+  row: Row,
+  links: ProjectNoteTicketLink[] = [],
+): ProjectNoteView {
   return {
-    basis: basis as NoteRoutingBasis,
-    confidence: Number(row.route_confidence ?? 0),
-    shorthand: row.route_shorthand == null ? null : String(row.route_shorthand),
-  };
-}
-
-export function mapProjectNoteView(row: Row): ProjectNoteView {
-  return {
-    ...mapProjectNoteSummary(row),
+    ...mapProjectNoteSummary(row, links),
     body: String(row.body ?? ""),
     archivedFrom:
       row.archived_from === "raw" || row.archived_from === "shaping" ? row.archived_from : null,
+    dismissedFrom:
+      row.dismissed_from === "raw" || row.dismissed_from === "shaping"
+        ? row.dismissed_from
+        : null,
     createdBy: String(row.created_by ?? "local-user"),
     updatedBy: String(row.updated_by ?? "local-user"),
     capturedVia:
       row.captured_via === "global-capture" || row.captured_via === "project-notes"
         ? row.captured_via
         : null,
-    routing: noteRouting(row),
+    routing:
+      row.route_basis === "shorthand" ||
+      row.route_basis === "content" ||
+      row.route_basis === "manual"
+        ? {
+            basis: row.route_basis as NoteRoutingBasis,
+            confidence: Number(row.route_confidence ?? 0),
+            shorthand: row.route_shorthand == null ? null : String(row.route_shorthand),
+          }
+        : null,
     transfers: [],
   };
-}
-
-function mapTransfer(row: Row): ProjectNoteTransfer {
-  return {
-    id: String(row.id),
-    fromProjectId: String(row.from_project_id),
-    fromProjectName: row.from_project_name == null ? null : String(row.from_project_name),
-    toProjectId: String(row.to_project_id),
-    toProjectName: row.to_project_name == null ? null : String(row.to_project_name),
-    movedAt: toIso(row.moved_at) ?? new Date().toISOString(),
-    movedBy: String(row.moved_by ?? "local-user"),
-    noteRevision: Number(row.note_revision ?? 1),
-  };
-}
-
-/** Newest-last transfer provenance for one note. */
-export async function listProjectNoteTransfers(
-  db: Db,
-  noteId: string,
-): Promise<ProjectNoteTransfer[]> {
-  const rows = await db.rows<Row>(
-    `select t.*, fp.name as from_project_name, tp.name as to_project_name
-       from project_note_transfers t
-       left join projects fp on fp.id = t.from_project_id
-       left join projects tp on tp.id = t.to_project_id
-      where t.note_id = $1
-      order by t.moved_at asc, t.id asc`,
-    [noteId],
-  );
-  return rows.map(mapTransfer);
 }
 
 /** One note scoped to its project; an id from another project is a miss. */
@@ -144,9 +176,8 @@ export async function getProjectNoteView(
     [projectId, noteId],
   );
   if (!row) return null;
-  const view = mapProjectNoteView(row);
-  view.transfers = await listProjectNoteTransfers(db, noteId);
-  return view;
+  const links = await loadNoteTicketLinks(db, projectId, [noteId]);
+  return mapProjectNoteView(row, links.get(noteId) ?? []);
 }
 
 export interface ListProjectNotesOptions {
@@ -155,9 +186,17 @@ export interface ListProjectNotesOptions {
   /** Case-insensitive title/body search, scoped to the project. */
   query?: string;
   includeArchived?: boolean;
+  /** Dismissed notes are hidden from the ordinary collection unless asked for. */
+  includeDismissed?: boolean;
 }
 
-/** The collection read model. It never crosses a project boundary. */
+/**
+ * The collection read model. It never crosses a project boundary.
+ *
+ * A dismissed note is soft-hidden like an archived note: the ordinary notes
+ * UI and refinement scope do not show it, but a status filter or the
+ * recoverable filter still finds it.
+ */
 export async function listProjectNoteViews(
   db: Db,
   projectId: string,
@@ -168,8 +207,9 @@ export async function listProjectNoteViews(
   if (options.status) {
     params.push(options.status);
     where.push(`n.status = $${params.length}`);
-  } else if (!options.includeArchived) {
-    where.push(`n.status <> 'archived'`);
+  } else {
+    if (!options.includeArchived) where.push(`n.status <> 'archived'`);
+    if (!options.includeDismissed) where.push(`n.status <> 'dismissed'`);
   }
   const query = options.query?.trim();
   if (query) {
@@ -182,141 +222,92 @@ export async function listProjectNoteViews(
       order by n.updated_at desc, n.id asc`,
     params,
   );
-  return rows.map(mapProjectNoteSummary);
+  const links = await loadNoteTicketLinks(
+    db,
+    projectId,
+    rows.map((row) => String(row.id)),
+  );
+  return rows.map((row) => mapProjectNoteSummary(row, links.get(String(row.id)) ?? []));
 }
 
-/** The ticket detail's sole origin field; absent for ordinary tickets. */
+/**
+ * The ticket detail's sole origin field; absent for ordinary tickets.
+ *
+ * The link table is authoritative, with the legacy pointer kept as a fallback
+ * for a row that predates the backfill.
+ */
 export async function getProjectTaskOriginNote(
   db: Db,
   taskId: string,
   projectId: string,
 ): Promise<ProjectTaskOriginNote | null> {
-  const row = await db.one<Row>(
+  const linked = await db.one<Row>(
+    `select n.id, n.title, n.status
+       from project_note_tickets l
+       join project_notes n on n.id = l.note_id and n.project_id = l.project_id
+      where l.task_id = $1 and l.project_id = $2`,
+    [taskId, projectId],
+  );
+  if (linked) {
+    return {
+      id: String(linked.id),
+      title: String(linked.title ?? ""),
+      status: noteStatus(linked.status),
+    };
+  }
+  const legacy = await db.one<Row>(
     `select id, title, status from project_notes
       where promoted_task_id = $1 and project_id = $2`,
     [taskId, projectId],
   );
-  if (!row) return null;
-  return { id: String(row.id), title: String(row.title ?? ""), status: noteStatus(row.status) };
-}
-
-export interface TransferProjectNoteInput {
-  noteId: string;
-  fromProjectId: string;
-  targetProjectId: string;
-  expectedRevision?: number | null;
-  actorId?: string;
-}
-
-export type TransferProjectNoteResult =
-  | { ok: true; note: ProjectNoteView; fromProjectId: string; targetProjectId: string }
-  | { ok: false; error: string };
-
-/**
- * Move one note to another project in a single transaction.
- *
- * `project_id` is the note's only ownership link, so updating it is what makes
- * the source project stop listing the note and the target start listing it.
- * Body, author and capture time are untouched; the revision advances and the
- * move is appended to `project_note_transfers` for both histories. A promoted
- * note is rejected because its ticket and origin link belong to one project.
- */
-export async function transferProjectNote(
-  db: Db,
-  input: TransferProjectNoteInput,
-): Promise<TransferProjectNoteResult> {
-  const actorId = input.actorId ?? "local-user";
-  if (input.fromProjectId === input.targetProjectId) {
-    return { ok: false, error: "The note is already in that project." };
-  }
-  let transferId: string | null = null;
-  const result = await db.tx(async (tx) => {
-    const note = await tx.one<Row>(
-      `select * from project_notes where id = $1 and project_id = $2 for update`,
-      [input.noteId, input.fromProjectId],
-    );
-    if (!note) return { ok: false, error: "Unknown note" } as const;
-    if (String(note.status) === "promoted") {
-      return {
-        ok: false,
-        error: "A promoted note cannot move: its ticket belongs to this project.",
-      } as const;
-    }
-    const revision = Number(note.revision ?? 1);
-    if (input.expectedRevision != null && input.expectedRevision !== revision) {
-      return {
-        ok: false,
-        error: "This note changed in another window. Reload it before moving it.",
-      } as const;
-    }
-    const target = await tx.one<Row>(`select id from projects where id = $1`, [
-      input.targetProjectId,
-    ]);
-    if (!target) return { ok: false, error: "Unknown destination project" } as const;
-
-    transferId = newId("pntr");
-    const nextRevision = revision + 1;
-    const updated = await tx.rows<Row>(
-      `update project_notes
-          set project_id = $3,
-              revision = $4,
-              updated_by = $5,
-              updated_at = now()
-        where id = $1 and project_id = $2 and revision = $6
-        returning id`,
-      [input.noteId, input.fromProjectId, input.targetProjectId, nextRevision, actorId, revision],
-    );
-    if (updated.length === 0) {
-      return {
-        ok: false,
-        error: "This note changed in another window. Reload it before moving it.",
-      } as const;
-    }
-    await tx.rows(
-      `insert into project_note_transfers
-         (id, note_id, from_project_id, to_project_id, moved_by, note_revision)
-       values ($1,$2,$3,$4,$5,$6)`,
-      [transferId, input.noteId, input.fromProjectId, input.targetProjectId, actorId, nextRevision],
-    );
-    // A capture keeps pointing at its note; its destination must follow the
-    // note so the global capture list does not claim the old project.
-    await tx.rows(
-      `update note_captures
-          set project_id = $2, updated_at = now()
-        where project_note_id = $1`,
-      [input.noteId, input.targetProjectId],
-    );
-    return { ok: true } as const;
-  });
-  if (!result.ok) return result;
-  const note = await getProjectNoteView(db, input.targetProjectId, input.noteId);
-  if (!note) return { ok: false, error: "The note moved but could not be read back." };
+  if (!legacy) return null;
   return {
-    ok: true,
-    note,
-    fromProjectId: input.fromProjectId,
-    targetProjectId: input.targetProjectId,
+    id: String(legacy.id),
+    title: String(legacy.title ?? ""),
+    status: noteStatus(legacy.status),
   };
 }
 
 /**
- * Restore the "promoted implies a pointer" invariant after an unusual delete.
+ * Restore the "promoted implies a link" invariant after an unusual delete.
  *
- * The ordinary ticket delete command clears the pointer in its transaction.
- * This boot-time repair is the defensive fallback for a project cascade or a
- * row written by an older build. It only touches an invalid row and is
- * idempotent.
+ * Promotion archives the note, so an archived note with `archived_from = null`
+ * and `promoted_at` recorded is a promotion record. If every ticket it
+ * produced is gone, the note returns to shaping instead of becoming an
+ * unrecoverable archived shell. Manually archived notes keep `archived_from`,
+ * so they are never touched. The operation is idempotent.
  */
 export async function repairPromotedNotes(db: Db): Promise<number> {
-  const rows = await db.rows<Row>(
-    `update project_notes
+  const repaired = await db.rows<Row>(
+    `update project_notes n
         set status = 'shaping',
             promoted_task_id = null,
             promoted_at = null,
+            archived_at = null,
+            archived_from = null,
             revision = revision + 1,
             updated_at = now()
-      where status = 'promoted' and promoted_task_id is null
-      returning id`,
+      where (
+        (n.status = 'promoted' and n.promoted_task_id is null)
+        or (
+          n.status = 'archived'
+          and n.archived_from is null
+          and n.promoted_at is not null
+          and not exists (select 1 from project_note_tickets l where l.note_id = n.id)
+        )
+      )
+      returning n.id`,
   );
-  return rows.length;
+  // A note with at least one live link is a promotion record even if a crash
+  // left its status behind. Keep the archive flags consistent.
+  await db.rows(
+    `update project_notes n
+        set status = 'archived',
+            promoted_at = coalesce(n.promoted_at, now()),
+            archived_at = coalesce(n.archived_at, n.promoted_at, now()),
+            archived_from = null
+      where n.status in ('raw','shaping','promoted')
+        and exists (select 1 from project_note_tickets l where l.note_id = n.id)`,
+  );
+  return repaired.length;
 }

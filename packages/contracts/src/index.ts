@@ -84,7 +84,13 @@ export const PROJECT_TASK_STATUSES: ProjectTaskStatus[] = [
  * the only transition that creates work, and it is always an explicit user
  * action. `archived` remembers the state it came from so restore is honest.
  */
-export const ProjectNoteStatus = z.enum(["raw", "shaping", "promoted", "archived"]);
+export const ProjectNoteStatus = z.enum([
+  "raw",
+  "shaping",
+  "promoted",
+  "archived",
+  "dismissed",
+]);
 export type ProjectNoteStatus = z.infer<typeof ProjectNoteStatus>;
 
 export const PROJECT_NOTE_STATUSES: ProjectNoteStatus[] = [
@@ -92,6 +98,7 @@ export const PROJECT_NOTE_STATUSES: ProjectNoteStatus[] = [
   "shaping",
   "promoted",
   "archived",
+  "dismissed",
 ];
 
 export const PROJECT_NOTE_STATUS_LABELS: Record<ProjectNoteStatus, string> = {
@@ -99,6 +106,7 @@ export const PROJECT_NOTE_STATUS_LABELS: Record<ProjectNoteStatus, string> = {
   shaping: "Shaping",
   promoted: "Promoted",
   archived: "Archived",
+  dismissed: "Dismissed",
 };
 
 /** The title and body limits shared by the editor, the commands and promotion. */
@@ -1161,35 +1169,40 @@ export const CommandPayloads = {
     status: z.enum(["backlog", "planned"]).default("backlog"),
   }),
   /**
-   * Move a filed note to another project.
+   * Create one planning ticket from an approved refinement proposal.
    *
-   * The note keeps its body, author and capture time. The source project stops
-   * listing it and the move is recorded so both project histories stay honest.
-   * Promotion links a ticket to one project, so promoted notes cannot move.
+   * `proposalId` is the planning action that was approved. It is recorded on
+   * the note→ticket link so the same proposal can never create two tickets,
+   * even if two windows race the approval.
    */
-  "projectNote.transfer": z.object({
+  "projectNote.refineCreate": z.object({
     projectId: Id,
     noteId: Id,
-    targetProjectId: Id,
-    expectedRevision: z.number().int().positive().optional(),
+    proposalId: Id,
+    title: z.string().trim().min(1, "A ticket title is required").max(MAX_PROJECT_NOTE_TITLE),
+    outcome: z.string().trim().min(1, "An outcome is required").max(MAX_PROJECT_NOTE_BODY),
+    boundaries: z.string().trim().min(1, "Boundaries are required").max(MAX_PROJECT_NOTE_BODY),
+    acceptanceCriteria: z
+      .string()
+      .trim()
+      .min(1, "Acceptance criteria are required")
+      .max(MAX_PROJECT_NOTE_BODY),
+    status: z.enum(["backlog", "planned"]).default("backlog"),
   }),
-  /**
-   * Capture a note from anywhere, with no project required.
-   *
-   * The command returns the accepted `pending` record immediately; routing
-   * happens in the background. An inline `#project` token is optional and is
-   * interpreted by the server, never by a picker.
-   */
-  "note.capture": z.object({
-    title: z.string().max(MAX_PROJECT_NOTE_TITLE).default(""),
-    body: z.string().trim().min(1, "Write a note first").max(MAX_PROJECT_NOTE_BODY),
+  /** Apply an update proposal to the ticket already linked to the note. */
+  "projectNote.refineUpdate": z.object({
+    projectId: Id,
+    noteId: Id,
+    taskId: Id,
+    title: z.string().trim().min(1, "A ticket title is required").max(MAX_PROJECT_NOTE_TITLE),
+    outcome: z.string().trim().min(1, "An outcome is required").max(MAX_PROJECT_NOTE_BODY),
+    boundaries: z.string().trim().min(1, "Boundaries are required").max(MAX_PROJECT_NOTE_BODY),
+    acceptanceCriteria: z
+      .string()
+      .trim()
+      .min(1, "Acceptance criteria are required")
+      .max(MAX_PROJECT_NOTE_BODY),
   }),
-  /** Answer an ambiguous/unknown route by choosing the destination yourself. */
-  "note.capture.resolve": z.object({ captureId: Id, projectId: Id }),
-  /** Re-run the router for a capture whose processing failed. */
-  "note.capture.retry": z.object({ captureId: Id }),
-  /** Mark a filed/failed notification as seen. */
-  "note.capture.ack": z.object({ captureId: Id }),
   /**
    * Create or update a project-scoped integration.
    *
@@ -1317,6 +1330,36 @@ export const CommandPayloads = {
     /** Runtime that should install the sandbox. Defaults to the local runtime. */
     runtimeId: Id.optional(),
   }),
+  /**
+   * Move a filed note to another project.
+   *
+   * The note keeps its body, author and capture time. The source project stops
+   * listing it and the move is recorded so both project histories stay honest.
+   * Promotion links a ticket to one project, so promoted notes cannot move.
+   */
+  "projectNote.transfer": z.object({
+    projectId: Id,
+    noteId: Id,
+    targetProjectId: Id,
+    expectedRevision: z.number().int().positive().optional(),
+  }),
+  /**
+   * Capture a note from anywhere, with no project required.
+   *
+   * The command returns the accepted `pending` record immediately; routing
+   * happens in the background. An inline `#project` token is optional and is
+   * interpreted by the server, never by a picker.
+   */
+  "note.capture": z.object({
+    title: z.string().max(MAX_PROJECT_NOTE_TITLE).default(""),
+    body: z.string().trim().min(1, "Write a note first").max(MAX_PROJECT_NOTE_BODY),
+  }),
+  /** Answer an ambiguous/unknown route by choosing the destination yourself. */
+  "note.capture.resolve": z.object({ captureId: Id, projectId: Id }),
+  /** Re-run the router for a capture whose processing failed. */
+  "note.capture.retry": z.object({ captureId: Id }),
+  /** Mark a filed/failed notification as seen. */
+  "note.capture.ack": z.object({ captureId: Id }),
 } as const;
 
 export type CommandType = keyof typeof CommandPayloads;
@@ -1552,6 +1595,13 @@ export interface ProjectTaskDesignSpec extends ProjectTaskDesignSpecSummary {
  * a later Linear/GitHub Issues sync can adopt the same row rather than needing
  * a parallel task model.
  */
+/** One ticket a note produced; the note's backlink collection. */
+export interface ProjectNoteTicketLink {
+  id: string;
+  title: string;
+  status: ProjectTaskStatus;
+}
+
 /** The note a planning task was promoted from, shown on the ticket detail. */
 export interface ProjectTaskOriginNote {
   id: string;
@@ -1577,11 +1627,15 @@ export interface ProjectNoteSummary {
     title: string;
     status: ProjectTaskStatus;
   } | null;
+  /** Every ticket this note produced, newest last. */
+  producedTickets: ProjectNoteTicketLink[];
   revision: number;
   createdAt: string;
   updatedAt: string;
   promotedAt: string | null;
   archivedAt: string | null;
+  dismissedAt: string | null;
+  dismissedReason: string | null;
 }
 
 /** A rough note with everything the editor needs. */
@@ -1589,6 +1643,8 @@ export interface ProjectNoteView extends ProjectNoteSummary {
   body: string;
   /** The lifecycle state an archived note returns to on restore. */
   archivedFrom: "raw" | "shaping" | null;
+  /** The lifecycle state a dismissed note returns to on restore. */
+  dismissedFrom: "raw" | "shaping" | null;
   createdBy: string;
   updatedBy: string;
   /**

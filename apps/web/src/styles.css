@@ -4222,125 +4222,181 @@ a.pr-link:hover { text-decoration: underline; }
 }
 .offline-banner strong { color: var(--amber); }
 
-/* Global rough-note capture. The shell owns the entry point; the panel shows
-   the persisted intake state, not a project picker at capture time. */
+/* Global rough-note capture. The shell owns the entry point; the quick modal
+   has one field, and unresolved routes use a persistent prompt + dedicated
+   resolve modal rather than a browsable recent-captures list. */
 .capture-trigger { gap: 6px; }
 .capture-trigger .count { margin-left: 2px; }
-.capture-overlay { align-items: flex-start; padding-top: 9vh; }
-.capture-workspace {
-  width: min(760px, 94vw);
-  max-height: min(780px, 86vh);
+.capture-overlay { align-items: flex-start; padding-top: 12vh; }
+
+/* Quick capture: one free-text field and one button. */
+.capture-quick {
+  width: min(560px, 92vw);
+  padding: 0;
+  border-radius: 10px;
+  background: var(--panel);
+}
+.capture-quick-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 15px 0;
+}
+.capture-quick-head strong { font-size: 14px; letter-spacing: -0.1px; }
+.capture-quick-body {
+  display: block;
+  width: calc(100% - 30px);
+  min-height: 132px;
+  margin: 12px 15px 0;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.55;
+  resize: none;
+}
+.capture-quick-body:focus { outline: none; border-color: var(--accent-dim); }
+.capture-quick-error {
+  margin: 8px 15px 0;
+  color: #ff9b8e;
+  font-size: 11.5px;
+}
+.capture-quick-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 15px 14px;
+}
+.capture-quick-foot .hint { flex: 1; font-size: 10.5px; line-height: 1.45; }
+
+/* Dedicated resolver: only notes that still lack a destination. */
+.capture-resolve {
+  width: min(680px, 94vw);
+  max-height: min(760px, 84vh);
   display: flex;
   flex-direction: column;
 }
-.capture-head { align-items: flex-start; }
-.capture-head > div { display: flex; flex-direction: column; gap: 3px; }
-.capture-head strong { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; }
-.capture-head .hint { font-size: 11px; }
-.capture-form { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
-.capture-title {
-  width: 100%;
-  font-size: 13px;
-  padding: 7px 9px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--panel);
-}
-.capture-body {
-  width: 100%;
-  min-height: 118px;
-  resize: vertical;
-  font-size: 12.5px;
-  line-height: 1.55;
-  padding: 9px 10px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--panel);
-  color: var(--text);
-  font-family: inherit;
-}
-.capture-title:focus, .capture-body:focus { outline: none; border-color: var(--accent-dim); }
-.capture-form-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.capture-form-foot .hint { font-size: 10.5px; }
-.capture-banner, .capture-error { margin: 10px 16px 0; }
-.capture-list { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.capture-list-head {
+.capture-resolve-head { align-items: flex-start; }
+.capture-resolve-head > div { display: flex; flex-direction: column; gap: 3px; }
+.capture-resolve-head strong { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; }
+.capture-resolve-head .hint { font-size: 11px; line-height: 1.5; }
+.capture-resolve-error {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 10px 16px;
+  gap: 8px;
+  padding: 9px 15px;
+  border-bottom: 1px solid #4a211c;
+  background: #1f1210;
+  color: #ff9b8e;
+  font-size: 11.5px;
+}
+.capture-resolve-error span { flex: 1; }
+.capture-resolve-empty {
+  padding: 24px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  color: var(--dim);
+  font-size: 12px;
+}
+.capture-resolve-list { overflow-y: auto; padding: 4px 0 8px; }
+.capture-resolve-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 14px 16px;
   border-bottom: 1px solid var(--line-soft);
 }
-.capture-list-head strong { font-size: 12px; }
-.capture-list-head .hint { font-size: 10.5px; }
-.capture-empty { padding: 20px 16px; font-size: 11.5px; line-height: 1.6; }
-.capture-rows { list-style: none; margin: 0; padding: 0; overflow-y: auto; }
-.capture-row { padding: 11px 16px; border-bottom: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 5px; }
-.capture-row[data-status="needs_project"] { background: #171408; }
-.capture-row[data-status="failed"] { background: #1b100f; }
-.capture-row-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.capture-row-head strong { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.capture-row-head .pill { flex: none; font-size: 9px; padding: 0 5px; }
-.capture-excerpt { color: var(--dim); font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; }
-.capture-row-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 10.5px; color: var(--faint); }
-.capture-row-meta select, .capture-move select {
-  font-size: 10.5px;
-  padding: 3px 5px;
+.capture-resolve-card:last-child { border-bottom: 0; }
+.capture-resolve-excerpt {
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.capture-resolve-reason { color: var(--dim); font-size: 11.5px; line-height: 1.5; }
+.capture-resolve-routing { color: var(--faint); font-size: 10.5px; }
+.capture-resolve-suggestions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.capture-resolve-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.capture-resolve-actions select {
+  min-width: 190px;
+  max-width: 260px;
+  font-size: 11.5px;
+  padding: 5px 7px;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 5px;
   background: var(--panel-2);
   color: var(--text);
-  max-width: 190px;
 }
-.capture-suggestions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.capture-reason { color: var(--dim); font-size: 10.5px; line-height: 1.5; }
-.capture-move { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-top: 3px; }
-.capture-spinner {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  border: 1.5px solid currentColor;
-  border-right-color: transparent;
-  animation: capture-spin 0.8s linear infinite;
-}
-@keyframes capture-spin { to { transform: rotate(360deg); } }
-.pill.capture-pending { color: var(--amber); border-color: #4a3a18; background: #1d1709; }
-.pill.capture-filed { color: var(--green); border-color: #253c2c; background: #132219; }
-.pill.capture-needs_project { color: #f0c060; border-color: #5a4720; background: #221c0d; }
-.pill.capture-failed { color: #ff9b8e; border-color: #4a211c; background: #1f1210; }
 
-/* One global toast. It names the destination and carries the one action. */
-.capture-notice {
+/* Persistent unresolved prompt. No dismiss action: it disappears only when
+   the note is filed or retried successfully. */
+.capture-prompt {
   position: fixed;
   right: 16px;
   bottom: 40px;
   z-index: 60;
+  width: min(430px, calc(100vw - 32px));
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid #5a4720;
+  border-radius: 9px;
+  background: #1b170c;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
+}
+.capture-prompt-icon { flex: none; margin-top: 1px; color: var(--amber); }
+.capture-prompt-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.capture-prompt-body strong { font-size: 12px; color: var(--text); }
+.capture-prompt-body span { color: var(--dim); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.capture-prompt > .btn { flex: none; }
+
+/* Transient success toast. It sits above the persistent prompt when both are
+   visible, so neither covers the other. */
+.capture-notice {
+  position: fixed;
+  right: 16px;
+  bottom: 40px;
+  z-index: 61;
   width: min(420px, calc(100vw - 32px));
   display: flex;
   align-items: flex-start;
   gap: 10px;
   padding: 11px 12px;
-  border: 1px solid var(--line);
+  border: 1px solid #253c2c;
   border-radius: 8px;
   background: var(--panel-2);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
 }
-.capture-notice[data-status="filed"] { border-color: #253c2c; }
-.capture-notice[data-status="failed"] { border-color: #4a211c; }
-.capture-notice[data-status="needs_project"] { border-color: #5a4720; }
-.capture-notice-icon { flex: none; margin-top: 1px; color: var(--accent); }
-.capture-notice[data-status="filed"] .capture-notice-icon { color: var(--green); }
-.capture-notice[data-status="failed"] .capture-notice-icon { color: var(--red); }
-.capture-notice[data-status="needs_project"] .capture-notice-icon { color: var(--amber); }
+.capture-notice.with-prompt { bottom: 142px; }
+.capture-notice-icon { flex: none; margin-top: 1px; color: var(--green); }
 .capture-notice-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
 .capture-notice-body strong { font-size: 12px; }
 .capture-notice-body span { color: var(--dim); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
-.capture-notice > .btn { flex: none; }
-.capture-notice > .icon-btn { flex: none; }
+.capture-notice > .btn, .capture-notice > .icon-btn { flex: none; }
+
+.notes-move-modal { width: min(480px, 94vw); }
+.notes-move-modal .modal-body { gap: 14px; }
+.notes-move-modal select {
+  width: 100%;
+  font-size: 12px;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel-2);
+  color: var(--text);
+}
 
 @media (max-width: 700px) {
-  .capture-overlay { padding-top: 2vh; }
-  .capture-workspace { max-height: 96vh; width: 96vw; }
-  .capture-notice { right: 8px; bottom: 36px; }
+  .capture-overlay { padding-top: 4vh; }
+  .capture-quick { width: 94vw; }
+  .capture-resolve { max-height: 90vh; width: 96vw; }
+  .capture-prompt, .capture-notice { right: 8px; bottom: 36px; }
+  .capture-notice.with-prompt { bottom: 148px; }
 }
