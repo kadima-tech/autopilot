@@ -340,8 +340,13 @@ function artifactSummary(version: DesignVersionView): string {
           summary: direction.summary,
         }));
     if (options.length > 0) {
-      return `I worked out ${options.length} designs: ${options.map((option) => option.name).join(", ")}. Open Designs to compare them and pick one.`;
+      return `I worked out ${options.length} designs: ${options.map((option) => option.name).join(", ")}. The design canvas has the previews; pick one there.`;
     }
+  }
+  // HTML prototypes are not prose. The raw document lives in the Spec tab; a
+  // transcript that dumped it would bury the decision it exists to explain.
+  if (artifact.format === "html") {
+    return `${artifact.title}. The interactive prototype is ready in the Spec tab of the canvas.`;
   }
   const clean = artifact.body
     .replace(/^#{1,6}\s+.*$/gm, "")

@@ -4,21 +4,38 @@ import {
   DESIGN_PHASE_LABELS,
   DESIGN_STAGE_LABELS,
   DESIGN_GATES,
-  designPhaseForStage,
+  PROJECT_TASK_STATUSES,
   type DesignConversationEntry,
   type DesignReviewView,
   type DesignStage,
   type DesignVersionView,
   type DesignVisualOption,
+  type ProjectTaskSummary,
 } from "@autopilot/contracts";
 import { fetchDesignReview, postCommand, relativeTime } from "../lib/api";
 import { store } from "../lib/store";
+import { clampPaneWidth } from "../lib/paneLayout";
 import { Markdown } from "./Markdown";
+import { PaneResizer } from "./PaneResizer";
 import * as I from "./icons";
 
-function approvedGate(review: DesignReviewView, gate: "g1" | "g2" | "g3") {
-  return review.gates.find(decision => decision.gate === gate && decision.decision === "approved");
+const CANVAS_MIN = 300;
+const CANVAS_MAX = 560;
+const CANVAS_DEFAULT = 420;
+const CANVAS_STORAGE_KEY = "autopilot.design-canvas-width";
+
+type CanvasTab = "options" | "brief" | "spec";
+
+function readCanvasWidth(): number {
+  if (typeof window === "undefined") return CANVAS_DEFAULT;
+  try {
+    const raw = Number(window.localStorage.getItem(CANVAS_STORAGE_KEY));
+    return Number.isFinite(raw) && raw > 0 ? raw : CANVAS_DEFAULT;
+  } catch {
+    return CANVAS_DEFAULT;
+  }
 }
+
 function latestVersion(review: DesignReviewView, stage: DesignStage) { return review.stageVersions[stage]?.at(-1) ?? null; }
 
 export function designOutputStage(review: DesignReviewView): DesignStage {
@@ -37,7 +54,12 @@ function stageSummary(version: DesignVersionView): string {
   if (version.stage === "directions") {
     const count = version.artifact.options?.length ?? version.artifact.directions?.length ?? 0;
     const names = (version.artifact.options ?? version.artifact.directions ?? []).map(item => item.name);
-    if (count > 0) return `I worked out ${count} designs: ${names.join(", ")}. Open Designs to compare them.`;
+    if (count > 0) return `I worked out ${count} designs: ${names.join(", ")}. The canvas has the previews.`;
+  }
+  // HTML prototypes are not prose. Keep the raw document in the Spec tab and
+  // give the transcript a readable summary instead of dumping markup into it.
+  if (version.artifact.format === "html") {
+    return `${version.artifact.title}. The interactive prototype is ready in the Spec tab of the canvas.`;
   }
   const clean = version.artifact.body
     .replace(/^#{1,6}\s+.*$/gm, "")
@@ -101,39 +123,66 @@ function visualOptions(version: DesignVersionView | null): DesignVisualOption[] 
   }];
 }
 
-function ConversationEntry({ entry, onOpenDesigns }: { entry: DesignConversationEntry; onOpenDesigns: () => void }) {
+/**
+ * Older transcript rows were projected from artifact bodies before HTML was
+ * summarized. Keep the raw document in the Spec tab and render prose here.
+ */
+function conversationBody(entry: DesignConversationEntry): string {
+  if (entry.role === "agent" && entry.stage === "spec" && /<!doctype\s+html/i.test(entry.body)) {
+    return `${DESIGN_STAGE_LABELS[entry.stage ?? "spec"]} output. The interactive prototype is ready in the Spec tab of the canvas.`;
+  }
+  return entry.body;
+}
+
+function ConversationEntry({ entry, onOpenCanvas }: { entry: DesignConversationEntry; onOpenCanvas: () => void }) {
   if (entry.role === "system") {
-    return <div className={`design-chat-system design-chat-system-${entry.kind}`} role={entry.kind === "error" ? "alert" : "status"}>
+    return <div className={`design-system-note design-system-note-${entry.kind}`} role={entry.kind === "error" ? "alert" : "status"}>
       <span>{entry.body}</span>
     </div>;
   }
   if (entry.role === "user") {
-    if (entry.kind === "brief") {
-      const lead = entry.body.split("\n").find(line => line.trim())?.replace(/^#+\s*/, "") ?? "Your brief";
-      return <div className="design-chat-row design-chat-row-user">
-        <div className="design-chat-bubble design-chat-bubble-user design-chat-brief">
-          <span className="design-chat-author">You · Brief</span>
-          <strong>{lead}</strong>
-          <details><summary>Read the full brief</summary><p>{entry.body}</p></details>
-        </div>
-      </div>;
-    }
-    return <div className="design-chat-row design-chat-row-user">
-      <div className="design-chat-bubble design-chat-bubble-user">
-        <span className="design-chat-author">You</span>
-        <p>{entry.body}</p>
-      </div>
+    const lead = entry.body.split("\n").find(line => line.trim())?.replace(/^#+\s*/, "") ?? "Your brief";
+    return <div className="planning-user-message design-user-message">
+      <span className="design-message-meta">You{entry.kind === "brief" ? " · Brief" : ""}</span>
+      {entry.kind === "brief" ? <>
+        <p>{lead}</p>
+        <details><summary>Read the full brief</summary><Markdown text={entry.body} /></details>
+      </> : <p>{entry.body}</p>}
     </div>;
   }
-  return <div className="design-chat-row">
-    <span className="design-chat-avatar"><I.IconSparkles size={13} /></span>
-    <div className="design-chat-bubble">
-      <span className="design-chat-author">Design agent{entry.stage ? ` · ${DESIGN_STAGE_LABELS[entry.stage]}` : ""}</span>
-      <p>{entry.body}</p>
-      {entry.kind === "question" ? <div className="design-chat-question"><I.IconChat size={11} /> Open questions for you</div> : null}
-      {entry.stage === "directions" ? <button className="btn tiny" onClick={onOpenDesigns}>Compare the four designs <I.IconArrowRight size={11} /></button> : null}
-    </div>
+  return <div className="planning-agent-message design-agent-message">
+    <span className="planning-message-label">DESIGN AGENT{entry.stage ? ` · ${DESIGN_STAGE_LABELS[entry.stage].toUpperCase()}` : ""}</span>
+    <div className="design-agent-text"><Markdown text={conversationBody(entry)} /></div>
+    {entry.kind === "question" ? <div className="design-question"><I.IconChat size={11} /> Open questions for you</div> : null}
+    {entry.stage === "directions" ? <button className="btn tiny" onClick={onOpenCanvas}>Open the design canvas <I.IconArrowRight size={11} /></button> : null}
   </div>;
+}
+
+function CanvasOption({ option, index, chosen, canPick, handedOff, busy, onPick, onReference }: {
+  option: DesignVisualOption; index: number; chosen: boolean; canPick: boolean; handedOff: boolean; busy: boolean;
+  onPick: () => void; onReference: () => void;
+}) {
+  return <article className="design-canvas-option" data-chosen={chosen}>
+    {option.html ? <iframe
+      referrerPolicy="no-referrer"
+      loading="lazy"
+      className="design-canvas-preview"
+      title={`${option.name} design preview`}
+      sandbox="allow-scripts"
+      srcDoc={previewDocument(option.html)}
+    /> : option.body ? <div className="design-canvas-philosophy" aria-hidden="true"><i /><i /><i /></div> : <div className="design-canvas-missing">No visual</div>}
+    <div className="design-canvas-option-body">
+      <strong>{option.name}</strong>
+      <p>{option.summary}</p>
+    </div>
+    <footer className="design-canvas-option-foot">
+      <span className="design-option-index">{index + 1}</span>
+      <button className="btn tiny" onClick={onReference} title="Reference this design in the conversation">Reference</button>
+      <button className="btn tiny primary" disabled={!canPick || chosen || handedOff || busy} onClick={onPick}>
+        {handedOff ? (chosen ? "Chosen" : "Not chosen") : chosen ? "Chosen" : "Choose"}
+      </button>
+    </footer>
+  </article>;
 }
 
 function DesignOptionCard({ option, index, chosen, canPick, handedOff, busy, onPick, onReference }: {
@@ -162,22 +211,29 @@ function DesignOptionCard({ option, index, chosen, canPick, handedOff, busy, onP
   </article>;
 }
 
-export function DesignReview({ reviewId, revision, onClose, onChanged, initialReview }: {
-  reviewId: string; revision?: number; onClose?: () => void; onChanged?: () => void;
+export function DesignReview({ reviewId, revision, onChanged, initialReview, ticket }: {
+  reviewId: string; revision?: number; onChanged?: () => void;
   initialReview?: DesignReviewView;
+  /** The design ticket, when the review is opened from the Design workspace. */
+  ticket?: ProjectTaskSummary;
 }) {
   const [review, setReview] = useState<DesignReviewView | null>(initialReview ?? null);
   const [feedback, setFeedback] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [earlierSetId, setEarlierSetId] = useState("");
+  const [canvasTab, setCanvasTab] = useState<CanvasTab>("options");
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [canvasWidth, setCanvasWidth] = useState(readCanvasWidth);
+  const [roomWidth, setRoomWidth] = useState(0);
   const alive = useRef(true);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const roomRef = useRef<HTMLDivElement | null>(null);
   const tab = store.state.designTab ?? "conversation";
 
   const apply = (next: DesignReviewView) => setReview(next);
-  const setTab = (next: "conversation" | "designs") => store.set({ designTab: next });
+  const setTab = (next: "conversation" | "history") => store.set({ designTab: next });
 
   useEffect(() => {
     alive.current = true;
@@ -192,6 +248,22 @@ export function DesignReview({ reviewId, revision, onClose, onChanged, initialRe
     })();
     return () => { cancelled = true; alive.current = false; };
   }, [reviewId, revision]);
+
+  // The canvas is a real split pane. Measure the room so the drag range and the
+  // rendered width agree on narrow windows instead of letting the canvas win.
+  useEffect(() => {
+    const node = roomRef.current;
+    if (!node) return;
+    const measure = () => setRoomWidth(node.getBoundingClientRect().width);
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   const active = review?.executions?.find(job => job.status === "queued" || job.status === "running") ?? null;
   useEffect(() => {
@@ -217,6 +289,7 @@ export function DesignReview({ reviewId, revision, onClose, onChanged, initialRe
   const shownDirections = directionVersions.find(version => version.id === earlierSetId) ?? latestDirections;
   const options = useMemo(() => visualOptions(shownDirections), [shownDirections]);
   const latestSpec = review ? latestVersion(review, "spec") : null;
+  const shownSpec = review?.pinnedSpec ?? latestSpec;
   const conversation = review ? (review.conversation?.length ? review.conversation : fallbackConversation(review)) : [];
   const chosenId = review?.chosenDirectionId ?? null;
   const handedOff = review?.status === "handed_off";
@@ -226,6 +299,18 @@ export function DesignReview({ reviewId, revision, onClose, onChanged, initialRe
   const phase = pendingGate === "g2" || (review && ["directions", "spec", "handoff"].includes(review.stage)) ? "designs" : "discovery";
   const currentPhase = handedOff ? "handoff" : phase;
   const locked = busy || Boolean(active) || handedOff;
+
+  const maxCanvas = Math.max(CANVAS_MIN, Math.min(CANVAS_MAX, roomWidth > 0 ? roomWidth - 320 : CANVAS_MAX));
+  const safeCanvasWidth = clampPaneWidth(canvasWidth, CANVAS_MIN, maxCanvas);
+  const setCanvas = (next: number) => {
+    const clamped = Math.round(clampPaneWidth(next, CANVAS_MIN, maxCanvas));
+    setCanvasWidth(clamped);
+    try { window.localStorage.setItem(CANVAS_STORAGE_KEY, String(clamped)); } catch { /* local preference only */ }
+  };
+  const openStage = (next: "discovery" | "designs" | "handoff") => {
+    setTab("conversation");
+    setCanvasTab(next === "designs" ? "options" : next === "handoff" ? "spec" : "brief");
+  };
 
   const picks = () => {
     const harness = store.state.designHarness?.trim();
@@ -270,11 +355,11 @@ export function DesignReview({ reviewId, revision, onClose, onChanged, initialRe
   /**
    * Discovery is three control-plane stages but one review activity.
    *
-   * The studio starts the brief, approves it on the reviewer's behalf and keeps
-   * the agent moving through critique and designs until the four options are
-   * ready. The user can interject at any point with the composer, which becomes
-   * the notes for the next stage. If a run fails, the last error and a retry
-   * button keep the failure visible instead of silently looping.
+   * The workspace starts the brief, approves it on the reviewer's behalf and
+   * keeps the agent moving through critique and designs until the four options
+   * are ready. The user can interject at any point with the composer, which
+   * becomes the notes for the next stage. If a run fails, the last error and a
+   * retry button keep the failure visible instead of silently looping.
    */
   const startDiscovery = async () => {
     if (!review) return;
@@ -327,7 +412,8 @@ export function DesignReview({ reviewId, revision, onClose, onChanged, initialRe
     setBusy(true); setError(null);
     try {
       await sendCommand("design.design.pick", { reviewId, optionId: option.id, note: `Picked ${option.name}.` });
-      setTab("designs");
+      setGalleryOpen(false);
+      setCanvasTab("spec");
     } catch (err) {
       setError(err instanceof Error ? err.message : "The design could not be handed off.");
     } finally { setBusy(false); }
@@ -335,6 +421,7 @@ export function DesignReview({ reviewId, revision, onClose, onChanged, initialRe
 
   const referenceInChat = (option: DesignVisualOption) => {
     setFeedback(`About ${option.name} (${option.id}): `);
+    setGalleryOpen(false);
     setTab("conversation");
     window.setTimeout(() => composerRef.current?.focus(), 0);
   };
@@ -350,156 +437,246 @@ export function DesignReview({ reviewId, revision, onClose, onChanged, initialRe
   const modeLabel = review.modeLabel;
   const designCount = options.length;
   const showEarlier = Boolean(earlierSetId && latestDirections && earlierSetId !== latestDirections.id);
+  const spec = shownSpec;
 
-  return <div className="design-studio-surface">
-    <header className="design-studio-header">
-      <div className="design-studio-titleblock">
-        <div className="design-studio-eyebrow">
-          {onClose ? <button className="btn tiny" onClick={onClose}>Back</button> : null}
-          <span className={`pill ${handedOff ? "done" : review.status === "blocked" ? "failed" : pendingGate === "g2" ? "in_review" : "in_progress"}`}>
-            {handedOff ? "Ready for engineering" : pendingGate === "g2" ? "Pick a design" : active ? "Designing" : review.status === "blocked" ? "Blocked" : "Discovery"}
-          </span>
-          <span>{modeLabel}</span>
-          {review.packName ? <span className="faint">{review.packName}</span> : null}
-          <span className="faint">{relativeTime(review.updatedAt)}</span>
-        </div>
-        <h1 className="design-studio-title">{review.title.replace(/^Design:\s*/, "")}</h1>
-        <div className="design-studio-links">
-          {review.designForTaskId ? <button className="btn tiny" onClick={() => store.openProjectTask(review.designForTaskId!)}>Feature ticket <I.IconArrowRight size={11} /></button> : null}
-          {review.handoffProjectTaskId ? <button className="btn tiny" onClick={() => store.openProjectTask(review.handoffProjectTaskId!)}>Implementation ticket <I.IconArrowRight size={11} /></button> : null}
-          {latestSpec ? <button className="btn tiny" onClick={() => { setTab("designs"); setEarlierSetId(""); }}>Latest output · {latestSpec.status}</button> : null}
-        </div>
-      </div>
-      <nav className="design-phase-rail" aria-label="Design phases">
-        {DESIGN_PHASES.map((item, index) => <button key={item} className="design-phase" data-active={currentPhase === item}
-          aria-current={currentPhase === item ? "step" : undefined}
-          onClick={() => store.set({ designTab: item === "discovery" ? "conversation" : "designs" })}>
-          <span className="design-phase-index">{index + 1}</span>
-          <span>{DESIGN_PHASE_LABELS[item]}</span>
-        </button>)}
-      </nav>
-    </header>
-
-    {error || review.lastError ? <div className="banner design-studio-banner" role="alert">
-      <span>{error ?? review.lastError}</span>
-      {review.lastError && !active ? <button className="btn tiny" disabled={busy} onClick={() => void retryDiscovery()}>Try again</button> : null}
-    </div> : null}
-
-    <div className="design-studio-tabs" role="tablist" aria-label="Design view">
-      <button role="tab" aria-selected={tab === "conversation"} data-active={tab === "conversation"} onClick={() => setTab("conversation")}>
-        <I.IconChat size={13} /> Conversation
-        {active ? <span className="dot" /> : null}
-      </button>
-      <button role="tab" aria-selected={tab === "designs"} data-active={tab === "designs"} onClick={() => setTab("designs")}>
-        <I.IconImage size={13} /> Designs <span className="count">{designCount || latestSpec ? designCount || 1 : 0}</span>
-      </button>
-      <span className="grow" />
-      <span className="hint">{tab === "conversation" ? "Talk it through; the agent turns each reply into a reviewable output." : "Compare the options, reference an earlier set in chat, or pick one to hand off."}</span>
-    </div>
-
-    <div className="design-studio-body">
-      {tab === "conversation" ? <section className="design-chat" aria-label="Design conversation">
-        <div className="design-chat-scroll" ref={scrollRef}>
-          {!conversation.length && !active ? <div className="design-chat-welcome">
-            <I.IconSparkles size={24} />
-            <h2>Start with the problem, not the pixels.</h2>
-            <p>The design agent will work out the brief, challenge its own assumptions and come back with four visual designs. Answer its questions here whenever something is unclear.</p>
-            <button className="btn primary" disabled={busy} onClick={() => void startDiscovery()}><I.IconPlay size={12} /> Start discovery</button>
-          </div> : null}
-          {conversation.map(entry => <ConversationEntry key={entry.id} entry={entry} onOpenDesigns={() => setTab("designs")} />)}
-          {active ? <div className="design-chat-row" role="status">
-            <span className="design-chat-avatar"><I.IconRunning size={13} /></span>
-            <div className="design-chat-bubble design-chat-bubble-active">
-              <span className="design-chat-author">Design agent · {DESIGN_STAGE_LABELS[active.stage]}</span>
-              <p>{active.status === "queued" ? "Waiting for a design runtime…" : active.progress || "Working on the next output…"}</p>
-              <span className="design-chat-typing" aria-hidden="true"><i /><i /><i /></span>
+  return <div className="design-room" ref={roomRef}
+    style={{ gridTemplateColumns: `minmax(0, 1fr) var(--splitter-width) ${safeCanvasWidth}px` }}>
+    <section className="design-conversation" id="design-conversation">
+      <header className="detail-head">
+        <div className="detail-title-row">
+          <div className="grow">
+            <div className="detail-title">{review.title.replace(/^Design:\s*/, "")}</div>
+            <div className="detail-sub">
+              <span className={`pill ${handedOff ? "done" : review.status === "blocked" ? "failed" : pendingGate === "g2" ? "in_review" : "in_progress"}`}>
+                {handedOff ? "Ready for engineering" : pendingGate === "g2" ? "Pick a design" : active ? "Designing" : review.status === "blocked" ? "Blocked" : "Discovery"}
+              </span>
+              <span>{modeLabel}</span>
+              {review.designForTaskTitle ? <span>For “{review.designForTaskTitle}”</span> : null}
+              <span>{relativeTime(review.updatedAt)}</span>
+              {ticket ? <>
+                <select aria-label="Design ticket status" value={ticket.status} onChange={event => void store.reorderProjectTask(ticket.id, event.target.value as typeof ticket.status)}>{PROJECT_TASK_STATUSES.map(status => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}</select>
+                <button className="btn tiny" onClick={() => store.set({ projectTaskEditId: ticket.id })}>Edit ticket</button>
+              </> : null}
             </div>
-          </div> : null}
-          {pendingGate === "g1" && !active ? <div className="design-chat-next">
-            <p>The brief is ready. Continue to the critique and the four designs when you are happy with it.</p>
-            <button className="btn primary" disabled={busy} onClick={() => void startDiscovery()}>Approve brief & continue</button>
-          </div> : null}
-          {pendingGate === "g3" && latestSpec && !active ? <div className="design-chat-next">
-            <p>This design is ready to hand off with the pinned spec v{latestSpec.version}.</p>
-            <button className="btn primary" disabled={busy} onClick={() => void runAction("design.gate.decide", {
-              reviewId, gate: "g3", decision: "approved", versionId: latestSpec.id, note: feedback || "Approved in the studio.",
-            })}>Approve & hand off <I.IconArrowRight size={11} /></button>
-          </div> : null}
-          {!active && !conversation.length ? <div className="design-chat-welcome design-chat-welcome-compact">
-            <p>Send the agent a note to begin, or start discovery with its default read of the brief.</p>
-          </div> : null}
+            <div className="design-flow-stages" aria-label="Design phases">
+              {DESIGN_PHASES.map((item, index) => <span key={item} className="design-flow-stage-wrap">
+                {index > 0 ? <span className="design-flow-stage-line" aria-hidden="true" /> : null}
+                <button className="design-flow-stage" data-active={currentPhase === item}
+                  data-done={DESIGN_PHASES.indexOf(currentPhase) > index}
+                  aria-current={currentPhase === item ? "step" : undefined}
+                  onClick={() => openStage(item)}>
+                  <b>{DESIGN_PHASES.indexOf(currentPhase) > index ? <I.IconCheck size={7} /> : index + 1}</b>
+                  {DESIGN_PHASE_LABELS[item]}
+                </button>
+              </span>)}
+            </div>
+          </div>
+          <div className="design-head-actions">
+            {review.designForTaskId ? <button className="btn tiny" onClick={() => store.openProjectTask(review.designForTaskId!)}>Feature ticket <I.IconArrowRight size={11} /></button> : null}
+            {review.handoffProjectTaskId ? <button className="btn tiny" onClick={() => store.openProjectTask(review.handoffProjectTaskId!)}>Implementation ticket <I.IconArrowRight size={11} /></button> : null}
+          </div>
         </div>
-      </section> : <section className="design-gallery" aria-label="Design options">
+        <nav className="tabs-strip design-tabs" aria-label="Design view">
+          <button role="tab" aria-selected={tab === "conversation"} data-active={tab === "conversation"} onClick={() => setTab("conversation")}>
+            Conversation {active ? <span className="dot" /> : null}
+          </button>
+          <button role="tab" aria-selected={tab === "history"} data-active={tab === "history"} onClick={() => setTab("history")}>History</button>
+          <span className="grow" />
+          <span className="hint">Canvas pinned right</span>
+        </nav>
+      </header>
+
+      {error || review.lastError ? <div className="banner design-studio-banner" role="alert">
+        <span>{error ?? review.lastError}</span>
+        {review.lastError && !active ? <button className="btn tiny" disabled={busy} onClick={() => void retryDiscovery()}>Try again</button> : null}
+      </div> : null}
+
+      {tab === "history" ? <div className="design-history" aria-label="Design history">
+        <p className="hint">Every reviewed output stays here. A new direction set replaces the options in the canvas; it never rewrites this history.</p>
+        <div className="design-history-list">
+          {[...review.versions].reverse().map(version => <button key={version.id} className="design-history-row"
+            aria-pressed={version.id === shownDirections?.id}
+            onClick={() => {
+              if (version.stage === "directions") { setEarlierSetId(version.id); setCanvasTab("options"); }
+              else if (version.stage === "spec") setCanvasTab("spec");
+              else setCanvasTab("brief");
+            }}>
+            <span className="design-history-stage">{DESIGN_STAGE_LABELS[version.stage]}</span>
+            <span className="design-history-main">
+              <strong>v{version.version} · {version.artifact.title}</strong>
+              <span>{relativeTime(version.createdAt)} · {version.status}{version.harness ? ` · ${version.harness}` : ""}</span>
+            </span>
+            <I.IconChevronRight size={11} />
+          </button>)}
+          {!review.versions.length ? <p className="empty-note">No stage has run yet. Start discovery from the Conversation tab.</p> : null}
+        </div>
+        {review.gates.length ? <section className="design-history-gates">
+          <span className="section-title">Gate decisions</span>
+          {review.gates.map(decision => <div key={decision.id} className="design-history-gate">
+            <strong>{decision.gate.toUpperCase()} {decision.decision}</strong>
+            <span>{relativeTime(decision.createdAt)}</span>
+            {decision.directionId ? <span className="tag">{decision.directionId}</span> : null}
+            {decision.note ? <p>{decision.note}</p> : null}
+          </div>)}
+        </section> : null}
+      </div> : <div className="design-transcript" ref={scrollRef} aria-label="Design conversation">
+        {!conversation.length && !active ? <div className="design-welcome">
+          <I.IconSparkles size={24} />
+          <h2>Start with the problem, not the pixels.</h2>
+          <p>The design agent will work out the brief, challenge its own assumptions and come back with four visual designs. Answer its questions here whenever something is unclear.</p>
+          <button className="btn primary" disabled={busy} onClick={() => void startDiscovery()}><I.IconPlay size={12} /> Start discovery</button>
+        </div> : null}
+        {conversation.map(entry => <ConversationEntry key={entry.id} entry={entry} onOpenCanvas={() => setCanvasTab("options")} />)}
+        {active ? <div className="planning-agent-message design-agent-message" role="status">
+          <span className="planning-message-label">DESIGN AGENT · {DESIGN_STAGE_LABELS[active.stage].toUpperCase()}</span>
+          <div className="design-agent-text">{active.status === "queued" ? "Waiting for a design runtime…" : active.progress || "Working on the next output…"}</div>
+          <span className="design-typing" aria-hidden="true"><i /><i /><i /></span>
+        </div> : null}
+        {pendingGate === "g1" && !active ? <div className="design-next-action">
+          <p>The brief is ready. Continue to the critique and the four designs when you are happy with it.</p>
+          <button className="btn primary" disabled={busy} onClick={() => void startDiscovery()}>Approve brief & continue</button>
+        </div> : null}
+        {pendingGate === "g2" && !active ? <div className="design-next-action">
+          <p>The four designs are ready in the canvas. Pick one to pin the spec, or describe what should change to redraw the set.</p>
+          <button className="btn" onClick={() => setCanvasTab("options")}>Open the options</button>
+        </div> : null}
+        {pendingGate === "g3" && latestSpec && !active ? <div className="design-next-action">
+          <p>This design is ready to hand off with the pinned spec v{latestSpec.version}.</p>
+          <button className="btn primary" disabled={busy} onClick={() => void runAction("design.gate.decide", {
+            reviewId, gate: "g3", decision: "approved", versionId: latestSpec.id, note: feedback || "Approved in the workspace.",
+          })}>Approve & hand off <I.IconArrowRight size={11} /></button>
+        </div> : null}
+      </div>}
+
+      <form className="design-composer" onSubmit={event => { event.preventDefault(); void sendMessage(); }}>
+        <textarea ref={composerRef} aria-label="Message the design agent" rows={2} value={feedback}
+          disabled={locked} placeholder={handedOff ? "This design is handed off. Start a new design to keep iterating."
+            : pendingGate === "g2" ? "Want different options? Describe what should change and the agent will redraw all four."
+              : "Reply to the design agent — answer a question, add context or ask for another pass…"}
+          onChange={event => setFeedback(event.target.value)}
+          onKeyDown={event => {
+            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void sendMessage(); }
+          }} />
+        <div className="design-composer-actions">
+          <span className="hint">Design agent · Autopilot · {review.versions.at(-1)?.harness || "project default"}</span>
+          <span className="grow" />
+          <span className="hint">{active ? `${active.status === "queued" ? "Queued" : "Working"} · ${DESIGN_STAGE_LABELS[active.stage]}` : pendingGate === "g2" ? "Feedback replaces the four options" : "⌘↵ to send"}</span>
+          {!review.versions.length ? <button type="button" className="btn" disabled={busy} onClick={() => void startDiscovery()}><I.IconPlay size={12} /> Start discovery</button> : null}
+          <button className="btn primary" disabled={locked || !feedback.trim()} onClick={() => void sendMessage()}><I.IconArrowRight size={12} /> {pendingGate === "g2" ? "Send & redraw" : "Send"}</button>
+        </div>
+      </form>
+    </section>
+
+    <PaneResizer label="Resize design canvas" controls="design-canvas"
+      value={Math.max(0, roomWidth - safeCanvasWidth - 7)}
+      min={Math.max(320, roomWidth - CANVAS_MAX)}
+      max={Math.max(320, roomWidth - CANVAS_MIN)}
+      defaultValue={Math.max(320, roomWidth - CANVAS_DEFAULT)}
+      onChange={value => setCanvas(roomWidth - value - 7)} />
+
+    <aside className="design-canvas" id="design-canvas" aria-label="Design canvas">
+      <header className="design-canvas-head">
+        <div className="design-canvas-title">
+          <strong>Design canvas</strong>
+          <span>{shownDirections ? `Set v${shownDirections.version}` : spec ? `Spec v${spec.version}` : "No designs"} · {designCount || (spec ? 1 : 0)} option{(designCount || (spec ? 1 : 0)) === 1 ? "" : "s"}</span>
+          <span className="design-canvas-live"><i />live</span>
+        </div>
+        <nav className="tabs-strip design-canvas-tabs" aria-label="Canvas view">
+          <button role="tab" aria-selected={canvasTab === "options"} data-active={canvasTab === "options"} onClick={() => setCanvasTab("options")}>Options</button>
+          <button role="tab" aria-selected={canvasTab === "brief"} data-active={canvasTab === "brief"} onClick={() => setCanvasTab("brief")}>Brief</button>
+          <button role="tab" aria-selected={canvasTab === "spec"} data-active={canvasTab === "spec"} onClick={() => setCanvasTab("spec")}>Spec</button>
+        </nav>
+      </header>
+
+      <div className="design-canvas-body">
         {handedOff ? <div className="design-handoff-banner">
           <I.IconCheck size={14} />
           <div><strong>Handed off.</strong> {review.pinnedSpec ? `Pinned ${review.pinnedSpec.artifact.title} (v${review.pinnedSpec.version}).` : "The chosen design is pinned to the implementation ticket."} The design ticket is done; engineering starts separately.</div>
-          {review.handoffProjectTaskId ? <button className="btn tiny" onClick={() => store.openProjectTask(review.handoffProjectTaskId!)}>Open implementation ticket</button> : null}
+          {review.handoffProjectTaskId ? <button className="btn tiny" onClick={() => store.openProjectTask(review.handoffProjectTaskId!)}>Open ticket</button> : null}
         </div> : null}
 
-        {shownDirections ? <>
-          <div className="design-gallery-head">
-            <div>
-              <span className="section-title">Design options</span>
-              <p className="hint">{handedOff ? "The chosen design is pinned. Earlier sets stay available for reference." : currentSet ? "Four visual directions. Pick one to hand it to engineering." : "You are looking at an earlier set. Reference it in chat or return to the latest options."}</p>
-            </div>
-            <span className="grow" />
-            {showEarlier ? <button className="btn tiny" onClick={() => setEarlierSetId("")}>Back to latest</button> : null}
-            {directionVersions.length > 1 ? <select aria-label="Design set version" value={shownDirections.id} onChange={event => setEarlierSetId(event.target.value)}>
-              {[...directionVersions].reverse().map(version => <option key={version.id} value={version.id}>v{version.version} · {version.status}{version.id === latestDirections?.id ? " · latest" : ""}</option>)}
-            </select> : null}
+        {canvasTab === "brief" ? <div className="design-canvas-doc">
+          <Markdown text={review.brief} />
+        </div> : canvasTab === "spec" ? (spec ? <div className="design-canvas-doc">
+          <div className="design-canvas-doc-head">
+            <strong>{spec.artifact.title}</strong>
+            <span>v{spec.version} · {spec.status}{spec.approvedAt ? ` · ${relativeTime(spec.approvedAt)}` : ""}</span>
           </div>
-          <div className="design-option-grid" data-count={Math.max(options.length, 1)}>
-            {options.map((option, index) => <DesignOptionCard key={option.id} option={option} index={index}
+          {spec.artifact.format === "html"
+            ? <iframe referrerPolicy="no-referrer" className="design-spec-preview" title={`${spec.artifact.title} preview`} sandbox="allow-scripts" srcDoc={previewDocument(spec.artifact.body)} />
+            : <Markdown text={spec.artifact.body} />}
+          {spec.artifact.annotations?.length ? <div className="design-annotations"><span className="section-title">Annotations</span><ul>
+            {spec.artifact.annotations.map(annotation => <li key={annotation.id}><strong>{annotation.id} · {annotation.target}</strong><span>{annotation.note}</span></li>)}
+          </ul></div> : null}
+        </div> : <div className="design-canvas-empty">
+          <I.IconImage size={24} />
+          <h2>No spec yet</h2>
+          <p>Choosing an option pins its spec here. The canvas keeps the brief and the options one click away while you talk it through.</p>
+        </div>) : shownDirections ? <>
+          <p className="design-canvas-note"><I.IconSparkles size={11} /> Four materially different directions. Choose one, or ask the agent for a fresh set.</p>
+          <div className="design-canvas-grid">
+            {options.map((option, index) => <CanvasOption key={option.id} option={option} index={index}
               chosen={chosenId === option.id} canPick={canPick} handedOff={handedOff} busy={busy}
               onPick={() => void pick(option)} onReference={() => referenceInChat(option)} />)}
           </div>
-          {options.length < 4 ? <p className="hint design-gallery-note">This set has {options.length} option{options.length === 1 ? "" : "s"}; the default workflow asks the agent for four. Sending feedback regenerates a full set.</p> : null}
-          <div className="design-gallery-meta">
-            <span>Set v{shownDirections.version} · {relativeTime(shownDirections.createdAt)} · {shownDirections.harness || "built-in"}</span>
-          </div>
-          {directionVersions.length > 1 ? <section className="design-iteration-list">
-            <div className="design-review-panel-head"><span>Earlier design sets</span><span className="count">{directionVersions.length}</span></div>
-            <div className="design-iteration-rows">
-              {[...directionVersions].reverse().map(version => <button key={version.id} className="design-iteration-row" aria-pressed={version.id === shownDirections.id}
-                onClick={() => setEarlierSetId(version.id)}>
-                <span>Set {version.version} <span className="faint">· {relativeTime(version.createdAt)}</span></span>
-                <span className="design-iteration-names">{(version.artifact.options ?? version.artifact.directions ?? []).map(item => item.name).join(" · ")}</span>
-                <span className={`tag ${version.status === "approved" ? "green" : "muted"}`}>{version.id === latestDirections?.id ? "latest" : version.status}</span>
-              </button>)}
+          {options.length < 4 ? <p className="hint design-canvas-note-text">This set has {options.length} option{options.length === 1 ? "" : "s"}; the default workflow asks the agent for four. Sending feedback regenerates a full set.</p> : null}
+          {directionVersions.length > 1 ? <section className="design-earlier-sets">
+            <div className="design-earlier-head"><span>Earlier sets</span><span className="count">{directionVersions.length}</span><span className="grow" />
+              {showEarlier ? <button className="btn tiny" onClick={() => setEarlierSetId("")}>Back to latest</button> : null}
             </div>
+            {[...directionVersions].reverse().map(version => <button key={version.id} className="design-set-row" aria-pressed={version.id === shownDirections.id}
+              onClick={() => setEarlierSetId(version.id)}>
+              <span className="design-set-version">Set v{version.version}</span>
+              <span className="design-set-names">{(version.artifact.options ?? version.artifact.directions ?? []).map(item => item.name).join(" · ")}</span>
+              <span className={`tag ${version.status === "approved" ? "green" : "muted"}`}>{version.id === latestDirections?.id ? "latest" : "superseded"}</span>
+            </button>)}
+            <p className="design-canvas-note-text">Each set is pinned to the brief version it followed. Feedback replaces the four options; it never edits them.</p>
           </section> : null}
-        </> : latestSpec ? <div className="design-current-output">
-          <div className="design-gallery-head"><div><span className="section-title">Current design output</span><p className="hint">This review predates the four-option gallery; its latest output is shown here.</p></div></div>
-          {latestSpec.artifact.format === "html" ? <iframe referrerPolicy="no-referrer" className="design-option-preview design-current-preview"
-            title={`${latestSpec.artifact.title} preview`} sandbox="allow-scripts" srcDoc={previewDocument(latestSpec.artifact.body)} />
-            : <div className="design-option-text"><Markdown text={latestSpec.artifact.body} /></div>}
-          {latestSpec.artifact.annotations?.length ? <div className="design-annotations"><span className="section-title">Annotations</span><ul>
-            {latestSpec.artifact.annotations.map(annotation => <li key={annotation.id}><strong>{annotation.id} · {annotation.target}</strong><span>{annotation.note}</span></li>)}
-          </ul></div> : null}
-        </div> : <div className="design-gallery-empty">
-          <I.IconImage size={26} />
+          <section className="design-whatnext">
+            <span className="sets-label">If you choose</span>
+            <ol>
+              <li><b>G2</b> records the option against this set</li>
+              <li>The spec compiles from the chosen HTML and pins</li>
+              <li>The feature ticket gets the spec — no worker starts</li>
+            </ol>
+          </section>
+        </> : spec ? <div className="design-canvas-doc">
+          <div className="design-canvas-doc-head"><strong>{spec.artifact.title}</strong><span>v{spec.version} · {spec.status}</span></div>
+          {spec.artifact.format === "html" ? <iframe referrerPolicy="no-referrer" className="design-spec-preview" title={`${spec.artifact.title} preview`} sandbox="allow-scripts" srcDoc={previewDocument(spec.artifact.body)} /> : <Markdown text={spec.artifact.body} />}
+        </div> : <div className="design-canvas-empty">
+          <I.IconImage size={24} />
           <h2>{active ? "The agent is drawing the options" : "No designs yet"}</h2>
           <p>{active ? "Four visual directions will appear here when the agent finishes. You can keep talking in Conversation meanwhile." : "Start discovery and the agent will work out the brief, challenge it and come back with four visual designs."}</p>
           {!active ? <button className="btn primary" disabled={busy} onClick={() => void startDiscovery()}><I.IconPlay size={12} /> Start discovery</button> : null}
         </div>}
-      </section>}
-    </div>
-
-    <footer className="design-composer">
-      <textarea ref={composerRef} aria-label="Message the design agent" rows={2} value={feedback}
-        disabled={locked} placeholder={handedOff ? "This design is handed off. Start a new design to keep iterating."
-          : pendingGate === "g2" ? "Want different options? Describe what should change and the agent will redraw all four."
-            : "Reply to the design agent — answer a question, add context or ask for another pass…"}
-        onChange={event => setFeedback(event.target.value)}
-        onKeyDown={event => {
-          if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void sendMessage(); }
-        }} />
-      <div className="design-composer-actions">
-        <span className="hint">{active ? `${active.status === "queued" ? "Queued" : "Working"} · ${DESIGN_STAGE_LABELS[active.stage]}` : pendingGate === "g2" ? "Feedback replaces the four options" : "⌘↵ to send"}</span>
-        <span className="grow" />
-        {!review.versions.length ? <button className="btn" disabled={busy} onClick={() => void startDiscovery()}><I.IconPlay size={12} /> Start discovery</button> : null}
-        <button className="btn primary" disabled={locked || !feedback.trim()} onClick={() => void sendMessage()}><I.IconArrowRight size={12} /> {pendingGate === "g2" ? "Send & redraw" : "Send"}</button>
       </div>
-    </footer>
+
+      <footer className="design-canvas-foot">
+        <span>{handedOff ? "Spec pinned · engineering starts separately" : "Picking pins the spec · no worker starts"}</span>
+        <button className="btn tiny" disabled={!options.length} onClick={() => setGalleryOpen(true)}>Open gallery</button>
+      </footer>
+    </aside>
+
+    {galleryOpen ? <div className="design-gallery-overlay" role="dialog" aria-modal="true" aria-label="Design gallery">
+      <header className="design-gallery-overlay-head">
+        <div>
+          <strong>Design options</strong>
+          <span className="hint">{showEarlier ? "Earlier set — reference it in chat or return to the latest options." : "Four visual directions. Pick one to pin the spec."}</span>
+        </div>
+        <span className="grow" />
+        {directionVersions.length > 1 ? <select aria-label="Design set version" value={shownDirections?.id ?? ""} onChange={event => setEarlierSetId(event.target.value === latestDirections?.id ? "" : event.target.value)}>
+          {[...directionVersions].reverse().map(version => <option key={version.id} value={version.id}>v{version.version} · {version.status}{version.id === latestDirections?.id ? " · latest" : ""}</option>)}
+        </select> : null}
+        <button className="icon-btn" aria-label="Close gallery" onClick={() => setGalleryOpen(false)}>×</button>
+      </header>
+      <div className="design-gallery-overlay-body">
+        <div className="design-option-grid" data-count={Math.max(options.length, 1)}>
+          {options.map((option, index) => <DesignOptionCard key={option.id} option={option} index={index}
+            chosen={chosenId === option.id} canPick={canPick} handedOff={handedOff} busy={busy}
+            onPick={() => void pick(option)} onReference={() => referenceInChat(option)} />)}
+        </div>
+        {shownDirections ? <div className="design-gallery-meta">Set v{shownDirections.version} · {relativeTime(shownDirections.createdAt)} · {shownDirections.harness || "built-in"}</div> : null}
+      </div>
+    </div> : null}
   </div>;
 }
