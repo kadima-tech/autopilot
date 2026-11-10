@@ -242,6 +242,34 @@ export class PlanningService {
     if (!c) throw new Error("Conversation not found");
     return c;
   }
+  /**
+   * The visible approval surface for external proposals.
+   *
+   * An MCP call has no PM turn, so its proposal cannot pretend to be a chat
+   * message. One "External agents" conversation per project holds those
+   * proposals and renders them through the same ActionList as a PM proposal.
+   * It is planning state only: it never leases a harness, so there is no way
+   * to send a message to an external client through it.
+   */
+  private async externalConversation(projectId: string) {
+    const existing = await this.db.one<Row>(
+      `select * from planning_conversations where project_id=$1 and kind='mcp'`,
+      [projectId],
+    );
+    if (existing) return existing;
+    const id = newId("pconv");
+    await this.db.rows(
+      `insert into planning_conversations(id,project_id,title,kind) values($1,$2,'External agents','mcp')
+       on conflict do nothing`,
+      [id, projectId],
+    );
+    const created = await this.db.one<Row>(
+      `select * from planning_conversations where project_id=$1 and kind='mcp'`,
+      [projectId],
+    );
+    if (!created) throw new Error("Could not create the external agent approval conversation.");
+    return created;
+  }
   async settings(projectId: string): Promise<PlanningSettings> {
     const p = await this.db.one<Row>(`select configuration from projects where id=$1`, [projectId]);
     if (!p) throw new Error("Project not found");
@@ -257,7 +285,7 @@ export class PlanningService {
   }
   async list(projectId: string) {
     if (!(await this.db.one(`select id from projects where id=$1`, [projectId]))) throw new Error("Project not found");
-    return (await this.db.rows<Row>(`select * from planning_conversations where project_id=$1 order by updated_at desc,id`, [projectId])).map(c => ({ id:c.id,projectId:c.project_id,title:c.title,updatedAt:toIso(c.updated_at)! }));
+    return (await this.db.rows<Row>(`select * from planning_conversations where project_id=$1 order by updated_at desc,id`, [projectId])).map(c => ({ id:c.id,projectId:c.project_id,title:c.title,updatedAt:toIso(c.updated_at)!,kind:c.kind==="mcp"?"mcp" as const:"pm" as const }));
   }
   async create(projectId: string, title = "Project manager") {
     await this.settings(projectId);
@@ -283,11 +311,14 @@ export class PlanningService {
     const actions = await this.db.rows<Row>(`select * from planning_actions where conversation_id=$1 order by (status='pending') desc,created_at desc,id limit 300`,[id]);
     const refinements = await listRefinementSessions(this.db, String(c.project_id), id);
     const turn = await this.db.one<Row>(`select id,status,adapter,error from planning_turns where conversation_id=$1 order by created_at desc,id desc limit 1`,[id]);
-    return {plan:await this.plan(c.project_id),hasMoreEvents,conversation:{id,projectId:c.project_id,title:c.title,updatedAt:toIso(c.updated_at)!}, events:events.map(e=>({seq:Number(e.seq),turnId:e.turn_id,type:e.type,payload:object(e.payload),createdAt:toIso(e.created_at)!})),actions:actions.map(a=>({id:a.id,conversationId:id,action:object(a.action),reason:a.reason,status:a.status,result:a.result?object(a.result):null,createdAt:toIso(a.created_at)!})),refinements,turn:turn as PlanningDetail["turn"],settings:await this.settings(c.project_id)};
+    return {plan:await this.plan(c.project_id),hasMoreEvents,conversation:{id,projectId:c.project_id,title:c.title,updatedAt:toIso(c.updated_at)!,kind:c.kind==="mcp"?"mcp" as const:"pm" as const}, events:events.map(e=>({seq:Number(e.seq),turnId:e.turn_id,type:e.type,payload:object(e.payload),createdAt:toIso(e.created_at)!})),actions:actions.map(a=>({id:a.id,conversationId:id,action:object(a.action),reason:a.reason,status:a.status,result:a.result?object(a.result):null,createdAt:toIso(a.created_at)!,actor:a.actor_id?{kind:a.actor_kind==="mcp"?"mcp" as const:"system" as const,id:String(a.actor_id),name:String(a.actor_name??a.actor_id)}:null})),refinements,turn:turn as PlanningDetail["turn"],settings:await this.settings(c.project_id)};
   }
   async message(id: string, input: unknown) {
     const body = messageSchema.parse(input);
     const c = await this.conversation(id);
+    if (c.kind === "mcp") {
+      throw new Error("This conversation records external proposals and cannot host a project-manager turn.");
+    }
     const existing = await this.db.one<Row>(`select id from planning_turns where conversation_id=$1 and request_key=$2`,[id,body.requestId]);
     if (existing) return {turnId:existing.id};
     const config = await this.settings(c.project_id);
@@ -496,6 +527,158 @@ export class PlanningService {
       this.changed(t.project_id, c.id);
       return { ok: true, result: { actionId, status: automatic ? (outcome?.ok ? "applied" : "failed") : "pending", outcome, message: automatic ? "Action result is in outcome." : "Waiting for human approval; no change applied." } };
     });
+  }
+  /**
+   * An external MCP client's request to start eligible work.
+   *
+   * This deliberately reuses the PM delegation ledger and its application
+   * path. Delegate autonomy may apply the proposal immediately; Review and
+   * Board leave it pending for a human in the project's External agents
+   * conversation. There is no separate MCP start path and no new privilege:
+   * the existing task/worker limit, active-work, stale-version and design
+   * checks stay exactly where they are.
+   */
+  async proposeExternalWork(input: {
+    projectId: string;
+    clientId: string;
+    clientName: string;
+    taskId: string;
+    objective: string;
+    risk: "low" | "medium" | "high" | "critical";
+    reason: string;
+    requestKey: string;
+  }) {
+    return this.serializeProposal(async () => {
+      const project = await this.db.one<Row>(`select id from projects where id=$1`, [input.projectId]);
+      if (!project) throw new Error("Unknown project");
+      const task = await this.taskInProject(input.taskId, input.projectId);
+      if (String(task.status) === "cancelled" || String(task.status) === "done") {
+        throw new Error("Reopen this ticket before starting a worker.");
+      }
+      const c = await this.externalConversation(input.projectId);
+      const requestKey = `mcp:${input.clientId}:${input.requestKey}`.slice(0, 240);
+      const existing = await this.db.one<Row>(
+        `select id,status,result from planning_actions where conversation_id=$1 and request_key=$2`,
+        [c.id, requestKey],
+      );
+      if (existing) return this.externalProposalResult(existing);
+
+      await this.reconcileDelegations(input.projectId);
+      if (await this.taskHasActiveWork(String(task.id))) throw new Error(ALREADY_STARTED);
+
+      const action: PlanningActionInput = {
+        kind: "delegate",
+        taskId: String(task.id),
+        objective: input.objective,
+        risk: input.risk,
+      };
+      const turnId = newId("pturn");
+      await this.db.rows(
+        `insert into planning_turns(id,conversation_id,request_key,status,adapter,model,finished_at)
+         values($1,$2,$3,'completed','mcp','mcp',now()) on conflict (conversation_id,request_key) do nothing`,
+        [turnId, c.id, requestKey],
+      );
+      const turn = await this.db.one<Row>(
+        `select id from planning_turns where conversation_id=$1 and request_key=$2`,
+        [c.id, requestKey],
+      );
+      if (!turn) throw new Error("Could not record the external work request.");
+
+      await this.supersedeTaskDelegates(String(task.id), SUPERSEDED_BY_NEWER);
+      const actionId = newId("paction");
+      await this.db.rows(
+        `insert into planning_actions
+           (id,conversation_id,turn_id,request_key,action,reason,expected_updated_at,project_task_id,actor_kind,actor_id,actor_name)
+         values($1,$2,$3,$4,$5::jsonb,$6,$7,$8,'mcp',$9,$10)
+         on conflict (conversation_id,request_key) do nothing`,
+        [
+          actionId,
+          c.id,
+          turn.id,
+          requestKey,
+          JSON.stringify(action),
+          input.reason,
+          task.updated_at,
+          task.id,
+          input.clientId,
+          input.clientName,
+        ],
+      );
+      const row = await this.db.one<Row>(
+        `select id,status,result from planning_actions where conversation_id=$1 and request_key=$2`,
+        [c.id, requestKey],
+      );
+      if (!row) throw new Error("Could not record the external work proposal.");
+      if (String(row.id) === actionId) {
+        await this.event(c, turn.id, "action.proposed", {
+          actionId,
+          reason: input.reason,
+          action,
+          actor: { kind: "mcp", id: input.clientId, name: input.clientName },
+        });
+      }
+
+      const settings = await this.settings(input.projectId);
+      const automatic = settings.autonomy === "delegate";
+      let outcome: { ok: boolean; error?: string; result?: unknown } | null = null;
+      if (automatic) {
+        try {
+          outcome = await this.applyAction(String(row.id));
+        } catch (err) {
+          // The shared apply path refuses before claiming the row when a
+          // worker limit, active worker or stale version blocks the start.
+          // Resolve the external proposal too, so it does not remain a live
+          // card that could never start work.
+          const message = err instanceof Error ? err.message : String(err);
+          await this.db.rows(
+            `update planning_actions set status='failed',result=$2::jsonb where id=$1 and status='pending'`,
+            [row.id, JSON.stringify({ ok: false, error: message })],
+          );
+          await this.event(c, turn.id, "action.result", {
+            actionId: row.id,
+            action,
+            reason: input.reason,
+            ok: false,
+            error: message,
+            actor: { kind: "mcp", id: input.clientId, name: input.clientName },
+          });
+          this.changed(input.projectId, String(c.id));
+          throw err;
+        }
+      }
+      if (!automatic) {
+        await this.event(c, turn.id, "panel.focus", {
+          panel: "decision",
+          actionId: row.id,
+          reason: input.reason,
+        });
+      }
+      this.changed(input.projectId, String(c.id));
+      const current = await this.db.one<Row>(
+        `select id,status,result from planning_actions where id=$1`,
+        [row.id],
+      );
+      return this.externalProposalResult(current ?? row, outcome);
+    });
+  }
+  private externalProposalResult(
+    row: Row,
+    outcome?: { ok: boolean; error?: string; result?: unknown } | null,
+  ) {
+    const status = String(row.status ?? "pending");
+    const stored = row.result ? object(row.result) : null;
+    const error = outcome?.error ?? (typeof stored?.error === "string" ? stored.error : undefined);
+    return {
+      actionId: String(row.id),
+      status,
+      outcome: outcome ?? stored,
+      message:
+        status === "pending"
+          ? "Waiting for human approval; no change applied."
+          : status === "applied"
+            ? "The existing autonomy rules applied this proposal and started eligible work."
+            : error ?? "The existing autonomy or eligibility rules refused this proposal.",
+    };
   }
   /**
    * The PM's capture tool: file one or many raw notes into the existing store.
@@ -962,10 +1145,18 @@ export class PlanningService {
           : {type:"projectNote.refineCreate",payload:{projectId:a.project_id,noteId:action.noteId,proposalId:id,title:action.title,outcome:action.outcome,boundaries:action.boundaries,acceptanceCriteria:action.acceptanceCriteria,status:action.status}};
       }
       else {const settings=await this.settings(a.project_id);command={type:"task.create",payload:{adapter:settings.workerAdapter,model:settings.workerModel,projectId:a.project_id,projectTaskId:action.taskId,repoId:action.repoId,title:task!.title,objective:action.objective,risk:action.risk}};}
-      const result=await this.commands.execute(command,`planning:${a.conversation_id}`);
+      // An MCP-originated proposal keeps its named client as the actor. A PM
+      // proposal uses the conversation actor it always had. The approval path
+      // is unchanged; this only preserves provenance on the resulting events.
+      const commandActor = a.actor_id
+        ? String(a.actor_kind) === "mcp"
+          ? `mcp:${a.actor_id}`
+          : String(a.actor_id)
+        : `planning:${a.conversation_id}`;
+      const result=await this.commands.execute(command,commandActor);
       await this.db.rows(`update planning_actions set status=$2,result=$3::jsonb where id=$1`,[id,result.ok?"applied":"failed",JSON.stringify(result)]);
       const c=await this.conversation(a.conversation_id);
-      await this.event(c,a.turn_id,"action.result",{actionId:id,action,reason:a.reason,...result});
+      await this.event(c,a.turn_id,"action.result",{actionId:id,action,reason:a.reason,...result,...(a.actor_id?{actor:{kind:a.actor_kind??"system",id:String(a.actor_id),name:String(a.actor_name??a.actor_id)}}:{})});
       // Even if an older build missed supersession at proposal time, the first
       // successful start makes every sibling proposal dead.
       if(action.kind==="delegate" && result.ok) await this.supersedeTaskDelegates(action.taskId, ALREADY_STARTED);

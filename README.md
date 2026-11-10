@@ -368,6 +368,24 @@ Planning tasks carry `external_source`, `external_id`, `external_identifier`,
 `external_number` and `external_url`. Those columns are intentionally on the same row as
 local tasks, so a tracker sync adopts an existing task instead of creating a parallel one.
 
+## External MCP clients
+
+The project **Agents** tab creates named MCP clients, grants each one a scope per
+project, and revokes or rotates a token without disturbing other clients. An
+authenticated client discovers six tools: `list_projects`, `read_project`,
+`list_tickets`, `read_ticket`, `create_note` and `propose_work`. Each tool states
+the scope it requires; reads use the same project/ticket read models as the PM,
+notes land in the existing project-note store attributed to the client, and a
+work proposal goes through the same delegation and autonomy rules as the PM.
+Review and Board leave a proposal for a human; Delegate may start it through the
+normal gate. The endpoint is `POST /api/mcp` with a bearer token and has no
+anonymous mode.
+
+MCP is a scoped project/ticket surface, not raw database access, a second sync
+path or a replacement for the GitHub integration. See
+[docs/mcp.md](docs/mcp.md) for the tool table, token model, audit fields,
+revocation and the non-goals.
+
 ## Tracker integrations
 
 ### Linear
@@ -971,8 +989,10 @@ Honest list, so nothing here is mistaken for finished work.
   requests and excluded labels, and caps one pass at 1,000 issues by default.
   Board movement is explicit: moving to *In Progress* claims the ticket and starts
   one agent, and external moves never start work.
-* **No previews, MCP, or mobile.** Deliberately deferred — see
+* **No previews or mobile.** Deliberately deferred — see
   [docs/architecture/00-core-components.md](docs/architecture/00-core-components.md).
+  MCP ships as the narrow project/ticket surface described above; it does not
+  expose the full REST API, a model gateway or tracker sync.
 * **Concurrency is per-runtime capacity, not a queue.** A runtime advertises
   `maxConcurrent` (default 4, override with `AUTOPILOT_MAX_CONCURRENT_RUNS`), and the
   dispatcher fills every free slot. Runs on the *same* workstream still serialise — they
