@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { parseCommand } from "@autopilot/contracts";
+import { PROJECT_NOTE_STATUSES, parseCommand } from "@autopilot/contracts";
 import type { Db } from "./db";
 import { toIso } from "./db";
 import type { AppUpdater } from "./domain/app-update";
@@ -13,6 +13,10 @@ import {
   loadDesignCapabilities,
   loadDesignReviewView,
 } from "./domain/design-review";
+import {
+  getProjectNoteView,
+  listProjectNoteViews,
+} from "./domain/project-notes";
 import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
 import { GithubOAuthService, parseGithubOAuthSettings } from "./domain/github-oauth";
 import { integrationDriver } from "./domain/integration-providers";
@@ -367,6 +371,52 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     if (!task) return reply.code(404).send({ ok: false, error: "Unknown task" });
     return { task };
   });
+
+  /**
+   * A project's rough notes.
+   *
+   * Search and lifecycle filters run server-side so the collection never has
+   * to ship every note body or read across projects. Archived notes are hidden
+   * by default; the Archived filter opts in explicitly.
+   */
+  app.get(
+    "/api/projects/:projectId/notes",
+    async (
+      req: FastifyRequest<{
+        Params: { projectId: string };
+        Querystring: { status?: string; q?: string; includeArchived?: string };
+      }>,
+      reply,
+    ) => {
+      const project = await db.one<Row>(`select id from projects where id = $1`, [req.params.projectId]);
+      if (!project) return reply.code(404).send({ ok: false, error: "Unknown project" });
+      const requested = req.query.status?.trim();
+      if (requested && !PROJECT_NOTE_STATUSES.includes(requested as any)) {
+        return reply.code(400).send({ ok: false, error: "Unknown note status" });
+      }
+      const includeArchived =
+        req.query.includeArchived === "1" || req.query.includeArchived === "true";
+      return {
+        notes: await listProjectNoteViews(db, req.params.projectId, {
+          ...(requested ? { status: requested as (typeof PROJECT_NOTE_STATUSES)[number] } : {}),
+          query: req.query.q ?? "",
+          includeArchived,
+        }),
+      };
+    },
+  );
+
+  /** One note with its body, scoped to the project in the route. */
+  app.get(
+    "/api/projects/:projectId/notes/:noteId",
+    async (req: FastifyRequest<{ Params: { projectId: string; noteId: string } }>, reply) => {
+      const project = await db.one<Row>(`select id from projects where id = $1`, [req.params.projectId]);
+      if (!project) return reply.code(404).send({ ok: false, error: "Unknown project" });
+      const note = await getProjectNoteView(db, req.params.projectId, req.params.noteId);
+      if (!note) return reply.code(404).send({ ok: false, error: "Unknown note" });
+      return { note };
+    },
+  );
 
   // Conductor's catalog is read on demand, never cached across process starts:
   // the user can keep working in Conductor while Autopilot is open.

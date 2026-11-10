@@ -2,6 +2,8 @@ import type { DesignStageExecution } from "./design-review";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
+  MAX_PROJECT_NOTE_BODY,
+  MAX_PROJECT_NOTE_TITLE,
   MAX_RUN_IMAGES,
   changeRequestNumber,
   changeRequestReadiness,
@@ -64,7 +66,8 @@ import { clearDesignTicket, designWorkStarted, ensureDesignTicket } from "./desi
 import { integrationDriver } from "./integration-providers";
 import { syncProjectIntegrations as syncIntegrationsForProject } from "./integration-sync";
 import { claimLinearTask, parseLinearConfig } from "./linear";
-import { listProjectTaskViews } from "./project-tasks";
+import { getProjectNoteView } from "./project-notes";
+import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
 import {
   deleteProjectIntegration,
   mapProjectIntegrationView,
@@ -217,11 +220,49 @@ export class CommandService {
         }
         case "projectTask.delete": {
           const result = await this.deleteProjectTask(input.payload.taskId);
-          if (result.ok) this.boardChanged();
+          if (result.ok) {
+            this.boardChanged();
+            if (result.result?.noteProjectId) {
+              this.notesChanged(String(result.result.noteProjectId));
+            }
+          }
           return result;
         }
         case "projectTask.assign":
           return await this.assignProjectTask(input.payload);
+        case "projectNote.create": {
+          const result = await this.createProjectNote(input.payload);
+          if (result.ok) this.notesChanged(String(input.payload.projectId));
+          return result;
+        }
+        case "projectNote.update": {
+          const result = await this.updateProjectNote(input.payload, "update");
+          if (result.ok) this.notesChanged(String(input.payload.projectId));
+          return result;
+        }
+        case "projectNote.shape": {
+          const result = await this.updateProjectNote(input.payload, "shape");
+          if (result.ok) this.notesChanged(String(input.payload.projectId));
+          return result;
+        }
+        case "projectNote.archive": {
+          const result = await this.updateProjectNote(input.payload, "archive");
+          if (result.ok) this.notesChanged(String(input.payload.projectId));
+          return result;
+        }
+        case "projectNote.restore": {
+          const result = await this.updateProjectNote(input.payload, "restore");
+          if (result.ok) this.notesChanged(String(input.payload.projectId));
+          return result;
+        }
+        case "projectNote.promote": {
+          const result = await this.promoteProjectNote(input.payload);
+          if (result.ok) {
+            this.notesChanged(String(input.payload.projectId));
+            this.boardChanged();
+          }
+          return result;
+        }
         case "project.integration.save": {
           const result = await this.saveProjectIntegration(input.payload);
           if (result.ok) {
@@ -2230,6 +2271,11 @@ export class CommandService {
     this.store.bus.emit("message", { kind: "projects" });
   }
 
+  /** Note rows are control-plane state; other windows re-read the collection. */
+  private notesChanged(projectId: string) {
+    this.store.bus.emit("message", { kind: "notes", projectId });
+  }
+
   private async nextProjectTaskOrder(status: string): Promise<number> {
     // Priority is a property of the whole board column, not of one project:
     // several projects share a column and a drag must keep its position when a
@@ -2244,6 +2290,238 @@ export class CommandService {
   private async projectTaskResult(taskId: string, projectId: string): Promise<Record<string, unknown>> {
     const tasks = await listProjectTaskViews(this.db, [projectId]);
     return { task: tasks.find((task) => task.id === taskId) ?? null };
+  }
+
+  private noteRevisionConflict(): CommandResult {
+    return {
+      ok: false,
+      error: "This note changed in another window. Reload it to see the latest version.",
+    };
+  }
+
+  private noteLifecycleError(status: string): CommandResult {
+    if (status === "promoted") {
+      return { ok: false, error: "This note was promoted and is read-only. Open its ticket instead." };
+    }
+    if (status === "archived") {
+      return { ok: false, error: "This note is archived. Restore it before editing." };
+    }
+    return { ok: false, error: "This note cannot be changed in its current state." };
+  }
+
+  private async createProjectNote(payload: Record<string, any>): Promise<CommandResult> {
+    const projectId = String(payload.projectId);
+    const project = await this.db.one<Row>(`select id from projects where id = $1`, [projectId]);
+    if (!project) return { ok: false, error: "Unknown project" };
+    const title = String(payload.title ?? "");
+    const body = String(payload.body ?? "");
+    if (!title.trim() && !body.trim()) {
+      return { ok: false, error: "Add a title or some text before saving a note." };
+    }
+    if (title.length > MAX_PROJECT_NOTE_TITLE) {
+      return { ok: false, error: `A note title can be at most ${MAX_PROJECT_NOTE_TITLE} characters.` };
+    }
+    if (body.length > MAX_PROJECT_NOTE_BODY) {
+      return { ok: false, error: `A note body can be at most ${MAX_PROJECT_NOTE_BODY} characters.` };
+    }
+    const noteId = newId("pnote");
+    await this.db.rows(
+      `insert into project_notes (id, project_id, title, body, status)
+       values ($1,$2,$3,$4,'raw')`,
+      [noteId, projectId, title, body],
+    );
+    return {
+      ok: true,
+      result: { noteId, projectId, note: await getProjectNoteView(this.db, projectId, noteId) },
+    };
+  }
+
+  /**
+   * All non-promotion lifecycle writes share one locked read-modify-write.
+   *
+   * The row lock plus the revision/status guard is what stops two windows from
+   * silently overwriting each other or racing a transition.
+   */
+  private async updateProjectNote(
+    payload: Record<string, any>,
+    action: "update" | "shape" | "archive" | "restore",
+  ): Promise<CommandResult> {
+    const projectId = String(payload.projectId);
+    const noteId = String(payload.noteId);
+    const expectedRevision =
+      payload.expectedRevision == null ? null : Number(payload.expectedRevision);
+
+    return await this.db.tx(async (tx) => {
+      const note = await tx.one<Row>(
+        `select * from project_notes where id = $1 and project_id = $2 for update`,
+        [noteId, projectId],
+      );
+      if (!note) return { ok: false, error: "Unknown note" };
+      const status = String(note.status);
+      const revision = Number(note.revision ?? 1);
+      if (expectedRevision != null && expectedRevision !== revision) {
+        return this.noteRevisionConflict();
+      }
+
+      if (action === "update") {
+        if (status !== "raw" && status !== "shaping") return this.noteLifecycleError(status);
+        const title = payload.title === undefined ? String(note.title ?? "") : String(payload.title);
+        const body = payload.body === undefined ? String(note.body ?? "") : String(payload.body);
+        if (!title.trim() && !body.trim()) {
+          return { ok: false, error: "Keep a title or some text in the note." };
+        }
+        if (title.length > MAX_PROJECT_NOTE_TITLE) {
+          return { ok: false, error: `A note title can be at most ${MAX_PROJECT_NOTE_TITLE} characters.` };
+        }
+        if (body.length > MAX_PROJECT_NOTE_BODY) {
+          return { ok: false, error: `A note body can be at most ${MAX_PROJECT_NOTE_BODY} characters.` };
+        }
+        const updated = await tx.rows<Row>(
+          `update project_notes
+              set title = $3, body = $4, revision = revision + 1, updated_at = now()
+            where id = $1 and project_id = $2 and status in ('raw','shaping') and revision = $5
+            returning id`,
+          [noteId, projectId, title, body, revision],
+        );
+        if (updated.length === 0) return this.noteRevisionConflict();
+      } else if (action === "shape") {
+        if (status === "shaping") return { ok: false, error: "This note is already being shaped." };
+        if (status !== "raw") return this.noteLifecycleError(status);
+        if (!String(note.title ?? "").trim()) {
+          return { ok: false, error: "Give the note a title before shaping it." };
+        }
+        const updated = await tx.rows<Row>(
+          `update project_notes
+              set status = 'shaping', revision = revision + 1, updated_at = now()
+            where id = $1 and project_id = $2 and status = 'raw' and revision = $3
+            returning id`,
+          [noteId, projectId, revision],
+        );
+        if (updated.length === 0) return this.noteRevisionConflict();
+      } else if (action === "archive") {
+        if (status !== "raw" && status !== "shaping") return this.noteLifecycleError(status);
+        const updated = await tx.rows<Row>(
+          `update project_notes
+              set status = 'archived', archived_from = $3, archived_at = now(),
+                  revision = revision + 1, updated_at = now()
+            where id = $1 and project_id = $2 and status in ('raw','shaping') and revision = $4
+            returning id`,
+          [noteId, projectId, status, revision],
+        );
+        if (updated.length === 0) return this.noteRevisionConflict();
+      } else {
+        if (status !== "archived") {
+          return { ok: false, error: "Only an archived note can be restored." };
+        }
+        const restored = note.archived_from === "shaping" ? "shaping" : "raw";
+        const updated = await tx.rows<Row>(
+          `update project_notes
+              set status = $3, archived_from = null, archived_at = null,
+                  revision = revision + 1, updated_at = now()
+            where id = $1 and project_id = $2 and status = 'archived' and revision = $4
+            returning id`,
+          [noteId, projectId, restored, revision],
+        );
+        if (updated.length === 0) return this.noteRevisionConflict();
+      }
+
+      return {
+        ok: true,
+        result: {
+          noteId,
+          projectId,
+          note: await getProjectNoteView(tx, projectId, noteId),
+        },
+      };
+    });
+  }
+
+  /**
+   * Promote one shaping note into one new planning task.
+   *
+   * The note row is locked before the insert, so a concurrent second promotion
+   * loses with a conflict instead of creating an orphan ticket. The task insert
+   * and pointer write share this transaction; there is no half-linked state and
+   * no worker, design ticket, run or PM message is created.
+   */
+  private async promoteProjectNote(payload: Record<string, any>): Promise<CommandResult> {
+    const projectId = String(payload.projectId);
+    const noteId = String(payload.noteId);
+    const title = String(payload.title ?? "").trim();
+    const expectedRevision =
+      payload.expectedRevision == null ? null : Number(payload.expectedRevision);
+    const status = payload.status === "planned" ? "planned" : "backlog";
+    if (!title) return { ok: false, error: "A ticket title is required." };
+    if (title.length > MAX_PROJECT_NOTE_TITLE) {
+      return { ok: false, error: `A ticket title can be at most ${MAX_PROJECT_NOTE_TITLE} characters.` };
+    }
+    if (payload.objective !== undefined && String(payload.objective).length > MAX_PROJECT_NOTE_BODY) {
+      return { ok: false, error: `A ticket objective can be at most ${MAX_PROJECT_NOTE_BODY} characters.` };
+    }
+
+    try {
+      const promoted = await this.db.tx(async (tx) => {
+        const note = await tx.one<Row>(
+          `select * from project_notes where id = $1 and project_id = $2 for update`,
+          [noteId, projectId],
+        );
+        if (!note) return { ok: false, error: "Unknown note" } as CommandResult;
+        if (expectedRevision != null && expectedRevision !== Number(note.revision ?? 1)) {
+          return this.noteRevisionConflict();
+        }
+        if (String(note.status) === "promoted") {
+          return { ok: false, error: "This note has already been promoted." } as CommandResult;
+        }
+        if (String(note.status) !== "shaping") {
+          return { ok: false, error: "Only a shaping note can be promoted to a ticket." } as CommandResult;
+        }
+        if (!String(note.title ?? "").trim()) {
+          return { ok: false, error: "Give the note a title before promoting it." } as CommandResult;
+        }
+        const objective = payload.objective === undefined ? String(note.body ?? "") : String(payload.objective);
+        if (objective.length > MAX_PROJECT_NOTE_BODY) {
+          return {
+            ok: false,
+            error: `A ticket objective can be at most ${MAX_PROJECT_NOTE_BODY} characters.`,
+          } as CommandResult;
+        }
+        const order = await tx.one<Row>(
+          `select coalesce(max(sort_order), -1) + 1 as next from project_tasks where status = $1`,
+          [status],
+        );
+        const taskId = newId("ptask");
+        await tx.rows(
+          `insert into project_tasks
+             (id, project_id, title, objective, status, sort_order, kind, needs_design)
+           values ($1,$2,$3,$4,$5,$6,'feature',false)`,
+          [taskId, projectId, title, objective, status, Number(order?.next ?? 0)],
+        );
+        const updated = await tx.rows<Row>(
+          `update project_notes
+              set status = 'promoted', promoted_task_id = $3, promoted_at = now(),
+                  revision = revision + 1, updated_at = now()
+            where id = $1 and project_id = $2 and status = 'shaping'
+            returning id`,
+          [noteId, projectId, taskId],
+        );
+        if (updated.length === 0) {
+          throw new Error("The note changed while it was being promoted.");
+        }
+        return { ok: true, result: { taskId } } as CommandResult;
+      });
+      if (!promoted.ok) return promoted;
+      const taskId = String(promoted.result?.taskId);
+      const [note, task] = await Promise.all([
+        getProjectNoteView(this.db, projectId, noteId),
+        getProjectTaskView(this.db, taskId),
+      ]);
+      return {
+        ok: true,
+        result: { projectId, noteId, taskId, note, task },
+      };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
   }
 
   private async createProjectTask(payload: Record<string, any>): Promise<CommandResult> {
@@ -2328,6 +2606,18 @@ export class CommandService {
     if (projectId !== task.project_id) {
       const project = await this.db.one<Row>(`select id from projects where id = $1`, [projectId]);
       if (!project) return { ok: false, error: "Unknown project" };
+      // A ticket promoted from a note is the note's origin record; moving it
+      // would break the one-project boundary the note and ticket share.
+      const origin = await this.db.one<Row>(
+        `select id from project_notes where promoted_task_id = $1`,
+        [task.id],
+      );
+      if (origin) {
+        return {
+          ok: false,
+          error: "A ticket promoted from a note must stay in the note's project.",
+        };
+      }
     }
 
     const previousStatus = String(task.status);
@@ -2733,13 +3023,38 @@ export class CommandService {
       `select count(*)::int as n from workstreams where project_task_id = $1`,
       [taskId],
     );
+    const origin = await this.db.one<Row>(
+      `select id, project_id from project_notes where promoted_task_id = $1`,
+      [taskId],
+    );
     await this.db.tx(async (tx) => {
       // Deleting the plan must not delete the work already done for it. The
       // workstreams stay readable; they simply lose the board link.
       await tx.rows(`update workstreams set project_task_id = null where project_task_id = $1`, [taskId]);
+      // The note is the origin record, so it returns to editing in the same
+      // transaction that removes the ticket. The defensive FK also clears the
+      // pointer, but losing the status transition would strand a promoted note.
+      if (origin) {
+        await tx.rows(
+          `update project_notes
+              set status = 'shaping', promoted_task_id = null, promoted_at = null,
+                  revision = revision + 1, updated_at = now()
+            where promoted_task_id = $1 and status = 'promoted'`,
+          [taskId],
+        );
+      }
       await tx.rows(`delete from project_tasks where id = $1`, [taskId]);
     });
-    return { ok: true, result: { taskId, detachedWorkstreams: Number(linked?.n ?? 0) } };
+    return {
+      ok: true,
+      result: {
+        taskId,
+        detachedWorkstreams: Number(linked?.n ?? 0),
+        ...(origin
+          ? { revertedNoteId: String(origin.id), noteProjectId: String(origin.project_id) }
+          : {}),
+      },
+    };
   }
 
   /**

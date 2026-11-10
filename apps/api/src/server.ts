@@ -9,6 +9,7 @@ import { CommandService } from "./domain/commands";
 import { syncConductorWorkspaces } from "./domain/conductor";
 import { syncAllIntegrations } from "./domain/integration-sync";
 import { migrateLegacyDesignReviews } from "./domain/design-tickets";
+import { repairPromotedNotes } from "./domain/project-notes";
 import { RepoManager } from "./domain/repo-manager";
 import { rebuildAllWorkstreams } from "./domain/projector";
 import { EventStore } from "./domain/store";
@@ -53,6 +54,12 @@ async function main() {
   await db.rows(`update runtimes set status = 'offline'`);
 
   await ensureSeed(db, repos, DATA_DIR);
+  // "Promoted implies a pointer" is repaired at boot as a defensive fallback;
+  // the normal ticket-delete path clears both in one transaction.
+  const repairedNotes = await repairPromotedNotes(db);
+  if (repairedNotes > 0) {
+    console.log(`[api] returned ${repairedNotes} promoted note(s) without a ticket to shaping`);
+  }
   // v1 project-level design reviews are migrated into feature-scoped design
   // tickets so old records stay readable instead of being stranded off-board.
   const migratedDesigns = await migrateLegacyDesignReviews(db);

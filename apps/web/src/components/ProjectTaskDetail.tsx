@@ -1,5 +1,10 @@
 import { useEffect } from "react";
-import type { ProjectTaskStatus, ProjectTaskSummary, WorkstreamStatus } from "@autopilot/contracts";
+import {
+  PROJECT_NOTE_STATUS_LABELS,
+  type ProjectTaskStatus,
+  type ProjectTaskSummary,
+  type WorkstreamStatus,
+} from "@autopilot/contracts";
 import { relativeTime } from "../lib/api";
 import { store, type UiState } from "../lib/store";
 import { ImageGallery } from "./ImageGallery";
@@ -399,6 +404,22 @@ export function ProjectTaskDetail({ state }: { state: UiState }) {
                     <button className="btn tiny" onClick={() => store.openProjectTask(task.designTicket!.id)}>
                       {task.designTicket.title}
                     </button>
+                  </dd>
+                </div>
+              ) : null}
+              {fullTask?.originNote ? (
+                <div>
+                  <dt>From note</dt>
+                  <dd>
+                    <button
+                      className="btn tiny"
+                      onClick={() => store.openNote(task.projectId, fullTask.originNote!.id)}
+                    >
+                      {fullTask.originNote.title.trim() || "Untitled note"}
+                    </button>
+                    <span className="task-page-meta-sub">
+                      {PROJECT_NOTE_STATUS_LABELS[fullTask.originNote.status]}
+                    </span>
                   </dd>
                 </div>
               ) : null}
