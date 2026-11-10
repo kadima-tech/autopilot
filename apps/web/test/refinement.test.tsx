@@ -30,6 +30,11 @@ const action = (id: string, noteId: string, title: string): PlanningAction => ({
     boundaries: `${title} boundaries`,
     acceptanceCriteria: `${title} acceptance criteria`,
     status: "backlog",
+    designDecision: title === "Ship onboarding" ? "required" : "not_required",
+    designReason:
+      title === "Ship onboarding"
+        ? "The onboarding screen needs a reviewed design before engineering."
+        : "No new visual design is needed for this copy change.",
   },
   reason: "One independent outcome",
   status: "pending",
@@ -91,6 +96,11 @@ test("a refinement session renders note states and one card per ticket proposal"
   assert.match(html, /Onboarding idea/);
   assert.match(html, /Ship onboarding/);
   assert.match(html, /Explain first run/);
+  assert.match(html, /Design:/);
+  assert.match(html, /Required/);
+  assert.match(html, /Not required/);
+  assert.match(html, /needs a reviewed design before engineering/);
+  assert.match(html, /No new visual design is needed/);
   assert.match(html, /Approve all/);
   assert.match(html, /Reject all/);
   assert.match(html, /Unnecessary tangent/);

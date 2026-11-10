@@ -4316,6 +4316,7 @@ a.pr-link:hover { text-decoration: underline; }
 .refinement-proposals { display: flex; flex-direction: column; gap: 9px; margin-top: 9px; }
 .refinement-proposal { border: 1px solid var(--line-soft); border-radius: 6px; padding: 9px 10px; background: var(--panel); }
 .refinement-proposal > p { color: var(--dim); font-size: 11.5px; line-height: 1.55; margin: 7px 0; }
+.design-decision { border-left: 2px solid var(--accent-dim); background: rgba(107, 150, 245, 0.08); padding: 5px 8px; color: var(--text) !important; font-size: 11.5px; line-height: 1.55; margin: 7px 0; border-radius: 0 4px 4px 0; }
 .refinement-proposal details { font-size: 11.5px; color: var(--dim); margin: 7px 0; }
 .refinement-proposal details p { margin: 4px 0 8px; }
 .refinement-proposal > .row { flex-wrap: wrap; gap: 7px; }

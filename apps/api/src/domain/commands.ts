@@ -11,6 +11,7 @@ import {
   projectAllowsHarness,
   projectHarnessAccount,
   projectHarnessPolicy,
+  refinementTicketObjective,
   type AttachmentRef,
   type ChangeRequestStatus,
   type CommandInput,
@@ -134,24 +135,6 @@ export function repositoryNameFromRemote(remoteUrl: string | null | undefined): 
   const cleaned = raw.replace(/\/+$/, "").replace(/\.git$/i, "");
   const parts = cleaned.split(/[\\/:]/).filter(Boolean);
   return parts.at(-1) ?? null;
-}
-
-/** The objective shape used by approved note-refinement proposals. */
-function refinementTicketObjective(input: {
-  outcome: string;
-  boundaries: string;
-  acceptanceCriteria: string;
-}): string {
-  return [
-    "## Outcome",
-    input.outcome.trim(),
-    "",
-    "## Boundaries",
-    input.boundaries.trim(),
-    "",
-    "## Acceptance criteria",
-    input.acceptanceCriteria.trim(),
-  ].join("\n");
 }
 
 function repositoryHasIdentity(input: RepositoryInput): boolean {
@@ -2733,6 +2716,8 @@ export class CommandService {
     const boundaries = String(payload.boundaries ?? "").trim();
     const acceptanceCriteria = String(payload.acceptanceCriteria ?? "").trim();
     const status = payload.status === "planned" ? "planned" : "backlog";
+    const designDecision = payload.designDecision === "required" ? "required" : "not_required";
+    const designReason = String(payload.designReason ?? "").trim();
     if (!proposalId) return { ok: false, error: "An approved proposal is required." };
     if (!title) return { ok: false, error: "A ticket title is required." };
     if (title.length > MAX_PROJECT_NOTE_TITLE) {
@@ -2744,7 +2729,16 @@ export class CommandService {
         error: "A ticket needs an outcome, boundaries and acceptance criteria.",
       };
     }
-    const objective = refinementTicketObjective({ outcome, boundaries, acceptanceCriteria });
+    if (!designReason) {
+      return { ok: false, error: "Explain why design is or is not required." };
+    }
+    const objective = refinementTicketObjective({
+      outcome,
+      boundaries,
+      acceptanceCriteria,
+      designDecision,
+      designReason,
+    });
     if (objective.length > MAX_PROJECT_NOTE_BODY) {
       return {
         ok: false,
@@ -2807,6 +2801,26 @@ export class CommandService {
            values ($1,$2,$3,$4,$5)`,
           [newId("pnt"), projectId, noteId, taskId, proposalId],
         );
+        // Reuse the shipped Needs design path: it creates or links exactly one
+        // design ticket for this feature. Keeping it in this transaction means a
+        // failed design creation rolls the feature and note back too, so a
+        // retry is clean and can never leave a feature without its design.
+        if (designDecision === "required") {
+          const ensured = await ensureDesignTicket(
+            tx,
+            {
+              featureTaskId: taskId,
+              title: `Design: ${title}`,
+              context: null,
+            },
+            { inTransaction: true },
+          );
+          if (!ensured.ok) {
+            // Throw so the whole approval rolls back: a committed feature with
+            // its proposal already spent could never retry the design.
+            throw new Error(ensured.error ?? "The design ticket could not be created.");
+          }
+        }
         await tx.rows(
           `update project_notes
               set status = 'archived',
@@ -2847,6 +2861,8 @@ export class CommandService {
     const outcome = String(payload.outcome ?? "").trim();
     const boundaries = String(payload.boundaries ?? "").trim();
     const acceptanceCriteria = String(payload.acceptanceCriteria ?? "").trim();
+    const designDecision = payload.designDecision === "required" ? "required" : "not_required";
+    const designReason = String(payload.designReason ?? "").trim();
     if (!taskId) return { ok: false, error: "An update proposal needs a linked ticket." };
     if (!title) return { ok: false, error: "A ticket title is required." };
     if (title.length > MAX_PROJECT_NOTE_TITLE) {
@@ -2858,7 +2874,16 @@ export class CommandService {
         error: "A ticket needs an outcome, boundaries and acceptance criteria.",
       };
     }
-    const objective = refinementTicketObjective({ outcome, boundaries, acceptanceCriteria });
+    if (!designReason) {
+      return { ok: false, error: "Explain why design is or is not required." };
+    }
+    const objective = refinementTicketObjective({
+      outcome,
+      boundaries,
+      acceptanceCriteria,
+      designDecision,
+      designReason,
+    });
     if (objective.length > MAX_PROJECT_NOTE_BODY) {
       return {
         ok: false,
@@ -2899,6 +2924,22 @@ export class CommandService {
             where id = $1 and project_id = $2`,
           [taskId, projectId, title, objective],
         );
+        if (designDecision === "required") {
+          // Re-refining an existing feature that lacks a design pass adds the
+          // one linked ticket here; an existing design ticket is reused.
+          const ensured = await ensureDesignTicket(
+            tx,
+            {
+              featureTaskId: taskId,
+              title: `Design: ${title}`,
+              context: null,
+            },
+            { inTransaction: true },
+          );
+          if (!ensured.ok) {
+            throw new Error(ensured.error ?? "The design ticket could not be created.");
+          }
+        }
         return { ok: true, result: { taskId } } as CommandResult;
       });
       if (!updated.ok) return updated;
