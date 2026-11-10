@@ -1371,6 +1371,14 @@ a.pr-link:hover { text-decoration: underline; }
 .project-integration-toggles .filter-toggle { align-items: flex-start; }
 .project-integration-oauth { display: flex; flex-direction: column; gap: 6px; }
 .project-integration-oauth-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.github-reconnect { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.github-reconnect > .project-integration-oauth-actions { margin-top: 2px; }
+.board-card-reconnect { margin: 6px 0 2px; }
+.board-card-reconnect .banner { margin: 0; }
+.board-card-reconnect .hint { line-height: 1.45; }
+.task-page-auth-banner { margin: 0 0 12px; align-items: flex-start; flex-wrap: wrap; }
+.task-page-auth-banner > div:first-child { flex: 1; min-width: 220px; }
+.task-page-auth-banner .github-reconnect { flex: none; }
 .project-integration-foot { display: flex; align-items: center; gap: 8px; padding-top: 2px; }
 .github-repository-selected {
   display: flex;

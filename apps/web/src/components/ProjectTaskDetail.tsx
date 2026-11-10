@@ -10,6 +10,7 @@ import { postCommand, relativeTime } from "../lib/api";
 import { store, type UiState } from "../lib/store";
 import { ImageGallery } from "./ImageGallery";
 import { DesignTicketPanel, FeatureDesignPanel } from "./DesignTicketPanel";
+import { GithubReconnect } from "./GithubReconnect";
 import { Markdown } from "./Markdown";
 import * as I from "./icons";
 
@@ -24,6 +25,12 @@ const STATUS_LABEL: Record<ProjectTaskStatus, string> = {
 
 function projectName(state: UiState, projectId: string): string {
   return state.projects.find((project) => project.id === projectId)?.name ?? "Unknown project";
+}
+
+/** The GitHub connection behind a task, when the snapshot has it loaded. */
+function githubIntegrationFor(state: UiState, projectId: string) {
+  const project = state.projects.find((candidate) => candidate.id === projectId);
+  return project?.integrations?.find((integration) => integration.provider === "github") ?? null;
 }
 
 function statusLabel(status: WorkstreamStatus): string {
@@ -297,6 +304,9 @@ export function ProjectTaskDetail({ state }: { state: UiState }) {
   const running = task.workstreams.filter((ws) => ws.status === "running").length;
   const failed = task.workstreams.filter((ws) => ws.status === "failed").length;
   const actionCount = task.progress.needsAction;
+  const githubIntegration = githubIntegrationFor(state, task.projectId);
+  const needsGithubReauth =
+    task.delivery.needsReauthorization && task.delivery.provider === "github";
 
   return (
     <div className="task-page">
@@ -420,6 +430,28 @@ export function ProjectTaskDetail({ state }: { state: UiState }) {
           </div>
         </div>
       </header>
+
+      {needsGithubReauth ? (
+        <div className="banner task-page-auth-banner">
+          <div>
+            <strong>GitHub needs reauthorization.</strong>{" "}
+            {task.delivery.reason ??
+              "The saved credential was rejected, so this card is on the platform-only fallback."}
+          </div>
+          <GithubReconnect
+            projectId={task.projectId}
+            {...(githubIntegration ? { integrationId: githubIntegration.id } : {})}
+            label="Reconnect GitHub"
+            disabled={githubIntegration?.auth?.reconnectable === false}
+            disabledHint={
+              githubIntegration?.auth?.reconnectable === false
+                ? "Set GITHUB_OAUTH_CLIENT_ID in the checkout's .env and enable Device Flow on that OAuth App."
+                : null
+            }
+            onReconnected={(message) => store.set({ banner: message })}
+          />
+        </div>
+      ) : null}
 
       <div className="task-page-layout">
         <div className="task-page-main">

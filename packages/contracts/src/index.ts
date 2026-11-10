@@ -1819,6 +1819,12 @@ export interface ProjectTaskDelivery {
   active: boolean;
   /** Why the platform is authoritative; null while a tracker is active. */
   reason: string | null;
+  /**
+   * True when the fallback exists specifically because a tracker credential
+   * must be reauthorized. Surfaces use it to offer the in-place reconnect
+   * action instead of only showing a disabled connection.
+   */
+  needsReauthorization: boolean;
 }
 
 const DELIVERY_PROVIDER_LABELS: Record<ProjectIntegrationProvider, string> = {
@@ -1831,7 +1837,14 @@ function deliveryProvider(value: string | null | undefined): ProjectIntegrationP
 }
 
 function trackerUsable(integration: ProjectIntegrationView): boolean {
-  return integration.enabled && integration.configured && integration.status.state !== "error";
+  const authState =
+    integration.auth?.state ?? (integration.configured ? "connected" : "disconnected");
+  return (
+    integration.enabled &&
+    integration.configured &&
+    authState === "connected" &&
+    integration.status.state !== "error"
+  );
 }
 
 function unavailableReason(
@@ -1844,6 +1857,12 @@ function unavailableReason(
   }
   if (!integration.enabled) {
     return `The ${label} connection is disabled; the Autopilot board is the source of truth.`;
+  }
+  const authState =
+    integration.auth?.state ?? (integration.configured ? "connected" : "disconnected");
+  if (authState === "needs_reauth") {
+    const detail = integration.auth?.message ? ` ${integration.auth.message}` : "";
+    return `${label} needs reauthorization before it can sync tickets.${detail} The Autopilot board is the source of truth until then.`;
   }
   if (!integration.configured) {
     return `The ${label} connection is not configured; the Autopilot board is the source of truth.`;
@@ -1872,6 +1891,7 @@ export function projectTaskDelivery(
       provider: null,
       active: false,
       reason: `"${task.externalSource}" is not a supported tracker; the Autopilot board is the source of truth.`,
+      needsReauthorization: false,
     };
   }
 
@@ -1884,6 +1904,7 @@ export function projectTaskDelivery(
         provider: external,
         active: true,
         reason: null,
+        needsReauthorization: false,
       };
     }
     return {
@@ -1892,6 +1913,7 @@ export function projectTaskDelivery(
       provider: external,
       active: false,
       reason: unavailableReason(external, integration),
+      needsReauthorization: integration?.auth?.state === "needs_reauth",
     };
   }
 
@@ -1903,6 +1925,7 @@ export function projectTaskDelivery(
       provider: usable[0]!.provider,
       active: false,
       reason: `No ticket is linked yet; the Autopilot board is the source of truth until ${DELIVERY_PROVIDER_LABELS[usable[0]!.provider]} adopts this card.`,
+      needsReauthorization: false,
     };
   }
   if (usable.length > 1) {
@@ -1913,6 +1936,18 @@ export function projectTaskDelivery(
       active: false,
       reason:
         "More than one tracker is configured and this card has no ticket; the Autopilot board is the source of truth.",
+      needsReauthorization: false,
+    };
+  }
+  const broken = integrations.find((candidate) => candidate.auth?.state === "needs_reauth");
+  if (broken) {
+    return {
+      source: "platform",
+      label: "Platform",
+      provider: broken.provider,
+      active: false,
+      reason: unavailableReason(broken.provider, broken),
+      needsReauthorization: true,
     };
   }
   return {
@@ -1924,6 +1959,7 @@ export function projectTaskDelivery(
       integrations.length > 0
         ? "The configured tracker connection is not usable; the Autopilot board is the source of truth."
         : "No issue tracker is configured; the Autopilot board is the source of truth.",
+    needsReauthorization: false,
   };
 }
 
@@ -1951,6 +1987,24 @@ export interface ProjectRepositoryView {
 }
 
 /**
+ * Whether a stored credential can still be used.
+ *
+ * This is deliberately separate from `status` (the last sync outcome): a
+ * connection can have a perfectly readable config and still be unable to
+ * authenticate. Exactly one of these states is reported, so the UI never has
+ * to guess "configured but broken" from a generic sync error.
+ */
+export type ProjectIntegrationAuthState = "connected" | "needs_reauth" | "disconnected";
+
+export interface ProjectIntegrationAuth {
+  state: ProjectIntegrationAuthState;
+  /** Secret-free reason when the state is not `connected`; null when healthy. */
+  message: string | null;
+  /** True when an in-place OAuth reconnect can repair this connection. */
+  reconnectable: boolean;
+}
+
+/**
  * One tracker connection attached to a project.
  *
  * `config` is the provider's own settings with secrets removed; the UI only
@@ -1965,6 +2019,8 @@ export interface ProjectIntegrationView {
   config: Record<string, unknown>;
   /** Whether the provider has the credentials it needs. */
   configured: boolean;
+  /** Durable authentication state, independent of the last sync result. */
+  auth: ProjectIntegrationAuth;
   /** Last sync outcome, kept readable even when it failed. */
   status: {
     state: "idle" | "ok" | "error" | "syncing";

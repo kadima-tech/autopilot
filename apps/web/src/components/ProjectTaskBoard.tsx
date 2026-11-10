@@ -12,6 +12,7 @@ import {
 import { store, filterProjectTasks, BOARD_SCOPES, BOARD_SCOPE_LABELS, type BoardScope, type UiState } from "../lib/store";
 import { BOARD_TASK_MIME, draggedTaskId, isBoardTaskTransfer, type BoardTaskTransfer } from "../lib/boardDrag";
 import { ImageGallery } from "./ImageGallery";
+import { GithubReconnect } from "./GithubReconnect";
 import * as I from "./icons";
 
 /** Cards rendered per column before "Show more". */
@@ -156,6 +157,13 @@ function ProjectTaskCard({
   const previous = columnIndex > 0 ? COLUMNS[columnIndex - 1] : null;
   const next = columnIndex >= 0 ? COLUMNS[columnIndex + 1] : null;
   const blockedLabel = task.designBlock ? blockedByLabel(task.designBlock) : null;
+  const [githubReconnectOpen, setGithubReconnectOpen] = useState(false);
+  const githubIntegration =
+    state.projects
+      .find((candidate) => candidate.id === task.projectId)
+      ?.integrations?.find((integration) => integration.provider === "github") ?? null;
+  const needsGithubReauth =
+    task.delivery.needsReauthorization && task.delivery.provider === "github";
 
   /**
    * Where a release over this card inserts the moving card: the top half means
@@ -285,7 +293,19 @@ function ProjectTaskCard({
       <div className="board-card-meta">
         <span>{projectName(state, task.projectId)}</span>
         {task.kind === "design" ? <span className="tag board-kind design">Design</span> : null}
-        {task.delivery.source !== "platform" && task.externalSource ? (
+        {needsGithubReauth ? (
+          <button
+            type="button"
+            className="tag board-source local"
+            title={task.delivery.reason ?? "Reconnect GitHub to resume issue sync"}
+            onClick={(event) => {
+              event.stopPropagation();
+              setGithubReconnectOpen((open) => !open);
+            }}
+          >
+            GitHub auth needed
+          </button>
+        ) : task.delivery.source !== "platform" && task.externalSource ? (
           <a
             className="tag board-source"
             href={task.externalUrl ?? undefined}
@@ -336,6 +356,28 @@ function ProjectTaskCard({
           <span className="faint">not started</span>
         )}
       </div>
+
+      {needsGithubReauth && githubReconnectOpen ? (
+        <div
+          className="board-card-reconnect"
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          <GithubReconnect
+            projectId={task.projectId}
+            {...(githubIntegration ? { integrationId: githubIntegration.id } : {})}
+            label="Reconnect GitHub"
+            compact
+            disabled={githubIntegration?.auth?.reconnectable === false}
+            disabledHint={
+              githubIntegration?.auth?.reconnectable === false
+                ? "Set GITHUB_OAUTH_CLIENT_ID in the checkout's .env and enable Device Flow on that OAuth App."
+                : null
+            }
+            onReconnected={(message) => store.set({ banner: message })}
+          />
+        </div>
+      ) : null}
 
       {!compact && task.progress.total > 0 ? (
         <div className="board-card-workstreams">
