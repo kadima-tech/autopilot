@@ -63,7 +63,8 @@ function send(msg: Record<string, unknown>) {
 
 async function handleLease(msg: any) {
   const { runId, workstreamId, leaseId, epoch, adapter, model, task, workspace, profile, tools, resumeSessionId } = msg;
-  const planning = msg.purpose === "planning";
+  const breakout = msg.purpose === "breakout";
+  const planning = msg.purpose === "planning" || breakout;
   const design = msg.purpose === "design";
   const prefix = design ? "design." : planning ? "planning." : "";
   const controller = new AbortController();
@@ -90,10 +91,14 @@ async function handleLease(msg: any) {
       await mkdir(workspace.path, { recursive: true });
       const contextPath=path.join(workspace.path,design ? "design-context.txt" : "project-context.txt");
       await writePlanningContext(contextPath,task.objective);
-      adapterTask=design ? {...task,objective:`Read ${contextPath} for the stage brief, output contract, prior artifacts and feedback. Produce this stage in design-artifact.json.`} : {...task,objective:`Read ${contextPath} for the current project snapshot and conversation. Respond to the latest user message. Use the planning tools for live context, board changes, and panel focus. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.`};
+      adapterTask=design
+        ? {...task,objective:`Read ${contextPath} for the stage brief, output contract, prior artifacts and feedback. Produce this stage in design-artifact.json.`}
+        : breakout
+          ? {...task,objective:`Read ${contextPath} for the breakout problem, link back to the PM thread and the shared project snapshot. Respond to the latest user message. You may read context, capture rough notes, focus the panel and propose new tickets; plan, refinement, board updates and worker starts are refused in a breakout. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.`}
+          : {...task,objective:`Read ${contextPath} for the current project snapshot and conversation. Respond to the latest user message. Use the planning tools for live context, board changes, and panel focus. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.`};
     }
     const result = await adapterFn({
-      purpose: design ? "design" : planning ? "planning" : undefined,
+      purpose: design ? "design" : breakout ? "breakout" : planning ? "planning" : undefined,
       runId,
       workstreamId,
       worktree: workspace.path,

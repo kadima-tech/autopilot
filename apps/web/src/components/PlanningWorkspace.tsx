@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent } from "react";
-import type { NoteRefinementSession, PlanningAction, PlanningConversation, PlanningDetail, PlanningEvent, PlanningFocus, PlanningSettings, PlanningPlan, ProjectTaskSummary, ProjectTaskView } from "@autopilot/contracts";
+import type { NoteRefinementSession, PlanningAction, PlanningBreakout, PlanningConversation, PlanningDetail, PlanningEvent, PlanningFocus, PlanningSettings, PlanningPlan, ProjectTaskSummary, ProjectTaskView } from "@autopilot/contracts";
 import { PROJECT_NOTE_STATUS_LABELS, projectHarnessPolicy } from "@autopilot/contracts";
 import { readyHarnesses, store, type UiState } from "../lib/store";
 import { initialPlanningPanel, planningPanelReducer, planningRequest, planningHistoryEntry, planningConversationEntries, isActivePlanningWorker, isLivePlanningAction } from "../lib/planning";
@@ -54,11 +54,12 @@ function DesignDecisionBadge({ action }: { action: PlanningAction["action"] }) {
   </p>;
 }
 const conversationBase = (id: string) => `/api/planning/conversations/${encodeURIComponent(id)}`;
-type PlanningTab = "conversation" | "decisions" | "history" | "notes";
+type PlanningTab = "conversation" | "decisions" | "history" | "breakouts" | "notes";
 const PLANNING_TABS: Array<{ value: PlanningTab; label: string }> = [
   { value: "conversation", label: "Conversation" },
   { value: "decisions", label: "Decisions" },
   { value: "history", label: "History" },
+  { value: "breakouts", label: "Breakouts" },
   { value: "notes", label: "Notes" },
 ];
 
@@ -72,6 +73,7 @@ export function PlanningWorkspace({ state }: { state: UiState }) {
 function PlanningProject({ projectId, state }: { projectId: string; state: UiState }) {
   const project=state.projects.find(p=>p.id===projectId);
   const [conversations,setConversations]=useState<PlanningConversation[]>([]);
+  const [breakouts,setBreakouts]=useState<PlanningBreakout[]>([]);
   const [selected,setSelected]=useState<string|null>(null);
   const [detail,setDetail]=useState<PlanningDetail|null>(null);
   const [projectPlan,setProjectPlan]=useState<PlanningPlan|null>(null);
@@ -79,9 +81,16 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
   const [notesCount,setNotesCount]=useState<number|null>(null);
   const [error,setError]=useState<string|null>(null);
   const [busy,setBusy]=useState(false);
-  const [draft,setDraft]=useState("");
+  // Drafts are per conversation: switching into a breakout and back must not
+  // throw away the message the user had started in either thread.
+  const [drafts,setDrafts]=useState<Record<string,string>>({});
+  const draftKey=selected??"new";
+  const draft=drafts[draftKey]??"";
+  const setDraft=(value:string)=>setDrafts(current=>({...current,[draftKey]:value}));
   const [history,setHistory]=useState(false);
   const [newTitle,setNewTitle]=useState<string|null>(null);
+  const [newBreakout,setNewBreakout]=useState<{title:string;problem:string}|null>(null);
+  const [returnOpen,setReturnOpen]=useState(false);
   const [settingsOpen,setSettingsOpen]=useState(false);
   // A per-message choice, so a failed model can be swapped without rewriting
   // the project setting. Null means the next turn follows project settings.
@@ -142,8 +151,8 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
   useEffect(()=>{ if(!state.projectTasksLoaded) void store.refreshProjectTasks(); },[state.projectTasksLoaded]);
   useEffect(()=>{const node=body.current;if(!node||typeof ResizeObserver==="undefined")return;const observer=new ResizeObserver(entries=>setBodyWidth(entries[0].contentRect.width));observer.observe(node);return()=>observer.disconnect();},[]);
   const loadConversations=useCallback(async(signal?:AbortSignal)=>{
-    const data=await planningRequest<{conversations:PlanningConversation[];settings:PlanningSettings;plan:PlanningPlan|null}>(`/api/projects/${encodeURIComponent(projectId)}/planning`,"GET",undefined,signal);
-    setConversations(data.conversations);setProjectSettings(data.settings);setProjectPlan(data.plan);
+    const data=await planningRequest<{conversations:PlanningConversation[];settings:PlanningSettings;plan:PlanningPlan|null;breakouts?:PlanningBreakout[]}>(`/api/projects/${encodeURIComponent(projectId)}/planning`,"GET",undefined,signal);
+    setConversations(data.conversations);setProjectSettings(data.settings);setProjectPlan(data.plan);setBreakouts(data.breakouts??[]);
     if(!selectedRef.current) {
       let saved:string|null=null;try{saved=localStorage.getItem(`autopilot.planning-conversation:${projectId}`);}catch{}
       setSelected(data.conversations.find(c=>c.id===saved)?.id??data.conversations[0]?.id??null);
@@ -184,6 +193,34 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
     const result=await planningRequest<{conversation:PlanningConversation}>(`/api/projects/${encodeURIComponent(projectId)}/planning`,"POST",{title});
     selectedRef.current=result.conversation.id;setSelected(result.conversation.id);setConversations(list=>[result.conversation,...list]);setHistory(false);setNewTitle(null);return result.conversation.id;
   };
+  /**
+   * Open one breakout from the current PM thread. The server records the link
+   * event in that thread before this switches the surface, so the PM keeps its
+   * own transcript and gains a findable card.
+   */
+  const createBreakout=async(title:string,problem:string)=>{
+    if(!selected)throw new Error("Open a project-manager conversation first.");
+    const result=await planningRequest<{breakout:PlanningBreakout}>(conversationBase(selected)+"/breakouts","POST",{title,problem});
+    setNewBreakout(null);
+    await loadConversations();
+    selectedRef.current=result.breakout.conversationId;
+    setSelected(result.breakout.conversationId);
+    setTab("conversation");setBefore(undefined);transcriptPinned.current=true;
+  };
+  const openBreakoutConversation=(conversationId:string)=>{
+    selectedRef.current=conversationId;setSelected(conversationId);setHistory(false);setTab("conversation");setBefore(undefined);transcriptPinned.current=true;
+  };
+  const backToPmThread=()=>{const parentId=detail?.breakout?.parentConversationId;if(parentId)openBreakoutConversation(parentId);};
+  const sendReturn=async(input:{summary:string;noteIds:string[];actionIds:string[]})=>{
+    if(!detail?.breakout)return;
+    const parentId=detail.breakout.parentConversationId;
+    await planningRequest(`/api/planning/breakouts/${encodeURIComponent(detail.breakout.id)}/return`,"POST",input);
+    setReturnOpen(false);
+    await loadConversations();
+    // Sending findings is the return gesture: land on the PM thread so the user
+    // sees the linked breakout card and can keep planning from the overview.
+    selectedRef.current=parentId;setSelected(parentId);setTab("conversation");setBefore(undefined);
+  };
   const send=async()=>{
     if(sending.current)return;
     if(!draft.trim()||busy||active)return;
@@ -217,12 +254,24 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
     await store.refreshProjectTasks();await store.refreshSnapshot();
   });
 
-  const visibleEvents=detail?.events.filter(e=>["user.message","agent.message","action.proposed","action.result","panel.focus","refinement.started"].includes(e.type))??[];
+  const visibleEvents=detail?.events.filter(e=>["user.message","agent.message","action.proposed","action.result","panel.focus","refinement.started","breakout.opened","breakout.returned"].includes(e.type))??[];
   const conversationEntries=detail?planningConversationEntries(visibleEvents,detail.refinements??[],{includeSessionsWithoutEvents:!before}):[];
   const renderConversationEvent=(event:PlanningEvent)=>{
     if(event.type==="user.message")return <div className="planning-user-message" key={`event-${event.seq}`}><Markdown text={String(event.payload.text??"")}/></div>;
-    if(event.type==="agent.message")return <div className="planning-agent-message" key={`event-${event.seq}`}><span className="planning-message-label">PROJECT MANAGER</span><Markdown text={String(event.payload.text??"")}/></div>;
+    if(event.type==="agent.message")return <div className="planning-agent-message" key={`event-${event.seq}`}><span className="planning-message-label">{detail?.breakout?"BREAKOUT AGENT":"PROJECT MANAGER"}</span><Markdown text={String(event.payload.text??"")}/></div>;
     if(event.type==="panel.focus")return <button className="planning-focus-link" key={`event-${event.seq}`} onClick={()=>navigate(event.payload as PlanningFocus)}><I.IconPanel size={12}/> {event.payload.reason} <I.IconChevronRight size={11}/></button>;
+    if(event.type==="breakout.opened"||event.type==="breakout.returned"){
+      const ownBreakout=detail?.breakout??null;
+      const linked=breakouts.find(item=>item.id===event.payload.breakoutId)??detail?.breakouts.find(item=>item.id===event.payload.breakoutId)??(ownBreakout?.id===event.payload.breakoutId?ownBreakout:null);
+      // A returned breakout is one card at its return point, not the opening
+      // card plus a second card with the same, now-returned state. Inside the
+      // breakout itself the banner already shows the return, so the card would
+      // only repeat it.
+      if(event.type==="breakout.opened"&&linked?.status==="returned")return null;
+      if(event.type==="breakout.returned"&&detail?.breakout)return null;
+      const fallback:PlanningBreakout={id:String(event.payload.breakoutId),"projectId":projectId,parentConversationId:String(event.payload.parentConversationId??detail?.breakout?.parentConversationId??selected),"parentConversationTitle":String(event.payload.parentConversationTitle??""),"conversationId":String(event.payload.conversationId??selected),"title":String(event.payload.title??"Breakout"),"problem":String(event.payload.problem??""),"status":event.type==="breakout.returned"?"returned":"open","summary":event.type==="breakout.returned"?String(event.payload.summary??""):null,"noteIds":Array.isArray(event.payload.noteIds)?event.payload.noteIds: [],"actionIds":Array.isArray(event.payload.actionIds)?event.payload.actionIds: [],createdAt:event.createdAt,updatedAt:event.createdAt,returnedAt:event.type==="breakout.returned"?event.createdAt:null};
+      return <BreakoutCard key={`event-${event.seq}`} breakout={linked??fallback} busy={busy} onOpen={openBreakoutConversation}/>;
+    }
     if(event.type==="refinement.started"){
       const session=detail?.refinements?.find(item=>item.id===event.payload.sessionId);
       return session?<RefinementSessionCard key={`event-${event.seq}`} session={session} actions={detail?.actions??[]} busy={busy} onDecide={decideRefinement}/>:null;
@@ -238,36 +287,98 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
     <section className="planning-conversation" id="planning-conversation">
       <header className="detail-head">
         {tab==="notes"?<div className="detail-title-row"><div className="grow"><div className="detail-title">Notes</div><div className="detail-sub"><span className="pill note-raw">Rough notes</span><span>{project?.name}</span>{notesCount!==null?<span className="count">{notesCount}</span>:null}<span className="hint">Capture an idea before it becomes a ticket.</span></div></div><button className="btn tiny" onClick={()=>dispatch({type:"toggle"})}>{panel.open?"Hide context":"Show context"}</button></div>
-        :<div className="detail-title-row"><div className="grow"><div className="detail-title">{detail?.conversation.title??"Project manager"}<button className="icon-btn" title="Conversation history" aria-label="Conversation history" onClick={()=>setHistory(!history)}><I.IconLayers size={14}/></button></div><div className="detail-sub"><span className="pill">{externalSurface?"External agents":"Project manager"}</span><span>{project?.name}</span><button className="planning-policy" onClick={()=>setSettingsOpen(true)}>{settings?policyLabels[settings.autonomy]:"Project settings"} ▾</button></div></div><div className="planning-chat-actions"><button type="button" className="btn tiny planning-full-board" title="Open the full planning board for this project" aria-label={`Open full planning board for ${project?.name??"this project"}`} onClick={openFullBoard}><I.IconLayers size={12}/>Full board</button><button className="icon-btn" aria-label="New PM conversation" onClick={()=>setNewTitle("")}><I.IconPlus size={14}/></button><button className="btn tiny" onClick={()=>dispatch({type:"toggle"})}>{panel.open?"Hide context":"Show context"}</button></div></div>}
+        :detail?.breakout?<div className="planning-breakout-head">
+          <div className="detail-title-row"><div className="grow"><div className="detail-title"><button type="button" className="btn tiny planning-back-link" aria-label="Back to PM thread" onClick={backToPmThread}>← PM thread</button>{detail.breakout.title}</div><div className="detail-sub"><span className="pill breakout">Breakout</span><span>{project?.name}</span><span className={`pill breakout-${detail.breakout.status}`}>{detail.breakout.status==="returned"?"Returned to PM":"Open"}</span><span className="hint">Linked from {detail.breakout.parentConversationTitle||"the PM thread"}</span></div></div><div className="planning-chat-actions">{detail.breakout.status==="open"?<button type="button" className="btn tiny primary" onClick={()=>setReturnOpen(true)}>Return findings</button>:<button type="button" className="btn tiny" onClick={backToPmThread}>Back to PM thread</button>}<button type="button" className="btn tiny" onClick={()=>dispatch({type:"toggle"})}>{panel.open?"Hide context":"Show context"}</button></div></div>
+          <p className="planning-breakout-problem"><strong>Problem:</strong> {detail.breakout.problem}</p>
+          {detail.breakout.status==="returned"?<div className="planning-breakout-returned" role="status"><strong>Findings returned to the PM thread</strong>{detail.breakout.summary?<Markdown text={detail.breakout.summary}/>:null}<span className="hint">Nothing was created or started by returning. Pending ticket proposals still need explicit approval.</span></div>:null}
+        </div>
+        :<div className="detail-title-row"><div className="grow"><div className="detail-title">{detail?.conversation.title??"Project manager"}<button className="icon-btn" title="Conversation history" aria-label="Conversation history" onClick={()=>setHistory(!history)}><I.IconLayers size={14}/></button></div><div className="detail-sub"><span className="pill">{externalSurface?"External agents":"Project manager"}</span><span>{project?.name}</span><button className="planning-policy" onClick={()=>setSettingsOpen(true)}>{settings?policyLabels[settings.autonomy]:"Project settings"} ▾</button></div></div><div className="planning-chat-actions">{!externalSurface?<button type="button" className="btn tiny" aria-label="New breakout session for a focused problem" onClick={()=>setNewBreakout({title:"",problem:""})}><I.IconPlus size={12}/>Breakout</button>:null}<button type="button" className="btn tiny planning-full-board" title="Open the full planning board for this project" aria-label={`Open full planning board for ${project?.name??"this project"}`} onClick={openFullBoard}><I.IconLayers size={12}/>Full board</button><button className="icon-btn" aria-label="New PM conversation" onClick={()=>setNewTitle("")}><I.IconPlus size={14}/></button><button className="btn tiny" onClick={()=>dispatch({type:"toggle"})}>{panel.open?"Hide context":"Show context"}</button></div></div>}
         <nav className="tabs-strip" role="tablist" aria-label="Planning workspace">
           {PLANNING_TABS.map(item=><button key={item.value} role="tab" aria-selected={tab===item.value} data-active={tab===item.value} onClick={()=>setTab(item.value)} onKeyDown={onTabKeyDown}>{item.label}{item.value==="decisions"&&pending.length>0?<span className="count attention">{pending.length}</span>:null}</button>)}
         </nav>
       </header>
-      {history&&tab!=="notes"&&<div className="planning-history" role="dialog" aria-label="PM conversation history"><div className="row"><strong>Conversations</strong><span className="grow"/><button className="icon-btn" aria-label="Close history" onClick={()=>setHistory(false)}>×</button></div>{conversations.length?conversations.map(c=><button key={c.id} data-active={c.id===selected} onClick={()=>{setSelected(c.id);setHistory(false);}}><span>{c.title}</span><small>{relativeTime(c.updatedAt)}</small></button>):<p className="hint">Your first message starts a conversation.</p>}<button className="btn tiny" onClick={()=>{setHistory(false);setNewTitle("");}}>+ New conversation</button></div>}
+      {history&&tab!=="notes"&&<div className="planning-history" role="dialog" aria-label="PM conversation history"><div className="row"><strong>Conversations</strong><span className="grow"/><button className="icon-btn" aria-label="Close history" onClick={()=>setHistory(false)}>×</button></div>{conversations.length?conversations.map(c=><button key={c.id} data-active={c.id===selected} onClick={()=>{setSelected(c.id);setHistory(false);}}><span>{c.kind==="breakout"?`Breakout · ${c.title}`:c.title}</span><small>{relativeTime(c.updatedAt)}</small></button>):<p className="hint">Your first message starts a conversation.</p>}<button className="btn tiny" onClick={()=>{setHistory(false);setNewTitle("");}}>+ New conversation</button></div>}
       {error&&<div className="planning-error" role="alert">{error}<button className="icon-btn" aria-label="Dismiss error" onClick={()=>setError(null)}>×</button></div>}
       {panel.pending&&tab!=="notes"&&<div className="planning-focus-suggestion" role="status">The PM suggests: {panel.pending.reason}<button className="btn tiny" onClick={()=>dispatch({type:"follow"})}>Open suggestion</button></div>}
-      {tab==="notes"?<NotesWorkspace state={state} projectId={projectId} initialNoteId={state.planningNoteId} onDiscuss={discussNote} onRefine={refineNotes} onCountChange={setNotesCount}/>:<>
-      <div className="planning-transcript" ref={transcript} aria-label="PM conversation messages" onScroll={e=>{const node=e.currentTarget;transcriptPinned.current=node.scrollHeight-node.clientHeight-node.scrollTop<120;}}>
+      {tab==="notes"?<NotesWorkspace state={state} projectId={projectId} initialNoteId={state.planningNoteId} onDiscuss={discussNote} onRefine={detail?.breakout?undefined:refineNotes} onCountChange={setNotesCount}/>:<>
+      <div className="planning-transcript" ref={transcript} aria-label={detail?.breakout?"Breakout conversation messages":"PM conversation messages"} onScroll={e=>{const node=e.currentTarget;transcriptPinned.current=node.scrollHeight-node.clientHeight-node.scrollTop<120;}}>
         {tab==="conversation"?<>
           {before?<div className="planning-history-page"><span className="hint">Earlier messages</span><button className="btn tiny" onClick={()=>{setBefore(undefined);transcriptPinned.current=true;}}>Back to latest</button></div>:null}
           {detail?.hasMoreEvents?<button className="btn tiny" onClick={()=>{dispatch({type:"pause"});transcriptPinned.current=false;setBefore(detail.events[0]?.seq);}}>Earlier messages</button>:null}
-          {!detail?.events.some(e=>e.type==="user.message")&&<div className="planning-welcome"><h2>What should move forward?</h2><p>Your project manager can discuss priorities, organize the board, and coordinate workers.</p><div className="planning-prompts">{["What needs my decision?","Help me plan the next release","Triage the project backlog"].map(text=><button className="btn tiny" key={text} onClick={()=>setDraft(text)}>{text}</button>)}</div><p className="hint">Uses an available project harness. Changes follow the project's autonomy setting.</p></div>}
+          {!detail?.events.some(e=>e.type==="user.message")&&(detail?.breakout?<div className="planning-welcome planning-breakout-welcome"><h2>Focus on the problem</h2><p>This breakout has its own conversation and a narrower agent. Findings return to the PM thread when you review them.</p><p className="hint">Notes are captured in the project. Ticket proposals still need explicit approval; no worker starts from a breakout.</p></div>:<div className="planning-welcome"><h2>What should move forward?</h2><p>Your project manager can discuss priorities, organize the board, and coordinate workers.</p><div className="planning-prompts">{["What needs my decision?","Help me plan the next release","Triage the project backlog"].map(text=><button className="btn tiny" key={text} onClick={()=>setDraft(text)}>{text}</button>)}</div><p className="hint">Uses an available project harness. Changes follow the project's autonomy setting.</p></div>)}
           {conversationEntries.map(entry=>entry.kind==="event"?renderConversationEvent(entry.event):<RefinementSessionCard key={entry.key} session={entry.session} actions={detail?.actions??[]} busy={busy} onDecide={decideRefinement}/>)}
           {!before&&genericPending.filter(a=>!detail?.events.some(e=>e.type==="action.proposed"&&e.payload.actionId===a.id)).map(a=><ActionList tasks={tasks} key={a.id} actions={[a]} busy={busy} onDecision={act}/>)}
           {active&&<div className="planning-progress" role="status"><span className="dot"/>{detail?.turn?.status==="queued"?"Waiting for runtime capacity…":String(detail?.events.filter(e=>e.type==="agent.progress").at(-1)?.payload.message??"Project manager is working…")}</div>}
           {detail?.turn?.error&&<div className="planning-error" role="status">{detail.turn.error} {detail.turn.status==="failed"?`Last attempt: ${detail.turn.adapter} / ${detail.turn.model}. Change the model below if that is what failed, then send a follow-up.`:""}</div>}
-        </>:tab==="decisions"?<><div className="refinement-decisions">{detail?.refinements?.map(session=><RefinementSessionCard key={session.id} session={session} actions={detail.actions} busy={busy} onDecide={decideRefinement}/>)}</div><ActionList tasks={tasks} actions={genericPending} selectedId={undefined} busy={busy} onDecision={act}/></>:<div className="planning-activity">{before?<button className="btn tiny" onClick={()=>setBefore(undefined)}>Back to latest</button>:null}{detail?.hasMoreEvents?<button className="btn tiny" onClick={()=>setBefore(detail.events[0]?.seq)}>Earlier history</button>:null}{detail?.events.map(e=>{const entry=planningHistoryEntry(e,detail.actions,tasks);return entry?<div key={e.seq}><strong>{entry.title}</strong>{entry.description?<small>{entry.description}</small>:null}<time>{relativeTime(e.createdAt)}</time></div>:null;})}{!detail?.events.length?<p className="hint">The PM’s decisions, plan updates and project changes will appear here.</p>:null}</div>}
+        </>:tab==="breakouts"?<div className="planning-breakouts">
+          <div className="row"><div><h2>Breakouts</h2><p className="hint">Focused conversations in this project. Each breakout links back to the PM thread that opened it.</p></div><span className="grow"/>{detail?.breakout?<button type="button" className="btn tiny" onClick={backToPmThread}>Back to PM thread</button>:<button type="button" className="btn tiny" onClick={()=>setNewBreakout({title:"",problem:""})}><I.IconPlus size={12}/>New breakout</button>}</div>
+          <BreakoutList breakouts={breakouts} busy={busy} onOpen={openBreakoutConversation}/>
+        </div>:tab==="decisions"?<><div className="refinement-decisions">{detail?.refinements?.map(session=><RefinementSessionCard key={session.id} session={session} actions={detail.actions} busy={busy} onDecide={decideRefinement}/>)}</div><ActionList tasks={tasks} actions={genericPending} selectedId={undefined} busy={busy} onDecision={act}/></>:<div className="planning-activity">{before?<button className="btn tiny" onClick={()=>setBefore(undefined)}>Back to latest</button>:null}{detail?.hasMoreEvents?<button className="btn tiny" onClick={()=>setBefore(detail.events[0]?.seq)}>Earlier history</button>:null}{detail?.events.map(e=>{const entry=planningHistoryEntry(e,detail.actions,tasks);return entry?<div key={e.seq}><strong>{entry.title}</strong>{entry.description?<small>{entry.description}</small>:null}<time>{relativeTime(e.createdAt)}</time></div>:null;})}{!detail?.events.length?<p className="hint">The PM’s decisions, plan updates and project changes will appear here.</p>:null}</div>}
       </div>
       {externalSurface?<div className="planning-composer"><span className="hint">External MCP proposals appear here for approval. Use a project-manager conversation to chat.</span></div>:null}
-      <form className="planning-composer" style={externalSurface?{display:"none"}:undefined} onSubmit={e=>{e.preventDefault();void send();}}><textarea aria-label="Message project manager" placeholder="Message the project manager…" title="Return sends · Shift+Return adds a line" value={draft} onChange={e=>{setDraft(e.target.value);requestKey.current=null;}} disabled={busy} onKeyDown={e=>handlePlanningComposerKey({key:e.key,shiftKey:e.shiftKey,isComposing:e.nativeEvent.isComposing,keyCode:e.keyCode,preventDefault:()=>e.preventDefault()},()=>{void send();})}/><div><button type="button" className="btn tiny" onClick={()=>setSettingsOpen(true)}>Project settings</button><label className="planning-run-choice" title="Overrides project settings for following messages"><span>Harness</span><select aria-label="PM harness" value={runAdapter} disabled={busy} onChange={event=>chooseAdapter(event.target.value)}><option value="">Project default</option>{pmHarnesses.map(harness=><option key={harness.id} value={harness.adapter}>{harness.name}</option>)}{runAdapter&&!pmHarnesses.some(harness=>harness.adapter===runAdapter)?<option value={runAdapter}>{runAdapter} (offline)</option>:null}</select></label><label className="planning-run-choice" title="Overrides project settings for following messages"><span>Model</span><input aria-label="PM model" list="pm-model-options" value={runModel} placeholder={runAdapter?`${runAdapter} default`:"Project default"} maxLength={160} disabled={busy} onChange={event=>chooseModel(event.target.value)}/></label><datalist id="pm-model-options">{runModels.map(model=><option key={model} value={model}/>)}</datalist><span className="hint">{project?.name} · {settings?policyLabels[settings.autonomy]:"Review changes"}</span><span className="grow"/>{active?<button type="button" className="btn tiny danger" disabled={busy} onClick={()=>void perform(()=>planningRequest(conversationBase(selected!)+"/stop","POST",{}))}>Stop</button>:<button className="btn tiny primary" type="submit" disabled={busy||!draft.trim()}>{busy?"Sending…":"Send ↑"}</button>}</div></form>
+      <form className="planning-composer" style={externalSurface?{display:"none"}:undefined} onSubmit={e=>{e.preventDefault();void send();}}><textarea aria-label={detail?.breakout?"Message the breakout agent":"Message project manager"} placeholder={detail?.breakout?"Message the breakout agent…":"Message the project manager…"} title="Return sends · Shift+Return adds a line" value={draft} onChange={e=>{setDraft(e.target.value);requestKey.current=null;}} disabled={busy} onKeyDown={e=>handlePlanningComposerKey({key:e.key,shiftKey:e.shiftKey,isComposing:e.nativeEvent.isComposing,keyCode:e.keyCode,preventDefault:()=>e.preventDefault()},()=>{void send();})}/><div><button type="button" className="btn tiny" onClick={()=>setSettingsOpen(true)}>Project settings</button><label className="planning-run-choice" title="Overrides project settings for following messages"><span>Harness</span><select aria-label="PM harness" value={runAdapter} disabled={busy} onChange={event=>chooseAdapter(event.target.value)}><option value="">Project default</option>{pmHarnesses.map(harness=><option key={harness.id} value={harness.adapter}>{harness.name}</option>)}{runAdapter&&!pmHarnesses.some(harness=>harness.adapter===runAdapter)?<option value={runAdapter}>{runAdapter} (offline)</option>:null}</select></label><label className="planning-run-choice" title="Overrides project settings for following messages"><span>Model</span><input aria-label="PM model" list="pm-model-options" value={runModel} placeholder={runAdapter?`${runAdapter} default`:"Project default"} maxLength={160} disabled={busy} onChange={event=>chooseModel(event.target.value)}/></label><datalist id="pm-model-options">{runModels.map(model=><option key={model} value={model}/>)}</datalist><span className="hint">{project?.name} · {settings?policyLabels[settings.autonomy]:"Review changes"}</span><span className="grow"/>{active?<button type="button" className="btn tiny danger" disabled={busy} onClick={()=>void perform(()=>planningRequest(conversationBase(selected!)+"/stop","POST",{}))}>Stop</button>:<button className="btn tiny primary" type="submit" disabled={busy||!draft.trim()}>{busy?"Sending…":"Send ↑"}</button>}</div></form>
       </>}
     </section>
     {panel.open&&<><PaneResizer label="Resize PM conversation" controls="planning-conversation" value={Math.max(0,bodyWidth-safeWidth-7)} min={Math.max(280,bodyWidth-607)} max={Math.max(430,bodyWidth-287)} defaultValue={Math.max(430,bodyWidth-367)} onChange={value=>{const next=Math.max(280,Math.min(600,bodyWidth-value-7));setWidth(next);try{localStorage.setItem("autopilot.planning-context-width",String(next));}catch{}}}/><aside className="planning-context" aria-label="Project context panel"><header><div className="row"><strong>Project context</strong><span className="grow"/><button className="btn tiny" aria-pressed={panel.follow} onClick={()=>dispatch({type:panel.follow?"pause":"follow"})}>{panel.follow?"Following PM":"Follow PM"}</button></div><nav className="tabs-strip" aria-label="Project context views">{(["plan","board","workers"] as const).map(value=><button key={value} data-active={contextFocus.panel===value} onClick={()=>navigate({panel:value,reason:""})}>{value[0].toUpperCase()+value.slice(1)}</button>)}{contextFocus.panel==="task"||contextFocus.panel==="decision"?<button data-active="true">{contextFocus.panel==="task"?"Task":"Decision"}</button>:null}</nav></header>{contextFocus.reason&&<div className="planning-focus-reason" role="status"><I.IconPanel size={12}/><span>PM focus: {contextFocus.reason}</span></div>}
       <PlanningContext state={state} projectId={projectId} focus={contextFocus} tasks={tasks} actions={genericPending} busy={busy} onDecision={act} onFocus={navigate} onExpandBoard={()=>{dispatch({type:"navigate",target:{panel:"board",reason:""}});openFullBoard();}} plan={projectPlan}/>
     </aside></>}
     {newTitle!==null&&<div className="overlay" onKeyDown={e=>{if(e.key==="Escape")setNewTitle(null);}}><form className="modal planning-modal" role="dialog" aria-modal="true" aria-label="New PM conversation" onSubmit={e=>{e.preventDefault();void perform(()=>create(newTitle.trim()||"Project manager"));}}><div className="modal-head">New conversation<button type="button" className="icon-btn" aria-label="Close new conversation" onClick={()=>setNewTitle(null)}>×</button></div><div className="modal-body"><label htmlFor="pm-conversation-title">Topic</label><input id="pm-conversation-title" autoFocus value={newTitle} onChange={e=>setNewTitle(e.target.value)} placeholder="Project manager" maxLength={160}/><p className="hint">Project context is shared. Each conversation keeps its own transcript.</p><button className="btn primary" disabled={busy}>Create conversation</button></div></form></div>}
+    {newBreakout!==null&&<div className="overlay" onKeyDown={e=>{if(e.key==="Escape")setNewBreakout(null);}}><form className="modal planning-modal" role="dialog" aria-modal="true" aria-label="New breakout session" onSubmit={e=>{e.preventDefault();const title=newBreakout.title.trim()||"Focused breakout";if(!newBreakout.problem.trim()){setError("Describe the problem this breakout should focus on.");return;}void perform(()=>createBreakout(title,newBreakout.problem.trim()));}}><div className="modal-head">New breakout<button type="button" className="icon-btn" aria-label="Close new breakout" onClick={()=>setNewBreakout(null)}>×</button></div><div className="modal-body"><p className="hint">A breakout is a second conversation inside this project. It has its own agent with narrower tools, and it links back to this PM thread.</p><label htmlFor="breakout-title">Title</label><input id="breakout-title" autoFocus value={newBreakout.title} onChange={e=>setNewBreakout({...newBreakout,title:e.target.value})} placeholder="Focused breakout" maxLength={160}/><label htmlFor="breakout-problem">Problem to focus on</label><textarea id="breakout-problem" value={newBreakout.problem} onChange={e=>setNewBreakout({...newBreakout,problem:e.target.value})} placeholder="What should this focused session settle?" maxLength={10000} rows={5}/><p className="hint">One breakout per problem. Findings return as notes, a summary or pending ticket proposals; nothing is created or started automatically.</p><button className="btn primary" disabled={busy||!newBreakout.problem.trim()}>{busy?"Opening…":"Open breakout"}</button></div></form></div>}
+    {returnOpen&&detail?.breakout&&detail.breakout.status==="open"&&<BreakoutReturnDialog breakout={detail.breakout} events={detail.events} actions={detail.actions} busy={busy} onClose={()=>setReturnOpen(false)} onReturn={returnInput=>perform(()=>sendReturn(returnInput))}/>}
     {settingsOpen&&<PlanningSettingsDialog projectId={projectId} settings={settings} state={state} onClose={()=>setSettingsOpen(false)} onSave={()=>{requestKey.current=null;setRunChoice(null);void refresh();void loadConversations();}}/>}
   </div>;
+}
+
+/**
+ * One breakout link, as the PM thread and the project Breakouts tab show it.
+ *
+ * The card is a link back to the same project, not a second surface: opening it
+ * selects the breakout conversation in this workspace, and the parent PM thread
+ * stays one click away.
+ */
+export function BreakoutCard({breakout,busy,onOpen}:{breakout:PlanningBreakout;busy:boolean;onOpen:(conversationId:string)=>void}) {
+  const returned=breakout.status==="returned";
+  return <article className="planning-breakout-card" data-breakout-status={breakout.status} data-breakout-id={breakout.id}>
+    <div className="row"><span className="pill breakout">Breakout</span><strong>{breakout.title}</strong><span className={`pill breakout-${breakout.status}`}>{returned?"Returned to PM":"Open"}</span><span className="grow"/><button type="button" className="btn tiny" disabled={busy} onClick={()=>onOpen(breakout.conversationId)}>Open breakout</button></div>
+    <p className="planning-breakout-card-problem">{breakout.problem}</p>
+    {returned?<div className="planning-breakout-card-summary"><strong>Returned findings</strong>{breakout.summary?<p>{breakout.summary}</p>:null}<span className="hint">{breakout.noteIds.length} {breakout.noteIds.length===1?"note":"notes"} · {breakout.actionIds.length} ticket {breakout.actionIds.length===1?"proposal":"proposals"} returned. Nothing was created or started by returning.</span></div>:<span className="hint">Focused conversation still open. Findings have not returned to this PM thread yet.</span>}
+    <span className="hint">Linked from {breakout.parentConversationTitle||"the PM thread"}</span>
+  </article>;
+}
+
+/** Every breakout in the project, so a focused session stays findable later. */
+export function BreakoutList({breakouts,busy,onOpen}:{breakouts:PlanningBreakout[];busy:boolean;onOpen:(conversationId:string)=>void}) {
+  if(!breakouts.length)return <div className="planning-breakouts-empty"><p>No breakouts yet.</p><p className="hint">Open one from a PM conversation when a problem needs focused work without derailing the overview.</p></div>;
+  return <div className="planning-breakouts-list" aria-label="Project breakouts">{breakouts.map(breakout=><BreakoutCard key={breakout.id} breakout={breakout} busy={busy} onOpen={onOpen}/>)}</div>;
+}
+
+/**
+ * The compact return dialog.
+ *
+ * It never calls the PM directly and never applies anything: the user reviews
+ * the summary, the notes and the pending proposals, then sends that record back
+ * to the PM thread. Ticket approval remains a separate explicit gesture.
+ */
+export function BreakoutReturnDialog({breakout,events,actions,busy,onClose,onReturn}:{breakout:PlanningBreakout;events:PlanningEvent[];actions:PlanningAction[];busy:boolean;onClose:()=>void;onReturn:(input:{summary:string;noteIds:string[];actionIds:string[]})=>unknown}) {
+  const latest=events.filter(event=>event.type==="agent.message").at(-1);
+  const [summary,setSummary]=useState(String(latest?.payload.text??""));
+  const notes=events.filter(event=>event.type==="notes.created").flatMap(event=>Array.isArray(event.payload.created)?event.payload.created as Array<{noteId?:string;title?:string}>:[]).filter(note=>typeof note.noteId==="string").map(note=>({id:String(note.noteId),title:String(note.title??"Untitled note")}));
+  const uniqueNotes=[...new Map(notes.map(note=>[note.id,note])).values()];
+  const proposals=actions.filter(action=>action.status==="pending"&&action.action.kind==="create_task"&&"title" in action.action).map(action=>({id:action.id,title:String((action.action as {title?:string}).title??"Proposed ticket")}));
+  const [noteIds,setNoteIds]=useState<Set<string>>(new Set(uniqueNotes.map(note=>note.id)));
+  const [actionIds,setActionIds]=useState<Set<string>>(new Set(proposals.map(proposal=>proposal.id)));
+  const toggle=(setter:typeof setNoteIds,id:string)=>setter(current=>{const next=new Set(current);if(next.has(id))next.delete(id);else next.add(id);return next;});
+  return <div className="overlay" onKeyDown={event=>{if(event.key==="Escape")onClose();}}><form className="modal planning-modal planning-breakout-return" role="dialog" aria-modal="true" aria-label="Return breakout findings" onSubmit={event=>{event.preventDefault();if(!summary.trim())return;void onReturn({summary:summary.trim(),noteIds:[...noteIds],actionIds:[...actionIds]});}}>
+    <div className="modal-head">Return findings to PM<button type="button" className="icon-btn" aria-label="Close return findings" onClick={onClose}>×</button></div>
+    <div className="modal-body">
+      <p className="hint">Sending adds one summary to <strong>{breakout.parentConversationTitle||"the PM thread"}</strong>. No ticket is created and no worker starts until you approve a proposal.</p>
+      <label htmlFor="breakout-return-summary">Summary</label>
+      <textarea id="breakout-return-summary" aria-label="Return summary" value={summary} onChange={event=>setSummary(event.target.value)} rows={6} maxLength={30000} autoFocus/>
+      <fieldset><legend>Notes to reference</legend>{uniqueNotes.length?uniqueNotes.map(note=><label key={note.id} className="planning-return-choice"><input type="checkbox" checked={noteIds.has(note.id)} onChange={()=>toggle(setNoteIds,note.id)}/><span>{note.title}</span></label>):<p className="hint">No notes were captured in this breakout.</p>}</fieldset>
+      <fieldset><legend>Pending ticket proposals to return</legend>{proposals.length?proposals.map(proposal=><label key={proposal.id} className="planning-return-choice"><input type="checkbox" checked={actionIds.has(proposal.id)} onChange={()=>toggle(setActionIds,proposal.id)}/><span>{proposal.title}</span></label>):<p className="hint">No ticket proposals are pending in this breakout.</p>}<p className="hint">Returned proposals stay pending; approving one is a separate action.</p></fieldset>
+      <div className="row"><button type="button" className="btn tiny" onClick={onClose}>Cancel</button><span className="grow"/><button type="submit" className="btn primary" disabled={busy||!summary.trim()}>{busy?"Returning…":"Return to PM thread"}</button></div>
+    </div>
+  </form></div>;
 }
 
 export function ProjectPlan({plan}:{plan:PlanningPlan|null}) {

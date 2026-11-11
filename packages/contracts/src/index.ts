@@ -3198,8 +3198,8 @@ export type ControlToWorker =
     }
   | {
       type: "lease";
-      /** PM turns have a scratch directory, no code branch, and no git finalization. */
-      purpose?: "planning" | "design";
+      /** PM and breakout turns have a scratch directory, no code branch, and no git finalization. */
+      purpose?: "planning" | "breakout" | "design";
       leaseId: string;
       epoch: number;
       runId: string;

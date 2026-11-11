@@ -570,6 +570,30 @@ create table if not exists planning_actions (
  unique(conversation_id,request_key)
 );
 
+-- A breakout is a focused second conversation inside one project, linked to
+-- the PM thread that opened it. It is not a second project, board or note
+-- store: its conversation is a planning_conversations row and its findings
+-- return through project_notes and planning_actions. A breakout can only be
+-- opened from a PM conversation, so nested breakouts cannot exist in v1.
+create table if not exists planning_breakouts (
+ id text primary key,
+ project_id text not null references projects(id) on delete cascade,
+ parent_conversation_id text not null references planning_conversations(id) on delete cascade,
+ conversation_id text not null unique references planning_conversations(id) on delete cascade,
+ title text not null,
+ problem text not null,
+ status text not null default 'open',
+ summary text,
+ note_ids jsonb not null default '[]'::jsonb,
+ action_ids jsonb not null default '[]'::jsonb,
+ created_at timestamptz not null default now(),
+ updated_at timestamptz not null default now(),
+ returned_at timestamptz,
+ check (status in ('open','returned'))
+);
+create index if not exists planning_breakouts_project_idx on planning_breakouts (project_id, updated_at desc);
+create index if not exists planning_breakouts_parent_idx on planning_breakouts (parent_conversation_id, updated_at desc);
+
 -- A refinement session is the scope of one PM refinement run. Notes and their
 -- per-session state live here so the surface survives a reload; the proposals
 -- themselves stay in planning_actions rather than a second proposal store.
@@ -1106,6 +1130,27 @@ export const MIGRATIONS: string[] = [
    )`,
   `create index if not exists mcp_calls_client_idx on mcp_calls (client_id, created_at desc)`,
   `create index if not exists mcp_calls_project_idx on mcp_calls (project_id, created_at desc)`,
+
+  // Breakouts reuse planning conversations and the existing note/action
+  // stores; only the link row is new. This is additive for existing installs.
+  `create table if not exists planning_breakouts (
+     id text primary key,
+     project_id text not null references projects(id) on delete cascade,
+     parent_conversation_id text not null references planning_conversations(id) on delete cascade,
+     conversation_id text not null unique references planning_conversations(id) on delete cascade,
+     title text not null,
+     problem text not null,
+     status text not null default 'open',
+     summary text,
+     note_ids jsonb not null default '[]'::jsonb,
+     action_ids jsonb not null default '[]'::jsonb,
+     created_at timestamptz not null default now(),
+     updated_at timestamptz not null default now(),
+     returned_at timestamptz,
+     check (status in ('open','returned'))
+   )`,
+  `create index if not exists planning_breakouts_project_idx on planning_breakouts (project_id, updated_at desc)`,
+  `create index if not exists planning_breakouts_parent_idx on planning_breakouts (parent_conversation_id, updated_at desc)`,
 ];
 
 /**

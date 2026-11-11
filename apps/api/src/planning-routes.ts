@@ -10,13 +10,17 @@ export function registerPlanningRoutes(app: FastifyInstance, planning: PlanningS
       return reply.code(/not found/i.test(error)?404:/token/i.test(error)?401:400).send({ok:false,error});
     }
   };
-  app.get<{Params:{projectId:string}}>("/api/projects/:projectId/planning",(req,reply)=>respond(reply,async()=>({conversations:await planning.list(req.params.projectId),settings:await planning.settings(req.params.projectId),plan:await planning.plan(req.params.projectId)})));
+  app.get<{Params:{projectId:string}}>("/api/projects/:projectId/planning",(req,reply)=>respond(reply,async()=>({conversations:await planning.list(req.params.projectId),settings:await planning.settings(req.params.projectId),plan:await planning.plan(req.params.projectId),breakouts:await planning.listBreakouts(req.params.projectId)})));
   app.post<{Params:{projectId:string}}>("/api/projects/:projectId/planning",(req,reply)=>respond(reply,async()=>{
     const body=z.object({title:z.string().trim().min(1).max(160).default("Project manager")}).parse(req.body??{});
     return {ok:true,conversation:await planning.create(req.params.projectId,body.title)};
   }));
   app.put<{Params:{projectId:string}}>("/api/projects/:projectId/planning/settings",(req,reply)=>respond(reply,async()=>({ok:true,settings:await planning.saveSettings(req.params.projectId,req.body)})));
   app.get<{Params:{id:string};Querystring:{before?:string}}>("/api/planning/conversations/:id",(req,reply)=>respond(reply,()=>planning.detail(req.params.id,req.query.before?z.coerce.number().int().positive().parse(req.query.before):undefined)));
+  /** Open one focused breakout from a PM conversation; the link is recorded there. */
+  app.post<{Params:{id:string}}>("/api/planning/conversations/:id/breakouts",(req,reply)=>respond(reply,async()=>({ok:true,breakout:await planning.openBreakout(req.params.id,req.body)})));
+  /** Send the reviewed summary back to the PM thread. Nothing is applied here. */
+  app.post<{Params:{id:string}}>("/api/planning/breakouts/:id/return",(req,reply)=>respond(reply,async()=>({ok:true,breakout:await planning.returnBreakout(req.params.id,req.body)})));
   app.post<{Params:{id:string}}>("/api/planning/conversations/:id/messages",(req,reply)=>respond(reply,async()=>{
     const result=await planning.message(req.params.id,req.body);hub.wake();return {ok:true,...result};
   }));
