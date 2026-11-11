@@ -20,10 +20,7 @@ use gpui::{
 };
 use std::path::PathBuf;
 use std::time::Duration;
-use view::{
-    EngineeringView, FocusList, OpenInWeb, Options, SelectNext, SelectPrevious, ShowActivity,
-    ShowChanges,
-};
+use view::{EngineeringView, FocusList, OpenInWeb, Options, ShowActivity, ShowChanges};
 
 gpui::actions!(app, [Quit, CloseWindow]);
 
@@ -111,11 +108,9 @@ fn main() {
     Application::new().run(move |cx: &mut App| {
         // Plain keys navigate only while the composer is not focused.
         let list = Some("Engineering && !TextInput");
+        autopilot_ui::init(cx);
+        cx.bind_keys(autopilot_ui::list::bindings("Engineering && !TextInput"));
         cx.bind_keys([
-            KeyBinding::new("down", SelectNext, list),
-            KeyBinding::new("j", SelectNext, list),
-            KeyBinding::new("up", SelectPrevious, list),
-            KeyBinding::new("k", SelectPrevious, list),
             KeyBinding::new("1", ShowActivity, list),
             KeyBinding::new("2", ShowChanges, list),
             KeyBinding::new("escape", FocusList, Some("Engineering")),
@@ -123,7 +118,6 @@ fn main() {
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("cmd-w", CloseWindow, None),
         ]);
-        autopilot_ui::init(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &CloseWindow, cx| {
             if let Some(window) = cx.active_window() {

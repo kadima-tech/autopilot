@@ -1,4 +1,4 @@
-//! Small inline labels: status pills, tags and mono text.
+//! Small inline labels: status pills, tags, counts, keycaps and mono text.
 
 use crate::theme::{color, text, theme, MONO_FONT};
 use gpui::{div, prelude::*, px, App, FontWeight, SharedString, Window};
@@ -63,6 +63,88 @@ impl RenderOnce for Tag {
             .text_color(color(base.dim))
             .text_size(px(10.))
             .child(self.label)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CountTone {
+    /// `.count`: how many items a group holds.
+    #[default]
+    Neutral,
+    /// `.count.attention`: items that need the user.
+    Attention,
+    /// Amber: open attention items on a workstream row.
+    Warning,
+}
+
+/// A rounded count badge (`.count`).
+#[derive(IntoElement)]
+pub struct Count {
+    value: usize,
+    tone: CountTone,
+}
+
+impl Count {
+    pub fn new(value: usize) -> Self {
+        Self {
+            value,
+            tone: CountTone::Neutral,
+        }
+    }
+
+    pub fn tone(mut self, tone: CountTone) -> Self {
+        self.tone = tone;
+        self
+    }
+}
+
+impl RenderOnce for Count {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let theme = theme();
+        let (bg, fg) = match self.tone {
+            CountTone::Neutral => (theme.base.panel_3, theme.base.dim),
+            CountTone::Attention => (theme.attention_count.bg, theme.attention_count.fg),
+            CountTone::Warning => (theme.warning_count.bg, theme.warning_count.fg),
+        };
+        div()
+            .flex_none()
+            .min_w(px(18.))
+            .px(px(5.))
+            .rounded(px(9.))
+            .bg(color(bg))
+            .text_color(color(fg))
+            .text_size(text::badge())
+            .flex()
+            .justify_center()
+            .child(self.value.to_string())
+    }
+}
+
+/// `.kbd`: a keyboard shortcut (`⌘K`).
+#[derive(IntoElement)]
+pub struct Keycap {
+    keys: SharedString,
+}
+
+impl Keycap {
+    pub fn new(keys: impl Into<SharedString>) -> Self {
+        Self { keys: keys.into() }
+    }
+}
+
+impl RenderOnce for Keycap {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let base = theme().base;
+        div()
+            .flex_none()
+            .px(px(5.))
+            .py(px(1.))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(color(base.line))
+            .text_color(color(base.faint))
+            .text_size(text::badge())
+            .child(self.keys)
     }
 }
 

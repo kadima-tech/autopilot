@@ -106,8 +106,14 @@ impl TextInput {
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
-        self.content = SharedString::default();
-        self.selected_range = 0..0;
+        self.set_text("", cx);
+    }
+
+    /// Replace the content and put the cursor at its end.
+    pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.content = text.into();
+        let end = self.content.len();
+        self.selected_range = end..end;
         self.selection_reversed = false;
         self.marked_range = None;
         self.scroll_x = px(0.);

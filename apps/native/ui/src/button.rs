@@ -1,9 +1,9 @@
 //! `.btn`, `.btn.primary` and `.btn.danger`.
 
+use crate::events::ClickHandler;
 use crate::theme::{color, text, theme, ButtonColors};
 use gpui::{div, prelude::*, px, App, ClickEvent, ElementId, FontWeight, SharedString, Window};
-
-pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+use std::rc::Rc;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ButtonVariant {
@@ -105,7 +105,7 @@ impl Button {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.on_click = Some(Box::new(handler));
+        self.on_click = Some(Rc::new(handler));
         self
     }
 }
@@ -143,7 +143,7 @@ impl RenderOnce for Button {
             })
             .when(!enabled, |el| el.opacity(0.55))
             .when_some(self.on_click.filter(|_| clickable), |el, handler| {
-                el.on_click(handler)
+                el.on_click(move |event, window, cx| handler(event, window, cx))
             })
             .child(label)
     }

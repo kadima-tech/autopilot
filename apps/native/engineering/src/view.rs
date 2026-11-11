@@ -18,10 +18,13 @@ use autopilot_shared::stream::{self, LiveStream, LiveUpdate, StreamMessage};
 use autopilot_shared::surface::{
     Implementation, Route, Screen, ShellToSurface, SurfaceToShell, ViewState, TEST_INPUT_ENV,
 };
+use autopilot_ui::list::{self, SelectNext, SelectPrevious};
 use autopilot_ui::markdown::{self, LinkHandler};
+use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, theme, MONO_FONT, UI_FONT};
 use autopilot_ui::{
-    harness, mono, Button, ButtonVariant, EmptyNote, InputEvent, Pill, Tag, TextInput,
+    harness, mono, Banner, Button, ButtonVariant, Count, CountTone, DotTone, EmptyNote, InputEvent,
+    Panel, Pill, SelectableList, StatusDot, Tabs, Tag, TextInput,
 };
 use futures::channel::mpsc::{unbounded, UnboundedSender};
 use futures::StreamExt;
@@ -38,14 +41,7 @@ use std::time::Duration;
 
 actions!(
     engineering,
-    [
-        SelectNext,
-        SelectPrevious,
-        ShowActivity,
-        ShowChanges,
-        OpenInWeb,
-        FocusList
-    ]
+    [ShowActivity, ShowChanges, OpenInWeb, FocusList]
 );
 
 const EVENT_PAGE: u32 = 500;
@@ -727,21 +723,14 @@ impl EngineeringView {
     /* ---------------------------------------------------------------- */
 
     fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
-        if self.workstreams.is_empty() {
-            return;
-        }
         let current = self
             .selected
             .as_ref()
             .and_then(|id| self.workstreams.iter().position(|ws| &ws.id == id));
-        let next = match current {
-            Some(ix) => {
-                (ix as isize + delta).clamp(0, self.workstreams.len() as isize - 1) as usize
-            }
-            None => 0,
-        };
-        let id = self.workstreams[next].id.clone();
-        self.select(id, cx);
+        if let Some(next) = list::step(current, delta, self.workstreams.len()) {
+            let id = self.workstreams[next].id.clone();
+            self.select(id, cx);
+        }
     }
 
     fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
@@ -804,10 +793,8 @@ impl EngineeringView {
     /* Rendering                                                         */
     /* ---------------------------------------------------------------- */
 
-    fn render_list_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_list_row(&self, ix: usize) -> AnyElement {
         let ws = &self.workstreams[ix];
-        let selected = self.selected.as_deref() == Some(ws.id.as_str());
-        let id = ws.id.clone();
         let now = present::now_seconds();
         let project = self
             .projects
@@ -843,7 +830,7 @@ impl EngineeringView {
                 );
         }
 
-        let content = div()
+        div()
             .flex_1()
             .min_w_0()
             .px(px(12.))
@@ -874,52 +861,19 @@ impl EngineeringView {
                         row.child(Tag::new("conductor"))
                     })
                     .when(!ws.attentions.is_empty(), |row| {
-                        row.child(
-                            div()
-                                .flex_none()
-                                .min_w(px(18.))
-                                .px(px(5.))
-                                .rounded(px(9.))
-                                .bg(color(theme().warning_count.bg))
-                                .text_color(color(theme().base.amber))
-                                .text_size(px(10.5))
-                                .flex()
-                                .justify_center()
-                                .child(ws.attentions.len().to_string()),
-                        )
+                        row.child(Count::new(ws.attentions.len()).tone(CountTone::Warning))
                     }),
             )
-            .child(meta);
-
-        div()
-            .id(ix)
-            .w_full()
-            .h(px(ROW_HEIGHT))
-            .flex()
-            .border_b_1()
-            .border_color(color(theme().base.line_soft))
-            .when(selected, |row| row.bg(color(theme().base.panel_3)))
-            .when(!selected, |row| {
-                row.hover(|row| row.bg(color(theme().base.panel_2)))
-            })
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.select(id.clone(), cx)))
-            .child(
-                div()
-                    .w(px(2.))
-                    .h_full()
-                    .when(selected, |stripe| stripe.bg(color(theme().base.accent))),
-            )
-            .child(content)
+            .child(meta)
             .into_any_element()
     }
 
     fn render_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let count = self.workstreams.len();
         let (dot, label) = match &self.connection {
-            Connection::Live => (theme().base.green, "live".to_owned()),
-            Connection::Connecting => (theme().base.faint, "connecting".to_owned()),
-            Connection::Reconnecting(_) => (theme().base.amber, "reconnecting".to_owned()),
+            Connection::Live => (DotTone::Live, "live"),
+            Connection::Connecting => (DotTone::Idle, "connecting"),
+            Connection::Reconnecting(_) => (DotTone::Warning, "reconnecting"),
         };
         let body: AnyElement = if !self.loaded {
             EmptyNote::new(match &self.load_error {
@@ -933,29 +887,32 @@ impl EngineeringView {
             )
             .into_any_element()
         } else {
-            uniform_list(
+            let selected = self
+                .selected
+                .as_ref()
+                .and_then(|id| self.workstreams.iter().position(|ws| &ws.id == id));
+            SelectableList::new(
                 "workstreams",
                 count,
-                cx.processor(|this, range: Range<usize>, _window, cx| {
-                    range
-                        .map(|ix| this.render_list_row(ix, cx))
-                        .collect::<Vec<_>>()
-                }),
+                cx.processor(|this, ix: usize, _window, _cx| this.render_list_row(ix)),
             )
+            .row_height(px(ROW_HEIGHT))
+            .selected(selected)
             .track_scroll(self.list_scroll.clone())
-            .flex_1()
+            .on_select(cx.listener(|this, ix: &usize, _, cx| {
+                if let Some(ws) = this.workstreams.get(*ix) {
+                    let id = ws.id.clone();
+                    this.select(id, cx);
+                }
+            }))
             .into_any_element()
         };
 
-        div()
+        Panel::new()
             .w(px(360.))
             .flex_none()
             .h_full()
-            .flex()
-            .flex_col()
-            .bg(color(theme().base.panel))
             .border_r_1()
-            .border_color(color(theme().base.line))
             .child(
                 // Room for the traffic lights of the transparent titlebar.
                 div()
@@ -977,7 +934,7 @@ impl EngineeringView {
                             .child("All work"),
                     )
                     .child(div().flex_1())
-                    .child(div().size(px(6.)).rounded(px(3.)).bg(color(dot)))
+                    .child(StatusDot::new(dot))
                     .child(label)
                     .child(
                         div()
@@ -1042,28 +999,6 @@ impl EngineeringView {
             );
         }
 
-        let tab_button = |label: &'static str, tab: Tab, cx: &mut Context<Self>| {
-            let active = self.tab == tab;
-            div()
-                .id(label)
-                .px(px(10.))
-                .py(px(7.))
-                .text_size(px(12.))
-                .cursor_pointer()
-                .border_b_2()
-                .when(active, |el| {
-                    el.border_color(color(theme().base.accent))
-                        .text_color(color(theme().base.text))
-                })
-                .when(!active, |el| {
-                    el.border_color(color(theme().base.bg))
-                        .text_color(color(theme().base.dim))
-                        .hover(|el| el.text_color(color(theme().base.text)))
-                })
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_tab(tab, cx)))
-                .child(label)
-        };
-
         div()
             .flex_none()
             .flex()
@@ -1116,11 +1051,22 @@ impl EngineeringView {
             })
             .children(self.render_action_status())
             .child(
-                div()
-                    .flex()
-                    .gap(px(4.))
-                    .child(tab_button("Activity", Tab::Activity, cx))
-                    .child(tab_button("Changes", Tab::Changes, cx)),
+                Tabs::new("detail-tabs")
+                    .items(["Activity", "Changes"])
+                    .selected(match self.tab {
+                        Tab::Activity => 0,
+                        Tab::Changes => 1,
+                    })
+                    .on_select(cx.listener(|this, ix: &usize, _, cx| {
+                        this.set_tab(
+                            if *ix == 0 {
+                                Tab::Activity
+                            } else {
+                                Tab::Changes
+                            },
+                            cx,
+                        )
+                    })),
             )
     }
 
@@ -1168,19 +1114,7 @@ impl EngineeringView {
     fn render_action_status(&self) -> Option<AnyElement> {
         let detail = self.detail.as_ref()?;
         if let Some(error) = &detail.action_error {
-            return Some(
-                div()
-                    .px(px(10.))
-                    .py(px(6.))
-                    .rounded(theme().radius())
-                    .bg(color(theme().error.bg))
-                    .border_1()
-                    .border_color(color(theme().error.border))
-                    .text_color(color(theme().error.fg))
-                    .text_size(px(12.))
-                    .child(error.clone())
-                    .into_any_element(),
-            );
+            return Some(Banner::error(error.clone()).into_any_element());
         }
         let text = match (&detail.busy, &detail.action_note) {
             (Some(_), _) => "Sending to the control plane…".to_owned(),

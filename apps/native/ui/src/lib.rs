@@ -2,33 +2,55 @@
 //!
 //! Every native surface builds from these pieces so a button, a pill or a
 //! focused field looks and behaves the same everywhere, and matches the web
-//! workbench (`DESIGN.md`). Components are builders in GPUI's own style:
-//! `Button::new(id, "Approve").primary().pending(busy).on_click(…)`.
+//! workbench (`DESIGN.md`). Components are builders in GPUI's own style
+//! (`Button::new(id, "Approve").primary().pending(busy).on_click(…)`), are
+//! controlled (they render the state they are given and report intent through
+//! [`events`] handlers), and take every colour from [`theme`].
 //!
 //! - [`theme`]: colours, radii and the type scale; the only place a colour
 //!   literal lives. Built on `autopilot_shared::theme`.
-//! - Elements: [`Button`], [`Pill`], [`Tag`], [`mono`], [`EmptyNote`].
-//! - [`TextInput`]: a single-line field entity (IME, selection, clipboard).
-//! - [`markdown`]: agent Markdown laid out as elements.
+//! - Controls: [`Button`], [`Tabs`], [`Segmented`], [`Collapsible`],
+//!   [`SelectableList`], [`TextInput`].
+//! - Display: [`Pill`], [`Tag`], [`Count`], [`Keycap`], [`StatusDot`],
+//!   [`mono`], [`Banner`], [`EmptyNote`], [`Panel`], [`markdown`].
 //! - [`harness`]: window capture and synthetic input for end-to-end checks.
 //!
-//! Call [`init`] once at startup to register key bindings.
+//! Call [`init`] once at startup to register key bindings, and
+//! `use autopilot_ui::prelude::*` for the builder traits.
 
 pub mod badge;
+pub mod banner;
 pub mod button;
+pub mod choice;
+pub mod collapsible;
 pub mod empty_note;
+pub mod events;
 pub mod harness;
+pub mod list;
 pub mod markdown;
+pub mod panel;
+pub mod status_dot;
 pub mod text_input;
 pub mod theme;
 
-pub use badge::{mono, Mono, Pill, Tag};
+pub use badge::{mono, Count, CountTone, Keycap, Mono, Pill, Tag};
+pub use banner::{Banner, BannerKind};
 pub use button::{pending_label, Button, ButtonVariant};
+pub use choice::{ChoiceBuilder, Segmented, Tabs};
+pub use collapsible::Collapsible;
 pub use empty_note::EmptyNote;
+pub use list::SelectableList;
+pub use panel::{Panel, Surface};
+pub use status_dot::{DotTone, StatusDot};
 pub use text_input::{InputEvent, TextInput};
 pub use theme::{color, theme, Theme};
+
+pub mod prelude {
+    pub use crate::choice::ChoiceBuilder;
+}
 
 /// Register the library's key bindings.
 pub fn init(cx: &mut gpui::App) {
     cx.bind_keys(text_input::bindings());
+    cx.bind_keys(list::bindings(list::CONTEXT));
 }
