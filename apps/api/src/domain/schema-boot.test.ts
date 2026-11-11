@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
-import { bootSchema } from "../db";
+import { bootDatabase, bootSchema } from "../db";
+import { wrapPglite } from "../db/testing";
 import { MIGRATIONS, SCHEMA, splitSchema } from "../db/schema";
 
 /**
@@ -219,6 +220,48 @@ test("boots on a database that predates every migrated column", async () => {
     }
   }
 
+  await db.close();
+});
+
+test("an install from before the chat store boots, gains the chat columns and moves its planning events", async () => {
+  const client = new PGlite();
+  await client.waitReady;
+  // events, planning and their parents as they were before the chat store.
+  await client.exec(`
+    create table projects (id text primary key, name text not null, slug text not null unique,
+      created_at timestamptz not null default now());
+    create table events (seq bigserial primary key, workstream_id text, run_id text, type text not null,
+      payload jsonb not null default '{}'::jsonb, actor_id text not null default 'local-user',
+      created_at timestamptz not null default now());
+    create index events_workstream_idx on events (workstream_id, seq);
+    create table planning_conversations (id text primary key, project_id text not null references projects(id) on delete cascade,
+      title text not null, created_at timestamptz not null default now(), updated_at timestamptz not null default now());
+    create table planning_turns (id text primary key, conversation_id text not null references planning_conversations(id) on delete cascade,
+      request_key text not null, status text not null default 'queued', adapter text not null, model text not null,
+      runtime_id text, lease_id text, token text, epoch integer not null default 0, expires_at timestamptz,
+      error text, created_at timestamptz not null default now(), finished_at timestamptz, unique(conversation_id,request_key));
+    create table planning_events (seq bigserial primary key, conversation_id text not null references planning_conversations(id) on delete cascade,
+      turn_id text references planning_turns(id), type text not null, payload jsonb not null,
+      created_at timestamptz not null default now());
+    insert into projects (id, name, slug) values ('p1', 'Old', 'old');
+    insert into planning_conversations (id, project_id, title) values ('c1', 'p1', 'PM');
+    insert into events (workstream_id, run_id, type) values ('ws1', 'run1', 'run.started');
+    insert into planning_events (conversation_id, type, payload) values ('c1', 'user.message', '{"text":"a"}'), ('c1', 'agent.message', '{"text":"b"}');
+  `);
+  const db = wrapPglite(client);
+  await assert.doesNotReject(() => bootDatabase(db), "an old install must migrate instead of failing boot");
+
+  const rows = await db.rows(`select chat_surface, chat_id, turn_id, type from events order by seq`);
+  assert.deepEqual(rows, [
+    { chat_surface: "workstream", chat_id: "ws1", turn_id: "run1", type: "run.started" },
+    { chat_surface: "planning", chat_id: "c1", turn_id: null, type: "user.message" },
+    { chat_surface: "planning", chat_id: "c1", turn_id: null, type: "agent.message" },
+  ]);
+  const indexes = await db.rows<{ indexname: string }>(`select indexname from pg_indexes where tablename = 'events'`);
+  assert.ok(indexes.some((row) => row.indexname === "events_chat_idx"));
+
+  await assert.doesNotReject(() => bootDatabase(db), "a second boot is a no-op");
+  assert.equal((await db.rows(`select 1 from events`)).length, 3);
   await db.close();
 });
 

@@ -18,7 +18,19 @@ pub enum StreamMessage {
     Event(Box<StoredEvent>),
     Workstream(Box<Workstream>),
     Snapshot(Box<Snapshot>),
-    /// A message kind a native view does not consume yet (planning, design…).
+    /// A planning conversation changed; refetch it.
+    Planning {
+        project_id: String,
+        conversation_id: String,
+    },
+    /// A design review changed; refetch it.
+    Design,
+    /// A unified chat changed (`{kind:"chat", surface, id}`); refetch its view.
+    Chat {
+        surface: String,
+        id: String,
+    },
+    /// A message kind a native view does not consume yet (board, notes…).
     Other(String),
 }
 
@@ -26,6 +38,7 @@ impl StreamMessage {
     pub fn parse(data: &str) -> Option<Self> {
         let value: Value = serde_json::from_str(data).ok()?;
         let kind = value.get("kind")?.as_str()?.to_owned();
+        let text = |key: &str| Some(value.get(key)?.as_str()?.to_owned());
         Some(match kind.as_str() {
             "event" => Self::Event(Box::new(
                 serde_json::from_value(value.get("event")?.clone()).ok()?,
@@ -36,6 +49,15 @@ impl StreamMessage {
             "snapshot" => Self::Snapshot(Box::new(
                 serde_json::from_value(value.get("snapshot")?.clone()).ok()?,
             )),
+            "planning" => Self::Planning {
+                project_id: text("projectId")?,
+                conversation_id: text("conversationId")?,
+            },
+            "design" => Self::Design,
+            "chat" => Self::Chat {
+                surface: text("surface")?,
+                id: text("id")?,
+            },
             _ => Self::Other(kind),
         })
     }
@@ -245,9 +267,25 @@ mod tests {
         let snapshot =
             StreamMessage::parse(r#"{"kind":"snapshot","snapshot":{"cursor":9,"workstreams":[]}}"#);
         assert!(matches!(snapshot, Some(StreamMessage::Snapshot(s)) if s.cursor == 9));
-        assert!(
-            matches!(StreamMessage::parse(r#"{"kind":"planning"}"#), Some(StreamMessage::Other(k)) if k == "planning")
-        );
+        assert!(matches!(
+            StreamMessage::parse(r#"{"kind":"planning","projectId":"p1","conversationId":"c1"}"#),
+            Some(StreamMessage::Planning { project_id, conversation_id })
+                if project_id == "p1" && conversation_id == "c1"
+        ));
+        assert!(matches!(
+            StreamMessage::parse(r#"{"kind":"design"}"#),
+            Some(StreamMessage::Design)
+        ));
+        assert!(matches!(
+            StreamMessage::parse(r#"{"kind":"chat","surface":"planning","id":"c1"}"#),
+            Some(StreamMessage::Chat { surface, id }) if surface == "planning" && id == "c1"
+        ));
+        assert!(matches!(
+            StreamMessage::parse(r#"{"kind":"board"}"#),
+            Some(StreamMessage::Other(k)) if k == "board"
+        ));
+        // A hint missing its target is malformed, not a different kind.
+        assert!(StreamMessage::parse(r#"{"kind":"planning"}"#).is_none());
         assert!(StreamMessage::parse("not json").is_none());
     }
 }

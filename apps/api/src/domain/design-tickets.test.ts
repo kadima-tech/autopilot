@@ -552,6 +552,30 @@ test("In Progress queues one real design job, uses the composed default, and fen
   assert.equal((await db.one<any>(`select status from project_tasks where id=$1`, [designId]))?.status, "in_review");
 });
 
+test("a design turn records its agent stream as design chat rows, fenced by the lease", async t => {
+  const { db, commands, agent, designId } = await agentSetup(t);
+  await updateFeature(commands, designId, { status: "in_progress" });
+  const lease = (await agent.lease("rt_1", ["claude"]))!;
+  const fence = { runId: lease.runId, leaseId: lease.leaseId, epoch: lease.epoch };
+  const event = (type: string, payload: Record<string, unknown>) => ({ type: "design.event" as const, ...fence, event: { type, payload } });
+  await agent.handle("rt_1", event("agent.thinking", { text: "Reading the brief" }));
+  await agent.handle("rt_1", event("tool.call", { name: "write", args: {}, output: "ok" }));
+  await agent.handle("rt_1", event("run.progress", { message: "Drafting" }));
+  await agent.handle("rt_1", event("agent.message", { text: "Brief written" }));
+  await agent.handle("rt_1", event("session.started", { sessionId: "s" }));
+  await assert.rejects(() => agent.handle("other-runtime", event("agent.message", { text: "forged" })), /Stale design lease/);
+
+  const rows = await db.rows<any>(`select workstream_id, chat_surface, chat_id, turn_id, type from events order by seq`);
+  assert.deepEqual(rows.map((row) => row.type), ["agent.thinking", "tool.call", "run.progress", "agent.message"]);
+  for (const row of rows) {
+    assert.deepEqual(
+      { ws: row.workstream_id, surface: row.chat_surface, chat: row.chat_id, turn: row.turn_id },
+      { ws: null, surface: "design", chat: lease.workstreamId, turn: lease.runId },
+    );
+  }
+  assert.equal((await db.one<any>(`select progress from design_executions where id=$1`, [lease.runId]))?.progress, "Drafting");
+});
+
 test("board dragging routes design to its own agent queue", async t => {
   const { db, commands, designId } = await agentSetup(t);
   const result = await commands.execute(parseCommand({ type: "projectTask.reorder", payload: { taskId: designId, status: "in_progress", taskIds: [designId] } }));

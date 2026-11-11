@@ -1,18 +1,15 @@
 import { PGlite } from "@electric-sql/pglite";
-import { attachHelpers, bootSchema, type Db } from "./index";
+import { attachHelpers, bootDatabase, type Db } from "./index";
 
-/** A fresh in-memory database with the production schema, for tests. */
-export async function openMemoryDb(): Promise<Db> {
-  const client = new PGlite();
-  await client.waitReady;
-
+/** A Db over an existing PGlite client, without booting the schema. */
+export function wrapPglite(client: PGlite): Db {
   const rows = async <T>(sql: string, params: unknown[] = []) =>
     (await client.query<T>(sql, params as any[])).rows;
   const exec = async (sql: string) => {
     await client.exec(sql);
   };
 
-  const db: Db = attachHelpers({
+  return attachHelpers({
     rows,
     exec,
     tx: async <T>(fn: (inner: Db) => Promise<T>) => {
@@ -29,6 +26,13 @@ export async function openMemoryDb(): Promise<Db> {
     },
     close: () => client.close(),
   });
-  await bootSchema(db);
+}
+
+/** A fresh in-memory database with the production schema, for tests. */
+export async function openMemoryDb(): Promise<Db> {
+  const client = new PGlite();
+  await client.waitReady;
+  const db = wrapPglite(client);
+  await bootDatabase(db);
   return db;
 }

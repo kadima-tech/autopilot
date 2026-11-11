@@ -1380,6 +1380,7 @@ export const CommandPayloads = {
   }),
   "app.settings.update": z.object({
     autoUpdate: z.boolean().optional(),
+    harnessFallbackOrder: z.array(z.string().trim().min(1).max(80)).max(32).optional(),
   }),
   "app.update": z.object({}),
   "sandbox.install": z.object({
@@ -2347,6 +2348,8 @@ export interface ConductorImportStatus {
 export interface AppSettings {
   /** Apply available updates automatically while no run is active. */
   autoUpdate: boolean;
+  /** Harness adapters every chat surface tries, in order, when nothing else picks one. */
+  harnessFallbackOrder?: string[];
 }
 
 /* ------------------------------------------------------------------ */
@@ -3262,3 +3265,6 @@ export * from "./design-review";
 export * from "./mcp";
 
 export * from "./bug-report";
+
+export * from "./prompt-parts";
+export * from "./chat";

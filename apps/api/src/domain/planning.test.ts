@@ -111,7 +111,7 @@ test('PM honors project harness accounts and pages a bounded conversation histor
  const lease=(await f.service.lease('rt',['codex']))!;
  assert.equal((lease.profile as any)?.sourcePath,'/test/codex-work');
  assert.match(lease.task.objective,/Design pass before visual implementation/);
- for(let i=0;i<110;i++)await f.db.rows(`insert into planning_events(conversation_id,turn_id,type,payload) values($1,$2,'agent.progress',$3::jsonb)`,[f.conversation.id,lease.runId,JSON.stringify({message:'Step '+i})]);
+ for(let i=0;i<110;i++)await f.db.rows(`insert into events(chat_surface,chat_id,turn_id,type,payload) values('planning',$1,$2,'agent.progress',$3::jsonb)`,[f.conversation.id,lease.runId,JSON.stringify({message:'Step '+i})]);
  const recent=await f.service.detail(f.conversation.id);
  assert.equal(recent.events.length,100);assert.equal(recent.hasMoreEvents,true);
  const earlier=await f.service.detail(f.conversation.id,recent.events[0].seq);
@@ -216,7 +216,7 @@ test('a planning lease carries the complete snapshot without harness line trunca
  await f.service.tool(f.token,{tool:'plan',input:{body:`## Plan\n${planRun}\n${planTail}`,expectedRevision:0,summary:'Long plan'}});
  await f.service.cancel(f.conversation.id);
  // Earlier transcript entries still use their 4,000-character bound.
- await f.db.rows(`insert into planning_events(conversation_id,turn_id,type,payload) values($1,$2,'agent.message',$3::jsonb)`,[f.conversation.id,f.lease.runId,JSON.stringify({text:'a'.repeat(10000)})]);
+ await f.db.rows(`insert into events(chat_surface,chat_id,turn_id,type,payload) values('planning',$1,$2,'agent.message',$3::jsonb)`,[f.conversation.id,f.lease.runId,JSON.stringify({text:'a'.repeat(10000)})]);
  const messageRun='u'.repeat(25000),messageTail='END-OF-MESSAGE';
  await f.service.message(f.conversation.id,{text:`${messageRun}\n${messageTail}`,requestId:'snapshot'});
  const objective=(await f.service.lease('rt',['codex']))!.task.objective;
@@ -395,4 +395,29 @@ test('design decisions require a reason before a proposal can be made',async t=>
  await assert.rejects(
   f.service.tool(f.token,action('design-no-reason',{kind:'create_task',title:'Unscoped design',designDecision:'required'})),
  );
+});
+
+test('PM turns keep the full agent stream while the PM transcript reads one answer per turn',async t=>{
+ const f=await fixture();t.after(f.close);
+ const send=(type:string,payload:Record<string,unknown>)=>f.service.handle('rt',{type:'planning.event',runId:f.lease.runId,leaseId:f.lease.leaseId,epoch:f.lease.epoch,event:{type,payload}});
+ await send('agent.thinking',{text:'Considering the board'});
+ await send('tool.call',{name:'bash',args:{command:'autopilot planning context'},output:'{}'});
+ await send('agent.message',{text:'Draft'});
+ await send('agent.message',{text:'Draft, finished'});
+ await send('session.started',{sessionId:'s1'});
+ const stored=await f.db.rows<{type:string}>(`select type from events where chat_surface='planning' and chat_id=$1 and turn_id=$2 order by seq`,[f.conversation.id,f.lease.runId]);
+ assert.deepEqual(stored.map(r=>r.type),['user.message','turn.status','turn.status','agent.thinking','tool.call','agent.progress','agent.message','agent.message']);
+ const detail=await f.service.detail(f.conversation.id);
+ assert.deepEqual(detail.events.filter(e=>e.type==='agent.message').map(e=>e.payload.text),['Draft, finished']);
+ assert.ok(!detail.events.some(e=>e.type==='agent.thinking'||e.type==='tool.call'),'the PM detail shows no raw stream');
+ assert.equal(detail.events.find(e=>e.type==='agent.progress')?.payload.message,'Reviewing project context');
+ const chat=await f.service.chatEntries({surface:'planning',id:f.conversation.id});
+ assert.deepEqual(chat.entries.filter(e=>e.eventType==='agent.message').map(e=>e.text),['Draft, finished']);
+ await assert.rejects(f.service.chatEntries({surface:'breakout',id:f.conversation.id}),/not found/);
+ await f.service.handle('rt',{type:'planning.complete',runId:f.lease.runId,leaseId:f.lease.leaseId,epoch:f.lease.epoch,status:'completed',summary:'Summary'});
+ assert.equal((await f.db.one<any>(`select count(*)::int as n from events where chat_id=$1 and type='agent.message'`,[f.conversation.id]))?.n,2,'the summary is not added when the turn already answered');
+ await f.service.message(f.conversation.id,{text:'Next',requestId:'next'});
+ const objective=(await f.service.lease('rt',['codex']))!.task.objective;
+ assert.ok(objective.includes('Draft, finished'));
+ assert.ok(!/Draft(?!, finished)/.test(objective),'the prompt transcript carries only the latest answer of a turn');
 });

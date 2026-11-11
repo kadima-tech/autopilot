@@ -24,7 +24,13 @@ import { condenseActivity, firstTaskPromptSeq } from "../chat/timeline";
 import { useStickyScroll } from "../chat/useStickyScroll";
 import { useTimelineWindow } from "../chat/useTimelineWindow";
 import { fetchChangeRequest, postCommand, relativeTime } from "../lib/api";
-import { changeRequestNoun, mostRestrictiveChange, reviewStateDetail, reviewStateLabel } from "../lib/change";
+import {
+  changeRequestNoun,
+  mostRestrictiveChange,
+  reviewStateDetail,
+  reviewStateLabel,
+  workstreamMadeNoChanges,
+} from "../lib/change";
 import { mergeWorkstreamEvents } from "../lib/events";
 import { catalogForAdapter, modelSupport } from "../lib/models";
 import { readyHarnesses } from "../lib/store";
@@ -365,7 +371,8 @@ export function DetailPane({
   const reviewLabel = reviewStateLabel(liveChange, changeNoun);
   const reviewDetail = reviewStateDetail(liveChange, changeNoun);
   const reviewableStatus = workstream.status === "ready_to_merge" || workstream.status === "ready_for_review";
-  const canOpenChange = !hasChangeLink && reviewableStatus && hasReviewProvider;
+  const madeNoChanges = Boolean(run) && workstreamMadeNoChanges(workstream.stats);
+  const canOpenChange = !hasChangeLink && reviewableStatus && hasReviewProvider && !madeNoChanges;
   // A draft is not a merge blocker: the actionable next step is "Set ready".
   const mergeBlocker =
     hasChangeLink && reviewableStatus && liveChange && !isChangeRequestDraft(liveChange) && !liveChange.merged
@@ -375,12 +382,16 @@ export function DetailPane({
         ? (changeError ?? `Checking whether this ${changeNoun} can merge…`)
         : null;
   const draftNotice = isChangeRequestDraft(liveChange) ? reviewDetail : null;
-  const statusLabel = reviewableStatus
+  const statusLabel = reviewableStatus && madeNoChanges && !hasChangeLink
+    ? "No changes"
+    : reviewableStatus
     ? (reviewLabel ?? (hasChangeLink ? "Checking" : (STATUS_LABEL[workstream.status] ?? workstream.status)))
     : (STATUS_LABEL[workstream.status] ?? workstream.status);
   const reviewHint = hasChangeLink
     ? ""
-    : workstream.status !== "ready_to_merge"
+    : madeNoChanges
+      ? "No changes to review"
+      : workstream.status !== "ready_to_merge"
       ? "Available once a run completes"
       : !reviewable
         ? "No review remote — this repo integrates locally"
@@ -398,6 +409,7 @@ export function DetailPane({
     noun: changeNoun,
     hasReviewProvider,
     canOpenChange,
+    madeNoChanges,
   });
 
   const action = async () => {
@@ -581,6 +593,27 @@ export function DetailPane({
           )}
         </div>
 
+        {actionError && (
+          <div className="banner detail-head-banner">
+            <I.IconAlert size={15} />
+            <span style={{ flex: 1 }}>{actionError}</span>
+          </div>
+        )}
+        {!actionError && actionNote && (
+          <div className="banner neutral detail-head-banner">
+            <I.IconCheck size={15} />
+            <span style={{ flex: 1 }}>{actionNote}</span>
+          </div>
+        )}
+        {!actionError && !actionNote && madeNoChanges && reviewableStatus && !hasChangeLink && !archived && (
+          <div className="banner neutral detail-head-banner">
+            <span style={{ flex: 1 }}>
+              The last run made no changes, so there is nothing to review. Archive the workstream when you are done
+              with it.
+            </span>
+          </div>
+        )}
+
         <div className="tabs-strip">
           {(["activity", "diff", "plan", "terminal", "details"] as Tab[]).map((t) => (
             <button key={t} data-active={tab === t} onClick={() => setTab(t)}>
@@ -615,19 +648,6 @@ export function DetailPane({
           </div>
         )}
 
-        {actionError && (
-          <div className="banner">
-            <I.IconAlert size={15} />
-            <span style={{ flex: 1 }}>{actionError}</span>
-          </div>
-        )}
-
-        {!actionError && actionNote && (
-          <div className="banner neutral">
-            <I.IconCheck size={15} />
-            <span style={{ flex: 1 }}>{actionNote}</span>
-          </div>
-        )}
 
         {!actionError && !actionNote && mergedByProvider && workstream.status === "ready_to_merge" && reviewDetail && (
           <div className="banner neutral">

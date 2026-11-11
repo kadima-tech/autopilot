@@ -1,19 +1,16 @@
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
-import { BreakoutOpenSchema, BreakoutReturnSchema, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, projectHarnessModel, projectAllowsHarness, withDesignDecision, wrapPlanningContext, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type PlanningBreakout, type ControlToWorker, type NoteRefinementSession, type WorkerToControl } from "@autopilot/contracts";
+import { CHAT_AGENT_STREAM_TYPES, chatEntriesFromEvents, planningProjection, BreakoutOpenSchema, BreakoutReturnSchema, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, projectAllowsHarness, withDesignDecision, wrapPlanningContext, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type PlanningBreakout, type ChatRef, type ChatStoredEvent, type ControlToWorker, type NoteRefinementSession, type WorkerToControl } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { CommandService } from "./commands";
 import type { EventStore } from "./store";
 import { newId } from "./ids";
 import { profilePayload } from "./harness-profiles";
-import {
-  catalogForAdapter,
-  catalogsFromRuntimes,
-  defaultModelFor,
-  validateModelChoice,
-} from "./model-selection";
+import { harnessAvailability, resolveHarness, resolveHarnessAccount } from "./chat/harness-resolver";
+import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
+import { loadHarnessFallbackOrder } from "./app-settings";
 import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
 import { getProjectNoteView, listProjectNoteViews } from "./project-notes";
 import {
@@ -159,6 +156,14 @@ function breakoutObjective(breakout: PlanningBreakout, parentTitle: string, snap
 }
 
 /** One project PM conversation, independent of code runs and their git lifecycle. */
+/** Raw agent stream rows the PM transcript does not show; `agent.message` is filtered per turn instead. */
+const PLANNING_STREAM_ONLY_TYPES = [...CHAT_AGENT_STREAM_TYPES].filter((type) => type !== "agent.message");
+
+/** PM and MCP conversations are the planning surface; a breakout is its own. */
+export function planningChatRef(conversationId: string, kind: unknown): ChatRef {
+  return { surface: kind === "breakout" ? "breakout" : "planning", id: conversationId };
+}
+
 export class PlanningService {
   private active = new Map<string, string>();
   private actionBusy = new Set<string>();
@@ -415,7 +420,7 @@ export class PlanningService {
     const body = BreakoutOpenSchema.parse(input);
     const conversationId = newId("pconv");
     const breakoutId = newId("pbreakout");
-    await this.db.tx(async (db) => {
+    await this.tx(async (db) => {
       await db.rows(
         `insert into planning_conversations(id,project_id,title,kind) values($1,$2,$3,'breakout')`,
         [conversationId, parent.project_id, body.title],
@@ -484,7 +489,7 @@ export class PlanningService {
       }
     }
     const parent = await this.conversation(String(row.parent_conversation_id));
-    await this.db.tx(async (db) => {
+    await this.tx(async (db) => {
       await db.rows(
         `update planning_breakouts
             set status='returned',summary=$2,note_ids=$3::jsonb,action_ids=$4::jsonb,returned_at=now(),updated_at=now()
@@ -524,9 +529,48 @@ export class PlanningService {
     this.changed(projectId,c!.id);
     return {id:c!.id,projectId,title:c!.title,updatedAt:toIso(c!.updated_at)!};
   }
+  /** Rows written inside `this.tx`, published once it commits. */
+  private pendingChat = new Map<Db, ChatStoredEvent[]>();
+  private async tx<T>(fn: (db: Db) => Promise<T>): Promise<T> {
+    const written: ChatStoredEvent[] = [];
+    const result = await this.db.tx(async (db) => {
+      this.pendingChat.set(db, written);
+      try { return await fn(db); } finally { this.pendingChat.delete(db); }
+    });
+    this.store.publishChat(written);
+    return result;
+  }
+  private async chatRef(c: Row, db = this.db): Promise<ChatRef> {
+    const kind = c.kind ?? (await db.one<Row>(`select kind from planning_conversations where id=$1`, [c.id]))?.kind;
+    return planningChatRef(String(c.id), kind);
+  }
   private async event(c: Row, turnId: string | null, type: string, payload: unknown, db = this.db) {
-    await db.rows(`insert into planning_events(conversation_id,turn_id,type,payload) values($1,$2,$3,$4::jsonb)`, [c.id,turnId,type,JSON.stringify(payload)]);
+    const inTx = db !== this.db;
+    const stored = await this.store.appendChat(await this.chatRef(c, db), turnId, type, object(payload), inTx ? { db } : {});
+    if (inTx) {
+      const pending = this.pendingChat.get(db);
+      if (pending) pending.push(stored);
+      else this.store.publishChat([stored]);
+    }
     await db.rows(`update planning_conversations set updated_at=now() where id=$1`,[c.id]);
+  }
+  /**
+   * The transcript as the PM workspace has always read it: no raw agent
+   * stream, and one agent.message per turn (the latest). The chat view
+   * projects the full stream instead.
+   */
+  private async transcript(ref: ChatRef, options: { before?: number; limit: number; types?: string[] }) {
+    return this.db.rows<Row>(
+      `select e.seq,e.turn_id,e.type,e.payload,e.created_at from events e
+        where e.chat_surface=$1 and e.chat_id=$2 and ($3::bigint is null or e.seq<$3)
+          and e.type <> all($4::text[])
+          and ($6::text[] is null or e.type = any($6::text[]))
+          and (e.type <> 'agent.message' or e.turn_id is null or not exists (
+            select 1 from events x where x.chat_surface=e.chat_surface and x.chat_id=e.chat_id
+               and x.seq>e.seq and x.turn_id=e.turn_id and x.type='agent.message'))
+        order by e.seq desc limit $5`,
+      [ref.surface, ref.id, options.before ?? null, PLANNING_STREAM_ONLY_TYPES, options.limit, options.types ?? null],
+    );
   }
   async plan(projectId: string) {
     const row = await this.db.one<Row>(`select * from planning_plans where project_id=$1`, [projectId]);
@@ -535,7 +579,7 @@ export class PlanningService {
   async detail(id: string, before?: number): Promise<PlanningDetail> {
     const c = await this.conversation(id);
     await this.reconcileDelegations(c.project_id);
-    const page = await this.db.rows<Row>(`select * from planning_events where conversation_id=$1 and ($2::bigint is null or seq<$2) order by seq desc limit 101`,[id,before??null]);
+    const page = await this.transcript(planningChatRef(id, c.kind), { before, limit: 101 });
     const events: Row[]=[];let bytes=0;
     for(const event of page.slice(0,100)){const size=JSON.stringify(event.payload).length*2;if(bytes+size>1_000_000&&events.length)break;events.unshift(event);bytes+=size;}
     const hasMoreEvents=page.length>events.length;
@@ -558,6 +602,27 @@ export class PlanningService {
     const kind = c.kind === "mcp" ? "mcp" as const : c.kind === "breakout" ? "breakout" as const : "pm" as const;
     return {plan:await this.plan(c.project_id),hasMoreEvents,conversation:{id,projectId:c.project_id,title:c.title,updatedAt:toIso(c.updated_at)!,kind}, events:events.map(e=>({seq:Number(e.seq),turnId:e.turn_id,type:e.type,payload:object(e.payload),createdAt:toIso(e.created_at)!})),actions:actions.map(a=>({id:a.id,conversationId:id,action:object(a.action),reason:a.reason,status:a.status,result:a.result?object(a.result):null,createdAt:toIso(a.created_at)!,actor:a.actor_id?{kind:a.actor_kind==="mcp"?"mcp" as const:"system" as const,id:String(a.actor_id),name:String(a.actor_name??a.actor_id)}:null})),refinements,turn:turn as PlanningDetail["turn"],settings:await this.settings(c.project_id),breakout,breakouts};
   }
+  /**
+   * The conversation as chat entries, from the full stored stream. The cards
+   * (actions, refinements, breakouts) come from the same records `detail`
+   * reads, so both views agree on what is live.
+   */
+  async chatEntries(ref: ChatRef, options: { before?: number; limit?: number } = {}) {
+    const c = await this.conversation(ref.id);
+    if (planningChatRef(ref.id, c.kind).surface !== ref.surface) throw new Error("Conversation not found");
+    const [page, detail] = await Promise.all([this.store.readChat(ref, options), this.detail(ref.id)]);
+    const entries = chatEntriesFromEvents(
+      planningProjection({
+        actions: detail.actions,
+        refinements: detail.refinements ?? [],
+        breakout: detail.breakout,
+        breakouts: detail.breakouts ?? [],
+        latestPage: options.before === undefined,
+      }),
+      page.events,
+    );
+    return { entries, hasOlder: page.hasMore, turn: detail.turn };
+  }
   async message(id: string, input: unknown) {
     const body = messageSchema.parse(input);
     const c = await this.conversation(id);
@@ -569,47 +634,22 @@ export class PlanningService {
     const config = await this.settings(c.project_id);
     const project = await this.db.one<Row>(`select configuration from projects where id=$1`,[c.project_id]);
     const policy = projectHarnessPolicy(object(project!.configuration));
-    const runtimes = await this.db.rows<Row>(`select capabilities from runtimes where status='online' order by last_seen desc`);
-    const allowed = runtimes.flatMap(r => object(r.capabilities).adapters ?? []).filter((a: string) => a !== "scripted" && projectAllowsHarness(policy,a));
+    const runtimes = await this.db.rows<Row>(`select name,capabilities from runtimes where status='online' order by last_seen desc`);
     // A per-turn harness wins over the project setting. An explicitly chosen
     // harness must be usable; silently routing it elsewhere would make the
     // failed-model retry a lie.
-    const configured = config.adapter;
-    let adapter: string | null = null;
-    if (body.adapter) {
-      if (!allowed.includes(body.adapter)) throw new Error(`The chosen PM harness (${body.adapter}) is not available on an online runtime or is not allowed by this project.`);
-      adapter = body.adapter;
-    } else if (configured) {
-      if (!allowed.includes(configured)) throw new Error(`The configured PM harness (${configured}) is not available on an online runtime.`);
-      adapter = configured;
-    } else if (policy.defaultHarness && allowed.includes(policy.defaultHarness)) {
-      adapter = policy.defaultHarness;
-    } else {
-      adapter = ["codex","claude","opencode","dsh","grok","antigravity"].find(a=>allowed.includes(a)) ?? allowed[0] ?? null;
-    }
-    if (!adapter) throw new Error("No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.");
-    const catalogs = catalogsFromRuntimes(runtimes);
-    const catalog = catalogForAdapter(catalogs, adapter);
-    // A saved model belongs to the harness it was saved for. When the user
-    // swaps harness for this turn, ignore a model saved for another provider
-    // instead of handing it over.
-    const configuredModel =
-      config.model && (!configured || configured === adapter)
-        ? config.model
-        : projectHarnessModel(policy, adapter);
-    const requested = body.model ?? configuredModel ?? "";
-    const validation = validateModelChoice(adapter, requested, catalog);
-    if (!validation.ok) {
-      throw new Error(
-        body.model
-          ? `The chosen PM model cannot be used: ${validation.error}`
-          : `The model saved for this project's PM harness is no longer supported: ${validation.error}. Update it in Project manager settings.`,
-      );
-    }
-    const model = validation.choice?.model ?? defaultModelFor(adapter, catalog);
+    const resolved = resolveHarness(
+      withFallbackOrder(HARNESS_SPECS.planning, await loadHarnessFallbackOrder(this.db)),
+      policy,
+      { adapter: body.adapter, model: body.model, surface: { adapter: config.adapter, model: config.model } },
+      harnessAvailability(runtimes),
+    );
+    if ("error" in resolved) throw new Error(resolved.error);
+    const { adapter } = resolved;
+    const model = resolved.model ?? "";
     const turnId = newId("pturn");
     let queuedId = turnId;
-    await this.db.tx(async db => {
+    await this.tx(async db => {
       await this.conversation(id, db);
       // The partial unique index serializes turns, including two browser windows.
       const inserted = await db.one(`insert into planning_turns(id,conversation_id,request_key,adapter,model) values($1,$2,$3,$4,$5) on conflict do nothing returning id`,[turnId,id,body.requestId,adapter,model]);
@@ -632,7 +672,7 @@ export class PlanningService {
     const workstreams = (await listWorkstreamViews(this.db)).filter(w=>w.projectId===projectId&&!w.archived);
     const settings = await this.settings(projectId);
     const notes = await listProjectNoteViews(this.db, projectId, { includeArchived: true, includeDismissed: true });
-    const recentPlanning = await this.db.rows<Row>(`select e.type,e.payload from planning_events e join planning_conversations c on c.id=e.conversation_id where c.project_id=$1 and e.type in ('user.message','action.result') order by e.seq desc limit 30`,[projectId]);
+    const recentPlanning = await this.db.rows<Row>(`select e.type,e.payload from events e join planning_conversations c on c.id=e.chat_id where e.chat_surface in ('planning','breakout') and c.project_id=$1 and e.type in ('user.message','action.result') order by e.seq desc limit 30`,[projectId]);
     const pendingActions = await this.db.rows<Row>(`select a.id,a.action,a.reason,a.created_at from planning_actions a join planning_conversations c on c.id=a.conversation_id where c.project_id=$1 and a.status='pending' order by a.created_at desc limit 20`,[projectId]);
     return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:JSON.stringify(event.payload).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings,conventions:settings.instructions??"",taskCount:tasks.length,tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,externalIdentifier:task.externalIdentifier,externalState:task.externalState,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions})),observedAt:new Date().toISOString()};
   }
@@ -650,12 +690,11 @@ export class PlanningService {
         const projectRow=await this.db.one<Row>(`select configuration from projects where id=$1`,[t.project_id]);
         const policy=projectHarnessPolicy(object(projectRow?.configuration));
         if(!projectAllowsHarness(policy,t.adapter))throw new Error("The queued PM harness is no longer allowed by this project.");
-        const account=projectHarnessAccount(policy,t.adapter);
-        const profile=account?await profilePayload(this.db,account):null;
-        if(account&&(!profile||profile.harnessId!==t.adapter))throw new Error("The project's PM harness account is missing or belongs to another harness. Update the project's Harnesses settings.");
-        if(profile?.settings.openshell===true||profile?.settings.openshell==="true")throw new Error("PM conversations currently require a native harness account; the selected account requires OpenShell. Choose a native account in the project's Harnesses settings.");
+        const account=await resolveHarnessAccount(HARNESS_SPECS.planning,{adapter:t.adapter,projectProfileId:projectHarnessAccount(policy,t.adapter)},id=>profilePayload(this.db,id));
+        if("error" in account)throw new Error(account.error);
+        const {profile}=account;
         const snapshot = await this.context(t.project_id);
-        const transcript = await this.db.rows<Row>(`select type,payload from (select seq,type,payload from planning_events where conversation_id=$1 and type in ('user.message','agent.message','action.proposed','action.result') order by seq desc limit 80) e order by seq`,[c.id]);
+        const transcript = (await this.transcript(planningChatRef(String(c.id), c.kind), { limit: 80, types: ["user.message","agent.message","action.proposed","action.result"] })).reverse().map(e=>({type:e.type,payload:e.payload}));
         const breakout = c.kind === "breakout" ? await this.breakoutForConversation(String(c.id)) : null;
         const parent = breakout ? await this.conversation(breakout.parentConversationId) : null;
         await this.event(c,t.id,"turn.status",{status:"running"});
@@ -671,25 +710,28 @@ export class PlanningService {
     return null;
   }
   async handle(runtimeId: string, msg: Extract<WorkerToControl,{type:"planning.heartbeat"|"planning.event"|"planning.complete"}>) {
-    const t = await this.db.one<Row>(`select t.*,c.project_id from planning_turns t join planning_conversations c on c.id=t.conversation_id where t.id=$1 and t.runtime_id=$2 and t.lease_id=$3 and t.epoch=$4 and t.status='running' and t.expires_at>now()`,[msg.runId,runtimeId,msg.leaseId,msg.epoch]);
+    const t = await this.db.one<Row>(`select t.*,c.project_id,c.kind as conversation_kind from planning_turns t join planning_conversations c on c.id=t.conversation_id where t.id=$1 and t.runtime_id=$2 and t.lease_id=$3 and t.epoch=$4 and t.status='running' and t.expires_at>now()`,[msg.runId,runtimeId,msg.leaseId,msg.epoch]);
     if (!t) throw new Error("Stale planning lease");
     await this.db.rows(`update planning_turns set expires_at=now()+interval '60 seconds' where id=$1`,[t.id]);
     if (msg.type==="planning.complete") {await this.finish(t.id,msg.status,msg.summary??"",msg.error);return true;}
     if (msg.type==="planning.event") {
       const payload = object(msg.event.payload);
+      const chat = {id:t.conversation_id,kind:t.conversation_kind};
       if (msg.event.type==="agent.message" && typeof payload.text==="string") {
-        // Some harnesses emit updates of the same message. Keep the latest full text for this turn.
-        await this.db.rows(`delete from planning_events where turn_id=$1 and type='agent.message'`,[t.id]);
-        await this.event({id:t.conversation_id},t.id,"agent.message",{text:payload.text.slice(0,100000)});
-      } else if (msg.event.type==="run.progress" || msg.event.type==="tool.call") {
-        // Translate tool transport into intent; never expose raw shell arguments or tokens.
+        // Every update is kept; readers show the latest per turn.
+        await this.event(chat,t.id,"agent.message",{text:payload.text.slice(0,100000)});
+      } else if (CHAT_AGENT_STREAM_TYPES.has(msg.event.type)) {
+        await this.event(chat,t.id,msg.event.type,payload);
+      }
+      if (msg.event.type==="run.progress" || msg.event.type==="tool.call") {
+        // The PM workspace shows intent, never raw shell arguments; the raw call stays in the chat store.
         const args=payload.args && typeof payload.args==="object" ? payload.args : {};
         const command=String(args.command??args.cmd??(typeof payload.args==="string"?payload.args:""));
         const operation=command.match(/autopilot\s+planning\s+(context|focus|action|plan)\b/)?.[1];
         const labels:Record<string,string>={context:"Reviewing project context",focus:"Highlighting an item for you",action:"Preparing a project change",plan:"Updating the project plan"};
         const message=operation?labels[operation]:msg.event.type==="run.progress"?String(payload.message??""):"";
         if(message && !/^(bash|shell|working|agent progress)$/i.test(message.trim()))
-          await this.event({id:t.conversation_id},t.id,"agent.progress",{message:message.slice(0,500)});
+          await this.event(chat,t.id,"agent.progress",{message:message.slice(0,500)});
       }
       this.changed(t.project_id,t.conversation_id);
     }
@@ -700,7 +742,8 @@ export class PlanningService {
     this.active.delete(id);
     if (!t) return;
     const c = await this.conversation(t.conversation_id);
-    if (summary && !(await this.db.one(`select seq from planning_events where turn_id=$1 and type='agent.message'`,[id]))) await this.event(c,id,"agent.message",{text:summary});
+    const ref = planningChatRef(String(c.id), c.kind);
+    if (summary && !(await this.db.one(`select seq from events where chat_surface=$1 and chat_id=$2 and turn_id=$3 and type='agent.message' limit 1`,[ref.surface,ref.id,id]))) await this.event(c,id,"agent.message",{text:summary});
     await this.event(c,id,"turn.status",{status,error});
     this.changed(c.project_id,c.id);
   }
@@ -758,7 +801,7 @@ export class PlanningService {
     }
     if(request.tool==="plan") {
       const input=z.object({body:z.string().trim().min(1).max(30000),expectedRevision:z.number().int().min(0),summary:z.string().trim().min(1).max(500)}).parse(request.input);
-      await this.db.tx(async db=>{
+      await this.tx(async db=>{
         const updated=input.expectedRevision===0
           ? await db.one<Row>(`insert into planning_plans(project_id,body) values($1,$2) on conflict(project_id) do nothing returning revision`,[t.project_id,input.body])
           : await db.one<Row>(`update planning_plans set body=$2,revision=revision+1,updated_at=now() where project_id=$1 and revision=$3 returning revision`,[t.project_id,input.body,input.expectedRevision]);

@@ -70,20 +70,62 @@ migration step.
   yet, or the spawn fails, `navigate` logs the reason and opens the screen
   in the webview, forcing the web app to render it in place.
 
+### Crate layout (`apps/native`, one Cargo workspace)
+
+| Crate | Path | GPUI | Role |
+|---|---|---|---|
+| `autopilot-shared` | `shared/` | no | API client, SSE stream, routing, theme tokens, pure presentation. The Tauri shell depends on it too |
+| `autopilot-ui` | `ui/` | yes | The component library every native screen builds from |
+| `autopilot-engineering` | `engineering/` | yes | The surface binary: process/IPC (`main.rs`, `ipc.rs`) and the engineering screen (`view.rs`) |
+
+Dependencies point one way: `engineering → ui → shared`. A screen holds data
+and decides what to show; it does not style primitives itself.
+
 ### Shared pieces (`apps/native/shared`, crate `autopilot-shared`)
 
 | Module | What it shares |
 |---|---|
-| `api` | Typed, lenient client for `/api/snapshot`, `/api/workstreams[/:id]`, `/api/workstreams/:id/events`, `/api/workstreams/:id/diff`, `/api/runs/:id/diff`. Types mirror `packages/contracts`, but only the rendered fields. Malformed rows are dropped, not fatal |
-| `stream` | The `/api/stream` SSE feed the web store uses: replay from cursor, `snapshot` / `workstream` / `event` messages, reconnect with backoff from the last seq |
+| `api` | Typed, lenient client for `/api/snapshot` (projects, workstreams, runtimes), `/api/workstreams[/:id]`, `/api/workstreams/:id/events`, `/api/workstreams/:id/diff`, `/api/runs/:id/diff`, `/api/runtimes`, `/api/harnesses` and `/api/providers`. Types mirror `packages/contracts`, but only the rendered fields. Malformed rows are dropped, not fatal |
+| `stream` | The `/api/stream` SSE feed the web store uses: replay from cursor, `snapshot` / `workstream` / `event` messages and the `planning`, `design` and `chat` refetch hints, reconnect with backoff from the last seq |
 | `surface` | `Screen`, `Implementation`, `Route`, `SurfaceConfig`, and the line protocol |
 | `theme` | The `:root` tokens and `.pill.<status>` colours. A test parses `apps/web/src/styles.css` and fails on drift |
-| `present` | Status labels, relative and local time, timeline rows (mirrors `renderEvent`), unified-diff parsing |
+| `present` | Status labels, relative and local time, timeline rows (mirrors `renderEvent`), unified-diff parsing, the sidebar's status groups (`sidebar_groups`, a port of `Sidebar.tsx`) and the project-tab filter (`filter_projects`, `project_filter`, `ProjectScope`, ports of `store.ts`) |
 | `markdown` | Agent Markdown as a block/span tree for native layout |
 | `actions` | Which write action a workstream offers (`workspaceAction`) and the `/api/commands` payloads |
 
 The Tauri shell depends on `autopilot-shared` by path. It does not depend on
 GPUI, so shell build times are unchanged.
+
+### Component library (`apps/native/ui`, crate `autopilot-ui`)
+
+Every native screen builds from these so a control looks and behaves the same
+everywhere. Components are GPUI builders (`Button::new(id, "Approve")
+.primary().pending(busy).on_click(…)`), are controlled (they render the state
+they are given and report intent through the handler types in `events`, so
+`cx.listener(|this, ix: &usize, window, cx| …)` plugs into any of them), and
+take every colour from `theme`. No colour literal lives outside `theme.rs`.
+
+| Module | What it provides |
+|---|---|
+| `theme` | `theme()`: the shared tokens plus the state tints and component colours `styles.css` spells per rule (error, attention, button variants, code, diff); `text::*` type scale; `Theme::pill`, `Theme::tone` |
+| `button` | `Button` (plain / primary / danger; disabled; pending with `label…` or a custom pending label; `explains_when_disabled`), `pending_label` |
+| `badge` | `Pill` (status colours), `Tag`, `Count` (neutral / attention / warning), `Keycap`, `mono` |
+| `status_dot` | `StatusDot` (live / idle / warning / error / accent) |
+| `banner` | `Banner::error` / `Banner::neutral`, optional trailing action |
+| `empty_note` | `EmptyNote` (pane) and `.compact()` (inside a group) |
+| `panel` | `Panel`: a `Styled` + `ParentElement` flex column on `Surface::{Panel, Raised, Well}` |
+| `choice` | `Tabs` (underlined strip) and `Segmented`, sharing the `ChoiceBuilder` trait (`item`, `items`, `selected`, `on_select`) |
+| `collapsible` | `Collapsible`: group head with chevron, label, count and trailing slot; body while open; `on_toggle` |
+| `list` | `SelectableList` (virtualised `uniform_list` with selection chrome, click and ↓/j ↑/k), the `SelectNext` / `SelectPrevious` actions, `bindings(context)` and the pure `step` |
+| `text_input` | `TextInput`, the single-line field entity (IME, selection, clipboard; Enter / ⌘Enter emit `InputEvent::Submit`) |
+| `markdown` | `markdown::render(text, id, &LinkHandler)`; the host decides what a link click does |
+| `harness` | Window capture to PNG and replay of `test-input` messages, for any native window |
+
+`autopilot_ui::init(cx)` registers the field and list key bindings. A screen
+whose root keeps focus binds `list::bindings("<its context>")` and moves the
+selection with `list::step`, as the engineering view does. `cargo run -p
+autopilot-ui --example gallery [-- --capture out.png]` shows every component
+in its states.
 
 ### Choosing the implementation
 
@@ -149,7 +191,7 @@ these methods, so a browser or Electron session is unaffected.
     Follows the tail live. Older pages load on demand (500 per page, like
     the web). Prompts and agent messages render as Markdown
     (`autopilot_shared::markdown` on pulldown-cmark, laid out by
-    `engineering/src/md.rs`): headings, nested and ordered lists, quotes,
+    `autopilot_ui::markdown`): headings, nested and ordered lists, quotes,
     fenced code, rules, task boxes, and bold, italic, strikethrough, inline
     code and links. Only http(s) links are clickable. Hosted, a click asks
     the shell (`open-external`) to open the link; standalone, the platform
@@ -248,6 +290,7 @@ the webview.
 pnpm native:build          # cargo build apps/native (debug)
 pnpm native:test           # autopilot-shared unit tests
 pnpm native:clippy
+cargo run -p autopilot-ui --example gallery   # in apps/native: every UI component
 pnpm native:run -- --api http://127.0.0.1:3001 [--workstream ws_…] [--tab changes]
 pnpm app:native            # build + run the desktop app with native engineering
 

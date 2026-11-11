@@ -1,0 +1,265 @@
+# Unified Chat module
+
+Status: wave 1 in progress. The contract (`packages/contracts/src/chat.ts`)
+and prompt parts (`packages/contracts/src/prompt-parts.ts`) exist, and every
+chat is stored in `events` (S1); nothing renders or dispatches through the
+contract yet. Line references are at `cdd0ca1`.
+
+## Why
+
+Autopilot has three chats that grew separately and now duplicate the same
+machinery with small, unintended differences.
+
+| | Workstream | Planning (PM + breakout) | Design |
+|---|---|---|---|
+| UI | `DetailPane.tsx` timeline + `Composer` (:1116) | `PlanningWorkspace.tsx` | `DesignReview.tsx` |
+| Send | `workstream.message` command | `POST /api/planning/conversations/:id/messages` | `design.message.send` command |
+| Store | `runs` / `events` | `planning_turns` / `planning_events` | `design_executions`; conversation derived in `design-review.ts:375-458` |
+| SSE | `kind: event` | hint `kind: planning` | hint `kind: design` |
+
+Duplicated three times:
+
+- Turn queue, lease, fence, heartbeat and expiry (`worker-hub.ts`,
+  `planning.ts:640-722`, `design-agent.ts:34-127`).
+- Harness, model and account resolution, with different fallback orders:
+  `commands.ts:800-948` tries opencode first (:926), `planning.ts:569-609`
+  tries codex first (:588), `design-review.ts:922-958` takes the first
+  qualified harness.
+- Wire messages (`packages/contracts/src/index.ts:3127-3133`); the worker
+  branches on `purpose` in seven places.
+- Composers with different send keys (Enter, Return, Cmd+Enter) and three
+  copies of transcript stick-to-bottom.
+
+Feature behaviour stays in per-surface handlers: the workstream git/branch
+lifecycle, PR/merge and approval gate; planning action/refinement apply and
+autonomy; the design stage machine, gates and artifact validation; and each
+surface's session strategy (harness resume, transcript replay, brief).
+
+Known defects found on the way:
+
+- Claude receives the role rules twice for planning, breakout and design runs:
+  once as the system prompt (`claude.ts` → `buildSystemPrompt`) and again at
+  the top of the task prompt. Pinned by a skipped test in
+  `workers/runtime-agent/src/adapters/prompt.test.ts`; fixed in C5.
+- The native `Snapshot` drops `runtimes` (`apps/native/shared/src/api.rs:222`).
+
+## Decisions
+
+1. **One chat store.** The existing `events` table becomes the store for every
+   chat (step S1, below). Projections read stored rows the same way for every
+   surface.
+2. **One harness fallback order** for every chat, configurable in settings.
+   Design's mode/skill-pack qualification filters candidates first; the
+   scripted harness is always last.
+3. **One composer keymap.** Enter sends, Shift+Enter inserts a newline,
+   Cmd/Ctrl+Enter sends now (interrupting a running turn).
+4. **Workstream follow-ups re-check the project's harness policy.** The
+   previous turn's harness is kept only while the policy still allows it;
+   otherwise the turn resolves like a new one and says why.
+
+## Contract (`packages/contracts/src/chat.ts`)
+
+```ts
+type ChatSurface = "workstream" | "planning" | "breakout" | "design"; // zod enum
+interface ChatRef { surface: ChatSurface; id: string }                // zod object
+interface ChatSpec {
+  surface: ChatSurface;
+  harness: HarnessPolicySpec;   // allowOpenShell, allowPerTurnOverride, qualify?, inheritFromPreviousTurn
+  tools: ToolGrantId[];         // pr.open, image.add, planning.{context,focus,action,plan,refine,note}
+  prompt: PromptPartId[];       // see Prompt parts
+  widgets: WidgetKind[];
+  composer: ComposerSpec;       // attachments, queueWhileRunning, interrupt, stop, harnessPicker, placeholder
+  workspace: "git-worktree" | "scratch";
+  session: "harness-resume" | "transcript-replay" | "none";
+  output?: { kind: "json-file"; file: string; maxBytes: number };
+  activity: "full" | "intent-only" | "progress-only";
+}
+interface ChatEntry {
+  key; seq; turnId; createdAt;
+  role: "user" | "agent" | "system";
+  kind: "text" | "thinking" | "activity" | "widget";
+  eventType?; text?; attachments?; activity?: ChatActivity; widget?: { type: WidgetKind; data };
+}
+interface ChatView { ref; spec; turn: ChatTurnState | null; entries: ChatEntry[]; hasOlder }
+```
+
+`HarnessPolicySpec` has no fallback order: per decision 2 the order is global.
+`WidgetKind` adds `run.progress` and `tool.call` to the first design so every
+folded activity event has a renderer.
+
+### Projection
+
+Every projector is pure and deterministic. One core,
+`chatEntriesFromEvents(strategy, rows, { live })`, works on stored rows
+`{ seq, type, payload, createdAt, turnId }`: it orders by `seq`, folds the
+strategy's activity types into one burst entry (live only when it is the
+trailing item and the turn is running), places `anchored` entries by
+`createdAt` before the first later event, and appends `trailing` entries.
+
+| Strategy | Ports | Notes |
+|---|---|---|
+| `workstreamProjection` | `DetailPane` `condenseActivity`, `firstTaskPromptSeq`, `renderEvent`, `summarizeActivity`/`latestActivity`, `RunCompleted.runsWithAgentAnswer` | `runId` becomes `turnId`. The opening `task.created` becomes the user's prompt. `groupTimeline` (:1053) is unused in DetailPane and was not ported. |
+| `planningProjection(context)` | `lib/planning.ts` `planningConversationEntries` plus PlanningWorkspace's card rules (:249-273, :302) | Refinement sessions without an event are anchored; pending proposals without an event trail. Both only on the newest page. |
+
+`chatEntriesFromWorkstreamEvents(events, { live })` and
+`chatEntriesFromPlanning(events, detail, { breakouts, latestPage })` are thin
+wrappers. After S1 every surface projects stored chat rows through the same
+core. `chatEntriesFromDesign(review)` stays only for design conversations
+derived from the review record (and its web fallback), which cannot be
+backfilled.
+
+Parity is tested: the workstream fixture's expected grouping
+(`packages/contracts/src/fixtures/workstream-events.json`) was produced by
+DetailPane's own functions, and `apps/web/test/chat-projection.test.tsx`
+checks planning order against `planningConversationEntries`.
+
+### Prompt parts (`packages/contracts/src/prompt-parts.ts`)
+
+The rule, role and tool prompt text moved verbatim from the runtime agent,
+keyed by `PromptPartId`: `rules.worktree`, `rules.conflict-fix`, `tool.pr`,
+`tool.image`, `role.pm`, `role.breakout`, `role.design`, `tool.planning.pm`,
+`tool.planning.breakout`, `design.handoff` (rendered from the pinned design)
+and `context.file` (reserved, no text yet).
+
+`composePrompt(parts, ctx)` returns `{ system, task, combined }`. Parts select
+what is included; the layout is fixed per role so output matches the legacy
+prompts byte for byte. `workers/runtime-agent/src/adapters/prompt.ts` maps a
+run's `purpose` to its parts (`promptPartsFor`) and builds every prompt through
+it. `prompt.golden.json` pins system, task and combined output for task,
+conflict-fix, planning, breakout and design runs.
+
+## Backend
+
+- `apps/api/src/domain/chat/`: `specs.ts` (`CHAT_SPECS` data),
+  `harness-resolver.ts` (one `resolveHarness` replacing the three; keeps each
+  surface's error wording), `turn-source.ts` (port: claimNext, onEvent,
+  onComplete, expire, recover, cancel), `sources/{workstream,planning,design}.ts`,
+  `engine.ts` (`ChatEngine` send/stop/view/decide; idempotent via `requestKey`;
+  one active turn per chat; SSE hint `{ kind: "chat", surface, id }` beside the
+  legacy kinds), `handlers/{workstream,planning,design}.ts` (beforeSend,
+  enqueue, decide, project — delegating to existing code).
+- `GET /api/chat/:surface/:id?before=` returns a `ChatView`; `chat.send`,
+  `chat.stop` and `chat.decide` go through `/api/commands`. Old routes stay as
+  aliases until C8.
+- `WorkerHub.dispatch` iterates `TurnSource[]`. Wire messages lose their
+  surface prefix and carry `surface`; the hub accepts both during transition.
+- Worker: the lease gains `chat { surface, promptParts, toolGrants, workspace,
+  contextFile?, output?, activity }` (`purpose` stays for one release).
+  `runtime-agent/src/chat-runner.ts` replaces `handleLease`;
+  `AdapterContext.purpose` becomes a workspace kind plus a composed prompt; the
+  tool shim is table-driven from grants.
+
+### Single chat store (S1, built)
+
+- `events` has `chat_surface`, `chat_id` and `turn_id` and an index on
+  `(chat_surface, chat_id, seq)`. Workstream rows set all three
+  (`chat_id = workstream_id`, `turn_id = run_id`). Planning, breakout and
+  design rows leave `workstream_id` and `run_id` null, so every existing
+  workstream reader (projections, boot rebuild, run lookups, Conductor sync)
+  is unchanged.
+- `migrateChatStore` (`apps/api/src/db/chat-store-migration.ts`) runs after
+  the schema on every boot and in `db:maintenance`:
+  - If `planning_events` exists, it is copied into `events` in one
+    transaction (surface `breakout` for breakout conversations, otherwise
+    `planning`; MCP conversations are `planning`), with explicit seqs after
+    the current maximum in legacy order, checked by count, and renamed to
+    `planning_events_legacy`. The legacy copy is dropped in a later release.
+  - Workstream rows are backfilled in 5000-row primary-key ranges, each its
+    own statement, so an interrupted boot resumes. A `schema_markers` row
+    makes later boots skip it.
+- Planning seqs changed in the move. A client holding a planning `before`
+  cursor from before the upgrade gets a wrong page once; the workspace
+  reloads detail on the next planning hint.
+- Planning stores every `agent.message` and the raw agent stream
+  (`CHAT_AGENT_STREAM_TYPES`: `agent.message`, `agent.thinking`, `tool.call`,
+  `run.progress`), plus the `agent.progress` intent rows as before. The PM
+  detail endpoint and the prompt transcript still read the old view: no raw
+  stream and the latest `agent.message` per turn. `planningProjection` shows
+  the latest `agent.message` per turn too.
+- Design stores the same agent stream types with `chat_id = review id` and
+  `turn_id = execution id`. Old reviews stay derived.
+- EventStore: `appendChat(ref, turnId, type, payload, { db? })`,
+  `publishChat(rows)` after a caller's transaction commits,
+  `readChat(ref, { before?, after?, limit })`, and `replaySince(cursor)`.
+- `/api/stream` replays and streams workstream rows as `kind: "event"` and
+  every other chat as `kind: "chat"` (`{ seq, surface, id, event }`, SSE id =
+  seq). Consumers of `kind: "event"` (web `eventLog`, native `stream.rs`)
+  never see another surface, so neither needed a change. The `planning` and
+  `design` refresh hints are unchanged.
+- `GET /api/chat/:surface/:id?before=&limit=` returns `{ ref, turn, entries,
+  hasOlder }`; `spec` joins it with the engine (C7).
+- Turn tables unify into one `chat_turns` table with C6.
+
+## Web (`apps/web/src/chat/`)
+
+`Chat.tsx` (`<Chat source spec widgets header? aside? emptyState? />`),
+`ChatTimeline.tsx` + `useStickyScroll.ts` (from `DetailPane.tsx:183-317`),
+`entries/` (UserMessage :1527, AgentMessage :1656, ThinkingBlock :1075,
+ActivityGroup :1361, SystemNote, EventAttachments :1214,
+AttachmentMentionChip :1254), `ChatComposer.tsx` (from `ComposerSpec`, with
+the shared keymap), `HarnessModelChoice.tsx`, `widgets/registry.ts` with the
+existing cards moved (not rewritten), and
+`sources/use{Workstream,Planning,Design}Chat.ts` returning a `ChatSource`
+`{ view, send, stop, decide, loadOlder }`.
+
+## Native (`apps/native`)
+
+- `autopilot-shared` (no GPUI): `chat.rs` serde mirrors of the contract;
+  `api.rs` `runtimes()`, `harnesses()`, `chat_view()`; `Snapshot.runtimes`;
+  `stream.rs` parses planning, design and chat kinds (today `Other`, :21);
+  `present.rs` `sidebar_groups()` ported from web `Sidebar.tsx` (:137-175,
+  labels :15-23) with tests mirroring `apps/web/test/sidebar.test.tsx`;
+  `project_filter()`.
+- `autopilot-ui` (new, GPUI): button, pill, tag, mono, status dot,
+  collapsible, list (uniform_list with selection and j/k), panel, tabs,
+  segmented, banner, empty note, keycap, text input (from
+  `engineering/src/input.rs`), markdown (from `md.rs`), theme helpers, and an
+  `examples/gallery.rs`. Moved from `engineering/src/view.rs:1645-1762`.
+- `autopilot-chat` (new, GPUI): `ChatView` entity, timeline, composer,
+  `WidgetRegistry` and built-in widgets (prompt, answer, activity, line,
+  approval, run status, diff summary), from `view.rs:1332-1370`,
+  `:1478-1534`, `:1764-1846`, `:1196`.
+
+  ```rust
+  pub trait ChatSource: 'static {
+      fn view(&self) -> &ChatViewModel;
+      fn composer(&self) -> ComposerSpec;
+      fn send(&mut self, text: String, mode: SendMode, cx: &mut App) -> Task<Result<Note, String>>;
+      fn stop(&mut self, cx: &mut App) -> Option<Task<Result<(), String>>>;
+      fn decide(&mut self, target: &str, decision: &str, cx: &mut App) -> Task<Result<Note, String>>;
+      fn load_older(&mut self, cx: &mut App);
+  }
+  pub trait ChatWidget {
+      fn kind(&self) -> &'static str;
+      fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, window: &mut Window, cx: &mut App) -> AnyElement;
+  }
+  ```
+- `engineering` (later the app): TopBar (project picker from web
+  `ProjectTabs.tsx:12`; views from `App.tsx:249-282`), StatusBar (from
+  `App.tsx:352-375`), Sidebar (status groups, runtimes, harnesses from
+  `Sidebar.tsx:426-460`).
+
+## Migration waves
+
+Every step ships alone and passes `pnpm typecheck && pnpm test` (native:
+`pnpm native:test && pnpm native:clippy`).
+
+| Wave | Steps |
+|---|---|
+| 1 (parallel) | **C1** contract + projectors + contracts test script. **C2** prompt parts + `composePrompt`, golden byte-identical worker prompts, dead `buildPrompt` removed. **C3** one harness resolver (must merge before C6). **W1** timeline primitives + `useStickyScroll` out of DetailPane, no behaviour change. **N1** `autopilot-ui` crate. |
+| S1 (after C1 and C3, before C6) | Single chat store migration, `appendChat`/`readChat`, planning/design writers, SSE filtering. High risk. |
+| 2 | **C4** worker protocol v2 (high risk: mixed-version remote workers, lease fencing). **C5** chat-runner (after C2, C4; fixes the duplicate role rules). **W2** `ChatComposer` + `HarnessModelChoice` in all three surfaces. **N2** UI primitives + gallery. **N3** shared runtimes, harnesses, sidebar groups, stream kinds. |
+| 3 | **C6** `TurnSource` + sources, `chat_turns` (high risk). **W3** widget registry, cards moved. **N4** `autopilot-chat`, consumed by engineering. |
+| 4 | **C7** `/api/chat`, `chat.*` commands, engine. **W4** `<Chat>` + `useWorkstreamChat` in DetailPane (high risk, hot path). **N5** native shell. |
+| 5 | **W5** PlanningWorkspace → `<Chat>`. **W6** DesignReview → `<Chat>`. |
+| 6 | **N6** native planning and design chat via `/api/chat`. |
+| 7 | **C8** remove legacy routes and aliases. |
+
+## Open decisions
+
+- Where the global harness order lives in settings, and how a project policy
+  narrows it.
+- How long mixed-version workers must be supported before `purpose` and the
+  prefixed wire messages are removed.
+- What `context.file` should say once planning context is passed as a prompt
+  part rather than a scratch-directory file.

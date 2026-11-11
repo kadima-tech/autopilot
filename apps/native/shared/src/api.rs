@@ -19,10 +19,38 @@ pub struct Project {
     pub id: String,
     #[serde(deserialize_with = "de::string")]
     pub name: String,
+    #[serde(deserialize_with = "de::string")]
+    pub slug: String,
     #[serde(deserialize_with = "de::flag")]
     pub has_remote: bool,
     #[serde(deserialize_with = "de::opt_string")]
     pub provider: Option<String>,
+    /// `None` is the local-only bucket the web labels "Local".
+    #[serde(deserialize_with = "de::opt_string")]
+    pub organization: Option<String>,
+    #[serde(deserialize_with = "de::number")]
+    pub sort_order: i64,
+    /// Computed by the server: in-flight work or open Conductor workspaces.
+    #[serde(deserialize_with = "de::flag")]
+    pub active: bool,
+    #[serde(deserialize_with = "de::vec")]
+    pub repositories: Vec<Repository>,
+}
+
+impl Project {
+    /// The organisation as the web shows and filters it.
+    pub fn organization_label(&self) -> &str {
+        self.organization.as_deref().unwrap_or("Local")
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Repository {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -226,8 +254,179 @@ pub struct Snapshot {
     pub projects: Vec<Project>,
     #[serde(deserialize_with = "de::vec")]
     pub workstreams: Vec<Workstream>,
+    #[serde(deserialize_with = "de::vec")]
+    pub runtimes: Vec<Runtime>,
     #[serde(deserialize_with = "de::string")]
     pub now: String,
+}
+
+/// A worker machine (`RuntimeView`).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Runtime {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub name: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub host: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub os: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub arch: Option<String>,
+    /// `online` or `offline`.
+    #[serde(deserialize_with = "de::string")]
+    pub status: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub last_seen: Option<String>,
+    #[serde(deserialize_with = "de::number")]
+    pub active_runs: i64,
+    /// Free-form in the contract (adapters, models, harnesses, sandbox).
+    #[serde(deserialize_with = "de::object")]
+    pub capabilities: Map<String, Value>,
+}
+
+impl Runtime {
+    pub fn is_online(&self) -> bool {
+        self.status == "online"
+    }
+
+    /// `capabilities.adapters`: the harness adapters this machine can run.
+    pub fn adapters(&self) -> Vec<String> {
+        self.capabilities
+            .get("adapters")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
+/// A detected harness as the control plane presents it (`HarnessView`).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Harness {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub name: String,
+    #[serde(deserialize_with = "de::flag")]
+    pub installed: bool,
+    /// `ready`, `missing` or `broken`.
+    #[serde(deserialize_with = "de::string")]
+    pub status: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub path: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub version: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub adapter: Option<String>,
+    #[serde(deserialize_with = "de::string")]
+    pub detail: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub runtime_id: Option<String>,
+    #[serde(deserialize_with = "de::vec")]
+    pub others: Vec<String>,
+    #[serde(deserialize_with = "de::vec")]
+    pub instances: Vec<HarnessInstance>,
+    /// `None` when the runtime predates model discovery; the web treats that
+    /// as unavailable, never as an empty list.
+    #[serde(deserialize_with = "de::opt")]
+    pub models: Option<ModelCatalog>,
+}
+
+/// One account/config of a harness on one machine.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HarnessInstance {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub harness_id: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub runtime_id: Option<String>,
+    #[serde(deserialize_with = "de::string")]
+    pub name: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub account: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub config_path: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub profile_id: Option<String>,
+    pub usage: HarnessUsage,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HarnessUsage {
+    /// `ok`, `unavailable` or `error`.
+    #[serde(deserialize_with = "de::string")]
+    pub status: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub subscription: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub plan: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub detail: Option<String>,
+    #[serde(deserialize_with = "de::flag")]
+    pub stale: bool,
+}
+
+impl HarnessUsage {
+    /// Port of the web's `needsSignIn` (`apps/web/src/lib/harness.ts`).
+    pub fn needs_sign_in(&self) -> bool {
+        if self.status == "ok" {
+            return false;
+        }
+        let detail = self.detail.as_deref().unwrap_or("").to_lowercase();
+        [
+            "signin",
+            "sign-in",
+            "sign in",
+            "login",
+            "log-in",
+            "log in",
+            "credential",
+            "oauth",
+            "expired",
+        ]
+        .iter()
+        .any(|needle| detail.contains(needle))
+    }
+
+    /// The plan badge: the display name, else the raw subscription id.
+    pub fn plan_label(&self) -> Option<&str> {
+        self.plan.as_deref().or(self.subscription.as_deref())
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ModelCatalog {
+    /// `ok`, `unavailable` or `error`.
+    #[serde(deserialize_with = "de::string")]
+    pub status: String,
+    #[serde(deserialize_with = "de::vec")]
+    pub models: Vec<HarnessModel>,
+    #[serde(deserialize_with = "de::flag")]
+    pub stale: bool,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HarnessModel {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub label: String,
+    #[serde(deserialize_with = "de::flag")]
+    pub default: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -564,6 +763,28 @@ impl ApiClient {
             .map(|body| body.change)
     }
 
+    pub fn runtimes(&self) -> ApiResult<Vec<Runtime>> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Body {
+            #[serde(deserialize_with = "de::vec")]
+            runtimes: Vec<Runtime>,
+        }
+        self.get_json::<Body>("/api/runtimes")
+            .map(|body| body.runtimes)
+    }
+
+    pub fn harnesses(&self) -> ApiResult<Vec<Harness>> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Body {
+            #[serde(deserialize_with = "de::vec")]
+            harnesses: Vec<Harness>,
+        }
+        self.get_json::<Body>("/api/harnesses")
+            .map(|body| body.harnesses)
+    }
+
     pub fn providers(&self) -> ApiResult<Vec<Provider>> {
         #[derive(Deserialize, Default)]
         #[serde(default)]
@@ -609,6 +830,73 @@ fn encode(segment: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn snapshots_carry_runtimes_and_project_filter_fields() {
+        let snapshot: Snapshot = serde_json::from_value(json!({
+            "cursor": 1,
+            "projects": [{
+                "id": "p1", "name": "Notes", "slug": "notes", "organization": null,
+                "sortOrder": 2, "active": true,
+                "repositories": [{ "id": "r1", "name": "notes-api" }, "bad"]
+            }],
+            "workstreams": [],
+            "runtimes": [
+                {
+                    "id": "rt_local", "name": "laptop", "status": "online", "activeRuns": 1,
+                    "capabilities": { "adapters": ["scripted", "claude", 3] }
+                },
+                { "id": "rt_ci", "status": "offline", "capabilities": null },
+                "not a runtime"
+            ]
+        }))
+        .expect("snapshot");
+        let project = &snapshot.projects[0];
+        assert_eq!(project.organization_label(), "Local");
+        assert_eq!((project.sort_order, project.active), (2, true));
+        assert_eq!(project.repositories.len(), 1);
+        assert_eq!(snapshot.runtimes.len(), 2);
+        assert!(snapshot.runtimes[0].is_online());
+        assert_eq!(snapshot.runtimes[0].adapters(), ["scripted", "claude"]);
+        assert!(!snapshot.runtimes[1].is_online());
+        assert!(snapshot.runtimes[1].capabilities.is_empty());
+    }
+
+    #[test]
+    fn harnesses_parse_instances_usage_and_models() {
+        let harness: Harness = serde_json::from_value(json!({
+            "id": "claude", "name": "Claude Code", "installed": true, "status": "ready",
+            "version": "2.1.0", "runtimeId": "rt_local",
+            "instances": [{
+                "id": "i1", "harnessId": "claude", "name": "Work", "account": "a@b.c",
+                "usage": { "status": "error", "plan": null, "subscription": "max",
+                           "detail": "OAuth token expired", "windows": [] }
+            }],
+            "models": { "status": "ok", "models": [{ "id": "opus", "label": "Opus", "default": true }] },
+            "settingsFields": [{ "ignored": true }]
+        }))
+        .expect("harness");
+        let usage = &harness.instances[0].usage;
+        assert!(usage.needs_sign_in());
+        assert_eq!(usage.plan_label(), Some("max"));
+        assert!(harness.models.as_ref().is_some_and(|m| m.models[0].default));
+
+        let missing: Harness = serde_json::from_value(json!({ "id": "codex" })).expect("lenient");
+        assert!(missing.models.is_none() && missing.instances.is_empty());
+    }
+
+    #[test]
+    fn sign_in_is_only_needed_for_a_failed_reading_that_says_so() {
+        let usage = |status: &str, detail: &str| HarnessUsage {
+            status: status.into(),
+            detail: Some(detail.into()),
+            ..Default::default()
+        };
+        assert!(!usage("ok", "login expired").needs_sign_in());
+        assert!(usage("error", "Please log in again").needs_sign_in());
+        assert!(usage("unavailable", "Not signed in: run claude login").needs_sign_in());
+        assert!(!usage("unavailable", "No usage source for this harness yet.").needs_sign_in());
+    }
 
     #[test]
     fn workstreams_parse_leniently_and_drop_malformed_rows() {
