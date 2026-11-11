@@ -1,4 +1,9 @@
 import type { DesignStageExecution } from "./design-review";
+import {
+  createChromeScreenshotCapture,
+  createDesignGroundingCollector,
+  type DesignGroundingCollector,
+} from "./design-grounding";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
@@ -177,7 +182,31 @@ export class CommandService {
    */
   private boardStartQueue: Promise<void> = Promise.resolve();
 
-  attachDesignExecution(execution: DesignStageExecution) { this.designExecution = execution; }
+  attachDesignExecution(execution: DesignStageExecution) { this.designExecution = { ...this.designExecution, ...execution }; }
+
+  /**
+   * The design execution carries both the queue and the current-product
+   * collector. The collector is rebuilt per call so it always sees the running
+   * commit (the app may have updated since the last design pass) and the latest
+   * workbench URL. An injected collector wins so tests can supply a fake.
+   */
+  private designStageExecution(): DesignStageExecution {
+    if (this.designExecution.grounding) return this.designExecution;
+    let runtimeCommit: string | null = null;
+    try {
+      if (typeof this.updates?.snapshot === "function") runtimeCommit = this.updates.snapshot().sha || null;
+    } catch {
+      runtimeCommit = null;
+    }
+    const grounding: DesignGroundingCollector = createDesignGroundingCollector({
+      db: this.db,
+      repos: this.repos,
+      runtimeUrl: process.env.AUTOPILOT_WORKBENCH_URL ?? "http://127.0.0.1:5180",
+      runtimeCommit,
+      capture: createChromeScreenshotCapture(),
+    });
+    return { ...this.designExecution, grounding };
+  }
 
   private noteCaptures: NoteCaptureService | null = null;
 
@@ -410,19 +439,19 @@ export class CommandService {
         case "project.syncConductor":
           return await this.resyncConductorWorkspaces(input.payload);
         case "design.ticket.start": {
-          const startedTicket = await startDesignTicket(this.db, input.payload, this.designExecution);
+          const startedTicket = await startDesignTicket(this.db, input.payload, this.designStageExecution());
           if (!startedTicket.ok) return { ok: false, error: startedTicket.error };
           this.boardChanged();
           return { ok: true, result: { review: startedTicket.review, version: startedTicket.version } };
         }
         case "design.review.start": {
-          const started = await startDesignReview(this.db, input.payload);
+          const started = await startDesignReview(this.db, input.payload, this.designStageExecution());
           if (!started.ok) return { ok: false, error: started.error };
           this.boardChanged();
           return { ok: true, result: { review: started.review } };
         }
         case "design.stage.run": {
-          const run = await runDesignStage(this.db, input.payload, this.designExecution);
+          const run = await runDesignStage(this.db, input.payload, this.designStageExecution());
           if (!run.ok) return { ok: false, error: run.error };
           if (run.contactedBoard) {
             this.boardChanged();
@@ -431,7 +460,7 @@ export class CommandService {
           return { ok: true, result: { review: run.review, version: run.version } };
         }
         case "design.message.send": {
-          const sent = await sendDesignMessage(this.db, input.payload, this.designExecution);
+          const sent = await sendDesignMessage(this.db, input.payload, this.designStageExecution());
           if (!sent.ok) return { ok: false, error: sent.error };
           if (sent.contactedBoard) {
             this.boardChanged();
@@ -459,7 +488,7 @@ export class CommandService {
               const continued = await runDesignStage(this.db, {
                 reviewId: review.id, stage,
                 notes: input.payload.decision === "rejected" ? input.payload.note : "",
-              }, this.designExecution);
+              }, this.designStageExecution());
               if (continued.ok) review = continued.review;
               else continuationError = continued.error;
             }
@@ -3377,7 +3406,7 @@ export class CommandService {
         });
       }
 
-      const result = await startDesignTicket(this.db, { taskId }, this.designExecution);
+      const result = await startDesignTicket(this.db, { taskId }, this.designStageExecution());
       if (!result.ok) {
         return this.refuseProjectTaskStart(task, {
           actorId,

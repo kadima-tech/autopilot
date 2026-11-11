@@ -7,6 +7,8 @@ export function NewDesignDialog({ state }: { state: UiState }) {
   const [projectId, setProjectId] = useState(state.projectId === "all" ? state.projects[0]?.id ?? "" : state.projectId);
   const [title, setTitle] = useState("");
   const [objective, setObjective] = useState("");
+  const [entryRoute, setEntryRoute] = useState("");
+  const [screens, setScreens] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const close = () => { if (!busy) store.set({ designNew: false }); };
@@ -14,8 +16,12 @@ export function NewDesignDialog({ state }: { state: UiState }) {
     if (!title.trim() || !projectId) { setError("Choose a project and give the design a title."); return; }
     setBusy(true); setError(null);
     try {
+      const screenList = screens.split(/[\n,]+/).map(value => value.trim()).filter(Boolean);
+      const designContext = entryRoute.trim() || screenList.length > 0
+        ? { route: entryRoute.trim(), screens: screenList, components: [], patterns: [], evidence: "" }
+        : undefined;
       const result = await postCommand("projectTask.create", { projectId, title: title.trim(), objective,
-        needsDesign: true, designMode: "html-prototype" });
+        needsDesign: true, designMode: "html-prototype", ...(designContext ? { designContext } : {}) });
       if (!result.ok) throw new Error(result.error ?? "Could not create the design.");
       await store.refreshProjectTasks();
       const design = store.state.projectTasks.find(task => task.kind === "design" && task.designForTaskId === result.result?.taskId);
@@ -35,6 +41,11 @@ export function NewDesignDialog({ state }: { state: UiState }) {
         </select></label>
         <label className="field"><span>Title</span><input autoFocus value={title} onChange={e => setTitle(e.target.value)} maxLength={300} placeholder="A clearer checkout experience" required /></label>
         <label className="field"><span>What would you like to design?</span><textarea rows={5} value={objective} onChange={e => setObjective(e.target.value)} placeholder="Describe the problem, who it affects, and what you want to improve. Rough notes are fine." /></label>
+        <div className="field-row">
+          <label className="field"><span>Entry route (optional)</span><input value={entryRoute} onChange={e => setEntryRoute(e.target.value)} placeholder="/projects" /></label>
+          <label className="field"><span>Screens in scope (optional)</span><textarea rows={3} value={screens} onChange={e => setScreens(e.target.value)} placeholder={"Design studio -> / [Design]\nempty board -> /board"} /></label>
+        </div>
+        <p className="hint">Name the existing screens this feature touches or sits between. Use "name &gt; /route [Click]" when a screen is reached by clicking rather than a URL. The design pass screenshots them at the current merged commit and inventories the components, tokens and conventions they use. If they cannot be captured, the artifact says what is missing and stays provisional.</p>
         <p className="hint">You’ll land in the Design studio. Use Start discovery there when you’re ready; the agent asks questions in the conversation.</p>
         {error ? <p className="banner" role="alert">{error}</p> : null}
       </div>

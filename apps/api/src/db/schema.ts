@@ -602,6 +602,10 @@ create table if not exists design_reviews (
   design_for_task_id       text references project_tasks(id) on delete set null,
   intent                   text not null default 'new_feature',
   context                  jsonb not null default '{}'::jsonb,
+  -- Current-product evidence captured for this pass: commit, screenshots,
+  -- components/tokens/conventions and exactly what is missing. It is an
+  -- evidence pack, not a component store.
+  grounding                jsonb not null default '{}'::jsonb,
   title                    text not null,
   brief                    text not null,
   mode                     text not null,
@@ -862,6 +866,7 @@ export const MIGRATIONS: string[] = [
   `alter table design_reviews add column if not exists design_for_task_id text references project_tasks(id) on delete set null`,
   `alter table design_reviews add column if not exists intent text not null default 'new_feature'`,
   `alter table design_reviews add column if not exists context jsonb not null default '{}'::jsonb`,
+  `alter table design_reviews add column if not exists grounding jsonb not null default '{}'::jsonb`,
   `create index if not exists design_reviews_feature_idx on design_reviews (design_for_task_id, updated_at desc)`,
   `create index if not exists project_tasks_kind_idx on project_tasks (project_id, kind, status)`,
   // Exactly one design ticket may serve a feature. The partial predicate keeps

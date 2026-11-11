@@ -1,0 +1,508 @@
+import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import test from "node:test";
+import { PGlite } from "@electric-sql/pglite";
+import { DesignArtifactSchema, type DesignArtifact, type DesignGrounding } from "@autopilot/contracts";
+import type { Db } from "../db";
+import { MIGRATIONS, SCHEMA } from "../db/schema";
+import { CommandService } from "./commands";
+import {
+  attachGroundingToArtifact,
+  createDesignGroundingCollector,
+  ensureDesignGrounding,
+  requestedGroundingScreens,
+  type DesignGroundingRepoReader,
+  type DesignGroundingScreenCapture,
+} from "./design-grounding";
+import { EventStore } from "./store";
+
+const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+const FILES: Record<string, string> = {
+  "apps/web/src/App.tsx": `import { DesignWorkspace } from "./components/DesignWorkspace";
+import { ProjectTaskDetail } from "./components/ProjectTaskDetail";`,
+  "apps/web/src/components/DesignReview.tsx": `export function DesignReview() {
+  return <div className="task-page-panel"><button className="btn primary">Send</button><span className="status-dot" /><span className="hint">hi</span></div>;
+}`,
+  "apps/web/src/components/ProjectTaskBoard.tsx": `export function ProjectTaskBoard() { return <div className="banner" role="alert" />; }`,
+  "apps/web/src/styles.css": `:root {
+  --bg: #0c0d0f;
+  --accent: #6b96f5;
+  --radius: 6px;
+}`,
+};
+
+function fakeRepos(overrides: Partial<DesignGroundingRepoReader> = {}): DesignGroundingRepoReader {
+  return {
+    revParse: async () => COMMIT,
+    hasRef: async () => true,
+    listTree: async () => Object.keys(FILES),
+    readFileAt: async (_repoPath, _ref, filePath) => {
+      const value = FILES[filePath];
+      if (!value) throw new Error(`missing ${filePath}`);
+      return value;
+    },
+    ...overrides,
+  };
+}
+
+function fakeCapture(): DesignGroundingScreenCapture {
+  return {
+    describe: () => "fake Chrome",
+    capture: async ({ outFile }) => {
+      await writeFile(outFile, Buffer.from(PNG, "base64"));
+    },
+  };
+}
+
+async function makeDb(): Promise<{ db: Db; client: PGlite }> {
+  const client = new PGlite();
+  await client.waitReady;
+  const db = {
+    rows: async <T>(sql: string, params: unknown[] = []) =>
+      (await client.query(sql, params as any[])).rows as T[],
+    one: async <T>(sql: string, params: unknown[] = []) => {
+      const rows = (await client.query(sql, params as any[])).rows as T[];
+      return rows[0] ?? null;
+    },
+    exec: async (sql: string) => {
+      await client.exec(sql);
+    },
+    tx: async <T>(fn: (inner: Db) => Promise<T>) => fn(db as Db),
+    close: async () => {},
+  } as Db;
+  await db.exec(SCHEMA);
+  for (const migration of MIGRATIONS) await db.exec(migration);
+  return { db, client };
+}
+
+async function seedProject(db: Db, options: { repo?: boolean; runtime?: boolean } = {}): Promise<void> {
+  await db.rows(
+    `insert into projects (id, name, slug, configuration)
+     values ('proj_1','Checkout','checkout','{}'::jsonb)`,
+  );
+  if (options.repo !== false) {
+    await db.rows(
+      `insert into repos (id, project_id, name, mirror_path, remote_url, default_branch)
+       values ('repo_1','proj_1','checkout','/tmp/autopilot-grounding/repo.git','https://example.test/checkout.git','main')`,
+    );
+  }
+  if (options.runtime !== false) {
+    await db.rows(
+      `insert into runtimes (id, name, status, token, capabilities)
+       values ('rt_1','test','online','token',$1::jsonb)`,
+      [
+        JSON.stringify({
+          adapters: ["claude"],
+          models: ["claude/default"],
+          harnesses: [{ id: "claude", adapter: "claude", status: "ready" }],
+        }),
+      ],
+    );
+  }
+}
+
+const CONTEXT = {
+  route: "/projects",
+  components: ["DesignReview"],
+  screens: ["Current design ticket -> /design"],
+  patterns: ["shared .btn actions"],
+  evidence: "Reviewers could not see the current screen.",
+};
+
+function collector(db: Db, overrides: { capture?: DesignGroundingScreenCapture | null; runtimeCommit?: string | null } = {}) {
+  return createDesignGroundingCollector({
+    db,
+    repos: fakeRepos(),
+    runtimeUrl: "http://127.0.0.1:5180",
+    runtimeCommit: overrides.runtimeCommit === undefined ? COMMIT : overrides.runtimeCommit,
+    capture: overrides.capture === undefined ? fakeCapture() : overrides.capture,
+  });
+}
+
+test("grounding assembly captures screenshots at a named commit with the component, token and convention inventory", async (t) => {
+  const { db, client } = await makeDb();
+  t.after(async () => client.close());
+  await seedProject(db);
+
+  const grounding = await collector(db).collect({
+    projectId: "proj_1",
+    reviewId: "dreview_1",
+    title: "Design the checkout review",
+    intent: "new_feature",
+    context: CONTEXT,
+  });
+
+  assert.equal(grounding.status, "captured", JSON.stringify(grounding.missing));
+  assert.equal(grounding.provisional, false);
+  assert.equal(grounding.provenance?.commit, COMMIT);
+  assert.equal(grounding.provenance?.ref, "refs/remotes/origin/main");
+  assert.equal(grounding.provenance?.commitMatchesRuntime, true);
+  assert.equal(grounding.screens.length, 2);
+  assert.ok(grounding.screens.every((screen) => screen.captured && screen.url && screen.attachmentId));
+  assert.match(grounding.screens[0]!.url!, /^\/api\/attachments\/att_/);
+  assert.deepEqual(grounding.components.map((component) => component.name), ["DesignReview"]);
+  assert.ok(grounding.tokens.some((token) => token.name === "--accent" && token.value === "#6b96f5"));
+  assert.ok(grounding.conventions.some((convention) => convention.name.includes(".btn")));
+  assert.equal(grounding.missing.length, 0, JSON.stringify(grounding.missing));
+
+  const attachment = await db.one<any>(`select * from attachments where id = $1`, [
+    grounding.screens[0]!.attachmentId,
+  ]);
+  assert.equal(attachment?.mime_type, "image/png");
+  assert.equal(attachment?.workstream_id, null, "the grounding screenshot is not attached to engineering work");
+  assert.equal(Buffer.from(String(attachment?.data), "base64").toString("ascii", 1, 4), "PNG");
+});
+
+test("grounding is scoped to the feature and degrades to explicit missing evidence when nothing can be captured", async (t) => {
+  const { db, client } = await makeDb();
+  t.after(async () => client.close());
+  await seedProject(db, { repo: false, runtime: false });
+
+  const grounding = await collector(db).collect({
+    projectId: "proj_1",
+    reviewId: "dreview_1",
+    title: "Design the checkout review",
+    intent: "new_feature",
+    context: CONTEXT,
+  });
+
+  assert.equal(grounding.status, "unavailable");
+  assert.equal(grounding.provisional, true);
+  assert.equal(grounding.provenance, null);
+  assert.ok(grounding.missing.some((entry) => entry.kind === "commit"));
+  assert.ok(grounding.missing.some((entry) => entry.kind === "screen" && entry.route === "/design"));
+  assert.ok(grounding.missing.some((entry) => entry.kind === "component" && entry.detail.includes("inventory")));
+  assert.ok(grounding.screens.every((screen) => !screen.captured && screen.missingReason));
+});
+
+test("a screen can name the UI clicks that reach it in a state-routed app", () => {
+  const screens = requestedGroundingScreens({
+    route: "/",
+    components: [],
+    screens: ["Design studio -> / [Design > Open project]"],
+    patterns: [],
+    evidence: "",
+  });
+  assert.equal(screens[0]?.name, "Design studio");
+  assert.equal(screens[0]?.route, "/");
+  assert.deepEqual(screens[0]?.clicks, ["Design", "Open project"]);
+});
+
+test("a named state without a route is reported missing instead of screenshotted as another screen", () => {
+  const screens = requestedGroundingScreens({
+    route: "",
+    components: [],
+    screens: ["empty cart"],
+    patterns: [],
+    evidence: "",
+  });
+  assert.equal(screens.length, 1);
+  assert.equal(screens[0]!.route, "");
+  assert.match(screens[0]!.missing?.detail ?? "", /no route or URL/);
+});
+
+test("a capture failure marks the pass provisional with the exact route that failed", async (t) => {
+  const { db, client } = await makeDb();
+  t.after(async () => client.close());
+  await seedProject(db);
+
+  // Only /design fails; /projects still produces a PNG.
+  const mixed: DesignGroundingScreenCapture = {
+    describe: () => "mixed capture",
+    capture: async ({ url, outFile }) => {
+      if (url.endsWith("/design")) throw new Error("page did not render");
+      await writeFile(outFile, Buffer.from(PNG, "base64"));
+    },
+  };
+  const grounding = await collector(db, { capture: mixed }).collect({
+    projectId: "proj_1",
+    reviewId: "dreview_1",
+    title: "Design the checkout review",
+    intent: "new_feature",
+    context: CONTEXT,
+  });
+
+  assert.equal(grounding.status, "partial");
+  assert.equal(grounding.provisional, true);
+  assert.ok(grounding.missing.some((entry) => entry.kind === "screen" && entry.route === "/design" && /did not render/.test(entry.detail)));
+  assert.ok(grounding.screens.some((screen) => screen.route === "/projects" && screen.captured));
+});
+
+test("a stored pack is reused so every stage cites the same commit", async (t) => {
+  const { db, client } = await makeDb();
+  t.after(async () => client.close());
+  await seedProject(db);
+  await db.rows(
+    `insert into design_reviews (id, project_id, design_for_task_id, title, brief, mode, status, stage, context)
+     values ('dreview_1','proj_1',null,'Design','brief','annotated-spec','in_progress','brief',$1::jsonb)`,
+    [JSON.stringify(CONTEXT)],
+  );
+
+  let calls = 0;
+  const real = collector(db);
+  const counting = {
+    async collect(input: Parameters<typeof real.collect>[0]) {
+      calls += 1;
+      return real.collect(input);
+    },
+  };
+
+  const first = await ensureDesignGrounding(db, "dreview_1", counting);
+  const second = await ensureDesignGrounding(db, "dreview_1", counting);
+  assert.equal(calls, 1);
+  assert.equal(first?.provenance?.commit, COMMIT);
+  assert.equal(second?.provenance?.commit, COMMIT);
+  const row = await db.one<any>(`select grounding from design_reviews where id = 'dreview_1'`);
+  const stored = typeof row.grounding === "string" ? JSON.parse(row.grounding) : row.grounding;
+  assert.equal(stored.provenance.commit, COMMIT);
+});
+
+test("the artifact carries authoritative provenance, screenshots and reuse/change/add and validates", async (t) => {
+  const { db, client } = await makeDb();
+  t.after(async () => client.close());
+  await seedProject(db);
+  const grounding = await collector(db).collect({
+    projectId: "proj_1",
+    reviewId: "dreview_1",
+    title: "Design the checkout review",
+    intent: "new_feature",
+    context: CONTEXT,
+  });
+
+  const artifact: DesignArtifact = {
+    kind: "directions",
+    format: "markdown",
+    title: "Designs — checkout",
+    body: "# Designs\n\nFour options.",
+    directions: [
+      {
+        id: "surface",
+        name: "Review panel",
+        summary: "Add a review panel beside the ticket.",
+        tradeoffs: ["Adds density"],
+        bestFor: "Reviewers",
+        impact: {
+          reuse: ["DesignReview", "shared .btn actions"],
+          change: ["/projects"],
+          add: ["Review panel"],
+          newPatternJustification: "No existing panel shows a review beside the ticket.",
+        },
+      },
+    ],
+    options: [
+      {
+        id: "surface",
+        name: "Review panel",
+        summary: "Add a review panel beside the ticket.",
+        impact: {
+          reuse: ["DesignReview"],
+          change: ["/projects"],
+          add: ["Review panel"],
+          newPatternJustification: "No existing panel shows a review beside the ticket.",
+        },
+      },
+    ],
+  };
+
+  const attached = attachGroundingToArtifact(
+    artifact,
+    grounding,
+    { stage: "directions", intent: "new_feature", title: "checkout", context: CONTEXT },
+    { prependBody: true },
+  );
+
+  assert.equal(attached.currentState?.provenance?.commit, COMMIT);
+  assert.equal(attached.currentState?.screenshots.length, 2);
+  assert.ok(attached.currentState?.reuse.includes("DesignReview"));
+  assert.deepEqual(attached.currentState?.change, ["/projects"]);
+  assert.deepEqual(attached.currentState?.add, ["Review panel"]);
+  assert.match(attached.currentState?.newPatterns[0]?.whyExistingInsufficient ?? "", /No existing panel/);
+  assert.match(attached.body, /## Current state \(grounding\)/);
+  assert.match(attached.body, /\/api\/attachments\/att_/);
+  assert.match(attached.body, /Review panel/);
+  assert.equal(attached.meta?.grounding && (attached.meta.grounding as any).commit, COMMIT);
+  assert.doesNotThrow(() => DesignArtifactSchema.parse(attached));
+});
+
+test("a proposal cannot claim an uninventoried component or add a pattern without justification", async (t) => {
+  const { db, client } = await makeDb();
+  t.after(async () => client.close());
+  await seedProject(db);
+  const grounding = await collector(db).collect({
+    projectId: "proj_1",
+    reviewId: "dreview_1",
+    title: "Design the checkout review",
+    intent: "new_feature",
+    context: CONTEXT,
+  });
+  const base: DesignArtifact = {
+    kind: "directions",
+    format: "markdown",
+    title: "Designs",
+    body: "# Designs",
+    directions: [],
+    options: [],
+  };
+
+  assert.throws(
+    () =>
+      attachGroundingToArtifact(
+        {
+          ...base,
+          directions: [{ id: "surface", name: "Review panel", summary: "Add a panel", tradeoffs: [], bestFor: "Reviewers" }],
+        },
+        grounding,
+        { stage: "directions", intent: "new_feature", title: "checkout", context: CONTEXT },
+      ),
+    /does not declare impact/i,
+  );
+
+  assert.throws(
+    () =>
+      attachGroundingToArtifact(
+        {
+          ...base,
+          impact: { reuse: ["ImaginaryPanel"], change: [], add: [] },
+        },
+        grounding,
+        { stage: "directions", intent: "new_feature", title: "checkout", context: CONTEXT },
+      ),
+    /ImaginaryPanel.*not in the current product/i,
+  );
+
+  assert.throws(
+    () =>
+      attachGroundingToArtifact(
+        {
+          ...base,
+          impact: { reuse: ["DesignReview"], change: [], add: ["Brand new shell"], newPatternJustification: " " },
+        },
+        grounding,
+        { stage: "directions", intent: "new_feature", title: "checkout", context: CONTEXT },
+      ),
+    /without saying why the existing patterns are insufficient/i,
+  );
+
+  assert.throws(
+    () =>
+      attachGroundingToArtifact(
+        {
+          ...base,
+          currentState: {
+            provenance: { ...grounding.provenance!, commit: "ffffffffffffffffffffffffffffffffffffffff" },
+            screenshots: [],
+            reuse: [],
+            change: [],
+            add: [],
+            newPatterns: [],
+            missing: [],
+            provisional: false,
+            summary: "fabricated",
+          },
+        },
+        grounding,
+        { stage: "directions", intent: "new_feature", title: "checkout", context: CONTEXT },
+      ),
+    /cites commit fffffff/i,
+  );
+});
+
+test("starting a design ticket stores the pack on the review and emits a current-state artifact", async (t) => {
+  const { db, client } = await makeDb();
+  t.after(async () => client.close());
+  await seedProject(db);
+  await db.rows(
+    `insert into project_tasks (id, project_id, title, objective, status, sort_order)
+     values ('ptask_feature','proj_1','Checkout review','Make the current review visible.','backlog',0)`,
+  );
+  const commands = new CommandService(db, new EventStore(db), fakeRepos() as any, {} as any);
+  commands.attachDesignExecution({ grounding: collector(db) });
+
+  const created = await commands.execute({
+    type: "projectTask.update",
+    payload: {
+      taskId: "ptask_feature",
+      needsDesign: true,
+      designIntent: "iteration",
+      designMode: "annotated-spec",
+      designContext: CONTEXT,
+    },
+  } as any);
+  assert.equal(created.ok, true, created.error);
+  const design = await db.one<any>(`select id from project_tasks where kind = 'design'`);
+  assert.ok(design);
+
+  const started = await commands.execute({
+    type: "design.ticket.start",
+    payload: { taskId: String(design.id) },
+  } as any);
+  assert.equal(started.ok, true, started.error);
+  const review = (started.result as any).review;
+  assert.equal(review.grounding.status, "captured");
+  assert.equal(review.grounding.provenance.commit, COMMIT);
+  const brief = review.stageVersions.brief[0];
+  assert.equal(brief.artifact.currentState.provenance.commit, COMMIT);
+  assert.match(brief.artifact.body, /## Current state \(grounding\)/);
+  assert.match(brief.artifact.body, /Current design ticket \(\/design\)/);
+  assert.match(brief.artifact.body, /\/api\/attachments\/att_/);
+  assert.equal((await db.rows(`select id from workstreams`)).length, 0, "grounding never starts engineering");
+});
+
+test("the design worker objective carries the grounding pack and its usage contract", async (t) => {
+  const { db, client } = await makeDb();
+  t.after(async () => client.close());
+  await seedProject(db);
+  await db.rows(
+    `insert into project_tasks (id, project_id, title, objective, status, sort_order)
+     values ('ptask_feature','proj_1','Checkout review','Make the current review visible.','backlog',0)`,
+  );
+  const captured: Array<{ objective: string; prompt: string }> = [];
+  const commands = new CommandService(db, new EventStore(db), fakeRepos() as any, {} as any);
+  commands.attachDesignExecution({
+    grounding: collector(db),
+    enqueue: async (request) => void captured.push({ objective: request.objective, prompt: request.prompt }),
+  });
+
+  const created = await commands.execute({
+    type: "projectTask.update",
+    payload: {
+      taskId: "ptask_feature",
+      needsDesign: true,
+      designIntent: "iteration",
+      designMode: "annotated-spec",
+      designContext: CONTEXT,
+    },
+  } as any);
+  assert.equal(created.ok, true, created.error);
+  const design = await db.one<any>(`select id from project_tasks where kind = 'design'`);
+  const started = await commands.execute({
+    type: "design.ticket.start",
+    payload: { taskId: String(design.id) },
+  } as any);
+  assert.equal(started.ok, true, started.error);
+
+  assert.equal(captured.length, 1);
+  assert.match(captured[0]!.objective, new RegExp(COMMIT));
+  assert.match(captured[0]!.objective, /Current design ticket/);
+  assert.match(captured[0]!.objective, /api\/attachments\/att_/);
+  assert.match(captured[0]!.objective, /grounding pack/i);
+  assert.match(captured[0]!.objective, /newPatternJustification/);
+  assert.match(captured[0]!.prompt, /Design the|Brief|grounding/i);
+});
+
+test("a pass with no collector writes a provisional pack onto the review", async (t) => {
+  const { db, client } = await makeDb();
+  t.after(async () => client.close());
+  await seedProject(db, { repo: false, runtime: false });
+  await db.rows(
+    `insert into design_reviews (id, project_id, design_for_task_id, title, brief, mode, status, stage, context)
+     values ('dreview_1','proj_1',null,'Design','brief','annotated-spec','in_progress','brief',$1::jsonb)`,
+    [JSON.stringify(CONTEXT)],
+  );
+  const grounding: DesignGrounding | null = await ensureDesignGrounding(db, "dreview_1");
+  assert.equal(grounding?.status, "unavailable");
+  assert.equal(grounding?.provisional, true);
+  assert.ok(grounding?.missing.some((entry) => entry.kind === "screen" && entry.route === "/design"));
+});

@@ -5,8 +5,10 @@ import {
   type DesignArtifactFormat,
   type DesignContext,
   type DesignDirectionVariant,
+  type DesignGrounding,
   type DesignIntent,
   type DesignOutputMode,
+  type DesignProposalImpact,
   type DesignSkillPack,
   type DesignStage,
   type DesignVersionView,
@@ -33,6 +35,7 @@ export interface DesignStageContext {
   priorVersions: DesignVersionView[];
   chosenDirection: DesignDirectionVariant | null;
   notes: string;
+  grounding: DesignGrounding;
 }
 
 const HEADING = /^#{1,6}\s+(.+?)\s*$/;
@@ -98,6 +101,54 @@ function intentLabel(context: DesignStageContext): string {
 
 function contextBullets(values: string[], fallback: string): string {
   return values.length > 0 ? values.map((value) => `- ${value}`).join("\n") : fallback;
+}
+
+function uniqueStrings(values: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const value of values) {
+    const trimmed = String(value ?? "").trim();
+    if (!trimmed || seen.has(trimmed.toLowerCase())) continue;
+    seen.add(trimmed.toLowerCase());
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function groundingReuse(context: DesignStageContext): string[] {
+  return uniqueStrings([
+    ...context.review.designContext.patterns,
+    ...context.grounding.components.slice(0, 8).map((component) => component.name),
+  ]);
+}
+
+function groundingChange(context: DesignStageContext): string[] {
+  if (context.review.designContext.screens.length > 0) {
+    return uniqueStrings(context.review.designContext.screens);
+  }
+  return context.review.designContext.route ? [context.review.designContext.route] : [];
+}
+
+function newSurfaceJustification(context: DesignStageContext, name: string): string {
+  const provenance = context.grounding.provenance;
+  const reuse = groundingReuse(context);
+  const prefix = reuse.length > 0 ? `It reuses ${reuse.join(", ")}. ` : "";
+  if (!provenance) {
+    return `${prefix}No current-product commit was captured, so this addition cannot yet be justified against the existing product. Capture the missing evidence before G2.`;
+  }
+  if (context.grounding.provisional) {
+    return `${prefix}Grounding is provisional (${context.grounding.missing.length} item(s) missing), so this addition is not yet verified against ${provenance.repository.name} at ${provenance.shortCommit}.`;
+  }
+  return `${prefix}No existing component at ${provenance.repository.name}@${provenance.shortCommit} provides ${name.toLowerCase()}, so the proposal adds this surface instead of inventing a parallel pattern.`;
+}
+
+function directionImpact(context: DesignStageContext, direction: DesignDirectionVariant): DesignProposalImpact {
+  return {
+    reuse: groundingReuse(context),
+    change: groundingChange(context),
+    add: [direction.name],
+    newPatternJustification: newSurfaceJustification(context, direction.name),
+  };
 }
 
 function reviewPrefix(context: DesignStageContext) {
@@ -335,7 +386,7 @@ function critiqueArtifact(context: DesignStageContext): DesignArtifact {
   };
 }
 
-function directionVariants(context: DesignStageContext): DesignDirectionVariant[] {
+function directionVariantsBase(context: DesignStageContext): DesignDirectionVariant[] {
   const title = context.review.title.replace(/^Design:\s*/, "");
   if (context.pack?.id === "design-shotgun") {
     return [
@@ -425,6 +476,13 @@ function directionVariants(context: DesignStageContext): DesignDirectionVariant[
   ];
 }
 
+function directionVariants(context: DesignStageContext): DesignDirectionVariant[] {
+  return directionVariantsBase(context).map((direction) => ({
+    ...direction,
+    impact: direction.impact ?? directionImpact(context, direction),
+  }));
+}
+
 function directionMockup(index: number, direction: DesignDirectionVariant, title: string): string {
   const product = escapeHtml(title.replace(/^Design:\s*/, ""));
   const variants = [
@@ -473,6 +531,7 @@ function visualOptions(directions: DesignDirectionVariant[], title: string): Des
     name: direction.name,
     summary: direction.summary,
     html: directionMockup(index, direction, title),
+    ...(direction.impact ? { impact: direction.impact } : {}),
     body: [
       `## ${direction.name}`,
       "",
@@ -821,6 +880,7 @@ function specArtifact(context: DesignStageContext): DesignArtifact {
         ? `Interactive prototype — ${context.review.title}`
         : `Annotated spec — ${context.review.title}`,
     body,
+    impact: selectedOption?.impact ?? direction.impact ?? directionImpact(context, direction),
     annotations: selectedOption?.annotations?.length
       ? selectedOption.annotations
       : specAnnotations(context, direction),
@@ -880,6 +940,10 @@ function handoffArtifact(
     format: "markdown",
     title: `Handoff — ${context.review.title}`,
     body,
+    impact:
+      direction?.impact ??
+      context.chosenDirection?.impact ??
+      (direction ? directionImpact(context, direction) : undefined),
     meta: {
       generator: "builtin-v1",
       pinnedSpecVersionId: pinnedSpec.id,

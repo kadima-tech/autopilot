@@ -167,6 +167,19 @@ export class RepoManager {
   }
 
   /**
+   * Read-only views of one commit, used to inventory the current product for a
+   * design pass. Both are pure reads: no checkout, no index, no branch move.
+   */
+  async listTree(repoPath: string, ref: string): Promise<string[]> {
+    const out = await git(["-C", repoPath, "ls-tree", "-r", "--name-only", ref]);
+    return out.split("\n").map((line) => line.trim()).filter(Boolean);
+  }
+
+  async readFileAt(repoPath: string, ref: string, filePath: string): Promise<string> {
+    return git(["-C", repoPath, "show", `${ref}:${filePath}`]);
+  }
+
+  /**
    * Fetch one base branch into an explicit tracking ref.
    *
    * `git clone --bare` does not create `refs/remotes/origin/*`, so a plain
