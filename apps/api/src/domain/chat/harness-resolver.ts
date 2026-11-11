@@ -88,6 +88,8 @@ export interface HarnessResolution {
   model: string | null;
   reason: string;
   source: HarnessSource;
+  /** Why a follow-up did not keep the previous turn's harness, for the transcript. */
+  notice?: string;
 }
 
 export type HarnessResolutionResult = HarnessResolution | { error: string };
@@ -103,7 +105,7 @@ function savedModel(spec: HarnessPolicySpec, policy: ProjectHarnessPolicy, reque
 /**
  * Pick the harness and model for one turn of a chat surface.
  *
- * Precedence: inherited follow-up, per-turn override, surface pin, project
+ * Precedence: inherited follow-up (while the project still allows it), per-turn override, surface pin, project
  * default, then the spec's fallback order over the remaining candidates.
  */
 export function resolveHarness(
@@ -117,11 +119,26 @@ export function resolveHarness(
 
   if (spec.inheritFromPreviousTurn && request.previous) {
     const adapter = request.previous.adapter ?? "scripted";
-    const model =
-      request.previous.model ?? (adapter === "scripted" ? "scripted/deterministic" : `${adapter}/default`);
-    return { adapter, model, reason: messages.reason({ source: "inherited", adapter, policy }), source: "inherited" };
+    if (projectAllowsHarness(policy, adapter)) {
+      const model =
+        request.previous.model ?? (adapter === "scripted" ? "scripted/deterministic" : `${adapter}/default`);
+      return { adapter, model, reason: messages.reason({ source: "inherited", adapter, policy }), source: "inherited" };
+    }
+    const fresh = resolveFresh(spec, policy, { ...request, previous: undefined }, availability, qualify);
+    if ("error" in fresh) return fresh;
+    return { ...fresh, notice: messages.inheritanceDropped({ previous: adapter, adapter: fresh.adapter }) };
   }
+  return resolveFresh(spec, policy, request, availability, qualify);
+}
 
+function resolveFresh(
+  spec: HarnessPolicySpec,
+  policy: ProjectHarnessPolicy,
+  request: HarnessRequest,
+  availability: HarnessAvailability,
+  qualify?: HarnessQualifier,
+): HarnessResolutionResult {
+  const messages = spec.messages;
   if (spec.qualify && !qualify) throw new Error(`The ${spec.surface} harness spec needs a qualifier`);
   const available: HarnessCandidate[] = Array.from(availability.ready.entries())
     .filter(([adapter]) => projectAllowsHarness(policy, adapter))

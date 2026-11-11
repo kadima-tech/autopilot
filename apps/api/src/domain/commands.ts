@@ -47,7 +47,13 @@ import {
 import { approvalGatesRun, continuationRequiresApproval, requiresExecutionApproval } from "./approvals";
 import { resolveChangeRequest, type ChangeRequestSource } from "./change-request";
 import { createProfile, deleteProfile, importProfile, listProfiles, profilePayload, updateSettings } from "./harness-profiles";
-import { harnessAvailability, resolveHarness, resolveHarnessAccount } from "./chat/harness-resolver";
+import {
+  harnessAvailability,
+  resolveHarness,
+  resolveHarnessAccount,
+  type HarnessRequest,
+  type HarnessResolutionResult,
+} from "./chat/harness-resolver";
 import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { newId } from "./ids";
 import { decideIntegration } from "./integration";
@@ -801,17 +807,41 @@ export class CommandService {
       harnessModels: {},
     },
   ): Promise<{ adapter: string; model: string; reason: string } | { error: string }> {
+    const resolved = await this.routeTurn({ adapter: requestedAdapter, model: requestedModel }, policy);
+    if ("error" in resolved) return resolved;
+    return { adapter: resolved.adapter, model: resolved.model ?? "", reason: resolved.reason };
+  }
+
+  private async routeTurn(request: HarnessRequest, policy: ProjectHarnessPolicy): Promise<HarnessResolutionResult> {
     const runtimes = await this.db.rows<Row>(
       `select name, capabilities from runtimes where status = 'online' order by last_seen desc`,
     );
-    const resolved = resolveHarness(
+    return resolveHarness(
       withFallbackOrder(HARNESS_SPECS.workstream, await loadHarnessFallbackOrder(this.db)),
       policy,
-      { adapter: requestedAdapter, model: requestedModel },
+      request,
       harnessAvailability(runtimes),
     );
-    if ("error" in resolved) return resolved;
-    return { adapter: resolved.adapter, model: resolved.model ?? "", reason: resolved.reason };
+  }
+
+  /**
+   * OpenShell is a machine capability, not a harness: fail closed so a profile
+   * that asks for a sandbox does not queue a run that can only die at the
+   * worker with "gateway unavailable".
+   */
+  private async sandboxUnavailable(): Promise<string | null> {
+    const runtimes = await this.db.rows<Row>(
+      `select capabilities from runtimes where status = 'online'`,
+    );
+    const hasSandbox = runtimes.some((runtime) => {
+      const caps = (typeof runtime.capabilities === "string" ? JSON.parse(runtime.capabilities) : runtime.capabilities) ?? {};
+      return caps.sandbox?.status === "ready";
+    });
+    return hasSandbox
+      ? null
+      : "This profile requests an OpenShell sandbox, but no online runtime reports a usable OpenShell gateway. " +
+          "Install it from the harness panel's OpenShell row (or run NVIDIA's installer and confirm " +
+          "`openshell status` succeeds), or turn the setting off.";
   }
 
   private async createTask(payload: CommandPayloadInput<"task.create">, actorId: string): Promise<CommandResult> {
@@ -914,27 +944,8 @@ export class CommandService {
     if ("error" in account) return { ok: false, error: account.error };
     const { profileId, sandboxRequested } = account;
 
-    // OpenShell is a machine capability, not a harness: fail closed here so a
-    // profile that asks for a sandbox does not queue a run that can only die at
-    // the worker with "gateway unavailable".
-    if (sandboxRequested) {
-      const runtimes = await this.db.rows<Row>(
-        `select capabilities from runtimes where status = 'online'`,
-      );
-      const hasSandbox = runtimes.some((runtime) => {
-        const caps = (typeof runtime.capabilities === "string" ? JSON.parse(runtime.capabilities) : runtime.capabilities) ?? {};
-        return caps.sandbox?.status === "ready";
-      });
-      if (!hasSandbox) {
-        return {
-          ok: false,
-          error:
-            "This profile requests an OpenShell sandbox, but no online runtime reports a usable OpenShell gateway. " +
-            "Install it from the harness panel's OpenShell row (or run NVIDIA's installer and confirm " +
-            "`openshell status` succeeds), or turn the setting off.",
-        };
-      }
-    }
+    const sandboxError = sandboxRequested ? await this.sandboxUnavailable() : null;
+    if (sandboxError) return { ok: false, error: sandboxError };
 
     if (repoPath) {
       // "Start from the latest main" has to be enforced here, not only promised
@@ -1406,20 +1417,34 @@ export class CommandService {
     const runId = newId("run");
     // An imported Conductor session has no Autopilot run yet; inherit its
     // harness and model so a follow-up picks up where Conductor left off.
-    const inherited = resolveHarness(
-      HARNESS_SPECS.workstream,
-      projectHarnessPolicy(null),
+    // A follow-up keeps the previous harness only while the project still
+    // allows it; otherwise it is routed like a new task and says why.
+    const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [ws.project_id]);
+    const policy = projectHarnessPolicy(parseJson(project?.configuration));
+    const routing = await this.routeTurn(
       {
         previous: {
           adapter: previous?.adapter ?? imported?.adapter ?? null,
           model: previous?.model ?? imported?.model ?? null,
         },
       },
-      harnessAvailability([]),
+      policy,
     );
-    if ("error" in inherited) return { ok: false, error: inherited.error };
-    const { adapter } = inherited;
-    const model = inherited.model ?? "";
+    if ("error" in routing) return { ok: false, error: routing.error };
+    const { adapter } = routing;
+    const model = routing.model ?? "";
+    let profileId: string | null = previous?.profile_id ?? null;
+    if (routing.notice) {
+      const account = await resolveHarnessAccount(
+        HARNESS_SPECS.workstream,
+        { adapter, projectProfileId: projectHarnessAccount(policy, adapter) },
+        (id) => profilePayload(this.db, id),
+      );
+      if ("error" in account) return { ok: false, error: account.error };
+      const sandboxError = account.sandboxRequested ? await this.sandboxUnavailable() : null;
+      if (sandboxError) return { ok: false, error: sandboxError };
+      profileId = account.profileId;
+    }
     // A follow-up is still work on the same risky branch: inherit the gate so a
     // steering message cannot turn a high-risk task into an ungated run.
     const risk = previousTask?.risk ?? "low";
@@ -1438,7 +1463,12 @@ export class CommandService {
           text,
           risk,
           requiresApproval,
-          JSON.stringify({ adapter, model, policy: "continuation", reasons: ["follow-up message"] }),
+          JSON.stringify({
+            adapter,
+            model,
+            policy: "continuation",
+            reasons: routing.notice ? ["follow-up message", routing.notice] : ["follow-up message"],
+          }),
         ],
       );
       await tx.rows(
@@ -1452,7 +1482,7 @@ export class CommandService {
           mode,
           adapter,
           model,
-          previous?.profile_id ?? null,
+          profileId,
         ],
       );
       if (attachments.length) {
@@ -1473,6 +1503,7 @@ export class CommandService {
         payload: { taskId, title, objective: text, risk, requiresApproval, attachments: [] },
       },
     ];
+    if (routing.notice) events.push({ type: "run.progress", payload: { runId, message: routing.notice } });
     if (requiresApproval) {
       events.push(
         await this.requestExecutionApproval({

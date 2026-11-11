@@ -17,6 +17,7 @@ export interface HarnessMessages {
   surfaceUnavailable(adapter: string): string;
   noneAvailable(policy: ProjectHarnessPolicy): string;
   modelInvalid(ctx: { source: "request" | "saved"; error: string }): string;
+  inheritanceDropped(ctx: { previous: string; adapter: string }): string;
   reason(ctx: {
     source: HarnessSource;
     adapter: string;
@@ -71,6 +72,8 @@ const workstreamMessages: HarnessMessages = {
     policy.allowedHarnesses?.length
       ? `None of this project's assigned harnesses (${policy.allowedHarnesses.join(", ")}) is available on an online runtime`
       : "This project has no harness assigned; choose one in its Harnesses tab before creating a task",
+  inheritanceDropped: ({ previous, adapter }) =>
+    `"${previous}" is no longer assigned to this project, so this follow-up runs on "${adapter}" instead.`,
   modelInvalid: ({ source, error }) =>
     `${source === "saved" ? "The model saved for this project" : "The requested model"} ` +
     `cannot be used: ${error}. Choose a supported model in the harness settings.`,
@@ -115,6 +118,7 @@ const planningMessages: HarnessMessages = {
       ? `The chosen PM model cannot be used: ${error}`
       : `The model saved for this project's PM harness is no longer supported: ${error}. Update it in Project manager settings.`,
   reason: ({ source, adapter }) => `${source}: ${adapter}`,
+  inheritanceDropped: ({ previous, adapter }) => `"${previous}" is no longer allowed; using "${adapter}".`,
   accountMissing: () => planningAccountError,
   accountMismatch: () => planningAccountError,
   openShellRefused:
@@ -133,6 +137,7 @@ const designMessages: HarnessMessages = {
   surfaceUnavailable: (adapter) => `"${adapter}" is not a qualified design harness.`,
   noneAvailable: () => "No harness is qualified for this design review.",
   modelInvalid: ({ error }) => error,
+  inheritanceDropped: ({ previous, adapter }) => `"${previous}" is no longer allowed; using "${adapter}".`,
   reason({ source, adapter, candidate, context }) {
     const name = candidate?.name ?? adapter;
     const mode = context?.modeLabel ?? "";

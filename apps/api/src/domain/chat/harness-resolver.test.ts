@@ -321,6 +321,43 @@ test("workstream: follow-ups inherit the previous turn's harness", async (t) => 
   assert.deepEqual({ ...(await continueWorkstream(modelless)) }, { adapter: "codex", model: "codex/default" });
 });
 
+test("workstream: a follow-up re-checks the project's harness policy", async (t) => {
+  // Previously a follow-up kept "claude" even after the project stopped allowing it.
+  const db = await openMemoryDb();
+  t.after(() => db.close());
+  await seedProject(db, { allowedHarnesses: ["codex"], harnessAccounts: { codex: "prof_codex" } }, [caps(["claude", "codex"])]);
+  await seedWorkstream(db, { adapter: "claude", model: "claude/opus" }, null);
+  const service = commandsFor(db) as unknown as {
+    startContinuation(workstreamId: string, text: string, actorId: string): Promise<{ ok: boolean; result?: any; error?: string }>;
+  };
+  const result = await service.startContinuation("ws_1", "Keep going", "user");
+  assert.equal(result.ok, true, result.error);
+  const run = await db.one<any>(`select adapter, model, profile_id, task_id from runs where id=$1`, [result.result.runId]);
+  assert.deepEqual({ ...run }, { adapter: "codex", model: "codex/default", profile_id: "prof_codex", task_id: result.result.taskId });
+  const notice = `"claude" is no longer assigned to this project, so this follow-up runs on "codex" instead.`;
+  const task = await db.one<any>(`select routing from tasks where id=$1`, [result.result.taskId]);
+  assert.deepEqual(task?.routing.reasons, ["follow-up message", notice]);
+  const progress = await db.rows<any>(`select payload from events where workstream_id='ws_1' and type='run.progress'`);
+  assert.deepEqual(progress.map((event) => event.payload), [{ runId: result.result.runId, message: notice }]);
+
+  const stranded = await openMemoryDb();
+  t.after(() => stranded.close());
+  await seedProject(stranded, { allowedHarnesses: ["codex"] }, [caps(["claude"])]);
+  await seedWorkstream(stranded, { adapter: "claude", model: "claude/opus" }, null);
+  const failed = await (commandsFor(stranded) as unknown as typeof service).startContinuation("ws_1", "Keep going", "user");
+  assert.deepEqual(failed, {
+    ok: false,
+    error: "None of this project's assigned harnesses (codex) is available on an online runtime",
+  });
+  assert.equal((await stranded.rows(`select id from runs`)).length, 1);
+
+  const allowed = await openMemoryDb();
+  t.after(() => allowed.close());
+  await seedProject(allowed, { allowedHarnesses: ["claude"] }, [caps(["codex"])]);
+  await seedWorkstream(allowed, { adapter: "claude", model: "claude/opus" }, null);
+  assert.deepEqual({ ...(await continueWorkstream(allowed)) }, { adapter: "claude", model: "claude/opus" });
+});
+
 /* ------------------------------------------------------------------ */
 /* Planning                                                            */
 /* ------------------------------------------------------------------ */
