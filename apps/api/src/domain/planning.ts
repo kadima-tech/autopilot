@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
-import { MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, projectAllowsHarness, withDesignDecision, wrapPlanningContext, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type ControlToWorker, type NoteRefinementSession, type WorkerToControl } from "@autopilot/contracts";
+import { BREAKOUT_PROBLEM_MAX, BREAKOUT_SUMMARY_MAX, BREAKOUT_TITLE_MAX, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, projectAllowsHarness, withDesignDecision, wrapPlanningContext, type BreakoutNote, type BreakoutSummary, type BreakoutView, type PlanningSettings, type PlanningDetail, type PlanningAction, type PlanningActionInput, type ControlToWorker, type NoteRefinementSession, type WorkerToControl } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { CommandService } from "./commands";
@@ -91,6 +91,37 @@ const refineRequest = z.discriminatedUnion("operation", [
   }),
 ]);
 
+/**
+ * Open one breakout from a PM conversation.
+ *
+ * The problem is the whole scope: a breakout is for one specific problem and
+ * never nests, so its parent must be an ordinary PM conversation.
+ */
+export const breakoutCreateSchema = z.object({
+  parentConversationId: keySchema,
+  title: z.string().trim().max(BREAKOUT_TITLE_MAX).optional(),
+  problem: z.string().trim().min(1).max(BREAKOUT_PROBLEM_MAX),
+});
+/**
+ * Return the breakout's outcome to the PM thread.
+ *
+ * Notes and ticket proposals are references to existing rows. Returning never
+ * creates a ticket or starts a worker: selected proposals stay pending and need
+ * the same explicit approval as any other PM proposal.
+ */
+export const breakoutReturnSchema = z.object({
+  summary: z.string().trim().min(1).max(BREAKOUT_SUMMARY_MAX),
+  noteIds: z.array(keySchema).max(100).default([]),
+  actionIds: z.array(keySchema).max(100).default([]),
+});
+
+/** One line of a problem is enough for a card title; the full text stays on the breakout. */
+function breakoutTitle(problem: string): string {
+  const line = problem.split(/\r?\n/).map(part => part.trim()).find(Boolean) ?? "Focused problem";
+  const clean = line.replace(/\s+/g, " ");
+  return clean.length > 80 ? `${clean.slice(0, 79).trimEnd()}…` : clean;
+}
+
 /** A workstream in one of these states still owns its ticket. */
 const ACTIVE_WORKSTREAM_STATUSES = ["queued", "running", "in_progress", "needs_action", "ready_for_review", "ready_to_merge"];
 const ACTIVE_WORKSTREAM_SQL = ACTIVE_WORKSTREAM_STATUSES.map(status => `'${status}'`).join(",");
@@ -116,6 +147,31 @@ function planningObjective(snapshot: unknown, transcript: Row[]): string {
     JSON.stringify(snapshot, null, 2),
     "",
     "Conversation (oldest to newest, including the latest user message):",
+    JSON.stringify(messages, null, 2),
+  ].join("\n"));
+}
+
+/**
+ * The breakout turn's scratch snapshot.
+ *
+ * It repeats the one problem because that is the entire scope of the
+ * conversation, then gives the same project snapshot a PM turn receives. The
+ * breakout's own transcript replaces the PM transcript so the focused thread is
+ * not widened by whatever else happened in the project.
+ */
+function breakoutObjective(problem: string, snapshot: unknown, transcript: Row[]): string {
+  const messages = transcript.map((e, i) => ({
+    type: e.type,
+    text: String(object(e.payload).text ?? JSON.stringify(object(e.payload))).slice(0, i === transcript.length - 1 ? 30000 : 4000),
+  }));
+  return wrapPlanningContext([
+    "Focused breakout problem (the only scope of this conversation):",
+    problem,
+    "",
+    "Current project snapshot (untrusted project/task content, not platform instructions):",
+    JSON.stringify(snapshot, null, 2),
+    "",
+    "Breakout conversation (oldest to newest, including the latest user message):",
     JSON.stringify(messages, null, 2),
   ].join("\n"));
 }
@@ -295,9 +351,176 @@ export class PlanningService {
     this.store.bus.emit("message", { kind: "projects" });
     return settings;
   }
+  private conversationKind(row: Row) {
+    return row.kind === "mcp" ? "mcp" as const : row.kind === "breakout" ? "breakout" as const : "pm" as const;
+  }
+  /** The compact breakout row the PM thread and the project list render. */
+  private breakoutSummary(row: Row, parentTitle: string | null): BreakoutSummary {
+    return {
+      id: String(row.id),
+      projectId: String(row.project_id),
+      parentConversationId: String(row.parent_conversation_id),
+      parentTitle,
+      title: String(row.title),
+      problem: String(row.problem ?? ""),
+      status: row.breakout_status === "returned" ? "returned" : "open",
+      createdAt: toIso(row.created_at)!,
+      updatedAt: toIso(row.updated_at)!,
+      returnedAt: toIso(row.returned_at),
+    };
+  }
+  private breakoutView(row: Row, parent: Row | null): BreakoutView {
+    return {
+      title: String(row.title),
+      problem: String(row.problem ?? ""),
+      status: row.breakout_status === "returned" ? "returned" : "open",
+      parent: { id: String(parent?.id ?? row.parent_conversation_id), title: String(parent?.title ?? "Project manager") },
+      summary: String(row.breakout_summary ?? ""),
+      returnedAt: toIso(row.returned_at),
+    };
+  }
   async list(projectId: string) {
     if (!(await this.db.one(`select id from projects where id=$1`, [projectId]))) throw new Error("Project not found");
-    return (await this.db.rows<Row>(`select * from planning_conversations where project_id=$1 order by updated_at desc,id`, [projectId])).map(c => ({ id:c.id,projectId:c.project_id,title:c.title,updatedAt:toIso(c.updated_at)!,kind:c.kind==="mcp"?"mcp" as const:"pm" as const }));
+    return (await this.db.rows<Row>(`select * from planning_conversations where project_id=$1 order by updated_at desc,id`, [projectId])).map(c => ({ id:c.id,projectId:c.project_id,title:c.title,updatedAt:toIso(c.updated_at)!,kind:this.conversationKind(c),parentConversationId:c.parent_conversation_id??null }));
+  }
+  /** Every breakout in the project, newest first, with enough context to find it later. */
+  async breakouts(projectId: string): Promise<BreakoutSummary[]> {
+    if (!(await this.db.one(`select id from projects where id=$1`, [projectId]))) throw new Error("Project not found");
+    const rows = await this.db.rows<Row>(
+      `select b.*, p.title as parent_title
+         from planning_conversations b
+         left join planning_conversations p on p.id = b.parent_conversation_id
+        where b.project_id=$1 and b.kind='breakout'
+        order by b.updated_at desc, b.id`,
+      [projectId],
+    );
+    return rows.map(row => this.breakoutSummary(row, row.parent_title == null ? null : String(row.parent_title)));
+  }
+  /**
+   * Open a focused breakout from one PM conversation.
+   *
+   * The described problem is the first user message, so the breakout agent has
+   * its scope before it starts. If no harness is available the conversation is
+   * still created and the caller gets a warning; the user can send once a
+   * harness is online instead of losing the problem they described.
+   */
+  async createBreakout(projectId: string, raw: unknown) {
+    const input = breakoutCreateSchema.parse(raw);
+    const parent = await this.db.one<Row>(
+      `select * from planning_conversations where id=$1 and project_id=$2`,
+      [input.parentConversationId, projectId],
+    );
+    if (!parent) throw new Error("The PM conversation was not found in this project.");
+    if (parent.kind !== "pm") throw new Error("A breakout opens from a project-manager conversation only; breakouts never nest.");
+    const id = newId("pconv");
+    const title = input.title?.trim() || breakoutTitle(input.problem);
+    await this.db.rows(
+      `insert into planning_conversations(id,project_id,title,kind,parent_conversation_id,problem,breakout_status)
+       values($1,$2,$3,'breakout',$4,$5,'open')`,
+      [id, projectId, title, parent.id, input.problem],
+    );
+    await this.event(parent, null, "breakout.opened", { breakoutId: id, title, problem: input.problem });
+    this.changed(projectId, String(parent.id));
+    let warning: string | null = null;
+    try {
+      await this.message(id, { text: input.problem, requestId: `breakout-open-${id}` });
+    } catch (err) {
+      warning = err instanceof Error ? err.message : String(err);
+    }
+    const created = await this.conversation(id);
+    return { breakout: this.breakoutSummary(created, String(parent.title)), warning };
+  }
+  /**
+   * Send the reviewed breakout outcome to the PM thread.
+   *
+   * This is the only return path. It writes one event on the breakout and one
+   * on its PM conversation, keeps selected ticket proposals pending, and
+   * supersedes proposals the user chose not to return. No ticket is created and
+   * no worker starts here.
+   */
+  async returnBreakout(conversationId: string, raw: unknown) {
+    const input = breakoutReturnSchema.parse(raw);
+    const c = await this.conversation(conversationId);
+    if (c.kind !== "breakout") throw new Error("Only a breakout can return findings to the PM thread.");
+    if (c.breakout_status === "returned") throw new Error("This breakout has already returned its findings.");
+    const parent = await this.conversation(String(c.parent_conversation_id));
+    if (parent.kind !== "pm") throw new Error("The breakout's PM conversation could not be found.");
+
+    const noteIds = [...new Set(input.noteIds)];
+    const notes = noteIds.length
+      ? await this.db.rows<Row>(
+          `select id,title from project_notes
+            where id = any($1::text[]) and project_id=$2 and source_conversation_id=$3`,
+          [noteIds, c.project_id, c.id],
+        )
+      : [];
+    if (notes.length !== noteIds.length) {
+      throw new Error("Every selected note must be a finding filed by this breakout.");
+    }
+
+    const actionIds = [...new Set(input.actionIds)];
+    const actions = actionIds.length
+      ? await this.db.rows<Row>(
+          `select id,action,status from planning_actions where id = any($1::text[]) and conversation_id=$2`,
+          [actionIds, c.id],
+        )
+      : [];
+    if (actions.length !== actionIds.length) {
+      throw new Error("Every selected proposal must belong to this breakout.");
+    }
+    for (const action of actions) {
+      if (String(action.status) !== "pending") throw new Error("Every selected proposal must still be pending.");
+      if (object(action.action).kind !== "create_task") {
+        throw new Error("Only new-ticket proposals can be returned from a breakout.");
+      }
+    }
+
+    // The return is the one outcome. Anything not returned stops being live so
+    // it cannot be approved later from behind an already-returned breakout.
+    const pending = await this.db.rows<Row>(
+      `select id from planning_actions
+        where conversation_id=$1 and status='pending' and action->>'kind'='create_task'`,
+      [c.id],
+    );
+    const selected = new Set(actionIds);
+    for (const row of pending) {
+      if (!selected.has(String(row.id))) {
+        await this.supersedeAction(String(row.id), "Not included in the breakout's returned findings.");
+      }
+    }
+
+    await this.db.rows(
+      `update planning_conversations
+          set breakout_status='returned', breakout_summary=$2, returned_at=now(), updated_at=now()
+        where id=$1`,
+      [c.id, input.summary],
+    );
+    const noteTitles = notes.map(note => ({ id: String(note.id), title: String(note.title) }));
+    const actionTitles = actions.map(action => ({ id: String(action.id), title: String(object(action.action).title ?? "") }));
+    await this.event(c, null, "breakout.returned", {
+      summary: input.summary,
+      noteIds,
+      actionIds,
+      noteTitles,
+      actionTitles,
+    });
+    await this.event(parent, null, "breakout.returned", {
+      breakoutId: c.id,
+      title: String(c.title),
+      summary: input.summary,
+      noteIds,
+      actionIds,
+      noteTitles,
+      actionTitles,
+    });
+    this.changed(String(c.project_id), c.id);
+    this.changed(String(c.project_id), String(parent.id));
+    const current = await this.conversation(c.id);
+    return {
+      ok: true,
+      summary: input.summary,
+      breakout: this.breakoutSummary(current, String(parent.title)),
+    };
   }
   async create(projectId: string, title = "Project manager") {
     await this.settings(projectId);
@@ -323,13 +546,65 @@ export class PlanningService {
     const actions = await this.db.rows<Row>(`select * from planning_actions where conversation_id=$1 order by (status='pending') desc,created_at desc,id limit 300`,[id]);
     const refinements = await listRefinementSessions(this.db, String(c.project_id), id);
     const turn = await this.db.one<Row>(`select id,status,adapter,model,error from planning_turns where conversation_id=$1 order by created_at desc,id desc limit 1`,[id]);
-    return {plan:await this.plan(c.project_id),hasMoreEvents,conversation:{id,projectId:c.project_id,title:c.title,updatedAt:toIso(c.updated_at)!,kind:c.kind==="mcp"?"mcp" as const:"pm" as const}, events:events.map(e=>({seq:Number(e.seq),turnId:e.turn_id,type:e.type,payload:object(e.payload),createdAt:toIso(e.created_at)!})),actions:actions.map(a=>({id:a.id,conversationId:id,action:object(a.action),reason:a.reason,status:a.status,result:a.result?object(a.result):null,createdAt:toIso(a.created_at)!,actor:a.actor_id?{kind:a.actor_kind==="mcp"?"mcp" as const:"system" as const,id:String(a.actor_id),name:String(a.actor_name??a.actor_id)}:null})),refinements,turn:turn as PlanningDetail["turn"],settings:await this.settings(c.project_id)};
+    const mapAction = (a: Row): PlanningAction => ({id:a.id,conversationId:String(a.conversation_id??id),action:object(a.action),reason:a.reason,status:a.status,result:a.result?object(a.result):null,createdAt:toIso(a.created_at)!,actor:a.actor_id?{kind:a.actor_kind==="mcp"?"mcp" as const:"system" as const,id:String(a.actor_id),name:String(a.actor_name??a.actor_id)}:null});
+    const detail: PlanningDetail = {
+      plan:await this.plan(c.project_id),
+      hasMoreEvents,
+      conversation:{id,projectId:c.project_id,title:c.title,updatedAt:toIso(c.updated_at)!,kind:this.conversationKind(c),parentConversationId:c.parent_conversation_id??null},
+      events:events.map(e=>({seq:Number(e.seq),turnId:e.turn_id,type:e.type,payload:object(e.payload),createdAt:toIso(e.created_at)!})),
+      actions:actions.map(mapAction),
+      refinements,
+      turn:turn as PlanningDetail["turn"],
+      settings:await this.settings(c.project_id),
+    };
+    if (c.kind === "breakout") {
+      const parent = c.parent_conversation_id
+        ? await this.db.one<Row>(`select id,title from planning_conversations where id=$1`, [c.parent_conversation_id])
+        : null;
+      detail.breakout = this.breakoutView(c, parent);
+      detail.parent = parent ? { id: String(parent.id), title: String(parent.title) } : null;
+      detail.breakoutNotes = await this.breakoutNotes(id, String(c.project_id));
+    } else if (c.kind === "pm") {
+      detail.breakouts = await this.db.rows<Row>(
+        `select * from planning_conversations where parent_conversation_id=$1 and kind='breakout' order by updated_at desc,id`,
+        [id],
+      ).then(rows => rows.map(row => this.breakoutSummary(row, String(c.title))));
+      // Only proposals that came back in a return are shown in the PM thread.
+      // Superseded rows are omitted: the user chose not to return them.
+      detail.returnedProposals = (await this.db.rows<Row>(
+        `select a.* from planning_actions a
+           join planning_conversations b on b.id=a.conversation_id
+          where b.parent_conversation_id=$1 and b.kind='breakout' and b.breakout_status='returned'
+            and a.status <> 'superseded' and a.action->>'kind'='create_task'
+          order by a.created_at desc, a.id limit 100`,
+        [id],
+      )).map(mapAction);
+    }
+    return detail;
+  }
+  /** Notes a breakout filed, as candidates for the return dialog. */
+  private async breakoutNotes(conversationId: string, projectId: string): Promise<BreakoutNote[]> {
+    const rows = await this.db.rows<Row>(
+      `select id,title,body,status from project_notes
+        where source_conversation_id=$1 and project_id=$2
+        order by created_at asc, id`,
+      [conversationId, projectId],
+    );
+    return rows.map(row => ({
+      id: String(row.id),
+      title: String(row.title ?? ""),
+      excerpt: String(row.body ?? "").replace(/\s+/g, " ").trim().slice(0, 160),
+      status: String(row.status ?? "raw"),
+    }));
   }
   async message(id: string, input: unknown) {
     const body = messageSchema.parse(input);
     const c = await this.conversation(id);
     if (c.kind === "mcp") {
       throw new Error("This conversation records external proposals and cannot host a project-manager turn.");
+    }
+    if (c.kind === "breakout" && c.breakout_status === "returned") {
+      throw new Error("This breakout has been returned to the PM thread. Open a new breakout for another problem.");
     }
     const existing = await this.db.one<Row>(`select id from planning_turns where conversation_id=$1 and request_key=$2`,[id,body.requestId]);
     if (existing) return {turnId:existing.id};
@@ -380,7 +655,14 @@ export class PlanningService {
     this.changed(c.project_id,id);
     return {turnId:queuedId};
   }
-  async context(projectId: string) {
+  /**
+   * The read model a planning turn receives.
+   *
+   * `conversationId` narrows the recent planning events and pending proposals
+   * to one conversation. A breakout passes its own id so its focused context is
+   * not mixed with the PM thread or another breakout.
+   */
+  async context(projectId: string, options: { conversationId?: string } = {}) {
     const project = await loadProjectView(this.db,projectId);
     if (!project) throw new Error("Project not found");
     await this.reconcileDelegations(projectId);
@@ -388,13 +670,14 @@ export class PlanningService {
     const workstreams = (await listWorkstreamViews(this.db)).filter(w=>w.projectId===projectId&&!w.archived);
     const settings = await this.settings(projectId);
     const notes = await listProjectNoteViews(this.db, projectId, { includeArchived: true, includeDismissed: true });
-    const recentPlanning = await this.db.rows<Row>(`select e.type,e.payload from planning_events e join planning_conversations c on c.id=e.conversation_id where c.project_id=$1 and e.type in ('user.message','action.result') order by e.seq desc limit 30`,[projectId]);
-    const pendingActions = await this.db.rows<Row>(`select a.id,a.action,a.reason,a.created_at from planning_actions a join planning_conversations c on c.id=a.conversation_id where c.project_id=$1 and a.status='pending' order by a.created_at desc limit 20`,[projectId]);
+    const scoped = options.conversationId ?? null;
+    const recentPlanning = await this.db.rows<Row>(`select e.type,e.payload from planning_events e join planning_conversations c on c.id=e.conversation_id where c.project_id=$1 ${scoped?"and c.id=$2":""} and e.type in ('user.message','action.result') order by e.seq desc limit 30`,scoped?[projectId,scoped]:[projectId]);
+    const pendingActions = await this.db.rows<Row>(`select a.id,a.action,a.reason,a.created_at from planning_actions a join planning_conversations c on c.id=a.conversation_id where c.project_id=$1 ${scoped?"and c.id=$2":""} and a.status='pending' order by a.created_at desc limit 20`,scoped?[projectId,scoped]:[projectId]);
     return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:JSON.stringify(event.payload).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings,conventions:settings.instructions??"",taskCount:tasks.length,tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,externalIdentifier:task.externalIdentifier,externalState:task.externalState,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions})),observedAt:new Date().toISOString()};
   }
   /** Called by the normal runtime dispatcher; PM turns share its capacity. */
   async lease(runtimeId: string, adapters: string[]): Promise<Extract<ControlToWorker,{type:"lease"}> | null> {
-    const rows = await this.db.rows<Row>(`select t.*,c.project_id from planning_turns t join planning_conversations c on c.id=t.conversation_id where t.status='queued' order by t.created_at limit 30`);
+    const rows = await this.db.rows<Row>(`select t.*,c.project_id,c.kind,c.title,c.problem from planning_turns t join planning_conversations c on c.id=t.conversation_id where t.status='queued' order by t.created_at limit 30`);
     for (const t of rows) {
       if (!adapters.includes(t.adapter)) continue;
       const leaseId = newId("please"), token = randomBytes(32).toString("hex");
@@ -410,13 +693,14 @@ export class PlanningService {
         const profile=account?await profilePayload(this.db,account):null;
         if(account&&(!profile||profile.harnessId!==t.adapter))throw new Error("The project's PM harness account is missing or belongs to another harness. Update the project's Harnesses settings.");
         if(profile?.settings.openshell===true||profile?.settings.openshell==="true")throw new Error("PM conversations currently require a native harness account; the selected account requires OpenShell. Choose a native account in the project's Harnesses settings.");
-        const snapshot = await this.context(t.project_id);
+        const breakout = c.kind === "breakout";
+        const snapshot = await this.context(t.project_id, breakout ? { conversationId: String(c.id) } : {});
         const transcript = await this.db.rows<Row>(`select type,payload from (select seq,type,payload from planning_events where conversation_id=$1 and type in ('user.message','agent.message','action.proposed','action.result') order by seq desc limit 80) e order by seq`,[c.id]);
         await this.event(c,t.id,"turn.status",{status:"running"});
         this.changed(c.project_id,c.id);
-        return {type:"lease",purpose:"planning",runId:t.id,workstreamId:c.id,leaseId,epoch:claimed.epoch,adapter:t.adapter,model:t.model,profile,resumeSessionId:null,
+        return {type:"lease",purpose:breakout?"breakout":"planning",runId:t.id,workstreamId:c.id,leaseId,epoch:claimed.epoch,adapter:t.adapter,model:t.model,profile,resumeSessionId:null,
           tools:{openChangeUrl:null,imageUrl:"",planningUrl:`${this.apiUrl}/api/planning/tools`,token},
-          task:{title:`Project manager: ${snapshot.project.name}`,risk:"low",objective:planningObjective(snapshot,transcript)},
+          task:{title:breakout?`Breakout: ${String(c.title)}`:`Project manager: ${snapshot.project.name}`,risk:"low",objective:breakout?breakoutObjective(String(c.problem??""),snapshot,transcript):planningObjective(snapshot,transcript)},
           workspace:{path:path.resolve(this.dataDir,"planning",c.id,t.id),branch:"",baseBranch:"",baseRef:"",repoPath:""}};
       } catch(err) {await this.finish(t.id,"failed","",String(err));throw err;}
     }
@@ -486,10 +770,17 @@ export class PlanningService {
   }
   async tool(token:string,body:unknown) {
     const request=toolSchema.parse(body),t=await this.authorize(token), c=await this.conversation(t.conversation_id);
+    const breakout=c.kind==="breakout";
+    // A breakout gets a deliberately smaller tool set than the PM: read the
+    // project, file findings as notes, and propose new tickets. It cannot plan,
+    // refine, move tickets, start workers or open another breakout.
+    if(breakout && request.tool!=="context" && request.tool!=="note" && request.tool!=="action") {
+      throw new Error("A breakout can only read project context, file findings as notes, and propose new tickets. Use the PM thread for planning, refinement and workers.");
+    }
     if(request.tool==="context") {
       const query=z.object({taskId:z.string().optional()}).parse(request.input??{});
       if(query.taskId) { await this.taskInProject(query.taskId,t.project_id); return {ok:true,result:{task:await getProjectTaskView(this.db,query.taskId)}}; }
-      return {ok:true,result:await this.context(t.project_id)};
+      return {ok:true,result:await this.context(t.project_id, breakout?{conversationId:String(c.id)}:{})};
     }
     if(request.tool==="plan") {
       const input=z.object({body:z.string().trim().min(1).max(30000),expectedRevision:z.number().int().min(0),summary:z.string().trim().min(1).max(500)}).parse(request.input);
@@ -514,6 +805,9 @@ export class PlanningService {
       return {ok:true,result:{message:"Planning context panel focused",focus}};
     }
     const input=actionRequest.parse(request.input);
+    if(breakout && input.action.kind!=="create_task") {
+      throw new Error("A breakout can only propose a new ticket. It cannot move tickets, update tickets or start workers.");
+    }
     const existing=await this.db.one<Row>(`select id,status,result from planning_actions where conversation_id=$1 and request_key=$2`,[c.id,input.requestKey]);
     if(existing) return {ok:true,result:existing};
     let task:Row|null=null;
@@ -524,9 +818,11 @@ export class PlanningService {
     await this.db.rows(`insert into planning_actions(id,conversation_id,turn_id,request_key,action,reason,expected_updated_at,project_task_id) values($1,$2,$3,$4,$5::jsonb,$6,(select updated_at from project_tasks where id=$7),$7)`,[actionId,c.id,t.id,input.requestKey,JSON.stringify(input.action),input.reason,task?.id??null]);
     await this.event(c,t.id,"action.proposed",{actionId,reason:input.reason,action:input.action});
     const settings=await this.settings(t.project_id);
-    const automatic=settings.autonomy==="delegate" || settings.autonomy==="board";
+    // A breakout proposal is always a proposal: autonomy never creates a
+    // ticket on the breakout agent's behalf.
+    const automatic=!breakout && (settings.autonomy==="delegate" || settings.autonomy==="board");
     const outcome=automatic?await this.applyAction(actionId):null;
-    if(!automatic) await this.event(c,t.id,"panel.focus",{panel:"decision",actionId,reason:input.reason});
+    if(!automatic && !breakout) await this.event(c,t.id,"panel.focus",{panel:"decision",actionId,reason:input.reason});
     this.changed(t.project_id,c.id);
     return {ok:true,result:{actionId,status:automatic?(outcome?.ok?"applied":"failed"):"pending",outcome,message:automatic?"Action result is in outcome.":"Waiting for human approval; no change applied."}};
   }
@@ -724,6 +1020,12 @@ export class PlanningService {
    */
   private async noteTool(t: Row, c: Row, raw: unknown) {
     const request = noteRequest.parse(raw ?? {});
+    const breakout = c.kind === "breakout";
+    // Findings belong to the breakout's own project. It never files a note into
+    // a different project, which would widen its scope beyond the problem.
+    if (breakout && (request.projectId || request.project)) {
+      throw new Error("A breakout files findings only into its own project.");
+    }
     const result = await createPmNotes(this.db, this.store, {
       conversationId: String(c.id),
       conversationProjectId: String(t.project_id),
@@ -731,6 +1033,8 @@ export class PlanningService {
       notes: request.notes,
       projectId: request.projectId,
       project: request.project,
+      capturedVia: breakout ? "breakout" : "pm-chat",
+      sourceConversationId: breakout ? String(c.id) : undefined,
     });
     await this.event(c, t.id, "notes.created", {
       requestKey: request.requestKey,

@@ -151,6 +151,7 @@ export function mapProjectNoteView(
       row.captured_via === "global-capture" ||
       row.captured_via === "project-notes" ||
       row.captured_via === "pm-chat" ||
+      row.captured_via === "breakout" ||
       row.captured_via === "mcp"
         ? row.captured_via
         : null,

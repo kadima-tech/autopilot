@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ProjectNoteStatus, ProjectNoteTicketLink } from "./index";
+import type { BreakoutNote, BreakoutParent, BreakoutSummary, BreakoutView } from "./breakout";
 
 export const PlanningSettingsSchema = z.object({
   autonomy: z.enum(["review", "board", "delegate"]).default("review"),
@@ -164,9 +165,13 @@ export function refinementTicketObjective(input: {
     ? withDesignDecision(objective, input.designDecision, input.designReason)
     : objective;
 }
-/** Who originated a planning surface. MCP conversations are visible approval surfaces, not a second PM. */
-export type PlanningConversationKind = "pm" | "mcp";
-export interface PlanningConversation { id: string; projectId: string; title: string; updatedAt: string; kind?: PlanningConversationKind }
+/**
+ * Who originated a planning surface. MCP conversations are visible approval
+ * surfaces, not a second PM. A breakout is a focused conversation linked to one
+ * PM conversation; it never nests inside another breakout.
+ */
+export type PlanningConversationKind = "pm" | "mcp" | "breakout";
+export interface PlanningConversation { id: string; projectId: string; title: string; updatedAt: string; kind?: PlanningConversationKind; parentConversationId?: string | null }
 export interface PlanningEvent { seq: number; turnId: string | null; type: string; payload: Record<string, any>; createdAt: string }
 /** A named external client that proposed an action, retained on the action row. */
 export interface PlanningActor { kind: "mcp" | "system"; id: string; name: string }
@@ -174,7 +179,26 @@ export interface PlanningActor { kind: "mcp" | "system"; id: string; name: strin
 export interface PlanningAction { id: string; conversationId: string; action: PlanningActionInput; reason: string; status: "pending" | "applying" | "applied" | "failed" | "dismissed" | "superseded"; result: Record<string, any> | null; createdAt: string; actor?: PlanningActor | null }
 export interface PlanningTurn { id: string; status: "queued" | "running" | "completed" | "failed" | "cancelled"; adapter: string; /** Model this turn was recorded with. */ model: string; error: string | null }
 export interface PlanningPlan { body: string; revision: number; updatedAt: string }
-export interface PlanningDetail { plan: PlanningPlan | null; conversation: PlanningConversation; events: PlanningEvent[]; hasMoreEvents?: boolean; actions: PlanningAction[]; refinements: NoteRefinementSession[]; turn: PlanningTurn | null; settings: PlanningSettings }
+export interface PlanningDetail {
+  plan: PlanningPlan | null;
+  conversation: PlanningConversation;
+  events: PlanningEvent[];
+  hasMoreEvents?: boolean;
+  actions: PlanningAction[];
+  refinements: NoteRefinementSession[];
+  turn: PlanningTurn | null;
+  settings: PlanningSettings;
+  /** Set only when this conversation is a breakout. */
+  breakout?: BreakoutView | null;
+  /** The PM conversation a breakout belongs to. */
+  parent?: BreakoutParent | null;
+  /** Breakouts opened from a PM conversation, newest first. */
+  breakouts?: BreakoutSummary[];
+  /** Notes the breakout filed, as candidate findings for its return. */
+  breakoutNotes?: BreakoutNote[];
+  /** Ticket proposals already returned from a breakout to this PM thread. */
+  returnedProposals?: PlanningAction[];
+}
 
 /** One note's state inside a refinement session. */
 export interface NoteRefinementItem {

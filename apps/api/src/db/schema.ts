@@ -161,6 +161,10 @@ create table if not exists project_notes (
   -- partial index makes a retried request return its original note instead of
   -- creating a duplicate; ordinary notes leave this null.
   origin_key        text,
+  -- Set when a breakout filed this note, so its findings can be traced back
+  -- to the one conversation that produced them. Plain text because
+  -- project_notes is created before planning_conversations in this schema.
+  source_conversation_id text,
   created_at        timestamptz not null default now(),
   updated_at        timestamptz not null default now(),
   check (status in ('raw', 'shaping', 'promoted', 'archived', 'dismissed')),
@@ -531,9 +535,17 @@ create table if not exists planning_plans (
 create table if not exists planning_conversations (
  id text primary key, project_id text not null references projects(id) on delete cascade,
  title text not null, kind text not null default 'pm',
+ -- A breakout is a focused conversation linked to exactly one PM
+ -- conversation. These columns are empty for ordinary PM/MCP conversations.
+ parent_conversation_id text references planning_conversations(id) on delete cascade,
+ problem text not null default '',
+ breakout_status text,
+ breakout_summary text not null default '',
+ returned_at timestamptz,
  created_at timestamptz not null default now(), updated_at timestamptz not null default now()
 );
 create index if not exists planning_conversations_project on planning_conversations(project_id, updated_at);
+create index if not exists planning_conversations_parent_idx on planning_conversations(parent_conversation_id);
 create unique index if not exists planning_conversations_external_idx
   on planning_conversations(project_id) where kind = 'mcp';
 create table if not exists planning_turns (
@@ -1052,6 +1064,16 @@ export const MIGRATIONS: string[] = [
   `alter table planning_actions add column if not exists actor_kind text`,
   `alter table planning_actions add column if not exists actor_id text`,
   `alter table planning_actions add column if not exists actor_name text`,
+  // Breakouts are linked conversations, not a second PM or a second board.
+  // Older installs get the same additive columns SCHEMA declares.
+  `alter table planning_conversations add column if not exists parent_conversation_id text references planning_conversations(id) on delete cascade`,
+  `alter table planning_conversations add column if not exists problem text not null default ''`,
+  `alter table planning_conversations add column if not exists breakout_status text`,
+  `alter table planning_conversations add column if not exists breakout_summary text not null default ''`,
+  `alter table planning_conversations add column if not exists returned_at timestamptz`,
+  `create index if not exists planning_conversations_parent_idx on planning_conversations(parent_conversation_id)`,
+  `alter table project_notes add column if not exists source_conversation_id text`,
+  `create index if not exists project_notes_source_conversation_idx on project_notes (source_conversation_id)`,
   `create table if not exists mcp_clients (
      id            text primary key,
      name          text not null,

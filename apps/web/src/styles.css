@@ -4579,3 +4579,47 @@ a.pr-link:hover { text-decoration: underline; }
 @media (max-width: 900px) { .design-grounding-impact { grid-template-columns: 1fr; } }
 .design-grounding-warning { display: flex; align-items: center; gap: 8px; margin: 8px 10px; padding: 7px 9px; border: 1px solid #5f4720; border-radius: var(--radius); background: #2a2111; color: var(--amber); font-size: 11.5px; }
 .design-grounding-warning span { flex: 1; min-width: 0; }
+
+/* Breakout sessions: a focused conversation linked from one PM thread. */
+.breakout-open-btn { white-space:nowrap; }
+.breakout-strip { border-bottom:1px solid var(--line); background:var(--panel-2); padding:11px 20px; }
+.breakout-strip > .row { margin-bottom:8px; font-size:11.5px; color:var(--dim); }
+.breakout-strip > .row strong { color:var(--text); font-size:11.5px; }
+.breakout-strip-links { display:flex; flex-direction:column; gap:4px; }
+.breakout-link { display:flex; align-items:center; gap:8px; width:100%; text-align:left; padding:7px 9px; border:1px solid var(--line); border-radius:5px; background:var(--panel); color:var(--text); font-size:11.5px; }
+.breakout-link:hover { border-color:var(--accent); }
+.breakout-link-title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.breakout-link time { flex:none; font-size:10px; color:var(--faint); }
+.breakout-project-list { display:flex; flex-direction:column; gap:10px; }
+.breakout-project-row { border:1px solid var(--line); border-radius:6px; padding:12px; }
+.breakout-project-row > .row { flex-wrap:wrap; margin-bottom:7px; }
+.breakout-project-row > p { font-size:11.5px; line-height:1.6; color:var(--dim); margin:6px 0; overflow-wrap:anywhere; }
+.breakout-problem { padding:9px 20px; margin:0; border-top:1px solid var(--line); font-size:11.5px; line-height:1.55; color:var(--dim); background:var(--panel-2); overflow-wrap:anywhere; }
+.breakout-findings-bar { display:flex; align-items:center; flex-wrap:wrap; gap:14px; padding:9px 20px; border-top:1px solid var(--line); background:var(--panel); font-size:11px; color:var(--dim); }
+.breakout-findings-bar strong { color:var(--text); }
+.pill.breakout-open { color:#9db3e8; border-color:#2f3d55; background:#141a24; }
+.pill.breakout-returned { color:#b9a7f7; border-color:#322a4a; background:#1c1830; white-space:nowrap; }
+.breakout-note-event { border:1px solid var(--line); border-radius:6px; padding:10px 12px; margin-bottom:14px; font-size:11.5px; }
+.breakout-note-event > .row { margin-bottom:7px; }
+.breakout-note-event .btn { margin-right:6px; margin-top:4px; }
+.breakout-return-event { border:1px solid #322a4a; border-radius:6px; padding:12px; margin-bottom:18px; background:#1c183026; }
+.breakout-return-event > .row { margin-bottom:8px; }
+.breakout-return-card { border:1px solid #322a4a; border-radius:6px; padding:13px; margin:14px 0; background:var(--panel-2); overflow-wrap:anywhere; }
+.breakout-return-card > .row { flex-wrap:wrap; margin-bottom:8px; }
+.breakout-return-card .planning-actions { padding:0; }
+.breakout-return-card .planning-actions > article { margin-bottom:8px; }
+.breakout-note-links { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:10px 0; }
+.breakout-return-proposals { border-top:1px solid var(--line); margin-top:12px; padding-top:10px; }
+.breakout-return-proposals .hint { margin-bottom:8px; }
+.breakout-opened-link { color:var(--dim); }
+.breakout-modal, .breakout-return-modal { width:min(620px,94vw); }
+.breakout-modal textarea, .breakout-return-modal textarea { width:100%; min-height:96px; margin:7px 0 12px; }
+.breakout-modal input { width:100%; margin:7px 0 12px; }
+.breakout-return-picks { border:1px solid var(--line); border-radius:6px; padding:10px; margin:12px 0; }
+.breakout-return-picks legend { padding:0 5px; font-size:11.5px; color:var(--dim); }
+.breakout-return-pick { display:flex; align-items:flex-start; gap:9px; padding:7px 0; border-bottom:1px solid var(--line-soft); font-size:11.5px; }
+.breakout-return-pick:last-child { border-bottom:0; }
+.breakout-return-pick input { margin-top:3px; }
+.breakout-return-pick strong { display:block; font-weight:500; }
+.breakout-return-pick small { display:block; margin-top:3px; color:var(--faint); line-height:1.5; }
+.breakout-room .planning-composer .btn { white-space:nowrap; }

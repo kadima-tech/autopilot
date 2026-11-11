@@ -39,6 +39,13 @@ export interface CreatePmNotesInput {
   /** Optional batch destination, resolved with the shipped routing rules. */
   projectId?: string;
   project?: string;
+  /**
+   * The breakout conversation that filed these notes, when the call came from
+   * a breakout rather than the PM thread. It is provenance only; the note is an
+   * ordinary project note from then on.
+   */
+  sourceConversationId?: string;
+  capturedVia?: "pm-chat" | "breakout";
 }
 
 export interface PmNoteCreated {
@@ -226,13 +233,15 @@ async function storePmNote(
     basis: NoteRoutingBasis | null;
     confidence: number | null;
     shorthand: string | null;
+    capturedVia: "pm-chat" | "breakout";
+    sourceConversationId: string | null;
   },
 ): Promise<StoredPmNote & { existed: boolean }> {
   const inserted = await db.rows<Row>(
     `insert into project_notes
        (id, project_id, title, body, status, captured_via, created_by, updated_by,
-        route_basis, route_confidence, route_shorthand, origin_key)
-     values ($1,$2,$3,$4,'raw','pm-chat','project-manager','project-manager',$5,$6,$7,$8)
+        route_basis, route_confidence, route_shorthand, origin_key, source_conversation_id)
+     values ($1,$2,$3,$4,'raw',$9,'project-manager','project-manager',$5,$6,$7,$8,$10)
      on conflict (origin_key) where origin_key is not null do nothing
      returning id`,
     [
@@ -244,6 +253,8 @@ async function storePmNote(
       input.confidence,
       input.shorthand,
       input.originKey,
+      input.capturedVia,
+      input.sourceConversationId,
     ],
   );
   const stored = await findPmNote(db, input.originKey);
@@ -393,6 +404,8 @@ export async function createPmNotes(
         basis: destination.basis,
         confidence: destination.confidence,
         shorthand: destination.shorthand,
+        capturedVia: input.capturedVia ?? "pm-chat",
+        sourceConversationId: input.sourceConversationId ?? null,
       });
       created.push({
         index,

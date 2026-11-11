@@ -58,9 +58,10 @@ function send(msg: Record<string, unknown>) {
 
 async function handleLease(msg: any) {
   const { runId, workstreamId, leaseId, epoch, adapter, model, task, workspace, profile, tools, resumeSessionId } = msg;
+  const breakout = msg.purpose === "breakout";
   const planning = msg.purpose === "planning";
   const design = msg.purpose === "design";
-  const prefix = design ? "design." : planning ? "planning." : "";
+  const prefix = design ? "design." : planning || breakout ? "planning." : "";
   const controller = new AbortController();
   active.set(runId, controller);
 
@@ -81,14 +82,14 @@ async function handleLease(msg: any) {
     if (!workspace?.path) throw new Error("control plane did not provide a worktree");
 
     let adapterTask=task;
-    if (planning || design) {
+    if (planning || design || breakout) {
       await mkdir(workspace.path, { recursive: true });
       const contextPath=path.join(workspace.path,design ? "design-context.txt" : "project-context.txt");
       await writePlanningContext(contextPath,task.objective);
-      adapterTask=design ? {...task,objective:`Read ${contextPath} for the stage brief, output contract, prior artifacts and feedback. Produce this stage in design-artifact.json.`} : {...task,objective:`Read ${contextPath} for the current project snapshot and conversation. Respond to the latest user message. Use the planning tools for live context, board changes, and panel focus. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.`};
+      adapterTask=design ? {...task,objective:`Read ${contextPath} for the stage brief, output contract, prior artifacts and feedback. Produce this stage in design-artifact.json.`} : breakout ? {...task,objective:`Read ${contextPath} for the one breakout problem, project snapshot and this focused conversation. Respond to the latest user message. File findings with the note tool and propose tickets only with action create_task; never move tickets, refine notes or start workers. The user returns your findings to the PM thread, so do not claim they were returned. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.`} : {...task,objective:`Read ${contextPath} for the current project snapshot and conversation. Respond to the latest user message. Use the planning tools for live context, board changes, and panel focus. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.`};
     }
     const result = await adapterFn({
-      purpose: design ? "design" : planning ? "planning" : undefined,
+      purpose: design ? "design" : breakout ? "breakout" : planning ? "planning" : undefined,
       runId,
       workstreamId,
       worktree: workspace.path,

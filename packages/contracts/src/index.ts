@@ -1687,7 +1687,7 @@ export interface ProjectNoteSummary {
  * conversation. It is an ordinary raw note from then on; the value only keeps
  * the provenance visible alongside capture and in-project creation.
  */
-export type ProjectNoteCapturedVia = "global-capture" | "project-notes" | "pm-chat" | "mcp";
+export type ProjectNoteCapturedVia = "global-capture" | "project-notes" | "pm-chat" | "breakout" | "mcp";
 
 /** A rough note with everything the editor needs. */
 export interface ProjectNoteView extends ProjectNoteSummary {
@@ -3041,7 +3041,7 @@ export type ControlToWorker =
   | {
       type: "lease";
       /** PM turns have a scratch directory, no code branch, and no git finalization. */
-      purpose?: "planning" | "design";
+      purpose?: "planning" | "design" | "breakout";
       leaseId: string;
       epoch: number;
       runId: string;
@@ -3098,6 +3098,8 @@ export type ControlToWorker =
   | { type: "error"; message: string };
 
 export * from "./planning";
+
+export * from "./breakout";
 
 export * from "./design-review";
 

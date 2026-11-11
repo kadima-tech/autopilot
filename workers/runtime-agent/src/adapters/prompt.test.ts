@@ -94,3 +94,21 @@ test("design prompts describe artifact work without the engineering PR lifecycle
   assert.match(prompt, /Explore three directions/);
   assert.doesNotMatch(prompt, /autopilot pr open|git commit/);
 });
+
+test("breakout prompts carry the one problem and only the scoped tools", () => {
+  const ctx = {
+    purpose: "breakout" as const,
+    task: { title: "Breakout: compare imports", objective: "Focused breakout problem: compare the two import paths.", risk: "low" },
+  };
+  assert.match(buildSystemPrompt(ctx), /breakout agent inside Autopilot Planning/);
+  const prompt = buildPrompt(ctx);
+  assert.match(prompt, /Focused breakout problem: compare the two import paths/);
+  // The scoped tool list is exactly context, note and create_task proposals.
+  assert.match(prompt, /autopilot planning context/);
+  assert.match(prompt, /autopilot planning note/);
+  assert.match(prompt, /"kind":"create_task"/);
+  assert.doesNotMatch(prompt, /autopilot planning plan\b|autopilot planning refine|autopilot planning focus|"kind":"delegate"|"kind":"update_task"/);
+  assert.match(prompt, /nothing is created and no worker starts until the user explicitly approves/i);
+  assert.match(prompt, /capture is not refinement/i);
+  assert.match(prompt, /Do not claim the findings were returned/);
+});
