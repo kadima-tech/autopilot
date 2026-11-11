@@ -111,3 +111,70 @@ export function planningHistoryEntry(event: PlanningEvent, actions: import("@aut
     default:return null;
   }
 }
+
+export interface PlanningReplyRequest {
+  text: string;
+  requestId: string;
+  /** Per-turn harness and model override; absent means the project setting. */
+  adapter?: string;
+  model?: string;
+}
+
+export type PlanningReplyResult =
+  | { status: "sent"; conversationId: string; requestId: string }
+  | { status: "ignored" }
+  | { status: "failed"; error: string };
+
+/**
+ * The single send path for a reply.
+ *
+ * The synchronous `inFlight` guard closes the gap between a second Return (or a
+ * click arriving before React disables the button) and the next render. A
+ * request key is kept after a failure so retrying the same draft is idempotent
+ * on the server, and cleared after success so the next reply gets a new one.
+ */
+export async function sendPlanningReply({
+  text,
+  busy,
+  active,
+  inFlight,
+  requestKey,
+  createRequestId,
+  resolveConversation,
+  post,
+  adapter,
+  model,
+}: {
+  text: string;
+  busy: boolean;
+  active: boolean;
+  inFlight: { current: boolean };
+  requestKey: { current: string | null };
+  createRequestId: () => string;
+  resolveConversation: () => Promise<string>;
+  post: (conversationId: string, body: PlanningReplyRequest) => Promise<unknown>;
+  adapter?: string;
+  model?: string;
+}): Promise<PlanningReplyResult> {
+  const trimmed = text.trim();
+  if (!trimmed || busy || active || inFlight.current) return { status: "ignored" };
+
+  inFlight.current = true;
+  try {
+    const conversationId = await resolveConversation();
+    requestKey.current ??= createRequestId();
+    const requestId = requestKey.current;
+    await post(conversationId, {
+      text: trimmed,
+      requestId,
+      ...(adapter?.trim() ? { adapter: adapter.trim() } : {}),
+      ...(model?.trim() ? { model: model.trim() } : {}),
+    });
+    requestKey.current = null;
+    return { status: "sent", conversationId, requestId };
+  } catch (error) {
+    return { status: "failed", error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    inFlight.current = false;
+  }
+}

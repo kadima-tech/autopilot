@@ -7,16 +7,13 @@ import {
 } from "@autopilot/contracts";
 import { fetchDesignCapabilities } from "../lib/api";
 import { store, type UiState } from "../lib/store";
-import { ModelPicker } from "./ModelPicker";
+import { HarnessModelChoice, type HarnessModelChoiceProps } from "../chat/HarnessModelChoice";
 import * as I from "./icons";
 
 /**
- * Harness and model choice for the next design turn.
- *
- * Design has no terminal, but it does have the same runtime capacity as
- * engineering. The picker appears beside the composer as well as in the
- * harnesses rail so a failed stage can be retried on another model without
- * losing the review transcript or its artifacts.
+ * Harnesses ready for the next design turn. Design shows the choice beside the
+ * composer as well as in the harnesses rail so a failed stage can be retried on
+ * another model without losing the review transcript or its artifacts.
  */
 export function useDesignHarnessChoices(projectId: string | null, mode: DesignOutputMode | null) {
   const [capabilities, setCapabilities] = useState<DesignCapabilityView | null>(null);
@@ -40,78 +37,54 @@ export function useDesignHarnessChoices(projectId: string | null, mode: DesignOu
 }
 
 /**
- * The same choice in two sizes: a full panel for the harnesses rail and an
- * inline control for the composer, where a model failure is discovered.
+ * The design surface's choice as `HarnessModelChoice` props. The selection
+ * lives in the store, so the composer and the harnesses rail stay one choice.
  */
-export function DesignAgentChoice({ state, projectId, mode, compact = false }: {
-  state: UiState;
-  projectId: string | null;
-  mode: DesignOutputMode | null;
-  compact?: boolean;
-}) {
+export function useDesignAgentChoice(state: UiState, projectId: string | null, mode: DesignOutputMode | null, compact: boolean) {
   const { ready, error, reload } = useDesignHarnessChoices(projectId, mode);
   const selected = ready.some(harness => harness.adapter === state.designHarness) ? (state.designHarness ?? "") : "";
   const capability = ready.find(harness => harness.adapter === selected) ?? null;
   const catalog = capability?.models ?? emptyHarnessModelCatalog(
     selected ? `${capability?.name ?? selected} has not reported a live model list yet.` : "Choose a harness to see its models.",
   );
-  const harnessLabel = compact ? "Design harness for next run" : "Design harness";
-  const modelLabel = compact ? "Design model for next run" : "Design model";
-  const selectModel = (next: string) => store.set({ designModel: next });
-  const selectHarness = (next: string) => {
-    if (next === (state.designHarness ?? "")) return;
-    // A model belongs to the harness it was chosen for. Selecting a new
-    // harness starts on the explicit harness-default option; retaining the old
-    // provider's string would be a silent, invalid carry-over.
-    store.set({ designHarness: next, designModel: next ? HARNESS_DEFAULT_MODEL : "" });
+  const choice: HarnessModelChoiceProps = {
+    harnesses: ready.map(harness => ({ adapter: harness.adapter, name: harness.name })),
+    adapter: selected,
+    onAdapterChange: next => {
+      if (next === (state.designHarness ?? "")) return;
+      // A model belongs to the harness it was chosen for; carrying the old
+      // provider's string over would be a silent, invalid choice.
+      store.set({ designHarness: next, designModel: next ? HARNESS_DEFAULT_MODEL : "" });
+    },
+    modelAdapter: selected,
+    catalog,
+    model: state.designModel ?? "",
+    onModelChange: next => store.set({ designModel: next }),
+    harnessLabel: compact ? "Design harness for next run" : "Design harness",
+    modelLabel: compact ? "Design model for next run" : "Design model",
+    allowNotSet: !selected,
+    notSetLabel: selected ? "Not set" : "Choose a harness first",
+    onRefresh: async () => {
+      const result = selected ? await store.refreshHarnessModels(selected) : { ok: true };
+      reload();
+      return result;
+    },
+    error,
+    variant: compact ? "inline" : "field",
   };
-  const refreshModels = async () => {
-    const result = selected ? await store.refreshHarnessModels(selected) : { ok: true };
-    reload();
-    return result;
-  };
-  const modelField = (
-    <ModelPicker
-      className={compact ? "design-agent-choice-field" : "field"}
-      adapter={selected}
-      catalog={catalog}
-      value={state.designModel ?? ""}
-      label={modelLabel}
-      disabled={!selected}
-      allowNotSet={!selected}
-      notSetLabel={selected ? "Not set" : "Choose a harness first"}
-      onChange={selectModel}
-      onRefresh={refreshModels}
-      compact={compact}
-    />
-  );
+  return { ready, choice };
+}
 
-  if (compact) {
-    return <div className="design-agent-choice" aria-label="Design run model">
-      <label className="design-agent-choice-field">
-        <span>Harness</span>
-        <select aria-label={harnessLabel} value={selected} onChange={event => selectHarness(event.target.value)}>
-          <option value="">Project default</option>
-          {ready.map(harness => <option key={harness.adapter} value={harness.adapter}>{harness.name}</option>)}
-          {selected && !ready.some(harness => harness.adapter === selected)
-            ? <option value={selected}>{selected} (offline)</option>
-            : null}
-        </select>
-      </label>
-      {modelField}
-      {error ? <span className="design-run-error" role="status">{error}</span> : null}
-    </div>;
-  }
-
+/** The harnesses rail panel; the composer renders the same choice inline. */
+export function DesignAgentChoice({ state, projectId, mode }: {
+  state: UiState;
+  projectId: string | null;
+  mode: DesignOutputMode | null;
+}) {
+  const { ready, choice } = useDesignAgentChoice(state, projectId, mode, false);
   return <section className="design-run-settings" aria-label="Design harnesses">
     <div className="design-run-settings-head"><I.IconTerminal size={13} /><span>Next run</span></div>
-    <label className="field"><span>Agent harness</span>
-      <select aria-label={harnessLabel} value={selected} onChange={event => selectHarness(event.target.value)}>
-        <option value="">Project default</option>
-        {ready.map(harness => <option key={harness.adapter} value={harness.adapter}>{harness.name}</option>)}
-      </select>
-    </label>
-    {modelField}
+    <HarnessModelChoice {...choice} />
     {ready.length > 0 ? <ul className="design-harness-list">
       {ready.map(harness => <li key={harness.adapter}>
         <span className="status-dot green" />
@@ -119,6 +92,5 @@ export function DesignAgentChoice({ state, projectId, mode, compact = false }: {
         <span className="faint">{harness.modes.length} mode{harness.modes.length === 1 ? "" : "s"}</span>
       </li>)}
     </ul> : <p className="hint">{projectId ? "No ready harness assigned to this project. Set one up in Project → Harnesses." : "Open a design ticket to see its harnesses."}</p>}
-    {error ? <p className="design-run-error">{error}</p> : null}
   </section>;
 }

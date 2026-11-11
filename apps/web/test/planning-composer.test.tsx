@@ -1,11 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  handlePlanningComposerKey,
-  planningComposerKey,
-  sendPlanningReply,
-  type PlanningReplyRequest,
-} from "../src/lib/planningComposer";
+import { sendPlanningReply, type PlanningReplyRequest } from "../src/lib/planning";
 
 function sender({
   text,
@@ -44,19 +39,6 @@ function sender({
   });
 }
 
-test("Return sends while Shift+Return is left for the textarea's newline", () => {
-  assert.equal(planningComposerKey({ key: "Enter" }), "send");
-  assert.equal(planningComposerKey({ key: "Enter", shiftKey: false }), "send");
-  assert.equal(planningComposerKey({ key: "Enter", shiftKey: true }), "newline");
-  assert.equal(planningComposerKey({ key: "a" }), "ignore");
-});
-
-test("an IME composition Enter never sends", () => {
-  assert.equal(planningComposerKey({ key: "Enter", isComposing: true }), "ignore");
-  assert.equal(planningComposerKey({ key: "Enter", keyCode: 229 }), "ignore");
-  assert.equal(planningComposerKey({ key: "Process", isComposing: true }), "ignore");
-});
-
 test("empty or whitespace-only input never sends", async () => {
   let posts = 0;
   for (const text of ["", " ", "\n\t "]) {
@@ -71,7 +53,7 @@ test("empty or whitespace-only input never sends", async () => {
   assert.equal(posts, 0);
 });
 
-test("Return sends the trimmed reply, then clears the request key", async () => {
+test("a reply is sent trimmed, then the request key is cleared", async () => {
   const requestKey = { current: null as string | null };
   const calls: { conversationId: string; body: PlanningReplyRequest }[] = [];
   const result = await sender({
@@ -117,21 +99,7 @@ test("no chooser means the project setting, not an empty override", async () => 
   assert.equal("model" in (calls[0] ?? {}), false);
 });
 
-test("Return prevents the default and sends, while Shift+Return leaves the newline alone", () => {
-  const sent: string[] = [];
-  const prevented: string[] = [];
-  const press = (label: string, event: Parameters<typeof planningComposerKey>[0]) =>
-    handlePlanningComposerKey({ ...event, preventDefault: () => prevented.push(label) }, () => sent.push(label));
-
-  assert.equal(press("return", { key: "Enter" }), "send");
-  assert.equal(press("shift+return", { key: "Enter", shiftKey: true }), "newline");
-  assert.equal(press("ime", { key: "Enter", isComposing: true }), "ignore");
-
-  assert.deepEqual(sent, ["return"]);
-  assert.deepEqual(prevented, ["return"]);
-});
-
-test("the Send button and Return share one in-flight guard", async () => {
+test("two sends of one reply share one in-flight guard", async () => {
   let posts = 0;
   let finishConversation!: (id: string) => void;
   const conversation = new Promise<string>((resolve) => {

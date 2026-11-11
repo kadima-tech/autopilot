@@ -19,7 +19,9 @@ import { fetchDesignReview, postCommand, relativeTime } from "../lib/api";
 import { catalogForAdapter, modelSupport } from "../lib/models";
 import { store } from "../lib/store";
 import { clampPaneWidth } from "../lib/paneLayout";
-import { DesignAgentChoice } from "./DesignAgentChoice";
+import { ChatComposer, type ComposerSendResult } from "../chat/ChatComposer";
+import { DESIGN_COMPOSER } from "../chat/spec";
+import { useDesignAgentChoice } from "./DesignAgentChoice";
 import { DesignGroundingPanel } from "./DesignGroundingPanel";
 import { Markdown } from "./Markdown";
 import { PaneResizer } from "./PaneResizer";
@@ -439,15 +441,14 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
     } finally { setBusy(false); }
   };
 
-  const sendMessage = async () => {
-    if (!review || !feedback.trim()) return;
-    if (!checkDesignModel()) return;
+  const sendMessage = async (text: string): Promise<ComposerSendResult> => {
+    if (!review) return { ok: false, error: "This design is still loading." };
     setBusy(true); setError(null);
     try {
-      await sendCommand("design.message.send", { reviewId, text: feedback.trim(), ...picks() });
-      setFeedback("");
+      await sendCommand("design.message.send", { reviewId, text, ...picks() });
+      return { ok: true };
     } catch (err) {
-      setError(err instanceof Error ? err.message : "The agent could not read this message.");
+      return { ok: false, error: err instanceof Error ? err.message : "The agent could not read this message." };
     } finally { setBusy(false); }
   };
 
@@ -474,6 +475,8 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
     const stage = review.nextStage ?? "brief";
     await runAction("design.stage.run", { reviewId, stage, notes: feedback, ...picks() });
   };
+
+  const { choice: agentChoice } = useDesignAgentChoice(store.state, review?.projectId ?? null, review?.mode ?? null, true);
 
   if (!review) return <div className="design-studio-loading" role="status">{error ?? "Loading design…"}</div>;
 
@@ -597,23 +600,24 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
         </div> : null}
       </div>}
 
-      <form className="design-composer" onSubmit={event => { event.preventDefault(); void sendMessage(); }}>
-        <textarea ref={composerRef} aria-label="Message the design agent" rows={2} value={feedback}
-          disabled={locked} placeholder={handedOff ? "This design is handed off. Start a new design to keep iterating."
-            : pendingGate === "g2" ? "Want different options? Describe what should change and the agent will redraw all four."
-              : "Reply to the design agent — answer a question, add context or ask for another pass…"}
-          onChange={event => setFeedback(event.target.value)}
-          onKeyDown={event => {
-            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void sendMessage(); }
-          }} />
-        <div className="design-composer-actions">
-          <DesignAgentChoice state={store.state} projectId={review.projectId} mode={review.mode} compact />
-          <span className="grow" />
-          <span className="hint">{active ? `${active.status === "queued" ? "Queued" : "Working"} · ${DESIGN_STAGE_LABELS[active.stage]}` : pendingGate === "g2" ? "Feedback replaces the four options" : "⌘↵ to send"}</span>
-          {!review.versions.length ? <button type="button" className="btn" disabled={busy || designModelBlocked} onClick={() => void startDiscovery()}><I.IconPlay size={12} /> Start discovery</button> : null}
-          <button className="btn primary" disabled={locked || designModelBlocked || !feedback.trim()} onClick={() => void sendMessage()}><I.IconArrowRight size={12} /> {pendingGate === "g2" ? "Send & redraw" : "Send"}</button>
-        </div>
-      </form>
+      <ChatComposer
+        spec={DESIGN_COMPOSER}
+        state={{
+          phase: handedOff ? "locked" : active ? "running" : "idle",
+          busy,
+          blocked: designModelBlocked ? (designModelState?.message ?? "Choose a model the design harness currently reports.") : null,
+          status: active ? `${active.status === "queued" ? "Queued" : "Working"} · ${DESIGN_STAGE_LABELS[active.stage]}` : pendingGate === "g2" ? "Feedback replaces the four options" : null,
+        }}
+        ariaLabel="Message the design agent"
+        placeholder={!handedOff && !active && pendingGate === "g2" ? "Want different options? Describe what should change and the agent will redraw all four." : undefined}
+        sendLabel={pendingGate === "g2" ? "Send & redraw" : "Send"}
+        draft={feedback}
+        onDraftChange={setFeedback}
+        onSend={sendMessage}
+        harness={agentChoice}
+        textareaRef={composerRef}
+        trailing={!review.versions.length ? <button type="button" className="btn tiny" disabled={busy || designModelBlocked} onClick={() => void startDiscovery()}><I.IconPlay size={12} /> Start discovery</button> : null}
+      />
     </section>
 
     <PaneResizer label="Resize design canvas" controls="design-canvas"
