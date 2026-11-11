@@ -3,7 +3,11 @@ import test from "node:test";
 import { parseCommand } from "@autopilot/contracts";
 import { CommandService } from "./commands";
 
-function service(hub: { cancelRun(runId: string): void; installSandbox(runtimeId?: string): Promise<{ ok: boolean; detail: string }> }) {
+function service(hub: {
+  cancelRun(runId: string): void;
+  installSandbox(runtimeId?: string): Promise<{ ok: boolean; detail: string }>;
+  refreshModels(harnessId?: string, runtimeId?: string): Promise<{ ok: boolean; detail: string }>;
+}) {
   const commands = new CommandService({} as any, {} as any, {} as any, {} as any);
   commands.attachHub(hub);
   return commands;
@@ -28,6 +32,7 @@ test("the command asks the requested runtime and reports its outcome", async () 
       asked = runtimeId;
       return { ok: true, detail: "OpenShell v0.1.7 is installed and its gateway is reachable." };
     },
+    refreshModels: async () => ({ ok: true, detail: "refreshed" }),
   });
 
   const result = await commands.execute({ type: "sandbox.install", payload: { runtimeId: "rt_remote" } }, "test");
@@ -43,6 +48,7 @@ test("a failed install surfaces the runtime's explanation", async () => {
   const commands = service({
     cancelRun() {},
     installSandbox: async () => ({ ok: false, detail: "The runtime disconnected while installing OpenShell." }),
+    refreshModels: async () => ({ ok: false, detail: "no runtime" }),
   });
 
   const result = await commands.execute({ type: "sandbox.install", payload: {} }, "test");

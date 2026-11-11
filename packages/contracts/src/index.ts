@@ -978,6 +978,16 @@ export const CommandPayloads = {
     settings: z.record(z.string(), z.unknown()).optional(),
   }),
   "harness.profile.delete": z.object({ profileId: Id }),
+  /**
+   * Ask the runtime that owns a harness to re-read its live model list.
+   *
+   * Normal reads come from the freshly validated catalog the runtime reports;
+   * this command is the manual refresh for when a provider changed its set.
+   */
+  "harness.models.refresh": z.object({
+    harnessId: Id.optional(),
+    runtimeId: Id.optional(),
+  }),
   "harness.profile.create": z.object({
     harnessId: Id,
     name: z.string().min(1),
@@ -2051,11 +2061,17 @@ export interface ProjectIntegrationView {
  * so two projects can route the same harness through different signed-in
  * identities. The map is keyed by the adapter — matching `allowedHarnesses` —
  * because a project assigns one account per harness.
+ *
+ * `harnessModels` is the parallel model choice. Its values are harness-native
+ * model ids, or `HARNESS_DEFAULT_MODEL` for the explicit "harness default"
+ * option. An absent entry means no model has been chosen yet; it is not a
+ * silent default.
  */
 export interface ProjectHarnessPolicy {
   allowedHarnesses: string[] | null;
   defaultHarness: string | null;
   harnessAccounts: Record<string, string>;
+  harnessModels: Record<string, string>;
 }
 
 function projectConfiguration(configuration: unknown): Record<string, unknown> {
@@ -2113,10 +2129,12 @@ export function projectHarnessPolicy(configuration: unknown): ProjectHarnessPoli
   const rawAllowed = config.allowedHarnesses ?? config.harnesses ?? config.allowedAdapters;
   const rawDefault = config.defaultHarness ?? config.defaultAdapter;
   const rawAccounts = config.harnessAccounts ?? config.accounts;
+  const rawModels = config.harnessModels ?? config.models;
   return {
     allowedHarnesses: stringList(rawAllowed),
     defaultHarness: typeof rawDefault === "string" && rawDefault.trim() ? rawDefault.trim() : null,
     harnessAccounts: stringMap(rawAccounts),
+    harnessModels: stringMap(rawModels),
   };
 }
 
@@ -2141,6 +2159,16 @@ export function projectAllowsHarness(policy: ProjectHarnessPolicy, adapter: stri
  */
 export function projectHarnessAccount(policy: ProjectHarnessPolicy, adapter: string): string | null {
   return policy.harnessAccounts?.[adapter] ?? null;
+}
+
+/**
+ * The model this project pins for an adapter.
+ *
+ * `null` means no choice has been saved. The explicit harness-default option is
+ * returned as `HARNESS_DEFAULT_MODEL`, so callers can tell the two apart.
+ */
+export function projectHarnessModel(policy: ProjectHarnessPolicy, adapter: string): string | null {
+  return normalizeHarnessModel(policy.harnessModels?.[adapter], adapter);
 }
 
 export interface ProjectView {
@@ -2632,6 +2660,84 @@ export const HARNESS_CATALOG: HarnessSpec[] = [
  */
 export type HarnessStatus = "ready" | "missing" | "broken";
 
+/**
+ * One model a harness currently reports as usable.
+ *
+ * `id` is the harness-native string the run must pass back (for example
+ * `sonnet` or `opencode/big-pickle`); `label` is presentation only. Discovery
+ * is live, so this list is never assembled from a compiled catalogue.
+ */
+export interface HarnessModel {
+  id: string;
+  label: string;
+  description?: string | null;
+  /** The harness itself reports this as its default. */
+  default?: boolean;
+}
+
+export type HarnessModelStatus = "ok" | "unavailable" | "error";
+
+/**
+ * A harness's live model catalog.
+ *
+ * `stale` is deliberately separate from `status`: a failed refresh keeps the
+ * last known good list so a provider hiccup does not erase a user's choices,
+ * but the UI must say the list may be stale. `checkedAt` is when the list was
+ * actually read, not when this record was last copied.
+ */
+export interface HarnessModelCatalog {
+  status: HarnessModelStatus;
+  models: HarnessModel[];
+  stale: boolean;
+  checkedAt: string | null;
+  detail: string | null;
+}
+
+/** The explicit "use whatever this harness is configured with" choice. */
+export const HARNESS_DEFAULT_MODEL = "default";
+
+/** True for an explicit harness-default choice, as opposed to no choice at all. */
+export function isHarnessDefaultModel(value: string | null | undefined): boolean {
+  const raw = (value ?? "").trim();
+  if (!raw) return false;
+  const tail = raw.includes("/") ? raw.slice(raw.lastIndexOf("/") + 1) : raw;
+  return tail === HARNESS_DEFAULT_MODEL || tail === "harness-default";
+}
+
+/**
+ * Normalise a stored model for one adapter.
+ *
+ * Older records use `<adapter>/<model>`; newer ones store the native id. Both
+ * resolve to the same thing here, and explicit defaults collapse to the single
+ * `HARNESS_DEFAULT_MODEL` sentinel. An empty string means "not chosen", which
+ * is not the same as choosing the harness default.
+ */
+export function normalizeHarnessModel(
+  value: string | null | undefined,
+  adapter?: string | null,
+): string | null {
+  const raw = (value ?? "").trim();
+  if (!raw) return null;
+  if (isHarnessDefaultModel(raw)) return HARNESS_DEFAULT_MODEL;
+  if (adapter && raw.startsWith(`${adapter}/`)) return raw.slice(adapter.length + 1) || null;
+  return raw;
+}
+
+/** The value stored on a run/lease for a choice made for `adapter`. */
+export function qualifiedHarnessModel(adapter: string, value: string | null | undefined): string {
+  const normalized = normalizeHarnessModel(value, adapter);
+  if (!normalized) return "";
+  return normalized === HARNESS_DEFAULT_MODEL ? `${adapter}/${HARNESS_DEFAULT_MODEL}` : normalized;
+}
+
+/** An empty catalog, used when a runtime old enough to predate discovery reports. */
+export function emptyHarnessModelCatalog(
+  detail = "No model list has been reported for this harness.",
+  status: HarnessModelStatus = "unavailable",
+): HarnessModelCatalog {
+  return { status, models: [], stale: false, checkedAt: null, detail };
+}
+
 export interface DetectedHarness {
   id: string;
   name: string;
@@ -2645,6 +2751,13 @@ export interface DetectedHarness {
   detail: string;
   homepage: string;
   checkedAt: string;
+  /**
+   * Live models this installation currently supports.
+   *
+   * Optional so a runtime running an older build still parses. The control
+   * plane treats a missing catalog as `unavailable`, never as an empty success.
+   */
+  models?: HarnessModelCatalog;
 }
 
 /**
@@ -3009,6 +3122,15 @@ export type WorkerToControl =
       sandbox?: DetectedSandbox | null;
     }
   | {
+      type: "models.refresh.result";
+      requestId: string;
+      /** Fresh catalogs keyed by harness id. */
+      catalogs: Record<string, HarnessModelCatalog>;
+      /** False when no probe could be attempted; catalogs may still carry stale data. */
+      ok: boolean;
+      detail?: string;
+    }
+  | {
       type: "event";
       runId: string;
       leaseId: string;
@@ -3037,6 +3159,15 @@ export type ControlToWorker =
        */
       type: "sandbox.install";
       requestId: string;
+    }
+  | {
+      /**
+       * Re-read the live model list from one harness (or every harness) on the
+       * runtime. This is a read-only probe; it never starts a harness session.
+       */
+      type: "models.refresh";
+      requestId: string;
+      harnessId?: string;
     }
   | {
       type: "lease";

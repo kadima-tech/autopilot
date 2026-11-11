@@ -3,7 +3,7 @@ import type { Server } from "node:http";
 import { randomUUID } from "node:crypto";
 import type { PlanningService } from "./planning";
 import { WebSocket, WebSocketServer } from "ws";
-import type { AgentToolAccess, ControlToWorker, DetectedSandbox, EventInput, WorkerToControl } from "@autopilot/contracts";
+import type { AgentToolAccess, ControlToWorker, DetectedSandbox, EventInput, HarnessModelCatalog, WorkerToControl } from "@autopilot/contracts";
 import { parseEvent } from "@autopilot/contracts";
 import type { Db } from "../db";
 import type { CommandService } from "./commands";
@@ -31,9 +31,17 @@ interface SandboxInstallWaiter {
   timer: NodeJS.Timeout;
 }
 
+interface ModelRefreshWaiter {
+  runtimeId: string;
+  harnessId: string | null;
+  resolve: (result: { ok: boolean; detail: string }) => void;
+  timer: NodeJS.Timeout;
+}
+
 const HEARTBEAT_MS = 5000;
 /** The installer itself is capped at 15 minutes; leave room for transfer + cleanup. */
 const SANDBOX_INSTALL_TIMEOUT_MS = 20 * 60_000;
+const MODEL_REFRESH_TIMEOUT_MS = 30_000;
 
 /**
  * How many runs one runtime may execute at once.
@@ -64,6 +72,7 @@ export class WorkerHub {
   private leases = new Map<string, Lease>();
   private inFlight = new Set<string>();
   private sandboxInstalls = new Map<string, SandboxInstallWaiter>();
+  private modelRefreshes = new Map<string, ModelRefreshWaiter>();
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
   private dispatchPending = false;
@@ -108,6 +117,11 @@ export class WorkerHub {
       pending.resolve({ ok: false, detail: "The control plane stopped while installing OpenShell." });
     }
     this.sandboxInstalls.clear();
+    for (const pending of this.modelRefreshes.values()) {
+      clearTimeout(pending.timer);
+      pending.resolve({ ok: false, detail: "The control plane stopped while refreshing models." });
+    }
+    this.modelRefreshes.clear();
     this.wss?.close();
   }
 
@@ -184,6 +198,56 @@ export class WorkerHub {
         this.send(target.ws, { type: "sandbox.install", requestId });
       } catch (err) {
         this.sandboxInstalls.delete(requestId);
+        clearTimeout(timer);
+        resolve({ ok: false, detail: err instanceof Error ? err.message : String(err) });
+      }
+    });
+  }
+
+  /**
+   * Re-read a harness's live model list on the runtime that owns it.
+   *
+   * A request scoped to one runtime keeps multi-machine installs honest: the
+   * machine that reported a broken harness is the one whose retry matters.
+   */
+  refreshModels(harnessId?: string, runtimeId?: string): Promise<{ ok: boolean; detail: string }> {
+    const open = [...this.sockets.values()].filter((entry) => entry.ws.readyState === WebSocket.OPEN);
+    const target = runtimeId
+      ? open.find((entry) => entry.runtimeId === runtimeId)
+      : (open.find((entry) => entry.runtimeId === "rt_local") ?? open[0]);
+    if (!target) {
+      return Promise.resolve({
+        ok: false,
+        detail: runtimeId
+          ? `Runtime ${runtimeId} is not online. Reconnect it and retry.`
+          : "No runtime is online, so there is no harness model list to refresh.",
+      });
+    }
+
+    const requestId = randomUUID();
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.modelRefreshes.delete(requestId);
+        resolve({
+          ok: false,
+          detail: "The runtime did not finish refreshing its model list within 30 seconds. Retry, or check the runtime log.",
+        });
+      }, MODEL_REFRESH_TIMEOUT_MS);
+      timer.unref?.();
+      this.modelRefreshes.set(requestId, {
+        runtimeId: target.runtimeId,
+        harnessId: harnessId ?? null,
+        resolve,
+        timer,
+      });
+      try {
+        this.send(target.ws, {
+          type: "models.refresh",
+          requestId,
+          ...(harnessId ? { harnessId } : {}),
+        });
+      } catch (err) {
+        this.modelRefreshes.delete(requestId);
         clearTimeout(timer);
         resolve({ ok: false, detail: err instanceof Error ? err.message : String(err) });
       }
@@ -278,6 +342,21 @@ export class WorkerHub {
           return;
         }
 
+        if (msg.type === "models.refresh.result") {
+          const pending = this.modelRefreshes.get(msg.requestId);
+          if (!pending || pending.runtimeId !== runtimeId) return;
+          this.modelRefreshes.delete(msg.requestId);
+          clearTimeout(pending.timer);
+          // Persist the fresh catalogs before resolving: the UI refreshes the
+          // harness list immediately afterwards and must not race the next hello.
+          if (msg.catalogs && Object.keys(msg.catalogs).length > 0) {
+            await this.recordModelCatalogs(runtimeId, msg.catalogs).catch(() => undefined);
+            this.store.bus.emit("message", { kind: "runtime" });
+          }
+          pending.resolve({ ok: Boolean(msg.ok), detail: String(msg.detail ?? "") });
+          return;
+        }
+
         if (msg.type === "heartbeat") {
           const lease = this.leases.get(msg.runId);
           if (!lease || lease.leaseId !== msg.leaseId || lease.epoch !== msg.epoch) return;
@@ -361,6 +440,12 @@ export class WorkerHub {
         clearTimeout(pending.timer);
         pending.resolve({ ok: false, detail: "The runtime disconnected while installing OpenShell." });
       }
+      for (const [requestId, pending] of [...this.modelRefreshes]) {
+        if (pending.runtimeId !== runtimeId) continue;
+        this.modelRefreshes.delete(requestId);
+        clearTimeout(pending.timer);
+        pending.resolve({ ok: false, detail: "The runtime disconnected while refreshing its model list." });
+      }
       await this.db.rows(`update runtimes set status='offline' where id = $1`, [runtimeId]);
       // A dropped socket is not a dead worker: sockets blip, and a reconnecting
       // worker is usually still running its adapters. Keep the leases and let the
@@ -378,6 +463,27 @@ export class WorkerHub {
   }
 
   /** Replace just the reported sandbox capability, preserving the rest. */
+  /** Replace just the reported model catalogs, preserving every other capability. */
+  private async recordModelCatalogs(
+    runtimeId: string,
+    catalogs: Record<string, HarnessModelCatalog>,
+  ) {
+    const row = await this.db.one<Row>(`select capabilities from runtimes where id = $1`, [runtimeId]);
+    const reported = row?.capabilities;
+    const capabilities = (typeof reported === "string" ? JSON.parse(reported) : reported) ?? {};
+    const harnesses = Array.isArray(capabilities.harnesses) ? [...capabilities.harnesses] : [];
+    for (let index = 0; index < harnesses.length; index += 1) {
+      const harness = harnesses[index] as Record<string, unknown>;
+      const catalog = catalogs[String(harness?.id ?? "")];
+      if (!catalog) continue;
+      harnesses[index] = { ...harness, models: catalog };
+    }
+    await this.db.rows(`update runtimes set capabilities = $2::jsonb where id = $1`, [
+      runtimeId,
+      JSON.stringify({ ...capabilities, harnesses }),
+    ]);
+  }
+
   private async recordSandbox(runtimeId: string, sandbox: DetectedSandbox) {
     const row = await this.db.one<Row>(`select capabilities from runtimes where id = $1`, [runtimeId]);
     const reported = row?.capabilities;

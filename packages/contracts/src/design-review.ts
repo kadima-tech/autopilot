@@ -1,3 +1,4 @@
+import type { HarnessModelCatalog } from "./index";
 import { z } from "zod";
 
 /**
@@ -777,6 +778,8 @@ export interface DesignHarnessCapability {
   needs: DesignHarnessNeed[];
   /** Human-readable reason this harness is or is not qualified. */
   reason: string;
+  /** Live model list; omitted by older control planes and treated as unavailable. */
+  models?: HarnessModelCatalog;
 }
 
 export interface DesignModeOffering {

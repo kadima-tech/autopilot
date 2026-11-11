@@ -180,7 +180,14 @@ export async function detectHarnesses(force = false): Promise<DetectedHarness[]>
 /** Cheap change signature so the runtime only re-registers when something moved. */
 export function harnessSignature(harnesses: DetectedHarness[]): string {
   return harnesses
-    .map((h) => `${h.id}:${h.status}:${h.version ?? ""}:${h.path ?? ""}`)
+    .map((h) => {
+      const models = h.models
+        ? `${h.models.status}:${h.models.stale ? "stale" : ""}:${h.models.checkedAt ?? ""}:${h.models.models
+            .map((model) => `${model.id}${model.default ? "*" : ""}`)
+            .join(",")}`
+        : "no-models";
+      return `${h.id}:${h.status}:${h.version ?? ""}:${h.path ?? ""}:${models}`;
+    })
     .sort()
     .join("|");
 }
