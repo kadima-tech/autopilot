@@ -150,6 +150,25 @@ export interface ChatEventRow {
 }
 
 /**
+ * Worker events every chat records as its agent stream. Planning and design
+ * turns store these as they arrive; other worker event types stay
+ * workstream-only.
+ */
+export const CHAT_AGENT_STREAM_TYPES: ReadonlySet<string> = new Set([
+  "agent.message",
+  "agent.thinking",
+  "tool.call",
+  "run.progress",
+]);
+
+/** A row of the chat store (`events` with its chat columns), as the API and stream send it. */
+export interface ChatStoredEvent extends ChatEventRow {
+  surface: ChatSurface;
+  chatId: string;
+  actorId: string;
+}
+
+/**
  * The surface-specific part of a projection. Everything else — ordering,
  * folding activity bursts, interleaving entries that are not events — is
  * shared by every surface.
@@ -527,19 +546,37 @@ interface PlanningState {
   context: PlanningProjectionContext;
   started: Set<string>;
   proposed: Set<string>;
+  superseded: Set<number>;
+}
+
+/**
+ * Every `agent.message` row but the newest of its turn. Harnesses re-emit a
+ * message as it grows, and the PM transcript shows one answer per turn.
+ */
+export function supersededAgentMessages(rows: ChatEventRow[]): Set<number> {
+  const latest = new Map<string, number>();
+  for (const row of rows) {
+    if (row.type !== "agent.message" || !row.turnId) continue;
+    latest.set(row.turnId, Math.max(latest.get(row.turnId) ?? -Infinity, row.seq));
+  }
+  const superseded = new Set<number>();
+  for (const row of rows) {
+    if (row.type === "agent.message" && row.turnId && latest.get(row.turnId) !== row.seq) superseded.add(row.seq);
+  }
+  return superseded;
 }
 
 function isLiveAction(action: PlanningAction): boolean {
   return action.status === "pending" || action.status === "applying";
 }
 
-function planningEntries(row: ChatEventRow, { context }: PlanningState): ChatEntry[] {
+function planningEntries(row: ChatEventRow, { context, superseded }: PlanningState): ChatEntry[] {
   const p = row.payload;
   switch (row.type) {
     case "user.message":
       return [textEntry(row, "user", str(p.text))];
     case "agent.message":
-      return [textEntry(row, "agent", str(p.text))];
+      return superseded.has(row.seq) ? [] : [textEntry(row, "agent", str(p.text))];
     case "panel.focus":
       return [widgetEntry(row, "agent", "planning.focus", { focus: p })];
     case "breakout.opened":
@@ -585,6 +622,7 @@ export function planningProjection(context: PlanningProjectionContext): ChatProj
       context,
       started: new Set(rows.filter((row) => row.type === "refinement.started").map((row) => str(row.payload.sessionId))),
       proposed: new Set(rows.filter((row) => row.type === "action.proposed").map((row) => str(row.payload.actionId))),
+      superseded: supersededAgentMessages(rows),
     }),
     entries: planningEntries,
     anchored: ({ started }) =>
@@ -693,6 +731,47 @@ function designBody(entry: DesignConversationEntry): string {
     return `${DESIGN_STAGE_LABELS[entry.stage]} output. The interactive prototype is ready in the Spec tab of the canvas.`;
   }
   return entry.body;
+}
+
+function designStreamEntries(row: ChatEventRow): ChatEntry[] {
+  const p = row.payload;
+  switch (row.type) {
+    case "agent.message":
+      return [textEntry(row, "agent", str(p.text))];
+    case "agent.thinking":
+      return [{ ...base(row, "agent", "thinking"), text: str(p.text) }];
+    case "tool.call":
+      return [widgetEntry(row, "agent", "tool.call", p)];
+    case "run.progress":
+      return [widgetEntry(row, "system", "run.progress", p)];
+    default:
+      return [];
+  }
+}
+
+/**
+ * A design review whose turns recorded their agent stream. The review record
+ * still owns the brief, stage outputs and gates, so those are placed among the
+ * stream rows by time.
+ */
+export function chatEntriesFromDesignEvents(
+  review: DesignReviewView,
+  rows: ChatEventRow[],
+  options: ChatProjectionOptions & { latestPage?: boolean } = {},
+): ChatEntry[] {
+  // Record entries belong to the newest page only, or every older page would repeat them.
+  const record = options.latestPage === false ? [] : chatEntriesFromDesign(review);
+  if (rows.length === 0) return record;
+  return chatEntriesFromEvents(
+    {
+      activityTypes: new Set(["agent.thinking", "tool.call", "run.progress"]),
+      prepare: () => null,
+      entries: designStreamEntries,
+      anchored: () => record,
+    },
+    rows,
+    options,
+  );
 }
 
 /**
