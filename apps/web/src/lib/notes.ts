@@ -76,8 +76,3 @@ export function filterNotes(notes: ProjectNoteSummary[], filter: NoteFilter): Pr
   }
   return notes.filter((note) => note.status === filter);
 }
-
-/** Notes that can start or continue a PM refinement. */
-export function refinableNotes(notes: ProjectNoteSummary[]): ProjectNoteSummary[] {
-  return notes.filter((note) => note.status === "raw" || note.status === "shaping");
-}

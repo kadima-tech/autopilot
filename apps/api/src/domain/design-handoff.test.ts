@@ -3,31 +3,9 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import type { Db } from "../db";
-import { MIGRATIONS, SCHEMA } from "../db/schema";
 import { buildWorkerKickoffTask } from "./design-handoff";
-
-async function makeDb(): Promise<{ db: Db; client: PGlite }> {
-  const client = new PGlite();
-  await client.waitReady;
-  const db = {
-    rows: async <T>(sql: string, params: unknown[] = []) =>
-      (await client.query(sql, params as any[])).rows as T[],
-    one: async <T>(sql: string, params: unknown[] = []) => {
-      const rows = (await client.query(sql, params as any[])).rows as T[];
-      return rows[0] ?? null;
-    },
-    exec: async (sql: string) => {
-      await client.exec(sql);
-    },
-    tx: async <T>(fn: (inner: Db) => Promise<T>) => fn(db as Db),
-    close: async () => {},
-  } as Db;
-  await db.exec(SCHEMA);
-  for (const migration of MIGRATIONS) await db.exec(migration);
-  return { db, client };
-}
+import { openMemoryDb } from "../db/testing";
 
 async function seed(db: Db): Promise<void> {
   await db.rows(
@@ -69,8 +47,8 @@ async function seed(db: Db): Promise<void> {
 }
 
 test("a ticket with an approved pinned design gets an authoritative reference and a readable artifact", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seed(db);
   const worktree = await mkdtemp(path.join(os.tmpdir(), "autopilot-design-handoff-"));
   t.after(async () => rm(worktree, { recursive: true, force: true }));
@@ -98,8 +76,8 @@ test("a ticket with an approved pinned design gets an authoritative reference an
 });
 
 test("a ticket without design keeps today's kick-off object unchanged", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seed(db);
   const worktree = await mkdtemp(path.join(os.tmpdir(), "autopilot-design-handoff-"));
   t.after(async () => rm(worktree, { recursive: true, force: true }));
@@ -112,8 +90,8 @@ test("a ticket without design keeps today's kick-off object unchanged", async (t
 });
 
 test("a missing pinned artifact fails fast with the exact broken reference", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seed(db);
   const worktree = await mkdtemp(path.join(os.tmpdir(), "autopilot-design-handoff-"));
   t.after(async () => rm(worktree, { recursive: true, force: true }));
@@ -126,8 +104,8 @@ test("a missing pinned artifact fails fast with the exact broken reference", asy
 });
 
 test("a version that is not the review pin is refused instead of handing over a draft", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seed(db);
   const worktree = await mkdtemp(path.join(os.tmpdir(), "autopilot-design-handoff-"));
   t.after(async () => rm(worktree, { recursive: true, force: true }));

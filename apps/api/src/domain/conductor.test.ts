@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
@@ -158,7 +159,7 @@ test("buildConductorCandidates explains a missing checkout without a remote", ()
 });
 
 test("readConductorRepos reads the live-shaped catalog and aggregates workspaces", async () => {
-  const dir = await mkdtemp(path.join(process.cwd(), ".tmp-conductor-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "autopilot-conductor-"));
   const dbPath = path.join(dir, "conductor.db");
   const database = new DatabaseSync(dbPath);
   try {
@@ -218,7 +219,7 @@ test("readConductorRepos reads the live-shaped catalog and aggregates workspaces
 });
 
 test("readConductorWorkspaces reads branches and archived state from the live catalog", async () => {
-  const dir = await mkdtemp(path.join(process.cwd(), ".tmp-conductor-ws-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "autopilot-conductor-ws-"));
   const dbPath = path.join(dir, "conductor.db");
   const database = new DatabaseSync(dbPath);
   try {
@@ -299,7 +300,7 @@ test("readConductorWorkspaces reads branches and archived state from the live ca
 });
 
 test("readConductorChatMessages reads the conversation and skips non-chat events", async () => {
-  const dir = await mkdtemp(path.join(process.cwd(), ".tmp-conductor-chat-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "autopilot-conductor-chat-"));
   const dbPath = path.join(dir, "conductor.db");
   const imagePath = path.join(dir, "shot.png");
   await writeFile(imagePath, Buffer.from(PNG_1X1, "base64"));
@@ -442,7 +443,7 @@ test("readConductorChatMessages reads the conversation and skips non-chat events
 });
 
 test("prepareConductorChatAttachments reads mentioned images and leaves missing files readable", async () => {
-  const dir = await mkdtemp(path.join(process.cwd(), ".tmp-conductor-images-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "autopilot-conductor-images-"));
   const imagePath = path.join(dir, "shot.png");
   await writeFile(imagePath, Buffer.from(PNG_1X1, "base64"));
   try {
@@ -940,7 +941,7 @@ test("syncConductorWorkspaces adopts the Conductor chat transcript on import", a
 });
 
 test("syncConductorWorkspaces imports the images Conductor mentioned in a prompt", async () => {
-  const dir = await mkdtemp(path.join(process.cwd(), ".tmp-conductor-sync-images-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "autopilot-conductor-sync-images-"));
   // Imported images are written to the content-addressed store, not the database.
   configureAttachmentStore(dir);
   const imagePath = path.join(dir, "shot.png");
@@ -983,8 +984,9 @@ test("syncConductorWorkspaces imports the images Conductor mentioned in a prompt
 });
 
 test("syncConductorWorkspaces backfills images into an already imported transcript", async () => {
-  configureAttachmentStore(await mkdtemp(path.join(process.cwd(), ".tmp-conductor-sync-images-")));
-  const dir = await mkdtemp(path.join(process.cwd(), ".tmp-conductor-backfill-"));
+  const storeDir = await mkdtemp(path.join(tmpdir(), "autopilot-conductor-sync-images-"));
+  configureAttachmentStore(storeDir);
+  const dir = await mkdtemp(path.join(tmpdir(), "autopilot-conductor-backfill-"));
   const imagePath = path.join(dir, "shot.png");
   await writeFile(imagePath, Buffer.from(PNG_1X1, "base64"));
   try {
@@ -1050,6 +1052,7 @@ test("syncConductorWorkspaces backfills images into an already imported transcri
     assert.equal(fake.attachmentInserts.length, 1);
   } finally {
     await rm(dir, { recursive: true, force: true });
+    await rm(storeDir, { recursive: true, force: true });
   }
 });
 
@@ -1138,7 +1141,7 @@ test("Conductor workspace statuses become honest workstream stages", () => {
 });
 
 test("readConductorSessions carries the active session's harness, model and id", async () => {
-  const dir = await mkdtemp(path.join(process.cwd(), ".tmp-conductor-session-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "autopilot-conductor-session-"));
   const dbPath = path.join(dir, "conductor.db");
   const database = new DatabaseSync(dbPath);
   try {
@@ -1185,7 +1188,7 @@ test("readConductorSessions carries the active session's harness, model and id",
 });
 
 test("readConductorWorkspaceChanges reads committed and uncommitted changes", async () => {
-  const dir = await mkdtemp(path.join(process.cwd(), ".tmp-conductor-diff-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "autopilot-conductor-diff-"));
   try {
     await mkdir(path.join(dir, ".git"));
     const calls: string[][] = [];

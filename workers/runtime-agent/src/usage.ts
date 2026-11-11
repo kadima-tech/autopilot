@@ -1,4 +1,3 @@
-import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import {
   type DetectedHarness,
@@ -9,7 +8,11 @@ import {
   type HarnessUsageWindow,
 } from "@autopilot/contracts";
 import { configLayout } from "./harnesses";
-import { claudeCredentialBlob } from "./claude-credentials";
+import { readClaudeOAuth } from "./claude-credentials";
+import { readCodexAuth } from "./codex-credentials";
+import { fetchJson as fetchJsonWithin, type FetchJsonResult } from "./util/http";
+import { num, readJsonFile, recordOf, text } from "./util/json";
+import { homeDir, samePath } from "./util/paths";
 
 /**
  * Harness accounts and their allowances.
@@ -27,7 +30,6 @@ import { claudeCredentialBlob } from "./claude-credentials";
 
 const PROBE_TIMEOUT_MS = 6000;
 const USAGE_CACHE_MS = 5 * 60_000;
-const MAX_ACCOUNT_FILE_BYTES = 2 * 1024 * 1024;
 
 const CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 const CODEX_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
@@ -37,27 +39,8 @@ const DEEPSEEK_BALANCE_URL = "https://api.deepseek.com/user/balance";
 /* Small parsing helpers                                               */
 /* ------------------------------------------------------------------ */
 
-function recordOf(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
 function arrayOf(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
-}
-
-function num(value: unknown): number | null {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "string" && value.trim() !== "") {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return null;
-}
-
-function text(value: unknown): string | null {
-  return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
 function bool(value: unknown): boolean {
@@ -81,18 +64,6 @@ function iso(value: unknown): string | null {
   if (!raw) return null;
   const date = new Date(raw);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
-}
-
-function homeDir(): string {
-  return process.env.HOME ?? process.env.USERPROFILE ?? "";
-}
-
-function samePath(a: string, b: string): boolean {
-  const normalize = (value: string) => {
-    const slashed = value.replace(/\\/g, "/").replace(/\/+$/, "");
-    return process.platform === "linux" ? slashed : slashed.toLowerCase();
-  };
-  return normalize(a) === normalize(b);
 }
 
 /* ------------------------------------------------------------------ */
@@ -172,46 +143,6 @@ function claudePlan(subscription: string | null, tier: string | null): string | 
 /* Claude Code                                                         */
 /* ------------------------------------------------------------------ */
 
-interface ClaudeCredentials {
-  accessToken: string;
-  subscriptionType: string | null;
-  rateLimitTier: string | null;
-  expiresAt: number | null;
-}
-
-async function readJsonFile(file: string): Promise<unknown | null> {
-  try {
-    const info = await stat(file);
-    if (!info.isFile() || info.size > MAX_ACCOUNT_FILE_BYTES) return null;
-    return JSON.parse(await readFile(file, "utf8")) as unknown;
-  } catch {
-    return null;
-  }
-}
-
-async function claudeCredentials(dir: string): Promise<ClaudeCredentials | null> {
-  // Read this config directory's own sign-in. On macOS that can be a per-dir
-  // keychain item; on other platforms it is `.credentials.json` inside the dir.
-  // Never fall back to the default account: a variant must not inherit it.
-  const serialized = await claudeCredentialBlob(dir);
-  if (!serialized) return null;
-  let raw: unknown = null;
-  try {
-    raw = JSON.parse(serialized) as unknown;
-  } catch {
-    raw = null;
-  }
-  const oauth = recordOf(recordOf(raw)?.claudeAiOauth);
-  const accessToken = text(oauth?.accessToken);
-  if (!accessToken) return null;
-  return {
-    accessToken,
-    subscriptionType: text(oauth?.subscriptionType),
-    rateLimitTier: text(oauth?.rateLimitTier),
-    expiresAt: num(oauth?.expiresAt),
-  };
-}
-
 async function claudeAccount(dir: string): Promise<string | null> {
   const candidates = new Set<string>([path.join(dir, ".claude.json"), `${dir}.json`]);
   // The default config keeps its account metadata next to the directory
@@ -289,43 +220,6 @@ export function parseClaudeUsage(
 /* ------------------------------------------------------------------ */
 /* Codex / ChatGPT                                                     */
 /* ------------------------------------------------------------------ */
-
-interface CodexAuth {
-  accessToken: string | null;
-  accountId: string | null;
-  apiKey: string | null;
-  account: string | null;
-}
-
-function jwtPayload(token: string): Record<string, unknown> | null {
-  const part = token.split(".")[1];
-  if (!part) return null;
-  try {
-    const decoded = Buffer.from(part.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
-    return recordOf(JSON.parse(decoded));
-  } catch {
-    return null;
-  }
-}
-
-async function codexAuth(dir: string): Promise<CodexAuth> {
-  const root = recordOf(await readJsonFile(path.join(dir, "auth.json")));
-  const tokens = recordOf(root?.tokens);
-  const accessToken = text(tokens?.access_token);
-  const idToken = text(tokens?.id_token);
-  const claims = idToken ? jwtPayload(idToken) : null;
-  const profile = recordOf(claims?.["https://api.openai.com/profile"]);
-  return {
-    accessToken,
-    accountId: text(tokens?.account_id),
-    apiKey: text(root?.OPENAI_API_KEY),
-    account:
-      text(claims?.email) ??
-      text(claims?.preferred_username) ??
-      text(profile?.email) ??
-      null,
-  };
-}
 
 function codexWindow(key: string, value: unknown, fallbackLabel?: string): HarnessUsageWindow | null {
   const row = recordOf(value);
@@ -480,48 +374,11 @@ export function parseDeepSeekBalance(payload: unknown): HarnessUsage {
 /* HTTP                                                                */
 /* ------------------------------------------------------------------ */
 
-interface FetchResult {
-  status: number;
-  body: unknown;
-  retryAfter: string | null;
-  error: string | null;
+function fetchJson(url: string, headers: Record<string, string>): Promise<FetchJsonResult> {
+  return fetchJsonWithin(url, headers, { timeoutMs: PROBE_TIMEOUT_MS });
 }
 
-async function fetchJson(url: string, headers: Record<string, string>): Promise<FetchResult> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
-  try {
-    const response = await fetch(url, { headers, signal: controller.signal });
-    const raw = await response.text();
-    let body: unknown = null;
-    try {
-      body = raw ? (JSON.parse(raw) as unknown) : null;
-    } catch {
-      body = null;
-    }
-    if (!response.ok) {
-      return {
-        status: response.status,
-        body,
-        retryAfter: response.headers.get("retry-after"),
-        error: `HTTP ${response.status}`,
-      };
-    }
-    return { status: response.status, body, retryAfter: null, error: null };
-  } catch (err) {
-    const aborted = err instanceof Error && err.name === "AbortError";
-    return {
-      status: 0,
-      body: null,
-      retryAfter: null,
-      error: aborted ? `request timed out after ${PROBE_TIMEOUT_MS}ms` : err instanceof Error ? err.message : String(err),
-    };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function usageError(name: string, result: FetchResult): string {
+function usageError(name: string, result: FetchJsonResult): string {
   if (result.status === 401 || result.status === 403) {
     return `${name} sign-in is no longer valid — sign in again to restore usage.`;
   }
@@ -537,7 +394,7 @@ function usageError(name: string, result: FetchResult): string {
 
 async function probeClaude(instance: HarnessInstance): Promise<HarnessUsage> {
   const dir = instance.configPath ?? path.join(homeDir(), ".claude");
-  const credentials = await claudeCredentials(dir);
+  const credentials = await readClaudeOAuth(dir);
   if (!credentials) {
     return emptyUsage("No Claude sign-in found — run `claude /login` to enable usage.");
   }
@@ -550,6 +407,10 @@ async function probeClaude(instance: HarnessInstance): Promise<HarnessUsage> {
   };
 
   if (credentials.expiresAt !== null && credentials.expiresAt > 0 && credentials.expiresAt < Date.now()) {
+    // Claude Code renews the access token itself on its next request.
+    if (credentials.refreshable) {
+      return { ...emptyUsage("Usage resumes after Claude's next run renews its access token."), ...base };
+    }
     return {
       ...emptyUsage("Claude sign-in has expired — run `claude /login` to restore usage.", "error"),
       ...base,
@@ -570,7 +431,7 @@ async function probeClaude(instance: HarnessInstance): Promise<HarnessUsage> {
 
 async function probeCodex(instance: HarnessInstance): Promise<HarnessUsage> {
   const dir = instance.configPath ?? path.join(homeDir(), ".codex");
-  const auth = await codexAuth(dir);
+  const auth = await readCodexAuth(dir);
   if (!auth.accessToken) {
     if (auth.apiKey) {
       return {
@@ -668,7 +529,7 @@ async function accountFor(harnessId: string, configPath: string | null): Promise
     })();
   if (!dir) return null;
   if (harnessId === "claude") return claudeAccount(dir);
-  if (harnessId === "codex") return (await codexAuth(dir)).account;
+  if (harnessId === "codex") return (await readCodexAuth(dir)).account;
   return null;
 }
 

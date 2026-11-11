@@ -1,4 +1,4 @@
-import type { NoteCaptureStatus, NoteCaptureView } from "@autopilot/contracts";
+import type { NoteCaptureView } from "@autopilot/contracts";
 
 export type CaptureNoticeAction = "open";
 
@@ -15,19 +15,6 @@ export interface CapturePrompt {
   body: string;
   /** How many captures are waiting for a destination or a retry. */
   count: number;
-}
-
-export function captureStatusLabel(status: NoteCaptureStatus): string {
-  switch (status) {
-    case "filed":
-      return "Filed";
-    case "needs_project":
-      return "Needs a project";
-    case "failed":
-      return "Failed";
-    default:
-      return "Routing…";
-  }
 }
 
 /** The exact destination sentence; never invents a project when none is known. */

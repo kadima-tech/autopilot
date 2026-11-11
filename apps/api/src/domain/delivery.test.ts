@@ -1,12 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import {
   projectTaskDelivery,
   type ProjectIntegrationView,
 } from "@autopilot/contracts";
-import type { Db } from "../db";
-import { MIGRATIONS, SCHEMA } from "../db/schema";
 import { CommandService } from "./commands";
 import {
   advanceProjectTaskForDelivery,
@@ -15,6 +12,7 @@ import {
   withDeliveryTicket,
 } from "./delivery";
 import { EventStore } from "./store";
+import { openMemoryDb } from "../db/testing";
 
 function githubTask(overrides: Record<string, unknown> = {}) {
   return {
@@ -47,27 +45,6 @@ function integration(overrides: Partial<ProjectIntegrationView> = {}): ProjectIn
     updatedAt: now,
     ...overrides,
   };
-}
-
-async function makeDb(): Promise<{ db: Db; client: PGlite }> {
-  const client = new PGlite();
-  await client.waitReady;
-  const db: Db = {
-    rows: async <T>(sql: string, params: unknown[] = []) =>
-      (await client.query(sql, params as any[])).rows as T[],
-    one: async <T>(sql: string, params: unknown[] = []) => {
-      const rows = (await client.query(sql, params as any[])).rows as T[];
-      return rows[0] ?? null;
-    },
-    exec: async (sql: string) => {
-      await client.exec(sql);
-    },
-    tx: async <T>(fn: (inner: Db) => Promise<T>) => fn(db),
-    close: async () => {},
-  };
-  await db.exec(SCHEMA);
-  for (const migration of MIGRATIONS) await db.exec(migration);
-  return { db, client };
 }
 
 test("a GitHub PR keeps the short reference and closes the same-repository issue", () => {
@@ -194,8 +171,8 @@ test("a local card stays on the platform until a tracker adopts it", () => {
 });
 
 test("a finished workstream never marks its ticket done by itself", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(() => client.close());
+  const db = await openMemoryDb();
+  t.after(() => db.close());
   await db.rows(`insert into projects (id, name, slug) values ('p1','One','one')`);
   await db.rows(
     `insert into project_tasks (id, project_id, title, status, sort_order)
@@ -227,8 +204,8 @@ test("a finished workstream never marks its ticket done by itself", async (t) =>
 });
 
 test("delivery status only advances from a real review or merge", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(() => client.close());
+  const db = await openMemoryDb();
+  t.after(() => db.close());
   await db.rows(`insert into projects (id, name, slug) values ('p1','One','one')`);
   await db.rows(
     `insert into project_tasks (id, project_id, title, status, sort_order)

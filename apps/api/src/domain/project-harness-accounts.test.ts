@@ -1,39 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import type { AppUpdater } from "./app-update";
-import { SCHEMA, MIGRATIONS } from "../db/schema";
 import type { Db } from "../db";
 import { CommandService } from "./commands";
 import type { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
+import { openMemoryDb } from "../db/testing";
 
 /**
  * Project-level account assignments (harness profiles) are resolved by the
  * command service, not only by the composer: an API caller with no profileId
  * must still run the account the project allocated.
  */
-
-async function makeDb(): Promise<{ db: Db; client: PGlite }> {
-  const client = new PGlite();
-  await client.waitReady;
-  const db = {
-    rows: async <T>(sql: string, params: unknown[] = []) =>
-      (await client.query(sql, params as any[])).rows as T[],
-    one: async <T>(sql: string, params: unknown[] = []) => {
-      const rows = (await client.query(sql, params as any[])).rows as T[];
-      return rows[0] ?? null;
-    },
-    exec: async (sql: string) => {
-      await client.exec(sql);
-    },
-    tx: async <T>(fn: (inner: Db) => Promise<T>) => fn(db as Db),
-    close: async () => {},
-  } as Db;
-  await db.exec(SCHEMA);
-  for (const migration of MIGRATIONS) await db.exec(migration);
-  return { db, client };
-}
 
 /** Enough of RepoManager for task creation; no checkout is created on disk. */
 function fakeRepos(): RepoManager {
@@ -91,9 +69,9 @@ function createTask(
 }
 
 test("task creation applies the project's account for the routed harness", async (t) => {
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   t.after(async () => {
-    await client.close();
+    await db.close();
   });
   await seed(db, { harnessAccounts: { claude: "prof_work" }, defaultHarness: "claude" });
 
@@ -118,9 +96,9 @@ test("task creation applies the project's account for the routed harness", async
 });
 
 test("an explicit per-task account wins over the project assignment", async (t) => {
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   t.after(async () => {
-    await client.close();
+    await db.close();
   });
   await seed(db, { harnessAccounts: { claude: "prof_work" }, defaultHarness: "claude" });
 
@@ -133,9 +111,9 @@ test("an explicit per-task account wins over the project assignment", async (t) 
 });
 
 test("a stale project account fails closed instead of using another sign-in", async (t) => {
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   t.after(async () => {
-    await client.close();
+    await db.close();
   });
   await seed(db, { harnessAccounts: { claude: "prof_deleted" }, defaultHarness: "claude" });
 
@@ -147,9 +125,9 @@ test("a stale project account fails closed instead of using another sign-in", as
 });
 
 test("a project account for a different harness is rejected", async (t) => {
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   t.after(async () => {
-    await client.close();
+    await db.close();
   });
   await seed(db, { harnessAccounts: { claude: "prof_codex" }, defaultHarness: "claude" });
 

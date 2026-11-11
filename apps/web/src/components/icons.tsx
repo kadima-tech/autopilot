@@ -205,12 +205,6 @@ export const IconPlay = (p: P) => (
   </Svg>
 );
 
-export const IconStop = (p: P) => (
-  <Svg {...p}>
-    <rect x="4.4" y="4.4" width="7.2" height="7.2" rx="1.2" />
-  </Svg>
-);
-
 export const IconImage = (p: P) => (
   <Svg {...p}>
     <rect x="2.2" y="3.2" width="11.6" height="9.6" rx="1.6" />
