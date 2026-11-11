@@ -1,5 +1,5 @@
 import path from "node:path";
-import { projectAllowsHarness, projectHarnessAccount, projectHarnessPolicy, type ControlToWorker, type WorkerToControl } from "@autopilot/contracts";
+import { CHAT_AGENT_STREAM_TYPES, projectAllowsHarness, projectHarnessAccount, projectHarnessPolicy, type ChatStoredEvent, type ControlToWorker, type WorkerToControl } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { resolveHarnessAccount } from "./chat/harness-resolver";
 import { HARNESS_SPECS } from "./chat/specs";
@@ -76,6 +76,7 @@ export class DesignAgentService {
 
   async handle(runtimeId: string, msg: DesignMessage): Promise<boolean> {
     let continuation: { reviewId: string; stage: "directions" } | null = null;
+    const streamed: ChatStoredEvent[] = [];
     await this.db.tx(async db => {
       const job = await db.one<Row>(`select * from design_executions where id=$1 and runtime_id=$2 and lease_id=$3
         and epoch=$4 and status='running' and expires_at>now() for update`, [msg.runId, runtimeId, msg.leaseId, msg.epoch]);
@@ -83,8 +84,11 @@ export class DesignAgentService {
       await db.rows(`update design_executions set expires_at=now()+interval '60 seconds' where id=$1`, [job.id]);
       if (msg.type === "design.heartbeat") return;
       if (msg.type === "design.event") {
-        // Keep activity subordinate to the outputs; never expose tool arguments or credentials.
         const payload = object(msg.event.payload);
+        // The review keeps the turn's full agent stream: chat id is the review, turn id the execution.
+        if (CHAT_AGENT_STREAM_TYPES.has(msg.event.type)) {
+          streamed.push(await this.store.appendChat({ surface: "design", id: job.review_id }, job.id, msg.event.type, payload, { db }));
+        }
         if (msg.event.type === "run.progress" && typeof payload.message === "string") {
           await db.rows(`update design_executions set progress=$2 where id=$1`, [job.id, payload.message.slice(0, 500)]);
         }
@@ -105,6 +109,7 @@ export class DesignAgentService {
       await db.rows(`update design_executions set status='completed',progress='Output ready',expires_at=null where id=$1`, [job.id]);
       if (job.stage === "critique" && !result.review?.awaitingGate) continuation = { reviewId: job.review_id, stage: "directions" };
     });
+    this.store.publishChat(streamed);
     if (msg.type !== "design.complete") return false;
     this.active.delete(msg.runId);
     if (continuation) await runDesignStage(this.db, continuation, this.execution);
