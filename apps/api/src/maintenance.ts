@@ -52,6 +52,18 @@ async function main(): Promise<void> {
   const moved = await backfillAttachmentBlobs(db, (message) => console.log(`[maintenance] ${message}`));
   console.log(`[maintenance] done: ${moved} attachment(s) moved to disk`);
 
+  // Rebuild indexes and reclaim space. A corrupt index page survives a restart
+  // and aborts whichever query touches it — the app rebuilds projections at boot,
+  // so that is usually the one. REINDEX rewrites them from the heap.
+  console.log("[maintenance] reindexing");
+  const database = await db.one<{ name: string }>(`select current_database() as name`);
+  await db.exec(`REINDEX DATABASE "${database?.name ?? "postgres"}"`);
+  console.log("[maintenance] reindexed");
+
+  console.log("[maintenance] vacuuming");
+  await db.exec("VACUUM (ANALYZE)");
+  console.log("[maintenance] vacuumed");
+
   // Nothing is running, so this is the safe moment to write a checkpoint: it
   // truncates the WAL that every start had to replay, which is what made an
   // unclean kill so expensive.

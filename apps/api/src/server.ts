@@ -61,6 +61,11 @@ const DATA_DIR = path.resolve(process.env.DATA_DIR ?? ".data");
 const PORT = Number(process.env.PORT ?? 3001);
 
 async function main() {
+  // Unconditional stage markers: a WASM abort kills the process before any
+  // catch block runs, so the last line printed is the only clue to where it died.
+  const stage = (name: string) => console.log(`[api] starting: ${name}`);
+
+  stage("open database");
   const db = await openDb();
   const store = new EventStore(db);
   const repos = new RepoManager(DATA_DIR);
@@ -85,10 +90,12 @@ async function main() {
 
   // No worker can survive a platform restart: every lease was in memory. Close
   // out runs the previous process left open before anything reads the snapshot.
+  stage("reconcile in-flight runs");
   const orphaned = await hub.reconcileOrphanRuns("the platform restarted while this run was in flight");
   if (orphaned > 0) console.log(`[api] closed ${orphaned} orphaned run(s) from a previous process`);
   await db.rows(`update runtimes set status = 'offline'`);
 
+  stage("seed");
   await ensureSeed(db, repos, DATA_DIR);
   // A capture is accepted before routing runs. Resume any row a restart left
   // pending now that projects are available, so no accepted note is stranded.
@@ -108,7 +115,9 @@ async function main() {
   if (migratedDesigns > 0) {
     console.log(`[api] migrated ${migratedDesigns} project-level design review(s) into design tickets`);
   }
+  stage("rebuild workstream projections");
   const rebuilt = await rebuildAllWorkstreams(db);
+  stage("start services");
   if (rebuilt > 0) console.log(`[api] reconciled ${rebuilt} workstream projection(s) from the event log`);
 
   // Imported Conductor projects were previously stored with workspace counts
