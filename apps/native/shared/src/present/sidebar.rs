@@ -119,6 +119,59 @@ impl SidebarRow<'_> {
     }
 }
 
+impl SidebarRow<'_> {
+    /// The row's second line in group `key`, as `Sidebar.tsx` writes it.
+    /// `project` names a project id.
+    pub fn sub(&self, key: GroupKey, project: impl Fn(&str) -> String) -> String {
+        let ws = self.workstream;
+        let model = || {
+            ws.latest_run
+                .as_ref()
+                .and_then(|run| run.model.as_deref())
+                .map(|model| model.split('/').next().unwrap_or(model).to_owned())
+                .unwrap_or_else(|| "—".to_owned())
+        };
+        match key {
+            GroupKey::Ready => {
+                let lead = if ws.status == "ready_for_review" {
+                    "Ready for review"
+                } else {
+                    "Ready to merge"
+                };
+                let commits = ws.stats.commits;
+                format!(
+                    "{lead} · +{} −{} · {commits} commit{}",
+                    ws.stats.additions,
+                    ws.stats.deletions,
+                    if commits == 1 { "" } else { "s" }
+                )
+            }
+            GroupKey::NeedsAction => ws.title.clone(),
+            GroupKey::Running => match &ws.imported_session {
+                Some(session) => format!(
+                    "{} · {}",
+                    session.harness.clone().unwrap_or_default(),
+                    session
+                        .model
+                        .clone()
+                        .unwrap_or_else(|| "default model".to_owned())
+                ),
+                None => format!("{} · {}", model(), project(&ws.project_id)),
+            },
+            GroupKey::Backlog => format!("From Conductor · {}", ws.branch),
+            GroupKey::Queued => project(&ws.project_id),
+            GroupKey::Recent => {
+                if ws.status == "done" {
+                    "Merged".to_owned()
+                } else {
+                    ws.status.clone()
+                }
+            }
+            GroupKey::Archived => ws.branch.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SidebarGroup<'a> {
     pub key: GroupKey,
@@ -303,5 +356,30 @@ mod tests {
             [GroupKey::NeedsAction, GroupKey::Running, GroupKey::Backlog]
         );
         assert_eq!(GroupKey::Queued.empty_note(), "Queue is empty.");
+    }
+
+    #[test]
+    fn row_subtitles_follow_the_web_groups() {
+        let mut ready = ws("a", "p1", "ready_for_review");
+        ready.stats.additions = 4;
+        ready.stats.commits = 1;
+        let row = SidebarRow {
+            workstream: &ready,
+            attention: None,
+        };
+        let project = |id: &str| format!("Project {id}");
+        assert_eq!(
+            row.sub(GroupKey::Ready, project),
+            "Ready for review · +4 −0 · 1 commit"
+        );
+        assert_eq!(row.sub(GroupKey::Queued, project), "Project p1");
+        assert_eq!(row.sub(GroupKey::Running, project), "— · Project p1");
+        assert_eq!(row.sub(GroupKey::NeedsAction, project), "a title");
+        let done = ws("b", "p1", "done");
+        let row = SidebarRow {
+            workstream: &done,
+            attention: None,
+        };
+        assert_eq!(row.sub(GroupKey::Recent, project), "Merged");
     }
 }

@@ -6,9 +6,13 @@
 
 use crate::api::{StoredEvent, Workstream};
 
+mod machines;
 mod projects;
 mod sidebar;
 
+pub use machines::{
+    harness_rows, login_command, runtime_detail, runtimes_online, shell_quote, HarnessRow,
+};
 pub use projects::{filter_projects, organizations, project_filter, ProjectFilters, ProjectScope};
 pub use sidebar::{sidebar_groups, GroupKey, SidebarGroup, SidebarRow};
 
