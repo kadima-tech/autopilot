@@ -148,7 +148,7 @@ function resolveFresh(
 
   const pick = (candidate: HarnessCandidate, source: HarnessSource): HarnessResolutionResult => {
     const catalog = candidate.catalog ?? catalogForAdapter(availability.catalogs, candidate.adapter);
-    const requested = source === "override" || !spec.requestModelNeedsOverride ? request.model : undefined;
+    const requested = request.model;
     const validation = validateModelChoice(
       candidate.adapter,
       requested ?? savedModel(spec, policy, request, candidate.adapter) ?? "",

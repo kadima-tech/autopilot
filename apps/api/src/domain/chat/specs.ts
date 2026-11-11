@@ -42,8 +42,6 @@ export interface HarnessPolicySpec {
   scriptedFallback: boolean;
   /** A harness pinned in the surface's own settings is a hard requirement. */
   surfacePin: boolean;
-  /** A per-turn model is only honoured together with a per-turn harness. */
-  requestModelNeedsOverride: boolean;
   applyProjectModel: boolean;
   /** Otherwise an unset model is left to the harness (null). */
   defaultModelWhenUnset: boolean;
@@ -176,7 +174,6 @@ export const HARNESS_SPECS: Record<HarnessSurface, HarnessPolicySpec> = {
     inheritFromPreviousTurn: true,
     scriptedFallback: true,
     surfacePin: false,
-    requestModelNeedsOverride: true,
     applyProjectModel: true,
     defaultModelWhenUnset: true,
     messages: workstreamMessages,
@@ -189,7 +186,6 @@ export const HARNESS_SPECS: Record<HarnessSurface, HarnessPolicySpec> = {
     inheritFromPreviousTurn: false,
     scriptedFallback: false,
     surfacePin: true,
-    requestModelNeedsOverride: false,
     applyProjectModel: true,
     defaultModelWhenUnset: true,
     messages: planningMessages,
@@ -203,7 +199,6 @@ export const HARNESS_SPECS: Record<HarnessSurface, HarnessPolicySpec> = {
     inheritFromPreviousTurn: false,
     scriptedFallback: false,
     surfacePin: false,
-    requestModelNeedsOverride: false,
     applyProjectModel: false,
     defaultModelWhenUnset: false,
     messages: designMessages,

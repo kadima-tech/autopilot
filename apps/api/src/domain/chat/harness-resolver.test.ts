@@ -222,8 +222,32 @@ test("workstream: model resolution", async () => {
     (await route([runtime], { harnessModels: { claude: "claude/nope" } })).error ?? "",
     /^The model saved for this project cannot be used: /,
   );
-  // Current behaviour: a requested model is only honoured with a requested adapter.
-  assert.equal((await route([runtime], {}, undefined, "claude/opus")).model, "claude/sonnet");
+  // A requested model without a requested harness applies to the resolved one
+  // (it used to be ignored, giving "claude/sonnet").
+  assert.equal((await route([runtime], {}, undefined, "claude/opus")).model, "claude/opus");
+  assert.equal((await route([runtime], { harnessModels: { claude: "claude/sonnet" } }, undefined, "claude/opus")).model, "claude/opus");
+  assert.match(
+    (await route([runtime], {}, undefined, "claude/nope")).error ?? "",
+    /^The requested model cannot be used: "nope" is not a model claude currently reports.*Choose a supported model in the harness settings\.$/,
+  );
+});
+
+test("every surface applies a requested model to the harness it resolves", async (t) => {
+  const runtime = caps(["claude"], { harnesses: [withCatalog("claude", ["sonnet", "opus"])] });
+  assert.deepEqual(await route([runtime], {}, undefined, "claude/opus"), {
+    adapter: "claude",
+    model: "claude/opus",
+    reason: "auto-routed to detected harness on runtime-1",
+  });
+  const planning = await planningFixture(t, {}, [runtime]);
+  assert.deepEqual(await planning.send({ model: "claude/opus" }), { adapter: "claude", model: "claude/opus" });
+  const design = await designFixture(t, {}, [runtime]);
+  assert.deepEqual(await design.enqueue({ model: "claude/opus" }), { harness: "claude", model: "claude/opus" });
+
+  // A model the resolved harness does not report fails in each surface's own wording.
+  assert.match((await route([runtime], {}, undefined, "claude/nope")).error ?? "", /^The requested model cannot be used: /);
+  assert.match((await planning.send({ model: "claude/nope" })).error ?? "", /^The chosen PM model cannot be used: /);
+  assert.match((await design.enqueue({ model: "claude/nope" })).error ?? "", /^"nope" is not a model claude currently reports/);
 });
 
 test("workstream: accounts and OpenShell on task creation", async (t) => {
