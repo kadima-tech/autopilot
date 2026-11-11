@@ -260,7 +260,10 @@ export function validateModelChoice(
 export function defaultModelFor(adapter: string, catalog: HarnessModelCatalog): string {
   if (adapter === "scripted") return "scripted/deterministic";
   if (catalog.status === "ok" && catalog.models.length > 0) {
-    return (catalog.models.find((model) => model.default) ?? catalog.models[0]).id;
+    const chosen = (catalog.models.find((model) => model.default) ?? catalog.models[0]).id;
+    // Harnesses may report bare ids ("sonnet"); every stored model is qualified,
+    // otherwise a later validation reads it as belonging to another provider.
+    return chosen.startsWith(`${adapter}/`) ? chosen : `${adapter}/${chosen}`;
   }
   return `${adapter}/${HARNESS_DEFAULT_MODEL}`;
 }
