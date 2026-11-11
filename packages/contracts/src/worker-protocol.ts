@@ -1,0 +1,162 @@
+import type { ChatSurface, ToolGrantId } from "./chat";
+import type { PromptPartId } from "./prompt-parts";
+
+/**
+ * Worker protocol versions.
+ *
+ * 1: leases carry `purpose`; worker messages are prefixed by it
+ *    (`heartbeat`/`event`/`complete`, `planning.*`, `design.*`).
+ * 2: leases also carry `chat` (a `LeaseChat`); worker messages are unprefixed
+ *    and name their `surface`.
+ *
+ * Each side advertises its version: the worker in `hello.capabilities.protocol`,
+ * the control plane in `hello.ok.protocol`. Absent means 1. A worker speaks v2
+ * only to a control plane that said so, and the control plane accepts both.
+ */
+export const WORKER_PROTOCOL_VERSION = 2;
+
+/** The lease purposes protocol v1 knew; a workstream run has none. */
+export type LeasePurpose = "planning" | "breakout" | "design";
+
+/** What a worker needs to run one chat turn, independent of the surface it belongs to. */
+export interface LeaseChat {
+  surface: ChatSurface;
+  /** Prompt parts the run is granted, laid out by `composePrompt`. */
+  promptParts: PromptPartId[];
+  /** Tool verbs the run may call and where each one posts. A verb not listed is refused by the tool shim. */
+  toolGrants: Array<{ id: ToolGrantId; url: string }>;
+  workspace: "git-worktree" | "scratch";
+  /**
+   * The lease's task objective is written to `file` in the workspace, and the
+   * harness gets `objective` instead, with `{path}` replaced by the file's path.
+   */
+  contextFile?: { file: string; objective: string };
+  /** A file the harness must write; the worker returns its parsed contents as the turn's output. */
+  output?: { kind: "json-file"; file: string; maxBytes: number };
+  activity: "full" | "intent-only" | "progress-only";
+}
+
+/** Run-scoped tool endpoints as v1 leases carry them (`AgentToolAccess`). */
+export interface LeaseToolUrls {
+  openChangeUrl?: string | null;
+  imageUrl?: string | null;
+  planningUrl?: string | null;
+}
+
+const PLANNING_CONTEXT_OBJECTIVE =
+  "Read {path} for the current project snapshot and conversation. Respond to the latest user message. Use the planning tools for live context, board changes, and panel focus. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
+const BREAKOUT_CONTEXT_OBJECTIVE =
+  "Read {path} for the breakout problem, link back to the PM thread and the shared project snapshot. Respond to the latest user message. You may read context, capture rough notes, focus the panel and propose new tickets; plan, refinement, board updates and worker starts are refused in a breakout. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
+const DESIGN_CONTEXT_OBJECTIVE =
+  "Read {path} for the stage brief, output contract, prior artifacts and feedback. Produce this stage in design-artifact.json.";
+
+const TOOL_URL: Record<ToolGrantId, keyof LeaseToolUrls> = {
+  "pr.open": "openChangeUrl",
+  "image.add": "imageUrl",
+  "planning.context": "planningUrl",
+  "planning.focus": "planningUrl",
+  "planning.action": "planningUrl",
+  "planning.plan": "planningUrl",
+  "planning.refine": "planningUrl",
+  "planning.note": "planningUrl",
+};
+
+const SURFACE_LEASES: Record<ChatSurface, Omit<LeaseChat, "toolGrants" | "promptParts"> & { tools: ToolGrantId[]; promptParts: PromptPartId[] }> = {
+  workstream: {
+    surface: "workstream",
+    promptParts: ["rules.worktree", "design.handoff", "tool.pr", "tool.image"],
+    tools: ["pr.open", "image.add"],
+    workspace: "git-worktree",
+    activity: "full",
+  },
+  planning: {
+    surface: "planning",
+    promptParts: ["role.pm", "tool.planning.pm"],
+    tools: ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note"],
+    workspace: "scratch",
+    contextFile: { file: "project-context.txt", objective: PLANNING_CONTEXT_OBJECTIVE },
+    activity: "intent-only",
+  },
+  breakout: {
+    surface: "breakout",
+    promptParts: ["role.breakout", "tool.planning.breakout"],
+    tools: ["planning.context", "planning.focus", "planning.action", "planning.note"],
+    workspace: "scratch",
+    contextFile: { file: "project-context.txt", objective: BREAKOUT_CONTEXT_OBJECTIVE },
+    activity: "intent-only",
+  },
+  design: {
+    surface: "design",
+    promptParts: ["role.design"],
+    tools: [],
+    workspace: "scratch",
+    contextFile: { file: "design-context.txt", objective: DESIGN_CONTEXT_OBJECTIVE },
+    output: { kind: "json-file", file: "design-artifact.json", maxBytes: 3 * 1024 * 1024 },
+    activity: "progress-only",
+  },
+};
+
+/**
+ * The `chat` block of a lease for one surface.
+ *
+ * A tool is granted only when the run has an endpoint for it, so a repository
+ * without a review remote gets no `pr.open`.
+ */
+export function leaseChat(surface: ChatSurface, options: { conflictFix?: boolean; tools?: LeaseToolUrls | null } = {}): LeaseChat {
+  const { tools: grantable, promptParts, ...rest } = SURFACE_LEASES[surface];
+  const parts: PromptPartId[] =
+    surface === "workstream" && options.conflictFix
+      ? ["rules.worktree", "rules.conflict-fix", ...promptParts.slice(1)]
+      : [...promptParts];
+  const toolGrants = grantable.flatMap((id) => {
+    const url = options.tools?.[TOOL_URL[id]];
+    return url ? [{ id, url }] : [];
+  });
+  return { ...rest, promptParts: parts, toolGrants };
+}
+
+export function surfaceForPurpose(purpose: LeasePurpose | undefined): ChatSurface {
+  return purpose ?? "workstream";
+}
+
+export function purposeForSurface(surface: ChatSurface): LeasePurpose | undefined {
+  return surface === "workstream" ? undefined : surface;
+}
+
+/** A lease's `chat`, derived from v1 fields when the control plane predates protocol v2. */
+export function chatForLease(lease: {
+  chat?: LeaseChat;
+  purpose?: LeasePurpose;
+  conflictFix?: boolean;
+  tools?: LeaseToolUrls | null;
+}): LeaseChat {
+  return lease.chat ?? leaseChat(surfaceForPurpose(lease.purpose), { conflictFix: lease.conflictFix, tools: lease.tools });
+}
+
+export type LeaseMessageKind = "heartbeat" | "event" | "complete";
+
+const LEGACY_PREFIX: Record<ChatSurface, string> = { workstream: "", planning: "planning.", breakout: "planning.", design: "design." };
+
+/** The `type` (and, for v2, `surface`) a worker puts on a lease message for a control plane speaking `protocol`. */
+export function leaseMessageHeader(kind: LeaseMessageKind, surface: ChatSurface, protocol: number): { type: string; surface?: ChatSurface } {
+  return protocol >= 2 ? { type: kind, surface } : { type: `${LEGACY_PREFIX[surface]}${kind}` };
+}
+
+/**
+ * Read a lease message in either protocol.
+ *
+ * A v1 prefix fixes the surface family (`planning.*` covers planning and
+ * breakout, which share one turn store); an unprefixed message names its
+ * surface, and one without a surface is a v1 workstream message. Returns null
+ * for messages that are not about a lease, and `surface: null` for a surface
+ * this control plane does not know.
+ */
+export function readLeaseMessage(msg: { type?: unknown; surface?: unknown }): { kind: LeaseMessageKind; surface: ChatSurface | null; protocol: 1 | 2 } | null {
+  const match = /^(?:(planning|design)\.)?(heartbeat|event|complete)$/.exec(String(msg.type ?? ""));
+  if (!match) return null;
+  const kind = match[2] as LeaseMessageKind;
+  if (match[1]) return { kind, surface: match[1] as ChatSurface, protocol: 1 };
+  if (msg.surface === undefined) return { kind, surface: "workstream", protocol: 1 };
+  const surface = ["workstream", "planning", "breakout", "design"].includes(String(msg.surface)) ? (msg.surface as ChatSurface) : null;
+  return { kind, surface, protocol: 2 };
+}

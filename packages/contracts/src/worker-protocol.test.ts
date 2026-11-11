@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { chatForLease, leaseChat, leaseMessageHeader, readLeaseMessage } from "./worker-protocol";
+
+test("a workstream lease grants only the tools it has an endpoint for", () => {
+  const chat = leaseChat("workstream", { tools: { openChangeUrl: null, imageUrl: "http://api/image" } });
+  assert.deepEqual(chat.toolGrants, [{ id: "image.add", url: "http://api/image" }]);
+  assert.deepEqual(chat.promptParts, ["rules.worktree", "design.handoff", "tool.pr", "tool.image"]);
+  assert.equal(chat.workspace, "git-worktree");
+  assert.equal(chat.contextFile, undefined);
+  assert.equal(chat.output, undefined);
+});
+
+test("a conflict-fix run adds its rules right after the worktree rules", () => {
+  assert.deepEqual(leaseChat("workstream", { conflictFix: true }).promptParts, [
+    "rules.worktree",
+    "rules.conflict-fix",
+    "design.handoff",
+    "tool.pr",
+    "tool.image",
+  ]);
+  assert.deepEqual(leaseChat("design", { conflictFix: true }).promptParts, ["role.design"]);
+});
+
+test("a breakout is not granted plan or refine; the PM is", () => {
+  const tools = { openChangeUrl: null, imageUrl: "", planningUrl: "http://api/planning/tools" };
+  const ids = (surface: "planning" | "breakout") => leaseChat(surface, { tools }).toolGrants.map((grant) => grant.id);
+  assert.deepEqual(ids("planning"), ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note"]);
+  assert.deepEqual(ids("breakout"), ["planning.context", "planning.focus", "planning.action", "planning.note"]);
+  assert.equal(leaseChat("planning", { tools }).contextFile?.file, "project-context.txt");
+});
+
+test("design declares its context and output files and has no tools", () => {
+  const chat = leaseChat("design");
+  assert.deepEqual(chat.toolGrants, []);
+  assert.equal(chat.contextFile?.file, "design-context.txt");
+  assert.deepEqual(chat.output, { kind: "json-file", file: "design-artifact.json", maxBytes: 3 * 1024 * 1024 });
+});
+
+test("a v1 lease without chat derives the same chat a v2 control plane sends", () => {
+  const tools = { openChangeUrl: "http://api/pr", imageUrl: "http://api/image", token: "t" };
+  assert.deepEqual(chatForLease({ tools, conflictFix: true }), leaseChat("workstream", { tools, conflictFix: true }));
+  assert.deepEqual(chatForLease({ purpose: "breakout", tools }), leaseChat("breakout", { tools }));
+  const sent = leaseChat("planning");
+  assert.equal(chatForLease({ purpose: "design", chat: sent }), sent);
+});
+
+test("lease message headers follow the control plane's protocol", () => {
+  assert.deepEqual(leaseMessageHeader("event", "breakout", 1), { type: "planning.event" });
+  assert.deepEqual(leaseMessageHeader("complete", "design", 1), { type: "design.complete" });
+  assert.deepEqual(leaseMessageHeader("heartbeat", "workstream", 1), { type: "heartbeat" });
+  assert.deepEqual(leaseMessageHeader("event", "breakout", 2), { type: "event", surface: "breakout" });
+});
+
+test("lease messages of both protocols read back to one kind and surface", () => {
+  assert.deepEqual(readLeaseMessage({ type: "heartbeat" }), { kind: "heartbeat", surface: "workstream", protocol: 1 });
+  assert.deepEqual(readLeaseMessage({ type: "planning.event" }), { kind: "event", surface: "planning", protocol: 1 });
+  assert.deepEqual(readLeaseMessage({ type: "design.complete" }), { kind: "complete", surface: "design", protocol: 1 });
+  assert.deepEqual(readLeaseMessage({ type: "complete", surface: "design" }), { kind: "complete", surface: "design", protocol: 2 });
+  assert.deepEqual(readLeaseMessage({ type: "event", surface: "nope" }), { kind: "event", surface: null, protocol: 2 });
+  assert.equal(readLeaseMessage({ type: "hello" }), null);
+  assert.equal(readLeaseMessage({ type: "planning.hello" }), null);
+});

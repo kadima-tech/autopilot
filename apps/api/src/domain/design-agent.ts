@@ -1,9 +1,10 @@
 import path from "node:path";
-import { CHAT_AGENT_STREAM_TYPES, projectAllowsHarness, projectHarnessAccount, projectHarnessPolicy, type ChatStoredEvent, type ControlToWorker, type WorkerToControl } from "@autopilot/contracts";
+import { CHAT_AGENT_STREAM_TYPES, projectAllowsHarness, projectHarnessAccount, projectHarnessPolicy, type ChatStoredEvent, type ControlToWorker, type WorkerToControl, leaseChat } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { resolveHarnessAccount } from "./chat/harness-resolver";
 import { HARNESS_SPECS } from "./chat/specs";
 import { newId } from "./ids";
+import { StaleLeaseError } from "./lease-fence";
 import { profilePayload } from "./harness-profiles";
 import { runDesignStage, type DesignStageExecution, type DesignStageRequest } from "./design-review";
 import type { EventStore } from "./store";
@@ -61,7 +62,7 @@ export class DesignAgentService {
         const { profile } = account;
         this.changed();
         return {
-          type: "lease", purpose: "design", runId: job.id, workstreamId: job.review_id,
+          type: "lease", purpose: "design", chat: leaseChat("design"), runId: job.id, workstreamId: job.review_id,
           leaseId, epoch: Number(claimed.epoch), adapter: job.harness, model: String(object(job.request).model ?? ""),
           profile, resumeSessionId: null,
           task: { title: `Design: ${job.stage}`, objective: object(job.request).objective, risk: "low" },
@@ -80,7 +81,7 @@ export class DesignAgentService {
     await this.db.tx(async db => {
       const job = await db.one<Row>(`select * from design_executions where id=$1 and runtime_id=$2 and lease_id=$3
         and epoch=$4 and status='running' and expires_at>now() for update`, [msg.runId, runtimeId, msg.leaseId, msg.epoch]);
-      if (!job) throw new Error("Stale design lease");
+      if (!job) throw new StaleLeaseError("Stale design lease");
       await db.rows(`update design_executions set expires_at=now()+interval '60 seconds' where id=$1`, [job.id]);
       if (msg.type === "design.heartbeat") return;
       if (msg.type === "design.event") {
