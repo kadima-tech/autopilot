@@ -42,6 +42,9 @@ export function handlePlanningComposerKey(
 export interface PlanningReplyRequest {
   text: string;
   requestId: string;
+  /** Per-turn harness and model override; absent means the project setting. */
+  adapter?: string;
+  model?: string;
 }
 
 export type PlanningReplyResult =
@@ -66,6 +69,8 @@ export async function sendPlanningReply({
   createRequestId,
   resolveConversation,
   post,
+  adapter,
+  model,
 }: {
   text: string;
   busy: boolean;
@@ -75,6 +80,8 @@ export async function sendPlanningReply({
   createRequestId: () => string;
   resolveConversation: () => Promise<string>;
   post: (conversationId: string, body: PlanningReplyRequest) => Promise<unknown>;
+  adapter?: string;
+  model?: string;
 }): Promise<PlanningReplyResult> {
   const trimmed = text.trim();
   if (!trimmed || busy || active || inFlight.current) return { status: "ignored" };
@@ -84,7 +91,12 @@ export async function sendPlanningReply({
     const conversationId = await resolveConversation();
     requestKey.current ??= createRequestId();
     const requestId = requestKey.current;
-    await post(conversationId, { text: trimmed, requestId });
+    await post(conversationId, {
+      text: trimmed,
+      requestId,
+      ...(adapter?.trim() ? { adapter: adapter.trim() } : {}),
+      ...(model?.trim() ? { model: model.trim() } : {}),
+    });
     requestKey.current = null;
     return { status: "sent", conversationId, requestId };
   } catch (error) {

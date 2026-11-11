@@ -172,7 +172,7 @@ export interface PlanningEvent { seq: number; turnId: string | null; type: strin
 export interface PlanningActor { kind: "mcp" | "system"; id: string; name: string }
 /** A superseded proposal is retained for audit, but is never live or approvable. */
 export interface PlanningAction { id: string; conversationId: string; action: PlanningActionInput; reason: string; status: "pending" | "applying" | "applied" | "failed" | "dismissed" | "superseded"; result: Record<string, any> | null; createdAt: string; actor?: PlanningActor | null }
-export interface PlanningTurn { id: string; status: "queued" | "running" | "completed" | "failed" | "cancelled"; adapter: string; error: string | null }
+export interface PlanningTurn { id: string; status: "queued" | "running" | "completed" | "failed" | "cancelled"; adapter: string; /** Model this turn was recorded with. */ model: string; error: string | null }
 export interface PlanningPlan { body: string; revision: number; updatedAt: string }
 export interface PlanningDetail { plan: PlanningPlan | null; conversation: PlanningConversation; events: PlanningEvent[]; hasMoreEvents?: boolean; actions: PlanningAction[]; refinements: NoteRefinementSession[]; turn: PlanningTurn | null; settings: PlanningSettings }
 
