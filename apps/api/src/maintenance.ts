@@ -34,6 +34,8 @@ const DATA_DIR = path.resolve(
 
 async function main(): Promise<void> {
   process.env.AUTOPILOT_DB_LOG ??= "1";
+  // openDb reads DATA_DIR itself and resolves it against the cwd (apps/api).
+  process.env.DATA_DIR = DATA_DIR;
   configureAttachmentStore(DATA_DIR);
   console.log(`[maintenance] data dir ${DATA_DIR}`);
 

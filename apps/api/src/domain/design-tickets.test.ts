@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { DEFAULT_DESIGN_PACK_ID, PROJECT_TASK_STATUSES, parseCommand } from "@autopilot/contracts";
 import type { Db } from "../db";
-import { MIGRATIONS, SCHEMA } from "../db/schema";
 import { CommandService } from "./commands";
 import {
   clearDesignTicket,
@@ -16,27 +14,7 @@ import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
 import { EventStore } from "./store";
 import { DesignAgentService } from "./design-agent";
 import { loadDesignReviewView } from "./design-review";
-
-async function makeDb(): Promise<{ db: Db; client: PGlite }> {
-  const client = new PGlite();
-  await client.waitReady;
-  const db = {
-    rows: async <T>(sql: string, params: unknown[] = []) =>
-      (await client.query(sql, params as any[])).rows as T[],
-    one: async <T>(sql: string, params: unknown[] = []) => {
-      const rows = (await client.query(sql, params as any[])).rows as T[];
-      return rows[0] ?? null;
-    },
-    exec: async (sql: string) => {
-      await client.exec(sql);
-    },
-    tx: async <T>(fn: (inner: Db) => Promise<T>) => fn(db as Db),
-    close: async () => {},
-  } as Db;
-  await db.exec(SCHEMA);
-  for (const migration of MIGRATIONS) await db.exec(migration);
-  return { db, client };
-}
+import { openMemoryDb } from "../db/testing";
 
 async function seedProject(db: Db): Promise<void> {
   await db.rows(
@@ -97,8 +75,8 @@ async function designTicketFor(db: Db, featureId: string): Promise<any> {
 }
 
 test("Needs design creates exactly one linked design ticket with intent and mode", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seedProject(db);
   const commands = service(db);
 
@@ -146,8 +124,8 @@ test("Needs design creates exactly one linked design ticket with intent and mode
 });
 
 test("a feature is blocked by an unapproved design and approved designs stop blocking", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seedProject(db);
   const commands = service(db);
 
@@ -188,8 +166,8 @@ test("a feature is blocked by an unapproved design and approved designs stop blo
 });
 
 test("clearing Needs design before work starts leaves no orphan", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seedProject(db);
   const commands = service(db);
   const featureId = await createFeature(commands);
@@ -206,8 +184,8 @@ test("clearing Needs design before work starts leaves no orphan", async (t) => {
 });
 
 test("clearing Needs design after work starts is refused instead of deleting history", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seedProject(db);
   const commands = service(db);
   const featureId = await createFeature(commands);
@@ -228,8 +206,8 @@ test("clearing Needs design after work starts is refused instead of deleting his
 });
 
 test("moving a design ticket starts design and never creates engineering work", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seedProject(db);
   const commands = service(db);
   const featureId = await createFeature(commands);
@@ -260,8 +238,8 @@ test("moving a design ticket starts design and never creates engineering work", 
 });
 
 test("start pauses at G1/G2/G3, pinning hands the spec to the linked feature, and no worker starts", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seedProject(db);
   const commands = service(db);
   const featureId = await createFeature(commands);
@@ -344,8 +322,8 @@ test("start pauses at G1/G2/G3, pinning hands the spec to the linked feature, an
 });
 
 test("new-feature and iteration intents compile different brief, critique and spec artifacts", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seedProject(db);
   const commands = service(db);
 
@@ -431,8 +409,8 @@ test("new-feature and iteration intents compile different brief, critique and sp
 });
 
 test("legacy project-level reviews are migrated to design tickets instead of stranded", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seedProject(db);
   await db.rows(
     `insert into project_tasks (id, project_id, title, objective, status, sort_order)
@@ -526,8 +504,8 @@ function runtimeArtifact(stage: string, body = "# A real design output") {
 }
 
 async function agentSetup(t: any, settings: Record<string, unknown> = {}) {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seedProject(db);
   const commands = service(db);
   const agent = new DesignAgentService(db, new EventStore(db), ".data/test-design");

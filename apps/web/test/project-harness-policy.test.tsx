@@ -170,27 +170,32 @@ test("the project harness policy distinguishes unrestricted from an empty assign
     allowedHarnesses: null,
     defaultHarness: null,
     harnessAccounts: {},
+    harnessModels: {},
   });
   assert.deepEqual(projectHarnessPolicy({}), {
     allowedHarnesses: null,
     defaultHarness: null,
     harnessAccounts: {},
+    harnessModels: {},
   });
   assert.deepEqual(projectHarnessPolicy({ allowedHarnesses: [] }), {
     allowedHarnesses: [],
     defaultHarness: null,
     harnessAccounts: {},
+    harnessModels: {},
   });
   assert.deepEqual(projectHarnessPolicy({ allowedHarnesses: ["claude", "claude", " codex "] }), {
     allowedHarnesses: ["claude", "codex"],
     defaultHarness: null,
     harnessAccounts: {},
+    harnessModels: {},
   });
   // Older clients wrote `harnesses`; it is read but saved canonically.
   assert.deepEqual(projectHarnessPolicy({ harnesses: ["opencode"], defaultAdapter: "opencode" }), {
     allowedHarnesses: ["opencode"],
     defaultHarness: "opencode",
     harnessAccounts: {},
+    harnessModels: {},
   });
 
   const unrestricted = projectHarnessPolicy({});

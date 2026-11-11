@@ -1,5 +1,4 @@
 import { execFile } from "node:child_process";
-import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import {
   emptyHarnessModelCatalog,
@@ -8,9 +7,12 @@ import {
   type HarnessModel,
   type HarnessModelCatalog,
 } from "@autopilot/contracts";
-import { claudeCredentialBlob } from "./claude-credentials";
+import { readClaudeOAuth } from "./claude-credentials";
+import { readCodexAuth, type CodexAuth } from "./codex-credentials";
 import { harnessBinary } from "./harnesses";
 import { recordVerifiedBinaries } from "./harnesses";
+import { fetchJson, type FetchJsonResult } from "./util/http";
+import { readJsonFile } from "./util/json";
 
 /**
  * Live model discovery.
@@ -40,11 +42,7 @@ interface CommandResult {
   stderr: string;
 }
 
-interface JsonResult {
-  status: number;
-  body: unknown;
-  error: string | null;
-}
+type JsonResult = Pick<FetchJsonResult, "status" | "body" | "error">;
 
 export interface ModelProbeDeps {
   run: (binary: string, args: string[], env: NodeJS.ProcessEnv) => Promise<CommandResult>;
@@ -75,48 +73,9 @@ function runCommand(binary: string, args: string[], env: NodeJS.ProcessEnv): Pro
   });
 }
 
-async function fetchJson(url: string, headers: Record<string, string>): Promise<JsonResult> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
-  try {
-    const response = await fetch(url, { headers, signal: controller.signal });
-    const raw = await response.text();
-    let body: unknown = null;
-    try {
-      body = raw ? (JSON.parse(raw) as unknown) : null;
-    } catch {
-      body = null;
-    }
-    return {
-      status: response.status,
-      body,
-      error: response.ok ? null : `HTTP ${response.status}`,
-    };
-  } catch (err) {
-    const aborted = err instanceof Error && err.name === "AbortError";
-    return {
-      status: 0,
-      body: null,
-      error: aborted ? `request timed out after ${PROBE_TIMEOUT_MS}ms` : "network request failed",
-    };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function readJsonFile(file: string): Promise<unknown> {
-  try {
-    const info = await stat(file);
-    if (!info.isFile() || info.size > 2 * 1024 * 1024) return null;
-    return JSON.parse(await readFile(file, "utf8")) as unknown;
-  } catch {
-    return null;
-  }
-}
-
 const DEFAULT_DEPS: ModelProbeDeps = {
   run: runCommand,
-  fetchJson,
+  fetchJson: (url, headers) => fetchJson(url, headers, { timeoutMs: PROBE_TIMEOUT_MS, sanitizeNetworkErrors: true }),
   readJson: readJsonFile,
 };
 
@@ -302,47 +261,16 @@ function sanitizeDetail(text: string, fallback: string): string {
   return safe || fallback;
 }
 
-interface ClaudeCredentials {
-  accessToken: string | null;
-  apiKey: string | null;
-}
-
-async function claudeCredentials(configPath: string | null): Promise<ClaudeCredentials> {
+async function claudeCredentials(configPath: string | null): Promise<{ accessToken: string | null; apiKey: string | null }> {
   const apiKey = process.env.ANTHROPIC_API_KEY?.trim() || null;
   const dir = configPath || path.join(process.env.HOME ?? "", ".claude");
-  let accessToken: string | null = null;
-  const blob = await claudeCredentialBlob(dir);
-  if (blob) {
-    try {
-      const root = JSON.parse(blob) as Record<string, unknown>;
-      const oauth = root.claudeAiOauth as Record<string, unknown> | undefined;
-      if (typeof oauth?.accessToken === "string" && oauth.accessToken.trim()) accessToken = oauth.accessToken.trim();
-    } catch {
-      accessToken = null;
-    }
-  }
-  return { accessToken, apiKey };
+  const oauth = await readClaudeOAuth(dir);
+  return { accessToken: oauth?.accessToken ?? null, apiKey };
 }
 
-interface CodexCredentials {
-  accessToken: string | null;
-  accountId: string | null;
-  apiKey: string | null;
-}
-
-async function codexCredentials(configPath: string | null, deps: ModelProbeDeps): Promise<CodexCredentials> {
+function codexCredentials(configPath: string | null, deps: ModelProbeDeps): Promise<CodexAuth> {
   const dir = configPath || path.join(process.env.HOME ?? "", ".codex");
-  const raw = await deps.readJson(path.join(dir, "auth.json"));
-  const root = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  const tokens = root.tokens && typeof root.tokens === "object" ? (root.tokens as Record<string, unknown>) : {};
-  return {
-    accessToken: typeof tokens.access_token === "string" ? tokens.access_token : null,
-    accountId: typeof tokens.account_id === "string" ? tokens.account_id : null,
-    apiKey:
-      (typeof root.OPENAI_API_KEY === "string" ? root.OPENAI_API_KEY : null) ??
-      process.env.OPENAI_API_KEY?.trim() ??
-      null,
-  };
+  return readCodexAuth(dir, { readJson: deps.readJson, envApiKeyFallback: true });
 }
 
 async function probeClaude(configPath: string | null, deps: ModelProbeDeps): Promise<HarnessModelCatalog> {

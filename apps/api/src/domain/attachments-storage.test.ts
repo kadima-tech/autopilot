@@ -3,9 +3,6 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { PGlite } from "@electric-sql/pglite";
-import type { Db } from "../db";
-import { MIGRATIONS, SCHEMA, splitSchema } from "../db/schema";
 import {
   attachmentBlobPath,
   backfillAttachmentBlobs,
@@ -14,28 +11,7 @@ import {
   prepareAttachments,
   readAttachment,
 } from "./attachments";
-
-async function makeDb(): Promise<{ db: Db; client: PGlite }> {
-  const client = new PGlite();
-  await client.waitReady;
-  const db = {
-    rows: async <T>(sql: string, params: unknown[] = []) => (await client.query(sql, params as any[])).rows as T[],
-    one: async <T>(sql: string, params: unknown[] = []) => {
-      const rows = (await client.query(sql, params as any[])).rows as T[];
-      return rows[0] ?? null;
-    },
-    exec: async (sql: string) => {
-      await client.exec(sql);
-    },
-    tx: async <T>(fn: (inner: Db) => Promise<T>) => fn(db as Db),
-    close: async () => {},
-  } as Db;
-  const schema = splitSchema(SCHEMA);
-  await db.exec(schema.tables);
-  for (const migration of MIGRATIONS) await db.exec(migration);
-  if (schema.indexes) await db.exec(schema.indexes);
-  return { db, client };
-}
+import { openMemoryDb } from "../db/testing";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
@@ -47,7 +23,7 @@ const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwA
 test("an attachment is stored as a file, not a database column", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "autopilot-attach-"));
   configureAttachmentStore(dir);
-  const { db } = await makeDb();
+  const db = await openMemoryDb();
   await db.exec(`
     insert into projects (id, name, slug) values ('p1','P','p');
     insert into workstreams (id, project_id, title, branch) values ('ws1','p1','W','agent/w');
@@ -75,7 +51,7 @@ test("an attachment is stored as a file, not a database column", async () => {
 test("identical images share one file", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "autopilot-attach-"));
   configureAttachmentStore(dir);
-  const { db } = await makeDb();
+  const db = await openMemoryDb();
   await db.exec(`
     insert into projects (id, name, slug) values ('p1','P','p');
     insert into workstreams (id, project_id, title, branch) values ('ws1','p1','W','agent/w');
@@ -96,7 +72,7 @@ test("identical images share one file", async () => {
 test("legacy base64 rows are backfilled and keep serving", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "autopilot-attach-"));
   configureAttachmentStore(dir);
-  const { db } = await makeDb();
+  const db = await openMemoryDb();
   await db.exec(`
     insert into projects (id, name, slug) values ('p1','P','p');
     insert into workstreams (id, project_id, title, branch) values ('ws1','p1','W','agent/w');

@@ -450,11 +450,6 @@ export function setting(ctx: AdapterContext, key: string): string | undefined {
   return String(value);
 }
 
-export function flagSetting(ctx: AdapterContext, key: string): boolean {
-  const value = ctx.profile?.settings?.[key];
-  return value === true || value === "true";
-}
-
 /** Split a comma-separated settings value into a list. */
 export function listSetting(ctx: AdapterContext, key: string): string[] {
   const value = setting(ctx, key);

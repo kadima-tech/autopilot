@@ -6,6 +6,7 @@ import {
   type ProjectTaskSummary,
   type ProjectTaskView,
   type ProjectView,
+  type Risk,
 } from "@autopilot/contracts";
 import { postCommand } from "../lib/api";
 import { readyHarnesses, store, type UiState } from "../lib/store";
@@ -62,7 +63,7 @@ export function NewTaskDialog({
   const seededObjective =
     projectTask && "objective" in projectTask ? projectTask.objective : "";
   const [objective, setObjective] = useState(seededObjective);
-  const [risk, setRisk] = useState("low");
+  const [risk, setRisk] = useState<Risk>("low");
   // Respect the project filters: when the user has focused on two
   // organisations, "New task" should not silently default to a hidden one. An
   // explicitly selected project still wins: the projects page can open the
@@ -216,7 +217,7 @@ export function NewTaskDialog({
           <div className="field-row">
             <div className="field">
               <label htmlFor="task-risk">Risk</label>
-              <select id="task-risk" value={risk} onChange={(e) => setRisk(e.target.value)}>
+              <select id="task-risk" value={risk} onChange={(e) => setRisk(e.target.value as Risk)}>
                 <option value="low">Low</option>
                 <option value="medium">Medium</option>
                 <option value="high">High — requires approval</option>

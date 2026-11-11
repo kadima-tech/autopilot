@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { parseCommand } from "@autopilot/contracts";
 import type { Db } from "../db";
-import { MIGRATIONS, SCHEMA } from "../db/schema";
+import { openMemoryDb } from "../db/testing";
 import { CommandService, projectRepositoryInputs, repositoryNameFromRemote } from "./commands";
 import type { CommandResult } from "./commands";
 import { listProjectViews } from "./views";
@@ -223,32 +222,7 @@ test("a repository name is derived from both https and ssh remotes", () => {
 
 /** A booted in-memory database for the command-level project tests. */
 async function testDb(): Promise<Db> {
-  const client = new PGlite();
-  await client.waitReady;
-  await client.exec(SCHEMA);
-  for (const migration of MIGRATIONS) await client.exec(migration);
-
-  const db: Db = {
-    rows: async <T>(sql: string, params: unknown[] = []) =>
-      (await client.query<T>(sql, params as any[])).rows,
-    one: async <T>(sql: string, params: unknown[] = []) =>
-      (await client.query<T>(sql, params as any[])).rows[0] ?? null,
-    exec: async (sql: string) => {
-      await client.exec(sql);
-    },
-    tx: async <T>(fn: (tx: Db) => Promise<T>) => {
-      await client.exec("BEGIN");
-      try {
-        const result = await fn(db);
-        await client.exec("COMMIT");
-        return result;
-      } catch (err) {
-        await client.exec("ROLLBACK");
-        throw err;
-      }
-    },
-    close: () => client.close(),
-  };
+  const db = await openMemoryDb();
   return db;
 }
 
