@@ -122,6 +122,10 @@ create table if not exists project_tasks (
   -- stored so a two-way sync can tell which side changed since the last pass.
   sync_state        jsonb not null default '{}'::jsonb,
   last_synced_at    timestamptz,
+  -- Display state for an imported ticket the viewer does not want on the
+  -- board. It is deliberately outside status and outside the sync snapshot:
+  -- a later import/update of the same issue must not rewrite or clear it.
+  ignored_at        timestamptz,
   created_at        timestamptz not null default now(),
   updated_at        timestamptz not null default now()
 );
@@ -753,6 +757,9 @@ export const MIGRATIONS: string[] = [
   `alter table project_tasks add column if not exists assignee_email text`,
   `alter table project_tasks add column if not exists sync_state jsonb not null default '{}'::jsonb`,
   `alter table project_tasks add column if not exists last_synced_at timestamptz`,
+  // Ignoring is display state, so it lives outside status and the sync
+  // snapshot. A sync that pulls the same issue leaves this column alone.
+  `alter table project_tasks add column if not exists ignored_at timestamptz`,
   `create index if not exists project_tasks_assignee_idx on project_tasks (assignee_id)`,
   // Integrations are project-scoped. They were introduced after the first
   // planning board, so an install that already has data needs the table too.

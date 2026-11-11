@@ -1145,6 +1145,18 @@ export const CommandPayloads = {
     assigneeEmail: z.string().nullable().optional(),
   }),
   /**
+   * Hide an imported ticket from the board's default view.
+   *
+   * This is display state, never a workflow state: it does not change status,
+   * cancel or delete the ticket, or touch the external issue. Local tickets
+   * have no external origin to ignore, so the server rejects them.
+   */
+  "projectTask.ignore": z.object({
+    taskId: Id,
+    /** True hides the ticket by default; false restores it. */
+    ignored: z.boolean().default(true),
+  }),
+  /**
    * Move/reorder a task on the board.
    *
    * `taskIds` is the complete destination column order, exactly like
@@ -1741,6 +1753,14 @@ export interface ProjectTaskView {
    * from the design review; approving the design clears it with no extra write.
    */
   designBlock: ProjectTaskDesignBlock | null;
+  /**
+   * Display state: an imported ticket the viewer has ignored.
+   *
+   * Ignoring never changes the workflow status or the external issue. The board
+   * hides these by default and offers a filter to reveal them; only a task with
+   * an external source can carry this flag.
+   */
+  ignored: boolean;
   /** Present only on a design ticket. */
   design: ProjectTaskDesignView | null;
   /** Present on the implementation ticket once G3 pins a spec. */

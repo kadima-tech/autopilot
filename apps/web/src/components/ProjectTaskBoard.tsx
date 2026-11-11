@@ -9,7 +9,7 @@ import {
   type ProjectTaskView,
   type WorkstreamStatus,
 } from "@autopilot/contracts";
-import { store, filterProjectTasks, BOARD_SCOPES, BOARD_SCOPE_LABELS, type BoardScope, type UiState } from "../lib/store";
+import { store, filterProjectTasks, isTaskIgnorable, BOARD_SCOPES, BOARD_SCOPE_LABELS, type BoardScope, type UiState } from "../lib/store";
 import { BOARD_TASK_MIME, draggedTaskId, isBoardTaskTransfer, type BoardTaskTransfer } from "../lib/boardDrag";
 import { ImageGallery } from "./ImageGallery";
 import { GithubReconnect } from "./GithubReconnect";
@@ -132,6 +132,7 @@ function ProjectTaskCard({
   onMoveUp,
   onMoveDown,
   onMoveStatus,
+  onToggleIgnored,
 }: {
   state: UiState;
   task: ProjectTaskSummary;
@@ -148,6 +149,7 @@ function ProjectTaskCard({
   onMoveUp: () => void;
   onMoveDown: () => void;
   onMoveStatus: (direction: -1 | 1) => void;
+  onToggleIgnored: () => void;
 }) {
   const index = columnTasks.findIndex((item) => item.id === task.id);
   const images = cardImages(task);
@@ -157,6 +159,8 @@ function ProjectTaskCard({
   const previous = columnIndex > 0 ? COLUMNS[columnIndex - 1] : null;
   const next = columnIndex >= 0 ? COLUMNS[columnIndex + 1] : null;
   const blockedLabel = task.designBlock ? blockedByLabel(task.designBlock) : null;
+  const canIgnore = isTaskIgnorable(task);
+  const ignoredLabel = canIgnore && task.ignored ? `Ignored · ${sourceLabel(task)}` : null;
   const [githubReconnectOpen, setGithubReconnectOpen] = useState(false);
   const githubIntegration =
     state.projects
@@ -186,6 +190,7 @@ function ProjectTaskCard({
       data-drop-target={dropTarget}
       data-compact={compact}
       data-blocked={task.designBlock ? "true" : "false"}
+      data-ignored={canIgnore && task.ignored ? "true" : "false"}
       onClick={onOpen}
       onKeyDown={(event) => {
         // Buttons inside the card handle their own keys. Without this guard
@@ -290,6 +295,16 @@ function ProjectTaskCard({
         </button>
       ) : null}
 
+      {ignoredLabel ? (
+        <div className="board-card-ignored" role="status">
+          <I.IconEyeOff size={10} />
+          <span className="board-card-ignored-text">
+            <strong>Ignored</strong>
+            <span>{sourceLabel(task)}</span>
+          </span>
+        </div>
+      ) : null}
+
       <div className="board-card-meta">
         <span>{projectName(state, task.projectId)}</span>
         {task.kind === "design" ? <span className="tag board-kind design">Design</span> : null}
@@ -330,6 +345,31 @@ function ProjectTaskCard({
             Platform
           </span>
         )}
+        {canIgnore ? (
+          <button
+            type="button"
+            className="board-card-ignore"
+            data-active={task.ignored}
+            aria-pressed={task.ignored}
+            aria-label={
+              task.ignored
+                ? `Restore ignored external ticket ${task.title} from ${sourceLabel(task)}`
+                : `Ignore external ticket ${task.title} from ${sourceLabel(task)}`
+            }
+            title={
+              task.ignored
+                ? "Bring this external ticket back to the default board"
+                : "Hide this external ticket by default without cancelling or changing it"
+            }
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleIgnored();
+            }}
+          >
+            {task.ignored ? <I.IconRestore size={10} /> : <I.IconEyeOff size={10} />}
+            {task.ignored ? "Restore" : "Ignore"}
+          </button>
+        ) : null}
         {task.assignee ? (
           <span
             className="board-assignee"
@@ -475,34 +515,42 @@ export function ProjectTaskBoard({
   const scope: BoardScope = filters.scope ?? "all";
   const viewer = filters.viewer ?? null;
   // The unfiltered-by-scope list is the base for the hidden count. The board
-  // must never make a card disappear without saying how many it hid.
+  // must never make a card disappear without saying how many it hid, and both
+  // revealable categories are shown here so neither count depends on a toggle.
   const baseTasks = filterProjectTasks(state.projectTasks, state.projects, {
     ...filters,
     showDesignBlocked: true,
+    showIgnored: true,
     scope: "all",
   });
-  // Design blocks are shown here so the blocked count and the scope count are
-  // independent of the blocked-by-design toggle.
-  const scopedDesignShown = filterProjectTasks(state.projectTasks, state.projects, {
+  // Design blocks and ignored tickets are shown here so their counts and the
+  // scope count are independent of the two reveal toggles.
+  const scopedRevealableShown = filterProjectTasks(state.projectTasks, state.projects, {
     ...filters,
     showDesignBlocked: true,
+    showIgnored: true,
   });
   const tasks = filterProjectTasks(state.projectTasks, state.projects, filters);
-  const blockedCount = scopedDesignShown.filter((task) => task.designBlock).length;
+  const blockedCount = scopedRevealableShown.filter((task) => task.designBlock).length;
+  const ignoredCount = scopedRevealableShown.filter(
+    (task) => task.ignored && isTaskIgnorable(task),
+  ).length;
   const hiddenBlockedCount = filters.showDesignBlocked ? 0 : blockedCount;
-  const hiddenByScope = baseTasks.length - scopedDesignShown.length;
+  const hiddenIgnoredCount = filters.showIgnored ? 0 : ignoredCount;
+  const hiddenByScope = baseTasks.length - scopedRevealableShown.length;
   const scopeCount = (value: BoardScope) =>
     filterProjectTasks(state.projectTasks, state.projects, { ...filters, scope: value }).length;
   const scopeHiddenByColumn = useMemo(() => {
     const counts = new Map<ProjectTaskStatus, number>();
     for (const task of baseTasks) counts.set(task.status, (counts.get(task.status) ?? 0) + 1);
-    for (const task of scopedDesignShown) {
+    for (const task of scopedRevealableShown) {
       counts.set(task.status, Math.max(0, (counts.get(task.status) ?? 0) - 1));
     }
     return counts;
-  }, [baseTasks, scopedDesignShown]);
+  }, [baseTasks, scopedRevealableShown]);
   const toggleDesignBlocked = () =>
     store.setBoardFilters({ showDesignBlocked: !filters.showDesignBlocked });
+  const toggleIgnored = () => store.setBoardFilters({ showIgnored: !filters.showIgnored });
 
   const openIdentity = () => {
     setViewerName(viewer?.name ?? "");
@@ -682,6 +730,13 @@ export function ProjectTaskBoard({
                     : ` · ${blockedCount} blocked by design shown`}
                 </span>
               ) : null}
+              {ignoredCount > 0 ? (
+                <span className="board-ignored-summary">
+                  {hiddenIgnoredCount > 0
+                    ? ` · ${hiddenIgnoredCount} ignored hidden`
+                    : ` · ${ignoredCount} ignored shown`}
+                </span>
+              ) : null}
             </span>
           </div>
 
@@ -729,6 +784,29 @@ export function ProjectTaskBoard({
             Blocked by design
             {blockedCount > 0 ? (
               <span className={`count${hiddenBlockedCount > 0 ? " attention" : ""}`}>{blockedCount}</span>
+            ) : null}
+          </button>
+
+          <button
+            className="btn board-ignored-btn"
+            data-active={filters.showIgnored}
+            aria-pressed={filters.showIgnored}
+            aria-label={
+              filters.showIgnored
+                ? "Hide ignored external tickets"
+                : "Show ignored external tickets"
+            }
+            title={
+              filters.showIgnored
+                ? "Hide tickets imported from a tracker that you ignored"
+                : "Show tickets imported from a tracker that you ignored"
+            }
+            onClick={toggleIgnored}
+          >
+            <I.IconEyeOff size={13} />
+            Ignored
+            {ignoredCount > 0 ? (
+              <span className={`count${hiddenIgnoredCount > 0 ? " attention" : ""}`}>{ignoredCount}</span>
             ) : null}
           </button>
 
@@ -934,6 +1012,25 @@ export function ProjectTaskBoard({
         </div>
       ) : null}
 
+      {compact && (ignoredCount > 0 || filters.showIgnored) ? (
+        <div className="board-compact-ignored" role="status">
+          <I.IconEyeOff size={11} />
+          <span>
+            {hiddenIgnoredCount > 0
+              ? `${hiddenIgnoredCount} ignored hidden`
+              : `${ignoredCount} ignored shown`}
+          </span>
+          <span className="grow" />
+          <button
+            className="btn tiny"
+            aria-pressed={filters.showIgnored}
+            onClick={toggleIgnored}
+          >
+            {filters.showIgnored ? "Hide" : "Show"}
+          </button>
+        </div>
+      ) : null}
+
       {!state.projectTasksLoaded ? (
         <div className="board-empty-hint">
           <I.IconRefresh size={16} />
@@ -951,10 +1048,18 @@ export function ProjectTaskBoard({
             {hiddenBlockedCount > 0
               ? ` ${hiddenBlockedCount} ticket${hiddenBlockedCount === 1 ? " is" : "s are"} hidden because ${hiddenBlockedCount === 1 ? "its" : "their"} design is not approved.`
               : ""}
+            {hiddenIgnoredCount > 0
+              ? ` ${hiddenIgnoredCount} external ticket${hiddenIgnoredCount === 1 ? " is" : "s are"} hidden because you ignored ${hiddenIgnoredCount === 1 ? "it" : "them"}.`
+              : ""}
           </span>
           {scope === "mine" && !viewer ? (
             <button className="btn tiny" onClick={openIdentity}>
               Set who you are
+            </button>
+          ) : null}
+          {hiddenIgnoredCount > 0 ? (
+            <button className="btn tiny" onClick={toggleIgnored}>
+              Show ignored
             </button>
           ) : null}
           {scope !== "all" ? (
@@ -1095,6 +1200,7 @@ export function ProjectTaskBoard({
                       onMoveUp={() => move(task, -1)}
                       onMoveDown={() => move(task, 1)}
                       onMoveStatus={(direction) => moveStatus(task, direction)}
+                      onToggleIgnored={() => void store.setProjectTaskIgnored(task.id, !task.ignored)}
                     />
                   ))}
                   {hidden > 0 ? (

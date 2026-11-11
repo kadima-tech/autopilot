@@ -332,6 +332,8 @@ export class CommandService {
         }
         case "projectTask.assign":
           return await this.assignProjectTask(input.payload);
+        case "projectTask.ignore":
+          return await this.setProjectTaskIgnored(input.payload);
         case "projectNote.create": {
           const result = await this.createProjectNote(input.payload);
           if (result.ok) this.notesChanged(String(input.payload.projectId));
@@ -3705,6 +3707,38 @@ export class CommandService {
           set assignee_id = $2, assignee_name = $3, assignee_email = $4, updated_at = now()
         where id = $1`,
       [payload.taskId, assigneeId, assigneeName, assigneeEmail],
+    );
+    this.boardChanged();
+    return {
+      ok: true,
+      result: { taskId: payload.taskId, ...(await this.projectTaskResult(payload.taskId, String(task.project_id))) },
+    };
+  }
+
+  /**
+   * Toggle display-only ignore on an externally sourced ticket.
+   *
+   * Nothing about the ticket's status, sync snapshot, external identity or
+   * workstreams changes: the board filter decides visibility. A local ticket is
+   * rejected so ignore can never become a way to hide Autopilot-created work.
+   */
+  private async setProjectTaskIgnored(payload: Record<string, any>): Promise<CommandResult> {
+    const task = await this.db.one<Row>(`select * from project_tasks where id = $1`, [payload.taskId]);
+    if (!task) return { ok: false, error: "Unknown planning task" };
+    const ignored = payload.ignored !== false;
+    if (ignored && !task.external_source) {
+      return {
+        ok: false,
+        error: "Only tickets imported from an external tracker can be ignored.",
+      };
+    }
+    // Only the display flag changes: status, external identity, sync snapshot
+    // and updated_at stay exactly as they were, so sync and history are intact.
+    await this.db.rows(
+      `update project_tasks
+          set ignored_at = case when $2::boolean then now() else null end
+        where id = $1`,
+      [payload.taskId, ignored],
     );
     this.boardChanged();
     return {
