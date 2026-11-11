@@ -82,9 +82,10 @@ test("continuing a workstream keeps the planning-task and issue link", async (t)
   );
   await db.rows(
     `insert into workstreams
-       (id, project_id, project_task_id, repo_id, title, objective, status, branch, base_branch)
+       (id, project_id, project_task_id, repo_id, title, objective, status, branch, base_branch,
+        external_source, external_id)
      values ('ws_source','proj_1','ptask_42','repo_1','Ship onboarding','Make it obvious.','needs_action',
-             'agent/gh-42-ship-onboarding-abcde','main')`,
+             'agent/gh-42-ship-onboarding-abcde','main','github','acme/web#42')`,
   );
 
   const commands = new CommandService(

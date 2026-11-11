@@ -708,7 +708,14 @@ export const MIGRATIONS: string[] = [
   `alter table workstreams add column if not exists external_source text`,
   `alter table workstreams add column if not exists external_id text`,
   `create unique index if not exists projects_external_idx on projects (external_source, external_id)`,
-  `create unique index if not exists workstreams_external_idx on workstreams (external_source, external_id)`,
+  // Only an imported Conductor workspace is unique by external id. A GitHub
+  // issue can legitimately own several workstreams (a retry or a continuation),
+  // and they all point at the same issue. The old unqualified index made the
+  // second one fail with a duplicate-key error instead of creating it.
+  `drop index if exists workstreams_external_idx`,
+  `create unique index if not exists workstreams_conductor_external_idx
+     on workstreams (external_source, external_id)
+     where external_source = 'conductor' and external_id is not null`,
   // "Running" absorbed the retired "in_progress" state. Normalize rows written
   // before the projection rebuild replays their import events, so no legacy row
   // is stranded outside every status filter.
