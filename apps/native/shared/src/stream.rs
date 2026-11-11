@@ -1,0 +1,247 @@
+//! Live updates from `/api/stream`, the same SSE feed the web workbench uses.
+//!
+//! The server replays every event after `cursor`, then sends a `snapshot`
+//! message, then live `event` / `workstream` / other hint messages. A
+//! reconnect resumes from the last seen seq, so a dropped connection only
+//! costs latency.
+
+use crate::api::{ApiClient, Snapshot, StoredEvent, Workstream};
+use serde_json::Value;
+use std::io::{BufRead, BufReader};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+#[derive(Debug, Clone)]
+pub enum StreamMessage {
+    Event(Box<StoredEvent>),
+    Workstream(Box<Workstream>),
+    Snapshot(Box<Snapshot>),
+    /// A message kind a native view does not consume yet (planning, design…).
+    Other(String),
+}
+
+impl StreamMessage {
+    pub fn parse(data: &str) -> Option<Self> {
+        let value: Value = serde_json::from_str(data).ok()?;
+        let kind = value.get("kind")?.as_str()?.to_owned();
+        Some(match kind.as_str() {
+            "event" => Self::Event(Box::new(
+                serde_json::from_value(value.get("event")?.clone()).ok()?,
+            )),
+            "workstream" => Self::Workstream(Box::new(
+                serde_json::from_value(value.get("workstream")?.clone()).ok()?,
+            )),
+            "snapshot" => Self::Snapshot(Box::new(
+                serde_json::from_value(value.get("snapshot")?.clone()).ok()?,
+            )),
+            _ => Self::Other(kind),
+        })
+    }
+}
+
+/// One dispatched SSE message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SseFrame {
+    pub id: Option<String>,
+    pub data: String,
+}
+
+/// Incremental `text/event-stream` parser (comments, `id:`, multi-line `data:`).
+#[derive(Debug, Default)]
+pub struct SseParser {
+    id: Option<String>,
+    data: Vec<String>,
+}
+
+impl SseParser {
+    pub fn push_line(&mut self, line: &str) -> Option<SseFrame> {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.is_empty() {
+            if self.data.is_empty() {
+                self.id = None;
+                return None;
+            }
+            let frame = SseFrame {
+                id: self.id.take(),
+                data: self.data.join("\n"),
+            };
+            self.data.clear();
+            return Some(frame);
+        }
+        if line.starts_with(':') {
+            return None;
+        }
+        let (field, value) = match line.split_once(':') {
+            Some((field, value)) => (field, value.strip_prefix(' ').unwrap_or(value)),
+            None => (line, ""),
+        };
+        match field {
+            "data" => self.data.push(value.to_owned()),
+            "id" => self.id = Some(value.to_owned()),
+            _ => {}
+        }
+        None
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum LiveUpdate {
+    Connected,
+    Message(StreamMessage),
+    Disconnected(String),
+}
+
+/// A running subscription. Dropping it stops the reader at its next message
+/// or ping (the server pings every 20 s).
+pub struct LiveStream {
+    stop: Arc<AtomicBool>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl LiveStream {
+    pub fn stop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        self.handle.take();
+    }
+}
+
+impl Drop for LiveStream {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Follow the stream from `cursor` on a background thread, reconnecting with
+/// backoff and resuming from the last seq delivered.
+pub fn subscribe(
+    client: &ApiClient,
+    cursor: i64,
+    mut on_update: impl FnMut(LiveUpdate) + Send + 'static,
+) -> LiveStream {
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_flag = stop.clone();
+    // A missed ping means the connection is dead even if the socket is open.
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(5))
+        .timeout_read(Duration::from_secs(60))
+        .build();
+    let base = client.base().to_owned();
+
+    let handle = thread::Builder::new()
+        .name("autopilot-stream".to_owned())
+        .spawn(move || {
+            let mut cursor = cursor;
+            let mut backoff = Duration::from_millis(500);
+            while !stop_flag.load(Ordering::SeqCst) {
+                let url = format!("{base}/api/stream?cursor={cursor}");
+                let outcome = agent
+                    .get(&url)
+                    .set("Accept", "text/event-stream")
+                    .call()
+                    .map_err(|error| error.to_string())
+                    .and_then(|response| {
+                        on_update(LiveUpdate::Connected);
+                        backoff = Duration::from_millis(500);
+                        let reader = BufReader::new(response.into_reader());
+                        let mut parser = SseParser::default();
+                        for line in reader.lines() {
+                            if stop_flag.load(Ordering::SeqCst) {
+                                return Ok(());
+                            }
+                            let line = line.map_err(|error| error.to_string())?;
+                            let Some(frame) = parser.push_line(&line) else {
+                                continue;
+                            };
+                            if let Some(seq) = frame.id.as_deref().and_then(|id| id.parse().ok()) {
+                                cursor = cursor.max(seq);
+                            }
+                            if let Some(message) = StreamMessage::parse(&frame.data) {
+                                if let StreamMessage::Snapshot(snapshot) = &message {
+                                    cursor = cursor.max(snapshot.cursor);
+                                }
+                                on_update(LiveUpdate::Message(message));
+                            }
+                        }
+                        Err("stream closed".to_owned())
+                    });
+                if stop_flag.load(Ordering::SeqCst) {
+                    break;
+                }
+                if let Err(error) = outcome {
+                    on_update(LiveUpdate::Disconnected(error));
+                }
+                thread::sleep(backoff);
+                backoff = (backoff * 2).min(Duration::from_secs(8));
+            }
+        })
+        .expect("spawn stream thread");
+
+    LiveStream {
+        stop,
+        handle: Some(handle),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frames(input: &str) -> Vec<SseFrame> {
+        let mut parser = SseParser::default();
+        input
+            .split('\n')
+            .filter_map(|line| parser.push_line(line))
+            .collect()
+    }
+
+    #[test]
+    fn parses_ids_comments_and_multiline_data() {
+        let parsed =
+            frames("retry: 1000\n\n: ping\n\nid: 5\ndata: {\"a\":\ndata: 1}\n\ndata: x\n\n");
+        assert_eq!(
+            parsed,
+            vec![
+                SseFrame {
+                    id: Some("5".into()),
+                    data: "{\"a\":\n1}".into()
+                },
+                SseFrame {
+                    id: None,
+                    data: "x".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn handles_crlf_line_endings() {
+        let parsed = frames("id: 1\r\ndata: y\r\n\r\n");
+        assert_eq!(
+            parsed,
+            vec![SseFrame {
+                id: Some("1".into()),
+                data: "y".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn decodes_stream_message_kinds() {
+        let event = StreamMessage::parse(
+            r#"{"kind":"event","seq":3,"event":{"seq":3,"workstreamId":"ws","type":"run.started","payload":{},"createdAt":""}}"#,
+        );
+        assert!(matches!(event, Some(StreamMessage::Event(e)) if e.seq == 3));
+        let workstream =
+            StreamMessage::parse(r#"{"kind":"workstream","workstream":{"id":"ws","title":"T"}}"#);
+        assert!(matches!(workstream, Some(StreamMessage::Workstream(w)) if w.title == "T"));
+        let snapshot =
+            StreamMessage::parse(r#"{"kind":"snapshot","snapshot":{"cursor":9,"workstreams":[]}}"#);
+        assert!(matches!(snapshot, Some(StreamMessage::Snapshot(s)) if s.cursor == 9));
+        assert!(
+            matches!(StreamMessage::parse(r#"{"kind":"planning"}"#), Some(StreamMessage::Other(k)) if k == "planning")
+        );
+        assert!(StreamMessage::parse("not json").is_none());
+    }
+}

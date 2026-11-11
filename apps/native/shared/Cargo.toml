@@ -1,0 +1,12 @@
+[package]
+name = "autopilot-shared"
+version = "0.1.0"
+description = "API client, surface routing and theme tokens shared by the Tauri shell and native views"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2.12", default-features = false, features = ["json"] }

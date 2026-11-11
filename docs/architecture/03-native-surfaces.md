@@ -1,0 +1,186 @@
+# Native surfaces: hosting GPUI views beside the Tauri webview
+
+Status: first cut. The engineering view (workstream list + detail) has a
+read-only native implementation in GPUI. It is off by default; web stays the
+default for every screen.
+
+## The constraint
+
+GPUI (Zed's UI framework, `gpui = "=0.2.2"` from crates.io) and Tauri (via
+tao) each need to own the platform application object and its run loop:
+
+- GPUI's macOS `run()` registers a `GPUIApplication` NSApplication subclass,
+  calls `[GPUIApplication sharedApplication]`, installs its own delegate,
+  stores a pointer in an ivar on that subclass, and blocks in `[NSApp run]`
+  (`gpui-0.2.2/src/platform/mac/platform.rs`, `MacPlatform::run`).
+- tao registers `TaoApp` and does the same
+  (`tao-0.37.2/src/platform_impl/macos/{app.rs,event_loop.rs}`).
+- There is one NSApplication per process. `WindowOptions` has no parent or
+  foreign-handle field, and `PlatformWindow` is crate-private, so GPUI cannot
+  render into an NSView it does not own.
+
+We built a probe (tao 0.37.2 + gpui 0.2.2 in one binary) to confirm it:
+
+| Order | Result |
+|---|---|
+| tao event loop first, then `gpui::Application::run` (what embedding in the Tauri process means) | Panics at once: `Ivar platform not found on class NSKVONotifying_TaoApp` |
+| GPUI first, then a tao loop inside GPUI's launch callback | tao replaces GPUI's app delegate and runs a nested `[NSApp run]`. Neither framework supports this, and GPUI's reopen/URL/menu callbacks stop arriving |
+
+Embedding a GPUI view as a child NSView of a Tauri window (option b) would
+need a GPUI fork that both drops ownership of NSApplication and accepts a
+foreign view. That is a maintenance burden we should not take on for a first
+migration step.
+
+## Chosen model: a supervised surface process
+
+```
+┌──────────── Tauri shell (autopilot-desktop) ─────────────┐
+│ menus · tray · notifications · backend supervisor         │
+│ surfaces.rs: SurfaceConfig ─ navigate(route)              │
+│     │ web                         │ native                │
+│     ▼                             ▼                       │
+│  WKWebView (apps/web)     child: autopilot-engineering    │
+│  window.autopilotDesktop    stdin/stdout JSON lines       │
+└─────────────┬───────────────────────┬─────────────────────┘
+              │ HTTP + SSE /api       │ HTTP + SSE /api
+              ▼                       ▼
+                 Fastify API (apps/api)
+```
+
+- **One router.** `apps/tauri/src-tauri/src/surfaces.rs` resolves every
+  navigation (menu `Engineering ⌘1`, tray attention items, notification
+  clicks, the web app through the bridge, the native view's "Open in web")
+  with `navigate(route, force)`. A route is a `Screen` plus an optional
+  workstream id (`autopilot_shared::surface::Route`).
+- **Process, not thread.** The shell spawns `autopilot-engineering --ipc
+  --api <origin>` on first use and keeps it running. The surface runs as an
+  accessory app on macOS (no Dock icon or menu bar of its own), so the user
+  still sees one Autopilot. Closing the native window ends the process; the
+  next navigation starts a new one (about 0.6 s to `ready` in a debug build).
+- **Protocol.** Newline-delimited JSON, each line prefixed `@autopilot ` so
+  stray library output is ignored:
+  - shell → surface: `show {route}`, `hide`, `quit`;
+  - surface → shell: `ready {screen}`, `navigate {route, implementation?}`,
+    `closed`.
+  When stdin closes the surface exits, so a crashed shell never leaves an
+  orphan window.
+- **Fallback is web.** If the binary is missing, the API base is not known
+  yet, or the spawn fails, `navigate` logs the reason and opens the screen
+  in the webview, forcing the web app to render it in place.
+
+### Shared pieces (`apps/native/shared`, crate `autopilot-shared`)
+
+| Module | What it shares |
+|---|---|
+| `api` | Typed, lenient client for `/api/snapshot`, `/api/workstreams[/:id]`, `/api/workstreams/:id/events`, `/api/workstreams/:id/diff`, `/api/runs/:id/diff`. Types mirror `packages/contracts`, but only the rendered fields. Malformed rows are dropped, not fatal |
+| `stream` | The `/api/stream` SSE feed the web store uses: replay from cursor, `snapshot` / `workstream` / `event` messages, reconnect with backoff from the last seq |
+| `surface` | `Screen`, `Implementation`, `Route`, `SurfaceConfig`, and the line protocol |
+| `theme` | The `:root` tokens and `.pill.<status>` colours. A test parses `apps/web/src/styles.css` and fails on drift |
+| `present` | Status labels, relative time, timeline rows (mirrors `renderEvent`), unified-diff parsing |
+
+The Tauri shell depends on `autopilot-shared` by path. It does not depend on
+GPUI, so shell build times are unchanged.
+
+### Choosing the implementation
+
+- `AUTOPILOT_NATIVE_SCREENS=engineering` (comma list; `none` forces web).
+  The environment wins over the saved preference and locks the menu toggle.
+- View → **Native Engineering View (Preview)** toggles and persists
+  `surfaces.json` in the app config dir
+  (`~/Library/Application Support/tech.kadima.autopilot/` on macOS).
+- `AUTOPILOT_NATIVE_BIN` points at a specific binary. Otherwise the shell looks
+  next to its own executable, then `apps/native/target/{release,debug}`.
+- `pnpm app:native` builds the view and starts the app with it enabled.
+
+The workbench is a remote origin to Tauri (`http://127.0.0.1:<port>`), and
+Tauri v2 only lets a remote origin call app commands that are declared in
+`build.rs`'s app manifest and granted in `capabilities/default.json`
+(loopback origins only). Before this change no bridge command was declared,
+so even `renderer_ready` was rejected (`renderer_ready not allowed`).
+
+The web app asks the bridge (`surfaces()`, `onSurfaces`). When engineering is
+native, the workspace area shows a hand-off notice and forwards the current
+selection with `navigate()`. When the shell forces web (`autopilot:navigate`,
+from "Open in web" or a failed launch), the web view renders engineering in
+place until the user leaves that screen. The Electron preload has none of
+these methods, so a browser or Electron session is unaffected.
+
+## What the native engineering view does today
+
+- Workstream list: status pill (same labels and colours), title, conductor
+  tag, attention count, project · model · relative time · diffstat. Sorted by
+  `updatedAt` like the web store. Click or ↑/↓ (j/k) to select.
+- Detail: title, status, branch, harness/model, diffstat, tests, PR number,
+  objective, attention items, and two tabs:
+  - **Activity**: the event timeline (first `task.created` as the prompt,
+    agent messages as plain text, runs of tool calls/thinking/progress
+    collapsed into one summary row). Follows the tail live. Older pages load
+    on demand (500 per page, like the web).
+  - **Changes**: summary plus a virtualised unified diff (`uniform_list`)
+    with line numbers per file. It reloads when a live `file.changed`,
+    `git.commit` or `run.completed` arrives for the selected workstream.
+- Live updates over SSE. The footer shows connection state and the API
+  origin.
+
+Still on the web side (reached with **Open in web**, ⌘O): approve, reply and
+the composer, retry/cancel, merge, open or mark a PR ready, archive, fork
+("Continue in new workstream"), the terminal, the Plan and Details tabs,
+images, Markdown rendering, project filtering and archived lists.
+
+## Trade-offs
+
+- **Two processes, one app.** We avoid forking GPUI or tao, and a crash in
+  either UI is isolated. The cost: a second window that is not a tab of the
+  main window, focus handoff between processes, and no shared in-memory
+  store. Each surface reads the API itself, which is the same contract the
+  web uses, so there is no new coupling.
+- **Accessory activation policy.** There is one Dock icon. In exchange the
+  native window has no menu bar of its own (its shortcuts are GPUI key
+  bindings) and it does not appear in ⌘-Tab on its own. ⌘1 or the tray brings
+  it back.
+- **Build cost.** GPUI pulls about 700 crates. Cold debug build of
+  `apps/native`: about 4.5 min on a 14-core M-series machine (207 s of
+  dependencies on the first attempt, plus about 57 s), then about 10 s
+  incremental. The native workspace is separate from `apps/tauri`, so shell
+  builds do not pay for it.
+- **Shaders.** `runtime_shaders` compiles the Metal shaders at launch, so a
+  build does not need Xcode's separately-downloaded Metal toolchain. A
+  bundled release could switch to precompiled shaders.
+- **Linux/Windows.** GPUI 0.2.2 supports both (Wayland/X11, DirectX), and the
+  process model and stdin/stdout protocol are portable. Not done yet: window
+  capture (macOS only), the accessory policy equivalent, bundling the
+  binary next to the shell, and testing.
+
+## Migration path for other screens
+
+1. Add the screen to `Screen::NATIVE_CAPABLE` and give it a GPUI view. The
+   preferred shape is the same `autopilot-engineering` process growing into a
+   general `autopilot-native` surface host with one window per screen, rather
+   than one binary per screen.
+2. Add any endpoints it reads to `autopilot_shared::api`, and pure
+   formatting to `present`, with tests.
+3. Hand off what is not implemented yet with
+   `navigate { implementation: "web" }`. The web screen keeps working, so a
+   screen can migrate one interaction at a time.
+4. Promote write actions by POSTing the existing `/api/commands`. No new
+   server API is needed for parity.
+
+Suggested order: finish engineering write actions (approve/answer, retry,
+merge, archive) because they are thin `/api/commands` calls. Then Planning
+(board), which is a heavy list UI where native rendering helps most. Then
+Projects. Design comes last, because its rendered HTML/image proposals suit
+the webview.
+
+## Development
+
+```sh
+pnpm native:build          # cargo build apps/native (debug)
+pnpm native:test           # autopilot-shared unit tests
+pnpm native:clippy
+pnpm native:run -- --api http://127.0.0.1:3001 [--workstream ws_…] [--tab changes]
+pnpm app:native            # build + run the desktop app with native engineering
+```
+
+`--capture <png> [--capture-delay-ms N] [--exit-after-capture]` writes a
+screenshot of the native window. macOS lets a process read its own windows
+without the Screen Recording permission.
