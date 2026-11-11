@@ -5,8 +5,6 @@ import { claudeAppStateFile, claudeCredentialBlob } from "../claude-credentials"
 import { openshellEnabled } from "../openshell";
 import { agentToolEnv } from "../tools";
 import {
-  buildSystemPrompt,
-  buildTaskPrompt,
   extraArgs,
   failMessage,
   finalizeRun,
@@ -35,10 +33,10 @@ const NON_INTERACTIVE_PERMISSION_MODES = new Set(["acceptEdits", "bypassPermissi
  */
 export const runClaude: Adapter = async (ctx: AdapterContext) => {
   const binary = harnessBinary("claude", "claude");
-  const prompt = buildTaskPrompt(ctx);
-  // Claude can take the Autopilot rules as a real system prompt, so the task
-  // message stays clean and the rules still lead the session.
-  const systemPrompt = buildSystemPrompt(ctx);
+  // Claude takes the rules as a real system prompt, so the task message carries
+  // only the task and the rules still lead the session.
+  const prompt = ctx.prompt.task;
+  const systemPrompt = ctx.prompt.system;
   // Approvals are decided by the control plane before the run starts. A stored
   // profile may still carry an old interactive preset (manual/auto); ignore it
   // rather than queueing a run that can only stop for a prompt nobody can see.
@@ -86,7 +84,7 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
     ...(ctx.profile?.sourcePath ? [] : [{ from: path.join(credentialSource, "settings.json") }]),
   ];
   const { home } = await isolatedHome(ctx, "claude-home", credentials);
-  const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile, ctx.purpose) : {};
+  const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile, ctx.workspaceKind) : {};
   const toolEnv = await agentToolEnv(ctx);
   const configDir = profileEnv.CLAUDE_CONFIG_DIR ?? home;
   const linked = await linkInto(configDir, credentials);

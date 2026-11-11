@@ -31,7 +31,7 @@ export async function git(cwd: string, ...args: string[]): Promise<string> {
  * every run worktree of the workstream resolves to the same place.
  */
 export async function sessionHome(ctx: AdapterContext, name: string): Promise<string> {
-  if (ctx.purpose) {
+  if (ctx.workspaceKind === "scratch") {
     const dir = path.join(ctx.worktree, ".autopilot", name);
     await mkdir(dir, { recursive: true });
     return dir;
@@ -376,7 +376,7 @@ export async function finalizeRun(
   ctx: AdapterContext,
   options: { lastText: string; toolCalls: number; fallbackSummary: string },
 ): Promise<AdapterResult> {
-  if (ctx.purpose) return { summary: options.lastText || options.fallbackSummary };
+  if (ctx.workspaceKind === "scratch") return { summary: options.lastText || options.fallbackSummary };
   ctx.emit("run.progress", { message: "Committing harness changes", step: 2, total: 3 });
 
   // A merge in progress is committed as a merge, not as the agent's next
@@ -404,17 +404,6 @@ export async function finalizeRun(
     summary: `${options.lastText.slice(0, 240) || "Completed"} (commit ${committed.sha.slice(0, 7)}, ${options.toolCalls} tool calls)`,
   };
 }
-
-/**
- * Two layers, deliberately:
- *  1. the run rules (@autopilot/contracts/prompt-parts) — workspace boundaries and what the platform owns;
- *  2. the pull-request contract (packages/contracts) — the lifecycle an agent
- *     has to satisfy, including the `autopilot pr open` hand-off.
- * The rules come first, and claude.ts still sends them as a real system prompt;
- * harnesses with a single message channel get both in one string.
- */
-export { AUTOPILOT_RULES, buildSystemPrompt, buildTaskPrompt, IMAGE_TOOL_PROMPT } from "./prompt";
-export { buildCombinedPrompt as buildPrompt } from "./prompt";
 
 /** Settings come from the profile; adapters read them with sane fallbacks. */
 export function setting(ctx: AdapterContext, key: string): string | undefined {

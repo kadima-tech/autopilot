@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { applyProfile } from "../profile";
 import { agentToolEnv } from "../tools";
-import { buildPrompt, finalizeRun, harnessBinary, runHarness, sessionHome } from "./shared";
+import { finalizeRun, harnessBinary, runHarness, sessionHome } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
 /**
@@ -63,14 +63,14 @@ const DEFAULT_TIMEOUT_MS = 20 * 60 * 1000;
 export const runOpenCode: Adapter = async (ctx: AdapterContext) => {
   const binary = harnessBinary("opencode", "opencode");
   const model = ctx.model?.includes("/") ? ctx.model : process.env.OPENCODE_MODEL ?? "opencode/big-pickle";
-  const prompt = buildPrompt(ctx);
+  const prompt = ctx.prompt.combined;
 
   const home = await stateHome(ctx);
   ctx.emit("run.progress", { message: `Starting OpenCode (${model})`, step: 1, total: 3 });
 
   // An imported profile wins over the ambient config: that is the point of
   // selecting one. Applied before spawning so the harness reads it at startup.
-  const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile, ctx.purpose) : {};
+  const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile, ctx.workspaceKind) : {};
   const toolEnv = await agentToolEnv(ctx);
 
   const env: NodeJS.ProcessEnv = {

@@ -1,7 +1,6 @@
 import os from "node:os";
 import { readFileSync } from "node:fs";
-import { mkdir, readFile, lstat } from "node:fs/promises";
-import path from "node:path";
+import { readFile } from "node:fs/promises";
 import WebSocket from "ws";
 import { runAntigravity } from "./adapters/antigravity";
 import { runClaude } from "./adapters/claude";
@@ -15,9 +14,9 @@ import { detectConfigCandidates, detectHarnesses, harnessSignature, recordVerifi
 import { attachModelCatalogs } from "./model-catalog";
 import { detectOpenShell, sandboxSignature } from "./openshell";
 import { installOpenShell } from "./openshell-install";
-import { writePlanningContext } from "./planning-context";
+import { runChatLease, type Lease } from "./chat-runner";
 import { attachUsage, detectInstances, instanceSignature } from "./usage";
-import { capEventPayload } from "@autopilot/contracts";
+import { WORKER_PROTOCOL_VERSION } from "@autopilot/contracts";
 import type { DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessInstance, HarnessModelCatalog } from "@autopilot/contracts";
 
 const CONTROL_URL = process.env.CONTROL_URL ?? "ws://127.0.0.1:3001/api/worker";
@@ -42,6 +41,8 @@ const adapters: Record<string, Adapter> = {
 const HARNESS_RESCAN_MS = 45_000;
 
 let socket: WebSocket | null = null;
+/** What the connected control plane speaks; a run that outlives a reconnect follows the new one. */
+let controlProtocol = 1;
 const active = new Map<string, AbortController>();
 let lastHarnessSignature = "";
 let lastConfigSignature = "";
@@ -61,84 +62,13 @@ function send(msg: Record<string, unknown>) {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
 }
 
-async function handleLease(msg: any) {
-  const { runId, workstreamId, leaseId, epoch, adapter, model, task, workspace, profile, tools, resumeSessionId } = msg;
-  const breakout = msg.purpose === "breakout";
-  const planning = msg.purpose === "planning" || breakout;
-  const design = msg.purpose === "design";
-  const prefix = design ? "design." : planning ? "planning." : "";
+async function handleLease(lease: Lease) {
   const controller = new AbortController();
-  active.set(runId, controller);
-
-  const heartbeat = setInterval(() => {
-    send({ type: `${prefix}heartbeat`, runId, leaseId, epoch });
-  }, HEARTBEAT_MS);
-
-  const emit = (type: string, payload: Record<string, unknown>) => {
-    // Preserve the worker's bounded event transport for PM and code runs alike.
-    send({ type: `${prefix}event`, runId, leaseId, epoch, event: { type, payload: capEventPayload(type, payload) } });
-  };
-
-  log(`lease ${runId} adapter=${adapter} worktree=${workspace?.path || "(none)"}`);
-
+  active.set(lease.runId, controller);
   try {
-    const adapterFn = adapters[adapter];
-    if (!adapterFn) throw new Error(`unsupported adapter: ${adapter}`);
-    if (!workspace?.path) throw new Error("control plane did not provide a worktree");
-
-    let adapterTask=task;
-    if (planning || design) {
-      await mkdir(workspace.path, { recursive: true });
-      const contextPath=path.join(workspace.path,design ? "design-context.txt" : "project-context.txt");
-      await writePlanningContext(contextPath,task.objective);
-      adapterTask=design
-        ? {...task,objective:`Read ${contextPath} for the stage brief, output contract, prior artifacts and feedback. Produce this stage in design-artifact.json.`}
-        : breakout
-          ? {...task,objective:`Read ${contextPath} for the breakout problem, link back to the PM thread and the shared project snapshot. Respond to the latest user message. You may read context, capture rough notes, focus the panel and propose new tickets; plan, refinement, board updates and worker starts are refused in a breakout. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.`}
-          : {...task,objective:`Read ${contextPath} for the current project snapshot and conversation. Respond to the latest user message. Use the planning tools for live context, board changes, and panel focus. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.`};
-    }
-    const result = await adapterFn({
-      purpose: design ? "design" : breakout ? "breakout" : planning ? "planning" : undefined,
-      runId,
-      workstreamId,
-      worktree: workspace.path,
-      tools: tools ?? null,
-      resumeSessionId: resumeSessionId ?? null,
-      profile: profile ?? null,
-      branch: workspace.branch,
-      baseBranch: workspace.baseBranch,
-      workstreamBranch: workspace.baseRef,
-      conflictFix: msg.conflictFix === true,
-      model,
-      task: adapterTask,
-      emit,
-      signal: controller.signal,
-      log,
-    });
-
-    let artifact: unknown;
-    if (design) {
-      const artifactPath = path.join(workspace.path, "design-artifact.json");
-      const info = await lstat(artifactPath);
-      if (!info.isFile() || info.size > 3 * 1024 * 1024) throw new Error("The design artifact must be a JSON file under 3 MB.");
-      artifact = JSON.parse(await readFile(artifactPath, "utf8"));
-    }
-    send({ type: `${prefix}complete`, runId, leaseId, epoch, status: "completed", summary: result.summary, ...(design ? { artifact } : {}) });
-    log(`completed ${runId}`);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    send({
-      type: `${prefix}complete`,
-      runId,
-      leaseId,
-      epoch,
-      status: controller.signal.aborted ? "cancelled" : "failed",
-      error: message,
-    });
-    log(`failed ${runId}: ${message}`);
+    await runChatLease(lease, controller, { adapters, send, log, protocol: () => controlProtocol, heartbeatMs: HEARTBEAT_MS });
   } finally {
-    clearInterval(heartbeat);
-    active.delete(runId);
+    active.delete(lease.runId);
   }
 }
 
@@ -243,6 +173,7 @@ function hello(
       adapters: advertised,
       models: ["scripted/deterministic", process.env.OPENCODE_MODEL ?? "opencode/big-pickle"],
       cwdWorktrees: true,
+      protocol: WORKER_PROTOCOL_VERSION,
       ...(MAX_CONCURRENT > 0 ? { maxConcurrent: MAX_CONCURRENT } : {}),
       harnesses,
       configCandidates,
@@ -316,7 +247,8 @@ function connect() {
     }
     switch (msg.type) {
       case "hello.ok":
-        log(`registered as ${msg.runtimeId}`);
+        controlProtocol = Number(msg.protocol) >= 2 ? 2 : 1;
+        log(`registered as ${msg.runtimeId} (worker protocol v${controlProtocol})`);
         if (typeof msg.workspaceProbe === "string") void answerWorkspaceProbe(msg.workspaceProbe);
         break;
       case "lease":

@@ -1,12 +1,19 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import test from "node:test";
-import { PLANNING_RULES } from "@autopilot/contracts/prompt-parts";
-import { AUTOPILOT_RULES, CONFLICT_FIX_RULES, buildSystemPrompt, buildTaskPrompt, promptPartsFor } from "./prompt";
-import { buildPrompt as buildCombinedPrompt } from "./shared";
-import type { AdapterContext } from "./types";
+import { BREAKOUT_RULES, DESIGN_RULES, PLANNING_RULES } from "@autopilot/contracts/prompt-parts";
+import { leaseChat } from "@autopilot/contracts/worker-protocol";
+import type { AgentToolAccess, ChatSurface } from "@autopilot/contracts";
+import { AUTOPILOT_RULES, CONFLICT_FIX_RULES, composeRunPrompt, type PromptInput } from "./prompt";
 
-const buildPrompt = (ctx: Partial<AdapterContext>) => buildCombinedPrompt(ctx as AdapterContext);
+/** A run as a lease describes it: the surface and lease fields that pick its prompt parts and tool grants. */
+type RunCase = PromptInput & { surface?: ChatSurface; conflictFix?: boolean; tools?: AgentToolAccess | null };
+
+const render = (run: RunCase = {}) =>
+  composeRunPrompt(leaseChat(run.surface ?? "workstream", { conflictFix: run.conflictFix, tools: run.tools }), run);
+const buildPrompt = (run: RunCase) => render(run).combined;
+const buildTaskPrompt = (run: RunCase) => render(run).task;
+const buildSystemPrompt = (run?: RunCase) => render(run).system;
 const task = { title: "Add retries", objective: "Retry transient failures.", risk: "low" };
 
 test("the rules lead the combined prompt", () => {
@@ -14,19 +21,22 @@ test("the rules lead the combined prompt", () => {
   assert.equal(prompt.startsWith(`${AUTOPILOT_RULES}\n\n---\n\n# Task\n\nAdd retries`), true);
 });
 
-test("each purpose is granted its own prompt parts", () => {
-  assert.deepEqual(promptPartsFor(), ["rules.worktree", "design.handoff", "tool.pr", "tool.image"]);
-  assert.deepEqual(promptPartsFor({ conflictFix: true }), ["rules.worktree", "rules.conflict-fix", "design.handoff", "tool.pr", "tool.image"]);
-  assert.deepEqual(promptPartsFor({ purpose: "planning" }), ["role.pm", "tool.planning.pm"]);
-  assert.deepEqual(promptPartsFor({ purpose: "breakout" }), ["role.breakout", "tool.planning.breakout"]);
-  assert.deepEqual(promptPartsFor({ purpose: "design" }), ["role.design"]);
+test("each surface is granted its own prompt parts", () => {
+  const parts = (surface: ChatSurface, conflictFix?: boolean) => leaseChat(surface, { conflictFix }).promptParts;
+  assert.deepEqual(parts("workstream"), ["rules.worktree", "design.handoff", "tool.pr", "tool.image"]);
+  assert.deepEqual(parts("workstream", true), ["rules.worktree", "rules.conflict-fix", "design.handoff", "tool.pr", "tool.image"]);
+  assert.deepEqual(parts("planning"), ["role.pm", "tool.planning.pm"]);
+  assert.deepEqual(parts("breakout"), ["role.breakout", "tool.planning.breakout"]);
+  assert.deepEqual(parts("design"), ["role.design"]);
 });
 
-// The role task prompt still embeds the rules Claude already gets as its system prompt.
-test("a two-channel harness gets the role rules once", { skip: "known duplicate; fixed in C5" }, () => {
-  const ctx = { purpose: "planning" as const, task: { title: "PM", objective: "Plan", risk: "low" } };
-  const sent = `${buildSystemPrompt(ctx)}\n${buildTaskPrompt(ctx)}`;
-  assert.equal(sent.split(PLANNING_RULES).length - 1, 1);
+test("a two-channel harness gets the role rules once", () => {
+  for (const [surface, rules] of [["planning", PLANNING_RULES], ["breakout", BREAKOUT_RULES], ["design", DESIGN_RULES]] as const) {
+    const ctx = { surface, task: { title: "PM", objective: "Plan", risk: "low" } };
+    const sent = `${buildSystemPrompt(ctx)}\n${buildTaskPrompt(ctx)}`;
+    assert.equal(sent.split(rules).length - 1, 1, surface);
+    assert.equal(buildPrompt(ctx).split(rules).length - 1, 1, `${surface} combined`);
+  }
 });
 
 test("the system prompt is the rules alone", () => {
@@ -106,7 +116,7 @@ test("no run tools means neither hand-off is advertised", () => {
 
 
 test("design prompts describe artifact work without the engineering PR lifecycle", () => {
-  const ctx = { purpose: "design" as const, task: { title: "Design checkout", objective: "Explore three directions", risk: "low" } };
+  const ctx = { surface: "design" as const, task: { title: "Design checkout", objective: "Explore three directions", risk: "low" } };
   assert.match(buildSystemPrompt(ctx), /design agent in Autopilot Design/);
   const prompt = buildPrompt(ctx);
   assert.match(prompt, /design-artifact.json/);
@@ -116,7 +126,7 @@ test("design prompts describe artifact work without the engineering PR lifecycle
 
 test("breakout prompts carry the focused problem and the narrower tool contract", () => {
   const ctx = {
-    purpose: "breakout" as const,
+    surface: "breakout" as const,
     task: {
       title: "Breakout: Pricing model",
       objective: "Problem: decide usage pricing.\nLinked PM thread: Project manager",
@@ -140,6 +150,7 @@ test("breakout prompts carry the focused problem and the narrower tool contract"
 });
 
 // Captured before the prompt text moved to contracts; regenerate only for an intended change.
+// Role runs' `task` changed once on purpose: it no longer repeats the rules sent as `system`.
 const goldenFile = new URL("./prompt.golden.json", import.meta.url);
 const pinnedDesign = {
   reviewId: "dreview_1",
@@ -159,7 +170,7 @@ const workspace = {
   model: "test/model",
   profile: null,
 };
-const goldenCases: Record<string, Partial<AdapterContext>> = {
+const goldenCases: Record<string, RunCase> = {
   "task.minimal": { task },
   "task.empty-objective": { task: { ...task, objective: "" } },
   "task.tools": { ...workspace, task, tools },
@@ -168,27 +179,27 @@ const goldenCases: Record<string, Partial<AdapterContext>> = {
   "task.pinned-design": { ...workspace, task: { ...task, design: pinnedDesign }, tools },
   "conflict-fix.minimal": { task, conflictFix: true },
   "conflict-fix.tools": { ...workspace, task: { title: "Resolve conflict", objective: "Merge develop.", risk: "low" }, tools, conflictFix: true },
-  planning: { ...workspace, purpose: "planning", task: { title: "Project manager", objective: "Plan the next release.", risk: "low" }, tools },
+  planning: { ...workspace, surface: "planning", task: { title: "Project manager", objective: "Plan the next release.", risk: "low" }, tools },
   breakout: {
     ...workspace,
-    purpose: "breakout",
+    surface: "breakout",
     task: { title: "Breakout: Pricing model", objective: "Problem: decide usage pricing.\nLinked PM thread: Project manager", risk: "low" },
     tools,
   },
-  design: { ...workspace, purpose: "design", task: { title: "Design checkout", objective: "Explore three directions", risk: "low" }, tools },
-  "design.conflict-flag-ignored": { purpose: "design", task: { title: "Design checkout", objective: "", risk: "low" }, conflictFix: true },
+  design: { ...workspace, surface: "design", task: { title: "Design checkout", objective: "Explore three directions", risk: "low" }, tools },
+  "design.conflict-flag-ignored": { surface: "design", task: { title: "Design checkout", objective: "", risk: "low" }, conflictFix: true },
 };
 
 function renderGolden(): Record<string, { system: string; task: string; combined: string }> {
   return Object.fromEntries(
-    Object.entries(goldenCases).map(([name, partial]) => {
-      const ctx = partial as AdapterContext;
-      return [name, { system: buildSystemPrompt(ctx), task: buildTaskPrompt(ctx), combined: buildCombinedPrompt(ctx) }];
+    Object.entries(goldenCases).map(([name, run]) => {
+      const { system, task, combined } = render(run);
+      return [name, { system, task, combined }];
     }),
   );
 }
 
-test("every purpose renders byte-identical system, task and combined prompts", () => {
+test("every surface renders byte-identical system, task and combined prompts", () => {
   const rendered = renderGolden();
   if (process.env.UPDATE_PROMPT_GOLDEN === "1") {
     writeFileSync(goldenFile, `${JSON.stringify(rendered, null, 2)}\n`);

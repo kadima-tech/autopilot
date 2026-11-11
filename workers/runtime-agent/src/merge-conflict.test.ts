@@ -76,6 +76,8 @@ function conflictedRepo(): ConflictedRepo {
 function context(work: string, emit: AdapterContext["emit"]): AdapterContext {
   return {
     runId: "run_merge_test",
+    workspaceKind: "git-worktree",
+    prompt: { system: "", task: "", combined: "" },
     worktree: work,
     branch: "feature",
     baseBranch: "main",

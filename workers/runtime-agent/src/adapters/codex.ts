@@ -4,7 +4,7 @@ import { openshellEnabled } from "../openshell";
 import { applyProfile } from "../profile";
 import { agentToolEnv } from "../tools";
 import { probeSandboxBackend, sandboxFallbackAllowed } from "../sandbox";
-import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, harnessModel, isolatedHome, linkInto, runHarness, setting } from "./shared";
+import { extraArgs, failMessage, finalizeRun, harnessBinary, harnessModel, isolatedHome, linkInto, runHarness, setting } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
 /**
@@ -64,7 +64,7 @@ export function codexArgs(options: {
 
 export const runCodex: Adapter = async (ctx: AdapterContext) => {
   const binary = harnessBinary("codex", "codex");
-  const prompt = buildPrompt(ctx);
+  const prompt = ctx.prompt.combined;
   // OpenShell is the boundary, so Codex's own sandbox is redundant and is the
   // part that breaks `bash` on machines without a usable sandbox backend.
   let sandbox = openshellEnabled(ctx) ? "danger-full-access" : setting(ctx, "sandbox");
@@ -110,7 +110,7 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
         { from: path.join(credentialSource, "config.toml") },
       ];
   const { home } = await isolatedHome(ctx, "codex-home", credentials);
-  const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile, ctx.purpose) : {};
+  const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile, ctx.workspaceKind) : {};
   const toolEnv = await agentToolEnv(ctx);
   // A settings-only profile supplies an empty directory; the login still has to
   // come from the machine.

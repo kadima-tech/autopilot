@@ -10,6 +10,8 @@ import {
   DesignStage,
 } from "./design-review";
 import { DESIGN_DECISION_MAX_REASON, DesignDecisionSchema } from "./planning";
+import type { ChatSurface } from "./chat";
+import type { LeaseChat } from "./worker-protocol";
 
 export const Id = z.string().min(1);
 export const Risk = z.enum(["low", "medium", "high", "critical"]);
@@ -3124,10 +3126,30 @@ export type WorkerHello = {
     sandbox?: DetectedSandbox | null;
     /** Detected accounts/configs, including their subscription and usage. */
     instances?: HarnessInstance[];
+    /** Worker protocol version (`WORKER_PROTOCOL_VERSION`); absent means 1. */
+    protocol?: number;
   };
 };
 
+/** Protocol v2 lease messages: unprefixed, naming the chat surface. */
+export type WorkerLeaseMessageV2 =
+  | { type: "heartbeat"; surface: ChatSurface; runId: string; leaseId: string; epoch: number }
+  | { type: "event"; surface: ChatSurface; runId: string; leaseId: string; epoch: number; event: { type: string; payload: unknown } }
+  | {
+      type: "complete";
+      surface: ChatSurface;
+      runId: string;
+      leaseId: string;
+      epoch: number;
+      status: "completed" | "failed" | "cancelled";
+      summary?: string;
+      error?: string;
+      /** Parsed contents of the lease's declared `chat.output` file. */
+      output?: unknown;
+    };
+
 export type WorkerToControl =
+  | WorkerLeaseMessageV2
   | { type: "design.heartbeat"; runId: string; leaseId: string; epoch: number }
   | { type: "design.event"; runId: string; leaseId: string; epoch: number; event: { type: string; payload: unknown } }
   | { type: "design.complete"; runId: string; leaseId: string; epoch: number; status: "completed" | "failed" | "cancelled"; artifact?: unknown; error?: string }
@@ -3176,6 +3198,8 @@ export type ControlToWorker =
       type: "hello.ok";
       runtimeId: string;
       heartbeatMs: number;
+      /** Worker protocol version this control plane speaks; absent means 1. */
+      protocol?: number;
       /** File the runtime reads and echoes back to prove it shares the control plane's data directory. */
       workspaceProbe?: string;
     }
@@ -3201,8 +3225,10 @@ export type ControlToWorker =
     }
   | {
       type: "lease";
-      /** PM and breakout turns have a scratch directory, no code branch, and no git finalization. */
+      /** Protocol v1 surface marker, still sent beside `chat` for workers that predate v2. */
       purpose?: "planning" | "breakout" | "design";
+      /** Protocol v2: how to run this turn. Always sent; v1 workers ignore it. */
+      chat?: LeaseChat;
       leaseId: string;
       epoch: number;
       runId: string;
@@ -3268,3 +3294,4 @@ export * from "./bug-report";
 
 export * from "./prompt-parts";
 export * from "./chat";
+export * from "./worker-protocol";
