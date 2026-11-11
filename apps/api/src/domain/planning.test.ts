@@ -167,6 +167,41 @@ test('PM delegation uses the current project task harness rather than the conver
  assert.equal(f.lease.adapter,'codex');
 });
 
+test('a PM turn can swap harness and model without changing project settings',async t=>{
+ const f=await fixture();t.after(f.close);
+ await f.db.rows(`update runtimes set capabilities=$1::jsonb where id='rt'`,[JSON.stringify({adapters:["codex","claude"],models:["codex/default","claude/sonnet"]})]);
+ await f.service.cancel(f.conversation.id);
+ await f.service.saveSettings('p1',{autonomy:'review',adapter:'codex',model:'codex/default',maxWorkers:2});
+ const sent=await f.service.message(f.conversation.id,{text:'Try a different model',requestId:'model-swap',adapter:'claude',model:'claude/sonnet'});
+ const queued=await f.service.detail(f.conversation.id);
+ assert.equal(queued.turn?.adapter,'claude');
+ assert.equal(queued.turn?.model,'claude/sonnet','the model is recorded on the turn');
+ const lease=(await f.service.lease('rt',['claude']))!;
+ assert.equal(lease.runId,sent.turnId);
+ assert.equal(lease.adapter,'claude');
+ assert.equal(lease.model,'claude/sonnet','the worker receives the overridden model');
+ assert.equal((await f.service.settings('p1')).adapter,'codex','the project setting is unchanged');
+ assert.equal((await f.service.settings('p1')).model,'codex/default');
+});
+
+test('swapping harness drops a project model that belongs to the previous harness',async t=>{
+ const f=await fixture();t.after(f.close);
+ await f.db.rows(`update runtimes set capabilities=$1::jsonb where id='rt'`,[JSON.stringify({adapters:["codex","claude"],models:["codex/default","claude/sonnet"]})]);
+ await f.service.cancel(f.conversation.id);
+ await f.service.saveSettings('p1',{autonomy:'review',adapter:'codex',model:'codex/default',maxWorkers:2});
+ await f.service.message(f.conversation.id,{text:'Use the other harness',requestId:'harness-only',adapter:'claude'});
+ const lease=(await f.service.lease('rt',['claude']))!;
+ assert.equal(lease.adapter,'claude');
+ assert.equal(lease.model,'claude/sonnet','a stale codex model never reaches claude');
+});
+
+test('an unavailable per-turn PM harness fails with a readable reason',async t=>{
+ const f=await fixture();t.after(f.close);
+ await f.service.cancel(f.conversation.id);
+ await assert.rejects(f.service.message(f.conversation.id,{text:'Try grok',requestId:'missing-harness',adapter:'grok'}),/not available on an online runtime or is not allowed/);
+ assert.equal(await f.db.one(`select id from planning_turns where request_key='missing-harness'`),null,'no turn is queued for an unusable harness');
+});
+
 test('tool progress retains meaningful intent without shell labels or command arguments',async t=>{
  const f=await fixture();t.after(f.close);
  const emit=(payload:any)=>f.service.handle('rt',{type:'planning.event',runId:f.lease.runId,leaseId:f.lease.leaseId,epoch:f.lease.epoch,event:{type:'tool.call',payload}});

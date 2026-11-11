@@ -220,6 +220,8 @@ test("Design shows the editor conversation beside a persistent four-design canva
     assert.match(conversation, /Design conversation/);
     assert.match(conversation, /Make the summary clearer/);
     assert.match(conversation, /aria-label="Message the design agent"/);
+    assert.match(conversation, /aria-label="Design harness for next run"/);
+    assert.match(conversation, /aria-label="Design model for next run"/);
     assert.match(conversation, /Approve &amp; hand off/);
     assert.match(conversation, /Conversation/);
     assert.match(conversation, /History/);

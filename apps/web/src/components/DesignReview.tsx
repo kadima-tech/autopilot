@@ -15,6 +15,7 @@ import {
 import { fetchDesignReview, postCommand, relativeTime } from "../lib/api";
 import { store } from "../lib/store";
 import { clampPaneWidth } from "../lib/paneLayout";
+import { DesignAgentChoice } from "./DesignAgentChoice";
 import { Markdown } from "./Markdown";
 import { PaneResizer } from "./PaneResizer";
 import {
@@ -504,7 +505,7 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
 
       {error || review.lastError ? <div className="banner design-studio-banner" role="alert">
         <span>{error ?? review.lastError}</span>
-        {review.lastError && !active ? <button className="btn tiny" disabled={busy} onClick={() => void retryDiscovery()}>Try again</button> : null}
+        {review.lastError && !active ? <button className="btn tiny" disabled={busy} onClick={() => void retryDiscovery()}>Try again with this model</button> : null}
       </div> : null}
 
       {tab === "history" ? <div className="design-history" aria-label="Design history">
@@ -574,7 +575,7 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
             if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void sendMessage(); }
           }} />
         <div className="design-composer-actions">
-          <span className="hint">Design agent · Autopilot · {review.versions.at(-1)?.harness || "project default"}</span>
+          <DesignAgentChoice state={store.state} projectId={review.projectId} mode={review.mode} compact />
           <span className="grow" />
           <span className="hint">{active ? `${active.status === "queued" ? "Queued" : "Working"} · ${DESIGN_STAGE_LABELS[active.stage]}` : pendingGate === "g2" ? "Feedback replaces the four options" : "⌘↵ to send"}</span>
           {!review.versions.length ? <button type="button" className="btn" disabled={busy} onClick={() => void startDiscovery()}><I.IconPlay size={12} /> Start discovery</button> : null}

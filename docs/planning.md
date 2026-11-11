@@ -169,3 +169,11 @@ execution) from `adapter` and `model` (PM conversation). An unset task harness
 uses the project's normal routing policy. A pinned unavailable or disallowed
 harness fails visibly through existing routing checks rather than silently
 switching to the PM's harness.
+
+The PM composer's **Harness** and **Model** fields override the conversation
+settings without leaving the chat. Each turn records the pair it ran with, so
+the History tab and the failure banner show which model failed; the project
+default stays untouched. Changing the harness clears a model saved for the
+previous harness. The same controls appear beside the design composer so a
+failed design stage can be retried on another model without leaving the review
+transcript.

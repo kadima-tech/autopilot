@@ -26,7 +26,19 @@ import { createPmNotes } from "./pm-notes";
 type Row = Record<string, any>;
 const object = (v: any) => typeof v === "string" ? JSON.parse(v) : v ?? {};
 const keySchema = z.string().trim().min(1).max(120);
-export const messageSchema = z.object({ text: z.string().trim().min(1).max(30000), requestId: keySchema });
+/**
+ * One PM message.
+ *
+ * `adapter` and `model` are per-turn overrides so a failed model can be swapped
+ * from the conversation without rewriting the project's saved settings. They
+ * are recorded on the turn, which keeps the retry auditable.
+ */
+export const messageSchema = z.object({
+  text: z.string().trim().min(1).max(30000),
+  requestId: keySchema,
+  adapter: z.string().trim().min(1).max(80).optional(),
+  model: z.string().trim().min(1).max(160).optional(),
+});
 export const toolSchema = z.object({ tool: z.enum(["context", "focus", "action", "plan", "refine", "note"]), input: z.unknown().optional() });
 const actionRequest = z.object({ requestKey: keySchema, reason: z.string().trim().min(1).max(2000), action: PlanningActionSchema });
 const noteDraft = z.object({
@@ -310,7 +322,7 @@ export class PlanningService {
     const hasMoreEvents=page.length>events.length;
     const actions = await this.db.rows<Row>(`select * from planning_actions where conversation_id=$1 order by (status='pending') desc,created_at desc,id limit 300`,[id]);
     const refinements = await listRefinementSessions(this.db, String(c.project_id), id);
-    const turn = await this.db.one<Row>(`select id,status,adapter,error from planning_turns where conversation_id=$1 order by created_at desc,id desc limit 1`,[id]);
+    const turn = await this.db.one<Row>(`select id,status,adapter,model,error from planning_turns where conversation_id=$1 order by created_at desc,id desc limit 1`,[id]);
     return {plan:await this.plan(c.project_id),hasMoreEvents,conversation:{id,projectId:c.project_id,title:c.title,updatedAt:toIso(c.updated_at)!,kind:c.kind==="mcp"?"mcp" as const:"pm" as const}, events:events.map(e=>({seq:Number(e.seq),turnId:e.turn_id,type:e.type,payload:object(e.payload),createdAt:toIso(e.created_at)!})),actions:actions.map(a=>({id:a.id,conversationId:id,action:object(a.action),reason:a.reason,status:a.status,result:a.result?object(a.result):null,createdAt:toIso(a.created_at)!,actor:a.actor_id?{kind:a.actor_kind==="mcp"?"mcp" as const:"system" as const,id:String(a.actor_id),name:String(a.actor_name??a.actor_id)}:null})),refinements,turn:turn as PlanningDetail["turn"],settings:await this.settings(c.project_id)};
   }
   async message(id: string, input: unknown) {
@@ -326,16 +338,37 @@ export class PlanningService {
     const policy = projectHarnessPolicy(object(project!.configuration));
     const runtimes = await this.db.rows<Row>(`select capabilities from runtimes where status='online' order by last_seen desc`);
     const allowed = runtimes.flatMap(r => object(r.capabilities).adapters ?? []).filter((a: string) => a !== "scripted" && projectAllowsHarness(policy,a));
-    const requested = config.adapter || policy.defaultHarness;
-    const adapter = requested && allowed.includes(requested) ? requested : config.adapter ? null : ["codex","claude","opencode","dsh","grok","antigravity"].find(a=>allowed.includes(a));
-    if (!adapter) throw new Error(config.adapter ? `The configured PM harness (${config.adapter}) is not available on an online runtime.` : "No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.");
+    // A per-turn harness wins over the project setting. An explicitly chosen
+    // harness must be usable; silently routing it elsewhere would make the
+    // failed-model retry a lie.
+    const configured = config.adapter;
+    let adapter: string | null = null;
+    if (body.adapter) {
+      if (!allowed.includes(body.adapter)) throw new Error(`The chosen PM harness (${body.adapter}) is not available on an online runtime or is not allowed by this project.`);
+      adapter = body.adapter;
+    } else if (configured) {
+      if (!allowed.includes(configured)) throw new Error(`The configured PM harness (${configured}) is not available on an online runtime.`);
+      adapter = configured;
+    } else if (policy.defaultHarness && allowed.includes(policy.defaultHarness)) {
+      adapter = policy.defaultHarness;
+    } else {
+      adapter = ["codex","claude","opencode","dsh","grok","antigravity"].find(a=>allowed.includes(a)) ?? allowed[0] ?? null;
+    }
+    if (!adapter) throw new Error("No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.");
+    const models: string[] = runtimes.flatMap(runtime=>object(runtime.capabilities).models??[]).filter((model: unknown): model is string => typeof model === "string");
+    // A saved model belongs to the harness it was saved for. When the user
+    // swaps harness for this turn, fall back to that harness's detected model
+    // instead of handing it a model string from another provider.
+    const configuredModel = config.model && (!configured || configured === adapter) && (config.model.startsWith(`${adapter}/`) || !config.model.includes("/"))
+      ? config.model
+      : undefined;
+    const model = body.model || configuredModel || models.find(m=>m.startsWith(adapter+"/")) || `${adapter}/default`;
     const turnId = newId("pturn");
     let queuedId = turnId;
     await this.db.tx(async db => {
       await this.conversation(id, db);
       // The partial unique index serializes turns, including two browser windows.
-      const models = runtimes.flatMap(runtime=>object(runtime.capabilities).models??[]);
-      const inserted = await db.one(`insert into planning_turns(id,conversation_id,request_key,adapter,model) values($1,$2,$3,$4,$5) on conflict do nothing returning id`,[turnId,id,body.requestId,adapter,config.model||models.find((m:string)=>m.startsWith(adapter+"/"))||`${adapter}/default`]);
+      const inserted = await db.one(`insert into planning_turns(id,conversation_id,request_key,adapter,model) values($1,$2,$3,$4,$5) on conflict do nothing returning id`,[turnId,id,body.requestId,adapter,model]);
       if (!inserted) {
         const duplicate = await db.one<Row>(`select id from planning_turns where conversation_id=$1 and request_key=$2`,[id,body.requestId]);
         if (duplicate) { queuedId = duplicate.id; return; }
