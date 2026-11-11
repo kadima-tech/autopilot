@@ -116,6 +116,12 @@ export interface BoardFilters {
    * is a browser preference and survives a reload with the other filters.
    */
   showDesignBlocked: boolean;
+  /**
+   * Reveal external tickets the viewer has ignored. Off by default, like the
+   * design-blocked filter; the choice is a browser preference and survives a
+   * reload with the other filters.
+   */
+  showIgnored: boolean;
   /** Which scoped view is active. Persisted with the other filters. */
   scope: BoardScope;
   /** Who "me" is for the My work scope. Null means not configured yet. */
@@ -126,6 +132,7 @@ export const DEFAULT_BOARD_FILTERS: BoardFilters = {
   projectIds: [],
   query: "",
   showDesignBlocked: false,
+  showIgnored: false,
   scope: "all",
   viewer: null,
 };
@@ -153,6 +160,7 @@ export function loadBoardFilters(): BoardFilters {
       projectIds: Array.isArray(parsed.projectIds) ? [...new Set(parsed.projectIds.map(String))] : [],
       query: typeof parsed.query === "string" ? parsed.query : "",
       showDesignBlocked: parsed.showDesignBlocked === true,
+      showIgnored: parsed.showIgnored === true,
       scope: BOARD_SCOPES.includes(parsed.scope as BoardScope) ? (parsed.scope as BoardScope) : "all",
       viewer: normalizeViewer(parsed.viewer),
     };
@@ -265,14 +273,32 @@ export function applyBoardScope(tasks: ProjectTaskSummary[], filters: BoardFilte
 }
 
 /**
+ * Ignore is only meaningful for work that came from outside Autopilot.
+ *
+ * A ticket created on the board has no external origin to set aside, so it
+ * never offers the action and the filter never hides it this way.
+ */
+export function isTaskIgnorable(task: ProjectTaskSummary): boolean {
+  return Boolean(task.externalSource);
+}
+
+/** An ignored external ticket is hidden unless the viewer reveals ignored work. */
+export function isTaskHiddenAsIgnored(
+  task: ProjectTaskSummary,
+  filters: Pick<BoardFilters, "showIgnored">,
+): boolean {
+  return !filters.showIgnored && task.ignored === true && isTaskIgnorable(task);
+}
+
+/**
  * Board filtering is a pure function over the read model.
  *
  * The board component uses it directly instead of reaching into the store, so
  * an SSR render (or a second window with different filters) never depends on
- * whichever filters the singleton happens to hold. Design-blocked features are
- * filtered here too, so the full board and the compact context pane agree. The
- * scope is applied last: it composes with the project, text and design filters
- * instead of replacing them.
+ * whichever filters the singleton happens to hold. Design-blocked features and
+ * ignored external tickets are filtered here too, so the full board and the
+ * compact context pane agree. The scope is applied last: it composes with the
+ * project, text, design and ignored filters instead of replacing them.
  */
 export function filterProjectTasks(
   tasks: ProjectTaskSummary[],
@@ -289,6 +315,7 @@ export function filterProjectTasks(
     tasks.filter((task) => {
       if (selected.size > 0 && !selected.has(task.projectId)) return false;
       if (!filters.showDesignBlocked && task.designBlock) return false;
+      if (isTaskHiddenAsIgnored(task, filters)) return false;
       if (!needle) return true;
       // The objective is not part of the board payload; search covers what is here.
       return `${task.title} ${task.kind} ${projectName(task.projectId)} ${task.designForTaskTitle ?? ""} ${task.workstreams
@@ -702,6 +729,34 @@ export class Store {
   invalidateProjectTask(id: string): void {
     const { [id]: _removed, ...rest } = this.state.projectTasksFull ?? {};
     this.set({ projectTasksFull: rest });
+  }
+
+  /**
+   * Ignore or restore an imported ticket.
+   *
+   * Ignoring is display state, so the board is re-read rather than patched in
+   * place: the same read model drives the hidden count, the marker and the
+   * restore action. A rejected command leaves the current view alone and
+   * explains why on the board.
+   */
+  async setProjectTaskIgnored(
+    taskId: string,
+    ignored: boolean,
+  ): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const res = await postCommand("projectTask.ignore", { taskId, ignored });
+      if (!res.ok) {
+        this.set({ boardError: res.error ?? "Could not change whether this ticket is ignored." });
+        return { ok: false, error: res.error };
+      }
+      this.set({ boardError: null });
+      await this.refreshProjectTasks();
+      return { ok: true };
+    } catch {
+      const message = "Could not reach the server to change whether this ticket is ignored.";
+      this.set({ boardError: message });
+      return { ok: false, error: message };
+    }
   }
 
   /**

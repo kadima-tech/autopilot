@@ -514,6 +514,9 @@ function mapTask(
     designForTaskTitle: feature ? String(feature.title) : null,
     designTicket: designTicketLink(designMeta, designTicket),
     designBlock: designBlockFor(designMeta, row, designTicket, featureReview),
+    // Display state only. A local ticket can never be ignored, so a stray flag
+    // on one is not surfaced and the board keeps it visible.
+    ignored: Boolean(row.external_source) && row.ignored_at != null,
     design: designReview
       ? designViewFromReview(designMeta, designReview, row.kind === "design" ? row : null)
       : null,

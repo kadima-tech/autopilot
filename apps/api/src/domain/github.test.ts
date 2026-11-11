@@ -644,6 +644,56 @@ test("an inbound issue edit is applied within one sync", async (t) => {
   assert.equal(Number(workstreams?.n ?? 0), 0, "an inbound edit must not start work");
 });
 
+test("an ignored imported ticket stays ignored and unique across a sync", async (t) => {
+  const { db, client } = await makeDb();
+  const stub = await startGithubStub({ issues: [issue()] });
+  t.after(async () => {
+    await stub.close();
+    await client.close();
+  });
+  await seedIntegration(db, stub.url);
+  await syncGithubIntegration(db, "int_1");
+
+  const imported = await db.one<Record<string, any>>(
+    `select * from project_tasks where external_id = '1'`,
+  );
+  assert.ok(imported);
+  const commands = new CommandService(db, new EventStore(db), {} as any, {} as any);
+  const hidden = await commands.execute({
+    type: "projectTask.ignore",
+    payload: { taskId: imported.id },
+  } as any);
+  assert.equal(hidden.ok, true, hidden.error);
+
+  // The same issue changes remotely. The next sync updates the row in place;
+  // it must not clear the display flag, resurrect the card as visible or
+  // import a second copy.
+  stub.state.issues[0]!.title = "Ship onboarding v3";
+  stub.state.issues[0]!.updated_at = "2026-01-04T10:00:00.000Z";
+  await syncGithubIntegration(db, "int_1");
+
+  const rows = await db.rows<Record<string, any>>(
+    `select * from project_tasks where external_id = '1'`,
+  );
+  assert.equal(rows.length, 1, "the same external issue keeps one card");
+  assert.equal(rows[0]?.title, "Ship onboarding v3");
+  assert.ok(rows[0]?.ignored_at, "a sync must not un-ignore the ticket");
+  assert.equal(rows[0]?.external_identifier, "acme/web#1");
+  const workstreams = await db.one<Record<string, any>>(`select count(*)::int as n from workstreams`);
+  assert.equal(Number(workstreams?.n ?? 0), 0, "ignoring and syncing never start work");
+
+  const restored = await commands.execute({
+    type: "projectTask.ignore",
+    payload: { taskId: imported.id, ignored: false },
+  } as any);
+  assert.equal(restored.ok, true, restored.error);
+  const after = await db.one<Record<string, any>>(
+    `select * from project_tasks where external_id = '1'`,
+  );
+  assert.equal(after?.ignored_at, null);
+  assert.equal(after?.external_identifier, "acme/web#1", "restoring keeps the external link");
+});
+
 test("a local status change closes the issue, and reopening it reopens the issue", async (t) => {
   const { db, client } = await makeDb();
   const stub = await startGithubStub({ issues: [issue()] });

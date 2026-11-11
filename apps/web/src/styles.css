@@ -2362,6 +2362,66 @@ a.pr-link:hover { text-decoration: underline; }
   font-size: 10.5px;
 }
 
+/*
+ * An ignored ticket is display state: it keeps its column, status and external
+ * link, but the default board leaves it out. When revealed it stays visibly
+ * set aside, and names the tracker it came from.
+ */
+.board-card[data-ignored="true"] {
+  opacity: 0.68;
+  border-style: dotted;
+}
+.board-card[data-ignored="true"]:hover,
+.board-card[data-ignored="true"]:focus-within { opacity: 1; }
+.board-card-ignored {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px dashed rgba(139, 147, 161, 0.45);
+  border-radius: 6px;
+  background: rgba(139, 147, 161, 0.07);
+  color: var(--dim);
+  font-size: 10px;
+  line-height: 1.35;
+}
+.board-card-ignored > svg { flex: none; margin-top: 1px; }
+.board-card-ignored-text { display: flex; flex-direction: column; min-width: 0; }
+.board-card-ignored-text strong { color: var(--text); font-weight: 600; }
+.board-card-ignored-text span { overflow-wrap: anywhere; }
+.board-ignored-summary { color: var(--dim); }
+.board-ignored-btn[data-active="true"] {
+  border-color: rgba(139, 147, 161, 0.65);
+  color: var(--text);
+  background: rgba(139, 147, 161, 0.08);
+}
+.board-compact-ignored {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  border: 1px dashed rgba(139, 147, 161, 0.4);
+  border-radius: 6px;
+  color: var(--dim);
+  font-size: 10.5px;
+}
+.board-card-ignore {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--faint);
+  font-size: 9px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.board-card-ignore:hover { color: var(--text); border-color: var(--line); }
+.board-card-ignore:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.board-card-ignore[data-active="true"] { color: var(--dim); border-color: var(--line-soft); }
+
 .board-card[data-drop-target="before"]::before,
 .board-card[data-drop-target="after"]::after {
   content: "";
@@ -2740,6 +2800,19 @@ a.pr-link:hover { text-decoration: underline; }
 .task-page-meta-sub { display: block; color: var(--faint); font-size: 10px; }
 .task-page-totals { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
 .task-page-external { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.task-page-ignore {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 9px;
+  border: 1px dashed rgba(139, 147, 161, 0.4);
+  border-radius: 7px;
+  background: rgba(139, 147, 161, 0.05);
+}
+.task-page-ignore-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; font-size: 11px; line-height: 1.45; }
+.task-page-ignore-copy strong { color: var(--text); font-weight: 600; }
+.task-page-ignore .btn { flex: none; }
+.board-ignored-tag { display: inline-flex; align-items: center; gap: 3px; color: var(--dim); border-color: rgba(139, 147, 161, 0.45); }
 .task-page-sync { display: flex; flex-direction: column; gap: 2px; color: var(--faint); font-size: 10.5px; }
 .task-page-error { color: #ff9b8e; font-size: 11px; line-height: 1.45; }
 

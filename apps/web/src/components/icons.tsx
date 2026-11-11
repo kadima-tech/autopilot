@@ -113,6 +113,15 @@ export const IconFilter = (p: P) => (
   </Svg>
 );
 
+/** Hide an external ticket from the board without cancelling it. */
+export const IconEyeOff = (p: P) => (
+  <Svg {...p}>
+    <path d="M2.2 8s2.2-3.6 5.8-3.6S13.8 8 13.8 8 11.6 11.6 8 11.6 2.2 8 2.2 8Z" />
+    <circle cx="8" cy="8" r="1.9" />
+    <path d="m3 3 10 10" />
+  </Svg>
+);
+
 export const IconRefresh = (p: P) => (
   <Svg {...p}>
     <path d="M13.2 7.2A5.2 5.2 0 0 0 3.7 5.3L2.6 6.6" />

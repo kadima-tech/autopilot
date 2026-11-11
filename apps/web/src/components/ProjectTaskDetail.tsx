@@ -276,6 +276,7 @@ export function ProjectTaskDetail({ state }: { state: UiState }) {
   // The board carries only what a card renders; the body of the task is read
   // here, when it is actually shown.
   const fullTask = task ? (state.projectTasksFull?.[task.id] ?? null) : null;
+  const [ignoreBusy, setIgnoreBusy] = useState(false);
   useEffect(() => {
     if (task?.kind === "design") { store.openDesignTask(task.id); return; }
     if (task) void store.loadProjectTask(task.id);
@@ -307,6 +308,11 @@ export function ProjectTaskDetail({ state }: { state: UiState }) {
   const githubIntegration = githubIntegrationFor(state, task.projectId);
   const needsGithubReauth =
     task.delivery.needsReauthorization && task.delivery.provider === "github";
+  const toggleIgnored = async () => {
+    setIgnoreBusy(true);
+    await store.setProjectTaskIgnored(task.id, !task.ignored);
+    setIgnoreBusy(false);
+  };
 
   return (
     <div className="task-page">
@@ -320,6 +326,15 @@ export function ProjectTaskDetail({ state }: { state: UiState }) {
           <div className="task-page-eyebrow">
             <span className={`pill ${task.status}`}>{STATUS_LABEL[task.status]}</span>
             <span className="tag board-kind">{task.kind === "design" ? "Design ticket" : "Feature"}</span>
+            {task.ignored ? (
+              <span
+                className="tag board-ignored-tag"
+                title="Hidden from the default board; the ticket and its external issue are unchanged"
+              >
+                <I.IconEyeOff size={10} />
+                Ignored
+              </span>
+            ) : null}
             <span>{project}</span>
             {task.delivery.source !== "platform" && task.externalSource ? (
               <span className="tag board-source" title={`Delivery source: ${task.delivery.label}`}>
@@ -689,6 +704,31 @@ export function ProjectTaskDetail({ state }: { state: UiState }) {
                     {task.externalState.name || task.externalState.type}
                   </span>
                 ) : null}
+              </div>
+              <div className="task-page-ignore">
+                <div className="task-page-ignore-copy">
+                  <strong>{task.ignored ? "Ignored on this board" : "Set this ticket aside"}</strong>
+                  <span className="task-page-meta-sub">
+                    {task.ignored
+                      ? "Hidden by default. Restoring brings it back with its external link and history intact."
+                      : "Ignoring hides an imported ticket without cancelling it or changing the external issue."}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn tiny"
+                  disabled={ignoreBusy}
+                  aria-pressed={task.ignored}
+                  aria-label={
+                    task.ignored
+                      ? `Restore external ticket ${task.externalIdentifier ?? task.title} to the board`
+                      : `Ignore external ticket ${task.externalIdentifier ?? task.title} on the board`
+                  }
+                  onClick={() => void toggleIgnored()}
+                >
+                  {task.ignored ? <I.IconRestore size={11} /> : <I.IconEyeOff size={11} />}
+                  {task.ignored ? "Restore to board" : "Ignore on board"}
+                </button>
               </div>
               {task.sync ? (
                 <div className="task-page-sync">

@@ -164,6 +164,25 @@ test("assignment can be cleared explicitly", () => {
   assert.equal(parsed.payload.assigneeId, null);
 });
 
+test("ignoring a ticket defaults to hiding it and is explicitly reversible", () => {
+  const hide = parseCommand({
+    type: "projectTask.ignore",
+    payload: { taskId: "ptask_1" },
+  });
+
+  assert.equal(hide.type, "projectTask.ignore");
+  if (hide.type !== "projectTask.ignore") return;
+  assert.equal(hide.payload.ignored, true);
+
+  const restore = parseCommand({
+    type: "projectTask.ignore",
+    payload: { taskId: "ptask_1", ignored: false },
+  });
+  assert.equal(restore.type, "projectTask.ignore");
+  if (restore.type !== "projectTask.ignore") return;
+  assert.equal(restore.payload.ignored, false);
+});
+
 /**
  * A real database is the point here: a board move is only done when the
  * destination column can be read back after the command returns.
@@ -249,4 +268,65 @@ test("a stale drag is rejected and leaves both columns unchanged", async (t) => 
     rows.filter((row) => row.status === "in_review").map((row) => row.id),
     ["c", "d"],
   );
+});
+
+test("ignoring changes only display state and leaves the external ticket intact", async (t) => {
+  const fixture = await boardFixture();
+  t.after(fixture.close);
+
+  await fixture.db.rows(
+    `update project_tasks
+        set external_source = 'github', external_id = 'issue_1',
+            external_identifier = 'acme/web#1', external_url = 'https://github.com/acme/web/issues/1'
+      where id = 'a'`,
+  );
+  const before = await fixture.db.one<Record<string, any>>(
+    `select * from project_tasks where id = 'a'`,
+  );
+  assert.equal(before?.ignored_at, null);
+
+  const hidden = await fixture.commands.execute(
+    parseCommand({ type: "projectTask.ignore", payload: { taskId: "a" } }),
+  );
+  assert.equal(hidden.ok, true, hidden.error);
+  assert.equal((hidden.result as any)?.task?.ignored, true);
+
+  const ignored = await fixture.db.one<Record<string, any>>(
+    `select * from project_tasks where id = 'a'`,
+  );
+  assert.ok(ignored?.ignored_at, "the display flag is durable");
+  assert.equal(ignored?.status, before?.status, "ignore is not a status change");
+  assert.equal(ignored?.sort_order, before?.sort_order, "ignore keeps the card's place");
+  assert.equal(ignored?.external_id, "issue_1");
+  assert.equal(ignored?.external_identifier, "acme/web#1");
+  assert.equal(ignored?.external_url, "https://github.com/acme/web/issues/1");
+  assert.equal(ignored?.updated_at?.toString(), before?.updated_at?.toString());
+
+  const restored = await fixture.commands.execute(
+    parseCommand({ type: "projectTask.ignore", payload: { taskId: "a", ignored: false } }),
+  );
+  assert.equal(restored.ok, true, restored.error);
+  assert.equal((restored.result as any)?.task?.ignored, false);
+  const restoredRow = await fixture.db.one<Record<string, any>>(
+    `select * from project_tasks where id = 'a'`,
+  );
+  assert.equal(restoredRow?.ignored_at, null);
+  assert.equal(restoredRow?.external_identifier, "acme/web#1", "restore keeps the external link");
+});
+
+test("an Autopilot-created ticket can never be ignored", async (t) => {
+  const fixture = await boardFixture();
+  t.after(fixture.close);
+
+  // b is a local card: it has no external_source.
+  const result = await fixture.commands.execute(
+    parseCommand({ type: "projectTask.ignore", payload: { taskId: "b" } }),
+  );
+
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? "", /external tracker/i);
+  const row = await fixture.db.one<Record<string, any>>(
+    `select ignored_at from project_tasks where id = 'b'`,
+  );
+  assert.equal(row?.ignored_at, null);
 });
