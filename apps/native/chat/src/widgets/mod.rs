@@ -1,0 +1,80 @@
+//! The built-in widgets every chat can render. Feature widgets (a pull
+//! request, a planning action…) live with their feature and are registered on
+//! top of [`builtins`].
+
+mod activity;
+mod approval;
+mod card;
+mod diff;
+mod message;
+mod run_status;
+
+pub use activity::Activity;
+pub use approval::{Approval, APPROVE, DENY};
+pub use card::AttentionCard;
+pub use diff::DiffSummary;
+pub use message::{Answer, Line, Prompt, Thinking};
+pub use run_status::RunStatus;
+
+use crate::registry::{ChatWidget, WidgetCx, WidgetRegistry};
+use autopilot_shared::chat::ChatEntry;
+use autopilot_shared::present::Tone;
+use autopilot_ui::mono;
+use autopilot_ui::theme::{color, text, theme};
+use gpui::{div, prelude::*, AnyElement, App, SharedString, Window};
+
+/// The registry with every built-in widget and the fallback.
+pub fn builtins() -> WidgetRegistry {
+    WidgetRegistry::new(Fallback)
+        .with(Prompt)
+        .with(Answer)
+        .with(Line)
+        .with(Thinking)
+        .with(Activity)
+        .with(Approval)
+        .with(RunStatus)
+        .with(DiffSummary::diff())
+}
+
+/// An entry with no widget: its source event type, so nothing vanishes.
+pub struct Fallback;
+
+impl ChatWidget for Fallback {
+    fn kind(&self) -> &'static str {
+        "fallback"
+    }
+
+    fn render(&self, entry: &ChatEntry, _: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
+        let label = entry
+            .widget
+            .as_ref()
+            .map(|widget| widget.kind.as_str().to_owned())
+            .or_else(|| entry.event_type.clone())
+            .unwrap_or_else(|| entry.text().to_owned());
+        tone_line(Tone::Faint).child(mono(label)).into_any_element()
+    }
+}
+
+/// A one-line row of small text in `tone`, the shape most event rows take.
+pub fn tone_line(tone: Tone) -> gpui::Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(gpui::px(6.))
+        .text_size(text::control())
+        .text_color(color(theme().tone(tone)))
+}
+
+/// Faint trailing detail on a [`tone_line`], cut to one line.
+pub fn detail(text: impl Into<SharedString>) -> gpui::Div {
+    div()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .text_color(color(theme().base.faint))
+        .child(text.into())
+}

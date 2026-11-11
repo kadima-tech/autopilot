@@ -1,0 +1,15 @@
+[package]
+name = "autopilot-chat"
+version = "0.1.0"
+description = "The reusable native chat module: timeline, composer and widget registry"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+autopilot-shared = { path = "../shared" }
+autopilot-ui = { path = "../ui" }
+serde_json = "1"
+# runtime_shaders compiles the Metal shaders at launch, so a build does not
+# need Xcode's separately-downloaded Metal toolchain.
+gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
