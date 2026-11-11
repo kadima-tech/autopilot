@@ -1,4 +1,4 @@
-import type { AgentToolAccess, AttachmentData, DesignHandoffReference } from "@autopilot/contracts";
+import type { AgentToolAccess, AttachmentData, ComposedPrompt, DesignHandoffReference, LeaseChat } from "@autopilot/contracts";
 
 /** An attachment as the worker sees it: bytes plus the path it was written to. */
 export interface TaskAttachment extends AttachmentData {
@@ -7,7 +7,10 @@ export interface TaskAttachment extends AttachmentData {
 
 export interface AdapterContext {
   runId: string;
-  purpose?: "planning" | "breakout" | "design";
+  /** A scratch directory has no repository: harness state lives in it and nothing is committed. */
+  workspaceKind: LeaseChat["workspace"];
+  /** The run's prompt, composed from the lease's prompt parts. */
+  prompt: ComposedPrompt;
   /** Workstream this run belongs to; harness state is scoped to it. */
   workstreamId?: string;
   worktree: string;
@@ -16,6 +19,8 @@ export interface AdapterContext {
    * review remote, but the image tool is always present.
    */
   tools?: AgentToolAccess | null;
+  /** Tool verbs the shim accepts; anything else is refused. */
+  toolGrants?: LeaseChat["toolGrants"];
   /** Harness conversation to continue, when the workstream has one. */
   resumeSessionId?: string | null;
   /** Imported harness configuration to apply, if the task selected one. */
@@ -32,8 +37,6 @@ export interface AdapterContext {
   baseBranch?: string;
   /** Workstream branch this run branch was forked from. */
   workstreamBranch?: string;
-  /** This run exists to merge the latest base and resolve conflicts. */
-  conflictFix?: boolean;
   model: string;
   task: {
     title: string;

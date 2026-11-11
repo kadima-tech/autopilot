@@ -1,6 +1,6 @@
 import path from "node:path";
 import { agentToolEnv } from "../tools";
-import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, harnessModel, runHarness, sessionHome, setting } from "./shared";
+import { extraArgs, failMessage, finalizeRun, harnessBinary, harnessModel, runHarness, sessionHome, setting } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
 /**
@@ -16,7 +16,7 @@ import type { Adapter, AdapterContext } from "./types";
  */
 export const runAntigravity: Adapter = async (ctx: AdapterContext) => {
   const binary = harnessBinary("antigravity", "agy");
-  const prompt = buildPrompt(ctx);
+  const prompt = ctx.prompt.combined;
   const mode = setting(ctx, "mode") ?? "accept-edits";
   const effort = setting(ctx, "effort") ?? "medium";
   const model = harnessModel(ctx, "antigravity");

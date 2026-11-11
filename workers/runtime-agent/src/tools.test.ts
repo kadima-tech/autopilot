@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer, type IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import type { LeaseChat } from "@autopilot/contracts";
+import type { AdapterContext } from "./adapters/types";
+import { agentToolEnv } from "./tools";
+
+interface Received {
+  url: string;
+  authorization: string | undefined;
+  body: any;
+}
+
+/** A control plane that records every tool call and answers ok. */
+async function controlPlane(t: { after(fn: () => Promise<void>): void }) {
+  const received: Received[] = [];
+  const server = createServer((req: IncomingMessage, res) => {
+    let text = "";
+    req.on("data", (part) => (text += part));
+    req.on("end", () => {
+      received.push({ url: req.url ?? "", authorization: req.headers.authorization, body: JSON.parse(text) });
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ ok: true, result: { message: `recorded ${req.url}` } }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  return { base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, received };
+}
+
+async function shim(t: { after(fn: () => Promise<void>): void }, toolGrants: LeaseChat["toolGrants"]) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "autopilot-shim-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const ctx = {
+    runId: "run_1",
+    workspaceKind: "scratch",
+    worktree: dir,
+    tools: { openChangeUrl: null, imageUrl: "", token: "run-token" },
+    toolGrants,
+  } as unknown as AdapterContext;
+  const env = await agentToolEnv(ctx);
+  const script = path.join(env.PATH!.split(path.delimiter)[0]!, "autopilot.cjs");
+  // Only PATH is passed on: the shim must work from its config file when a harness scrubs the env.
+  const call = (...args: string[]) =>
+    new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
+      execFile(process.execPath, [script, ...args], { cwd: dir, env: { PATH: process.env.PATH } }, (err, stdout, stderr) => {
+        resolve({ code: err ? Number((err as { code?: number }).code ?? 1) : 0, stdout, stderr });
+      });
+    });
+  return { dir, env, call };
+}
+
+test("a verb the lease did not grant is refused before anything is sent", async (t) => {
+  const cp = await controlPlane(t);
+  const { call } = await shim(t, [{ id: "image.add", url: `${cp.base}/image` }]);
+
+  for (const args of [["pr", "open", "--title", "Change"], ["open-pr", "--title", "Change"], ["open_pull_request", "--title", "Change"]]) {
+    const refused = await call(...args);
+    assert.equal(refused.code, 2, args.join(" "));
+    assert.match(refused.stderr, /autopilot: this command is not available on this run/);
+  }
+  const planning = await call("planning", "context");
+  assert.equal(planning.code, 2);
+  assert.match(planning.stderr, /autopilot: planning context is not available on this run/);
+  assert.deepEqual(cp.received, []);
+});
+
+test("granted verbs and their aliases post to the granted URL with the run token", async (t) => {
+  const cp = await controlPlane(t);
+  const { dir, call } = await shim(t, [
+    { id: "pr.open", url: `${cp.base}/pr` },
+    { id: "image.add", url: `${cp.base}/image` },
+  ]);
+  await writeFile(path.join(dir, "shot.png"), "png-bytes");
+
+  assert.equal((await call("pr", "open", "--title", "Add retries", "--body", "Why")).code, 0);
+  assert.equal((await call("open-pr", "--title", "Alias")).code, 0);
+  assert.equal((await call("image", "add", "shot.png", "--caption", "After")).code, 0);
+  assert.equal((await call("screenshot", "shot.png")).code, 0);
+
+  assert.deepEqual(
+    cp.received.map((entry) => [entry.url, entry.authorization]),
+    [
+      ["/pr", "Bearer run-token"],
+      ["/pr", "Bearer run-token"],
+      ["/image", "Bearer run-token"],
+      ["/image", "Bearer run-token"],
+    ],
+  );
+  assert.deepEqual(cp.received[0]!.body, { title: "Add retries", body: "Why", draft: false });
+  assert.equal(cp.received[2]!.body.caption, "After");
+});
+
+test("a breakout's planning grants refuse plan and refine but serve the rest", async (t) => {
+  const cp = await controlPlane(t);
+  const url = `${cp.base}/planning`;
+  const { call } = await shim(t, (["context", "focus", "action", "note"] as const).map((tool) => ({ id: `planning.${tool}` as const, url })));
+
+  for (const tool of ["plan", "refine"]) {
+    const refused = await call("planning", tool, "--input", "{}");
+    assert.equal(refused.code, 2);
+    assert.match(refused.stderr, new RegExp(`planning ${tool} is not available on this run`));
+  }
+  const ok = await call("planning", "note", "--input", JSON.stringify({ operation: "create", notes: [] }));
+  assert.equal(ok.code, 0, ok.stderr);
+  assert.deepEqual(cp.received, [
+    { url: "/planning", authorization: "Bearer run-token", body: { tool: "note", input: { operation: "create", notes: [] } } },
+  ]);
+  const unknown = await call("planning", "delete");
+  assert.match(unknown.stderr, /planning supports context, focus, action, plan, refine and note/);
+});
+
+test("the shim environment exposes only granted URLs", async (t) => {
+  const { env } = await shim(t, [{ id: "image.add", url: "http://127.0.0.1:9/image" }]);
+  assert.equal(env.AUTOPILOT_TOOL_URL, "");
+  assert.equal(env.AUTOPILOT_IMAGE_URL, "http://127.0.0.1:9/image");
+  assert.equal(env.AUTOPILOT_TOOL_TOKEN, "run-token");
+});

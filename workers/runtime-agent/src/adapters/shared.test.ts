@@ -4,7 +4,9 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { buildPrompt, harnessModel, stageWorktree } from "./shared";
+import { leaseChat } from "@autopilot/contracts/worker-protocol";
+import { composeRunPrompt } from "./prompt";
+import { harnessModel, stageWorktree } from "./shared";
 import type { AdapterContext } from "./types";
 
 /**
@@ -114,17 +116,17 @@ test("the combined adapter prompt carries the pinned design reference", () => {
         versionId: "dver_spec",
         version: 2,
         title: "Checkout review spec",
-        mode: "annotated-spec",
-        format: "markdown",
+        mode: "annotated-spec" as const,
+        format: "markdown" as const,
         path: "/tmp/worktree/.autopilot/design/dreview_1/dver_spec-v2.md",
       },
     },
     emit: () => {},
     signal: new AbortController().signal,
     log: () => {},
-  } as AdapterContext;
+  };
 
-  const prompt = buildPrompt(ctx);
+  const prompt = composeRunPrompt(leaseChat("workstream"), ctx).combined;
   assert.match(prompt, /## Pinned design \(authoritative\)/);
   assert.match(prompt, /dreview_1/);
   assert.match(prompt, /dver_spec-v2\.md/);
@@ -142,12 +144,12 @@ test("the conflict-fix git exception reaches the combined adapter prompt last", 
     emit: () => {},
     signal: new AbortController().signal,
     log: () => {},
-  } as AdapterContext;
+  };
 
-  const normal = buildPrompt(ctx);
+  const normal = composeRunPrompt(leaseChat("workstream"), ctx).combined;
   assert.equal(normal.includes("Merge-conflict exception"), false);
 
-  const conflict = buildPrompt({ ...ctx, conflictFix: true });
+  const conflict = composeRunPrompt(leaseChat("workstream", { conflictFix: true }), ctx).combined;
   assert.equal(conflict.includes("Merge-conflict exception"), true);
   assert.ok(
     conflict.indexOf("Merge-conflict exception") > conflict.indexOf("# Pull request skill"),
