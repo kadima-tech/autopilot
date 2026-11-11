@@ -1,4 +1,5 @@
 import os from "node:os";
+import { readFileSync } from "node:fs";
 import { mkdir, readFile, lstat } from "node:fs/promises";
 import path from "node:path";
 import WebSocket from "ws";
@@ -21,9 +22,12 @@ import type { DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessI
 
 const CONTROL_URL = process.env.CONTROL_URL ?? "ws://127.0.0.1:3001/api/worker";
 const RUNTIME_ID = process.env.RUNTIME_ID ?? "rt_local";
-const TOKEN = process.env.RUNTIME_TOKEN ?? "dev-local-token";
+const TOKEN = process.env.RUNTIME_TOKEN_FILE
+  ? readFileSync(process.env.RUNTIME_TOKEN_FILE, "utf8").trim()
+  : (process.env.RUNTIME_TOKEN ?? "dev-local-token");
 const NAME = process.env.RUNTIME_NAME ?? `runtime-${os.hostname()}`;
 const HEARTBEAT_MS = 5000;
+const MAX_CONCURRENT = Math.floor(Number(process.env.AUTOPILOT_MAX_CONCURRENT_RUNS ?? 0)) || 0;
 
 const adapters: Record<string, Adapter> = {
   scripted: runScripted,
@@ -234,6 +238,7 @@ function hello(
       adapters: advertised,
       models: ["scripted/deterministic", process.env.OPENCODE_MODEL ?? "opencode/big-pickle"],
       cwdWorktrees: true,
+      ...(MAX_CONCURRENT > 0 ? { maxConcurrent: MAX_CONCURRENT } : {}),
       harnesses,
       configCandidates,
       sandbox,
@@ -273,6 +278,20 @@ async function register(force = false) {
   log(`harnesses: ${ready.length ? ready.join(", ") : "none detected"} · ${instances.length} instance${instances.length === 1 ? "" : "s"}`);
 }
 
+let reportedSharedWorkspace: boolean | null = null;
+
+async function answerWorkspaceProbe(probePath: string) {
+  const installId = await readFile(probePath, "utf8").then((value) => value.trim() || null, () => null);
+  send({ type: "workspace.probe", installId });
+  const shared = installId !== null;
+  if (shared !== reportedSharedWorkspace) {
+    reportedSharedWorkspace = shared;
+    if (!shared) {
+      log(`control plane data directory (${probePath}) is not visible here; this runtime will not receive leases`);
+    }
+  }
+}
+
 function connect() {
   log(`connecting to ${CONTROL_URL}`);
   const ws = new WebSocket(CONTROL_URL);
@@ -293,6 +312,7 @@ function connect() {
     switch (msg.type) {
       case "hello.ok":
         log(`registered as ${msg.runtimeId}`);
+        if (typeof msg.workspaceProbe === "string") void answerWorkspaceProbe(msg.workspaceProbe);
         break;
       case "lease":
         void handleLease(msg);

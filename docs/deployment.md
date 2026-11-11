@@ -1,0 +1,231 @@
+# Running Autopilot on the cluster
+
+Autopilot normally runs entirely on one Mac. This guide runs an always-on
+**control plane and one runtime worker** on the home Docker Swarm (Raspberry Pi
+4B nodes, arm64, managed in Portainer), and connects the workbench, the Tauri
+desktop app and other machines to it.
+
+```
+ browser / Tauri app ──https──► cloudflared ─┐
+ LAN browser ─────────http───► Caddy :80 ────┤
+                                             ▼
+                              autopilot-api  (Fastify, serves the built workbench)
+                                │   │
+            DATABASE_URL ───────┘   └── ws /api/worker ── autopilot-worker (Claude Code, Codex, OpenCode)
+            shared Postgres `db`                               │
+                                autopilot_data volume (/data) ─┘  same node, same path
+```
+
+Nothing here deploys itself. The steps below are run by hand once the images
+are built and pushed.
+
+## Decisions
+
+### Postgres, not PGlite
+
+The stack uses the cluster's existing Postgres (Portainer stack 2, service `db`
+on the `shared` network) through `DATABASE_URL`, with its own `autopilot` role
+and database. Reasons:
+
+- PGlite is single-process with no cross-process locking. `acquireDataDirLock`
+  guards it with a pid file, and every container's main process is pid 1, so
+  the guard cannot tell two API containers apart. A real server removes the
+  failure mode instead of relying on placement.
+- The recent PGlite history (too-large-to-boot recovery, WAL checkpoints, index
+  rebuilds, WASM aborts under memory pressure) is the wrong risk profile for an
+  unattended 4 GB Pi.
+- The shared Postgres already has a home, a placement, and the same backup story
+  as n8n and the dashboard.
+
+The API still keeps git mirrors, worktrees and attachments on disk, so it still
+needs the `autopilot_data` volume, and it still runs as exactly **one replica**
+with `update_config.order: stop-first`: run leases and the worker hub are held
+in the API's memory.
+
+### Authentication
+
+Before this change the API was unauthenticated because it only listened on
+`127.0.0.1`. Now:
+
+| Setting | Effect |
+|---|---|
+| no `AUTOPILOT_API_TOKEN`, loopback bind (default) | unchanged zero-config local dev |
+| `AUTOPILOT_HOST` is not loopback and no token | the API refuses to start |
+| `AUTOPILOT_API_TOKEN` set | every `/api` route needs `Authorization: Bearer <token>` or a session cookie |
+
+- **Workbench:** `/login` exchanges the token for an `HttpOnly`, `SameSite=Lax`
+  cookie (`Secure` behind HTTPS) derived from the token by HMAC, valid 30 days.
+  Rotating the token signs every browser out. Cookie-authenticated writes must
+  carry a same-origin `Origin`, and CORS is closed while auth is on.
+- **Desktop app and scripts:** send the bearer token (`AUTOPILOT_API_TOKEN`).
+- **Workers:** a runtime enrolls with the shared secret `AUTOPILOT_WORKER_TOKEN`
+  (defaults to the API token). An unknown `RUNTIME_ID` presenting it is
+  registered on first hello. While auth is on, the seeded
+  `rt_local`/`dev-local-token` credential is never accepted.
+- **Still public:** `/api/health`, `/api/auth/*`, the static workbench bundle,
+  and the endpoints that already check their own scoped bearer tokens
+  (`/api/agent/tools/*` run tokens, `POST /api/planning/tools`, `POST /api/mcp`
+  client tokens).
+
+Tokens can be given as `NAME_FILE` pointing at a file (for Swarm secrets).
+Each must be at least 24 characters.
+
+### Workers must share the control plane's filesystem
+
+The API creates each workstream's worktree under `DATA_DIR` and hands the worker
+an absolute **path**; the platform's git integration then runs on that same
+directory. A worker is therefore only useful where it sees the API's data
+directory at the same path. The control plane now checks this: at boot it
+writes `<DATA_DIR>/install-id`, every `hello.ok` names that file, and only a
+runtime that reads back the same id receives leases. A runtime that cannot
+(say, your Mac connected to the Pi) stays connected and visible, logs that it
+receives no leases, and never gets handed a path it cannot open.
+
+That is why the stack pins the API and the worker to one node with one local
+volume, mounted at `/data` in both. Running agents on another machine against
+this control plane needs a workspace transport (the worker cloning from and
+pushing back to the control plane's mirror); that is follow-up work.
+
+### Harness credentials
+
+Nothing is baked into the image. The worker image installs the CLIs
+(`claude`, `codex`, `opencode`); credentials arrive one of two ways:
+
+1. **Environment** (set in Portainer): `CLAUDE_CODE_OAUTH_TOKEN` from
+   `claude setup-token` (a long-lived subscription token; run it on any machine),
+   `OPENAI_API_KEY` for Codex, provider keys such as `DEEPSEEK_API_KEY` for
+   OpenCode.
+2. **Interactive login inside the container**, persisted in named volumes:
+   `autopilot_claude` (`/home/node/.claude`, also `CLAUDE_CONFIG_DIR`),
+   `autopilot_codex` (`~/.codex`), `autopilot_opencode_config` and
+   `autopilot_opencode_data` (OpenCode's config and `auth.json`).
+
+The control plane never sees harness credentials. Forge access (`GITHUB_TOKEN`)
+lives on the API, which clones, pushes and opens pull requests; the entrypoint
+registers a git credential helper that reads the token from the environment at
+call time, so it is not written to disk.
+
+## Build the images
+
+The Dockerfile has two targets. Build on an Apple Silicon Mac (native arm64) or
+anywhere with buildx:
+
+```sh
+REG=europe-west1-docker.pkg.dev/kadima-home-network/home-network-apps
+SHA=$(git rev-parse --short HEAD)
+gcloud auth configure-docker europe-west1-docker.pkg.dev
+
+docker buildx build -f deploy/docker/Dockerfile --target api --platform linux/arm64 \
+  --build-arg AUTOPILOT_COMMIT=$SHA -t $REG/autopilot-api:latest -t $REG/autopilot-api:$SHA --push .
+docker buildx build -f deploy/docker/Dockerfile --target worker --platform linux/arm64 \
+  --build-arg AUTOPILOT_COMMIT=$SHA -t $REG/autopilot-worker:latest -t $REG/autopilot-worker:$SHA --push .
+```
+
+Pin harness versions with `--build-arg CLAUDE_CODE_VERSION=…`,
+`CODEX_VERSION=…`, `OPENCODE_VERSION=…` (default `latest`). Add
+`--platform linux/arm64,linux/amd64` for a multi-arch image. The API image
+serves the built workbench from `/app/apps/web/dist`, so no separate web
+container is needed. In-app updates (`git pull`) do not apply to containers;
+update by pushing a new image and redeploying.
+
+## Deploy (one time)
+
+1. **Pick and label the node.** Use an SSD-backed node: agents install
+   dependencies and run tests, which is the write-heavy work that killed the SD
+   nodes. From a manager:
+   ```sh
+   docker node update --label-add autopilot=true <node>
+   ```
+2. **Create the database** on the shared Postgres (on the manager):
+   ```sh
+   docker exec -it $(docker ps -q -f name=postgres_db) psql -U postgres \
+     -c "CREATE ROLE autopilot LOGIN PASSWORD '<db password>';" \
+     -c "CREATE DATABASE autopilot OWNER autopilot;"
+   ```
+3. **Generate tokens** (keep them in your password manager):
+   ```sh
+   openssl rand -base64 32 | tr -d '=+/'   # AUTOPILOT_API_TOKEN
+   openssl rand -base64 32 | tr -d '=+/'   # AUTOPILOT_WORKER_TOKEN
+   ```
+4. **Create the Portainer stack** `autopilot` from
+   `deploy/portainer/autopilot-stack.yml` with the variables in
+   `deploy/portainer/autopilot.env.example`. Both services must land on the
+   labelled node.
+5. **Expose it.**
+   - LAN: add to the Caddyfile on the manager and reload Caddy:
+     ```
+     http://autopilot.local {
+     	reverse_proxy autopilot-api:3001
+     }
+     ```
+     (Or use `http://<any node>:3001`, the published ingress port.)
+   - Anywhere: in Cloudflare Zero Trust, add a public hostname on the existing
+     tunnel, for example `autopilot.kadima-tech.online` → `http://autopilot-api:3001`.
+     Prefer this URL from outside the house: the token then travels over HTTPS.
+6. **Log the harnesses in** (unless you set the env credentials):
+   ```sh
+   W=$(docker ps -q -f name=autopilot_autopilot-worker)
+   docker exec -it $W claude            # then /login
+   docker exec -it $W codex login --device-auth
+   docker exec -it $W opencode auth login
+   ```
+   The runtime rescans every 45 s and advertises the harnesses that became
+   ready.
+7. **Check:** `curl https://<host>/api/health`, then open `https://<host>/`,
+   sign in with the API token, and confirm the runtime `pi-worker` is online.
+   The API log should say `runtime rt_pi shares this data directory`.
+
+## Connect from a Mac
+
+| Goal | Command |
+|---|---|
+| Desktop app against the cluster | `AUTOPILOT_REMOTE_URL=https://<host> AUTOPILOT_API_TOKEN=<token> pnpm app` |
+| Local Vite workbench against the cluster | `AUTOPILOT_REMOTE_URL=https://<host> AUTOPILOT_API_TOKEN=<token> pnpm dev` |
+| Same, plus this Mac's worker enrolled | add `AUTOPILOT_REMOTE_WORKER=1` (and `AUTOPILOT_WORKER_TOKEN` if it differs) |
+| Back to fully local | unset `AUTOPILOT_REMOTE_URL` |
+
+- The desktop app loads the remote workbench and asks you to sign in once (the
+  cookie persists in the system webview). Its native attention poller uses
+  `AUTOPILOT_API_TOKEN` as a bearer token. `AUTOPILOT_APP_URL` still works for a
+  local stack.
+- In remote mode `pnpm dev` starts only Vite; its `/api` proxy adds the bearer
+  token, so the local workbench needs no sign-in.
+- A Mac worker enrolls as `rt_<hostname>` (override with `RUNTIME_ID`) and
+  shows its harnesses, but it receives no leases (see *Workers must share the
+  control plane's filesystem*).
+- For `pnpm dev` the variables can live in the checkout's `.env`; `pnpm app`
+  (Cargo) only sees exported variables. A token in `.env` also switches a fully
+  local `pnpm dev` to authenticated mode; `scripts/dev.mjs` passes it to the
+  local worker and Vite, so that keeps working.
+
+## Operations
+
+- **Logs:** Portainer, or `docker service logs -f autopilot_autopilot-api`.
+- **Update:** push new images, then *Pull and redeploy* the stack. `stop-first`
+  briefly stops the API; in-flight runs are marked stalled and can be retried.
+- **Backups:** the database with the rest of the shared Postgres; the
+  `autopilot_autopilot_data` volume (git mirrors, worktrees, attachments) with
+  `docker run --rm -v autopilot_autopilot_data:/data -v $PWD:/out alpine tar czf /out/autopilot-data.tgz -C /data .`
+  on the labelled node.
+- **Rotate a token:** change it in Portainer and redeploy. A new API token signs
+  out every browser; a new worker token must also be given to every worker.
+- **Idle connections:** Cloudflare drops idle streams after about 100 s. The
+  workbench's event stream and a remote worker reconnect on their own and
+  resume from their cursor.
+
+## Environment reference
+
+| Variable | Where | Meaning |
+|---|---|---|
+| `AUTOPILOT_HOST` | API | bind address, default `127.0.0.1` |
+| `AUTOPILOT_API_TOKEN` / `_FILE` | API, clients | operator token; enables auth |
+| `AUTOPILOT_WORKER_TOKEN` / `_FILE` | API, `dev.mjs` | runtime enrollment secret; defaults to the API token |
+| `AUTOPILOT_WEB_DIR` | API | serve a built workbench from this directory |
+| `AUTOPILOT_API_URL` | API | base URL agents use for tool callbacks |
+| `AUTOPILOT_COMMIT` | API image | commit shown by `/api/version` when there is no `.git` |
+| `DATABASE_URL` | API | use Postgres instead of embedded PGlite |
+| `CONTROL_URL`, `RUNTIME_ID`, `RUNTIME_NAME` | worker | where and as whom to enroll |
+| `RUNTIME_TOKEN` / `RUNTIME_TOKEN_FILE` | worker | the worker token |
+| `AUTOPILOT_MAX_CONCURRENT_RUNS` | worker | runs this runtime takes at once |
+| `AUTOPILOT_REMOTE_URL` | `pnpm dev`, `pnpm app` | use a remote control plane instead of starting one |
+| `AUTOPILOT_REMOTE_WORKER=1` | `pnpm dev` | also enroll this machine's worker remotely |

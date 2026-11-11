@@ -3132,6 +3132,7 @@ export type WorkerToControl =
   | { type: "planning.event"; runId: string; leaseId: string; epoch: number; event: { type: string; payload: unknown } }
   | { type: "planning.complete"; runId: string; leaseId: string; epoch: number; status: "completed" | "failed" | "cancelled"; summary?: string; error?: string }
   | WorkerHello
+  | { type: "workspace.probe"; installId: string | null }
   | { type: "heartbeat"; runId: string; leaseId: string; epoch: number }
   | {
       type: "sandbox.install.result";
@@ -3168,7 +3169,13 @@ export type WorkerToControl =
     };
 
 export type ControlToWorker =
-  | { type: "hello.ok"; runtimeId: string; heartbeatMs: number }
+  | {
+      type: "hello.ok";
+      runtimeId: string;
+      heartbeatMs: number;
+      /** File the runtime reads and echoes back to prove it shares the control plane's data directory. */
+      workspaceProbe?: string;
+    }
   | {
       /**
        * Ask a runtime to install the sandbox runtime on its host.
