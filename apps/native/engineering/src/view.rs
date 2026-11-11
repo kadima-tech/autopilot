@@ -8,7 +8,9 @@
 mod chrome;
 
 use crate::chat_source::WorkstreamChatSource;
+use crate::design::DesignScreen;
 use crate::ipc::{self, ShellInput};
+use crate::planning::PlanningScreen;
 use crate::shell::Connection;
 use crate::widgets;
 use autopilot_chat::{chat_view, ChatView, WidgetRegistry};
@@ -31,7 +33,7 @@ use futures::channel::mpsc::{unbounded, UnboundedSender};
 use futures::StreamExt;
 use gpui::{
     actions, div, prelude::*, px, uniform_list, AnyElement, App, ClickEvent, Context, Entity,
-    FocusHandle, FontWeight, UniformListScrollHandle, Window,
+    FocusHandle, FontWeight, Subscription, UniformListScrollHandle, Window,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -48,7 +50,8 @@ actions!(
         FocusList,
         ShowEngineering,
         ShowPlanning,
-        ShowProjects
+        ShowProjects,
+        ShowDesign
     ]
 );
 
@@ -62,6 +65,7 @@ pub struct Options {
     pub capture: Option<(PathBuf, Duration, bool)>,
     pub show_changes: Option<bool>,
     pub state: Option<PathBuf>,
+    pub screen: Option<Screen>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,6 +160,13 @@ pub struct EngineeringView {
     diff_scroll: UniformListScrollHandle,
     inbound: UnboundedSender<Inbound>,
     stream: Option<LiveStream>,
+    /// The screen the window shows; Projects is always the web's.
+    screen: Screen,
+    planning: Option<Entity<PlanningScreen>>,
+    design: Option<Entity<DesignScreen>>,
+    /// What the state file said, for screens not opened yet.
+    saved: ViewState,
+    _screens: Vec<Subscription>,
 }
 
 impl EngineeringView {
@@ -236,7 +247,7 @@ impl EngineeringView {
             loaded: false,
             load_error: None,
             selected: None,
-            pending_selection: options.workstream.or(saved.workstream_id),
+            pending_selection: options.workstream.or(saved.workstream_id.clone()),
             detail: None,
             tab: if show_changes {
                 Tab::Changes
@@ -248,7 +259,20 @@ impl EngineeringView {
             diff_scroll: UniformListScrollHandle::new(),
             inbound,
             stream: None,
+            screen: Screen::Engineering,
+            planning: None,
+            design: None,
+            saved,
+            _screens: Vec::new(),
         };
+        let screen = options
+            .screen
+            .or(view.saved.screen)
+            .filter(|screen| screen.has_native())
+            .unwrap_or(Screen::Engineering);
+        if screen != Screen::Engineering {
+            view.show_screen(screen, cx);
+        }
         view.load_snapshot(cx);
         view.load_providers(cx);
         view.poll_machines(cx);
@@ -476,6 +500,7 @@ impl EngineeringView {
             .collect();
         self.workstreams = snapshot.workstreams;
         self.sort();
+        self.sync_screens(cx);
         if let Some(ws) = self.selected_workstream().cloned() {
             self.forward_workstream(ws, cx);
         }
@@ -576,11 +601,11 @@ impl EngineeringView {
             self.load_diff(cx);
         }
         self.load_change(cx);
-        self.save_state();
+        self.save_state(cx);
         cx.notify();
     }
 
-    fn save_state(&self) {
+    fn save_state(&self, cx: &App) {
         let Some(path) = &self.state_path else {
             return;
         };
@@ -595,6 +620,15 @@ impl EngineeringView {
                 }
                 .to_owned(),
             ),
+            screen: (self.screen != Screen::Engineering).then_some(self.screen),
+            planning_conversations: match &self.planning {
+                Some(planning) => planning.read(cx).remembered().clone(),
+                None => self.saved.planning_conversations.clone(),
+            },
+            design_task_id: match &self.design {
+                Some(design) => design.read(cx).selected().map(str::to_owned),
+                None => self.saved.design_task_id.clone(),
+            },
         };
         if let Err(error) = state.save(path) {
             eprintln!("[native] could not save {}: {error}", path.display());
@@ -672,12 +706,20 @@ impl EngineeringView {
                 StreamMessage::Snapshot(snapshot) => self.apply_snapshot(*snapshot, cx),
                 StreamMessage::Workstream(workstream) => self.upsert(*workstream, cx),
                 StreamMessage::Event(event) => self.apply_event(*event, cx),
-                StreamMessage::Planning { .. }
-                | StreamMessage::Design
-                | StreamMessage::Chat { .. }
-                | StreamMessage::Other(_) => return true,
+                message => {
+                    if let Some(planning) = &self.planning {
+                        planning.update(cx, |screen, cx| screen.on_stream(&message, cx));
+                    }
+                    if let Some(design) = &self.design {
+                        design.update(cx, |screen, cx| screen.on_stream(&message, cx));
+                    }
+                    return true;
+                }
             },
             Inbound::Shell(ShellInput::Message(ShellToSurface::Show { route })) => {
+                if route.screen.has_native() {
+                    self.show_screen(route.screen, cx);
+                }
                 if let Some(id) = route.workstream_id {
                     if self.loaded {
                         self.select(id, cx);
@@ -738,7 +780,7 @@ impl EngineeringView {
 
     fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.tab = tab;
-        self.save_state();
+        self.save_state(cx);
         if tab == Tab::Changes {
             let needs = self.detail.as_ref().is_some_and(|d| {
                 matches!(d.diff, DiffState::Idle | DiffState::Failed(_)) || d.diff_stale
@@ -1074,6 +1116,7 @@ impl Render for EngineeringView {
             .on_action(cx.listener(Self::show_engineering))
             .on_action(cx.listener(Self::show_planning))
             .on_action(cx.listener(Self::show_projects))
+            .on_action(cx.listener(Self::show_design))
             .size_full()
             .flex()
             .flex_col()
@@ -1082,14 +1125,17 @@ impl Render for EngineeringView {
             .font_family(UI_FONT)
             .text_size(px(13.))
             .child(self.render_top_bar(cx))
-            .child(
-                div()
+            .child(match (self.screen, &self.planning, &self.design) {
+                (Screen::Planning, Some(planning), _) => planning.clone().into_any_element(),
+                (Screen::Design, _, Some(design)) => design.clone().into_any_element(),
+                _ => div()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .child(self.render_sidebar(cx))
-                    .child(self.render_detail(cx)),
-            )
+                    .child(self.render_detail(cx))
+                    .into_any_element(),
+            })
             .child(self.render_status_bar())
     }
 }

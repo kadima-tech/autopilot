@@ -122,7 +122,7 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         let native_engineering = CheckMenuItem::with_id(
             app,
             "native-engineering",
-            "Native Engineering View (Preview)",
+            "Native Views (Preview)",
             !surfaces.locked_by_env(),
             surfaces.is_native(Screen::Engineering),
             None::<&str>,
@@ -345,11 +345,17 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
             } else {
                 Implementation::Native
             };
-            if crate::surfaces::set_implementation(app, Screen::Engineering, next) {
+            // One preview switch for every screen with a native implementation.
+            let changed = Screen::NATIVE_CAPABLE
+                .iter()
+                .all(|screen| crate::surfaces::set_implementation(app, *screen, next));
+            if changed {
                 crate::surfaces::navigate(app, Route::screen(Screen::Engineering), None);
             }
         }
-        "show-planning" => bridge::send_command(app, "show-planning"),
+        "show-planning" => {
+            crate::surfaces::navigate(app, Route::screen(Screen::Planning), None);
+        }
         "show-projects" => bridge::send_command(app, "show-projects"),
         "show-attention" => {
             shell::show_window(app);

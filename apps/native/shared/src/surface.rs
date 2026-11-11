@@ -34,7 +34,7 @@ impl Screen {
 
     /// Screens that have a native implementation today. Asking for any other
     /// screen natively falls back to web.
-    pub const NATIVE_CAPABLE: [Screen; 1] = [Screen::Engineering];
+    pub const NATIVE_CAPABLE: [Screen; 3] = [Screen::Engineering, Screen::Planning, Screen::Design];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -289,6 +289,11 @@ pub struct ViewState {
     /// Sidebar sections the user opened or closed, by key (`ready`,
     /// `archived`, `runtimes`, `harnesses`…). Missing keys use the default.
     pub groups: std::collections::BTreeMap<String, bool>,
+    /// The screen the window showed last; `None` is Engineering.
+    pub screen: Option<Screen>,
+    /// The PM or breakout conversation last open, per project id.
+    pub planning_conversations: std::collections::BTreeMap<String, String>,
+    pub design_task_id: Option<String>,
 }
 
 impl ViewState {
@@ -338,9 +343,11 @@ mod tests {
 
     #[test]
     fn env_selects_native_screens_and_ignores_unsupported_ones() {
-        let config = SurfaceConfig::resolve(Some("engineering, planning, bogus"), None);
+        let config = SurfaceConfig::resolve(Some("engineering, planning, projects, bogus"), None);
         assert!(config.is_native(Screen::Engineering));
-        assert!(!config.is_native(Screen::Planning));
+        assert!(config.is_native(Screen::Planning));
+        assert!(!config.is_native(Screen::Projects));
+        assert!(!config.is_native(Screen::Design));
         assert!(config.locked_by_env());
     }
 
@@ -358,7 +365,7 @@ mod tests {
         let mut config = SurfaceConfig::web_only();
         assert!(config.set(Screen::Engineering, Implementation::Native));
         assert!(config.is_native(Screen::Engineering));
-        assert!(!config.set(Screen::Planning, Implementation::Native));
+        assert!(!config.set(Screen::Projects, Implementation::Native));
         assert_eq!(
             config.preferences().native_screens,
             vec![Screen::Engineering]
@@ -416,6 +423,11 @@ mod tests {
             tab: Some("changes".into()),
             project_id: Some("proj_1".into()),
             groups: [("archived".to_owned(), true)].into_iter().collect(),
+            screen: Some(Screen::Planning),
+            planning_conversations: [("proj_1".to_owned(), "conv_1".to_owned())]
+                .into_iter()
+                .collect(),
+            design_task_id: Some("task_1".into()),
         };
         state.save(&path).expect("save");
         assert_eq!(ViewState::load(&path), state);

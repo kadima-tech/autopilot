@@ -375,6 +375,28 @@ impl ApiClient {
         self.get_json(&format!("/api/projects/{}/planning", encode(project_id)))
     }
 
+    /// Start a PM conversation, as the web's first send or "+ New
+    /// conversation" does.
+    pub fn planning_create(
+        &self,
+        project_id: &str,
+        title: &str,
+    ) -> ApiResult<PlanningConversation> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Body {
+            conversation: PlanningConversation,
+        }
+        let value = self.send_json(
+            "POST",
+            &format!("/api/projects/{}/planning", encode(project_id)),
+            json!({ "title": title }),
+        )?;
+        serde_json::from_value::<Body>(value)
+            .map(|body| body.conversation)
+            .map_err(|error| crate::api::ApiError::Decode(error.to_string()))
+    }
+
     pub fn planning_message(&self, conversation_id: &str, body: Value) -> ApiResult<Value> {
         self.send_json(
             "POST",

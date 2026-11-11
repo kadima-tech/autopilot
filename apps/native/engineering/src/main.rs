@@ -9,8 +9,12 @@
 //!
 //! A control plane that requires a token reads it from `AUTOPILOT_API_TOKEN`.
 
+mod cards;
 mod chat_source;
+mod design;
 mod ipc;
+mod planning;
+mod screen;
 mod shell;
 mod view;
 mod widgets;
@@ -31,8 +35,9 @@ use view::{
 gpui::actions!(app, [Quit, CloseWindow]);
 
 const USAGE: &str =
-    "usage: autopilot-engineering [--api URL] [--workstream ID] [--ipc] [--tab activity|changes] \
-[--state PATH] [--capture PATH [--capture-delay-ms N] [--exit-after-capture]]";
+    "usage: autopilot-engineering [--api URL] [--screen engineering|planning|design] \
+[--workstream ID] [--ipc] [--tab activity|changes] [--state PATH] \
+[--capture PATH [--capture-delay-ms N] [--exit-after-capture]]";
 
 fn parse_args() -> Result<Options, String> {
     let mut api =
@@ -44,6 +49,7 @@ fn parse_args() -> Result<Options, String> {
     let mut exit_after_capture = false;
     let mut show_changes = None;
     let mut state = None;
+    let mut screen = None;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -63,6 +69,14 @@ fn parse_args() -> Result<Options, String> {
             "--exit-after-capture" => exit_after_capture = true,
             "--tab" => show_changes = Some(value("--tab")? == "changes"),
             "--state" => state = Some(PathBuf::from(value("--state")?)),
+            "--screen" => {
+                let name = value("--screen")?;
+                screen = Some(
+                    Screen::parse(&name)
+                        .filter(|screen| screen.has_native())
+                        .ok_or_else(|| format!("no native screen {name}\n{USAGE}"))?,
+                );
+            }
             "-h" | "--help" => return Err(USAGE.to_owned()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
@@ -79,6 +93,7 @@ fn parse_args() -> Result<Options, String> {
         capture: capture.map(|path| (path, delay, exit_after_capture)),
         show_changes,
         state,
+        screen,
     })
 }
 
@@ -110,6 +125,7 @@ fn main() {
         }
     };
     let hosted = options.hosted;
+    let first_screen = options.screen.unwrap_or(Screen::Engineering);
 
     Application::new().run(move |cx: &mut App| {
         // Plain keys navigate only while the composer is not focused.
@@ -176,7 +192,7 @@ fn main() {
         cx.activate(true);
         if hosted {
             ipc::send(&SurfaceToShell::Ready {
-                screen: Screen::Engineering,
+                screen: first_screen,
             });
         }
     });

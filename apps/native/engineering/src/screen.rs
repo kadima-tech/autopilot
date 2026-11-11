@@ -1,0 +1,127 @@
+//! What a native screen inside the shell (Planning, Design) asks of the
+//! window that hosts it, and the layout pieces they share.
+
+use autopilot_shared::api::{ApiClient, ApiResult};
+use autopilot_ui::theme::{color, text, theme};
+use autopilot_ui::{Button, Panel};
+use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScreenEvent {
+    /// Select this project tab (the planning project picker).
+    PickProject(String),
+    /// Hand the current screen to the web workbench.
+    OpenInWeb,
+    /// The selection changed; the host saves its state.
+    Changed,
+}
+
+/// Run `request` off the UI thread and apply its result to the screen.
+pub fn fetch<V: 'static, T: Send + 'static>(
+    client: &ApiClient,
+    cx: &mut Context<V>,
+    request: impl FnOnce(ApiClient) -> ApiResult<T> + Send + 'static,
+    apply: impl FnOnce(&mut V, ApiResult<T>, &mut Context<V>) + 'static,
+) {
+    let client = client.clone();
+    cx.spawn(async move |this, cx| {
+        let result = cx
+            .background_executor()
+            .spawn(async move { request(client) })
+            .await;
+        let _ = this.update(cx, |this, cx| {
+            apply(this, result, cx);
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// The screen's list column, the sidebar's width and surface.
+pub fn list_column(children: Vec<AnyElement>) -> impl IntoElement {
+    Panel::new()
+        .w(px(320.))
+        .flex_none()
+        .h_full()
+        .border_r_1()
+        .child(
+            div()
+                .id("screen-list")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .children(children),
+        )
+}
+
+/// A detail header: title, a line of facts, and actions on the right.
+pub fn header(
+    title: impl Into<SharedString>,
+    sub: Div,
+    actions: Vec<AnyElement>,
+    below: Option<AnyElement>,
+) -> Div {
+    let base = theme().base;
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .px(px(20.))
+        .py(px(12.))
+        .border_b_1()
+        .border_color(color(base.line))
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .text_size(px(16.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(title.into()),
+                        )
+                        .child(
+                            sub.flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(8.))
+                                .text_size(text::control())
+                                .text_color(color(base.dim)),
+                        ),
+                )
+                .child(div().flex_none().flex().gap(px(6.)).children(actions)),
+        )
+        .children(below)
+}
+
+pub fn open_in_web<V: gpui::EventEmitter<ScreenEvent>>(
+    hosted: bool,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    Button::new("screen-open-in-web", "Open in web")
+        .disabled(!hosted)
+        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ScreenEvent::OpenInWeb)))
+        .into_any_element()
+}
+
+/// A short list header inside the list column ("Conversations").
+pub fn list_note(text_: impl Into<SharedString>) -> AnyElement {
+    div()
+        .px(px(12.))
+        .py(px(8.))
+        .text_size(text::small())
+        .text_color(color(theme().base.faint))
+        .child(text_.into())
+        .into_any_element()
+}
