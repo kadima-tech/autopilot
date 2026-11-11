@@ -38,6 +38,14 @@
 - **Roll back:** stop the app and restore the `pgdata` copy. Events written after the upgrade are lost. An older build would recreate an empty `planning_events`; the next upgrade moves any rows written there.
 - **Follow-up:** drop `planning_events_legacy` in a later release, once one release has run on the store.
 
+### 2026-11-11 — Worker protocol v2 (C4, C5)
+
+- **What changed:** the control plane speaks worker protocol v2 and still accepts v1. Leases always carry both `chat` (v2) and `purpose` (v1). Workers advertise `capabilities.protocol` in `hello`; the API answers `protocol` in `hello.ok`, and a worker sends v2 messages only to an API that said so. Upgrading the API and the workers in either order is safe.
+- **Behaviour change for v1 workers:** a stale planning or design write now gets `stale lease epoch for run <id>` (it was `Stale planning lease` / `Stale design lease`), so an old worker abandons a fenced-out PM or design run instead of finishing it. A stale workstream heartbeat now gets the same error instead of being ignored.
+- **Verified:** an isolated stack (`PORT=3093 DATA_DIR=.data-c45`) ran a scripted workstream to `ready_to_merge`, a PM turn, a breakout turn and a design brief with a stub `claude` binary, first with the new worker and then with the worker from `00f6333` (v1) against the new API.
+- **Which runtimes are still on v1:** the API logs `runtime <id> speaks worker protocol v1` when one connects. `select id, capabilities->>'protocol' from runtimes` shows the last reported version (null means v1).
+- **When v1 can be removed:** one release after every enrolled runtime, including remote Swarm workers, reports protocol 2. Then remove `purpose` from leases, the `planning.*`/`design.*` branches in `readLeaseMessage`, `artifact` on design completes, and the v1 paths in `chatForLease`/`leaseMessageHeader`. C8 is the latest point.
+
 ## Recurring Patterns
 
 ### PGlite aborts at boot (`RuntimeError: Aborted()` at `starting: open database`)
