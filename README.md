@@ -30,6 +30,15 @@ Then open **http://127.0.0.1:5180**.
 
 First boot seeds a `Notes API` project with a real git repository and a local runtime.
 
+### Run it on a server
+
+The control plane and a worker also run as containers, for an always-on install
+that the workbench, the desktop app and other machines connect to. Images, the
+Swarm/Portainer stack, authentication and how to connect are in
+[docs/deployment.md](docs/deployment.md). Locally nothing changes: without
+`AUTOPILOT_API_TOKEN` the API binds to `127.0.0.1` and needs no sign-in, and it
+refuses to bind anywhere else without a token.
+
 ### Run it as a desktop app (Tauri)
 
 `pnpm app` opens the workbench in a native Tauri v2 window. The Rust shell starts
@@ -84,6 +93,7 @@ Useful desktop environment variables:
 
 ```sh
 AUTOPILOT_APP_URL=http://127.0.0.1:5180 pnpm app   # attach, don't start a stack
+AUTOPILOT_REMOTE_URL=https://autopilot.example AUTOPILOT_API_TOKEN=… pnpm app  # remote control plane
 AUTOPILOT_API_PORT=3002 AUTOPILOT_WEB_PORT=5181 pnpm app
 AUTOPILOT_NO_NOTIFICATIONS=1 pnpm app              # badge/tray only
 AUTOPILOT_ATTENTION_POLL_MS=2000 pnpm app          # faster attention checks
@@ -980,8 +990,14 @@ Honest list, so nothing here is mistaken for finished work.
   it runs end-to-end (a real run creates files, and the platform commits them). Each run
   gets its own harness data home inside the run's git dir, so concurrent runs do not
   share one session database.
-* **No authentication.** Single-user, loopback only. The approval *gate* is real and
-  enforced in the command path; identity is not.
+* **One shared operator token, no identities.** Loopback installs need no sign-in;
+  a network-reachable API requires `AUTOPILOT_API_TOKEN`, and runtimes enroll with
+  one shared worker secret (no per-runtime revocation yet). The approval *gate* is
+  real and enforced in the command path; identity is not. See
+  [docs/deployment.md](docs/deployment.md).
+* **Workers must share the control plane's disk.** Leases hand over worktree paths,
+  so only a runtime that can read the API's `DATA_DIR` receives work. A worker on
+  another machine can enroll and report its harnesses but is not given leases.
 * **No Jev / routing model.** `routing.decided` is emitted with a deterministic policy.
   The record shape is in place; the classifier is not.
 * **Change-request state is polled.** Mergeability, review blockers and external

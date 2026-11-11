@@ -1,0 +1,16 @@
+**/node_modules
+**/dist
+.git
+.data
+.data-*
+.tmp
+.env
+.env.*
+.autopilot
+.claude
+.pnpm-store
+apps/tauri
+apps/desktop/release
+docs
+*.log
+.DS_Store

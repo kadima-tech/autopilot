@@ -90,6 +90,9 @@ Overlays dim the app with `rgba(5, 6, 8, 0.62)` and a 2px backdrop blur.
   when excluded) and a collapsible `<details>` showing the exact JSON context
   that is sent, in a mono `--bg` well. Success shows a green check and the
   issue link; failure keeps the form and shows a `.banner`.
+- **Sign-in page** (`/login`, served by the API when a token is configured): a
+  single 360px card on `--panel` with the same tokens, one password field and a
+  full-width primary button.
 
 ## Motion
 

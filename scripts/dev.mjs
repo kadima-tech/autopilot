@@ -152,7 +152,56 @@ async function stopAll() {
   await Promise.all(current.map(stopChild));
 }
 
+const remoteUrl = process.env.AUTOPILOT_REMOTE_URL?.trim().replace(/\/+$/, "") || null;
+const workerToken = process.env.AUTOPILOT_WORKER_TOKEN?.trim() || process.env.AUTOPILOT_API_TOKEN?.trim() || null;
+
+function startWeb(apiTarget) {
+  start({
+    name: "web",
+    args: [
+      path.join(root, "apps/web/node_modules/vite/bin/vite.js"),
+      "--port",
+      String(webPort),
+      "--strictPort",
+      "--host",
+      "127.0.0.1",
+    ],
+    cwd: path.join(root, "apps/web"),
+    env: { WEB_PORT: String(webPort), API_TARGET: apiTarget },
+  });
+}
+
+/** Workbench (and optionally a worker) against a control plane on another machine. */
+async function startRemote() {
+  const healthy = await waitForHealth(`${remoteUrl}/api/health`, 10000);
+  if (!healthy) console.error(`[dev] ${remoteUrl}/api/health did not answer; starting the workbench anyway`);
+  if (!process.env.AUTOPILOT_API_TOKEN) {
+    console.error("[dev] AUTOPILOT_API_TOKEN is not set; a remote control plane will refuse every request");
+  }
+  startWeb(remoteUrl);
+  if (process.env.AUTOPILOT_REMOTE_WORKER === "1") {
+    start({
+      name: "worker",
+      args: [path.join(root, "node_modules/tsx/dist/cli.mjs"), "workers/runtime-agent/src/index.ts"],
+      cwd: root,
+      env: {
+        CONTROL_URL: `${remoteUrl.replace(/^http/, "ws")}/api/worker`,
+        RUNTIME_ID: process.env.RUNTIME_ID ?? `rt_${os.hostname().split(".")[0].replace(/[^A-Za-z0-9_-]/g, "-")}`,
+        ...(workerToken && !process.env.RUNTIME_TOKEN ? { RUNTIME_TOKEN: workerToken } : {}),
+      },
+    });
+  }
+  console.log();
+  console.log("  Autopilot (remote control plane)");
+  console.log("  ---------------------");
+  console.log(`  workbench  http://127.0.0.1:${webPort}`);
+  console.log(`  api        ${remoteUrl}`);
+  console.log("");
+  return true;
+}
+
 async function startAll() {
+  if (remoteUrl) return startRemote();
   start({
     name: "api",
     args: [path.join(root, "node_modules/tsx/dist/cli.mjs"), "apps/api/src/server.ts"],
@@ -172,22 +221,13 @@ async function startAll() {
     name: "worker",
     args: [path.join(root, "node_modules/tsx/dist/cli.mjs"), "workers/runtime-agent/src/index.ts"],
     cwd: root,
-    env: { CONTROL_URL: `ws://127.0.0.1:${apiPort}/api/worker` },
+    env: {
+      CONTROL_URL: `ws://127.0.0.1:${apiPort}/api/worker`,
+      ...(workerToken && !process.env.RUNTIME_TOKEN ? { RUNTIME_TOKEN: workerToken } : {}),
+    },
   });
 
-  start({
-    name: "web",
-    args: [
-      path.join(root, "apps/web/node_modules/vite/bin/vite.js"),
-      "--port",
-      String(webPort),
-      "--strictPort",
-      "--host",
-      "127.0.0.1",
-    ],
-    cwd: path.join(root, "apps/web"),
-    env: { WEB_PORT: String(webPort), API_TARGET: `http://127.0.0.1:${apiPort}` },
-  });
+  startWeb(`http://127.0.0.1:${apiPort}`);
 
   console.log(`[dev] node: ${nodeBin}`);
   console.log();

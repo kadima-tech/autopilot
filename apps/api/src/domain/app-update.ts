@@ -74,7 +74,13 @@ export class AppUpdater {
       git(["rev-parse", "HEAD"], root).catch(() => ""),
       git(["rev-parse", "--abbrev-ref", "HEAD"], root).catch(() => ""),
     ]);
-    return new AppUpdater(root, path.resolve(dataDir), { sha, branch, startedAt });
+    // Container images ship without .git; the build records the commit instead.
+    const imageSha = process.env.AUTOPILOT_COMMIT?.trim();
+    return new AppUpdater(root, path.resolve(dataDir), {
+      sha: sha || (imageSha && imageSha !== "unknown" ? imageSha : ""),
+      branch,
+      startedAt,
+    });
   }
 
   snapshot(): AppVersion {

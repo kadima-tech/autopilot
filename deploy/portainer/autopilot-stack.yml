@@ -1,0 +1,108 @@
+# Autopilot control plane + one runtime worker for Docker Swarm (via Portainer).
+#
+# Variables are documented in autopilot.env.example; real values live only in Portainer.
+# Deployment steps, Postgres setup and harness logins: docs/deployment.md.
+#
+# Placement: both services MUST run on the same node. Worktrees live in the
+# autopilot_data volume and the API hands them to the worker by path, so the
+# worker needs the very same local volume at the very same mount point. Label
+# one SSD-backed node once, from a manager:
+#   docker node update --label-add autopilot=true <node>
+#
+# Exactly one API replica, always: run leases and the worker hub are held in the
+# API's memory, and with embedded PGlite the volume itself must never be opened
+# by two processes. `stop-first` makes an update stop the old task before the
+# new one starts.
+
+services:
+  autopilot-api:
+    image: ${AUTOPILOT_API_IMAGE:-europe-west1-docker.pkg.dev/kadima-home-network/home-network-apps/autopilot-api:latest}
+    environment:
+      DATABASE_URL: postgres://autopilot:${AUTOPILOT_DB_PASSWORD:?Set AUTOPILOT_DB_PASSWORD}@db:5432/autopilot
+      DATA_DIR: /data
+      AUTOPILOT_HOST: 0.0.0.0
+      PORT: "3001"
+      AUTOPILOT_API_TOKEN: ${AUTOPILOT_API_TOKEN:?Set AUTOPILOT_API_TOKEN}
+      AUTOPILOT_WORKER_TOKEN: ${AUTOPILOT_WORKER_TOKEN:?Set AUTOPILOT_WORKER_TOKEN}
+      # Address the worker's agents use to call back into the control plane.
+      AUTOPILOT_API_URL: http://autopilot-api:3001
+      AUTOPILOT_GIT_NAME: ${AUTOPILOT_GIT_NAME:-Autopilot}
+      AUTOPILOT_GIT_EMAIL: ${AUTOPILOT_GIT_EMAIL:-autopilot@localhost}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_OAUTH_CLIENT_ID: ${GITHUB_OAUTH_CLIENT_ID:-}
+      LINEAR_API_KEY: ${LINEAR_API_KEY:-}
+      TZ: ${TZ:-Europe/Amsterdam}
+    ports:
+      - target: 3001
+        published: ${AUTOPILOT_PORT:-3001}
+        protocol: tcp
+        mode: ingress
+    volumes:
+      - autopilot_data:/data
+    networks:
+      - shared
+    stop_grace_period: 30s
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.autopilot == true
+      restart_policy:
+        condition: any
+        delay: 5s
+      update_config:
+        parallelism: 1
+        order: stop-first
+        failure_action: rollback
+      rollback_config:
+        parallelism: 1
+        order: stop-first
+
+  autopilot-worker:
+    image: ${AUTOPILOT_WORKER_IMAGE:-europe-west1-docker.pkg.dev/kadima-home-network/home-network-apps/autopilot-worker:latest}
+    environment:
+      CONTROL_URL: ws://autopilot-api:3001/api/worker
+      RUNTIME_ID: ${AUTOPILOT_RUNTIME_ID:-rt_pi}
+      RUNTIME_NAME: ${AUTOPILOT_RUNTIME_NAME:-pi-worker}
+      RUNTIME_TOKEN: ${AUTOPILOT_WORKER_TOKEN:?Set AUTOPILOT_WORKER_TOKEN}
+      DATA_DIR: /data
+      AUTOPILOT_MAX_CONCURRENT_RUNS: ${AUTOPILOT_MAX_CONCURRENT_RUNS:-2}
+      AUTOPILOT_GIT_NAME: ${AUTOPILOT_GIT_NAME:-Autopilot}
+      AUTOPILOT_GIT_EMAIL: ${AUTOPILOT_GIT_EMAIL:-autopilot@localhost}
+      # Keeps Claude Code's settings file inside the persisted volume instead of $HOME.
+      CLAUDE_CONFIG_DIR: /home/node/.claude
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      TZ: ${TZ:-Europe/Amsterdam}
+    volumes:
+      - autopilot_data:/data
+      - autopilot_claude:/home/node/.claude
+      - autopilot_codex:/home/node/.codex
+      - autopilot_opencode_config:/home/node/.config/opencode
+      - autopilot_opencode_data:/home/node/.local/share/opencode
+    networks:
+      - shared
+    stop_grace_period: 60s
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.autopilot == true
+      restart_policy:
+        condition: any
+        delay: 5s
+      update_config:
+        parallelism: 1
+        order: stop-first
+
+networks:
+  shared:
+    external: true
+
+volumes:
+  autopilot_data:
+  autopilot_claude:
+  autopilot_codex:
+  autopilot_opencode_config:
+  autopilot_opencode_data:

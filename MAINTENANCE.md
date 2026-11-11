@@ -13,6 +13,13 @@
 - **Bug fixed along the way:** `db:maintenance` was opening `apps/api/.data` (relative to the cwd) instead of `<repo>/.data`. It reported success while the real database was never touched. It now passes the resolved `DATA_DIR` to `openDb()`.
 - **Data loss:** events after about 10:35 UTC were lost with the WAL.
 
+### 2026-11-11 — Container images, Swarm stack and authentication for a cluster install
+
+- Added `deploy/docker/Dockerfile` (targets `api` and `worker`, linux/arm64) and `deploy/portainer/autopilot-stack.yml` + `autopilot.env.example` to run the control plane and one worker on the home Swarm. Steps are in `docs/deployment.md`.
+- The stack uses the shared Postgres (`DATABASE_URL`) rather than PGlite: the PGlite data-dir lock is pid-based and every container is pid 1.
+- The API refuses a non-loopback bind without `AUTOPILOT_API_TOKEN`, and runtimes enroll with `AUTOPILOT_WORKER_TOKEN`. Runtimes that cannot read the API's `DATA_DIR/install-id` get no leases.
+- The harness CLIs in the worker image float on `latest` unless pinned with build args; rebuild the worker image to pick up harness releases.
+
 ## Recurring Patterns
 
-_None yet._
+None yet. Candidates to watch: embedded-database aborts after unclean shutdowns, harness CLI upgrades in the worker image, and token rotation.
