@@ -115,3 +115,7 @@ Overlays dim the app with `rgba(5, 6, 8, 0.62)` and a 2px backdrop blur.
 - Secrets never appear in UI text; errors from GitHub are redacted server-side.
 - Ellipses mark work in progress ("Filing…", "Capturing…") and buttons that
   open a further prompt ("Capture screen…").
+
+## Native surfaces
+
+Native (GPUI) screens mirror these tokens through `apps/native/shared/src/theme.rs`; a test fails if they drift from `styles.css`. The native engineering view uses a 360px list (selected row: `--panel-3` fill plus a 2px accent stripe), a flexible detail pane and a 24px footer. On macOS it runs as an accessory app with a transparent titlebar (traffic lights inset 14px) and does not animate yet. When a native surface lacks an interaction, its copy names where it lives ("approve in web"). See `docs/architecture/03-native-surfaces.md`.

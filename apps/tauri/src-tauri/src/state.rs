@@ -25,6 +25,7 @@ pub struct AppState {
     notification_sequence: AtomicI32,
     /// Origins the main webview may navigate to. Anything else opens outside.
     pub allowed_origins: Arc<Mutex<HashSet<String>>>,
+    pub surfaces: crate::surfaces::SurfaceState,
 }
 
 impl Default for AppState {
@@ -39,6 +40,7 @@ impl Default for AppState {
             notification_targets: Mutex::new(HashMap::new()),
             notification_sequence: AtomicI32::new(0),
             allowed_origins: Arc::new(Mutex::new(HashSet::new())),
+            surfaces: Default::default(),
         }
     }
 }

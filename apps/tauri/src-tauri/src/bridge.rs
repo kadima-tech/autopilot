@@ -6,6 +6,7 @@
 
 use crate::attention::{AttentionRecord, Severity};
 use crate::state::{lock, AppState};
+use autopilot_shared::surface::{Implementation, Route};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -15,8 +16,11 @@ const BRIDGE_SCRIPT: &str = r#"(function () {
   var commandSubscribers = [];
   var openSubscribers = [];
   var attentionSubscribers = [];
+  var surfaceSubscribers = [];
+  var navigateSubscribers = [];
   var readyQueue = [];
   var externalQueue = [];
+  var lateCalls = [];
 
   function markDocument() {
     if (!document.documentElement) return;
@@ -39,6 +43,21 @@ const BRIDGE_SCRIPT: &str = r#"(function () {
     return window.__TAURI__.core.invoke(name, args);
   }
 
+  function whenReady(call) {
+    if (api) return call();
+    return new Promise(function (resolve, reject) {
+      lateCalls.push(function () { call().then(resolve, reject); });
+    });
+  }
+
+  function subscribe(list, callback) {
+    list.push(callback);
+    return function () {
+      var index = list.indexOf(callback);
+      if (index >= 0) list.splice(index, 1);
+    };
+  }
+
   function install(T) {
     if (api) return;
     api = T;
@@ -51,6 +70,12 @@ const BRIDGE_SCRIPT: &str = r#"(function () {
     T.event.listen("autopilot:attention-state", function (event) {
       fire(attentionSubscribers, event.payload);
     });
+    T.event.listen("autopilot:surfaces", function (event) {
+      fire(surfaceSubscribers, event.payload);
+    });
+    T.event.listen("autopilot:navigate", function (event) {
+      fire(navigateSubscribers, event.payload);
+    });
 
     readyQueue.splice(0).forEach(function (pending) {
       invoke("renderer_ready").then(pending.resolve, pending.reject);
@@ -58,6 +83,7 @@ const BRIDGE_SCRIPT: &str = r#"(function () {
     externalQueue.splice(0).forEach(function (pending) {
       invoke("open_external", { url: pending.url }).then(pending.resolve, pending.reject);
     });
+    lateCalls.splice(0).forEach(function (call) { call(); });
     window.dispatchEvent(new Event("autopilot:bridge-ready"));
   }
 
@@ -104,6 +130,14 @@ const BRIDGE_SCRIPT: &str = r#"(function () {
         if (index >= 0) attentionSubscribers.splice(index, 1);
       };
     },
+    surfaces: function () {
+      return whenReady(function () { return invoke("surface_config"); });
+    },
+    navigate: function (route) {
+      return whenReady(function () { return invoke("navigate_surface", { route: route }); });
+    },
+    onSurfaces: function (callback) { return subscribe(surfaceSubscribers, callback); },
+    onNavigate: function (callback) { return subscribe(navigateSubscribers, callback); },
     openExternal: function (url) {
       if (api) return invoke("open_external", { url: url });
       return new Promise(function (resolve, reject) {
@@ -160,6 +194,22 @@ pub fn renderer_ready(app: AppHandle, state: State<'_, AppState>) -> Option<Stri
         let _ = app.emit("autopilot:command", command);
     }
     workstream
+}
+
+/// `{ engineering: "native" | "web", … }`: which implementation serves each screen.
+#[tauri::command]
+pub fn surface_config(app: AppHandle) -> serde_json::Map<String, serde_json::Value> {
+    crate::surfaces::config(&app).as_map()
+}
+
+/// Route a web navigation through the shell. Returns true when a native
+/// surface took it, so the web app should not render the screen itself.
+#[tauri::command]
+pub fn navigate_surface(app: AppHandle, route: Route) -> bool {
+    if !crate::surfaces::config(&app).is_native(route.screen) {
+        return false;
+    }
+    crate::surfaces::navigate(&app, route, None) == Implementation::Native
 }
 
 #[tauri::command]

@@ -14,6 +14,7 @@ pub mod monitor;
 pub mod screenshot;
 pub mod shell;
 pub mod state;
+pub mod surfaces;
 
 use state::{lock, AppState};
 use std::sync::atomic::Ordering;
@@ -43,13 +44,16 @@ pub fn run() {
             bridge::renderer_ready,
             bridge::open_external,
             screenshot::capture_webview,
-            screenshot::capture_screenshot
+            screenshot::capture_screenshot,
+            bridge::surface_config,
+            bridge::navigate_surface
         ])
         .setup(|app| {
             let handle = app.handle().clone();
 
             // The window starts on the bundled splash page and navigates to the
             // workbench once the local stack (or an attached stack) is healthy.
+            surfaces::load(&handle);
             shell::create_main_window(&handle)?;
             menu::install_menu(&handle)?;
             menu::create_tray(&handle)?;
@@ -88,6 +92,7 @@ pub fn run() {
         tauri::RunEvent::Exit => {
             let state = app.state::<AppState>();
             state.poller_stop.store(true, Ordering::SeqCst);
+            surfaces::stop_native(app);
             if let Some(mut backend) = lock(&state.backend).take() {
                 backend.stop();
             };

@@ -4,6 +4,7 @@ use crate::bridge;
 use crate::menu;
 use crate::monitor::{spawn_poller, HttpSnapshotSource, PollOutcome};
 use crate::state::{lock, AppState};
+use autopilot_shared::surface::Route;
 use std::env;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -127,8 +128,7 @@ pub fn reveal_workstream(app: &AppHandle, workstream_id: &str) {
     if workstream_id.is_empty() {
         return;
     }
-    show_window(app);
-    bridge::open_workstream(app, workstream_id);
+    crate::surfaces::navigate(app, Route::workstream(workstream_id), None);
 }
 
 pub fn quit(app: &AppHandle) {
@@ -137,6 +137,7 @@ pub fn quit(app: &AppHandle) {
         return;
     }
     state.poller_stop.store(true, Ordering::SeqCst);
+    crate::surfaces::stop_native(app);
 
     // Taking the backend stops it exactly once; `Backend` also stops on drop,
     // but taking it here makes the shutdown ordering explicit.
@@ -159,6 +160,13 @@ struct Startup {
 pub fn boot(app: AppHandle) {
     std::thread::spawn(move || match resolve_startup(&app) {
         Ok(startup) => {
+            // An attached workbench (AUTOPILOT_APP_URL) proxies /api itself.
+            let api_base = startup
+                .backend
+                .as_ref()
+                .map(Backend::api_url)
+                .unwrap_or_else(|| startup.url.clone());
+            crate::surfaces::set_api_base(&app, &api_base);
             if let Some(backend) = startup.backend {
                 let state = app.state::<AppState>();
                 *lock(&state.backend) = Some(backend);

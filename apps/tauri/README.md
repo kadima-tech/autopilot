@@ -83,6 +83,11 @@ apps/tauri/
 | `AUTOPILOT_NO_NOTIFICATIONS` | `1` enables badge/tray only |
 | `AUTOPILOT_ROOT` | Checkout root when it cannot be discovered |
 | `AUTOPILOT_NODE` | Node binary used for `scripts/dev.mjs` |
+| `AUTOPILOT_NATIVE_SCREENS` | Screens served by native GPUI views, e.g. `engineering`; `none` forces web (default: web everywhere) |
+| `AUTOPILOT_NATIVE_BIN` | Path to the native surface binary (default: next to the shell, then `apps/native/target`) |
+
+Native (GPUI) screens run as a supervised child process; see
+[`docs/architecture/03-native-surfaces.md`](../../docs/architecture/03-native-surfaces.md).
 
 ## Checks
 

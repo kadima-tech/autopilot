@@ -7,6 +7,7 @@ export type DesktopCommand =
   | "show-engineering"
   | "show-planning"
   | "show-projects"
+  | "show-design"
   | "attention";
 
 export interface DesktopAttentionState {
@@ -20,6 +21,16 @@ export interface DesktopAttentionState {
     severity: "urgent" | "normal" | "low";
     kind: string;
   }>;
+}
+
+/** A top-level screen the desktop shell can route to a web or native implementation. */
+export type DesktopScreen = "engineering" | "planning" | "projects" | "design";
+export type SurfaceImplementation = "web" | "native";
+export type SurfaceMap = Partial<Record<DesktopScreen, SurfaceImplementation>>;
+
+export interface DesktopRoute {
+  screen: DesktopScreen;
+  workstreamId?: string;
 }
 
 /**
@@ -38,6 +49,13 @@ export interface DesktopBridge {
   openExternal(url: string): Promise<boolean>;
   /** PNG bytes of the app window. Absent in shells that cannot capture it. */
   captureScreenshot?(): Promise<ArrayBuffer>;
+  /** Tauri only (the Electron preload has no native surfaces). */
+  surfaces?(): Promise<SurfaceMap>;
+  /** Resolves true when a native surface took the route. */
+  navigate?(route: DesktopRoute): Promise<boolean>;
+  onSurfaces?(callback: (surfaces: SurfaceMap) => void): () => void;
+  /** The shell asks the web app to render a route itself, even if it is native. */
+  onNavigate?(callback: (route: DesktopRoute) => void): () => void;
 }
 
 declare global {

@@ -20,6 +20,10 @@
 - The API refuses a non-loopback bind without `AUTOPILOT_API_TOKEN`, and runtimes enroll with `AUTOPILOT_WORKER_TOKEN`. Runtimes that cannot read the API's `DATA_DIR/install-id` get no leases.
 - The harness CLIs in the worker image float on `latest` unless pinned with build args; rebuild the worker image to pick up harness releases.
 
+### 2026-11-11 — Added the native GPUI workspace
+
+- Added the `apps/native` Cargo workspace (GPUI engineering view). Pinned `gpui = "=0.2.2"` from crates.io with the `runtime_shaders` feature, so builds do not need Xcode's separately downloaded Metal toolchain. The macOS helper crates (`objc 0.2`, `core-graphics 0.24`, `image 0.25`, `raw-window-handle 0.6`) match what gpui already links.
+
 ## Recurring Patterns
 
-None yet. Candidates to watch: embedded-database aborts after unclean shutdowns, harness CLI upgrades in the worker image, and token rotation.
+None yet. Candidates to watch: embedded-database aborts after unclean shutdowns, harness CLI upgrades in the worker image, token rotation, and bumping `gpui` (re-check the pinned helper crates and `docs/architecture/03-native-surfaces.md`).
