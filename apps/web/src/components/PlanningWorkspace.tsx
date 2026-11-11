@@ -221,11 +221,18 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
         adapter:adapter||undefined,
         model:model||(adapter?HARNESS_DEFAULT_MODEL:undefined),
         createRequestId:()=>crypto.randomUUID(),
-        resolveConversation:async()=>selected??await create("Project manager"),
+        resolveConversation:async()=>{
+          if(selected)return selected;
+          const id=await create("Project manager");
+          // The draft was typed before the thread existed; keep it with the thread so a refused first send stays editable.
+          setDrafts(current=>({...current,[id]:current[id]||current.new||"",new:""}));
+          return id;
+        },
         post:(id,body)=>planningRequest(conversationBase(id)+"/messages","POST",body),
       });
       if(result.status==="failed")return {ok:false,error:result.error};
       if(result.status==="ignored")return {ok:false,error:"The project manager is still answering the previous message."};
+      setDrafts(current=>({...current,[result.conversationId]:""}));
       setBefore(undefined);transcriptPinned.current=true;setTab("conversation");
       const data=await planningRequest<PlanningDetail>(conversationBase(result.conversationId));setDetail(data);
       return {ok:true};
