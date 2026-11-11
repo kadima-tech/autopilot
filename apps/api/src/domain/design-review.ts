@@ -52,6 +52,7 @@ import {
 } from "./design-tickets";
 import { newId } from "./ids";
 import { harnessAvailability, resolveHarness } from "./chat/harness-resolver";
+import { DESIGN_TURN_COLUMNS } from "./chat/turn-store";
 import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { loadHarnessFallbackOrder } from "./app-settings";
 import { catalogForAdapter, catalogsFromRuntimes, safeModelCatalog } from "./model-selection";
@@ -611,7 +612,7 @@ export async function loadDesignReviewView(db: Db, reviewId: string): Promise<De
     row.project_task_title == null ? null : String(row.project_task_title),
     row.design_for_task_title == null ? null : String(row.design_for_task_title),
   );
-  const executions = await db.rows<Row>(`select * from design_executions where review_id = $1 order by created_at asc`, [reviewId]);
+  const executions = await db.rows<Row>(`select ${DESIGN_TURN_COLUMNS} from chat_turns t where t.review_id = $1 order by t.created_at asc, t.id asc`, [reviewId]);
   view.executions = executions.map((job) => ({
     id: String(job.id), stage: job.stage, status: job.status, harness: job.harness,
     model: String((typeof job.request === "string" ? JSON.parse(job.request) : job.request ?? {}).model ?? ""),
@@ -943,7 +944,7 @@ export async function runDesignStage(
     return { ok: false, error: "This design review is handed off; its pinned spec cannot change." };
   }
   if (execution.artifact === undefined) {
-    const active = await db.one(`select id from design_executions where review_id = $1 and status in ('queued','running')`, [payload.reviewId]);
+    const active = await db.one(`select id from chat_turns where review_id = $1 and status in ('queued','running')`, [payload.reviewId]);
     if (active) return { ok: false, error: "A design agent is already working on this review." };
   }
   const owner = await db.one<Row>(`select status from project_tasks where id = $1`, [reviewRow.project_task_id]);
@@ -1273,7 +1274,7 @@ export async function decideDesignGate(
   if (reviewRow.status === "handed_off") {
     return { ok: false, error: "This design review is handed off; its gates are closed." };
   }
-  if (await db.one(`select id from design_executions where review_id = $1 and status in ('queued','running')`, [payload.reviewId])) {
+  if (await db.one(`select id from chat_turns where review_id = $1 and status in ('queued','running')`, [payload.reviewId])) {
     return { ok: false, error: "Wait for the current design iteration before deciding this gate." };
   }
   const [versionRows, gateRows] = await Promise.all([
@@ -1485,7 +1486,7 @@ export async function sendDesignMessage(
   if (review.status === "handed_off") {
     return { ok: false, error: "This design is handed off; start a new design to keep iterating." };
   }
-  if (await db.one(`select id from design_executions where review_id = $1 and status in ('queued','running')`, [payload.reviewId])) {
+  if (await db.one(`select id from chat_turns where review_id = $1 and status in ('queued','running')`, [payload.reviewId])) {
     return { ok: false, error: "Wait for the design agent to finish before sending another message." };
   }
   const gateStage = review.awaitingGate
@@ -1525,7 +1526,7 @@ export async function pickDesignOption(
   if (review.status === "handed_off") {
     return { ok: false, error: "This design is already handed off." };
   }
-  if (await db.one(`select id from design_executions where review_id = $1 and status in ('queued','running')`, [payload.reviewId])) {
+  if (await db.one(`select id from chat_turns where review_id = $1 and status in ('queued','running')`, [payload.reviewId])) {
     return { ok: false, error: "Wait for the current design run before choosing." };
   }
   const latest = latestVersion(review.versions, "directions");

@@ -85,7 +85,7 @@ test('PM focus, isolation, action policy, lifecycle and stale proposals',async t
  });
  await t.test('lease expiry and restart reconcile interrupted PM work honestly',async()=>{
   await f.service.message(f.conversation.id,{text:'Try again',requestId:'expiry'});const next=(await f.service.lease('rt',['codex']))!;
-  await f.db.rows(`update planning_turns set expires_at=now()-interval '1 second' where id=$1`,[next.runId]);
+  await f.db.rows(`update chat_turns set expires_at=now()-interval '1 second' where id=$1`,[next.runId]);
   assert.deepEqual(await f.service.expire(),['rt']);assert.equal((await f.service.detail(f.conversation.id)).turn?.status,'failed');
   await f.service.message(f.conversation.id,{text:'Restart',requestId:'restart'});await f.service.lease('rt',['codex']);await f.service.recover();assert.equal((await f.service.detail(f.conversation.id)).turn?.status,'failed');
  });
@@ -196,7 +196,7 @@ test('an unavailable per-turn PM harness fails with a readable reason',async t=>
  const f=await fixture();t.after(f.close);
  await f.service.cancel(f.conversation.id);
  await assert.rejects(f.service.message(f.conversation.id,{text:'Try grok',requestId:'missing-harness',adapter:'grok'}),/not available on an online runtime or is not allowed/);
- assert.equal(await f.db.one(`select id from planning_turns where request_key='missing-harness'`),null,'no turn is queued for an unusable harness');
+ assert.equal(await f.db.one(`select id from chat_turns where request_key='missing-harness'`),null,'no turn is queued for an unusable harness');
 });
 
 test('tool progress retains meaningful intent without shell labels or command arguments',async t=>{

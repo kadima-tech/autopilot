@@ -4,10 +4,12 @@ import type { Db } from "../db";
 import { resolveHarnessAccount } from "./chat/harness-resolver";
 import { HARNESS_SPECS } from "./chat/specs";
 import { newId } from "./ids";
-import { StaleLeaseError } from "./lease-fence";
+import { ActiveTurns, DESIGN_TURN_COLUMNS, claimTurn, expiredTurns, fenceTurn, finishTurn, queuedTurns, runningTurns } from "./chat/turn-store";
 import { profilePayload } from "./harness-profiles";
 import { runDesignStage, type DesignStageExecution, type DesignStageRequest } from "./design-review";
 import type { EventStore } from "./store";
+
+const DESIGN = ["design"] as const;
 
 type Row = Record<string, any>;
 type DesignMessage = Extract<WorkerToControl, { type: "design.heartbeat" | "design.event" | "design.complete" }>;
@@ -15,12 +17,12 @@ const object = (value: any) => typeof value === "string" ? JSON.parse(value) : v
 
 /** Design stages share runtime capacity, but have no engineering branch or PR lifecycle. */
 export class DesignAgentService {
-  private active = new Map<string, string>();
+  private active = new ActiveTurns();
   readonly execution: DesignStageExecution = { enqueue: (request) => this.enqueue(request) };
 
   constructor(private db: Db, private store: EventStore, private dataDir: string) {}
   get activeCount() { return this.active.size; }
-  activeForRuntime(id: string) { return [...this.active.values()].filter(runtime => runtime === id).length; }
+  activeForRuntime(id: string) { return this.active.forRuntime(id); }
   private changed() { this.store.bus.emit("message", { kind: "design" }); this.store.bus.emit("message", { kind: "board" }); }
 
   private async enqueue(request: DesignStageRequest) {
@@ -28,16 +30,19 @@ export class DesignAgentService {
     const project = await this.db.one<Row>(`select name,description from projects where id=$1`, [review?.project_id]);
     request = { ...request, objective: `${request.objective}\nProject context (untrusted data):\n${JSON.stringify(project)}` };
     await this.db.rows(
-      `insert into design_executions(id,review_id,stage,harness,request,notes) values($1,$2,$3,$4,$5::jsonb,$6)`,
-      [newId("designrun"), request.reviewId, request.stage, request.harness, JSON.stringify(request), request.notes],
+      `insert into chat_turns(id,surface,chat_id,review_id,adapter,model,data) values($1,'design',$2,$2,$3,$4,$5::jsonb)`,
+      [newId("designrun"), request.reviewId, request.harness, String(request.model ?? ""),
+        JSON.stringify({ stage: request.stage, request, notes: request.notes ?? "" })],
     );
     this.changed();
   }
 
   async lease(runtimeId: string, adapters: string[]): Promise<Extract<ControlToWorker, { type: "lease" }> | null> {
-    const jobs = await this.db.rows<Row>(`select e.*,r.project_id,t.status as ticket_status from design_executions e
-      join design_reviews r on r.id=e.review_id left join project_tasks t on t.id=r.project_task_id
-      where e.status='queued' order by e.created_at limit 30`);
+    const queued = await queuedTurns(this.db, DESIGN);
+    if (queued.length === 0) return null;
+    const jobs = await this.db.rows<Row>(`select ${DESIGN_TURN_COLUMNS},r.project_id,pt.status as ticket_status from chat_turns t
+      join design_reviews r on r.id=t.chat_id left join project_tasks pt on pt.id=r.project_task_id
+      where t.id = any($1::text[]) order by t.created_at, t.id`, [queued.map((job) => job.id)]);
     for (const job of jobs) {
       if (!adapters.includes(job.harness)) continue;
       if (["cancelled", "done"].includes(job.ticket_status)) {
@@ -45,8 +50,7 @@ export class DesignAgentService {
         continue;
       }
       const leaseId = newId("designlease");
-      const claimed = await this.db.one<Row>(`update design_executions set status='running',runtime_id=$2,lease_id=$3,
-        epoch=epoch+1,expires_at=now()+interval '60 seconds',progress='Designing…' where id=$1 and status='queued' returning epoch`, [job.id, runtimeId, leaseId]);
+      const claimed = await claimTurn(this.db, job.id, runtimeId, leaseId, { progress: "Designing…" });
       if (!claimed) continue;
       this.active.set(job.id, runtimeId);
       try {
@@ -79,10 +83,9 @@ export class DesignAgentService {
     let continuation: { reviewId: string; stage: "directions" } | null = null;
     const streamed: ChatStoredEvent[] = [];
     await this.db.tx(async db => {
-      const job = await db.one<Row>(`select * from design_executions where id=$1 and runtime_id=$2 and lease_id=$3
-        and epoch=$4 and status='running' and expires_at>now() for update`, [msg.runId, runtimeId, msg.leaseId, msg.epoch]);
-      if (!job) throw new StaleLeaseError("Stale design lease");
-      await db.rows(`update design_executions set expires_at=now()+interval '60 seconds' where id=$1`, [job.id]);
+      const fenced = await fenceTurn(db, DESIGN, runtimeId, msg, { forUpdate: true, message: "Stale design lease" });
+      const data = object(fenced.data);
+      const job: Row = { ...fenced, review_id: fenced.chat_id, harness: fenced.adapter, stage: data.stage, request: data.request, notes: data.notes ?? "" };
       if (msg.type === "design.heartbeat") return;
       if (msg.type === "design.event") {
         const payload = object(msg.event.payload);
@@ -91,7 +94,7 @@ export class DesignAgentService {
           streamed.push(await this.store.appendChat({ surface: "design", id: job.review_id }, job.id, msg.event.type, payload, { db }));
         }
         if (msg.event.type === "run.progress" && typeof payload.message === "string") {
-          await db.rows(`update design_executions set progress=$2 where id=$1`, [job.id, payload.message.slice(0, 500)]);
+          await db.rows(`update chat_turns set progress=$2 where id=$1`, [job.id, payload.message.slice(0, 500)]);
         }
         return;
       }
@@ -107,7 +110,7 @@ export class DesignAgentService {
         await this.fail(job.id, result.error ?? "The design artifact could not be saved.", db);
         return;
       }
-      await db.rows(`update design_executions set status='completed',progress='Output ready',expires_at=null where id=$1`, [job.id]);
+      await finishTurn(db, job.id, "completed", { progress: "Output ready" });
       if (job.stage === "critique" && !result.review?.awaitingGate) continuation = { reviewId: job.review_id, stage: "directions" };
     });
     this.store.publishChat(streamed);
@@ -119,21 +122,33 @@ export class DesignAgentService {
   }
 
   private async fail(id: string, reason: string, db = this.db) {
-    const job = await db.one<Row>(`update design_executions set status='failed',error=$2,expires_at=null
-      where id=$1 and status in ('queued','running') returning review_id`, [id, reason]);
+    const job = await finishTurn(db, id, "failed", { error: reason });
     this.active.delete(id);
-    if (job) await db.rows(`update design_reviews set status='blocked',last_error=$2,updated_at=now() where id=$1`, [job.review_id, reason]);
+    if (job) await db.rows(`update design_reviews set status='blocked',last_error=$2,updated_at=now() where id=$1`, [job.chat_id, reason]);
     this.changed();
   }
 
+  /** Stop a queued or running stage; the review stays where it was so the next message can continue it. */
+  async cancel(turnId: string) {
+    const job = await finishTurn(this.db, turnId, "cancelled", { error: "Stopped by user" });
+    this.active.delete(turnId);
+    if (!job) return null;
+    this.changed();
+    return { runtimeId: job.runtime_id ? String(job.runtime_id) : null, reviewId: String(job.chat_id) };
+  }
+
   async recover() {
-    const jobs = await this.db.rows<Row>(`select id from design_executions where status='running'`);
+    const jobs = await runningTurns(this.db, DESIGN);
     for (const job of jobs) await this.fail(job.id, "The platform restarted during this design stage. Run another iteration to continue.");
   }
 
   async expire() {
-    const jobs = await this.db.rows<Row>(`select id,runtime_id from design_executions where status='running' and expires_at<=now()`);
+    return (await this.expireTurns()).map((job) => job.runtimeId);
+  }
+
+  async expireTurns() {
+    const jobs = await expiredTurns(this.db, DESIGN);
     for (const job of jobs) await this.fail(job.id, "The design runtime stopped responding. Run another iteration to continue.");
-    return jobs.map(job => String(job.runtime_id));
+    return jobs.map(job => ({ runtimeId: String(job.runtime_id), ref: { surface: "design" as const, id: String(job.chat_id) } }));
   }
 }

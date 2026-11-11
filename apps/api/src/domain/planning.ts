@@ -7,7 +7,7 @@ import { toIso } from "../db";
 import type { CommandService } from "./commands";
 import type { EventStore } from "./store";
 import { newId } from "./ids";
-import { StaleLeaseError } from "./lease-fence";
+import { ActiveTurns, claimTurn, expiredTurns, fenceTurn, finishTurn, queuedTurns, runningTurns } from "./chat/turn-store";
 import { profilePayload } from "./harness-profiles";
 import { harnessAvailability, resolveHarness, resolveHarnessAccount } from "./chat/harness-resolver";
 import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
@@ -165,14 +165,16 @@ export function planningChatRef(conversationId: string, kind: unknown): ChatRef 
   return { surface: kind === "breakout" ? "breakout" : "planning", id: conversationId };
 }
 
+const PLANNING_SURFACES = ["planning", "breakout"] as const;
+
 export class PlanningService {
-  private active = new Map<string, string>();
+  private active = new ActiveTurns();
   private actionBusy = new Set<string>();
   private actionQueue: Promise<void> = Promise.resolve();
   private proposalQueue: Promise<void> = Promise.resolve();
   constructor(private db: Db, private store: EventStore, private commands: CommandService, private dataDir: string, private apiUrl: string) {}
   get activeCount() { return this.active.size; }
-  activeForRuntime(id: string) { return [...this.active.values()].filter(runtimeId=>runtimeId===id).length; }
+  activeForRuntime(id: string) { return this.active.forRuntime(id); }
   private changed(projectId: string, conversationId: string) { this.store.bus.emit("message", { kind: "planning", projectId, conversationId }); }
   /** Worker-start proposals are written one at a time, like their applications. */
   private async serializeProposal<T>(fn: () => Promise<T>): Promise<T> {
@@ -586,7 +588,7 @@ export class PlanningService {
     const hasMoreEvents=page.length>events.length;
     const actions = await this.db.rows<Row>(`select * from planning_actions where conversation_id=$1 order by (status='pending') desc,created_at desc,id limit 300`,[id]);
     const refinements = await listRefinementSessions(this.db, String(c.project_id), id);
-    const turn = await this.db.one<Row>(`select id,status,adapter,model,error from planning_turns where conversation_id=$1 order by created_at desc,id desc limit 1`,[id]);
+    const turn = await this.db.one<Row>(`select id,status,adapter,model,error from chat_turns where conversation_id=$1 order by created_at desc,id desc limit 1`,[id]);
     // The PM thread renders its linked breakouts from the link rows, not from
     // the event page, so the links survive pagination and a reload. A breakout
     // conversation renders its own parent link the same way.
@@ -630,7 +632,7 @@ export class PlanningService {
     if (c.kind === "mcp") {
       throw new Error("This conversation records external proposals and cannot host a project-manager turn.");
     }
-    const existing = await this.db.one<Row>(`select id from planning_turns where conversation_id=$1 and request_key=$2`,[id,body.requestId]);
+    const existing = await this.db.one<Row>(`select id from chat_turns where conversation_id=$1 and request_key=$2`,[id,body.requestId]);
     if (existing) return {turnId:existing.id};
     const config = await this.settings(c.project_id);
     const project = await this.db.one<Row>(`select configuration from projects where id=$1`,[c.project_id]);
@@ -653,15 +655,16 @@ export class PlanningService {
     await this.tx(async db => {
       await this.conversation(id, db);
       // The partial unique index serializes turns, including two browser windows.
-      const inserted = await db.one(`insert into planning_turns(id,conversation_id,request_key,adapter,model) values($1,$2,$3,$4,$5) on conflict do nothing returning id`,[turnId,id,body.requestId,adapter,model]);
+      const ref = planningChatRef(id, c.kind);
+      const inserted = await db.one(`insert into chat_turns(id,surface,chat_id,conversation_id,request_key,adapter,model) values($1,$2,$3,$3,$4,$5,$6) on conflict do nothing returning id`,[turnId,ref.surface,id,body.requestId,adapter,model]);
       if (!inserted) {
-        const duplicate = await db.one<Row>(`select id from planning_turns where conversation_id=$1 and request_key=$2`,[id,body.requestId]);
+        const duplicate = await db.one<Row>(`select id from chat_turns where conversation_id=$1 and request_key=$2`,[id,body.requestId]);
         if (duplicate) { queuedId = duplicate.id; return; }
         throw new Error("The PM is still responding. Wait or stop this turn before sending another message.");
       }
       await this.event(c,turnId,"user.message",{text:body.text},db);
       await this.event(c,turnId,"turn.status",{status:"queued"},db);
-    }).catch(async err=>{if(await this.db.one(`select id from planning_turns where conversation_id=$1 and status in ('queued','running')`,[id]))throw new Error("The PM is still responding. Wait or stop this turn before sending another message.");throw err;});
+    }).catch(async err=>{if(await this.db.one(`select id from chat_turns where conversation_id=$1 and status in ('queued','running')`,[id]))throw new Error("The PM is still responding. Wait or stop this turn before sending another message.");throw err;});
     this.changed(c.project_id,id);
     return {turnId:queuedId};
   }
@@ -679,22 +682,22 @@ export class PlanningService {
   }
   /** Called by the normal runtime dispatcher; PM turns share its capacity. */
   async lease(runtimeId: string, adapters: string[]): Promise<Extract<ControlToWorker,{type:"lease"}> | null> {
-    const rows = await this.db.rows<Row>(`select t.*,c.project_id from planning_turns t join planning_conversations c on c.id=t.conversation_id where t.status='queued' order by t.created_at limit 30`);
+    const rows = await queuedTurns(this.db, PLANNING_SURFACES);
     for (const t of rows) {
       if (!adapters.includes(t.adapter)) continue;
       const leaseId = newId("please"), token = randomBytes(32).toString("hex");
-      const claimed = await this.db.one<Row>(`update planning_turns set status='running',runtime_id=$2,lease_id=$3,token=$4,epoch=epoch+1,expires_at=now()+interval '60 seconds' where id=$1 and status='queued' returning epoch`,[t.id,runtimeId,leaseId,token]);
+      const claimed = await claimTurn(this.db, t.id, runtimeId, leaseId, { token });
       if (!claimed) continue;
       this.active.set(t.id,runtimeId);
       try {
         const c = await this.conversation(t.conversation_id);
-        const projectRow=await this.db.one<Row>(`select configuration from projects where id=$1`,[t.project_id]);
+        const projectRow=await this.db.one<Row>(`select configuration from projects where id=$1`,[c.project_id]);
         const policy=projectHarnessPolicy(object(projectRow?.configuration));
         if(!projectAllowsHarness(policy,t.adapter))throw new Error("The queued PM harness is no longer allowed by this project.");
         const account=await resolveHarnessAccount(HARNESS_SPECS.planning,{adapter:t.adapter,projectProfileId:projectHarnessAccount(policy,t.adapter)},id=>profilePayload(this.db,id));
         if("error" in account)throw new Error(account.error);
         const {profile}=account;
-        const snapshot = await this.context(t.project_id);
+        const snapshot = await this.context(c.project_id);
         const transcript = (await this.transcript(planningChatRef(String(c.id), c.kind), { limit: 80, types: ["user.message","agent.message","action.proposed","action.result"] })).reverse().map(e=>({type:e.type,payload:e.payload}));
         const breakout = c.kind === "breakout" ? await this.breakoutForConversation(String(c.id)) : null;
         const parent = breakout ? await this.conversation(breakout.parentConversationId) : null;
@@ -712,13 +715,11 @@ export class PlanningService {
     return null;
   }
   async handle(runtimeId: string, msg: Extract<WorkerToControl,{type:"planning.heartbeat"|"planning.event"|"planning.complete"}>) {
-    const t = await this.db.one<Row>(`select t.*,c.project_id,c.kind as conversation_kind from planning_turns t join planning_conversations c on c.id=t.conversation_id where t.id=$1 and t.runtime_id=$2 and t.lease_id=$3 and t.epoch=$4 and t.status='running' and t.expires_at>now()`,[msg.runId,runtimeId,msg.leaseId,msg.epoch]);
-    if (!t) throw new StaleLeaseError("Stale planning lease");
-    await this.db.rows(`update planning_turns set expires_at=now()+interval '60 seconds' where id=$1`,[t.id]);
+    const t = await fenceTurn(this.db, PLANNING_SURFACES, runtimeId, msg, { message: "Stale planning lease" });
     if (msg.type==="planning.complete") {await this.finish(t.id,msg.status,msg.summary??"",msg.error);return true;}
     if (msg.type==="planning.event") {
       const payload = object(msg.event.payload);
-      const chat = {id:t.conversation_id,kind:t.conversation_kind};
+      const chat = {id:t.conversation_id,kind:t.surface==="breakout"?"breakout":"pm"};
       if (msg.event.type==="agent.message" && typeof payload.text==="string") {
         // Every update is kept; readers show the latest per turn.
         await this.event(chat,t.id,"agent.message",{text:payload.text.slice(0,100000)});
@@ -735,12 +736,12 @@ export class PlanningService {
         if(message && !/^(bash|shell|working|agent progress)$/i.test(message.trim()))
           await this.event(chat,t.id,"agent.progress",{message:message.slice(0,500)});
       }
-      this.changed(t.project_id,t.conversation_id);
+      this.changed((await this.conversation(t.conversation_id)).project_id,t.conversation_id);
     }
     return false;
   }
   private async finish(id: string, status: string, summary: string, error?: string) {
-    const t = await this.db.one<Row>(`update planning_turns set status=$2,error=$3,token=null,finished_at=now() where id=$1 and status in ('queued','running') returning *`,[id,status,error??null]);
+    const t = await finishTurn(this.db, id, status as "completed"|"failed"|"cancelled", { error: error ?? null, summary: summary || null });
     this.active.delete(id);
     if (!t) return;
     const c = await this.conversation(t.conversation_id);
@@ -751,24 +752,34 @@ export class PlanningService {
   }
   async cancel(id: string) {
     const c = await this.conversation(id);
-    const t = await this.db.one<Row>(`select id,runtime_id from planning_turns where conversation_id=$1 and status in ('queued','running')`,[id]);
+    const t = await this.db.one<Row>(`select id,runtime_id from chat_turns where conversation_id=$1 and status in ('queued','running')`,[id]);
     if (t) await this.finish(t.id,"cancelled","","Stopped by user");
     this.changed(c.project_id,id);
     return t;
   }
+  /** Stop one turn by id; returns the runtime that held it, if any. */
+  async cancelTurn(turnId: string) {
+    const t = await this.db.one<Row>(`select id,runtime_id,conversation_id from chat_turns where id=$1 and surface = any($2::text[]) and status in ('queued','running')`,[turnId,PLANNING_SURFACES]);
+    if (!t) return null;
+    await this.finish(t.id,"cancelled","","Stopped by user");
+    return { runtimeId: t.runtime_id ? String(t.runtime_id) : null };
+  }
   async recover() {
-    const turns = await this.db.rows<Row>(`select id from planning_turns where status='running'`);
+    const turns = await runningTurns(this.db, PLANNING_SURFACES);
     for (const t of turns) await this.finish(t.id,"failed","","The runtime connection was interrupted by a platform restart. Send a follow-up to continue.");
     await this.db.rows(`update planning_actions set status='failed',result=$1::jsonb where status='applying'`,[JSON.stringify({ok:false,error:"Application interrupted. Inspect the task before preparing another action."})]);
   }
   async expire() {
-    const turns=await this.db.rows<Row>(`select id,runtime_id from planning_turns where status='running' and expires_at<=now()`);
+    return (await this.expireTurns()).map(t=>t.runtimeId);
+  }
+  async expireTurns() {
+    const turns=await expiredTurns(this.db, PLANNING_SURFACES);
     for(const t of turns) await this.finish(t.id,"failed","","PM runtime stopped heartbeating. Send a follow-up to continue.");
-    return turns.map(t=>t.runtime_id as string);
+    return turns.map(t=>({runtimeId:String(t.runtime_id),ref:{surface:t.surface,id:String(t.chat_id)} as ChatRef}));
   }
   private async authorize(token: string) {
     if (!token) throw new Error("Missing PM tool token");
-    const t=await this.db.one<Row>(`select t.*,c.project_id from planning_turns t join planning_conversations c on c.id=t.conversation_id where t.token=$1 and t.status='running' and t.expires_at>now()`,[token]);
+    const t=await this.db.one<Row>(`select t.*,c.project_id from chat_turns t join planning_conversations c on c.id=t.conversation_id where t.token=$1 and t.status='running' and t.expires_at>now()`,[token]);
     if(!t) throw new Error("Invalid or expired PM tool token");
     return t;
   }
@@ -919,12 +930,12 @@ export class PlanningService {
       };
       const turnId = newId("pturn");
       await this.db.rows(
-        `insert into planning_turns(id,conversation_id,request_key,status,adapter,model,finished_at)
-         values($1,$2,$3,'completed','mcp','mcp',now()) on conflict (conversation_id,request_key) do nothing`,
+        `insert into chat_turns(id,surface,chat_id,conversation_id,request_key,status,adapter,model,finished_at)
+         values($1,'planning',$2,$2,$3,'completed','mcp','mcp',now()) on conflict (surface,chat_id,request_key) do nothing`,
         [turnId, c.id, requestKey],
       );
       const turn = await this.db.one<Row>(
-        `select id from planning_turns where conversation_id=$1 and request_key=$2`,
+        `select id from chat_turns where conversation_id=$1 and request_key=$2`,
         [c.id, requestKey],
       );
       if (!turn) throw new Error("Could not record the external work request.");

@@ -92,19 +92,17 @@ async function main() {
   });
   const apiBaseUrl = process.env.AUTOPILOT_API_URL ?? `http://127.0.0.1:${PORT}`;
   const planning = new PlanningService(db, store, commands, DATA_DIR, apiBaseUrl);
-  await planning.recover();
   const design = new DesignAgentService(db, store, DATA_DIR);
-  await design.recover();
   commands.attachDesignExecution(design.execution);
   const hub = new WorkerHub(db, store, commands, repos, apiBaseUrl, planning, design);
   hub.configureAccess(auth, await ensureInstallId(DATA_DIR));
   commands.attachHub(hub);
 
   // No worker can survive a platform restart: every lease was in memory. Close
-  // out runs the previous process left open before anything reads the snapshot.
+  // out turns the previous process left open before anything reads the snapshot.
   stage("reconcile in-flight runs");
-  const orphaned = await hub.reconcileOrphanRuns("the platform restarted while this run was in flight");
-  if (orphaned > 0) console.log(`[api] closed ${orphaned} orphaned run(s) from a previous process`);
+  const recovered = await hub.recover("the platform restarted while this run was in flight");
+  if (recovered.workstream) console.log(`[api] closed ${recovered.workstream} orphaned run(s) from a previous process`);
   await db.rows(`update runtimes set status = 'offline'`);
 
   stage("seed");

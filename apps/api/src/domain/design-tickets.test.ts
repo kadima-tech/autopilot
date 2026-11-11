@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULT_DESIGN_PACK_ID, PROJECT_TASK_STATUSES, parseCommand } from "@autopilot/contracts";
 import type { Db } from "../db";
+import { DESIGN_TURNS } from "./chat/turn-store";
 import { CommandService } from "./commands";
 import {
   clearDesignTicket,
@@ -466,7 +467,7 @@ test("queued design work locks the workflow and cannot be silently deleted", asy
   assert.equal(changed.ok, false); assert.match(changed.error!, /feedback in Design/);
   const cleared = await clearDesignTicket(db, featureId);
   assert.equal(cleared.ok, false);
-  assert.equal((await db.rows(`select * from design_executions`)).length, 1);
+  assert.equal((await db.rows(`select * from ${DESIGN_TURNS}`)).length, 1);
 });
 
 test("requesting changes records the decision and queues an iteration with the feedback", async t => {
@@ -477,7 +478,7 @@ test("requesting changes records the decision and queues an iteration with the f
   const version = (await db.one<any>(`select id from design_versions`))!;
   const result = await commands.execute(parseCommand({ type: "design.gate.decide", payload: { reviewId: review.id, gate: "g1", decision: "rejected", versionId: version.id, note: "Focus on returning users first" } }));
   assert.equal(result.ok, true, result.error);
-  const job = (await db.one<any>(`select request,notes from design_executions where status='queued'`))!;
+  const job = (await db.one<any>(`select request,notes from ${DESIGN_TURNS} where status='queued'`))!;
   assert.equal(job.notes, "Focus on returning users first");
   assert.match(job.request.objective, /Focus on returning users first/);
   await finishDesign(agent, "brief", "# Brief for returning users");
@@ -489,10 +490,10 @@ test("platform restart fails in-flight design work and preserves queued work for
   const { db, commands, agent, designId } = await agentSetup(t);
   await updateFeature(commands, designId, { status: "in_progress" });
   await agent.recover();
-  assert.equal((await db.one<any>(`select status from design_executions`))!.status, "queued");
+  assert.equal((await db.one<any>(`select status from ${DESIGN_TURNS}`))!.status, "queued");
   await agent.lease("rt_1", ["claude"]);
   await agent.recover();
-  const job = (await db.one<any>(`select status,error from design_executions`))!;
+  const job = (await db.one<any>(`select status,error from ${DESIGN_TURNS}`))!;
   assert.equal(job.status, "failed"); assert.match(job.error, /restarted/); assert.equal(agent.activeCount, 0);
 });
 
@@ -529,7 +530,7 @@ async function finishDesign(agent: DesignAgentService, stage: string, body?: str
 test("In Progress queues one real design job, uses the composed default, and fences runtime writes", async t => {
   const { db, commands, agent, designId } = await agentSetup(t);
   await updateFeature(commands, designId, { status: "in_progress" });
-  const jobs = await db.rows<any>(`select * from design_executions`);
+  const jobs = await db.rows<any>(`select * from ${DESIGN_TURNS}`);
   assert.equal(jobs.length, 1);
   assert.equal(jobs[0].status, "queued");
   assert.match(jobs[0].request.objective, /Elephant-Goldfish/);
@@ -538,7 +539,7 @@ test("In Progress queues one real design job, uses the composed default, and fen
   assert.equal((await db.one<any>(`select design_pack_id from project_tasks where id=$1`, [designId]))?.design_pack_id, DEFAULT_DESIGN_PACK_ID);
   const duplicate = await commands.execute(parseCommand({ type: "design.ticket.start", payload: { taskId: designId } }));
   assert.equal(duplicate.ok, false);
-  assert.equal((await db.rows(`select * from design_executions`)).length, 1);
+  assert.equal((await db.rows(`select * from ${DESIGN_TURNS}`)).length, 1);
   const lease = await agent.lease("rt_1", ["claude"]);
   assert.ok(lease);
   const message = { type: "design.complete" as const, runId: lease.runId, leaseId: lease.leaseId, epoch: lease.epoch, status: "completed" as const, artifact: runtimeArtifact("brief") };
@@ -573,7 +574,7 @@ test("a design turn records its agent stream as design chat rows, fenced by the 
       { ws: null, surface: "design", chat: lease.workstreamId, turn: lease.runId },
     );
   }
-  assert.equal((await db.one<any>(`select progress from design_executions where id=$1`, [lease.runId]))?.progress, "Drafting");
+  assert.equal((await db.one<any>(`select progress from ${DESIGN_TURNS} where id=$1`, [lease.runId]))?.progress, "Drafting");
 });
 
 test("board dragging routes design to its own agent queue", async t => {
@@ -581,7 +582,7 @@ test("board dragging routes design to its own agent queue", async t => {
   const result = await commands.execute(parseCommand({ type: "projectTask.reorder", payload: { taskId: designId, status: "in_progress", taskIds: [designId] } }));
   assert.equal(result.ok, true, result.error);
   assert.equal(result.result?.started, true);
-  assert.equal((await db.rows(`select * from design_executions`)).length, 1);
+  assert.equal((await db.rows(`select * from ${DESIGN_TURNS}`)).length, 1);
   assert.equal((await db.rows(`select * from runs`)).length, 0);
 });
 
@@ -597,7 +598,7 @@ test("human gates continue the agent through critique and shotgun directions; fe
   };
   await decide("g1", review.versions[0].id);
   await finishDesign(agent, "critique");
-  const queued = await db.one<any>(`select request from design_executions where status='queued'`);
+  const queued = await db.one<any>(`select request from ${DESIGN_TURNS} where status='queued'`);
   assert.match(queued.request.prompt, /Design Shotgun/);
   await finishDesign(agent, "directions");
   review = (await loadDesignReviewView(db, review.id))!;
@@ -612,7 +613,7 @@ test("human gates continue the agent through critique and shotgun directions; fe
   assert.equal(iteration.ok, true, iteration.error);
   const premature = await commands.execute(parseCommand({ type: "design.gate.decide", payload: { reviewId: review.id, gate: "g3", decision: "approved", versionId: firstSpec.id } }));
   assert.equal(premature.ok, false, "cannot approve while a replacement is in flight");
-  const specJob = await db.one<any>(`select request from design_executions where status='queued'`);
+  const specJob = await db.one<any>(`select request from ${DESIGN_TURNS} where status='queued'`);
   assert.match(specJob.request.objective, /make the output canvas larger/);
   assert.match(specJob.request.objective, /First spec/);
   await finishDesign(agent, "spec", "# Larger output canvas");
@@ -634,7 +635,7 @@ test("invalid agent artifacts fail visibly without substituting template output"
   const lease = (await agent.lease("rt_1", ["claude"]))!;
   await agent.handle("rt_1", { type: "design.complete", runId: lease.runId, leaseId: lease.leaseId, epoch: lease.epoch, status: "completed", artifact: runtimeArtifact("spec") });
   assert.equal((await db.rows(`select * from design_versions`)).length, 0);
-  const job = await db.one<any>(`select status,error from design_executions`);
+  const job = await db.one<any>(`select status,error from ${DESIGN_TURNS}`);
   assert.equal(job.status, "failed");
   assert.match(job.error, /wrong stage/);
   assert.equal(agent.activeCount, 0);
@@ -656,7 +657,7 @@ test("runtime expiry releases design capacity and rejects late artifacts", async
   const { db, commands, agent, designId } = await agentSetup(t);
   await updateFeature(commands, designId, { status: "in_progress" });
   const lease = (await agent.lease("rt_1", ["claude"]))!;
-  await db.rows(`update design_executions set expires_at=now()-interval '1 second'`);
+  await db.rows(`update chat_turns set expires_at=now()-interval '1 second' where surface='design'`);
   assert.deepEqual(await agent.expire(), ["rt_1"]);
   assert.equal(agent.activeCount, 0);
   await assert.rejects(() => agent.handle("rt_1", { type: "design.complete", runId: lease.runId, leaseId: lease.leaseId, epoch: lease.epoch, status: "completed", artifact: runtimeArtifact("brief") }), /Stale design lease/);

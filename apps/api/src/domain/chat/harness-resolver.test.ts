@@ -372,7 +372,7 @@ async function planningFixture(t: { after: (fn: () => unknown) => void }, config
     const conversation = await service.create("proj_1");
     try {
       const { turnId } = await service.message(conversation.id, { text: "Plan", requestId: "r1", ...input });
-      const turn = await db.one<any>(`select adapter, model from planning_turns where id=$1`, [turnId]);
+      const turn = await db.one<any>(`select adapter, model from chat_turns where id=$1`, [turnId]);
       return { adapter: String(turn?.adapter), model: String(turn?.model) };
     } catch (err) {
       return { error: err instanceof Error ? err.message : String(err) };
@@ -477,10 +477,10 @@ test("planning: each turn resolves afresh instead of inheriting", async (t) => {
   const f = await planningFixture(t, {}, [caps(["opencode", "codex"])]);
   const conversation = await f.service.create("proj_1");
   const first = await f.service.message(conversation.id, { text: "One", requestId: "a" });
-  await f.db.rows(`update planning_turns set status='completed' where id=$1`, [first.turnId]);
+  await f.db.rows(`update chat_turns set status='completed' where id=$1`, [first.turnId]);
   await f.db.rows(`update runtimes set capabilities=$1::jsonb`, [JSON.stringify(caps(["opencode"]))]);
   const second = await f.service.message(conversation.id, { text: "Two", requestId: "b" });
-  const turns = await f.db.rows<any>(`select id, adapter from planning_turns where conversation_id=$1`, [conversation.id]);
+  const turns = await f.db.rows<any>(`select id, adapter from chat_turns where conversation_id=$1`, [conversation.id]);
   assert.equal(turns.find((turn) => turn.id === first.turnId)?.adapter, "codex");
   assert.equal(turns.find((turn) => turn.id === second.turnId)?.adapter, "opencode");
 });
@@ -563,7 +563,7 @@ test("design: accounts are checked at lease time and OpenShell is refused", asyn
     assert.equal(enqueued.ok, true, enqueued.error);
     const leased = await agent.lease("rt_1", ["claude"]);
     if (leased) return { profile: (leased.profile as { sourcePath?: string } | null)?.sourcePath ?? null };
-    const job = await f.db.one<any>(`select error from design_executions order by created_at desc limit 1`);
+    const job = await f.db.one<any>(`select error from chat_turns where surface = 'design' order by created_at desc limit 1`);
     return { error: String(job?.error) };
   };
   assert.deepEqual(await lease({ harnessAccounts: { claude: "prof_native" } }), { profile: "/Users/me/.claude" });

@@ -200,8 +200,8 @@ test("a return cannot reference another project's note or another conversation's
   );
   const other = await f.service.create("p1", "Other PM");
   const foreignAction = await f.db.one<{ id: string }>(
-    `insert into planning_turns(id,conversation_id,request_key,status,adapter,model,finished_at)
-     values('t-other',$1,'r','completed','mcp','mcp',now()) returning id`,
+    `insert into chat_turns(id,surface,chat_id,conversation_id,request_key,status,adapter,model,finished_at)
+     values('t-other','planning',$1,$1,'r','completed','mcp','mcp',now()) returning id`,
     [other.id],
   );
   await f.db.rows(

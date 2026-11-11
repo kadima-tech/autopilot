@@ -183,7 +183,7 @@ export async function designWorkStarted(db: Db, designTaskId: string): Promise<b
     `select count(*)::int as n from design_gate_decisions where review_id = $1`,
     [String(review.id)],
   );
-  const executions = await db.one<Row>(`select count(*)::int as n from design_executions where review_id = $1`, [String(review.id)]);
+  const executions = await db.one<Row>(`select count(*)::int as n from chat_turns where review_id = $1`, [String(review.id)]);
   return Number(versions?.n ?? 0) > 0 || Number(gates?.n ?? 0) > 0 || Number(executions?.n ?? 0) > 0;
 }
 

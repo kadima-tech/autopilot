@@ -3335,7 +3335,7 @@ export class CommandService {
     if (kind === "design") {
       const running = await this.db.one<Row>(
         `select e.id
-           from design_executions e join design_reviews r on r.id = e.review_id
+           from chat_turns e join design_reviews r on r.id = e.review_id
           where r.project_task_id = $1 and e.status in ('queued','running')
           limit 1`,
         [taskId],
@@ -4445,7 +4445,7 @@ export class CommandService {
   /** Update the running checkout, but never underneath active work. */
   private async applyAppUpdate(): Promise<CommandResult> {
     const active = await this.db.one<Row>(
-      `select ((select count(*) from runs where status in ('queued','leased','running')) + (select count(*) from planning_turns where status in ('queued','running')))::int as n`,
+      `select count(*)::int as n from chat_turns_all where status in ('queued','leased','running')`,
     );
     const count = Number(active?.n ?? 0);
     if (count > 0) {

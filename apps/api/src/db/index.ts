@@ -3,6 +3,7 @@ import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 import { migrateChatStore } from "./chat-store-migration";
+import { migrateChatTurns } from "./chat-turns-migration";
 import { MIGRATIONS, SCHEMA, splitSchema } from "./schema";
 
 export interface Db {
@@ -127,6 +128,7 @@ export async function bootSchema(db: { exec(sql: string): Promise<unknown> }): P
 export async function bootDatabase(db: Db): Promise<void> {
   await bootSchema(db);
   await migrateChatStore(db);
+  await migrateChatTurns(db);
   if (process.env.AUTOPILOT_DB_LOG) console.error("[db] data migrations done");
 }
 

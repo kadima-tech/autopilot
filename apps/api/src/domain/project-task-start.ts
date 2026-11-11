@@ -146,7 +146,7 @@ export async function projectWorkerLoad(db: Db, projectId: string): Promise<Proj
     ),
     db.one<Row>(
       `select count(*)::int as n
-         from design_executions e join design_reviews r on r.id = e.review_id
+         from chat_turns e join design_reviews r on r.id = e.review_id
         where r.project_id = $1 and e.status in ('queued','running')`,
       [projectId],
     ),

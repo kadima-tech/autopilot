@@ -17,9 +17,19 @@ export interface ChatStreamMessage {
   event: ChatStoredEvent;
 }
 
+/** A chat's turn or cards changed without a stored row; clients refetch its view. */
+export interface ChatHintMessage {
+  kind: "chat";
+  surface: ChatRef["surface"];
+  id: string;
+  seq?: undefined;
+  event?: undefined;
+}
+
 export type StreamMessage =
   | { kind: "event"; seq: number; event: StoredEvent }
   | ChatStreamMessage
+  | ChatHintMessage
   | { kind: "workstream"; workstream: WorkstreamView }
   | { kind: "planning"; projectId: string; conversationId: string }
   | { kind: "design" }
@@ -31,7 +41,7 @@ export type StreamMessage =
   | { kind: "runtime" }
   | { kind: "ready" };
 
-export type ReplayMessage = Extract<StreamMessage, { kind: "event" | "chat" }>;
+export type ReplayMessage = { kind: "event"; seq: number; event: StoredEvent } | ChatStreamMessage;
 
 export interface ChatPage {
   /** Oldest first. */

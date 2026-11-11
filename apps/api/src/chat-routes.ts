@@ -76,8 +76,8 @@ export function registerChatRoutes(app: FastifyInstance, deps: { db: Db; store: 
         if (!review) return reply.code(404).send({ error: "not found" });
         const page = await store.readChat(ref, { before, limit });
         const execution = await db.one<Row>(
-          `select id, status, harness as adapter, request->>'model' as model, error
-             from design_executions where review_id = $1 order by created_at desc, id desc limit 1`,
+          `select id, status, adapter, model, error
+             from chat_turns where review_id = $1 order by created_at desc, id desc limit 1`,
           [ref.id],
         );
         const turn = turnState(execution);
