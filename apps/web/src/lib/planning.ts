@@ -1,4 +1,4 @@
-import { PlanningFocusSchema, type PlanningEvent, type PlanningFocus } from "@autopilot/contracts";
+import { PlanningFocusSchema, type NoteRefinementSession, type PlanningEvent, type PlanningFocus } from "@autopilot/contracts";
 
 export interface PlanningPanelState { target: PlanningFocus; follow: boolean; lastSeq: number; pending: PlanningFocus | null; open: boolean }
 export const initialPlanningPanel: PlanningPanelState = { target: { panel: "plan", reason: "" }, follow: true, lastSeq: 0, pending: null, open: true };
@@ -22,6 +22,47 @@ export async function planningRequest<T>(path: string, method = "GET", body?: un
   const data = await response.json();
   if (!response.ok || data.ok === false) throw new Error(data.error || "Planning request failed");
   return data as T;
+}
+
+export type PlanningConversationEntry =
+  | { kind: "event"; key: string; at: string; event: PlanningEvent }
+  | { kind: "refinement"; key: string; at: string; session: NoteRefinementSession };
+
+/**
+ * A refinement session belongs at the point in the conversation where it
+ * started, like a message or proposal. Sessions whose `refinement.started`
+ * event is outside the current event page keep that place by `createdAt`
+ * instead of being appended below everything said afterwards.
+ */
+export function planningConversationEntries(
+  events: PlanningEvent[],
+  sessions: NoteRefinementSession[],
+  options: { includeSessionsWithoutEvents?: boolean } = {},
+): PlanningConversationEntry[] {
+  const orderedEvents = [...events].sort((a, b) => a.seq - b.seq);
+  const started = new Set(
+    orderedEvents
+      .filter((event) => event.type === "refinement.started")
+      .map((event) => String(event.payload.sessionId ?? "")),
+  );
+  const sessionEntries = (options.includeSessionsWithoutEvents === false ? [] : sessions)
+    .filter((session) => !started.has(session.id))
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id));
+  const entries: PlanningConversationEntry[] = [];
+  let cursor = 0;
+  for (const event of orderedEvents) {
+    const eventAt = Date.parse(event.createdAt);
+    while (cursor < sessionEntries.length && Date.parse(sessionEntries[cursor]!.createdAt) <= eventAt) {
+      const session = sessionEntries[cursor++]!;
+      entries.push({ kind: "refinement", key: `refinement-${session.id}`, at: session.createdAt, session });
+    }
+    entries.push({ kind: "event", key: `event-${event.seq}`, at: event.createdAt, event });
+  }
+  for (; cursor < sessionEntries.length; cursor++) {
+    const session = sessionEntries[cursor]!;
+    entries.push({ kind: "refinement", key: `refinement-${session.id}`, at: session.createdAt, session });
+  }
+  return entries;
 }
 
 /** Keep completed execution out of the operational workers view. */

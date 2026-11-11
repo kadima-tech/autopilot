@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent } from "react";
-import type { NoteRefinementSession, PlanningAction, PlanningConversation, PlanningDetail, PlanningFocus, PlanningSettings, PlanningPlan, ProjectTaskSummary, ProjectTaskView } from "@autopilot/contracts";
+import type { NoteRefinementSession, PlanningAction, PlanningConversation, PlanningDetail, PlanningEvent, PlanningFocus, PlanningSettings, PlanningPlan, ProjectTaskSummary, ProjectTaskView } from "@autopilot/contracts";
 import { PROJECT_NOTE_STATUS_LABELS } from "@autopilot/contracts";
 import { readyHarnesses, store, type UiState } from "../lib/store";
-import { initialPlanningPanel, planningPanelReducer, planningRequest, planningHistoryEntry, isActivePlanningWorker, isLivePlanningAction } from "../lib/planning";
+import { initialPlanningPanel, planningPanelReducer, planningRequest, planningHistoryEntry, planningConversationEntries, isActivePlanningWorker, isLivePlanningAction } from "../lib/planning";
 import { handlePlanningComposerKey, sendPlanningReply } from "../lib/planningComposer";
 import { relativeTime } from "../lib/api";
 import { noteQuote } from "../lib/notes";
@@ -188,6 +188,20 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
     await store.refreshProjectTasks();await store.refreshSnapshot();
   });
 
+  const visibleEvents=detail?.events.filter(e=>["user.message","agent.message","action.proposed","action.result","panel.focus","refinement.started"].includes(e.type))??[];
+  const conversationEntries=detail?planningConversationEntries(visibleEvents,detail.refinements??[],{includeSessionsWithoutEvents:!before}):[];
+  const renderConversationEvent=(event:PlanningEvent)=>{
+    if(event.type==="user.message")return <div className="planning-user-message" key={`event-${event.seq}`}><Markdown text={String(event.payload.text??"")}/></div>;
+    if(event.type==="agent.message")return <div className="planning-agent-message" key={`event-${event.seq}`}><span className="planning-message-label">PROJECT MANAGER</span><Markdown text={String(event.payload.text??"")}/></div>;
+    if(event.type==="panel.focus")return <button className="planning-focus-link" key={`event-${event.seq}`} onClick={()=>navigate(event.payload as PlanningFocus)}><I.IconPanel size={12}/> {event.payload.reason} <I.IconChevronRight size={11}/></button>;
+    if(event.type==="refinement.started"){
+      const session=detail?.refinements?.find(item=>item.id===event.payload.sessionId);
+      return session?<RefinementSessionCard key={`event-${event.seq}`} session={session} actions={detail?.actions??[]} busy={busy} onDecide={decideRefinement}/>:null;
+    }
+    if(event.type==="action.proposed")return detail?.actions.filter(a=>a.id===event.payload.actionId&&isLivePlanningAction(a)&&a.action.kind!=="refine_note").map(a=><ActionList tasks={tasks} key={`event-${event.seq}-${a.id}`} actions={[a]} busy={busy} onDecision={act}/>);
+    return <button className="planning-action-link" key={`event-${event.seq}`} onClick={()=>navigate({panel:"decision",actionId:event.payload.actionId,reason:"Review the action outcome"})}>{planningHistoryEntry(event,detail?.actions??[],tasks)?.title} <I.IconChevronRight size={11}/></button>;
+  };
+
   const contextFocus=panel.target;
   const scopedState={...state,boardFilters:{...state.boardFilters,projectIds:[projectId],query:""}};
   if(expandedBoard)return <div className="planning-board-expanded"><button className="btn tiny" aria-label="Back to project manager conversation" onClick={closeFullBoard}>← Back to conversation</button><ProjectTaskBoard state={scopedState}/></div>;
@@ -209,8 +223,7 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
           {before?<div className="planning-history-page"><span className="hint">Earlier messages</span><button className="btn tiny" onClick={()=>{setBefore(undefined);transcriptPinned.current=true;}}>Back to latest</button></div>:null}
           {detail?.hasMoreEvents?<button className="btn tiny" onClick={()=>{dispatch({type:"pause"});transcriptPinned.current=false;setBefore(detail.events[0]?.seq);}}>Earlier messages</button>:null}
           {!detail?.events.some(e=>e.type==="user.message")&&<div className="planning-welcome"><h2>What should move forward?</h2><p>Your project manager can discuss priorities, organize the board, and coordinate workers.</p><div className="planning-prompts">{["What needs my decision?","Help me plan the next release","Triage the project backlog"].map(text=><button className="btn tiny" key={text} onClick={()=>setDraft(text)}>{text}</button>)}</div><p className="hint">Uses an available project harness. Changes follow the project's autonomy setting.</p></div>}
-          {detail?.events.filter(e=>["user.message","agent.message","action.proposed","action.result","panel.focus","refinement.started"].includes(e.type)).map(e=>e.type==="user.message"?<div className="planning-user-message" key={e.seq}><Markdown text={String(e.payload.text??"")}/></div>:e.type==="agent.message"?<div className="planning-agent-message" key={e.seq}><span className="planning-message-label">PROJECT MANAGER</span><Markdown text={String(e.payload.text??"")}/></div>:e.type==="panel.focus"?<button className="planning-focus-link" key={e.seq} onClick={()=>navigate(e.payload as PlanningFocus)}><I.IconPanel size={12}/> {e.payload.reason} <I.IconChevronRight size={11}/></button>:e.type==="refinement.started"?(detail.refinements?.find(session=>session.id===e.payload.sessionId)?<RefinementSessionCard key={e.seq} session={detail.refinements?.find(session=>session.id===e.payload.sessionId)!} actions={detail.actions} busy={busy} onDecide={decideRefinement}/>:null):e.type==="action.proposed"?detail.actions.filter(a=>a.id===e.payload.actionId&&isLivePlanningAction(a)&&a.action.kind!=="refine_note").map(a=><ActionList tasks={tasks} key={e.seq} actions={[a]} busy={busy} onDecision={act}/>):<button className="planning-action-link" key={e.seq} onClick={()=>navigate({panel:"decision",actionId:e.payload.actionId,reason:"Review the action outcome"})}>{planningHistoryEntry(e,detail.actions,tasks)?.title} <I.IconChevronRight size={11}/></button>)}
-          {!before&&detail?.refinements?.filter(session=>!detail.events.some(e=>e.type==="refinement.started"&&e.payload.sessionId===session.id)).map(session=><RefinementSessionCard key={session.id} session={session} actions={detail.actions} busy={busy} onDecide={decideRefinement}/>)}
+          {conversationEntries.map(entry=>entry.kind==="event"?renderConversationEvent(entry.event):<RefinementSessionCard key={entry.key} session={entry.session} actions={detail?.actions??[]} busy={busy} onDecide={decideRefinement}/>)}
           {!before&&genericPending.filter(a=>!detail?.events.some(e=>e.type==="action.proposed"&&e.payload.actionId===a.id)).map(a=><ActionList tasks={tasks} key={a.id} actions={[a]} busy={busy} onDecision={act}/>)}
           {active&&<div className="planning-progress" role="status"><span className="dot"/>{detail?.turn?.status==="queued"?"Waiting for runtime capacity…":String(detail?.events.filter(e=>e.type==="agent.progress").at(-1)?.payload.message??"Project manager is working…")}</div>}
           {detail?.turn?.error&&<div className="planning-error" role="status">{detail.turn.error} {detail.turn.status==="failed"?"Send a follow-up to continue.":""}</div>}
