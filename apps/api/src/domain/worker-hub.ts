@@ -11,11 +11,56 @@ import { buildWorkerKickoffTask } from "./design-handoff";
 import { attachmentPayloads } from "./attachments";
 import { newId } from "./ids";
 import { profilePayload } from "./harness-profiles";
+import { mergeModelCatalogWithLastKnown } from "./model-selection";
 import { providerForRemote } from "./providers";
 import type { RepoManager } from "./repo-manager";
 import type { EventStore, StreamMessage } from "./store";
 
 type Row = Record<string, any>;
+
+/**
+ * Carry the last known model list across a runtime re-registration.
+ *
+ * The incoming capabilities are authoritative for readiness and versions, but
+ * an empty failed catalog is not an improvement over the previous usable list.
+ */
+function preserveLastKnownCatalogs(previous: unknown, next: unknown): Record<string, any> {
+  const objectOf = (value: unknown): Record<string, any> => {
+    if (typeof value === "string") {
+      try {
+        const parsed = JSON.parse(value) as unknown;
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, any>) : {};
+      } catch {
+        return {};
+      }
+    }
+    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, any>) : {};
+  };
+  const incoming = objectOf(next);
+  const before = objectOf(previous);
+  const previousHarnesses = new Map<string, Record<string, any>>();
+  for (const raw of Array.isArray(before.harnesses) ? before.harnesses : []) {
+    if (!raw || typeof raw !== "object") continue;
+    if (raw.id !== undefined) previousHarnesses.set(String(raw.id), raw as Record<string, any>);
+  }
+  const harnesses = (Array.isArray(incoming.harnesses) ? incoming.harnesses : []).map((raw: unknown) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+    const harness = raw as Record<string, any>;
+    const prior = previousHarnesses.get(String(harness.id ?? ""));
+    if (!prior?.models) return harness;
+    if (!harness.models) {
+      return {
+        ...harness,
+        models: { ...(prior.models as HarnessModelCatalog), stale: true },
+      };
+    }
+    return {
+      ...harness,
+      models: mergeModelCatalogWithLastKnown(prior.models as HarnessModelCatalog, harness.models as HarnessModelCatalog),
+    };
+  });
+  return { ...incoming, harnesses };
+}
 
 interface Lease {
   leaseId: string;
@@ -278,9 +323,13 @@ export class WorkerHub {
             return;
           }
           runtimeId = msg.runtimeId;
+          // A runtime restart loses its in-process catalog cache. Keep the
+          // last known good list in the control plane instead of replacing it
+          // with an empty error; the UI labels the result stale.
+          const capabilities = preserveLastKnownCatalogs(runtime?.capabilities, msg.capabilities);
           await this.db.rows(
             `update runtimes set status='online', last_seen=now(), host=$2, os=$3, arch=$4, capabilities=$5::jsonb, name=$6 where id=$1`,
-            [msg.runtimeId, msg.host, msg.os, msg.arch, JSON.stringify(msg.capabilities), msg.name],
+            [msg.runtimeId, msg.host, msg.os, msg.arch, JSON.stringify(capabilities), msg.name],
           );
           // A worker re-registers on rescan and after a reconnect. Keep its
           // in-flight count: resetting to 0 would over-admit work.
@@ -477,7 +526,8 @@ export class WorkerHub {
       const harness = harnesses[index] as Record<string, unknown>;
       const catalog = catalogs[String(harness?.id ?? "")];
       if (!catalog) continue;
-      harnesses[index] = { ...harness, models: catalog };
+      const previous = harness.models as HarnessModelCatalog | undefined;
+      harnesses[index] = { ...harness, models: mergeModelCatalogWithLastKnown(previous, catalog) };
     }
     await this.db.rows(`update runtimes set capabilities = $2::jsonb where id = $1`, [
       runtimeId,

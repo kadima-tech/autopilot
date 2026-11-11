@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import {
   PROJECT_STAGE_LABELS,
+  emptyHarnessModelCatalog,
+  normalizeHarnessModel,
   projectHarnessPolicy,
   type HarnessInstance,
   type HarnessView,
@@ -11,11 +13,13 @@ import {
   type WorkstreamView,
 } from "@autopilot/contracts";
 import { postCommand, relativeTime } from "../lib/api";
+import { modelSupport } from "../lib/models";
 import { readyHarnesses, store, type UiState } from "../lib/store";
 import { DesignSurface } from "./DesignSurface";
 import { GithubIntegrationPanel } from "./GithubIntegrationPanel";
 import { LinearIntegrationPanel } from "./LinearIntegrationPanel";
 import { McpAccessPanel } from "./McpAccessPanel";
+import { ModelPicker } from "./ModelPicker";
 import { ProjectStageBadge } from "./ProjectStageBadge";
 import { usageSummary } from "./HarnessUsage";
 import * as I from "./icons";
@@ -71,6 +75,16 @@ function accountKey(accounts: Record<string, string>, adapters: string[]): strin
     .filter(([adapter]) => visible.has(adapter))
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([adapter, profileId]) => `${adapter}=${profileId}`)
+    .join("\u0000");
+}
+
+/** Stable comparison of the model choices for the harnesses in view. */
+function modelKey(models: Record<string, string>, adapters: string[]): string {
+  const visible = new Set(adapters);
+  return Object.entries(models)
+    .filter(([adapter]) => visible.has(adapter))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([adapter, model]) => `${adapter}=${model}`)
     .join("\u0000");
 }
 
@@ -163,6 +177,7 @@ export function ProjectDetail({
     allowed: string[];
     defaultHarness: string;
     accounts: Record<string, string>;
+    models: Record<string, string>;
   } | null>(null);
   const [harnessBusy, setHarnessBusy] = useState(false);
   const [harnessError, setHarnessError] = useState<string | null>(null);
@@ -192,6 +207,7 @@ export function ProjectDetail({
           allowed: Array.from(new Set(initialAllowed)),
           defaultHarness: harnessPolicy.defaultHarness ?? "",
           accounts: { ...harnessPolicy.harnessAccounts },
+          models: { ...harnessPolicy.harnessModels },
         };
   const allowedHarnessSet = new Set(activeHarnessDraft.allowed);
   const configuredHarness =
@@ -227,12 +243,29 @@ export function ProjectDetail({
   const harnessPolicyDirty =
     initialSorted.join("\u0000") !== draftSorted.join("\u0000") ||
     (activeHarnessDraft.defaultHarness || "") !== (harnessPolicy.defaultHarness ?? "") ||
-    accountKey(activeHarnessDraft.accounts, initialSorted) !== accountKey(harnessPolicy.harnessAccounts, initialSorted);
+    accountKey(activeHarnessDraft.accounts, initialSorted) !== accountKey(harnessPolicy.harnessAccounts, initialSorted) ||
+    modelKey(activeHarnessDraft.models, initialSorted) !== modelKey(harnessPolicy.harnessModels, initialSorted);
+  // A removed model is never replaced silently: it stays in the draft, is
+  // marked unsupported with the live alternatives, and saving is blocked until
+  // the user reconciles it.
+  const unsupportedModels = harnesses
+    .filter((harness) => allowedHarnessSet.has(harness.adapter))
+    .map((harness) => ({
+      harness,
+      support: modelSupport(
+        harness.adapter,
+        activeHarnessDraft.models[harness.adapter],
+        harness.models ??
+          emptyHarnessModelCatalog(`${harness.name} has not reported a live model list yet.`),
+      ),
+    }))
+    .filter((entry) => entry.support.state === "unsupported");
 
   const updateHarnessDraft = (patch: {
     allowed?: string[];
     defaultHarness?: string;
     accounts?: Record<string, string>;
+    models?: Record<string, string>;
   }) => {
     setHarnessDraft({ ...activeHarnessDraft, ...patch });
   };
@@ -286,11 +319,21 @@ export function ProjectDetail({
       if (detected && !detected.profiles.some((profile) => profile.id === profileId)) continue;
       accounts[adapter] = profileId;
     }
+    // Save the model alongside the harness it belongs to. An unsupported
+    // choice is kept in the draft and never replaced here; the button only
+    // becomes available once every saved choice is supported.
+    const models: Record<string, string> = {};
+    for (const [adapter, model] of Object.entries(activeHarnessDraft.models)) {
+      if (!allowed.includes(adapter)) continue;
+      const normalized = normalizeHarnessModel(model, adapter);
+      if (normalized) models[adapter] = normalized;
+    }
     const configuration: Record<string, unknown> = {
       ...(project.configuration ?? {}),
       allowedHarnesses: allowed,
       defaultHarness,
       harnessAccounts: accounts,
+      harnessModels: models,
     };
     // Canonical keys only; the aliases above are accepted on read for older
     // configs so a save migrates them.
@@ -298,6 +341,7 @@ export function ProjectDetail({
     delete configuration.allowedAdapters;
     delete configuration.defaultAdapter;
     delete configuration.accounts;
+    delete configuration.models;
 
     setHarnessBusy(true);
     setHarnessError(null);
@@ -308,8 +352,8 @@ export function ProjectDetail({
       setHarnessError(res.error ?? "Could not save the harness assignment.");
       return;
     }
-    setHarnessDraft({ projectId: project.id, allowed, defaultHarness: defaultHarness ?? "", accounts });
-    setHarnessNote("Harness and account assignment saved.");
+    setHarnessDraft({ projectId: project.id, allowed, defaultHarness: defaultHarness ?? "", accounts, models });
+    setHarnessNote("Harness, account and model assignment saved.");
     await store.refreshSnapshot();
   };
 
@@ -653,8 +697,55 @@ export function ProjectDetail({
                   </span>
                 </div>
 
+                {harnesses.some((harness) => allowedHarnessSet.has(harness.adapter)) ? (
+                  <div className="project-harness-models">
+                    <div className="project-detail-panel-head">
+                      <span>Model for each assigned harness</span>
+                    </div>
+                    <p className="hint">
+                      The live set comes from the harness itself. “Harness default” is an explicit choice;
+                      a model left not set is not a saved choice, and routing resolves the harness default
+                      when work starts.
+                    </p>
+                    {harnesses
+                      .filter((harness) => allowedHarnessSet.has(harness.adapter))
+                      .map((harness) => (
+                        <ModelPicker
+                          key={harness.id}
+                          adapter={harness.adapter}
+                          catalog={
+                            harness.models ??
+                            emptyHarnessModelCatalog(
+                              `${harness.name} has not reported a live model list yet.`,
+                            )
+                          }
+                          value={activeHarnessDraft.models[harness.adapter] ?? ""}
+                          label={`${harness.name} model`}
+                          allowNotSet
+                          notSetLabel="Not set — auto-routing uses the harness default"
+                          disabled={harnessBusy}
+                          onChange={(next) => {
+                            const models = { ...activeHarnessDraft.models };
+                            const normalized = normalizeHarnessModel(next, harness.adapter);
+                            if (normalized) models[harness.adapter] = normalized;
+                            else delete models[harness.adapter];
+                            updateHarnessDraft({ models });
+                          }}
+                          onRefresh={() => store.refreshHarnessModels(harness.adapter)}
+                        />
+                      ))}
+                  </div>
+                ) : null}
+
                 {harnessNote ? <div className="banner neutral">{harnessNote}</div> : null}
                 {harnessError ? <div className="banner">{harnessError}</div> : null}
+                {unsupportedModels.length > 0 ? (
+                  <div className="banner" role="alert">
+                    A saved model is no longer reported by{" "}
+                    {unsupportedModels.map((entry) => entry.harness.name).join(", ")}. Choose a supported
+                    model above before saving; no model is substituted automatically.
+                  </div>
+                ) : null}
 
                 <div className="project-harness-actions">
                   <span className="hint">
@@ -664,7 +755,7 @@ export function ProjectDetail({
                   <span className="grow" />
                   <button
                     className="btn primary"
-                    disabled={harnessBusy || !harnessPolicyDirty}
+                    disabled={harnessBusy || !harnessPolicyDirty || unsupportedModels.length > 0}
                     onClick={() => void saveHarnessPolicy()}
                   >
                     {harnessBusy ? "Saving…" : "Save harness assignment"}

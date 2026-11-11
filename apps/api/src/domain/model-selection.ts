@@ -156,6 +156,31 @@ export function catalogsFromRuntimes(runtimes: RuntimeCapabilitiesRow[]): Map<st
   return byAdapter;
 }
 
+/**
+ * Keep the last known good list when a fresh probe fails.
+ *
+ * The runtime already does this inside one process. The control plane repeats
+ * it at the persistence boundary so a runtime restart cannot replace a usable
+ * list with an empty error; the result is explicitly stale so the UI can say
+ * the provider could not be re-read.
+ */
+export function mergeModelCatalogWithLastKnown(
+  previous: HarnessModelCatalog | null | undefined,
+  next: HarnessModelCatalog,
+): HarnessModelCatalog {
+  if (!previous || previous.models.length === 0) return next;
+  if (next.status === "ok" || next.models.length > 0) return next;
+  const detail = next.detail ?? "The model list could not be refreshed.";
+  return {
+    ...previous,
+    status: next.status,
+    stale: true,
+    detail: /may be stale/i.test(detail)
+      ? detail
+      : `${detail} Showing the last known list, which may be stale.`,
+  };
+}
+
 /** The catalog for one adapter; missing is an explicit unavailable state. */
 export function catalogForAdapter(
   catalogs: Map<string, HarnessModelCatalog>,
@@ -215,7 +240,7 @@ export function validateModelChoice(
     };
   }
 
-  if (catalog.status === "ok" || (catalog.stale && catalog.models.length > 0)) {
+  if (catalog.status === "ok" || catalog.models.length > 0) {
     const exact = catalog.models.find((model) => model.id === normalized);
     const byLabel = exact
       ? null

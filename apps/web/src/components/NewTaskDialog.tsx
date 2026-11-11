@@ -1,6 +1,9 @@
 import { useState } from "react";
 import {
+  HARNESS_DEFAULT_MODEL,
+  emptyHarnessModelCatalog,
   projectHarnessAccount,
+  projectHarnessModel,
   projectHarnessPolicy,
   type ProjectHarnessPolicy,
   type ProjectTaskSummary,
@@ -8,9 +11,11 @@ import {
   type ProjectView,
 } from "@autopilot/contracts";
 import { postCommand } from "../lib/api";
+import { modelSupport } from "../lib/models";
 import { readyHarnesses, store, type UiState } from "../lib/store";
 import { AttachmentError, AttachmentStrip, AttachButton, useAttachments } from "./Attachments";
 import { usageSummary } from "./HarnessUsage";
+import { ModelPicker } from "./ModelPicker";
 
 const AUTO = "auto";
 
@@ -90,6 +95,9 @@ export function NewTaskDialog({
   // switch back to the previous harness restores their choice instead of
   // silently re-applying (or losing) the project's account.
   const [profileSelection, setProfileSelection] = useState<{ key: string; value: string } | null>(null);
+  // The chosen model is remembered per project+harness, so switching back
+  // restores the user's explicit pick instead of silently resetting it.
+  const [modelSelections, setModelSelections] = useState<Record<string, string>>({});
   // A project switch can invalidate the previous harness; fall back to the new
   // project's default rather than submitting a harness it does not allow.
   const selectedHarness = options.some((option) => option.value === harness)
@@ -101,6 +109,24 @@ export function NewTaskDialog({
     selectedHarness === AUTO ? null : (state.harnesses.find((h) => h.adapter === selectedHarness) ?? null);
   const harnessProfiles = harnessView?.profiles ?? [];
   const profileKey = `${derivedProjectId}\u0000${selectedHarness}`;
+  // Model selection is only meaningful for a concrete harness. `auto` routes
+  // after this dialog closes, and scripted is the deterministic test double.
+  const modelSelectionKey = `model:${profileKey}`;
+  const projectModel =
+    selectedHarness === AUTO || selectedHarness === "scripted"
+      ? ""
+      : (projectHarnessModel(harnessPolicy, selectedHarness) ?? HARNESS_DEFAULT_MODEL);
+  const selectedModel = modelSelections[modelSelectionKey] ?? projectModel;
+  const modelCatalog =
+    selectedHarness === AUTO || selectedHarness === "scripted"
+      ? emptyHarnessModelCatalog("Choose a concrete harness to pick its model.")
+      : (harnessView?.models ??
+        emptyHarnessModelCatalog(`${harnessView?.name ?? selectedHarness} has not reported a live model list yet.`));
+  const modelState =
+    selectedHarness === AUTO || selectedHarness === "scripted" || !selectedModel
+      ? null
+      : modelSupport(selectedHarness, selectedModel, modelCatalog);
+  const modelBlocked = modelState?.state === "unsupported";
   // A project can pin an imported account per harness. The composer starts on
   // it, while still letting the user choose another account or the ambient
   // config for this one task.
@@ -131,6 +157,10 @@ export function NewTaskDialog({
       setError("A title is required.");
       return;
     }
+    if (modelBlocked) {
+      setError(modelState?.message ?? "Choose a model this harness currently reports.");
+      return;
+    }
     setBusy(true);
     setError(null);
     const res = await postCommand("task.create", {
@@ -139,10 +169,12 @@ export function NewTaskDialog({
       title: title.trim(),
       objective: objective.trim(),
       risk,
-      // `auto` and a concrete harness both leave model selection to the
-      // server, which knows what each runtime advertises.
+      // `auto` decides the harness while routing. A concrete harness always
+      // carries an explicit model (or the labelled harness-default sentinel);
+      // an unset field is never sent as a silent provider default.
       adapter: selectedHarness === AUTO ? undefined : selectedHarness,
-      model: undefined,
+      model:
+        selectedHarness === AUTO || selectedHarness === "scripted" ? undefined : selectedModel || undefined,
       profileId: selectedProfileId || undefined,
       projectTaskId: projectTask?.id,
       attachments: attachments.payload(),
@@ -241,6 +273,30 @@ export function NewTaskDialog({
               </select>
             </div>
           </div>
+
+          {selectedHarness === AUTO ? (
+            <div className="hint">
+              Auto-routing chooses the harness when the task starts, so the model is chosen from that
+              harness's live set at the same time.
+            </div>
+          ) : selectedHarness === "scripted" ? (
+            <div className="hint">The scripted adapter is deterministic and does not use a model.</div>
+          ) : (
+            <div className="field">
+              <ModelPicker
+                id="task-model-choice"
+                adapter={selectedHarness}
+                catalog={modelCatalog}
+                value={selectedModel}
+                label="Model"
+                disabled={busy}
+                onChange={(next) =>
+                  setModelSelections((previous) => ({ ...previous, [modelSelectionKey]: next }))
+                }
+                onRefresh={() => store.refreshHarnessModels(selectedHarness)}
+              />
+            </div>
+          )}
 
           {harnessPolicy.allowedHarnesses !== null ? (
             <div className="hint">
@@ -346,7 +402,7 @@ export function NewTaskDialog({
           </button>
           <button
             className="btn primary"
-            disabled={busy || (derivedProject != null && repositories.length === 0)}
+            disabled={busy || modelBlocked || (derivedProject != null && repositories.length === 0)}
             onClick={() => void submit()}
           >
             {busy ? "Creating…" : projectTask ? "Spawn worker" : "Create task"}

@@ -1061,7 +1061,6 @@ export async function runDesignStage(
     return { ok: false, error: modelValidation.error };
   }
   const selectedModel = modelValidation.choice?.model ?? null;
-  if (process.env.AUTOPILOT_DEBUG_MODEL) console.error("DEBUG design", JSON.stringify({ payload: payload.model, catalog: chosenCapability?.models, validation: modelValidation, selectedModel }));
 
   const existing = await db.one<Row>(
     `select coalesce(max(version), 0)::int as version from design_versions where review_id = $1 and stage = $2`,
