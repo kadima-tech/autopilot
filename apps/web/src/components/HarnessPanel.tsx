@@ -1,10 +1,13 @@
 import { useState } from "react";
+import { emptyHarnessModelCatalog } from "@autopilot/contracts";
 import type { HarnessInstance, HarnessProfile, HarnessSettingField, HarnessView } from "@autopilot/contracts";
 import { postCommand, relativeTime } from "../lib/api";
+import { modelSupport } from "../lib/models";
 import { copyText } from "../lib/clipboard";
 import { harnessLoginCommand, instanceKind, needsSignIn } from "../lib/harness";
 import { store } from "../lib/store";
 import { allowanceLabel, UsageDetails } from "./HarnessUsage";
+import { ModelCatalogPanel, ModelPicker } from "./ModelPicker";
 
 /**
  * Harness settings.
@@ -74,6 +77,10 @@ export function HarnessPanel({ harness }: { harness: HarnessView }) {
   };
 
   const saveSettings = async (profile: HarnessProfile) => {
+    if (profileModelBlocked) {
+      setError(profileModelSupport.message ?? "Choose a model this harness currently reports.");
+      return;
+    }
     setBusy(profile.id);
     setError(null);
     const res = await postCommand("harness.profile.update", { profileId: profile.id, settings: draft });
@@ -158,7 +165,33 @@ export function HarnessPanel({ harness }: { harness: HarnessView }) {
     return field.default === undefined || value !== field.default;
   };
 
+  const profileModelSupport = modelSupport(
+    harness.adapter ?? harness.id,
+    typeof draft.model === "string" ? draft.model : "",
+    harness.models ?? emptyHarnessModelCatalog(`${harness.name} has not reported a live model list yet.`),
+  );
+  const profileModelBlocked = profileModelSupport.state === "unsupported";
+
   const field = (f: HarnessSettingField, value: unknown, onChange: (v: unknown) => void) => {
+    // The model is a live choice, not free text: list what the harness reports
+    // now and keep the explicit harness-default sentinel separate from unset.
+    if (f.key === "model") {
+      return (
+        <div className="setting-row setting-row-model" key={f.key} title={f.help}>
+          <ModelPicker
+            adapter={harness.adapter ?? harness.id}
+            catalog={harness.models ?? emptyHarnessModelCatalog(`${harness.name} has not reported a live model list yet.`)}
+            value={String(value ?? "")}
+            label={f.label}
+            allowNotSet
+            notSetLabel="Not set — use the run's model"
+            onChange={onChange}
+            onRefresh={() => store.refreshHarnessModels(harness.adapter ?? harness.id)}
+            compact
+          />
+        </div>
+      );
+    }
     if (f.type === "boolean") {
       return (
         <label className="setting-row" key={f.key} title={f.help}>
@@ -299,7 +332,11 @@ export function HarnessPanel({ harness }: { harness: HarnessView }) {
               );
             })()}
             <div className="settings-actions">
-              <button className="btn primary" disabled={busy === profile.id} onClick={() => void saveSettings(profile)}>
+              <button
+                className="btn primary"
+                disabled={busy === profile.id || profileModelBlocked}
+                onClick={() => void saveSettings(profile)}
+              >
                 Save
               </button>
               <button className="btn small" onClick={() => setShowAllFields(!showAllFields)}>
@@ -350,6 +387,12 @@ export function HarnessPanel({ harness }: { harness: HarnessView }) {
               </span>
             </div>
           )}
+
+          <ModelCatalogPanel
+            adapter={harness.adapter ?? harness.id}
+            catalog={harness.models ?? emptyHarnessModelCatalog(`${harness.name} has not reported a live model list yet.`)}
+            onRefresh={() => store.refreshHarnessModels(harness.adapter ?? harness.id)}
+          />
 
           <h3 className="section-title">Enabled instances</h3>
           {accounts.length === 0 ? (

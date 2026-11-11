@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   projectAllowsHarness,
   projectHarnessAccount,
+  projectHarnessModel,
   projectHarnessPolicy,
   type HarnessInstance,
   type HarnessProfile,
@@ -219,6 +220,20 @@ test("the project harness policy reads per-harness account assignments", () => {
   assert.deepEqual(projectHarnessPolicy({ accounts: { codex: "prof_codex" } }).harnessAccounts, {
     codex: "prof_codex",
   });
+});
+
+test("the project harness policy persists an explicit model without confusing it with unset", () => {
+  const policy = projectHarnessPolicy({
+    allowedHarnesses: ["claude", "codex"],
+    harnessModels: { claude: " claude/opus-4 ", codex: "default", " ": "ignored", grok: 42 },
+  });
+  assert.deepEqual(policy.harnessModels, { claude: "claude/opus-4", codex: "default" });
+  assert.equal(projectHarnessModel(policy, "claude"), "opus-4", "the adapter prefix is not part of the model id");
+  assert.equal(projectHarnessModel(policy, "codex"), "default", "an explicit harness default is preserved");
+  assert.equal(projectHarnessModel(policy, "opencode"), null, "an absent entry is not a chosen model");
+
+  // The legacy `models` alias keeps a hand-edited configuration readable.
+  assert.equal(projectHarnessModel(projectHarnessPolicy({ models: { claude: "haiku" } }), "claude"), "haiku");
 });
 
 test("the project harness tab lists instances and shows the project default", () => {

@@ -91,6 +91,9 @@ test("an imported run model reaches the harness, while bare adapter defaults do 
   assert.equal(harnessModel(ctx("codex/gpt-5.4"), "codex"), "gpt-5.4");
   assert.equal(harnessModel(ctx("claude/default"), "claude"), undefined);
   assert.equal(harnessModel(ctx("claude/opus", { model: "haiku" }), "claude"), "haiku");
+  assert.equal(harnessModel(ctx("claude/opus", { model: "default" }), "claude"), undefined);
+  assert.equal(harnessModel(ctx("claude/opus", { model: "claude/default" }), "claude"), undefined);
+  assert.equal(harnessModel(ctx("default"), "claude"), undefined);
   assert.equal(harnessModel(ctx(""), "claude"), undefined);
 });
 

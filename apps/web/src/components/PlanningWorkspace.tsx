@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import type { NoteRefinementSession, PlanningAction, PlanningBreakout, PlanningConversation, PlanningDetail, PlanningEvent, PlanningFocus, PlanningSettings, PlanningPlan, ProjectTaskSummary, ProjectTaskView } from "@autopilot/contracts";
-import { PROJECT_NOTE_STATUS_LABELS, projectHarnessPolicy } from "@autopilot/contracts";
+import { PROJECT_NOTE_STATUS_LABELS, projectHarnessPolicy, HARNESS_DEFAULT_MODEL } from "@autopilot/contracts";
+import { catalogForAdapter, modelSupport } from "../lib/models";
 import { readyHarnesses, store, type UiState } from "../lib/store";
 import { initialPlanningPanel, planningPanelReducer, planningRequest, planningHistoryEntry, planningConversationEntries, isActivePlanningWorker, isLivePlanningAction } from "../lib/planning";
 import { handlePlanningComposerKey, sendPlanningReply } from "../lib/planningComposer";
@@ -11,29 +12,11 @@ import { NotesWorkspace } from "./NotesWorkspace";
 import { PaneResizer } from "./PaneResizer";
 import { ProjectTaskBoard } from "./ProjectTaskBoard";
 import { ImageGallery } from "./ImageGallery";
+import { ModelPicker } from "./ModelPicker";
 import * as I from "./icons";
 
 const policyLabels: Record<PlanningSettings["autonomy"], string> = { review: "Review changes", board: "Manage board", delegate: "Delegate within limits" };
 const statusLabels: Record<string,string> = { backlog:"Backlog",planned:"Planned",in_progress:"In Progress",in_review:"In Review",done:"Done",cancelled:"Cancelled" };
-
-/**
- * Models reported by online runtimes for one harness.
- *
- * They seed the model field as suggestions; PM models are free-form strings so
- * an operator can use a model a harness accepts but does not advertise.
- */
-function modelsForAdapter(state: UiState, adapter: string): string[] {
-  if (!adapter) return [];
-  const models = new Set<string>();
-  for (const runtime of state.runtimes) {
-    const reported = runtime.capabilities.models;
-    if (!Array.isArray(reported)) continue;
-    for (const model of reported) {
-      if (typeof model === "string" && model.startsWith(`${adapter}/`)) models.add(model);
-    }
-  }
-  return [...models].sort();
-}
 
 /**
  * The design decision a proposal carries. It is shown before approval so the
@@ -182,9 +165,15 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
   const pmHarnesses=readyHarnesses(state).filter(harness=>harnessPolicy.allowedHarnesses===null||harnessPolicy.allowedHarnesses.includes(harness.adapter));
   const runAdapter=runChoice?.adapter??settings?.adapter??"";
   const runModel=runChoice?.model??settings?.model??"";
-  const runModels=modelsForAdapter(state,runAdapter);
-  const chooseAdapter=(next:string)=>{requestKey.current=null;setRunChoice(next===(settings?.adapter??"")?null:{adapter:next,model:""});};
-  const chooseModel=(next:string)=>{requestKey.current=null;setRunChoice({adapter:runAdapter,model:next});};
+  // The model is only shown once an adapter is known: either the explicit
+  // per-turn choice or the configured project one. An empty adapter means the
+  // project default is still unresolved, so the model field stays disabled.
+  const effectiveRunAdapter=runAdapter||settings?.adapter||harnessPolicy.defaultHarness||"";
+  const runCatalog=catalogForAdapter(state,effectiveRunAdapter);
+  const runModelState=runModel&&effectiveRunAdapter?modelSupport(effectiveRunAdapter,runModel,runCatalog):null;
+  const runModelBlocked=runModelState?.state==="unsupported";
+  const chooseAdapter=(next:string)=>{requestKey.current=null;setRunChoice(next===(settings?.adapter??"")?null:{adapter:next,model:HARNESS_DEFAULT_MODEL});};
+  const chooseModel=(next:string)=>{requestKey.current=null;setRunChoice({adapter:runAdapter||effectiveRunAdapter,model:next});};
   const pending=detail?.actions.filter(a=>a.status==="pending")??[];
   /** Refinement proposals render in their session card; board changes stay in ActionList. */
   const genericPending=pending.filter(a=>a.action.kind!=="refine_note");
@@ -224,12 +213,15 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
   const send=async()=>{
     if(sending.current)return;
     if(!draft.trim()||busy||active)return;
+    if(runModelBlocked){setError(runModelState?.message??"Choose a model this harness currently reports.");return;}
     setBusy(true);setError(null);
     try {
       const result=await sendPlanningReply({
         text:draft,busy,active,
         inFlight:sending,
         requestKey,
+        adapter:runAdapter||undefined,
+        model:runModel||(runAdapter?HARNESS_DEFAULT_MODEL:undefined),
         createRequestId:()=>crypto.randomUUID(),
         resolveConversation:async()=>selected??await create("Project manager"),
         post:(id,body)=>planningRequest(conversationBase(id)+"/messages","POST",body),
@@ -316,7 +308,7 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
         </div>:tab==="decisions"?<><div className="refinement-decisions">{detail?.refinements?.map(session=><RefinementSessionCard key={session.id} session={session} actions={detail.actions} busy={busy} onDecide={decideRefinement}/>)}</div><ActionList tasks={tasks} actions={genericPending} selectedId={undefined} busy={busy} onDecision={act}/></>:<div className="planning-activity">{before?<button className="btn tiny" onClick={()=>setBefore(undefined)}>Back to latest</button>:null}{detail?.hasMoreEvents?<button className="btn tiny" onClick={()=>setBefore(detail.events[0]?.seq)}>Earlier history</button>:null}{detail?.events.map(e=>{const entry=planningHistoryEntry(e,detail.actions,tasks);return entry?<div key={e.seq}><strong>{entry.title}</strong>{entry.description?<small>{entry.description}</small>:null}<time>{relativeTime(e.createdAt)}</time></div>:null;})}{!detail?.events.length?<p className="hint">The PM’s decisions, plan updates and project changes will appear here.</p>:null}</div>}
       </div>
       {externalSurface?<div className="planning-composer"><span className="hint">External MCP proposals appear here for approval. Use a project-manager conversation to chat.</span></div>:null}
-      <form className="planning-composer" style={externalSurface?{display:"none"}:undefined} onSubmit={e=>{e.preventDefault();void send();}}><textarea aria-label={detail?.breakout?"Message the breakout agent":"Message project manager"} placeholder={detail?.breakout?"Message the breakout agent…":"Message the project manager…"} title="Return sends · Shift+Return adds a line" value={draft} onChange={e=>{setDraft(e.target.value);requestKey.current=null;}} disabled={busy} onKeyDown={e=>handlePlanningComposerKey({key:e.key,shiftKey:e.shiftKey,isComposing:e.nativeEvent.isComposing,keyCode:e.keyCode,preventDefault:()=>e.preventDefault()},()=>{void send();})}/><div><button type="button" className="btn tiny" onClick={()=>setSettingsOpen(true)}>Project settings</button><label className="planning-run-choice" title="Overrides project settings for following messages"><span>Harness</span><select aria-label="PM harness" value={runAdapter} disabled={busy} onChange={event=>chooseAdapter(event.target.value)}><option value="">Project default</option>{pmHarnesses.map(harness=><option key={harness.id} value={harness.adapter}>{harness.name}</option>)}{runAdapter&&!pmHarnesses.some(harness=>harness.adapter===runAdapter)?<option value={runAdapter}>{runAdapter} (offline)</option>:null}</select></label><label className="planning-run-choice" title="Overrides project settings for following messages"><span>Model</span><input aria-label="PM model" list="pm-model-options" value={runModel} placeholder={runAdapter?`${runAdapter} default`:"Project default"} maxLength={160} disabled={busy} onChange={event=>chooseModel(event.target.value)}/></label><datalist id="pm-model-options">{runModels.map(model=><option key={model} value={model}/>)}</datalist><span className="hint">{project?.name} · {settings?policyLabels[settings.autonomy]:"Review changes"}</span><span className="grow"/>{active?<button type="button" className="btn tiny danger" disabled={busy} onClick={()=>void perform(()=>planningRequest(conversationBase(selected!)+"/stop","POST",{}))}>Stop</button>:<button className="btn tiny primary" type="submit" disabled={busy||!draft.trim()}>{busy?"Sending…":"Send ↑"}</button>}</div></form>
+      <form className="planning-composer" style={externalSurface?{display:"none"}:undefined} onSubmit={e=>{e.preventDefault();void send();}}><textarea aria-label={detail?.breakout?"Message the breakout agent":"Message project manager"} placeholder={detail?.breakout?"Message the breakout agent…":"Message the project manager…"} title="Return sends · Shift+Return adds a line" value={draft} onChange={e=>{setDraft(e.target.value);requestKey.current=null;}} disabled={busy} onKeyDown={e=>handlePlanningComposerKey({key:e.key,shiftKey:e.shiftKey,isComposing:e.nativeEvent.isComposing,keyCode:e.keyCode,preventDefault:()=>e.preventDefault()},()=>{void send();})}/><div><button type="button" className="btn tiny" onClick={()=>setSettingsOpen(true)}>Project settings</button><label className="planning-run-choice" title="Overrides project settings for following messages"><span>Harness</span><select aria-label="PM harness" value={runAdapter} disabled={busy} onChange={event=>chooseAdapter(event.target.value)}><option value="">Project default</option>{pmHarnesses.map(harness=><option key={harness.id} value={harness.adapter}>{harness.name}</option>)}{runAdapter&&!pmHarnesses.some(harness=>harness.adapter===runAdapter)?<option value={runAdapter}>{runAdapter} (offline)</option>:null}</select></label><ModelPicker className="planning-run-choice" label="Model" adapter={effectiveRunAdapter} catalog={runCatalog} value={runModel} onChange={chooseModel} allowNotSet notSetLabel="Not set — use harness default" disabled={busy||!effectiveRunAdapter} onRefresh={()=>store.refreshHarnessModels(effectiveRunAdapter)} compact/><span className="hint">{project?.name} · {settings?policyLabels[settings.autonomy]:"Review changes"}</span><span className="grow"/>{active?<button type="button" className="btn tiny danger" disabled={busy} onClick={()=>void perform(()=>planningRequest(conversationBase(selected!)+"/stop","POST",{}))}>Stop</button>:<button className="btn tiny primary" type="submit" disabled={busy||!draft.trim()||runModelBlocked}>{busy?"Sending…":"Send ↑"}</button>}</div></form>
       </>}
     </section>
     {panel.open&&<><PaneResizer label="Resize PM conversation" controls="planning-conversation" value={Math.max(0,bodyWidth-safeWidth-7)} min={Math.max(280,bodyWidth-607)} max={Math.max(430,bodyWidth-287)} defaultValue={Math.max(430,bodyWidth-367)} onChange={value=>{const next=Math.max(280,Math.min(600,bodyWidth-value-7));setWidth(next);try{localStorage.setItem("autopilot.planning-context-width",String(next));}catch{}}}/><aside className="planning-context" aria-label="Project context panel"><header><div className="row"><strong>Project context</strong><span className="grow"/><button className="btn tiny" aria-pressed={panel.follow} onClick={()=>dispatch({type:panel.follow?"pause":"follow"})}>{panel.follow?"Following PM":"Follow PM"}</button></div><nav className="tabs-strip" aria-label="Project context views">{(["plan","board","workers"] as const).map(value=><button key={value} data-active={contextFocus.panel===value} onClick={()=>navigate({panel:value,reason:""})}>{value[0].toUpperCase()+value.slice(1)}</button>)}{contextFocus.panel==="task"||contextFocus.panel==="decision"?<button data-active="true">{contextFocus.panel==="task"?"Task":"Decision"}</button>:null}</nav></header>{contextFocus.reason&&<div className="planning-focus-reason" role="status"><I.IconPanel size={12}/><span>PM focus: {contextFocus.reason}</span></div>}
@@ -482,5 +474,61 @@ function PlanningSettingsDialog({projectId,settings,state,onClose,onSave}:{proje
   const [error,setError]=useState<string|null>(null);
   const [busy,setBusy]=useState(false);
   useEffect(()=>{if(settings)return;const controller=new AbortController();void planningRequest<{settings:PlanningSettings}>(`/api/projects/${encodeURIComponent(projectId)}/planning`,"GET",undefined,controller.signal).then(data=>setDraft(data.settings)).catch(e=>{if(!controller.signal.aborted)setError(e.message);});return()=>controller.abort();},[projectId,settings]);
-  return <div className="overlay" onKeyDown={e=>{if(e.key==="Escape")onClose();}}><form className="modal planning-modal" role="dialog" aria-modal="true" aria-label="Project manager settings" onSubmit={async e=>{e.preventDefault();setError(null);setBusy(true);try{await planningRequest(`/api/projects/${encodeURIComponent(projectId)}/planning/settings`,"PUT",draft);onSave();onClose();}catch(error){setError(error instanceof Error?error.message:String(error));}finally{setBusy(false);}}}><div className="modal-head">Project manager settings<button type="button" className="icon-btn" aria-label="Close PM settings" onClick={onClose}>×</button></div><div className="modal-body"><p className="hint">These settings apply only to this project. Pending proposals remain reviewable.</p>{([ ["review","Prepare changes for review","Ask before board changes and worker starts."],["board","Manage the board","Organize tasks directly; ask before starting workers."],["delegate","Manage and delegate within limits","Organize tasks and start eligible workers within project limits."] ] as const).map(([value,title,hint])=><label className="planning-policy-option" key={value}><input type="radio" name="pm-policy" checked={draft.autonomy===value} onChange={()=>setDraft({...draft,autonomy:value})}/><span><strong>{title}</strong><small>{hint}</small></span></label>)}<label className="field">Project planning instructions<textarea value={draft.instructions??""} maxLength={6000} onChange={e=>setDraft({...draft,instructions:e.target.value})} placeholder="For visual work, prepare a design pass before implementation. For research, return a findings brief."/></label><label className="field">PM harness<select value={draft.adapter??""} onChange={e=>setDraft({...draft,adapter:e.target.value||undefined})}><option value="">Project default / available harness</option>{readyHarnesses(state).map(h=><option key={h.id} value={h.adapter}>{h.name}</option>)}{draft.adapter&&!readyHarnesses(state).some(h=>h.adapter===draft.adapter)?<option value={draft.adapter}>{draft.adapter} (offline)</option>:null}</select></label><label className="field">Model override<input value={draft.model??""} onChange={e=>setDraft({...draft,model:e.target.value||undefined})} placeholder="Harness default" maxLength={160}/></label><label className="field">Default task harness<select aria-label="Default task harness" value={draft.workerAdapter??""} onChange={e=>setDraft({...draft,workerAdapter:e.target.value||undefined,workerModel:undefined})}><option value="">Use project default</option>{readyHarnesses(state).map(h=><option key={h.id} value={h.adapter}>{h.name}</option>)}{draft.workerAdapter&&!readyHarnesses(state).some(h=>h.adapter===draft.workerAdapter)?<option value={draft.workerAdapter}>{draft.workerAdapter} (offline)</option>:null}</select><small>Used when the PM starts engineering work. Separate from the PM harness.</small></label><label className="field">Default task model<input aria-label="Default task model" value={draft.workerModel??""} onChange={e=>setDraft({...draft,workerModel:e.target.value||undefined})} placeholder="Task harness default" maxLength={160}/></label><label className="field">Maximum active workers<input type="number" min={1} max={8} value={draft.maxWorkers} onChange={e=>setDraft({...draft,maxWorkers:Number(e.target.value)})}/></label><p className="hint">The existing execution risk gates and PR review still apply. Moving a task to In Progress through the PM does not start a worker; delegation is a separate action.</p>{error?<p className="error-text" role="alert">{error}</p>:null}<button className="btn primary" disabled={busy}>Save project settings</button></div></form></div>;
+  const project=state.projects.find(row=>row.id===projectId);
+  const policy=projectHarnessPolicy(project?.configuration);
+  const allowed=readyHarnesses(state).filter(harness=>policy.allowedHarnesses===null||policy.allowedHarnesses.includes(harness.adapter));
+  const pmCatalog=catalogForAdapter(state,draft.adapter??"");
+  const workerCatalog=catalogForAdapter(state,draft.workerAdapter??"");
+  const pmModel={state:modelSupport(draft.adapter??"",draft.model,pmCatalog),catalog:pmCatalog};
+  const workerModel={state:modelSupport(draft.workerAdapter??"",draft.workerModel,workerCatalog),catalog:workerCatalog};
+  const blocked=[pmModel,workerModel].find(entry=>entry.state.state==="unsupported");
+  const selectPmHarness=(next:string)=>setDraft({...draft,adapter:next||undefined,model:next?HARNESS_DEFAULT_MODEL:undefined});
+  const selectWorkerHarness=(next:string)=>setDraft({...draft,workerAdapter:next||undefined,workerModel:next?HARNESS_DEFAULT_MODEL:undefined});
+  const save=async(event:FormEvent)=>{
+    event.preventDefault();
+    if(blocked){setError(blocked.state.message??"Choose a supported model.");return;}
+    setError(null);setBusy(true);
+    try{
+      await planningRequest(`/api/projects/${encodeURIComponent(projectId)}/planning/settings`,"PUT",draft);
+      onSave();onClose();
+    }catch(error){setError(error instanceof Error?error.message:String(error));}
+    finally{setBusy(false);}
+  };
+  return <div className="overlay" onKeyDown={e=>{if(e.key==="Escape")onClose();}}>
+    <form className="modal planning-modal" role="dialog" aria-modal="true" aria-label="Project manager settings" onSubmit={save}>
+      <div className="modal-head">Project manager settings<button type="button" className="icon-btn" aria-label="Close PM settings" onClick={onClose}>×</button></div>
+      <div className="modal-body">
+        <p className="hint">These settings apply only to this project. Pending proposals remain reviewable.</p>
+        {([ ["review","Prepare changes for review","Ask before board changes and worker starts."],["board","Manage the board","Organize tasks directly; ask before starting workers."],["delegate","Manage and delegate within limits","Organize tasks and start eligible workers within project limits."] ] as const).map(([value,title,hint])=><label className="planning-policy-option" key={value}><input type="radio" name="pm-policy" checked={draft.autonomy===value} onChange={()=>setDraft({...draft,autonomy:value})}/><span><strong>{title}</strong><small>{hint}</small></span></label>)}
+        <label className="field">Project planning instructions<textarea value={draft.instructions??""} maxLength={6000} onChange={e=>setDraft({...draft,instructions:e.target.value})} placeholder="For visual work, prepare a design pass before implementation. For research, return a findings brief."/></label>
+        <label className="field">PM harness
+          <select value={draft.adapter??""} onChange={e=>selectPmHarness(e.target.value)}>
+            <option value="">Project default / available harness</option>
+            {allowed.map(h=><option key={h.id} value={h.adapter}>{h.name}</option>)}
+            {draft.adapter&&!allowed.some(h=>h.adapter===draft.adapter)?<option value={draft.adapter}>{draft.adapter} (offline)</option>:null}
+          </select>
+        </label>
+        <div className="field">
+          <ModelPicker adapter={draft.adapter??""} catalog={pmModel.catalog} value={draft.model} label="PM model" allowNotSet notSetLabel="Not set — use harness default" disabled={!draft.adapter} onChange={next=>setDraft({...draft,model:next||undefined})} onRefresh={()=>store.refreshHarnessModels(draft.adapter??"")}/>
+          {!draft.adapter?<span className="hint">Choose a PM harness to select its model.</span>:null}
+        </div>
+        <label className="field">Default task harness
+          <select aria-label="Default task harness" value={draft.workerAdapter??""} onChange={e=>selectWorkerHarness(e.target.value)}>
+            <option value="">Use project default</option>
+            {allowed.map(h=><option key={h.id} value={h.adapter}>{h.name}</option>)}
+            {draft.workerAdapter&&!allowed.some(h=>h.adapter===draft.workerAdapter)?<option value={draft.workerAdapter}>{draft.workerAdapter} (offline)</option>:null}
+          </select>
+          <small>Used when the PM starts engineering work. Separate from the PM harness.</small>
+        </label>
+        <div className="field">
+          <ModelPicker adapter={draft.workerAdapter??""} catalog={workerModel.catalog} value={draft.workerModel} label="Default task model" allowNotSet notSetLabel="Not set — use task harness default" disabled={!draft.workerAdapter} onChange={next=>setDraft({...draft,workerModel:next||undefined})} onRefresh={()=>store.refreshHarnessModels(draft.workerAdapter??"")}/>
+          {!draft.workerAdapter?<span className="hint">Choose a task harness to select its model.</span>:null}
+        </div>
+        <label className="field">Maximum active workers<input type="number" min={1} max={8} value={draft.maxWorkers} onChange={e=>setDraft({...draft,maxWorkers:Number(e.target.value)})}/></label>
+        <p className="hint">The existing execution risk gates and PR review still apply. Moving a task to In Progress through the PM does not start a worker; delegation is a separate action.</p>
+        {error?<p className="error-text" role="alert">{error}</p>:null}
+        <button className="btn primary" disabled={busy||Boolean(blocked)}>Save project settings</button>
+      </div>
+    </form>
+  </div>;
 }

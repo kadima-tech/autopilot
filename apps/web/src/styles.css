@@ -4745,6 +4745,38 @@ a.pr-link:hover { text-decoration: underline; }
 .design-grounding-warning { display: flex; align-items: center; gap: 8px; margin: 8px 10px; padding: 7px 9px; border: 1px solid #5f4720; border-radius: var(--radius); background: #2a2111; color: var(--amber); font-size: 11.5px; }
 .design-grounding-warning span { flex: 1; min-width: 0; }
 
+/* ------------------------------------------------------------------ */
+/* Live model catalog and explicit model selection                     */
+/* ------------------------------------------------------------------ */
+.model-picker { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.model-picker-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.model-picker-field > span { font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--faint); }
+.model-picker select { width: 100%; min-width: 0; padding: 6px 8px; font-size: 12px; }
+.model-picker.compact .model-picker-field { flex-direction: row; align-items: center; gap: 4px; }
+.model-picker.compact .model-picker-field > span { font-size: 10px; text-transform: none; letter-spacing: 0; }
+.model-picker.compact select { width: auto; max-width: 150px; font-size: 10px; padding: 2px 5px; }
+.model-picker-hint { font-size: 10px; }
+.model-picker .model-catalog-status { margin-top: 1px; }
+.model-catalog-status { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.model-status { margin: 0; font-size: 10px; line-height: 1.45; flex-basis: 100%; }
+.model-status.error { color: var(--red); }
+.model-status.warn { color: var(--amber); }
+.model-freshness { font-size: 10px; }
+.harness-model-catalog { display: flex; flex-direction: column; gap: 6px; padding: 9px 0 10px; border-bottom: 1px solid var(--line-soft); }
+.harness-model-catalog .row { align-items: center; gap: 8px; }
+.harness-model-list { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; max-height: 150px; overflow: auto; }
+.harness-model-list li { display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--dim); }
+.harness-model-list .tag { font-size: 9px; }
+.project-harness-models { display: flex; flex-direction: column; gap: 9px; }
+.project-harness-models .project-detail-panel-head { margin: 0; }
+.project-harness-models .model-picker { padding: 8px 9px; border: 1px solid var(--line-soft); border-radius: 7px; background: var(--panel-2); }
+.design-run-settings .model-picker select { width: 100%; }
+.design-agent-choice .model-picker { display: inline-flex; flex-direction: column; gap: 2px; }
+.design-agent-choice .model-picker .model-catalog-status { gap: 3px; }
+.design-agent-choice .model-picker .model-picker-field { flex-direction: row; align-items: center; }
+.design-agent-choice .model-picker .model-picker-field > span { font-size: 10px; color: var(--faint); }
+.design-agent-choice .model-picker select { width: auto; max-width: 150px; font-size: 10px; padding: 2px 5px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; }
+
 /* Native surface hand-off (desktop shell) */
 .native-surface-notice { display: grid; place-items: center; min-height: 0; padding: 32px; }
 .native-surface-notice > div { max-width: 460px; }

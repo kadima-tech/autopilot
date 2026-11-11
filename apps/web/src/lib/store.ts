@@ -328,6 +328,35 @@ export function filterProjectTasks(
   );
 }
 
+const DESIGN_SELECTION_KEY = "autopilot.design-selection.v1";
+
+/**
+ * The design harness/model is an explicit choice for the next turn. Keeping it
+ * in the browser means a reload does not quietly reset the run to a default;
+ * the server still validates it against the live catalog when it starts.
+ */
+function loadDesignSelection(): { designHarness: string; designModel: string } {
+  try {
+    const raw = localStorage.getItem(DESIGN_SELECTION_KEY);
+    if (!raw) return { designHarness: "", designModel: "" };
+    const parsed = JSON.parse(raw) as { harness?: unknown; model?: unknown };
+    return {
+      designHarness: typeof parsed.harness === "string" ? parsed.harness : "",
+      designModel: typeof parsed.model === "string" ? parsed.model : "",
+    };
+  } catch {
+    return { designHarness: "", designModel: "" };
+  }
+}
+
+function saveDesignSelection(harness: string | undefined, model: string | undefined): void {
+  try {
+    localStorage.setItem(DESIGN_SELECTION_KEY, JSON.stringify({ harness: harness ?? "", model: model ?? "" }));
+  } catch {
+    /* local preference only */
+  }
+}
+
 export interface UiState {
   ready: boolean;
   cursor: number;
@@ -436,8 +465,7 @@ const initial: UiState = {
   captureNotice: null,
   planningTab: "conversation",
   planningNoteId: null,
-  designHarness: "",
-  designModel: "",
+  ...loadDesignSelection(),
   selectedId: null,
   projectId: "all",
   projectFilters: loadProjectFilters(),
@@ -670,6 +698,9 @@ export class Store {
     // and means a reload or a second window keeps the same layout.
     if (next.sidebarWidth !== previous.sidebarWidth) {
       savePaneLayout({ sidebarWidth: next.sidebarWidth });
+    }
+    if (next.designHarness !== previous.designHarness || next.designModel !== previous.designModel) {
+      saveDesignSelection(next.designHarness, next.designModel);
     }
     this.scheduleNotify();
   }
@@ -1275,6 +1306,25 @@ export class Store {
     } catch {
       /* ignore */
     }
+  }
+
+  /**
+   * Ask the runtime that reported a harness to re-read its live models.
+   *
+   * The command updates the stored capabilities before it resolves, so the
+   * follow-up harness read is the authoritative new list. A failure is returned
+   * rather than swallowed: the picker shows it next to the retry button.
+   */
+  async refreshHarnessModels(adapter: string) {
+    const harness = this.state.harnesses.find(
+      (row) => row.adapter === adapter || row.id === adapter,
+    );
+    const res = await postCommand("harness.models.refresh", {
+      ...(harness?.id ? { harnessId: harness.id } : {}),
+      ...(harness?.runtimeId ? { runtimeId: harness.runtimeId } : {}),
+    });
+    await this.refreshHarnesses();
+    return res;
   }
 
   /** Providers that can actually accept a change (credentials present). */

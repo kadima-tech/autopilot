@@ -13,6 +13,7 @@ import {
   changeRequestBlocker,
   changeRequestNumber,
   changeRequestReadiness,
+  HARNESS_DEFAULT_MODEL,
   isChangeRequestDraft,
   parseImageOutput,
   parseAttachmentMentions,
@@ -33,6 +34,7 @@ import {
 } from "../lib/activityWindow";
 import { changeRequestNoun, mostRestrictiveChange, reviewStateDetail, reviewStateLabel } from "../lib/change";
 import { mergeWorkstreamEvents } from "../lib/events";
+import { catalogForAdapter, modelSupport } from "../lib/models";
 import { readyHarnesses } from "../lib/store";
 import { fetchWorkstreamEventPage, prependOlderEvents } from "../lib/workstreamEvents";
 import { eventLog, store, type UiState } from "../lib/store";
@@ -42,6 +44,7 @@ import { DiffView } from "./DiffView";
 import { ImageGallery } from "./ImageGallery";
 import { ImagePreview } from "./ImagePreview";
 import { Markdown, latestThinkingLine } from "./Markdown";
+import { ModelPicker } from "./ModelPicker";
 import { RunCompletedEvent, runsWithAgentAnswer } from "./RunCompleted";
 import { TerminalPane } from "./TerminalPane";
 import * as I from "./icons";
@@ -394,6 +397,13 @@ export function DetailPane({
   const importedSession = workstream.importedSession ?? null;
   const sessionAdapter = run?.adapter ?? importedSession?.adapter ?? null;
   const sessionModel = run?.model ?? importedSession?.model ?? null;
+  // The fork dialog continues on a possibly different harness. The model
+  // belongs to that harness, so validate it against the live catalog rather
+  // than carrying an old provider's string across.
+  const forkHarness = forkAdapter || sessionAdapter || "";
+  const forkCatalog = catalogForAdapter(state, forkHarness);
+  const forkModelState = forkModel && forkHarness ? modelSupport(forkHarness, forkModel, forkCatalog) : null;
+  const forkModelBlocked = forkModelState?.state === "unsupported";
   const approval = workstream.attentions.find((a) => a.kind === "approval");
   const failure = workstream.attentions.find((a) => a.kind === "failure");
 
@@ -401,13 +411,21 @@ export function DetailPane({
   const archived = workstream.archived;
 
   const forkTranscript = async () => {
+    if (forkModelBlocked) {
+      setActionError(forkModelState?.message ?? "Choose a model the new harness currently reports.");
+      return;
+    }
     setForkBusy(true);
     setActionError(null);
+    // The explicit default sentinel is qualified so the continue path keeps it
+    // instead of reading it as a model belonging to another harness.
+    const chosenModel =
+      forkModel === HARNESS_DEFAULT_MODEL && forkHarness ? `${forkHarness}/default` : forkModel;
     const res = await postCommand("workstream.forkTranscript", {
       workstreamId: workstream.id,
       archiveSource: true,
       ...(forkAdapter ? { adapter: forkAdapter } : {}),
-      ...(forkModel.trim() ? { model: forkModel.trim() } : {}),
+      ...(chosenModel.trim() ? { model: chosenModel.trim() } : {}),
     });
     setForkBusy(false);
     if (!res.ok) {
@@ -661,7 +679,7 @@ export function DetailPane({
               title="Start a new workstream seeded with this workstream's transcript — use it when the harness session can no longer be resumed."
               onClick={() => {
                 setForkAdapter(String(sessionAdapter ?? ""));
-                setForkModel(String(sessionModel ?? ""));
+                setForkModel(String(sessionModel ?? HARNESS_DEFAULT_MODEL));
                 setConfirmFork(true);
               }}
             >
@@ -777,7 +795,7 @@ export function DetailPane({
                     onChange={(e) => {
                       setForkAdapter(e.target.value);
                       // The model string belongs to the previous harness.
-                      setForkModel("");
+                      setForkModel(HARNESS_DEFAULT_MODEL);
                     }}
                   >
                     <option value="">Same as this run{run?.adapter ? ` (${run.adapter})` : ""}</option>
@@ -790,21 +808,28 @@ export function DetailPane({
                     <option value="scripted">Scripted (deterministic)</option>
                   </select>
                 </label>
-                <label className="fork-field">
-                  <span>Model</span>
-                  <input
+                <div className="fork-field">
+                  <ModelPicker
+                    adapter={forkHarness}
+                    catalog={forkCatalog}
                     value={forkModel}
-                    placeholder={run?.model ? `same (${run.model})` : "harness default"}
-                    onChange={(e) => setForkModel(e.target.value)}
+                    label="Model"
+                    disabled={!forkHarness}
+                    onChange={setForkModel}
+                    onRefresh={() => (forkHarness ? store.refreshHarnessModels(forkHarness) : store.refreshHarnesses())}
                   />
-                </label>
+                </div>
                 {actionError && <div className="error-text">{actionError}</div>}
               </div>
               <div className="modal-foot">
                 <button className="btn" onClick={() => setConfirmFork(false)}>
                   Cancel
                 </button>
-                <button className="btn primary" disabled={forkBusy} onClick={() => void forkTranscript()}>
+                <button
+                  className="btn primary"
+                  disabled={forkBusy || forkModelBlocked}
+                  onClick={() => void forkTranscript()}
+                >
                   {forkBusy ? "Opening…" : "Continue"}
                 </button>
               </div>
@@ -823,7 +848,7 @@ export function DetailPane({
               className="btn tiny"
               onClick={() => {
                 setForkAdapter(String(sessionAdapter ?? ""));
-                setForkModel(String(sessionModel ?? ""));
+                setForkModel(String(sessionModel ?? HARNESS_DEFAULT_MODEL));
                 setConfirmFork(true);
               }}
             >

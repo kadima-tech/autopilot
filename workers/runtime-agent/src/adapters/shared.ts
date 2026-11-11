@@ -467,10 +467,14 @@ export function listSetting(ctx: AdapterContext, key: string): string[] {
  */
 export function harnessModel(ctx: AdapterContext, adapter: string): string | undefined {
   const configured = setting(ctx, "model");
+  // The labelled "harness default" choice is stored as a sentinel so it is
+  // distinguishable from an unset field. It means "do not pass --model", not a
+  // literal model named default.
+  if (configured === "default" || configured === `${adapter}/default`) return undefined;
   if (configured) return configured;
   const model = ctx.model?.trim();
   if (!model) return undefined;
-  if (model === `${adapter}/default`) return undefined;
+  if (model === "default" || model === `${adapter}/default`) return undefined;
   return model.startsWith(`${adapter}/`) ? model.slice(adapter.length + 1) : model;
 }
 

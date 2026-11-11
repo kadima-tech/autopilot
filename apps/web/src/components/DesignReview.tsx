@@ -4,6 +4,7 @@ import {
   DESIGN_PHASE_LABELS,
   DESIGN_STAGE_LABELS,
   DESIGN_GATES,
+  HARNESS_DEFAULT_MODEL,
   PROJECT_TASK_STATUSES,
   type DesignConversationEntry,
   type DesignReviewView,
@@ -15,6 +16,7 @@ import {
 } from "@autopilot/contracts";
 import type { CommandPayloadInput } from "@autopilot/contracts/command-payload";
 import { fetchDesignReview, postCommand, relativeTime } from "../lib/api";
+import { catalogForAdapter, modelSupport } from "../lib/models";
 import { store } from "../lib/store";
 import { clampPaneWidth } from "../lib/paneLayout";
 import { DesignAgentChoice } from "./DesignAgentChoice";
@@ -334,8 +336,26 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
 
   const picks = () => {
     const harness = store.state.designHarness?.trim();
-    const model = store.state.designModel?.trim();
+    // A concrete harness always carries an explicit model. If the saved
+    // preference predates this control, send the labelled harness-default
+    // sentinel rather than leaving the server to infer one.
+    const model = store.state.designModel?.trim() || (harness ? HARNESS_DEFAULT_MODEL : "");
     return { ...(harness ? { harness } : {}), ...(model ? { model } : {}) };
+  };
+  // A saved design model that the chosen harness no longer reports blocks a
+  // start, exactly like the server's validation. The alternatives live in the
+  // harness rail's picker; this guard keeps the failure visible and explicit.
+  const selectedDesignHarness = store.state.designHarness?.trim() ?? "";
+  const selectedDesignModel = store.state.designModel?.trim() ?? "";
+  const designModelState =
+    selectedDesignHarness && selectedDesignModel
+      ? modelSupport(selectedDesignHarness, selectedDesignModel, catalogForAdapter(store.state, selectedDesignHarness))
+      : null;
+  const designModelBlocked = designModelState?.state === "unsupported";
+  const checkDesignModel = () => {
+    if (!designModelBlocked) return true;
+    setError(designModelState?.message ?? "Choose a model the design harness currently reports.");
+    return false;
   };
 
   const sendCommand = async <T extends CommandType>(type: T, payload: CommandPayloadInput<T>) => {
@@ -366,6 +386,7 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
   };
 
   const runAction = async <T extends CommandType>(type: T, payload: CommandPayloadInput<T>) => {
+    if (!checkDesignModel()) return;
     setBusy(true); setError(null);
     try { await sendCommand(type, payload); }
     catch (err) { setError(err instanceof Error ? err.message : "The design could not be updated."); }
@@ -383,6 +404,7 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
    */
   const startDiscovery = async () => {
     if (!review) return;
+    if (!checkDesignModel()) return;
     setBusy(true); setError(null);
     try {
       let current: DesignReviewView | null = review;
@@ -419,6 +441,7 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
 
   const sendMessage = async () => {
     if (!review || !feedback.trim()) return;
+    if (!checkDesignModel()) return;
     setBusy(true); setError(null);
     try {
       await sendCommand("design.message.send", { reviewId, text: feedback.trim(), ...picks() });
@@ -514,7 +537,7 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
 
       {error || review.lastError ? <div className="banner design-studio-banner" role="alert">
         <span>{error ?? review.lastError}</span>
-        {review.lastError && !active ? <button className="btn tiny" disabled={busy} onClick={() => void retryDiscovery()}>Try again with this model</button> : null}
+        {review.lastError && !active ? <button className="btn tiny" disabled={busy || designModelBlocked} onClick={() => void retryDiscovery()}>Try again with this model</button> : null}
       </div> : null}
 
       {tab === "history" ? <div className="design-history" aria-label="Design history">
@@ -550,7 +573,7 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
           <I.IconSparkles size={24} />
           <h2>Start with the problem, not the pixels.</h2>
           <p>The design agent will work out the brief, challenge its own assumptions and come back with four visual designs. Answer its questions here whenever something is unclear.</p>
-          <button className="btn primary" disabled={busy} onClick={() => void startDiscovery()}><I.IconPlay size={12} /> Start discovery</button>
+          <button className="btn primary" disabled={busy || designModelBlocked} onClick={() => void startDiscovery()}><I.IconPlay size={12} /> Start discovery</button>
         </div> : null}
         {conversation.map(entry => <ConversationEntry key={entry.id} entry={entry} onOpenCanvas={() => setCanvasTab("options")} />)}
         {active ? <div className="planning-agent-message design-agent-message" role="status">
@@ -560,7 +583,7 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
         </div> : null}
         {pendingGate === "g1" && !active ? <div className="design-next-action">
           <p>The brief is ready. Continue to the critique and the four designs when you are happy with it.</p>
-          <button className="btn primary" disabled={busy} onClick={() => void startDiscovery()}>Approve brief & continue</button>
+          <button className="btn primary" disabled={busy || designModelBlocked} onClick={() => void startDiscovery()}>Approve brief &amp; continue</button>
         </div> : null}
         {pendingGate === "g2" && !active ? <div className="design-next-action">
           <p>The four designs are ready in the canvas. Pick one to pin the spec, or describe what should change to redraw the set.</p>
@@ -587,8 +610,8 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
           <DesignAgentChoice state={store.state} projectId={review.projectId} mode={review.mode} compact />
           <span className="grow" />
           <span className="hint">{active ? `${active.status === "queued" ? "Queued" : "Working"} · ${DESIGN_STAGE_LABELS[active.stage]}` : pendingGate === "g2" ? "Feedback replaces the four options" : "⌘↵ to send"}</span>
-          {!review.versions.length ? <button type="button" className="btn" disabled={busy} onClick={() => void startDiscovery()}><I.IconPlay size={12} /> Start discovery</button> : null}
-          <button className="btn primary" disabled={locked || !feedback.trim()} onClick={() => void sendMessage()}><I.IconArrowRight size={12} /> {pendingGate === "g2" ? "Send & redraw" : "Send"}</button>
+          {!review.versions.length ? <button type="button" className="btn" disabled={busy || designModelBlocked} onClick={() => void startDiscovery()}><I.IconPlay size={12} /> Start discovery</button> : null}
+          <button className="btn primary" disabled={locked || designModelBlocked || !feedback.trim()} onClick={() => void sendMessage()}><I.IconArrowRight size={12} /> {pendingGate === "g2" ? "Send & redraw" : "Send"}</button>
         </div>
       </form>
     </section>
@@ -706,7 +729,7 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
           <I.IconImage size={24} />
           <h2>{active ? "The agent is drawing the options" : "No designs yet"}</h2>
           <p>{active ? "Four visual directions will appear here when the agent finishes. You can keep talking in Conversation meanwhile." : "Start discovery and the agent will work out the brief, challenge it and come back with four visual designs."}</p>
-          {!active ? <button className="btn primary" disabled={busy} onClick={() => void startDiscovery()}><I.IconPlay size={12} /> Start discovery</button> : null}
+          {!active ? <button className="btn primary" disabled={busy || designModelBlocked} onClick={() => void startDiscovery()}><I.IconPlay size={12} /> Start discovery</button> : null}
         </div>}
       </div>
 

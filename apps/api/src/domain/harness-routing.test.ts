@@ -35,6 +35,7 @@ function choose(
   service: CommandService,
   requestedAdapter: string | undefined,
   policy: Partial<ProjectHarnessPolicy>,
+  requestedModel?: string,
 ): Promise<Route> {
   const privateService = service as unknown as {
     chooseRouting(
@@ -43,13 +44,36 @@ function choose(
       policy?: ProjectHarnessPolicy,
     ): Promise<Route>;
   };
-  return privateService.chooseRouting(requestedAdapter, undefined, {
+  return privateService.chooseRouting(requestedAdapter, requestedModel, {
     allowedHarnesses: null,
     defaultHarness: null,
     harnessAccounts: {},
     harnessModels: {},
     ...policy,
   });
+}
+
+function runtimeWithModels(adapter: string, models: string[]) {
+  return {
+    name: "test-runtime",
+    capabilities: {
+      adapters: [adapter],
+      harnesses: [
+        {
+          id: adapter,
+          adapter,
+          status: "ready",
+          models: {
+            status: "ok",
+            models: models.map((id) => ({ id, label: id })),
+            stale: false,
+            checkedAt: new Date().toISOString(),
+            detail: null,
+          },
+        },
+      ],
+    },
+  };
 }
 
 const unrestricted: ProjectHarnessPolicy = {
@@ -131,4 +155,65 @@ test("the deterministic adapter remains requestable under a restricted project",
   });
 
   assert.equal(route.adapter, "scripted");
+});
+
+test("a saved project model is the model the run actually uses", async () => {
+  const service = serviceWithRuntimes([runtimeWithModels("claude", ["opus-4", "sonnet"])]);
+  const route = await choose(service, "claude", {
+    allowedHarnesses: ["claude"],
+    defaultHarness: "claude",
+    harnessModels: { claude: "opus-4" },
+  });
+
+  assert.equal(route.adapter, "claude");
+  assert.equal(route.model, "claude/opus-4", "the saved choice is qualified with its harness");
+});
+
+test("an explicit request model wins over the project's saved model", async () => {
+  const service = serviceWithRuntimes([runtimeWithModels("claude", ["opus-4", "sonnet"])]);
+  const route = await choose(
+    service,
+    "claude",
+    { allowedHarnesses: ["claude"], defaultHarness: "claude", harnessModels: { claude: "opus-4" } },
+    "sonnet",
+  );
+
+  assert.equal(route.model, "claude/sonnet");
+});
+
+test("an explicit harness default is recorded, not hidden as unset", async () => {
+  const service = serviceWithRuntimes([runtimeWithModels("claude", ["opus-4"])]);
+  const route = await choose(service, "claude", {
+    allowedHarnesses: ["claude"],
+    defaultHarness: "claude",
+    harnessModels: { claude: "default" },
+  });
+
+  assert.equal(route.model, "claude/default");
+});
+
+test("a saved model the harness no longer reports blocks routing with the alternatives", async () => {
+  const service = serviceWithRuntimes([runtimeWithModels("claude", ["opus-4", "sonnet"])]);
+  const route = await choose(service, "claude", {
+    allowedHarnesses: ["claude"],
+    defaultHarness: "claude",
+    harnessModels: { claude: "retired" },
+  });
+
+  assert.equal(route.adapter, undefined);
+  assert.match(route.error ?? "", /no longer supported|cannot be used/);
+  assert.match(route.error ?? "", /currently reports|not currently reported/);
+  assert.match(route.error ?? "", /opus-4, sonnet/);
+});
+
+test("an unavailable catalog keeps a saved model as unverified instead of substituting", async () => {
+  const service = serviceWithRuntimes([runtime(["claude"])]);
+  const route = await choose(service, "claude", {
+    allowedHarnesses: ["claude"],
+    defaultHarness: "claude",
+    harnessModels: { claude: "private-preview" },
+  });
+
+  assert.equal(route.adapter, "claude");
+  assert.equal(route.model, "claude/private-preview", "absence of a live list is not proof the model was removed");
 });
