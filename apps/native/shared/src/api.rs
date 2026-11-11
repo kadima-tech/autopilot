@@ -5,6 +5,7 @@
 //! renders. Unknown fields are ignored and malformed values fall back to
 //! defaults, so a contract addition never breaks the desktop app.
 
+use crate::chat::{ChatSurface, ChatView};
 use crate::de;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -581,6 +582,16 @@ impl CommandResponse {
     }
 }
 
+impl ApiError {
+    /// The server's own wording for a refusal; the full description otherwise.
+    pub fn message(&self) -> String {
+        match self {
+            Self::Status { message, .. } => message.clone(),
+            other => other.to_string(),
+        }
+    }
+}
+
 impl std::error::Error for ApiError {}
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -669,6 +680,32 @@ impl ApiClient {
             }
             other => self.read(other),
         }
+    }
+
+    /// `method` a JSON body to `path` (the planning routes). A refusal comes
+    /// back as `ApiError::Status` carrying the server's `error`.
+    pub fn send_json(&self, method: &str, path: &str, body: Value) -> ApiResult<Value> {
+        self.read(self.request_on(&self.agent, method, path).send_json(body))
+    }
+
+    /// `GET /api/chat/:surface/:id`: one page of a chat, entries already
+    /// projected by the server. `before` pages back from a seq.
+    pub fn chat_view(
+        &self,
+        surface: ChatSurface,
+        id: &str,
+        before: Option<i64>,
+        limit: u32,
+    ) -> ApiResult<ChatView> {
+        let surface = serde_json::to_value(surface)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let mut path = format!("/api/chat/{surface}/{}?limit={limit}", encode(id));
+        if let Some(before) = before {
+            path.push_str(&format!("&before={before}"));
+        }
+        self.get_json(&path)
     }
 
     fn read<T: DeserializeOwned>(
@@ -798,7 +835,7 @@ impl ApiClient {
 }
 
 /// Unique per call; the server dedupes a retried command by it.
-fn idempotency_key() -> String {
+pub fn idempotency_key() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
@@ -813,7 +850,7 @@ fn idempotency_key() -> String {
 }
 
 /// Percent-encode a path segment. Ids are opaque strings from the API.
-fn encode(segment: &str) -> String {
+pub(crate) fn encode(segment: &str) -> String {
     let mut out = String::with_capacity(segment.len());
     for byte in segment.bytes() {
         match byte {
