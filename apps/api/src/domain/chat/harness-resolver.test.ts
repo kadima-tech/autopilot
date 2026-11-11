@@ -574,9 +574,26 @@ test("design: model resolution", async (t) => {
   const runtime = caps(["claude"], { harnesses: [withCatalog("claude", ["sonnet", "opus"])] });
   const f = await designFixture(t, { harnessModels: { claude: "claude/opus" } }, [runtime]);
   assert.deepEqual(await f.enqueue({ model: "claude/sonnet" }), { harness: "claude", model: "claude/sonnet" });
-  // Current behaviour: the project's saved model is not applied to design stages.
-  assert.deepEqual(await f.enqueue(), { harness: "claude", model: null });
+  // The project's saved model applies to design stages too (it used to send null).
+  assert.deepEqual(await f.enqueue(), { harness: "claude", model: "claude/opus" });
   assert.match((await f.enqueue({ model: "claude/nope" })).error ?? "", /^"nope" is not a model claude currently reports/);
+
+  // With nothing saved the harness still picks its own default.
+  const unsaved = await designFixture(t, {}, [runtime]);
+  assert.deepEqual(await unsaved.enqueue(), { harness: "claude", model: null });
+  const stale = await designFixture(t, { harnessModels: { claude: "claude/nope" } }, [runtime]);
+  assert.match(
+    (await stale.enqueue()).error ?? "",
+    /^The model saved for this project cannot be used for design: "nope" is not a model claude currently reports/,
+  );
+});
+
+test("every surface applies the project's saved model for the resolved harness", async (t) => {
+  const runtime = caps(["claude"], { harnesses: [withCatalog("claude", ["sonnet", "opus"])] });
+  const saved = { harnessModels: { claude: "claude/opus" } };
+  assert.equal((await route([runtime], saved)).model, "claude/opus");
+  assert.deepEqual(await (await planningFixture(t, saved, [runtime])).send(), { adapter: "claude", model: "claude/opus" });
+  assert.deepEqual(await (await designFixture(t, saved, [runtime])).enqueue(), { harness: "claude", model: "claude/opus" });
 });
 
 test("design: accounts are checked at lease time and OpenShell is refused", async (t) => {

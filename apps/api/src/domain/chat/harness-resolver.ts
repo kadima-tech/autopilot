@@ -94,8 +94,7 @@ export interface HarnessResolution {
 
 export type HarnessResolutionResult = HarnessResolution | { error: string };
 
-function savedModel(spec: HarnessPolicySpec, policy: ProjectHarnessPolicy, request: HarnessRequest, adapter: string) {
-  if (!spec.applyProjectModel) return undefined;
+function savedModel(policy: ProjectHarnessPolicy, request: HarnessRequest, adapter: string) {
   const surface = request.surface;
   // A model saved for the surface belongs to the harness it was saved for.
   if (surface?.model && (!surface.adapter || surface.adapter === adapter)) return surface.model;
@@ -151,7 +150,7 @@ function resolveFresh(
     const requested = request.model;
     const validation = validateModelChoice(
       candidate.adapter,
-      requested ?? savedModel(spec, policy, request, candidate.adapter) ?? "",
+      requested ?? savedModel(policy, request, candidate.adapter) ?? "",
       catalog,
     );
     if (!validation.ok) {

@@ -103,7 +103,7 @@ export class DesignAgentService {
         return;
       }
       const request = object(job.request) as DesignStageRequest;
-      const result = await runDesignStage(db, { reviewId: job.review_id, stage: job.stage, harness: job.harness, notes: job.notes }, {
+      const result = await runDesignStage(db, { reviewId: job.review_id, stage: job.stage, harness: job.harness, ...(request.model ? { model: request.model } : {}), notes: job.notes }, {
         artifact: msg.artifact ?? null, expectedVersion: request.expectedVersion,
       });
       if (!result.ok) {

@@ -42,7 +42,6 @@ export interface HarnessPolicySpec {
   scriptedFallback: boolean;
   /** A harness pinned in the surface's own settings is a hard requirement. */
   surfacePin: boolean;
-  applyProjectModel: boolean;
   /** Otherwise an unset model is left to the harness (null). */
   defaultModelWhenUnset: boolean;
   messages: HarnessMessages;
@@ -134,7 +133,8 @@ const designMessages: HarnessMessages = {
   },
   surfaceUnavailable: (adapter) => `"${adapter}" is not a qualified design harness.`,
   noneAvailable: () => "No harness is qualified for this design review.",
-  modelInvalid: ({ error }) => error,
+  modelInvalid: ({ source, error }) =>
+    source === "saved" ? `The model saved for this project cannot be used for design: ${error}` : error,
   inheritanceDropped: ({ previous, adapter }) => `"${previous}" is no longer allowed; using "${adapter}".`,
   reason({ source, adapter, candidate, context }) {
     const name = candidate?.name ?? adapter;
@@ -174,7 +174,6 @@ export const HARNESS_SPECS: Record<HarnessSurface, HarnessPolicySpec> = {
     inheritFromPreviousTurn: true,
     scriptedFallback: true,
     surfacePin: false,
-    applyProjectModel: true,
     defaultModelWhenUnset: true,
     messages: workstreamMessages,
   },
@@ -186,7 +185,6 @@ export const HARNESS_SPECS: Record<HarnessSurface, HarnessPolicySpec> = {
     inheritFromPreviousTurn: false,
     scriptedFallback: false,
     surfacePin: true,
-    applyProjectModel: true,
     defaultModelWhenUnset: true,
     messages: planningMessages,
   },
@@ -199,7 +197,6 @@ export const HARNESS_SPECS: Record<HarnessSurface, HarnessPolicySpec> = {
     inheritFromPreviousTurn: false,
     scriptedFallback: false,
     surfacePin: false,
-    applyProjectModel: false,
     defaultModelWhenUnset: false,
     messages: designMessages,
   },
