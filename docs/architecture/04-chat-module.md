@@ -2,8 +2,9 @@
 
 Status: wave 1 in progress. The contract (`packages/contracts/src/chat.ts`)
 and prompt parts (`packages/contracts/src/prompt-parts.ts`) exist, and every
-chat is stored in `events` (S1); nothing renders or dispatches through the
-contract yet. Line references are at `cdd0ca1`.
+chat is stored in `events` (S1). The web widget registry (W3) renders the
+workstream timeline's widget entries from the contract projection; nothing
+dispatches through the contract yet. Line references are at `cdd0ca1`.
 
 ## Why
 

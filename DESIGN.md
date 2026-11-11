@@ -120,6 +120,14 @@ Overlays dim the app with `rgba(5, 6, 8, 0.62)` and a 2px backdrop blur.
   "(offline)") beside the shared `ModelPicker`. Inline in composers at 10px;
   stacked `.field`s in the design harnesses rail. Each surface supplies its
   own allowed harnesses and stores the choice its own way.
+- **Chat widgets** (`chat/widgets/`): every card a chat shows inline — approval
+  banner, run status, diff, image, file/commit/test lines, PM action proposals,
+  refinement sessions, breakout cards, design brief/agent/gate notes and design
+  options — is one component per file that renders from its entry data alone.
+  Actions go through a `WidgetCtx` (`decide`, `busy`, `open`) supplied by the
+  surface, never the store. Each surface registers its set in
+  `chat/widgets/sets.ts`; an unknown kind or unreadable data renders the
+  `--faint` mono fallback line with the event or widget type.
 
 ## Motion
 
