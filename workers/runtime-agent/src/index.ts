@@ -11,12 +11,13 @@ import { runOpenCode } from "./adapters/opencode";
 import { runScripted } from "./adapters/scripted";
 import type { Adapter } from "./adapters/types";
 import { detectConfigCandidates, detectHarnesses, harnessSignature, recordVerifiedBinaries, usableAdapters } from "./harnesses";
+import { attachModelCatalogs } from "./model-catalog";
 import { detectOpenShell, sandboxSignature } from "./openshell";
 import { installOpenShell } from "./openshell-install";
 import { writePlanningContext } from "./planning-context";
 import { attachUsage, detectInstances, instanceSignature } from "./usage";
 import { capEventPayload } from "@autopilot/contracts";
-import type { DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessInstance } from "@autopilot/contracts";
+import type { DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessInstance, HarnessModelCatalog } from "@autopilot/contracts";
 
 const CONTROL_URL = process.env.CONTROL_URL ?? "ws://127.0.0.1:3001/api/worker";
 const RUNTIME_ID = process.env.RUNTIME_ID ?? "rt_local";
@@ -138,6 +139,37 @@ async function handleLease(msg: any) {
  * The result carries the fresh detection so the harness panel can update even
  * if the periodic host re-registration has not run yet.
  */
+/**
+ * Re-read live model catalogs at the user's request.
+ *
+ * A manual refresh must bypass the cache; otherwise the button cannot recover a
+ * provider that has just changed its supported set. The result is returned as
+ * its own message so the control plane can update the harness row immediately.
+ */
+async function handleModelsRefresh(requestId: string, harnessId?: string) {
+  if (!requestId) return;
+  try {
+    const { catalogs } = await scan(true, harnessId);
+    send({
+      type: "models.refresh.result",
+      requestId,
+      catalogs,
+      ok: Object.values(catalogs).some((catalog) => catalog.status === "ok"),
+      ...(Object.keys(catalogs).length === 0 ? { detail: "No harness matched the refresh request." } : {}),
+    });
+    log(`refreshed model catalogs for ${Object.keys(catalogs).join(", ") || "no harnesses"}`);
+  } catch (err) {
+    send({
+      type: "models.refresh.result",
+      requestId,
+      catalogs: {},
+      ok: false,
+      detail: err instanceof Error ? err.message : String(err),
+    });
+    log(`model catalog refresh failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 async function handleSandboxInstall(requestId: string) {
   if (!requestId) return;
 
@@ -210,11 +242,12 @@ function hello(
   };
 }
 
-async function scan(force = false): Promise<{
+async function scan(force = false, modelOnly?: string): Promise<{
   harnesses: DetectedHarness[];
   configCandidates: HarnessConfigCandidate[];
   instances: HarnessInstance[];
   sandbox: DetectedSandbox;
+  catalogs: Record<string, HarnessModelCatalog>;
 }> {
   const [harnesses, configCandidates, sandbox] = await Promise.all([
     detectHarnesses(force),
@@ -222,7 +255,10 @@ async function scan(force = false): Promise<{
     detectOpenShell(force),
   ]);
   const instances = await attachUsage(await detectInstances(harnesses, configCandidates, RUNTIME_ID));
-  return { harnesses, configCandidates, instances, sandbox };
+  // Models are read after instances so discovery can use the same account
+  // directory (and therefore the same credential) the harness runs with.
+  const models = await attachModelCatalogs(harnesses, instances, { force, only: modelOnly });
+  return { harnesses: models.harnesses, configCandidates, instances, sandbox, catalogs: models.catalogs };
 }
 
 async function register(force = false) {
@@ -263,6 +299,9 @@ function connect() {
         break;
       case "sandbox.install":
         void handleSandboxInstall(String(msg.requestId ?? ""));
+        break;
+      case "models.refresh":
+        void handleModelsRefresh(String(msg.requestId ?? ""), typeof msg.harnessId === "string" ? msg.harnessId : undefined);
         break;
       case "cancel": {
         const controller = active.get(msg.runId);

@@ -47,6 +47,7 @@ function choose(
     allowedHarnesses: null,
     defaultHarness: null,
     harnessAccounts: {},
+    harnessModels: {},
     ...policy,
   });
 }
@@ -55,6 +56,7 @@ const unrestricted: ProjectHarnessPolicy = {
   allowedHarnesses: null,
   defaultHarness: null,
   harnessAccounts: {},
+  harnessModels: {},
 };
 
 test("auto-routing only considers harnesses assigned to the project", async () => {

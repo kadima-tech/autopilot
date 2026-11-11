@@ -15,6 +15,7 @@ import {
   changeRequestReadiness,
   projectAllowsHarness,
   projectHarnessAccount,
+  projectHarnessModel,
   projectHarnessPolicy,
   refinementTicketObjective,
   type AttachmentRef,
@@ -47,6 +48,12 @@ import {
 import { approvalGatesRun, continuationRequiresApproval, requiresExecutionApproval } from "./approvals";
 import { resolveChangeRequest, type ChangeRequestSource } from "./change-request";
 import { createProfile, deleteProfile, importProfile, listProfiles, profilePayload, updateSettings } from "./harness-profiles";
+import {
+  catalogForAdapter,
+  catalogsFromRuntimes,
+  defaultModelFor,
+  validateModelChoice,
+} from "./model-selection";
 import { newId } from "./ids";
 import { decideIntegration } from "./integration";
 import {
@@ -124,6 +131,7 @@ function workerCapMessage(active: number, maxWorkers: number): string {
 interface RuntimeSink {
   cancelRun(runId: string): void;
   installSandbox(runtimeId?: string): Promise<{ ok: boolean; detail: string }>;
+  refreshModels(harnessId?: string, runtimeId?: string): Promise<{ ok: boolean; detail: string }>;
 }
 
 type Row = Record<string, any>;
@@ -526,6 +534,12 @@ export class CommandService {
           const removed = await deleteProfile(this.db, input.payload.profileId);
           return removed ? { ok: true, result: { profileId: input.payload.profileId } } : { ok: false, error: "Unknown profile" };
         }
+        case "harness.models.refresh": {
+          if (!this.hub) return { ok: false, error: "No runtime is attached to refresh harness models" };
+          const refreshed = await this.hub.refreshModels(input.payload.harnessId, input.payload.runtimeId);
+          if (!refreshed.ok) return { ok: false, error: refreshed.detail };
+          return { ok: true, result: { message: refreshed.detail || "Model list refreshed." } };
+        }
         default:
           return { ok: false, error: `Unhandled command: ${(input as any).type}` };
       }
@@ -783,7 +797,12 @@ export class CommandService {
   private async chooseRouting(
     requestedAdapter?: string,
     requestedModel?: string,
-    policy: ProjectHarnessPolicy = { allowedHarnesses: null, defaultHarness: null, harnessAccounts: {} },
+    policy: ProjectHarnessPolicy = {
+      allowedHarnesses: null,
+      defaultHarness: null,
+      harnessAccounts: {},
+      harnessModels: {},
+    },
   ): Promise<{ adapter: string; model: string; reason: string } | { error: string }> {
     const runtimes = await this.db.rows<Row>(
       `select name, capabilities from runtimes where status = 'online' order by last_seen desc`,
@@ -814,8 +833,36 @@ export class CommandService {
       }
     }
 
-    const defaultModel = (adapter: string, models: string[]): string =>
-      models.find((m) => m.startsWith(`${adapter}/`)) ?? `${adapter}/default`;
+    const catalogs = catalogsFromRuntimes(runtimes);
+    const catalogFor = (adapter: string) => catalogForAdapter(catalogs, adapter);
+
+    /**
+     * Resolve the model alongside the harness.
+     *
+     * A saved project model is an explicit choice and wins over any default.
+     * A model passed by the caller for this one task wins over the project
+     * choice. When neither exists, the harness's own reported default is used;
+     * it is recorded on the run, never hidden behind "unset".
+     */
+    const resolveModel = (
+      adapter: string,
+      explicit: string,
+      source: "request" | "project",
+    ): { model: string } | { error: string } => {
+      const runCatalog = catalogFor(adapter);
+      const validation = validateModelChoice(adapter, explicit, runCatalog);
+      if (!validation.ok) {
+        return {
+          error:
+            `${source === "project" ? "The model saved for this project" : "The requested model"} ` +
+            `cannot be used: ${validation.error}. Choose a supported model in the harness settings.`,
+        };
+      }
+      if (validation.choice) return { model: validation.choice.model };
+      return { model: defaultModelFor(adapter, runCatalog) };
+    };
+
+    const savedModel = (adapter: string): string => projectHarnessModel(policy, adapter) ?? "";
 
     if (requestedAdapter) {
       if (requestedAdapter === "scripted") {
@@ -842,9 +889,12 @@ export class CommandService {
         }
         return { error: `"${requestedAdapter}" is not installed on any online runtime${suffix}` };
       }
+      const explicit = requestedModel ?? savedModel(requestedAdapter);
+      const model = resolveModel(requestedAdapter, explicit, requestedModel ? "request" : "project");
+      if ("error" in model) return model;
       return {
         adapter: requestedAdapter,
-        model: requestedModel ?? defaultModel(requestedAdapter, target.models),
+        model: model.model,
         reason: `requested adapter, detected on ${target.runtimeName}`,
       };
     }
@@ -856,9 +906,11 @@ export class CommandService {
     if (defaultHarness && projectAllowsHarness(policy, defaultHarness) && defaultHarness !== "scripted") {
       const target = ready.get(defaultHarness);
       if (target) {
+        const model = resolveModel(defaultHarness, savedModel(defaultHarness), "project");
+        if ("error" in model) return model;
         return {
           adapter: defaultHarness,
-          model: defaultModel(defaultHarness, target.models),
+          model: model.model,
           reason: `project default harness, detected on ${target.runtimeName}`,
         };
       }
@@ -870,9 +922,11 @@ export class CommandService {
       // Prefer a harness over the platform's own test double.
       const preferred = ready.has("opencode") && projectAllowsHarness(policy, "opencode") ? "opencode" : firstAdapter;
       const target = ready.get(preferred) ?? firstTarget;
+      const model = resolveModel(preferred, savedModel(preferred), "project");
+      if ("error" in model) return model;
       return {
         adapter: preferred,
-        model: defaultModel(preferred, target.models),
+        model: model.model,
         reason: `auto-routed to ${policy.allowedHarnesses === null ? "detected" : "allowed"} harness on ${target.runtimeName}`,
       };
     }

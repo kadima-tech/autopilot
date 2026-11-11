@@ -51,6 +51,7 @@ import {
   setDesignTicketStatus,
 } from "./design-tickets";
 import { newId } from "./ids";
+import { catalogForAdapter, catalogsFromRuntimes, safeModelCatalog, validateModelChoice } from "./model-selection";
 
 type Row = Record<string, any>;
 
@@ -112,6 +113,7 @@ function satisfies(harnessNeeds: DesignHarnessNeed[], required: DesignHarnessNee
 interface RuntimeHarnessState {
   ready: Set<string>;
   reported: Map<string, { status: "ready" | "missing" | "broken"; detail: string }>;
+  catalogs: ReturnType<typeof catalogsFromRuntimes>;
 }
 
 async function runtimeHarnessState(db: Db): Promise<RuntimeHarnessState> {
@@ -136,7 +138,7 @@ async function runtimeHarnessState(db: Db): Promise<RuntimeHarnessState> {
       if (status === "ready" && adapter !== "scripted") ready.add(adapter);
     }
   }
-  return { ready, reported };
+  return { ready, reported, catalogs: catalogsFromRuntimes(rows) };
 }
 
 /**
@@ -179,6 +181,7 @@ export async function loadDesignCapabilities(db: Db, projectId: string): Promise
       modes,
       needs,
       reason,
+      models: catalogForAdapter(state.catalogs, adapter),
     };
   });
 
@@ -992,11 +995,6 @@ export async function runDesignStage(
   const locked = stageLocked(payload.stage, gates, versions);
   if (locked) return { ok: false, error: locked };
 
-  // A model names its provider (`opencode/…`). Anything else is dispatched to a
-  // harness that will reject it with an opaque server error at run time.
-  if (payload.model?.trim() && !payload.model.includes("/")) {
-    return { ok: false, error: "A model must be qualified by its harness, for example opencode/big-pickle." };
-  }
 
   const pinnedSpecVersionId =
     reviewRow.pinned_spec_version_id == null ? null : String(reviewRow.pinned_spec_version_id);
@@ -1045,6 +1043,25 @@ export async function runDesignStage(
     ]);
     return { ok: false, error: choice.error };
   }
+
+  // The model belongs to the chosen harness, so validate it against that
+  // harness's live catalog. A removed model blocks the run with the valid
+  // alternatives instead of failing inside the provider with an opaque error.
+  const chosenCapability = capabilities.harnesses.find((harness) => harness.adapter === choice.harness.adapter);
+  const modelValidation = validateModelChoice(
+    choice.harness.adapter,
+    payload.model,
+    safeModelCatalog(chosenCapability?.models),
+  );
+  if (!modelValidation.ok) {
+    await db.rows(`update design_reviews set status = 'blocked', last_error = $2, updated_at = now() where id = $1`, [
+      payload.reviewId,
+      modelValidation.error,
+    ]);
+    return { ok: false, error: modelValidation.error };
+  }
+  const selectedModel = modelValidation.choice?.model ?? null;
+  if (process.env.AUTOPILOT_DEBUG_MODEL) console.error("DEBUG design", JSON.stringify({ payload: payload.model, catalog: chosenCapability?.models, validation: modelValidation, selectedModel }));
 
   const existing = await db.one<Row>(
     `select coalesce(max(version), 0)::int as version from design_versions where review_id = $1 and stage = $2`,
@@ -1174,7 +1191,7 @@ export async function runDesignStage(
         harness: choice.harness.adapter,
         // Empty means the harness picks. The old "<harness>/default" was not a
         // model any harness knows, so OpenCode rejected the run outright.
-        model: payload.model?.trim() || null,
+        model: selectedModel,
         notes: context.notes,
         prompt,
         objective,

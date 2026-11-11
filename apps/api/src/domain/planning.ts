@@ -1,13 +1,19 @@
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
-import { MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, projectAllowsHarness, withDesignDecision, wrapPlanningContext, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type ControlToWorker, type NoteRefinementSession, type WorkerToControl } from "@autopilot/contracts";
+import { MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, projectHarnessModel, projectAllowsHarness, withDesignDecision, wrapPlanningContext, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type ControlToWorker, type NoteRefinementSession, type WorkerToControl } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { CommandService } from "./commands";
 import type { EventStore } from "./store";
 import { newId } from "./ids";
 import { profilePayload } from "./harness-profiles";
+import {
+  catalogForAdapter,
+  catalogsFromRuntimes,
+  defaultModelFor,
+  validateModelChoice,
+} from "./model-selection";
 import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
 import { getProjectNoteView, listProjectNoteViews } from "./project-notes";
 import {
@@ -355,14 +361,25 @@ export class PlanningService {
       adapter = ["codex","claude","opencode","dsh","grok","antigravity"].find(a=>allowed.includes(a)) ?? allowed[0] ?? null;
     }
     if (!adapter) throw new Error("No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.");
-    const models: string[] = runtimes.flatMap(runtime=>object(runtime.capabilities).models??[]).filter((model: unknown): model is string => typeof model === "string");
+    const catalogs = catalogsFromRuntimes(runtimes);
+    const catalog = catalogForAdapter(catalogs, adapter);
     // A saved model belongs to the harness it was saved for. When the user
-    // swaps harness for this turn, fall back to that harness's detected model
-    // instead of handing it a model string from another provider.
-    const configuredModel = config.model && (!configured || configured === adapter) && (config.model.startsWith(`${adapter}/`) || !config.model.includes("/"))
-      ? config.model
-      : undefined;
-    const model = body.model || configuredModel || models.find(m=>m.startsWith(adapter+"/")) || `${adapter}/default`;
+    // swaps harness for this turn, ignore a model saved for another provider
+    // instead of handing it over.
+    const configuredModel =
+      config.model && (!configured || configured === adapter)
+        ? config.model
+        : projectHarnessModel(policy, adapter);
+    const requested = body.model ?? configuredModel ?? "";
+    const validation = validateModelChoice(adapter, requested, catalog);
+    if (!validation.ok) {
+      throw new Error(
+        body.model
+          ? `The chosen PM model cannot be used: ${validation.error}`
+          : `The model saved for this project's PM harness is no longer supported: ${validation.error}. Update it in Project manager settings.`,
+      );
+    }
+    const model = validation.choice?.model ?? defaultModelFor(adapter, catalog);
     const turnId = newId("pturn");
     let queuedId = turnId;
     await this.db.tx(async db => {

@@ -1,6 +1,7 @@
-import { HARNESS_CATALOG, PROJECT_STAGES } from "@autopilot/contracts";
+import { HARNESS_CATALOG, PROJECT_STAGES, emptyHarnessModelCatalog } from "@autopilot/contracts";
 import { buildHarnessInstances } from "./harness-instances";
 import { listProfiles, settingFields } from "./harness-profiles";
+import { safeModelCatalog } from "./model-selection";
 import { providerForRemote } from "./providers";
 import type {
   AttentionItem,
@@ -476,6 +477,7 @@ export async function listHarnessViews(db: Db): Promise<HarnessView[]> {
       instances: [],
       settingsFields: settingFields(spec.id),
       sandbox: null,
+      models: emptyHarnessModelCatalog(`${spec.name} has not reported a live model list yet.`),
     });
   }
 
@@ -508,6 +510,20 @@ export async function listHarnessViews(db: Db): Promise<HarnessView[]> {
               }
             : instance,
         );
+      const reportedModels = safeModelCatalog(harness.models);
+      // An offline runtime is exactly the "may be stale" case: keep the last
+      // reported set so saved choices stay visible, but never present it as
+      // freshly checked.
+      const models =
+        runtime.status !== "online" && reportedModels.models.length > 0 && !reportedModels.stale
+          ? {
+              ...reportedModels,
+              stale: true,
+              detail:
+                reportedModels.detail ??
+                "The runtime is offline; showing the last reported model list, which may be stale.",
+            }
+          : reportedModels;
       if (!existing) {
         byId.set(harness.id, {
           ...harness,
@@ -517,6 +533,7 @@ export async function listHarnessViews(db: Db): Promise<HarnessView[]> {
           instances,
           settingsFields: settingFields(harness.id),
           sandbox,
+          models,
         });
         continue;
       }
@@ -529,6 +546,7 @@ export async function listHarnessViews(db: Db): Promise<HarnessView[]> {
           instances,
           settingsFields: settingFields(harness.id),
           sandbox,
+          models,
         });
       }
     }
