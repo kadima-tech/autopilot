@@ -1749,7 +1749,9 @@ export async function syncConductorWorkspaces(
               external_source, external_id, imported_session, external_path, stats, created_at, updated_at)
            values ($1,$2,$3,$4,'',$5,$6,$7,'conductor',$8,$9::jsonb,$10,$11::jsonb,
                    coalesce($12::timestamptz, now()), coalesce($13::timestamptz, now()))
-           on conflict (external_source, external_id) do nothing
+           on conflict (external_source, external_id)
+             where external_source = 'conductor' and external_id is not null
+             do nothing
            returning id`,
           [
             newId("ws"),
