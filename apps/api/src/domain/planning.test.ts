@@ -111,7 +111,7 @@ test('PM honors project harness accounts and pages a bounded conversation histor
  const lease=(await f.service.lease('rt',['codex']))!;
  assert.equal((lease.profile as any)?.sourcePath,'/test/codex-work');
  assert.match(lease.task.objective,/Design pass before visual implementation/);
- for(let i=0;i<110;i++)await f.db.rows(`insert into planning_events(conversation_id,turn_id,type,payload) values($1,$2,'agent.progress',$3::jsonb)`,[f.conversation.id,lease.runId,JSON.stringify({message:'Step '+i})]);
+ for(let i=0;i<110;i++)await f.db.rows(`insert into events(chat_surface,chat_id,turn_id,type,payload) values('planning',$1,$2,'agent.progress',$3::jsonb)`,[f.conversation.id,lease.runId,JSON.stringify({message:'Step '+i})]);
  const recent=await f.service.detail(f.conversation.id);
  assert.equal(recent.events.length,100);assert.equal(recent.hasMoreEvents,true);
  const earlier=await f.service.detail(f.conversation.id,recent.events[0].seq);
@@ -216,7 +216,7 @@ test('a planning lease carries the complete snapshot without harness line trunca
  await f.service.tool(f.token,{tool:'plan',input:{body:`## Plan\n${planRun}\n${planTail}`,expectedRevision:0,summary:'Long plan'}});
  await f.service.cancel(f.conversation.id);
  // Earlier transcript entries still use their 4,000-character bound.
- await f.db.rows(`insert into planning_events(conversation_id,turn_id,type,payload) values($1,$2,'agent.message',$3::jsonb)`,[f.conversation.id,f.lease.runId,JSON.stringify({text:'a'.repeat(10000)})]);
+ await f.db.rows(`insert into events(chat_surface,chat_id,turn_id,type,payload) values('planning',$1,$2,'agent.message',$3::jsonb)`,[f.conversation.id,f.lease.runId,JSON.stringify({text:'a'.repeat(10000)})]);
  const messageRun='u'.repeat(25000),messageTail='END-OF-MESSAGE';
  await f.service.message(f.conversation.id,{text:`${messageRun}\n${messageTail}`,requestId:'snapshot'});
  const objective=(await f.service.lease('rt',['codex']))!.task.objective;

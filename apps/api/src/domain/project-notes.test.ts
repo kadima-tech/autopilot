@@ -222,7 +222,7 @@ test("promotion creates exactly one feature ticket and the origin link both ways
        (select count(*)::int from workstreams) as workstreams,
        (select count(*)::int from runs) as runs,
        (select count(*)::int from design_reviews) as designs,
-       (select count(*)::int from planning_events) as pm_messages`,
+       (select count(*)::int from events where chat_surface in ('planning','breakout')) as pm_messages`,
   );
   assert.deepEqual(counts, {
     tasks: 1,

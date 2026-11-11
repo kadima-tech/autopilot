@@ -372,6 +372,13 @@ create index if not exists attachments_task_idx on attachments (task_id);
 
 -- Session exists only where the harness can actually resume. Absence is
 -- information, not a null to paper over.
+-- One-off data migrations that must not re-run on every boot.
+create table if not exists schema_markers (
+  id          text primary key,
+  detail      jsonb not null default '{}'::jsonb,
+  applied_at  timestamptz not null default now()
+);
+
 create table if not exists sessions (
   id                  text primary key,
   run_id              text not null references runs(id) on delete cascade,
@@ -387,9 +394,15 @@ create table if not exists events (
   type           text not null,
   payload        jsonb not null default '{}'::jsonb,
   actor_id       text not null default 'local-user',
-  created_at     timestamptz not null default now()
+  created_at     timestamptz not null default now(),
+  -- Every chat's transcript lives here; workstream_id and run_id stay set only
+  -- for workstream rows, so workstream readers never see another surface.
+  chat_surface   text,
+  chat_id        text,
+  turn_id        text
 );
 create index if not exists events_workstream_idx on events (workstream_id, seq);
+create index if not exists events_chat_idx on events (chat_surface, chat_id, seq);
 -- Completion folds the run's published screenshots into run.completed, and the
 -- pull-request tool reads its deferred request by run, so run-scoped reads need
 -- their own index.
@@ -552,12 +565,6 @@ create table if not exists planning_turns (
  unique(conversation_id,request_key)
 );
 create unique index if not exists planning_one_active_turn on planning_turns(conversation_id) where status in ('queued','running');
-create table if not exists planning_events (
- seq bigserial primary key, conversation_id text not null references planning_conversations(id) on delete cascade,
- turn_id text references planning_turns(id), type text not null, payload jsonb not null,
- created_at timestamptz not null default now()
-);
-create index if not exists planning_events_conversation on planning_events(conversation_id,seq);
 create table if not exists planning_actions (
  id text primary key, conversation_id text not null references planning_conversations(id) on delete cascade,
  turn_id text not null references planning_turns(id), request_key text not null,
@@ -1151,6 +1158,12 @@ export const MIGRATIONS: string[] = [
    )`,
   `create index if not exists planning_breakouts_project_idx on planning_breakouts (project_id, updated_at desc)`,
   `create index if not exists planning_breakouts_parent_idx on planning_breakouts (parent_conversation_id, updated_at desc)`,
+
+  // The single chat store. Nullable columns without a default are a catalog
+  // change only; the row backfill runs in migrateChatStore.
+  `alter table events add column if not exists chat_surface text`,
+  `alter table events add column if not exists chat_id text`,
+  `alter table events add column if not exists turn_id text`,
 ];
 
 /**

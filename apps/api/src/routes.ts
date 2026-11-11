@@ -819,7 +819,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
         pending.push(msg);
         return;
       }
-      if (msg.kind === "event") {
+      if (msg.kind === "event" || msg.kind === "chat") {
         cursor = Math.max(cursor, msg.seq);
         sendEvent(msg.seq, JSON.stringify(msg));
       } else {
@@ -847,11 +847,13 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     try {
       for (;;) {
         if (closed) return;
-        const backlog = await store.since(cursor, 1000);
+        // Workstream rows replay as `kind: "event"`, other chats as
+        // `kind: "chat"`; both advance the one cursor.
+        const backlog = await store.replaySince(cursor, 1000);
         if (closed) return;
-        for (const event of backlog) {
-          sendEvent(event.seq, JSON.stringify({ kind: "event", seq: event.seq, event }));
-          cursor = event.seq;
+        for (const msg of backlog) {
+          sendEvent(msg.seq, JSON.stringify(msg));
+          cursor = msg.seq;
         }
         if (backlog.length < 1000) break;
         // Give live traffic a chance to drain between pages.
@@ -870,7 +872,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     // Deliver messages that arrived during replay. Events at or before the
     // cursor were already replayed; other message kinds are idempotent hints.
     for (const msg of pending) {
-      if (msg.kind === "event") {
+      if (msg.kind === "event" || msg.kind === "chat") {
         if (msg.seq <= cursor) continue;
         cursor = msg.seq;
         sendEvent(msg.seq, JSON.stringify(msg));
