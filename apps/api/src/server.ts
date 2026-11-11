@@ -38,7 +38,21 @@ process.on("unhandledRejection", (reason) => {
   console.error("[api] unhandled promise rejection:", reason instanceof Error ? reason.stack : reason);
 });
 process.on("uncaughtException", (error) => {
+  const message = error instanceof Error ? error.message : String(error);
   console.error("[api] uncaught exception:", error instanceof Error ? error.stack : error);
+
+  // PGlite aborts inside WASM and reports nothing useful. The two causes worth
+  // naming are memory pressure and a second process over the same files.
+  if (/Aborted\(\)|pglite/i.test(message)) {
+    const memory = process.memoryUsage();
+    console.error(
+      "[api] the embedded database aborted. Common causes: another process using the same data " +
+        "directory, or memory pressure (a large database or large attachments).",
+    );
+    console.error(
+      `[api] rss=${Math.round(memory.rss / 1024 / 1024)}MB heapUsed=${Math.round(memory.heapUsed / 1024 / 1024)}MB`,
+    );
+  }
   process.exit(1);
 });
 

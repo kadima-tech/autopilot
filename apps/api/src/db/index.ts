@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
@@ -37,8 +37,59 @@ function attachHelpers(base: Omit<Db, "one">): Db {
   };
 }
 
+/**
+ * One process per data directory.
+ *
+ * PGlite is a single embedded instance with no cross-process locking. Two
+ * processes over the same files (a stale dev server plus the desktop app, say)
+ * corrupt each other's state, and the failure surfaces as an opaque WASM abort.
+ * Refuse to start instead, and say which process already owns the directory.
+ */
+export async function acquireDataDirLock(dir: string): Promise<() => Promise<void>> {
+  const lockPath = path.join(dir, "autopilot.lock");
+  await mkdir(dir, { recursive: true });
+
+  try {
+    const existing = await readFile(lockPath, "utf8");
+    const pid = Number(existing.trim().split(/\s+/)[0]);
+    if (Number.isFinite(pid) && pid > 0 && pid !== process.pid && isProcessAlive(pid)) {
+      throw new Error(
+        `Another Autopilot process (pid ${pid}) is already using ${dir}. ` +
+          "Two processes over one database corrupt it — stop the other one first.",
+      );
+    }
+  } catch (err) {
+    if (!(err instanceof Error) || !err.message.includes("is already using")) {
+      /* no lock, or an unreadable one: take it */
+    } else {
+      throw err;
+    }
+  }
+
+  await writeFile(lockPath, `${process.pid} ${new Date().toISOString()}\n`, "utf8");
+  return async () => {
+    try {
+      const current = await readFile(lockPath, "utf8");
+      if (Number(current.trim().split(/\s+/)[0]) === process.pid) await unlink(lockPath);
+    } catch {
+      /* already gone */
+    }
+  };
+}
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // EPERM means it exists but belongs to someone else; ESRCH means it is gone.
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
 async function openPglite(dataDir: string): Promise<Db> {
   const dir = path.resolve(dataDir);
+  const releaseLock = await acquireDataDirLock(dir);
   await mkdir(dir, { recursive: true });
   const client = new PGlite(path.join(dir, "pgdata"));
   await client.waitReady;
@@ -76,6 +127,7 @@ async function openPglite(dataDir: string): Promise<Db> {
       }),
     close: async () => {
       await client.close();
+      await releaseLock();
     },
   });
 
