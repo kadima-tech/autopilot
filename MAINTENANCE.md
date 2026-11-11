@@ -29,6 +29,15 @@
 - **Symptom:** after **Update & restart**, the API logged `stopped unexpectedly (signal SIGKILL)`, then `starting: open database` twice, `could not create file "base/5/…": File exists`, `EADDRINUSE`, and finally `RuntimeError: Aborted()`. Rebooting the machine cleared it.
 - **Cause:** the dev supervisor crash-restarted the API it had just stopped on purpose, so two APIs opened one data directory. The old API was always SIGKILLed, because an open `/api/stream` kept `app.close()` from resolving. The data-dir lock let both new processes in. Fixed in PR #144.
 
+### 2026-11-11 — Migrated every chat into the `events` store (S1)
+
+- **What changes at first boot:** `migrateChatStore` copies `planning_events` into `events` in one transaction (verified by count) and renames it to `planning_events_legacy`, then backfills `chat_surface/chat_id/turn_id` on every workstream row in 5000-row ranges. A `schema_markers` row stops the backfill from running again.
+- **Measured on a copy of the live install** (81,109 events, 2,280 planning events, 174 workstreams): planning move 36 ms, backfill 1.2 s, so the first boot's database step went from about 1.0 s to 2.3 s. Later boots spend about 2 ms on it. Workstream projections, snapshot and PM transcript were identical before and after (only `updatedAt` differs). A SIGKILL mid-backfill (34,960 of 81,109 done) resumed on the next boot with the same result. The size of `pgdata` did not change.
+- **Before upgrading:** stop the app with SIGTERM, then copy `.data/pgdata` (for example `cp -Rp .data/pgdata .data/pgdata.pre-chat-store`). To migrate without starting the app, run `pnpm --filter @autopilot/api db:maintenance`; it runs the migration and then reindexes and vacuums.
+- **Verify:** the API logs `[db] chat store: moved N planning event(s)` and `backfilled N workstream event(s)` once. Then `select chat_surface, count(*) from events group by 1` has no `null` row where `workstream_id` is set, and the number of `planning`/`breakout` rows equals `select count(*) from planning_events_legacy`.
+- **Roll back:** stop the app and restore the `pgdata` copy. Events written after the upgrade are lost. An older build would recreate an empty `planning_events`; the next upgrade moves any rows written there.
+- **Follow-up:** drop `planning_events_legacy` in a later release, once one release has run on the store.
+
 ## Recurring Patterns
 
 ### PGlite aborts at boot (`RuntimeError: Aborted()` at `starting: open database`)
