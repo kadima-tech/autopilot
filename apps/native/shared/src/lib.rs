@@ -8,7 +8,8 @@
 //!   the line protocol the shell and a native surface process speak.
 //! - [`theme`]: the workbench colour tokens, checked against `apps/web`.
 //! - [`present`]: pure presentation helpers (labels, timeline rows, diff
-//!   parsing) so native views stay thin and testable without a window.
+//!   parsing, sidebar groups, project filtering) so native views stay thin
+//!   and testable without a window.
 
 pub mod actions;
 pub mod api;

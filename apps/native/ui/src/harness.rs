@@ -1,10 +1,94 @@
-//! Development-only capture of the native window to a PNG.
+//! Development harness for native windows: PNG capture and synthetic input.
 //!
-//! The counterpart of the shell's WKWebView snapshot: macOS lets a process
-//! read its own windows without the Screen Recording permission, so runs can
-//! publish a screenshot of the native view. Used by `--capture <path>`.
+//! Capture is the counterpart of the shell's WKWebView snapshot: macOS lets a
+//! process read its own windows without the Screen Recording permission, so
+//! runs can publish a screenshot of a native view (`--capture <path>`).
+//! [`dispatch`] replays the shell's `test-input` messages through the same
+//! hit-testing, focus and IME paths a user's input takes.
 
-use std::path::Path;
+use autopilot_shared::surface::TestInput;
+use gpui::{App, Context, Window};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Capture the window to `path` after `delay`, then quit if `exit`.
+pub fn capture_after<V: 'static>(
+    path: PathBuf,
+    delay: Duration,
+    exit: bool,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) {
+    cx.spawn_in(window, async move |_, cx| {
+        cx.background_executor().timer(delay).await;
+        let _ = cx.update(|window, cx| {
+            report_capture(window, &path);
+            if exit {
+                cx.quit();
+            }
+        });
+    })
+    .detach();
+}
+
+/// Capture now and log the outcome on stderr.
+pub fn report_capture(window: &Window, path: &Path) {
+    match capture_window(window, path) {
+        Ok(()) => eprintln!("[native] captured {}", path.display()),
+        Err(error) => eprintln!("[native] capture failed: {error}"),
+    }
+}
+
+/// Replay one `test-input` message. Keystrokes go through GPUI's dispatch
+/// (after this update); clicks are real NSEvents sent from a later
+/// main-thread task.
+pub fn dispatch<V: 'static>(input: TestInput, window: &mut Window, cx: &mut Context<V>) {
+    if let TestInput::Click { x, y } = input {
+        match content_view(window) {
+            Ok(view) => cx
+                .spawn(async move |_, cx| {
+                    let (x, y) = (x as f64, y as f64);
+                    let outcome = mouse(view, x, y, MousePhase::Down);
+                    cx.background_executor()
+                        .timer(Duration::from_millis(80))
+                        .await;
+                    if let Err(error) = outcome.and_then(|()| mouse(view, x, y, MousePhase::Up)) {
+                        eprintln!("[native] test click failed: {error}");
+                    }
+                })
+                .detach(),
+            Err(error) => eprintln!("[native] test click failed: {error}"),
+        }
+        return;
+    }
+    window.defer(cx, move |window, cx| type_keys(input, window, cx));
+}
+
+fn type_keys(input: TestInput, window: &mut Window, cx: &mut App) {
+    match input {
+        TestInput::Click { .. } => {}
+        TestInput::Text { text } => {
+            for ch in text.chars() {
+                let key = if ch == ' ' {
+                    "space".to_owned()
+                } else {
+                    ch.to_string()
+                };
+                if let Ok(mut keystroke) = gpui::Keystroke::parse(&key) {
+                    keystroke.key_char = Some(ch.to_string());
+                    window.dispatch_keystroke(keystroke, cx);
+                }
+            }
+        }
+        TestInput::Keys { keys } => {
+            for key in keys.split_whitespace() {
+                if let Ok(keystroke) = gpui::Keystroke::parse(key) {
+                    window.dispatch_keystroke(keystroke, cx);
+                }
+            }
+        }
+    }
+}
 
 #[cfg(target_os = "macos")]
 pub fn capture_window(window: &gpui::Window, path: &Path) -> Result<(), String> {

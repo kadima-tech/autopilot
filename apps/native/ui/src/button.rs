@@ -1,0 +1,161 @@
+//! `.btn`, `.btn.primary` and `.btn.danger`.
+
+use crate::events::ClickHandler;
+use crate::theme::{color, text, theme, ButtonColors};
+use gpui::{div, prelude::*, px, App, ClickEvent, ElementId, FontWeight, SharedString, Window};
+use std::rc::Rc;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ButtonVariant {
+    #[default]
+    Plain,
+    Primary,
+    Danger,
+}
+
+impl ButtonVariant {
+    fn colors(self) -> ButtonColors {
+        let theme = theme();
+        match self {
+            ButtonVariant::Plain => theme.button_plain,
+            ButtonVariant::Primary => theme.button_primary,
+            ButtonVariant::Danger => theme.button_danger,
+        }
+    }
+}
+
+/// The label of a button whose command may be pending: `Approve…`.
+pub fn pending_label(label: &str, pending: bool) -> String {
+    if pending {
+        format!("{label}…")
+    } else {
+        label.to_owned()
+    }
+}
+
+/// A text button.
+///
+/// Disabled and pending buttons keep their shape and dim to 55%, so the layout
+/// does not jump while a command is in flight. A pending button shows its
+/// label with a trailing ellipsis (or [`Button::pending_label`]).
+#[derive(IntoElement)]
+pub struct Button {
+    id: ElementId,
+    label: SharedString,
+    pending_label: Option<SharedString>,
+    variant: ButtonVariant,
+    disabled: bool,
+    pending: bool,
+    explains_when_disabled: bool,
+    on_click: Option<ClickHandler>,
+}
+
+impl Button {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            pending_label: None,
+            variant: ButtonVariant::Plain,
+            disabled: false,
+            pending: false,
+            explains_when_disabled: false,
+            on_click: None,
+        }
+    }
+
+    pub fn variant(mut self, variant: ButtonVariant) -> Self {
+        self.variant = variant;
+        self
+    }
+
+    pub fn primary(self) -> Self {
+        self.variant(ButtonVariant::Primary)
+    }
+
+    pub fn danger(self) -> Self {
+        self.variant(ButtonVariant::Danger)
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// The command this button sent has not answered yet. Implies disabled.
+    pub fn pending(mut self, pending: bool) -> Self {
+        self.pending = pending;
+        self
+    }
+
+    /// The label while pending, when `label…` reads wrong (`Send` → `Sending…`).
+    pub fn pending_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.pending_label = Some(label.into());
+        self
+    }
+
+    /// Keep delivering clicks while disabled, so the handler can say why the
+    /// action is unavailable (the web's explanatory banner).
+    pub fn explains_when_disabled(mut self) -> Self {
+        self.explains_when_disabled = true;
+        self
+    }
+
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for Button {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let colors = self.variant.colors();
+        let enabled = !self.disabled && !self.pending;
+        let label = match (self.pending, self.pending_label) {
+            (true, Some(label)) => label,
+            (true, None) => pending_label(&self.label, true).into(),
+            (false, _) => self.label,
+        };
+        let clickable = enabled || self.explains_when_disabled;
+        div()
+            .id(self.id)
+            .flex_none()
+            .px(px(10.))
+            .py(px(4.))
+            .rounded(theme().radius())
+            .border_1()
+            .border_color(color(colors.border))
+            .bg(color(colors.bg))
+            .text_color(color(colors.fg))
+            .text_size(text::control())
+            .font_weight(if self.variant == ButtonVariant::Primary {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::NORMAL
+            })
+            .when(enabled, |el| {
+                el.cursor_pointer()
+                    .hover(move |el| el.bg(color(colors.hover_bg)))
+                    .active(move |el| el.bg(color(colors.pressed_bg)))
+            })
+            .when(!enabled, |el| el.opacity(0.55))
+            .when_some(self.on_click.filter(|_| clickable), |el, handler| {
+                el.on_click(move |event, window, cx| handler(event, window, cx))
+            })
+            .child(label)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_labels_gain_an_ellipsis() {
+        assert_eq!(pending_label("Approve", true), "Approve…");
+        assert_eq!(pending_label("Approve", false), "Approve");
+    }
+}

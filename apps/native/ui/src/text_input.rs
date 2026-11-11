@@ -2,10 +2,10 @@
 //! `examples/input.rs`: IME through `EntityInputHandler`, grapheme-aware
 //! editing, selection, clipboard, and horizontal scrolling to the cursor.
 
-use autopilot_shared::theme::DARK;
+use crate::theme::{color, theme};
 use gpui::{
-    actions, div, fill, point, prelude::*, px, relative, rgb, size, App, Bounds, ClipboardItem,
-    Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter,
+    actions, div, fill, point, prelude::*, px, relative, size, App, Bounds, ClipboardItem, Context,
+    CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter,
     FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style,
     TextRun, UTF16Selection, UnderlineStyle, Window,
@@ -106,8 +106,14 @@ impl TextInput {
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
-        self.content = SharedString::default();
-        self.selected_range = 0..0;
+        self.set_text("", cx);
+    }
+
+    /// Replace the content and put the cursor at its end.
+    pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.content = text.into();
+        let end = self.content.len();
+        self.selected_range = end..end;
         self.selection_reversed = false;
         self.marked_range = None;
         self.scroll_x = px(0.);
@@ -489,7 +495,7 @@ impl Element for TextElement {
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), rgb(DARK.faint).into())
+            (input.placeholder.clone(), color(theme().base.faint).into())
         } else {
             (content, style.color)
         };
@@ -555,7 +561,7 @@ impl Element for TextElement {
                         point(left + cursor_x, bounds.top()),
                         size(px(1.5), bounds.bottom() - bounds.top()),
                     ),
-                    rgb(DARK.accent),
+                    color(theme().base.accent),
                 )),
             )
         } else {
@@ -565,7 +571,7 @@ impl Element for TextElement {
                         point(left + line.x_for_index(selected_range.start), bounds.top()),
                         point(left + line.x_for_index(selected_range.end), bounds.bottom()),
                     ),
-                    rgb(DARK.accent_dim),
+                    color(theme().base.accent_dim),
                 )),
                 None,
             )
@@ -648,10 +654,14 @@ impl Render for TextInput {
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .px(px(10.))
             .py(px(7.))
-            .rounded(px(DARK.radius_px))
+            .rounded(theme().radius())
             .border_1()
-            .border_color(rgb(if focused { DARK.accent_dim } else { DARK.line }))
-            .bg(rgb(DARK.panel_2))
+            .border_color(color(if focused {
+                theme().base.accent_dim
+            } else {
+                theme().base.line
+            }))
+            .bg(color(theme().base.panel_2))
             .line_height(px(18.))
             .text_size(px(13.))
             .child(TextElement { input: cx.entity() })

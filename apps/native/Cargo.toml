@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["shared", "engineering"]
+members = ["shared", "ui", "engineering"]
 
 [workspace.package]
 edition = "2021"
