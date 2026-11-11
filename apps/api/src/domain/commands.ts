@@ -13,9 +13,7 @@ import {
   PlanningSettingsSchema,
   changeRequestNumber,
   changeRequestReadiness,
-  projectAllowsHarness,
   projectHarnessAccount,
-  projectHarnessModel,
   projectHarnessPolicy,
   refinementTicketObjective,
   type AttachmentRef,
@@ -32,7 +30,7 @@ import type { CommandPayload, CommandPayloadInput } from "@autopilot/contracts/c
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { AppUpdater } from "./app-update";
-import { saveAppSettings } from "./app-settings";
+import { loadHarnessFallbackOrder, saveAppSettings } from "./app-settings";
 import {
   attachmentRefs,
   insertAttachments,
@@ -50,11 +48,13 @@ import { approvalGatesRun, continuationRequiresApproval, requiresExecutionApprov
 import { resolveChangeRequest, type ChangeRequestSource } from "./change-request";
 import { createProfile, deleteProfile, importProfile, listProfiles, profilePayload, updateSettings } from "./harness-profiles";
 import {
-  catalogForAdapter,
-  catalogsFromRuntimes,
-  defaultModelFor,
-  validateModelChoice,
-} from "./model-selection";
+  harnessAvailability,
+  resolveHarness,
+  resolveHarnessAccount,
+  type HarnessRequest,
+  type HarnessResolutionResult,
+} from "./chat/harness-resolver";
+import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { newId } from "./ids";
 import { decideIntegration } from "./integration";
 import {
@@ -807,144 +807,41 @@ export class CommandService {
       harnessModels: {},
     },
   ): Promise<{ adapter: string; model: string; reason: string } | { error: string }> {
+    const resolved = await this.routeTurn({ adapter: requestedAdapter, model: requestedModel }, policy);
+    if ("error" in resolved) return resolved;
+    return { adapter: resolved.adapter, model: resolved.model ?? "", reason: resolved.reason };
+  }
+
+  private async routeTurn(request: HarnessRequest, policy: ProjectHarnessPolicy): Promise<HarnessResolutionResult> {
     const runtimes = await this.db.rows<Row>(
       `select name, capabilities from runtimes where status = 'online' order by last_seen desc`,
     );
+    return resolveHarness(
+      withFallbackOrder(HARNESS_SPECS.workstream, await loadHarnessFallbackOrder(this.db)),
+      policy,
+      request,
+      harnessAvailability(runtimes),
+    );
+  }
 
-    const ready = new Map<string, { runtimeName: string; models: string[] }>();
-    // Harness reports, keyed by harness id *and* adapter id, so a request for
-    // either name gets an accurate explanation.
-    const reported = new Map<string, { status: string; detail: string; hasAdapter: boolean }>();
-    for (const runtime of runtimes) {
-      const caps = (typeof runtime.capabilities === "string"
-        ? JSON.parse(runtime.capabilities)
-        : runtime.capabilities) ?? {};
-      const models: string[] = Array.isArray(caps.models) ? caps.models : [];
-      for (const adapter of Array.isArray(caps.adapters) ? caps.adapters : []) {
-        if (adapter === "scripted") continue;
-        if (!ready.has(adapter)) ready.set(adapter, { runtimeName: runtime.name, models });
-      }
-      for (const harness of Array.isArray(caps.harnesses) ? caps.harnesses : []) {
-        if (!harness?.id) continue;
-        const entry = {
-          status: String(harness.status ?? "missing"),
-          detail: String(harness.detail ?? ""),
-          hasAdapter: Boolean(harness.adapter),
-        };
-        reported.set(harness.id, entry);
-        if (harness.adapter) reported.set(harness.adapter, entry);
-      }
-    }
-
-    const catalogs = catalogsFromRuntimes(runtimes);
-    const catalogFor = (adapter: string) => catalogForAdapter(catalogs, adapter);
-
-    /**
-     * Resolve the model alongside the harness.
-     *
-     * A saved project model is an explicit choice and wins over any default.
-     * A model passed by the caller for this one task wins over the project
-     * choice. When neither exists, the harness's own reported default is used;
-     * it is recorded on the run, never hidden behind "unset".
-     */
-    const resolveModel = (
-      adapter: string,
-      explicit: string,
-      source: "request" | "project",
-    ): { model: string } | { error: string } => {
-      const runCatalog = catalogFor(adapter);
-      const validation = validateModelChoice(adapter, explicit, runCatalog);
-      if (!validation.ok) {
-        return {
-          error:
-            `${source === "project" ? "The model saved for this project" : "The requested model"} ` +
-            `cannot be used: ${validation.error}. Choose a supported model in the harness settings.`,
-        };
-      }
-      if (validation.choice) return { model: validation.choice.model };
-      return { model: defaultModelFor(adapter, runCatalog) };
-    };
-
-    const savedModel = (adapter: string): string => projectHarnessModel(policy, adapter) ?? "";
-
-    if (requestedAdapter) {
-      if (requestedAdapter === "scripted") {
-        return { adapter: "scripted", model: requestedModel ?? "scripted/deterministic", reason: "explicitly requested adapter" };
-      }
-      if (!projectAllowsHarness(policy, requestedAdapter)) {
-        const allowed = policy.allowedHarnesses ?? [];
-        return {
-          error: allowed.length
-            ? `"${requestedAdapter}" is not assigned to this project (allowed: ${allowed.join(", ")})`
-            : `"${requestedAdapter}" is not assigned to this project; choose a harness in its Harnesses tab`,
-        };
-      }
-      const target = ready.get(requestedAdapter);
-      if (!target) {
-        const seen = reported.get(requestedAdapter);
-        const available = Array.from(ready.keys());
-        const suffix = available.length ? ` (available: ${available.join(", ")})` : "";
-        if (seen?.status === "broken") {
-          return { error: `"${requestedAdapter}" is installed but unusable: ${seen.detail}` };
-        }
-        if (seen?.status === "ready" && !seen.hasAdapter) {
-          return { error: `"${requestedAdapter}" is detected on a runtime, but no adapter drives it yet${suffix}` };
-        }
-        return { error: `"${requestedAdapter}" is not installed on any online runtime${suffix}` };
-      }
-      const explicit = requestedModel ?? savedModel(requestedAdapter);
-      const model = resolveModel(requestedAdapter, explicit, requestedModel ? "request" : "project");
-      if ("error" in model) return model;
-      return {
-        adapter: requestedAdapter,
-        model: model.model,
-        reason: `requested adapter, detected on ${target.runtimeName}`,
-      };
-    }
-
-    // A project can pin the harness auto-routing starts with. If that harness
-    // is offline, fall through to another allowed one instead of failing every
-    // task: the project default is a preference, not a hard gate.
-    const defaultHarness = policy.defaultHarness;
-    if (defaultHarness && projectAllowsHarness(policy, defaultHarness) && defaultHarness !== "scripted") {
-      const target = ready.get(defaultHarness);
-      if (target) {
-        const model = resolveModel(defaultHarness, savedModel(defaultHarness), "project");
-        if ("error" in model) return model;
-        return {
-          adapter: defaultHarness,
-          model: model.model,
-          reason: `project default harness, detected on ${target.runtimeName}`,
-        };
-      }
-    }
-
-    const candidates = Array.from(ready.entries()).filter(([adapter]) => projectAllowsHarness(policy, adapter));
-    const [firstAdapter, firstTarget] = candidates[0] ?? [];
-    if (firstAdapter && firstTarget) {
-      // Prefer a harness over the platform's own test double.
-      const preferred = ready.has("opencode") && projectAllowsHarness(policy, "opencode") ? "opencode" : firstAdapter;
-      const target = ready.get(preferred) ?? firstTarget;
-      const model = resolveModel(preferred, savedModel(preferred), "project");
-      if ("error" in model) return model;
-      return {
-        adapter: preferred,
-        model: model.model,
-        reason: `auto-routed to ${policy.allowedHarnesses === null ? "detected" : "allowed"} harness on ${target.runtimeName}`,
-      };
-    }
-
-    // With an explicit assignment an empty/offline fleet is a configuration
-    // problem, not a reason to quietly run the deterministic test double.
-    if (policy.allowedHarnesses !== null) {
-      return {
-        error: policy.allowedHarnesses.length
-          ? `None of this project's assigned harnesses (${policy.allowedHarnesses.join(", ")}) is available on an online runtime`
-          : "This project has no harness assigned; choose one in its Harnesses tab before creating a task",
-      };
-    }
-
-    return { adapter: "scripted", model: "scripted/deterministic", reason: "no harness detected; using scripted adapter" };
+  /**
+   * OpenShell is a machine capability, not a harness: fail closed so a profile
+   * that asks for a sandbox does not queue a run that can only die at the
+   * worker with "gateway unavailable".
+   */
+  private async sandboxUnavailable(): Promise<string | null> {
+    const runtimes = await this.db.rows<Row>(
+      `select capabilities from runtimes where status = 'online'`,
+    );
+    const hasSandbox = runtimes.some((runtime) => {
+      const caps = (typeof runtime.capabilities === "string" ? JSON.parse(runtime.capabilities) : runtime.capabilities) ?? {};
+      return caps.sandbox?.status === "ready";
+    });
+    return hasSandbox
+      ? null
+      : "This profile requests an OpenShell sandbox, but no online runtime reports a usable OpenShell gateway. " +
+          "Install it from the harness panel's OpenShell row (or run NVIDIA's installer and confirm " +
+          "`openshell status` succeeds), or turn the setting off.";
   }
 
   private async createTask(payload: CommandPayloadInput<"task.create">, actorId: string): Promise<CommandResult> {
@@ -1035,53 +932,20 @@ export class CommandService {
     // assigned one for the routed harness) is applied, so every task for the
     // project uses the subscription the user allocated to it rather than
     // whatever happens to be signed in ambiently.
-    const projectProfileId = projectHarnessAccount(harnessPolicy, adapter);
-    const requestedProfileId = payload.profileId || projectProfileId;
-    let profileId: string | null = null;
-    let sandboxRequested = false;
-    if (requestedProfileId) {
-      const profile = await profilePayload(this.db, requestedProfileId);
-      if (!profile) {
-        return {
-          ok: false,
-          error: payload.profileId
-            ? "Unknown harness profile"
-            : `The account this project assigns to "${adapter}" no longer exists. Choose another account in the project's Harnesses tab.`,
-        };
-      }
-      if (profile.harnessId !== adapter) {
-        return {
-          ok: false,
-          error: payload.profileId
-            ? `Profile belongs to "${profile.harnessId}" but this task routes to "${adapter}"`
-            : `The account this project assigns to "${adapter}" belongs to "${profile.harnessId}". Update the project's Harnesses tab.`,
-        };
-      }
-      profileId = requestedProfileId;
-      sandboxRequested = profile.settings?.openshell === true || String(profile.settings?.openshell ?? "") === "true";
-    }
+    const account = await resolveHarnessAccount(
+      HARNESS_SPECS.workstream,
+      {
+        adapter,
+        explicitProfileId: payload.profileId,
+        projectProfileId: projectHarnessAccount(harnessPolicy, adapter),
+      },
+      (id) => profilePayload(this.db, id),
+    );
+    if ("error" in account) return { ok: false, error: account.error };
+    const { profileId, sandboxRequested } = account;
 
-    // OpenShell is a machine capability, not a harness: fail closed here so a
-    // profile that asks for a sandbox does not queue a run that can only die at
-    // the worker with "gateway unavailable".
-    if (sandboxRequested) {
-      const runtimes = await this.db.rows<Row>(
-        `select capabilities from runtimes where status = 'online'`,
-      );
-      const hasSandbox = runtimes.some((runtime) => {
-        const caps = (typeof runtime.capabilities === "string" ? JSON.parse(runtime.capabilities) : runtime.capabilities) ?? {};
-        return caps.sandbox?.status === "ready";
-      });
-      if (!hasSandbox) {
-        return {
-          ok: false,
-          error:
-            "This profile requests an OpenShell sandbox, but no online runtime reports a usable OpenShell gateway. " +
-            "Install it from the harness panel's OpenShell row (or run NVIDIA's installer and confirm " +
-            "`openshell status` succeeds), or turn the setting off.",
-        };
-      }
-    }
+    const sandboxError = sandboxRequested ? await this.sandboxUnavailable() : null;
+    if (sandboxError) return { ok: false, error: sandboxError };
 
     if (repoPath) {
       // "Start from the latest main" has to be enforced here, not only promised
@@ -1553,11 +1417,34 @@ export class CommandService {
     const runId = newId("run");
     // An imported Conductor session has no Autopilot run yet; inherit its
     // harness and model so a follow-up picks up where Conductor left off.
-    const adapter = previous?.adapter ?? imported?.adapter ?? "scripted";
-    const model =
-      previous?.model ??
-      imported?.model ??
-      (adapter === "scripted" ? "scripted/deterministic" : `${adapter}/default`);
+    // A follow-up keeps the previous harness only while the project still
+    // allows it; otherwise it is routed like a new task and says why.
+    const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [ws.project_id]);
+    const policy = projectHarnessPolicy(parseJson(project?.configuration));
+    const routing = await this.routeTurn(
+      {
+        previous: {
+          adapter: previous?.adapter ?? imported?.adapter ?? null,
+          model: previous?.model ?? imported?.model ?? null,
+        },
+      },
+      policy,
+    );
+    if ("error" in routing) return { ok: false, error: routing.error };
+    const { adapter } = routing;
+    const model = routing.model ?? "";
+    let profileId: string | null = previous?.profile_id ?? null;
+    if (routing.notice) {
+      const account = await resolveHarnessAccount(
+        HARNESS_SPECS.workstream,
+        { adapter, projectProfileId: projectHarnessAccount(policy, adapter) },
+        (id) => profilePayload(this.db, id),
+      );
+      if ("error" in account) return { ok: false, error: account.error };
+      const sandboxError = account.sandboxRequested ? await this.sandboxUnavailable() : null;
+      if (sandboxError) return { ok: false, error: sandboxError };
+      profileId = account.profileId;
+    }
     // A follow-up is still work on the same risky branch: inherit the gate so a
     // steering message cannot turn a high-risk task into an ungated run.
     const risk = previousTask?.risk ?? "low";
@@ -1576,7 +1463,12 @@ export class CommandService {
           text,
           risk,
           requiresApproval,
-          JSON.stringify({ adapter, model, policy: "continuation", reasons: ["follow-up message"] }),
+          JSON.stringify({
+            adapter,
+            model,
+            policy: "continuation",
+            reasons: routing.notice ? ["follow-up message", routing.notice] : ["follow-up message"],
+          }),
         ],
       );
       await tx.rows(
@@ -1590,7 +1482,7 @@ export class CommandService {
           mode,
           adapter,
           model,
-          previous?.profile_id ?? null,
+          profileId,
         ],
       );
       if (attachments.length) {
@@ -1611,6 +1503,7 @@ export class CommandService {
         payload: { taskId, title, objective: text, risk, requiresApproval, attachments: [] },
       },
     ];
+    if (routing.notice) events.push({ type: "run.progress", payload: { runId, message: routing.notice } });
     if (requiresApproval) {
       events.push(
         await this.requestExecutionApproval({

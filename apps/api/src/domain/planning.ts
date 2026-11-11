@@ -1,19 +1,16 @@
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
-import { BreakoutOpenSchema, BreakoutReturnSchema, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, projectHarnessModel, projectAllowsHarness, withDesignDecision, wrapPlanningContext, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type PlanningBreakout, type ControlToWorker, type NoteRefinementSession, type WorkerToControl } from "@autopilot/contracts";
+import { BreakoutOpenSchema, BreakoutReturnSchema, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, projectAllowsHarness, withDesignDecision, wrapPlanningContext, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type PlanningBreakout, type ControlToWorker, type NoteRefinementSession, type WorkerToControl } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { CommandService } from "./commands";
 import type { EventStore } from "./store";
 import { newId } from "./ids";
 import { profilePayload } from "./harness-profiles";
-import {
-  catalogForAdapter,
-  catalogsFromRuntimes,
-  defaultModelFor,
-  validateModelChoice,
-} from "./model-selection";
+import { harnessAvailability, resolveHarness, resolveHarnessAccount } from "./chat/harness-resolver";
+import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
+import { loadHarnessFallbackOrder } from "./app-settings";
 import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
 import { getProjectNoteView, listProjectNoteViews } from "./project-notes";
 import {
@@ -569,44 +566,19 @@ export class PlanningService {
     const config = await this.settings(c.project_id);
     const project = await this.db.one<Row>(`select configuration from projects where id=$1`,[c.project_id]);
     const policy = projectHarnessPolicy(object(project!.configuration));
-    const runtimes = await this.db.rows<Row>(`select capabilities from runtimes where status='online' order by last_seen desc`);
-    const allowed = runtimes.flatMap(r => object(r.capabilities).adapters ?? []).filter((a: string) => a !== "scripted" && projectAllowsHarness(policy,a));
+    const runtimes = await this.db.rows<Row>(`select name,capabilities from runtimes where status='online' order by last_seen desc`);
     // A per-turn harness wins over the project setting. An explicitly chosen
     // harness must be usable; silently routing it elsewhere would make the
     // failed-model retry a lie.
-    const configured = config.adapter;
-    let adapter: string | null = null;
-    if (body.adapter) {
-      if (!allowed.includes(body.adapter)) throw new Error(`The chosen PM harness (${body.adapter}) is not available on an online runtime or is not allowed by this project.`);
-      adapter = body.adapter;
-    } else if (configured) {
-      if (!allowed.includes(configured)) throw new Error(`The configured PM harness (${configured}) is not available on an online runtime.`);
-      adapter = configured;
-    } else if (policy.defaultHarness && allowed.includes(policy.defaultHarness)) {
-      adapter = policy.defaultHarness;
-    } else {
-      adapter = ["codex","claude","opencode","dsh","grok","antigravity"].find(a=>allowed.includes(a)) ?? allowed[0] ?? null;
-    }
-    if (!adapter) throw new Error("No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.");
-    const catalogs = catalogsFromRuntimes(runtimes);
-    const catalog = catalogForAdapter(catalogs, adapter);
-    // A saved model belongs to the harness it was saved for. When the user
-    // swaps harness for this turn, ignore a model saved for another provider
-    // instead of handing it over.
-    const configuredModel =
-      config.model && (!configured || configured === adapter)
-        ? config.model
-        : projectHarnessModel(policy, adapter);
-    const requested = body.model ?? configuredModel ?? "";
-    const validation = validateModelChoice(adapter, requested, catalog);
-    if (!validation.ok) {
-      throw new Error(
-        body.model
-          ? `The chosen PM model cannot be used: ${validation.error}`
-          : `The model saved for this project's PM harness is no longer supported: ${validation.error}. Update it in Project manager settings.`,
-      );
-    }
-    const model = validation.choice?.model ?? defaultModelFor(adapter, catalog);
+    const resolved = resolveHarness(
+      withFallbackOrder(HARNESS_SPECS.planning, await loadHarnessFallbackOrder(this.db)),
+      policy,
+      { adapter: body.adapter, model: body.model, surface: { adapter: config.adapter, model: config.model } },
+      harnessAvailability(runtimes),
+    );
+    if ("error" in resolved) throw new Error(resolved.error);
+    const { adapter } = resolved;
+    const model = resolved.model ?? "";
     const turnId = newId("pturn");
     let queuedId = turnId;
     await this.db.tx(async db => {
@@ -650,10 +622,9 @@ export class PlanningService {
         const projectRow=await this.db.one<Row>(`select configuration from projects where id=$1`,[t.project_id]);
         const policy=projectHarnessPolicy(object(projectRow?.configuration));
         if(!projectAllowsHarness(policy,t.adapter))throw new Error("The queued PM harness is no longer allowed by this project.");
-        const account=projectHarnessAccount(policy,t.adapter);
-        const profile=account?await profilePayload(this.db,account):null;
-        if(account&&(!profile||profile.harnessId!==t.adapter))throw new Error("The project's PM harness account is missing or belongs to another harness. Update the project's Harnesses settings.");
-        if(profile?.settings.openshell===true||profile?.settings.openshell==="true")throw new Error("PM conversations currently require a native harness account; the selected account requires OpenShell. Choose a native account in the project's Harnesses settings.");
+        const account=await resolveHarnessAccount(HARNESS_SPECS.planning,{adapter:t.adapter,projectProfileId:projectHarnessAccount(policy,t.adapter)},id=>profilePayload(this.db,id));
+        if("error" in account)throw new Error(account.error);
+        const {profile}=account;
         const snapshot = await this.context(t.project_id);
         const transcript = await this.db.rows<Row>(`select type,payload from (select seq,type,payload from planning_events where conversation_id=$1 and type in ('user.message','agent.message','action.proposed','action.result') order by seq desc limit 80) e order by seq`,[c.id]);
         const breakout = c.kind === "breakout" ? await this.breakoutForConversation(String(c.id)) : null;
