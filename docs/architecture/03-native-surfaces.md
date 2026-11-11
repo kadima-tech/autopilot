@@ -98,6 +98,30 @@ Tauri v2 only lets a remote origin call app commands that are declared in
 (loopback origins only). Before this change no bridge command was declared,
 so even `renderer_ready` was rejected (`renderer_ready not allowed`).
 
+### Remote control planes
+
+With `AUTOPILOT_REMOTE_URL` the shell starts no backend; both the webview
+and the native surface talk to that origin.
+
+- **Transport.** `autopilot-shared` uses `ureq` with rustls and the OS trust
+  store (`tls` + `native-certs`), so `https://` works, including a private CA
+  the keychain trusts.
+- **Token.** The shell resolves `AUTOPILOT_API_TOKEN` (or
+  `AUTOPILOT_API_TOKEN_FILE`) once (`src/remote.rs`) and passes it to the
+  surface in the child's environment, never in argv, which `ps` shows to
+  every user. The surface reads it and then removes it from its own
+  environment, so helpers it spawns (the browser opener) do not inherit it.
+  Every request, the `/api/stream` SSE feed included, sends
+  `Authorization: Bearer <token>`. A 401 shows up as "the control plane
+  requires a token" or "rejected the token" instead of a generic HTTP error.
+- **Bridge permissions.** `capabilities/default.json` grants the bridge
+  commands to `http://127.0.0.1:*` and `http://localhost:*` only. For any
+  other workbench origin, `remote::grant_bridge` adds a `remote-workbench`
+  capability at runtime (`Manager::add_capability`). It uses the same
+  permission list, a test keeps that list in step with the JSON, and it is
+  scoped to exactly that origin (scheme, host and port) on the `main` window.
+  It does this before the first navigation.
+
 The web app asks the bridge (`surfaces()`, `onSurfaces`). When engineering is
 native, the workspace area shows a hand-off notice and forwards the current
 selection with `navigate()`. When the shell forces web (`autopilot:navigate`,

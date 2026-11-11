@@ -13,7 +13,9 @@ use autopilot_shared::present::{
     self, merge_events, parse_patch, timeline, DiffLineKind, ParsedDiff, RowKind, TimelineRow, Tone,
 };
 use autopilot_shared::stream::{self, LiveStream, LiveUpdate, StreamMessage};
-use autopilot_shared::surface::{Implementation, Route, Screen, ShellToSurface, SurfaceToShell};
+use autopilot_shared::surface::{
+    Implementation, Route, Screen, ShellToSurface, SurfaceToShell, ViewState,
+};
 use autopilot_shared::theme::{self, DARK, MONO_FONT, UI_FONT};
 use futures::channel::mpsc::{unbounded, UnboundedSender};
 use futures::StreamExt;
@@ -45,10 +47,12 @@ const MAX_ANSWER_CHARS: usize = 6000;
 
 pub struct Options {
     pub api: String,
+    pub token: Option<String>,
     pub workstream: Option<String>,
     pub hosted: bool,
     pub capture: Option<(PathBuf, Duration, bool)>,
-    pub show_changes: bool,
+    pub show_changes: Option<bool>,
+    pub state: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,6 +116,7 @@ enum Inbound {
 pub struct EngineeringView {
     client: ApiClient,
     hosted: bool,
+    state_path: Option<PathBuf>,
     workstreams: Vec<Workstream>,
     projects: HashMap<String, String>,
     loaded: bool,
@@ -183,17 +188,26 @@ impl EngineeringView {
             .detach();
         }
 
+        let saved = options
+            .state
+            .as_deref()
+            .map(ViewState::load)
+            .unwrap_or_default();
+        let show_changes = options
+            .show_changes
+            .unwrap_or(saved.tab.as_deref() == Some("changes"));
         let mut view = Self {
-            client: ApiClient::new(options.api),
+            client: ApiClient::new(options.api).with_token(options.token),
             hosted: options.hosted,
+            state_path: options.state,
             workstreams: Vec::new(),
             projects: HashMap::new(),
             loaded: false,
             load_error: None,
             selected: None,
-            pending_selection: options.workstream,
+            pending_selection: options.workstream.or(saved.workstream_id),
             detail: None,
-            tab: if options.show_changes {
+            tab: if show_changes {
                 Tab::Changes
             } else {
                 Tab::Activity
@@ -329,7 +343,27 @@ impl EngineeringView {
         if self.tab == Tab::Changes {
             self.load_diff(cx);
         }
+        self.save_state();
         cx.notify();
+    }
+
+    fn save_state(&self) {
+        let Some(path) = &self.state_path else {
+            return;
+        };
+        let state = ViewState {
+            workstream_id: self.selected.clone(),
+            tab: Some(
+                match self.tab {
+                    Tab::Activity => "activity",
+                    Tab::Changes => "changes",
+                }
+                .to_owned(),
+            ),
+        };
+        if let Err(error) = state.save(path) {
+            eprintln!("[native] could not save {}: {error}", path.display());
+        }
     }
 
     fn load_events(&mut self, id: String, before: Option<i64>, cx: &mut Context<Self>) {
@@ -521,6 +555,7 @@ impl EngineeringView {
 
     fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.tab = tab;
+        self.save_state();
         if tab == Tab::Changes {
             let needs = self.detail.as_ref().is_some_and(|d| {
                 matches!(d.diff, DiffState::Idle | DiffState::Failed(_)) || d.diff_stale

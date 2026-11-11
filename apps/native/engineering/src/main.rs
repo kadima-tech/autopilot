@@ -6,11 +6,14 @@
 //! `autopilot_shared::surface`); it can also run standalone against any API:
 //!
 //!   autopilot-engineering --api http://127.0.0.1:3001 [--workstream <id>]
+//!
+//! A control plane that requires a token reads it from `AUTOPILOT_API_TOKEN`.
 
 mod capture;
 mod ipc;
 mod view;
 
+use autopilot_shared::api::API_TOKEN_ENV;
 use autopilot_shared::surface::{Screen, SurfaceToShell};
 use gpui::{
     point, px, size, App, AppContext, Application, Bounds, KeyBinding, Menu, MenuItem,
@@ -26,7 +29,7 @@ gpui::actions!(app, [Quit, CloseWindow]);
 
 const USAGE: &str =
     "usage: autopilot-engineering [--api URL] [--workstream ID] [--ipc] [--tab activity|changes] \
-[--capture PATH [--capture-delay-ms N] [--exit-after-capture]]";
+[--state PATH] [--capture PATH [--capture-delay-ms N] [--exit-after-capture]]";
 
 fn parse_args() -> Result<Options, String> {
     let mut api =
@@ -36,7 +39,8 @@ fn parse_args() -> Result<Options, String> {
     let mut capture: Option<PathBuf> = None;
     let mut delay = Duration::from_secs(5);
     let mut exit_after_capture = false;
-    let mut show_changes = false;
+    let mut show_changes = None;
+    let mut state = None;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -54,17 +58,24 @@ fn parse_args() -> Result<Options, String> {
                 delay = Duration::from_millis(ms.parse().map_err(|_| format!("bad delay {ms}"))?);
             }
             "--exit-after-capture" => exit_after_capture = true,
-            "--tab" => show_changes = value("--tab")? == "changes",
+            "--tab" => show_changes = Some(value("--tab")? == "changes"),
+            "--state" => state = Some(PathBuf::from(value("--state")?)),
             "-h" | "--help" => return Err(USAGE.to_owned()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
+    // Dropped from the environment so a spawned helper (the browser opener)
+    // does not inherit the operator token.
+    let token = std::env::var(API_TOKEN_ENV).ok();
+    std::env::remove_var(API_TOKEN_ENV);
     Ok(Options {
         api,
+        token,
         workstream,
         hosted,
         capture: capture.map(|path| (path, delay, exit_after_capture)),
         show_changes,
+        state,
     })
 }
 

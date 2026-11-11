@@ -22,6 +22,14 @@ pub fn opt_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<S
     })
 }
 
+/// Distinguishes an explicit `null` (`Some(None)`) from a missing field
+/// (`None`, via `#[serde(default)]`).
+pub fn present_opt_string<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Ok(Some(opt_string(deserializer)?))
+}
+
 pub fn number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
     Ok(match Value::deserialize(deserializer)? {
         Value::Number(number) => number

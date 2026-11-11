@@ -244,8 +244,40 @@ pub enum SurfaceToShell {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         implementation: Option<Implementation>,
     },
+    /// Open an http(s) link in the system browser. The shell owns this so a
+    /// surface opens links the same way the webview does.
+    OpenExternal {
+        url: String,
+    },
     /// The user closed the native window; the process exits after sending it.
     Closed,
+}
+
+/// What a native surface restores when it is started without a route: the
+/// shell passes `--state <app config dir>/native-<screen>.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ViewState {
+    pub workstream_id: Option<String>,
+    pub tab: Option<String>,
+}
+
+impl ViewState {
+    pub fn load(path: &std::path::Path) -> Self {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_vec_pretty(self).unwrap_or_default())?;
+        std::fs::rename(tmp, path)
+    }
 }
 
 /// Lines carry this prefix so stray library output on stdout is ignored.
@@ -325,8 +357,32 @@ mod tests {
             implementation: Some(Implementation::Web),
         };
         assert_eq!(decode::<SurfaceToShell>(&encode(&handoff)), Some(handoff));
+        let link = SurfaceToShell::OpenExternal {
+            url: "https://example.com/pr/1".into(),
+        };
+        assert_eq!(
+            encode(&link),
+            r#"@autopilot {"type":"open-external","url":"https://example.com/pr/1"}"#
+        );
+        assert_eq!(decode::<SurfaceToShell>(&encode(&link)), Some(link));
         assert_eq!(decode::<SurfaceToShell>("[gpui] some log line"), None);
         assert_eq!(decode::<SurfaceToShell>(r#"{"type":"closed"}"#), None);
+    }
+
+    #[test]
+    fn view_state_round_trips_and_tolerates_a_missing_or_bad_file() {
+        let dir = std::env::temp_dir().join(format!("ap-view-state-{}", std::process::id()));
+        let path = dir.join("native-engineering.json");
+        assert_eq!(ViewState::load(&path), ViewState::default());
+        let state = ViewState {
+            workstream_id: Some("ws_1".into()),
+            tab: Some("changes".into()),
+        };
+        state.save(&path).expect("save");
+        assert_eq!(ViewState::load(&path), state);
+        std::fs::write(&path, "{not json").expect("write");
+        assert_eq!(ViewState::load(&path), ViewState::default());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

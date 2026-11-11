@@ -5,7 +5,7 @@
 //! reconnect resumes from the last seen seq, so a dropped connection only
 //! costs latency.
 
-use crate::api::{ApiClient, Snapshot, StoredEvent, Workstream};
+use crate::api::{ApiClient, ApiError, Snapshot, StoredEvent, Workstream};
 use serde_json::Value;
 use std::io::{BufRead, BufReader};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -127,7 +127,7 @@ pub fn subscribe(
         .timeout_connect(Duration::from_secs(5))
         .timeout_read(Duration::from_secs(60))
         .build();
-    let base = client.base().to_owned();
+    let client = client.clone();
 
     let handle = thread::Builder::new()
         .name("autopilot-stream".to_owned())
@@ -135,12 +135,18 @@ pub fn subscribe(
             let mut cursor = cursor;
             let mut backoff = Duration::from_millis(500);
             while !stop_flag.load(Ordering::SeqCst) {
-                let url = format!("{base}/api/stream?cursor={cursor}");
-                let outcome = agent
-                    .get(&url)
+                let path = format!("/api/stream?cursor={cursor}");
+                let outcome = client
+                    .request_on(&agent, "GET", &path)
                     .set("Accept", "text/event-stream")
                     .call()
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| match error {
+                        ureq::Error::Status(401, _) => ApiError::Unauthorized {
+                            token_sent: client.has_token(),
+                        }
+                        .to_string(),
+                        error => error.to_string(),
+                    })
                     .and_then(|response| {
                         on_update(LiveUpdate::Connected);
                         backoff = Duration::from_millis(500);

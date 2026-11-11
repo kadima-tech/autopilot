@@ -11,6 +11,7 @@ pub mod backend;
 pub mod bridge;
 pub mod menu;
 pub mod monitor;
+pub mod remote;
 pub mod screenshot;
 pub mod shell;
 pub mod state;
@@ -99,13 +100,9 @@ pub fn run() {
         }
         #[cfg(target_os = "macos")]
         tauri::RunEvent::Reopen {
-            has_visible_windows,
+            has_visible_windows: false,
             ..
-        } => {
-            if !has_visible_windows {
-                shell::show_window(app);
-            }
-        }
+        } => shell::show_window(app),
         _ => {}
     });
 }

@@ -167,12 +167,16 @@ pub fn boot(app: AppHandle) {
                 .map(Backend::api_url)
                 .unwrap_or_else(|| startup.url.clone());
             crate::surfaces::set_api_base(&app, &api_base);
+            let attached = startup.backend.is_none();
             if let Some(backend) = startup.backend {
                 let state = app.state::<AppState>();
                 *lock(&state.backend) = Some(backend);
             }
             if let Some(origin) = origin_of_str(&startup.url) {
                 app.state::<AppState>().allow_origin(origin);
+            }
+            if attached {
+                crate::remote::grant_bridge(&app, &startup.url);
             }
 
             let app_for_ui = app.clone();
@@ -347,7 +351,7 @@ fn start_monitor(app: &AppHandle, base_url: &str) {
         .filter(|value| *value >= 250)
         .unwrap_or(4000);
 
-    let source = HttpSnapshotSource::new(base_url.to_owned(), env::var("AUTOPILOT_API_TOKEN").ok());
+    let source = HttpSnapshotSource::new(base_url.to_owned(), crate::remote::api_token());
     let app_handle = app.clone();
     let poller = spawn_poller(
         source,

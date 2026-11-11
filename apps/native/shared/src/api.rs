@@ -9,6 +9,7 @@ use crate::de;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{Map, Value};
+use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -18,6 +19,10 @@ pub struct Project {
     pub id: String,
     #[serde(deserialize_with = "de::string")]
     pub name: String,
+    #[serde(deserialize_with = "de::flag")]
+    pub has_remote: bool,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub provider: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -67,8 +72,47 @@ pub struct Attention {
     pub detail: String,
     #[serde(deserialize_with = "de::string")]
     pub action: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub approval_id: Option<String>,
     #[serde(deserialize_with = "de::string")]
     pub created_at: String,
+}
+
+/// The forge's view of a linked PR/MR (`ChangeRequestStatus` in contracts).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChangeRequest {
+    #[serde(deserialize_with = "de::string")]
+    pub provider: String,
+    #[serde(deserialize_with = "de::number")]
+    pub number: i64,
+    #[serde(deserialize_with = "de::string")]
+    pub url: String,
+    #[serde(deserialize_with = "de::flag")]
+    pub merged: bool,
+    #[serde(deserialize_with = "de::flag")]
+    pub draft: bool,
+    #[serde(deserialize_with = "de::opt")]
+    pub mergeable: Option<bool>,
+    #[serde(deserialize_with = "de::string")]
+    pub mergeable_state: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProviderCapabilities {
+    #[serde(deserialize_with = "de::flag")]
+    pub change_requests: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Provider {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::flag")]
+    pub available: bool,
+    pub capabilities: ProviderCapabilities,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -141,7 +185,15 @@ pub struct Workstream {
     #[serde(deserialize_with = "de::vec")]
     pub attentions: Vec<Attention>,
     #[serde(deserialize_with = "de::opt")]
-    pub change_request: Option<Value>,
+    pub change_request: Option<ChangeRequest>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub pr_provider: Option<String>,
+    /// `None` when the server did not send the field (older control planes),
+    /// which the web reads as "fall back to the project".
+    #[serde(deserialize_with = "de::present_opt_string")]
+    pub repo_url: Option<Option<String>>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub repo_provider: Option<String>,
     pub stats: Stats,
 }
 
@@ -272,6 +324,10 @@ pub struct Diff {
 pub enum ApiError {
     /// Nothing answered: the control plane is down or the URL is wrong.
     Unreachable(String),
+    /// 401: the control plane wants a token and none (or the wrong one) was sent.
+    Unauthorized {
+        token_sent: bool,
+    },
     Status {
         status: u16,
         message: String,
@@ -283,9 +339,46 @@ impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unreachable(detail) => write!(f, "control plane unreachable: {detail}"),
+            Self::Unauthorized { token_sent: false } => {
+                write!(f, "the control plane requires a token; set {API_TOKEN_ENV}")
+            }
+            Self::Unauthorized { token_sent: true } => {
+                write!(f, "the control plane rejected {API_TOKEN_ENV}")
+            }
             Self::Status { status, message } => write!(f, "HTTP {status}: {message}"),
             Self::Decode(detail) => write!(f, "unexpected response: {detail}"),
         }
+    }
+}
+
+/// The shell hands the operator token to a native surface in this environment
+/// variable, never on the command line.
+pub const API_TOKEN_ENV: &str = "AUTOPILOT_API_TOKEN";
+
+/// The reply of `POST /api/commands`. `result` is command-specific.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct CommandResponse {
+    pub ok: bool,
+    pub result: Option<Value>,
+    pub error: Option<String>,
+}
+
+impl CommandResponse {
+    pub fn result_flag(&self, key: &str) -> bool {
+        self.result
+            .as_ref()
+            .and_then(|result| result.get(key))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+
+    pub fn result_text(&self, key: &str) -> Option<String> {
+        self.result
+            .as_ref()
+            .and_then(|result| result.get(key))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
     }
 }
 
@@ -298,6 +391,7 @@ pub type ApiResult<T> = Result<T, ApiError>;
 pub struct ApiClient {
     base: String,
     agent: ureq::Agent,
+    token: Option<Arc<str>>,
 }
 
 impl ApiClient {
@@ -312,7 +406,17 @@ impl ApiClient {
         Self {
             base,
             agent: ureq::AgentBuilder::new().timeout(timeout).build(),
+            token: None,
         }
+    }
+
+    /// Send `Authorization: Bearer <token>` on every request, the stream included.
+    pub fn with_token(mut self, token: Option<String>) -> Self {
+        self.token = token
+            .map(|token| token.trim().to_owned())
+            .filter(|token| !token.is_empty())
+            .map(Arc::from);
+        self
     }
 
     pub fn base(&self) -> &str {
@@ -323,9 +427,62 @@ impl ApiClient {
         format!("{}{}", self.base, path)
     }
 
+    pub fn has_token(&self) -> bool {
+        self.token.is_some()
+    }
+
+    pub fn authorization(&self) -> Option<String> {
+        self.token.as_ref().map(|token| format!("Bearer {token}"))
+    }
+
+    /// A request with the auth header on `agent`, for callers (the stream)
+    /// that need their own timeouts.
+    pub fn request_on(&self, agent: &ureq::Agent, method: &str, path: &str) -> ureq::Request {
+        let request = agent.request(method, &self.url(path));
+        match self.authorization() {
+            Some(value) => request.set("Authorization", &value),
+            None => request,
+        }
+    }
+
     pub fn get_json<T: DeserializeOwned>(&self, path: &str) -> ApiResult<T> {
-        let response = match self.agent.get(&self.url(path)).call() {
+        self.read(self.request_on(&self.agent, "GET", path).call())
+    }
+
+    /// `POST /api/commands`, the endpoint every web write goes through. A
+    /// command the server refuses with a JSON `error` comes back as `Ok` with
+    /// `ok: false`, so callers show the server's wording.
+    pub fn command(&self, kind: &str, payload: Value) -> ApiResult<CommandResponse> {
+        let body = serde_json::json!({ "type": kind, "payload": payload });
+        let outcome = self
+            .request_on(&self.agent, "POST", "/api/commands")
+            .set("x-idempotency-key", &idempotency_key())
+            .send_json(body);
+        match outcome {
+            Err(ureq::Error::Status(status, response)) if status != 401 => {
+                match response.into_json::<CommandResponse>() {
+                    Ok(body) if body.error.is_some() => Ok(CommandResponse { ok: false, ..body }),
+                    _ => Err(ApiError::Status {
+                        status,
+                        message: "command failed".to_owned(),
+                    }),
+                }
+            }
+            other => self.read(other),
+        }
+    }
+
+    fn read<T: DeserializeOwned>(
+        &self,
+        outcome: Result<ureq::Response, ureq::Error>,
+    ) -> ApiResult<T> {
+        let response = match outcome {
             Ok(response) => response,
+            Err(ureq::Error::Status(401, _)) => {
+                return Err(ApiError::Unauthorized {
+                    token_sent: self.has_token(),
+                })
+            }
             Err(ureq::Error::Status(status, response)) => {
                 let message = response
                     .into_json::<Value>()
@@ -394,6 +551,44 @@ impl ApiClient {
     pub fn run_diff(&self, run_id: &str) -> ApiResult<Diff> {
         self.get_json(&format!("/api/runs/{}/diff", encode(run_id)))
     }
+
+    /// The live forge reading for a workstream's linked PR/MR.
+    pub fn change_request(&self, id: &str) -> ApiResult<Option<ChangeRequest>> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Body {
+            #[serde(deserialize_with = "de::opt")]
+            change: Option<ChangeRequest>,
+        }
+        self.get_json::<Body>(&format!("/api/workstreams/{}/change", encode(id)))
+            .map(|body| body.change)
+    }
+
+    pub fn providers(&self) -> ApiResult<Vec<Provider>> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Body {
+            #[serde(deserialize_with = "de::vec")]
+            providers: Vec<Provider>,
+        }
+        self.get_json::<Body>("/api/providers")
+            .map(|body| body.providers)
+    }
+}
+
+/// Unique per call; the server dedupes a retried command by it.
+fn idempotency_key() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    format!(
+        "native-{}-{nanos:x}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 /// Percent-encode a path segment. Ids are opaque strings from the API.
@@ -484,5 +679,154 @@ mod tests {
     fn an_unreachable_server_is_reported_as_such() {
         let client = ApiClient::with_timeout("http://127.0.0.1:9", Duration::from_millis(300));
         assert!(matches!(client.health(), Err(ApiError::Unreachable(_))));
+    }
+
+    #[test]
+    fn https_is_supported() {
+        let client = ApiClient::with_timeout("https://127.0.0.1:9", Duration::from_millis(300));
+        match client.health() {
+            Err(ApiError::Unreachable(detail)) => {
+                assert!(!detail.to_lowercase().contains("scheme"), "{detail}")
+            }
+            other => panic!("expected a connection error, got {other:?}"),
+        }
+    }
+
+    /// Serves one canned response per connection and hands back each raw request.
+    fn serve(responses: Vec<&'static str>) -> (String, std::sync::mpsc::Receiver<String>) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let base = format!("http://{}", listener.local_addr().expect("addr"));
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for response in responses {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+                let mut request = String::new();
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap_or(0);
+                    }
+                    request.push_str(&line);
+                }
+                let mut body = vec![0; length];
+                let _ = reader.read_exact(&mut body);
+                request.push_str(&String::from_utf8_lossy(&body));
+                let _ = sender.send(request);
+                let (status, body) = response.split_once('|').expect("status|body");
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        (base, receiver)
+    }
+
+    #[test]
+    fn every_request_carries_the_bearer_token() {
+        let (base, requests) = serve(vec!["200 OK|{\"ok\":true}"]);
+        let client = ApiClient::new(base).with_token(Some(" secret-token ".to_owned()));
+        client.health().expect("health");
+        let request = requests.recv().expect("request");
+        assert!(
+            request.contains("Authorization: Bearer secret-token\r\n"),
+            "{request}"
+        );
+    }
+
+    #[test]
+    fn a_blank_token_sends_no_header() {
+        let (base, requests) = serve(vec!["200 OK|{}"]);
+        ApiClient::new(base)
+            .with_token(Some("  ".to_owned()))
+            .health()
+            .expect("health");
+        assert!(!requests.recv().expect("request").contains("Authorization"));
+    }
+
+    #[test]
+    fn a_401_names_the_token() {
+        let (base, _requests) = serve(vec![
+            "401 Unauthorized|{\"error\":\"authentication required\"}",
+            "401 Unauthorized|{\"error\":\"authentication required\"}",
+        ]);
+        let anonymous = ApiClient::new(base.clone());
+        assert_eq!(
+            anonymous.snapshot().unwrap_err(),
+            ApiError::Unauthorized { token_sent: false }
+        );
+        let wrong = ApiClient::new(base).with_token(Some("nope".to_owned()));
+        let error = wrong.snapshot().unwrap_err();
+        assert_eq!(error, ApiError::Unauthorized { token_sent: true });
+        assert!(error.to_string().contains(API_TOKEN_ENV));
+    }
+
+    #[test]
+    fn commands_post_type_and_payload_with_an_idempotency_key() {
+        let (base, requests) = serve(vec!["200 OK|{\"ok\":true,\"result\":{\"queued\":true}}"]);
+        let client = ApiClient::new(base).with_token(Some("t".to_owned()));
+        let response = client
+            .command(
+                "workstream.message",
+                json!({ "workstreamId": "ws_1", "text": "hi" }),
+            )
+            .expect("command");
+        assert!(response.ok);
+        assert!(response.result_flag("queued"));
+        let request = requests.recv().expect("request");
+        assert!(request.starts_with("POST /api/commands "), "{request}");
+        assert!(request.contains("x-idempotency-key: native-"), "{request}");
+        assert!(request.contains("Authorization: Bearer t\r\n"));
+        let body: Value =
+            serde_json::from_str(request.rsplit("\r\n").next().unwrap()).expect("json body");
+        assert_eq!(
+            body,
+            json!({ "type": "workstream.message", "payload": { "workstreamId": "ws_1", "text": "hi" } })
+        );
+    }
+
+    #[test]
+    fn a_refused_command_keeps_the_server_wording() {
+        let (base, _requests) = serve(vec![
+            "400 Bad Request|{\"ok\":false,\"error\":\"run is not active\"}",
+            "500 Internal Server Error|not json",
+        ]);
+        let client = ApiClient::new(base);
+        let refused = client
+            .command("run.cancel", json!({ "runId": "run_1" }))
+            .expect("refusal is a response");
+        assert!(!refused.ok);
+        assert_eq!(refused.error.as_deref(), Some("run is not active"));
+        assert!(matches!(
+            client.command("run.cancel", json!({ "runId": "run_1" })),
+            Err(ApiError::Status { status: 500, .. })
+        ));
+    }
+
+    #[test]
+    fn change_requests_and_repo_fields_parse() {
+        let ws: Workstream = serde_json::from_value(json!({
+            "id": "ws", "repoUrl": null, "prProvider": "gitlab",
+            "changeRequest": { "provider": "gitlab", "number": 4, "url": "u", "state": "opened",
+                "merged": false, "draft": true, "mergeable": null, "mergeableState": "draft" },
+            "attentions": [{ "id": "a", "kind": "approval", "approvalId": "ap_1" }]
+        }))
+        .expect("workstream");
+        assert_eq!(ws.repo_url, Some(None));
+        assert_eq!(ws.attentions[0].approval_id.as_deref(), Some("ap_1"));
+        let change = ws.change_request.expect("change");
+        assert!(change.draft);
+        assert_eq!(change.mergeable, None);
+        let missing: Workstream = serde_json::from_value(json!({ "id": "ws" })).expect("ws");
+        assert_eq!(missing.repo_url, None);
     }
 }

@@ -64,6 +64,14 @@ fn preferences_path(app: &AppHandle) -> Option<PathBuf> {
         .map(|dir| dir.join("surfaces.json"))
 }
 
+/// Where the native engineering view keeps its last selection and tab.
+fn native_state_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|dir| dir.join("native-engineering.json"))
+}
+
 pub fn load(app: &AppHandle) {
     let saved = preferences_path(app)
         .and_then(|path| std::fs::read_to_string(path).ok())
@@ -181,6 +189,14 @@ fn show_native(app: &AppHandle, route: &Route) -> Result<(), String> {
     if let Some(id) = &route.workstream_id {
         command.arg("--workstream").arg(id);
     }
+    if let Some(path) = native_state_path(app) {
+        command.arg("--state").arg(path);
+    }
+    // The environment, not argv: argv is readable by every user via `ps`.
+    match crate::remote::api_token() {
+        Some(token) => command.env(crate::remote::API_TOKEN_ENV, token),
+        None => command.env_remove(crate::remote::API_TOKEN_ENV),
+    };
     let mut child = command
         .spawn()
         .map_err(|error| format!("could not start {}: {error}", binary.display()))?;
@@ -219,6 +235,11 @@ fn handle_message(app: &AppHandle, message: SurfaceToShell) {
             implementation,
         } => {
             navigate(app, route, implementation);
+        }
+        SurfaceToShell::OpenExternal { url } => {
+            if !bridge::open_external_url(&url) {
+                eprintln!("[tauri] refused to open {url} from the native surface");
+            }
         }
         SurfaceToShell::Closed => {
             if let Some(mut process) = lock(&app.state::<AppState>().surfaces.native).take() {
