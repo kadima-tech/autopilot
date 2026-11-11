@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { DesignWorkspace } from "./components/DesignWorkspace";
 import { NewDesignDialog } from "./components/NewDesignDialog";
 import { AttentionChip } from "./components/AttentionChip";
+import { BugReportButton } from "./components/BugReportButton";
 import { CaptureNotice } from "./components/CaptureNotice";
 import { CapturePrompt } from "./components/CapturePrompt";
 import { CaptureResolve } from "./components/CaptureResolve";
@@ -10,6 +11,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { HarnessPanel } from "./components/HarnessPanel";
 import { DetailPane } from "./components/DetailPane";
 import { ImportProjectsDialog } from "./components/ImportProjectsDialog";
+import { NativeSurfaceNotice, useEngineeringSurface } from "./components/NativeSurfaceNotice";
 import { NewTaskDialog } from "./components/NewTaskDialog";
 import { PaneResizer } from "./components/PaneResizer";
 import { ProjectDialog } from "./components/ProjectDialog";
@@ -61,6 +63,7 @@ export function App() {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const bodyWidth = useElementWidth(bodyRef);
+  const engineering = useEngineeringSurface();
 
   // A saved width can be too wide for the current window. Clamp it for display
   // (and for the drag range) without discarding the user's preferred size.
@@ -117,6 +120,9 @@ export function App() {
           break;
         case "show-projects":
           store.set({ view: "projects", projectDetailId: null });
+          break;
+        case "show-design":
+          store.set({ view: "design" });
           break;
         case "attention":
           store.focusAttention();
@@ -305,6 +311,8 @@ export function App() {
         )
       ) : state.view === "projects" ? (
         <ProjectsView state={state} />
+      ) : engineering.native ? (
+        <NativeSurfaceNotice workstreamId={state.selectedId} onUseWeb={engineering.useWebHere} />
       ) : (
         <div
           className="body"
@@ -362,6 +370,7 @@ export function App() {
         </span>
         <span>{visible.length} workstream{visible.length === 1 ? "" : "s"}</span>
         <span className="kbd">⌘K</span>
+        <BugReportButton state={state} />
         <UpdateChip />
       </footer>
 

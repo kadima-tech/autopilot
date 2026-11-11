@@ -1,6 +1,8 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { installClientErrorCapture } from "./lib/clientErrors";
+import { installAuthRedirect } from "./lib/auth";
 import { installClipboardShortcuts } from "./lib/clipboard";
 import { store } from "./lib/store";
 import "./styles.css";
@@ -9,6 +11,8 @@ import "./styles.css";
 // fallback. Installing it before the first render means no early keystroke can
 // fall through the crack while React is still mounting.
 installClipboardShortcuts();
+installClientErrorCapture();
+installAuthRedirect();
 
 /**
  * Watch for main-thread stalls.

@@ -28,6 +28,7 @@ import {
   type ProjectTaskStatus,
   type RepositoryInput,
 } from "@autopilot/contracts";
+import type { CommandPayload, CommandPayloadInput } from "@autopilot/contracts/command-payload";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { AppUpdater } from "./app-update";
@@ -946,7 +947,7 @@ export class CommandService {
     return { adapter: "scripted", model: "scripted/deterministic", reason: "no harness detected; using scripted adapter" };
   }
 
-  private async createTask(payload: Record<string, any>, actorId: string): Promise<CommandResult> {
+  private async createTask(payload: CommandPayloadInput<"task.create">, actorId: string): Promise<CommandResult> {
     let projectId = String(payload.projectId);
     let title = String(payload.title ?? "");
     let objective = String(payload.objective ?? "");
@@ -1356,7 +1357,7 @@ export class CommandService {
    * the new workstream's objective, and the old one is closed, so the hand-off is
    * explicit in the UI rather than invisible context loss.
    */
-  private async forkTranscript(payload: Record<string, any>, actorId: string): Promise<CommandResult> {
+  private async forkTranscript(payload: CommandPayload<"workstream.forkTranscript">, actorId: string): Promise<CommandResult> {
     const workstreamId = String(payload.workstreamId);
     const archiveSource = payload.archiveSource !== false;
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
@@ -1755,7 +1756,7 @@ export class CommandService {
    * reviewed commit is exactly the one the platform committed — there is no
    * second working copy that could differ.
    */
-  private async openChange(payload: Record<string, any>, actorId: string): Promise<CommandResult> {
+  private async openChange(payload: CommandPayload<"workstream.openChange">, actorId: string): Promise<CommandResult> {
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [payload.workstreamId]);
     if (!ws) return { ok: false, error: "Unknown workstream" };
     if (ws.pr_url) return { ok: false, error: `A change request is already open: ${ws.pr_url}` };
@@ -1992,7 +1993,7 @@ export class CommandService {
    * Import an existing harness config directory as a named profile. Re-importing
    * the same name refreshes the snapshot rather than creating a duplicate.
    */
-  private async importHarnessProfile(payload: Record<string, any>): Promise<CommandResult> {
+  private async importHarnessProfile(payload: CommandPayload<"harness.profile.import">): Promise<CommandResult> {
     const result = await importProfile(this.db, {
       harnessId: payload.harnessId,
       sourcePath: payload.path,
@@ -2014,7 +2015,7 @@ export class CommandService {
    * project row is created first and its repositories are a collection, so a
    * project can start with none, one, or several checkouts.
    */
-  private async createProject(payload: Record<string, any>): Promise<CommandResult> {
+  private async createProject(payload: CommandPayload<"project.create">): Promise<CommandResult> {
     const name = String(payload.name).trim();
     if (!name) return { ok: false, error: "A project name is required" };
     const slug = slugify(name);
@@ -2089,7 +2090,7 @@ export class CommandService {
   }
 
   /** Rename a project, change its description, or replace its configuration. */
-  private async updateProject(payload: Record<string, any>): Promise<CommandResult> {
+  private async updateProject(payload: CommandPayload<"project.update">): Promise<CommandResult> {
     const project = await this.db.one<Row>(`select * from projects where id = $1`, [payload.projectId]);
     if (!project) return { ok: false, error: "Unknown project" };
 
@@ -2130,7 +2131,7 @@ export class CommandService {
   }
 
   /** Attach another repository to an existing project. */
-  private async addRepository(payload: Record<string, any>): Promise<CommandResult> {
+  private async addRepository(payload: CommandPayload<"project.addRepository">): Promise<CommandResult> {
     const project = await this.db.one<Row>(`select id, name from projects where id = $1`, [payload.projectId]);
     if (!project) return { ok: false, error: "Unknown project" };
 
@@ -2206,7 +2207,7 @@ export class CommandService {
    * A planning link that belonged to the old project is cleared: leaving it
    * would point a task at work now owned by a different project.
    */
-  private async assignRepository(payload: Record<string, any>): Promise<CommandResult> {
+  private async assignRepository(payload: CommandPayload<"project.assignRepository">): Promise<CommandResult> {
     const target = await this.db.one<Row>(`select id, name from projects where id = $1`, [payload.projectId]);
     if (!target) return { ok: false, error: "Unknown project" };
     const repo = await this.db.one<Row>(`select * from repos where id = $1`, [payload.repoId]);
@@ -2333,7 +2334,7 @@ export class CommandService {
    * pointing at a row that no longer exists, so the command fails closed and
    * tells the caller how much work is attached.
    */
-  private async removeRepository(payload: Record<string, any>): Promise<CommandResult> {
+  private async removeRepository(payload: CommandPayload<"project.removeRepository">): Promise<CommandResult> {
     const project = await this.db.one<Row>(`select id from projects where id = $1`, [payload.projectId]);
     if (!project) return { ok: false, error: "Unknown project" };
     const repo = await this.db.one<Row>(
@@ -2524,7 +2525,7 @@ export class CommandService {
     return { ok: false, error: "This note cannot be changed in its current state." };
   }
 
-  private async createProjectNote(payload: Record<string, any>): Promise<CommandResult> {
+  private async createProjectNote(payload: CommandPayload<"projectNote.create">): Promise<CommandResult> {
     const projectId = String(payload.projectId);
     const project = await this.db.one<Row>(`select id from projects where id = $1`, [projectId]);
     if (!project) return { ok: false, error: "Unknown project" };
@@ -2558,7 +2559,7 @@ export class CommandService {
    * silently overwriting each other or racing a transition.
    */
   private async updateProjectNote(
-    payload: Record<string, any>,
+    payload: CommandPayload<"projectNote.update">,
     action: "update" | "shape" | "archive" | "restore",
   ): Promise<CommandResult> {
     const projectId = String(payload.projectId);
@@ -2687,7 +2688,7 @@ export class CommandService {
    * link check is what stops a concurrent second direct promotion. No worker,
    * design ticket, run or PM message is created.
    */
-  private async promoteProjectNote(payload: Record<string, any>): Promise<CommandResult> {
+  private async promoteProjectNote(payload: CommandPayload<"projectNote.promote">): Promise<CommandResult> {
     const projectId = String(payload.projectId);
     const noteId = String(payload.noteId);
     const title = String(payload.title ?? "").trim();
@@ -2792,7 +2793,7 @@ export class CommandService {
    * tickets. A note that already produced tickets stays archived and gains one
    * more backlink; a raw/shaping note is archived by this transaction.
    */
-  private async createTicketFromRefinement(payload: Record<string, any>): Promise<CommandResult> {
+  private async createTicketFromRefinement(payload: CommandPayload<"projectNote.refineCreate">): Promise<CommandResult> {
     const projectId = String(payload.projectId);
     const noteId = String(payload.noteId);
     const proposalId = String(payload.proposalId ?? "");
@@ -2938,7 +2939,7 @@ export class CommandService {
    * No link row and no ticket are created: the proposal offered an update, so
    * the existing origin ticket changes in place.
    */
-  private async updateTicketFromRefinement(payload: Record<string, any>): Promise<CommandResult> {
+  private async updateTicketFromRefinement(payload: CommandPayload<"projectNote.refineUpdate">): Promise<CommandResult> {
     const projectId = String(payload.projectId);
     const noteId = String(payload.noteId);
     const taskId = String(payload.taskId ?? "");
@@ -3038,7 +3039,7 @@ export class CommandService {
     }
   }
 
-  private async createProjectTask(payload: Record<string, any>): Promise<CommandResult> {
+  private async createProjectTask(payload: CommandPayload<"projectTask.create">): Promise<CommandResult> {
     const project = await this.db.one<Row>(`select id from projects where id = $1`, [payload.projectId]);
     if (!project) return { ok: false, error: "Unknown project" };
 
@@ -3113,7 +3114,7 @@ export class CommandService {
   }
 
   private async updateProjectTask(
-    payload: Record<string, any>,
+    payload: CommandPayload<"projectTask.update">,
     options: { allowAutoStart: boolean; actorId: string; trigger: string },
   ): Promise<CommandResult> {
     const task = await this.db.one<Row>(`select * from project_tasks where id = $1`, [payload.taskId]);
@@ -3176,7 +3177,7 @@ export class CommandService {
       if (projectId !== task.project_id) return { ok: false, error: "A design stays in the project of its linked feature ticket." };
       if (await designWorkStarted(this.db, String(task.id))) {
         const changesBrief = payload.objective !== undefined && payload.objective !== task.objective;
-        const changesWorkflow = [["designIntent", "design_intent"], ["designMode", "design_mode"], ["designPackId", "design_pack_id"]]
+        const changesWorkflow = ([["designIntent", "design_intent"], ["designMode", "design_mode"], ["designPackId", "design_pack_id"]] as const)
           .some(([input, column]) => payload[input] !== undefined && payload[input] !== task[column]);
         if (changesBrief || changesWorkflow) return { ok: false, error: "Design work has started. Give feedback in Design to create an iteration; the original brief and workflow are preserved." };
       }
@@ -3693,7 +3694,7 @@ export class CommandService {
     );
   }
 
-  private async assignProjectTask(payload: Record<string, any>): Promise<CommandResult> {
+  private async assignProjectTask(payload: CommandPayload<"projectTask.assign">): Promise<CommandResult> {
     const task = await this.db.one<Row>(`select * from project_tasks where id = $1`, [payload.taskId]);
     if (!task) return { ok: false, error: "Unknown planning task" };
     const assigneeId =
@@ -3722,7 +3723,7 @@ export class CommandService {
    * workstreams changes: the board filter decides visibility. A local ticket is
    * rejected so ignore can never become a way to hide Autopilot-created work.
    */
-  private async setProjectTaskIgnored(payload: Record<string, any>): Promise<CommandResult> {
+  private async setProjectTaskIgnored(payload: CommandPayload<"projectTask.ignore">): Promise<CommandResult> {
     const task = await this.db.one<Row>(`select * from project_tasks where id = $1`, [payload.taskId]);
     if (!task) return { ok: false, error: "Unknown planning task" };
     const ignored = payload.ignored !== false;
@@ -3747,7 +3748,7 @@ export class CommandService {
     };
   }
 
-  private async saveProjectIntegration(payload: Record<string, any>): Promise<CommandResult> {
+  private async saveProjectIntegration(payload: CommandPayload<"project.integration.save">): Promise<CommandResult> {
     const provider = String(payload.provider ?? "linear");
     const driver = integrationDriver(provider);
     if (!driver) return { ok: false, error: `Unsupported integration provider: ${provider}` };
@@ -3778,7 +3779,7 @@ export class CommandService {
     };
   }
 
-  private async removeProjectIntegration(payload: Record<string, any>): Promise<CommandResult> {
+  private async removeProjectIntegration(payload: CommandPayload<"project.integration.delete">): Promise<CommandResult> {
     const removed = await deleteProjectIntegration(
       this.db,
       String(payload.projectId),
@@ -3791,7 +3792,7 @@ export class CommandService {
     };
   }
 
-  private async syncProjectIntegrations(payload: Record<string, any>): Promise<CommandResult> {
+  private async syncProjectIntegrations(payload: CommandPayload<"project.integration.sync">): Promise<CommandResult> {
     const result = await syncIntegrationsForProject(this.db, String(payload.projectId), {
       ...(payload.integrationId ? { integrationId: String(payload.integrationId) } : {}),
       notify: () => this.boardChanged(),
@@ -3900,7 +3901,7 @@ export class CommandService {
    * locally. That keeps a 30-project import fast and offline. Projects with no
    * usable local checkout fall back to their remote URL.
    */
-  private async importConductorProjects(payload: Record<string, any>): Promise<CommandResult> {
+  private async importConductorProjects(payload: CommandPayload<"project.importConductor">): Promise<CommandResult> {
     const status = await loadConductorImportStatus(this.db);
     if (!status.available) return { ok: false, error: status.detail };
 
@@ -4536,7 +4537,7 @@ export class CommandService {
   }
 
   /** Persist install-wide preferences (not a harness profile). */
-  private async saveSettings(payload: Record<string, any>): Promise<CommandResult> {
+  private async saveSettings(payload: CommandPayload<"app.settings.update">): Promise<CommandResult> {
     const saved = await saveAppSettings(this.db, payload);
     if (!saved.ok) return { ok: false, error: saved.error ?? "Could not save settings" };
     return { ok: true, result: { settings: saved.settings } };

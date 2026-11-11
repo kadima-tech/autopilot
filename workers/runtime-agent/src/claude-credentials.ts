@@ -1,7 +1,10 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
+import { userInfo } from "node:os";
 import path from "node:path";
+import { num, recordOf, text } from "./util/json";
+import { homeDir, samePath } from "./util/paths";
 
 /**
  * Claude Code credentials, keyed by the config directory they belong to.
@@ -19,15 +22,7 @@ const MAX_CREDENTIAL_BYTES = 2 * 1024 * 1024;
 const KEYCHAIN_SERVICE = "Claude Code-credentials";
 
 export function claudeDefaultConfigDir(): string {
-  return path.join(process.env.HOME ?? process.env.USERPROFILE ?? "", ".claude");
-}
-
-function samePath(a: string, b: string): boolean {
-  const normalize = (value: string) => {
-    const slashed = value.replace(/\\/g, "/").replace(/\/+$/, "");
-    return process.platform === "linux" ? slashed : slashed.toLowerCase();
-  };
-  return normalize(a) === normalize(b);
+  return path.join(homeDir(), ".claude");
 }
 
 /** Strip trailing separators so `~/.claude/` and `~/.claude` hash identically. */
@@ -50,18 +45,44 @@ export function claudeKeychainService(dir: string): string {
   return `${KEYCHAIN_SERVICE}-${suffix}`;
 }
 
-function readKeychain(service: string): Promise<string | null> {
-  if (process.platform !== "darwin" || process.env.AUTOPILOT_USAGE_KEYCHAIN === "0") {
-    return Promise.resolve(null);
-  }
+function findGenericPassword(service: string, account: string | null): Promise<string | null> {
+  const args = ["find-generic-password", "-s", service, ...(account ? ["-a", account] : []), "-w"];
   return new Promise<string | null>((resolve) => {
-    execFile(
-      "security",
-      ["find-generic-password", "-s", service, "-w"],
-      { timeout: 3000, encoding: "utf8", killSignal: "SIGKILL" },
-      (err, stdout) => resolve(err ? null : String(stdout).trim() || null),
+    execFile("security", args, { timeout: 3000, encoding: "utf8", killSignal: "SIGKILL" }, (err, stdout) =>
+      resolve(err ? null : String(stdout).trim() || null),
     );
   });
+}
+
+function hasClaudeLogin(blob: string): boolean {
+  try {
+    const oauth = (JSON.parse(blob) as { claudeAiOauth?: { accessToken?: unknown; refreshToken?: unknown } })
+      .claudeAiOauth;
+    const filled = (value: unknown) => typeof value === "string" && value.trim().length > 0;
+    return filled(oauth?.accessToken) || filled(oauth?.refreshToken);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The candidate that carries a Claude login, else the first one found.
+ *
+ * One service can hold several keychain items (Claude Code writes MCP OAuth
+ * tokens under the same service name), and an unqualified lookup returns
+ * whichever matches first.
+ */
+export function pickClaudeCredentialBlob(candidates: Array<string | null>): string | null {
+  const present = candidates.filter((blob): blob is string => Boolean(blob));
+  return present.find(hasClaudeLogin) ?? present[0] ?? null;
+}
+
+async function readKeychain(service: string): Promise<string | null> {
+  if (process.platform !== "darwin" || process.env.AUTOPILOT_USAGE_KEYCHAIN === "0") return null;
+  const account = process.env.USER || userInfo().username;
+  const byAccount = await findGenericPassword(service, account);
+  if (byAccount && hasClaudeLogin(byAccount)) return byAccount;
+  return pickClaudeCredentialBlob([byAccount, await findGenericPassword(service, null)]);
 }
 
 async function credentialFile(dir: string): Promise<string | null> {
@@ -99,4 +120,39 @@ export async function claudeCredentialBlob(dir: string): Promise<string | null> 
  */
 export function claudeAppStateFile(dir: string): string {
   return samePath(dir, claudeDefaultConfigDir()) ? `${dir}.json` : path.join(dir, ".claude.json");
+}
+
+export interface ClaudeOAuth {
+  accessToken: string;
+  /** A refresh token is stored, so Claude Code can renew an expired access token itself. */
+  refreshable: boolean;
+  subscriptionType: string | null;
+  rateLimitTier: string | null;
+  expiresAt: number | null;
+}
+
+/**
+ * The OAuth sign-in stored for exactly this config directory, or null when it
+ * holds no access token. Never falls back to the default account: a variant
+ * must not inherit it.
+ */
+export async function readClaudeOAuth(dir: string): Promise<ClaudeOAuth | null> {
+  const serialized = await claudeCredentialBlob(dir);
+  if (!serialized) return null;
+  let raw: unknown = null;
+  try {
+    raw = JSON.parse(serialized) as unknown;
+  } catch {
+    raw = null;
+  }
+  const oauth = recordOf(recordOf(raw)?.claudeAiOauth);
+  const accessToken = text(oauth?.accessToken);
+  if (!accessToken) return null;
+  return {
+    accessToken,
+    refreshable: Boolean(text(oauth?.refreshToken)),
+    subscriptionType: text(oauth?.subscriptionType),
+    rateLimitTier: text(oauth?.rateLimitTier),
+    expiresAt: num(oauth?.expiresAt),
+  };
 }

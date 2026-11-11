@@ -1004,18 +1004,9 @@ export class Store {
     const restore = (message: string) => this.set({ projectTasks: previousTasks, boardError: message });
 
     try {
-      const res = await fetch("/api/commands", {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-idempotency-key": crypto.randomUUID() },
-        body: JSON.stringify({
-          type: "projectTask.reorder",
-          payload: { taskId, status, taskIds: ordered, trigger },
-        }),
-      });
-      const body = await res.json().catch(() => null);
-      if (!res.ok || !body?.ok) {
-        const detail =
-          typeof body?.error === "string" && body.error ? body.error : "The board changed before the move was saved.";
+      const body = await postCommand("projectTask.reorder", { taskId, status, taskIds: ordered, trigger });
+      if (!body.ok) {
+        const detail = body.error || "The board changed before the move was saved.";
         restore(`Could not move the card. ${detail}`);
         await this.refreshProjectTasks();
         return { ok: false, error: detail };
@@ -1141,14 +1132,9 @@ export class Store {
       .filter((project): project is ProjectView => project !== null);
     this.set({ projects });
 
-    void fetch("/api/commands", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-idempotency-key": crypto.randomUUID() },
-      body: JSON.stringify({ type: "project.reorder", payload: { projectIds: next } }),
-    })
-      .then(async (res) => {
-        const body = await res.json().catch(() => null);
-        if (!res.ok || !body?.ok) {
+    void postCommand("project.reorder", { projectIds: next })
+      .then(async (body) => {
+        if (!body.ok) {
           await this.refreshSnapshot();
           return;
         }

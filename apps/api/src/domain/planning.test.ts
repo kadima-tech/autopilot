@@ -1,16 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { PLANNING_CONTEXT_MAX_LINE_LENGTH } from "@autopilot/contracts";
-import { SCHEMA, MIGRATIONS } from "../db/schema";
-import type { Db } from "../db";
+import { openMemoryDb } from "../db/testing";
 import { PlanningService } from "./planning";
 import { EventStore } from "./store";
 import { CommandService } from "./commands";
 
 async function fixture() {
-  const client=new PGlite();await client.waitReady;await client.exec(SCHEMA);for(const m of MIGRATIONS)await client.exec(m);
-  const db:Db={rows:async<T>(sql:string,p:unknown[]=[]) => (await client.query<T>(sql,p as any[])).rows,one:async<T>(sql:string,p:unknown[]=[]) => (await client.query<T>(sql,p as any[])).rows[0]??null,exec:async sql=>{await client.exec(sql);},tx:async fn=>{await client.exec("BEGIN");try{const v=await fn(db);await client.exec("COMMIT");return v;}catch(e){await client.exec("ROLLBACK");throw e;}},close:()=>client.close()};
+  const db = await openMemoryDb();
   await db.rows(`insert into projects(id,name,slug) values('p1','One','one'),('p2','Two','two')`);
   await db.rows(`insert into project_tasks(id,project_id,title) values('task1','p1','First task'),('task2','p2','Other project')`);
   await db.rows(`insert into runtimes(id,name,token,status,capabilities) values('rt','Runtime','secret','online',$1::jsonb)`,[JSON.stringify({adapters:["codex"],models:["codex/default"]})]);

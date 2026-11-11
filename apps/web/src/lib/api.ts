@@ -1,10 +1,11 @@
 import type {
   ChangeRequestStatus,
+  CommandType,
   DesignCapabilityView,
-  DesignReviewSummary,
   DesignReviewView,
   TerminalView,
 } from "@autopilot/contracts";
+import type { CommandPayloadInput } from "@autopilot/contracts/command-payload";
 import type { TerminalSize } from "./terminal";
 
 /** Stable URL for an image referenced by the event log. */
@@ -49,7 +50,16 @@ async function readJson<T>(res: Response): Promise<T | null> {
   return null;
 }
 
-export async function postCommand(type: string, payload: unknown): Promise<{ ok: boolean; result?: any; error?: string }> {
+export interface CommandResponse {
+  ok: boolean;
+  result?: any;
+  error?: string;
+}
+
+export async function postCommand<T extends CommandType>(
+  type: T,
+  payload: CommandPayloadInput<T>,
+): Promise<CommandResponse> {
   let res: Response;
   try {
     res = await fetch("/api/commands", {
@@ -63,7 +73,7 @@ export async function postCommand(type: string, payload: unknown): Promise<{ ok:
   } catch {
     return { ok: false, error: controlPlaneFailure({ unreachable: true }) };
   }
-  const json = await readJson<{ ok: boolean; result?: any; error?: string }>(res);
+  const json = await readJson<CommandResponse>(res);
   if (!json) return { ok: false, error: controlPlaneFailure({ status: res.status }) };
   return json;
 }
@@ -381,22 +391,6 @@ export async function fetchDesignCapabilities(projectId: string): Promise<Design
     const json = await res.json().catch(() => ({}));
     if (!res.ok) return { ok: false, error: typeof json.error === "string" ? json.error : `HTTP ${res.status}` };
     return { ok: true, capabilities: json.capabilities as DesignCapabilityView };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
-  }
-}
-
-export async function fetchDesignReviews(
-  filter: { projectId?: string; projectTaskId?: string },
-): Promise<{ ok: boolean; reviews?: DesignReviewSummary[]; error?: string }> {
-  const params = new URLSearchParams();
-  if (filter.projectId) params.set("projectId", filter.projectId);
-  if (filter.projectTaskId) params.set("projectTaskId", filter.projectTaskId);
-  try {
-    const res = await fetch(`/api/design/reviews?${params.toString()}`);
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) return { ok: false, error: typeof json.error === "string" ? json.error : `HTTP ${res.status}` };
-    return { ok: true, reviews: Array.isArray(json.reviews) ? (json.reviews as DesignReviewSummary[]) : [] };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }

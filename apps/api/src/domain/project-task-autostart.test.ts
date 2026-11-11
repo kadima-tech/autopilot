@@ -6,14 +6,13 @@ import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import { parseCommand } from "@autopilot/contracts";
-import { PGlite } from "@electric-sql/pglite";
-import { MIGRATIONS, SCHEMA } from "../db/schema";
 import type { Db } from "../db";
 import type { AppUpdater } from "./app-update";
 import { CommandService } from "./commands";
 import type { FetchLike } from "./linear";
 import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
+import { openMemoryDb } from "../db/testing";
 
 const run = promisify(execFile);
 
@@ -30,34 +29,13 @@ async function git(args: string[], cwd: string) {
   });
 }
 
-async function makeDb(): Promise<{ db: Db; client: PGlite }> {
-  const client = new PGlite();
-  await client.waitReady;
-  const db = {
-    rows: async <T>(sql: string, params: unknown[] = []) =>
-      (await client.query(sql, params as any[])).rows as T[],
-    one: async <T>(sql: string, params: unknown[] = []) => {
-      const rows = (await client.query(sql, params as any[])).rows as T[];
-      return rows[0] ?? null;
-    },
-    exec: async (sql: string) => {
-      await client.exec(sql);
-    },
-    tx: async <T>(fn: (inner: Db) => Promise<T>) => fn(db as Db),
-    close: async () => {},
-  } as Db;
-  await db.exec(SCHEMA);
-  for (const migration of MIGRATIONS) await db.exec(migration);
-  return { db, client };
-}
-
 test("continuing a workstream keeps the planning-task and issue link", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-fork-task-"));
   const repoPath = path.join(root, "repo");
   const dataDir = path.join(root, "data");
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   t.after(async () => {
-    await client.close();
+    await db.close();
     await rm(root, { recursive: true, force: true });
   });
 
@@ -114,9 +92,9 @@ test("moving a Linear-backed card to In Progress claims the ticket and starts an
   const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-autostart-"));
   const repoPath = path.join(root, "repo");
   const dataDir = path.join(root, "data");
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   t.after(async () => {
-    await client.close();
+    await db.close();
     await rm(root, { recursive: true, force: true });
   });
 
@@ -228,7 +206,6 @@ interface StartFixture {
   repoPath: string;
   dataDir: string;
   db: Db;
-  client: PGlite;
   commands: CommandService;
 }
 
@@ -245,9 +222,9 @@ async function startFixture(
   const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-board-start-"));
   const repoPath = path.join(root, "repo");
   const dataDir = path.join(root, "data");
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   t.after(async () => {
-    await client.close();
+    await db.close();
     await rm(root, { recursive: true, force: true });
   });
 
@@ -292,7 +269,7 @@ async function startFixture(
     new RepoManager(dataDir),
     {} as AppUpdater,
   );
-  return { root, repoPath, dataDir, db, client, commands };
+  return { root, repoPath, dataDir, db, commands };
 }
 
 async function drop(

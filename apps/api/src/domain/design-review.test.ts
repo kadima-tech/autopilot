@@ -1,35 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { DESIGN_MODE_DEFINITIONS, DESIGN_SKILL_PACKS } from "@autopilot/contracts";
 import type { AppUpdater } from "./app-update";
-import { SCHEMA, MIGRATIONS } from "../db/schema";
 import type { Db } from "../db";
 import { CommandService } from "./commands";
 import { loadDesignReviewView, listDesignReviewSummaries, runDesignStage } from "./design-review";
 import type { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
-
-async function makeDb(): Promise<{ db: Db; client: PGlite }> {
-  const client = new PGlite();
-  await client.waitReady;
-  const db = {
-    rows: async <T>(sql: string, params: unknown[] = []) =>
-      (await client.query(sql, params as any[])).rows as T[],
-    one: async <T>(sql: string, params: unknown[] = []) => {
-      const rows = (await client.query(sql, params as any[])).rows as T[];
-      return rows[0] ?? null;
-    },
-    exec: async (sql: string) => {
-      await client.exec(sql);
-    },
-    tx: async <T>(fn: (inner: Db) => Promise<T>) => fn(db as Db),
-    close: async () => {},
-  } as Db;
-  await db.exec(SCHEMA);
-  for (const migration of MIGRATIONS) await db.exec(migration);
-  return { db, client };
-}
+import { openMemoryDb } from "../db/testing";
 
 function fakeRepos(): RepoManager {
   return {
@@ -160,8 +138,8 @@ async function advanceToSpec(db: Db, commands: CommandService) {
 }
 
 test("the three human gates enforce stage order and hand off exactly one ticket", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seed(db, { withTask: true });
   const commands = service(db);
 
@@ -245,8 +223,8 @@ test("the three human gates enforce stage order and hand off exactly one ticket"
 });
 
 test("a Spec rerun after G3 cannot move the pinned spec", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seed(db, { withTask: true });
   const commands = service(db);
 
@@ -272,8 +250,8 @@ test("a Spec rerun after G3 cannot move the pinned spec", async (t) => {
 });
 
 test("modes and harnesses are offered only when a ready, allowed harness qualifies", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seed(db, { adapters: [], withTask: true });
   const commands = service(db);
 
@@ -343,8 +321,8 @@ test("modes and harnesses are offered only when a ready, allowed harness qualifi
 });
 
 test("unregistered and unrunnable packs are never faked", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seed(db, { withTask: true });
   const commands = service(db);
 
@@ -397,8 +375,8 @@ test("unregistered and unrunnable packs are never faked", async (t) => {
 });
 
 test("reviews are attached to a project and ticket without creating a board column", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seed(db, { withTask: true });
   const commands = service(db);
 
@@ -434,7 +412,7 @@ test("reviews are attached to a project and ticket without creating a board colu
  * "Unexpected server error", so Critique never produced an artifact.
  */
 test("a stage dispatches the operator's model, or none at all", async () => {
-  const { db } = await makeDb();
+  const db = await openMemoryDb();
   await seed(db, { withTask: true });
   // The catalog is what makes a model "known" to design-review's validation.
   await db.rows(
@@ -460,8 +438,8 @@ test("a stage dispatches the operator's model, or none at all", async () => {
 });
 
 test("discovery produces four visual designs and a studio transcript", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seed(db, { withTask: true });
   const commands = service(db);
 
@@ -482,8 +460,8 @@ test("discovery produces four visual designs and a studio transcript", async (t)
 });
 
 test("picking one design records G2 and pins the chosen option through handoff", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seed(db, { withTask: true });
   const commands = service(db);
 
@@ -516,8 +494,8 @@ test("picking one design records G2 and pins the chosen option through handoff",
 });
 
 test("a studio reply becomes the notes for a fresh set of designs", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seed(db, { withTask: true });
   const commands = service(db);
 

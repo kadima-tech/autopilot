@@ -24,6 +24,12 @@ import { PlanningService } from "./domain/planning";
 import { registerPlanningRoutes } from "./planning-routes";
 import { McpService } from "./domain/mcp";
 import { registerMcpRoutes } from "./mcp-routes";
+import { registerBugReportRoutes } from "./bug-report-routes";
+import { bugReportOptionsFromEnv } from "./domain/bug-report";
+import { github } from "./domain/providers/github";
+import { assertSafeBind, loadAuthConfig, registerAuth } from "./domain/auth";
+import { ensureInstallId } from "./domain/install-id";
+import { registerWebApp } from "./domain/web-static";
 
 // `env-bootstrap` runs before the other imports, so OAuth/provider values from
 // the checkout's .env are visible on every launch path; exported variables win.
@@ -59,11 +65,15 @@ process.on("uncaughtException", (error) => {
 
 const DATA_DIR = path.resolve(process.env.DATA_DIR ?? ".data");
 const PORT = Number(process.env.PORT ?? 3001);
+const HOST = process.env.AUTOPILOT_HOST?.trim() || "127.0.0.1";
 
 async function main() {
   // Unconditional stage markers: a WASM abort kills the process before any
   // catch block runs, so the last line printed is the only clue to where it died.
   const stage = (name: string) => console.log(`[api] starting: ${name}`);
+
+  const auth = loadAuthConfig();
+  assertSafeBind(HOST, auth);
 
   stage("open database");
   const db = await openDb();
@@ -86,6 +96,7 @@ async function main() {
   await design.recover();
   commands.attachDesignExecution(design.execution);
   const hub = new WorkerHub(db, store, commands, repos, apiBaseUrl, planning, design);
+  hub.configureAccess(auth, await ensureInstallId(DATA_DIR));
   commands.attachHub(hub);
 
   // No worker can survive a platform restart: every lease was in memory. Close
@@ -148,14 +159,24 @@ async function main() {
   // layer enforces the per-image and total limits.
   const terminals = new TerminalManager(repos);
   const app = Fastify({ logger: false, bodyLimit: 24 * 1024 * 1024 });
-  await app.register(cors, { origin: true, exposedHeaders: ["x-idempotency-key"] });
+  // With auth on, every legitimate browser client is same-origin; reflecting any origin would only widen exposure.
+  await app.register(cors, { origin: auth.apiToken ? false : true, exposedHeaders: ["x-idempotency-key"] });
+  registerAuth(app, auth);
   registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, noteCaptures });
   registerPlanningRoutes(app, planning, hub);
   // External agents authenticate with a per-client token and act only through
   // the same project/ticket, note and delegation paths exposed to the PM.
   registerMcpRoutes(app, db, new McpService(db, store, planning));
+  registerBugReportRoutes(app, {
+    ...bugReportOptionsFromEnv(),
+    fetch: (input, init) => fetch(input, init),
+    resolveToken: () => github.token(),
+  });
+  const webDir = process.env.AUTOPILOT_WEB_DIR?.trim();
+  const servingWeb = webDir ? registerWebApp(app, webDir) : false;
+  if (webDir && !servingWeb) console.warn(`[api] AUTOPILOT_WEB_DIR=${webDir} has no index.html; not serving the workbench`);
 
-  await app.listen({ port: PORT, host: "127.0.0.1" });
+  await app.listen({ port: PORT, host: HOST });
   hub.attach(app.server);
 
   // Move any attachments still stored as base64 out of the database. Batched and
@@ -198,8 +219,10 @@ async function main() {
     trackerSyncTimer.unref?.();
   }
 
-  console.log(`[api] listening on http://127.0.0.1:${PORT}`);
+  console.log(`[api] listening on http://${HOST}:${PORT}`);
   console.log(`[api] data dir ${DATA_DIR}`);
+  console.log(`[api] auth ${auth.apiToken ? "required (operator token)" : "off (loopback only)"}`);
+  if (servingWeb) console.log(`[api] serving the workbench from ${webDir}`);
 
   const shutdown = async () => {
     changes.stop();

@@ -1,0 +1,20 @@
+//! Code shared by the Tauri shell and the native (GPUI) views.
+//!
+//! - [`actions`]: which write actions a workstream offers and their
+//!   `/api/commands` payloads (a port of the web's `workspaceAction`).
+//! - [`api`]: typed, lenient client for the Autopilot control-plane HTTP API.
+//! - [`stream`]: the `/api/stream` SSE feed the web workbench also uses.
+//! - [`surface`]: which implementation (web or native) serves each screen, and
+//!   the line protocol the shell and a native surface process speak.
+//! - [`theme`]: the workbench colour tokens, checked against `apps/web`.
+//! - [`present`]: pure presentation helpers (labels, timeline rows, diff
+//!   parsing) so native views stay thin and testable without a window.
+
+pub mod actions;
+pub mod api;
+mod de;
+pub mod markdown;
+pub mod present;
+pub mod stream;
+pub mod surface;
+pub mod theme;

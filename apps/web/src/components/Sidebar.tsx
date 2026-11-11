@@ -287,13 +287,13 @@ export function Sidebar({ state, workstreams }: Props) {
                       <>
                         <button
                           className="btn tiny primary"
-                          onClick={() => void postCommand("approval.resolve", { approvalId: item.approvalId, decision: "approved" })}
+                          onClick={() => void postCommand("approval.resolve", { approvalId: item.approvalId!, decision: "approved" })}
                         >
                           Approve
                         </button>
                         <button
                           className="btn tiny danger"
-                          onClick={() => void postCommand("approval.resolve", { approvalId: item.approvalId, decision: "denied" })}
+                          onClick={() => void postCommand("approval.resolve", { approvalId: item.approvalId!, decision: "denied" })}
                         >
                           Deny
                         </button>

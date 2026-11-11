@@ -1,0 +1,125 @@
+# Design language
+
+The workbench (`apps/web`) is a dense, dark, developer tool. It borrows from
+editors and terminals rather than from marketing UI: small type, hairline
+borders, flat panels, colour reserved for state. Everything below describes what
+is in `apps/web/src/styles.css` and the components today; update this file in
+the same change when that changes.
+
+## Palette
+
+All colours are CSS custom properties on `:root`. There is one theme (dark).
+
+| Token | Value | Use |
+|---|---|---|
+| `--bg` | `#0c0d0f` | App background, code/pre wells |
+| `--panel` | `#121316` | Top bar, status bar, sidebar, modals |
+| `--panel-2` | `#17191d` | Inputs, buttons, segmented controls |
+| `--panel-3` | `#1d2025` | Hover and active fill, count badges |
+| `--line` | `#262930` | Default 1px borders |
+| `--line-soft` | `#1e2126` | Inner dividers, quiet wells |
+| `--text` | `#e9eaed` | Primary text, hover text |
+| `--dim` | `#9aa0a9` | Secondary text, idle buttons |
+| `--faint` | `#6a707a` | Labels, metadata, status bar text, idle icons |
+| `--accent` | `#6b96f5` | Primary buttons, focus rings, links |
+| `--accent-dim` | `#2a3a5e` | Focused input border |
+| `--green` | `#3fb950` | Live / success / done |
+| `--amber` | `#d29922` | Attention, waiting, warnings, UI stalls |
+| `--red` | `#f2604a` | Errors, destructive actions, the bug report mark |
+| `--violet` | `#a98bf5` | Design workspace and agent activity |
+
+State tints are hand-mixed dark fills behind the semantic colour, not opacity:
+error banner `#241314` / border `#3d2220` / text `#ffb3a6`; attention button
+`#211a0d` / `#453719`; urgent `#241314` / `#4a2723`; update icon `#e3b341`.
+Overlays dim the app with `rgba(5, 6, 8, 0.62)` and a 2px backdrop blur.
+
+## Typography
+
+- UI font: `--font` — system stack (`-apple-system`, `Inter`, `Segoe UI`).
+- Code, SHAs, IDs, JSON and shortcuts: `--mono` (`SF Mono`, `JetBrains Mono`).
+- Base size is **13px**. Most UI text is 11–12.5px; the common steps are 9.5,
+  10, 10.5, 11, 11.5, 12, 12.5, 13 and 14px. Larger sizes (16, 22px) are rare
+  headings.
+- Field labels are 11.5px, uppercase, `letter-spacing: 0.5px`, `--faint`.
+  Section titles are 11px uppercase with `0.08em` tracking.
+- Weight 600 is the only emphasis weight (modal titles, primary buttons, counts).
+- Text is antialiased (`-webkit-font-smoothing`).
+
+## Spacing and layout
+
+- The shell is a three-row grid: **42px top bar**, content, **26px status bar**.
+- Spacing is on a loose 2/4px grid: gaps of 6, 8, 10, 12, 14, 16px dominate.
+  Panels pad 12px horizontally; modal head/foot pad `12px 16px`, modal bodies
+  16px with 12px between fields.
+- Radius: `--radius` (6px) for inputs, buttons, banners; 4–5px for small icon
+  buttons and keycaps; 9–10px for floating panels and modals; 999px for pills.
+- Borders are 1px `--line`. Depth comes from borders; shadows are used only on
+  floating layers (`0 24px 60px rgba(0,0,0,.55)` for modals,
+  `0 20px 50px` for popovers).
+- The sidebar is resizable (`--splitter-width: 7px`), widths persist locally.
+- Responsive breakpoints are per-component (`640`–`1100px`) rather than a
+  global scale.
+
+## Components
+
+- **Buttons** (`.btn`): `--panel-2` fill, `--line` border, `--dim` text; hover
+  lifts the border and text. `.primary` is solid accent with near-black text;
+  `.danger` is red text; `.tiny`/`.small` shrink padding. Disabled is 45% opacity.
+- **Icon buttons** (`.icon-btn`): 24px square, transparent, `--faint` icon,
+  `--panel-3` on hover.
+- **Icons** (`components/icons.tsx`): hand-drawn 16×16 stroke icons,
+  `stroke-width 1.35`, round caps and joins, `currentColor`. Rendered at 12–15px.
+- **Segmented control** (`.segmented`): view switch in the top bar; active
+  segment is `--panel-3`.
+- **Modal** (`.overlay` + `.modal`): top-anchored at 12vh, 620px (`.wide`
+  760px), head / body / foot separated by hairlines, close is a `×` icon
+  button. Clicking the scrim and Escape close it.
+- **Popover** (`.update-panel`): anchored above its status-bar trigger,
+  right-aligned, 340px.
+- **Banner** (`.banner`): inline error (red tint) or `.neutral` notice.
+- **Counts and chips**: pill counts (`.count`, `.count.attention`),
+  outlined amber pill for stalls (`.stall-chip`), keycap (`.kbd`).
+- **Status bar** (`.statusbar`): 11px `--faint` text. Left: connection dot
+  (green live, amber reconnecting), event cursor, stall chip. Right: runtimes
+  online, workstream count, `⌘K` keycap, **Report bug**, update icon.
+- **Status bar actions** (`.statusbar-action`): text-plus-icon buttons that
+  match the bar — 20px tall, `--faint`, no border, `--panel-3` fill on hover.
+  The bug report button is the first of these.
+- **Bug report dialog** (`.bug-report`): a `.modal.wide` with title,
+  description, an "Include screenshot" toggle with a thumbnail preview (dimmed
+  when excluded) and a collapsible `<details>` showing the exact JSON context
+  that is sent, in a mono `--bg` well. Success shows a green check and the
+  issue link; failure keeps the form and shows a `.banner`.
+- **Sign-in page** (`/login`, served by the API when a token is configured): a
+  single 360px card on `--panel` with the same tokens, one password field and a
+  full-width primary button.
+
+## Motion
+
+- Motion is functional and short: **120ms ease** for hover colour, background,
+  chevron rotation and opacity. No entrance animations on modals.
+- Spinners and typing dots are the only looping animations, and
+  `prefers-reduced-motion` disables them.
+- While a screenshot is taken the bug report dialog is hidden with
+  `visibility: hidden` (not unmounted) so the form state survives.
+
+## Tone and voice
+
+- Plain, specific sentences that name the situation and the next step
+  ("Autopilot's control plane is not responding. It may have crashed or be
+  restarting — reconnecting automatically."). Never surface raw parser or
+  transport errors.
+- Lowercase, terse status-bar text (`live`, `1 runtime online`,
+  `ui stalled 1400ms`). Sentence case for buttons and titles ("Report bug",
+  "File bug", "Update & restart").
+- Secrets never appear in UI text; errors from GitHub are redacted server-side.
+- Ellipses mark work in progress ("Filing…", "Capturing…") and buttons that
+  open a further prompt ("Capture screen…").
+
+## Native surfaces
+
+Native (GPUI) screens mirror these tokens through `apps/native/shared/src/theme.rs`; a test fails if they drift from `styles.css`. The native engineering view uses a 360px list (selected row: `--panel-3` fill plus a 2px accent stripe), a flexible detail pane and a 24px footer. On macOS it runs as an accessory app with a transparent titlebar (traffic lights inset 14px) and does not animate yet. When a native surface lacks an interaction, its copy names where it lives ("inspect in web").
+
+Native write controls copy the web's: buttons are `.btn` (`--panel-2`, `--line` border), `.btn.primary` (accent fill, dark semibold text) and `.btn.danger` (`#241314` / `#4a2723` / `#ffb3a6`), 12px text, 6px radius. The detail header holds one primary next-step button (the same label `workspaceAction` picks: Approve, Retry, Cancel, Merge to main, Open pull request, Set ready, Fix conflicts…), then Archive/Restore and Open in web. A pending button shows its label with a trailing ellipsis and every write button dims to 55% opacity until the command answers. Success is never shown optimistically: the state changes when the stream says so. A refusal shows the server's wording in an error banner under the header, and confirmations use the web's sentences in `--dim`. The composer is a single-line field in a `--panel` footer bar under the activity timeline: Enter sends, or queues while a run is active; ⌘Enter or **Send now** interrupts. Escape returns focus to the list, so j/k and 1/2 navigate again.
+
+Native Markdown follows `.markdown`: 13px text on a 19px line, H1 16px, H2 14.5px, smaller headings at body size, all semibold. Lists use a `--faint` bullet or number in a 14px gutter. Fenced code sits in a `--bg` well with a `--line-soft` border, using 11.5px mono on 17px lines in `#c9cdd4`. Inline code is `#e6c07b` on `--panel-3`, because GPUI highlights cannot switch font family mid-line. Links are accent-coloured and underlined. Quotes have a 2px `--line` left rule and `--dim` text. Timeline clocks use local time. See `docs/architecture/03-native-surfaces.md`.

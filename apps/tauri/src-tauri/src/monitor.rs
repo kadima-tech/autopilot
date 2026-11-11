@@ -84,27 +84,39 @@ impl<S: SnapshotSource> Monitor<S> {
     }
 }
 
-/// Reads `/api/snapshot` from the local control plane.
+/// Reads `/api/snapshot` from the control plane.
 pub struct HttpSnapshotSource {
     base_url: String,
     agent: ureq::Agent,
+    token: Option<String>,
 }
 
 impl HttpSnapshotSource {
-    pub fn new(base_url: impl Into<String>) -> Self {
+    pub fn new(base_url: impl Into<String>, token: Option<String>) -> Self {
         Self {
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             agent: ureq::AgentBuilder::new()
                 .timeout(Duration::from_secs(5))
                 .build(),
+            token: token.filter(|value| !value.trim().is_empty()),
         }
+    }
+
+    pub fn authorization(&self) -> Option<String> {
+        self.token
+            .as_ref()
+            .map(|token| format!("Bearer {}", token.trim()))
     }
 }
 
 impl SnapshotSource for HttpSnapshotSource {
     fn fetch(&self) -> Result<Snapshot, String> {
         let url = format!("{}/api/snapshot", self.base_url);
-        match self.agent.get(&url).call() {
+        let mut request = self.agent.get(&url);
+        if let Some(value) = self.authorization() {
+            request = request.set("Authorization", &value);
+        }
+        match request.call() {
             Ok(response) => response
                 .into_json::<Snapshot>()
                 .map_err(|error| format!("snapshot was not valid JSON: {error}")),
@@ -179,6 +191,21 @@ mod tests {
             "workstreams": [{ "id": "ws_1", "title": "Notes API", "attentions": attentions }]
         }))
         .expect("snapshot")
+    }
+
+    #[test]
+    fn a_configured_token_becomes_a_bearer_header() {
+        let source =
+            HttpSnapshotSource::new("https://autopilot.example/", Some(" secret ".to_owned()));
+        assert_eq!(source.authorization().as_deref(), Some("Bearer secret"));
+        assert_eq!(
+            HttpSnapshotSource::new("http://127.0.0.1:3001", Some(String::new())).authorization(),
+            None
+        );
+        assert_eq!(
+            HttpSnapshotSource::new("http://127.0.0.1:3001", None).authorization(),
+            None
+        );
     }
 
     #[test]

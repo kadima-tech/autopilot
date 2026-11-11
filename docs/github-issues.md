@@ -239,3 +239,32 @@ free-form PR text. Linear-backed tasks keep their original branch shape and use
 
 No webhooks, no GitLab/Bitbucket issue sync, and no multi-repository sync for one
 connection. The forge/change-request providers are separate from issue trackers.
+
+## In-app bug reports
+
+The **Report bug** button in the workbench status bar files an issue on
+`kadima-tech/autopilot` from any screen. The API (`POST /api/bug-reports`,
+`apps/api/src/domain/bug-report.ts`) creates the issue server-side with the
+install's own GitHub credential — `GITHUB_TOKEN`, `GH_TOKEN` or `gh auth token`,
+the same one used to open pull requests — so no token reaches the browser.
+
+The issue body carries an `<!-- autopilot:bug-report v1 -->` marker, the
+description, the screen context the dialog previews (view, selection, commit,
+runtimes and harnesses, environment, recent client errors) and the raw JSON.
+The `bug` label is created if missing; if it cannot be applied the issue is
+filed without it and the dialog says so.
+
+Screenshots: the issues API has no image upload, so the image is committed to
+the orphan branch `bug-report-assets` (`screenshots/<date>/…`) and linked by
+commit SHA. It stays inside the repository's access control, unlike a gist, and
+never touches `main`. The desktop app captures the window natively; in a browser
+the user can capture the tab through the browser's screen-share prompt.
+
+| Variable | Meaning |
+| --- | --- |
+| `AUTOPILOT_BUG_REPORT_REPO` | Target `owner/name`. Default `kadima-tech/autopilot`. |
+| `AUTOPILOT_BUG_REPORT_DRY_RUN` | `1` builds and returns the issue body without calling GitHub. |
+
+The credential needs `repo` (classic) or, fine-grained, **Issues: write** and
+**Contents: write** (for screenshots) on the target repository. Without
+Contents access the issue is still filed, without the screenshot.

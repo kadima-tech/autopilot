@@ -205,12 +205,6 @@ export const IconPlay = (p: P) => (
   </Svg>
 );
 
-export const IconStop = (p: P) => (
-  <Svg {...p}>
-    <rect x="4.4" y="4.4" width="7.2" height="7.2" rx="1.2" />
-  </Svg>
-);
-
 export const IconImage = (p: P) => (
   <Svg {...p}>
     <rect x="2.2" y="3.2" width="11.6" height="9.6" rx="1.6" />
@@ -238,5 +232,14 @@ export const IconRestore = (p: P) => (
     <rect x="2.2" y="3.2" width="11.6" height="3.2" rx="1" />
     <path d="M3.4 6.4v6.2h9.2V6.4" />
     <path d="M8 11.8V7.8M6.3 9.5 8 7.8l1.7 1.7" />
+  </Svg>
+);
+
+export const IconBug = (p: P) => (
+  <Svg {...p}>
+    <rect x="5" y="5.2" width="6" height="7.8" rx="3" />
+    <path d="M6.2 5.4a1.8 1.8 0 0 1 3.6 0" />
+    <path d="M8 8v5" />
+    <path d="M5 8.4H2.8M13.2 8.4H11M5.3 11.2l-2 1.3M10.7 11.2l2 1.3M5.3 6.2 3.6 4.9M10.7 6.2l1.7-1.3" />
   </Svg>
 );

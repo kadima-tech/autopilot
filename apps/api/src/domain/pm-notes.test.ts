@@ -1,40 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { MAX_PROJECT_NOTE_BODY, type ProjectTaskView } from "@autopilot/contracts";
-import { MIGRATIONS, SCHEMA } from "../db/schema";
-import type { Db } from "../db";
+import { openMemoryDb } from "../db/testing";
 import { CommandService } from "./commands";
 import { PlanningService } from "./planning";
 import { EventStore } from "./store";
 import { getProjectNoteView, listProjectNoteViews } from "./project-notes";
 
 async function fixture() {
-  const client = new PGlite();
-  await client.waitReady;
-  await client.exec(SCHEMA);
-  for (const migration of MIGRATIONS) await client.exec(migration);
-  const db: Db = {
-    rows: async <T>(sql: string, params: unknown[] = []) =>
-      (await client.query<T>(sql, params as any[])).rows,
-    one: async <T>(sql: string, params: unknown[] = []) =>
-      (await client.query<T>(sql, params as any[])).rows[0] ?? null,
-    exec: async (sql) => {
-      await client.exec(sql);
-    },
-    tx: async (fn) => {
-      await client.exec("BEGIN");
-      try {
-        const value = await fn(db);
-        await client.exec("COMMIT");
-        return value;
-      } catch (error) {
-        await client.exec("ROLLBACK");
-        throw error;
-      }
-    },
-    close: () => client.close(),
-  };
+  const db = await openMemoryDb();
   await db.rows(
     `insert into projects(id,name,slug) values
        ('p1','Onboarding','onboarding'),
