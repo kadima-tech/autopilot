@@ -521,7 +521,8 @@ test("platform restart fails in-flight design work and preserves queued work for
 
 function runtimeArtifact(stage: string, body = "# A real design output") {
   return { kind: stage, format: "markdown", title: `${stage} output`, body,
-    ...(stage === "directions" ? { directions: ["surface", "workflow", "delegation", "conversation"].map(id => ({ id, name: id, summary: `Explore ${id}`, tradeoffs: ["Requires a usability test"], bestFor: "Design reviewers" })) } : {}) };
+    ...(stage === "directions" ? { directions: ["surface", "workflow", "delegation", "conversation"].map(id => ({ id, name: id, summary: `Explore ${id}`, tradeoffs: ["Requires a usability test"], bestFor: "Design reviewers", impact: { reuse: [], change: [], add: [id], newPatternJustification: `No existing pattern covers ${id}.` } })) } : {}),
+    ...(stage === "spec" ? { impact: { reuse: [], change: [], add: [] } } : {}) };
 }
 
 async function agentSetup(t: any, settings: Record<string, unknown> = {}) {
@@ -683,7 +684,7 @@ test("alternative packs can use two directions and HTML specs must carry written
   review = (await loadDesignReviewView(db, review.id))!;
   assert.equal(review.stageVersions.directions[0].artifact.directions!.length, 2);
   await approve("g2", review.stageVersions.directions[0].id, "surface");
-  const html = { kind: "spec", format: "html", title: "Checkout prototype", body: "<!doctype html><h1>Checkout</h1>" };
+  const html = { kind: "spec", format: "html", title: "Checkout prototype", body: "<!doctype html><h1>Checkout</h1>", impact: { reuse: [], change: [], add: [] } };
   await complete(html);
   review = (await loadDesignReviewView(db, review.id))!;
   assert.equal(review.stageVersions.spec.length, 0);

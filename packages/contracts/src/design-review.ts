@@ -80,6 +80,144 @@ export interface DesignContext {
   evidence: string;
 }
 
+/**
+ * How well the current product could be captured for a design pass.
+ *
+ * `captured` means a named commit, every requested screen and a component/token
+ * inventory were resolved. `partial` means some evidence exists but something
+ * named on the ticket could not be captured. `unavailable` means the pass has no
+ * current-product grounding at all and every proposal must stay provisional.
+ */
+export type DesignGroundingStatus = "captured" | "partial" | "unavailable";
+
+export interface DesignGroundingRepository {
+  id: string;
+  name: string;
+  remoteUrl: string | null;
+  defaultBranch: string;
+}
+
+/**
+ * Where a grounding pack came from.
+ *
+ * `commit` is the merged product commit the pack describes. `runtimeCommit` is
+ * the commit the running workbench actually reported, when the platform can
+ * read it; it lets a reviewer distinguish "captured at main" from "captured
+ * from a stale local build". Null means unknown, never "matches".
+ */
+export interface DesignGroundingProvenance {
+  repository: DesignGroundingRepository;
+  /** Ref the commit was resolved from, e.g. refs/remotes/origin/main. */
+  ref: string;
+  commit: string;
+  shortCommit: string;
+  capturedAt: string;
+  /** The running workbench the screenshots were taken from, if any. */
+  runtimeUrl: string | null;
+  runtimeCommit: string | null;
+  /** True only when both commits are known and equal. */
+  commitMatchesRuntime: boolean | null;
+}
+
+/** One current-product screen in scope, with its screenshot when captured. */
+export interface DesignGroundingScreen {
+  id: string;
+  name: string;
+  route: string;
+  /** API URL of the captured PNG; null when capture failed. */
+  url: string | null;
+  /** UI steps used to reach a state-routed screen, when it needed any. */
+  clicks?: string[];
+  /** Stored attachment id, so a reviewer can resolve the image. */
+  attachmentId: string | null;
+  alt: string;
+  captured: boolean;
+  missingReason: string | null;
+}
+
+/** A component that exists in the merged product at the grounding commit. */
+export interface DesignGroundingComponent {
+  name: string;
+  path: string;
+}
+
+/** A design token read from the product's stylesheet at the grounding commit. */
+export interface DesignGroundingToken {
+  name: string;
+  value: string;
+  source: string;
+}
+
+/** A layout/interaction convention observed in the scoped product source. */
+export interface DesignGroundingConvention {
+  name: string;
+  evidence: string;
+}
+
+/** Exactly what could not be grounded, so the artifact can say it out loud. */
+export interface DesignGroundingMissing {
+  kind: "commit" | "screen" | "component" | "token" | "convention" | "runtime" | "scope";
+  detail: string;
+  route?: string;
+}
+
+/**
+ * The current-product grounding attached to one design pass.
+ *
+ * It is an evidence pack, not a design system: every component, token and
+ * convention is derived from the named commit and the screenshots are stored
+ * as ordinary attachments. It never becomes a second component library.
+ */
+export interface DesignGrounding {
+  status: DesignGroundingStatus;
+  provenance: DesignGroundingProvenance | null;
+  requestedScreens: Array<{ name: string; route: string }>;
+  screens: DesignGroundingScreen[];
+  components: DesignGroundingComponent[];
+  tokens: DesignGroundingToken[];
+  conventions: DesignGroundingConvention[];
+  missing: DesignGroundingMissing[];
+  /** A provisional pass must not present invented UI as grounded. */
+  provisional: boolean;
+  notes: string[];
+}
+
+/**
+ * What a proposal reuses, changes and adds, plus the required justification
+ * when it introduces a pattern or surface that does not exist yet.
+ */
+export interface DesignProposalImpact {
+  /** Names that must resolve against the grounding inventory. */
+  reuse: string[];
+  change: string[];
+  add: string[];
+  newPatternJustification?: string;
+}
+
+/** A named addition that has to explain why the existing product is not enough. */
+export interface DesignNewPattern {
+  name: string;
+  whyExistingInsufficient: string;
+}
+
+/**
+ * The current-state section every design artifact carries.
+ *
+ * The screenshots and provenance are copied from the immutable grounding pack,
+ * never supplied by the harness, so a model cannot invent a screenshot.
+ */
+export interface DesignCurrentState {
+  provenance: DesignGroundingProvenance | null;
+  screenshots: DesignGroundingScreen[];
+  reuse: string[];
+  change: string[];
+  add: string[];
+  newPatterns: DesignNewPattern[];
+  missing: DesignGroundingMissing[];
+  provisional: boolean;
+  summary: string;
+}
+
 export interface DesignModeDefinition {
   id: DesignOutputMode;
   label: string;
@@ -154,6 +292,8 @@ export interface DesignDirectionVariant {
   summary: string;
   tradeoffs: string[];
   bestFor: string;
+  /** Reuse/change/add summary and any new-pattern justification. */
+  impact?: DesignProposalImpact;
 }
 
 export interface DesignAnnotation {
@@ -178,6 +318,8 @@ export interface DesignVisualOption {
   html?: string;
   body?: string;
   annotations?: DesignAnnotation[];
+  /** Reuse/change/add summary and any new-pattern justification. */
+  impact?: DesignProposalImpact;
 }
 
 export interface DesignArtifactImage {
@@ -194,10 +336,16 @@ export interface DesignArtifact {
   title: string;
   body: string;
   directions?: DesignDirectionVariant[];
+  /** The artifact-level reuse/change/add summary for the chosen proposal. */
+  impact?: DesignProposalImpact;
   /** Concrete visual designs a reviewer can compare and choose from. */
   options?: DesignVisualOption[];
   annotations?: DesignAnnotation[];
   image?: DesignArtifactImage;
+  /** The current-product evidence this pass started from. */
+  grounding?: DesignGrounding;
+  /** The artifact's current-state section, derived from `grounding`. */
+  currentState?: DesignCurrentState;
   meta?: Record<string, unknown>;
 }
 
@@ -278,6 +426,8 @@ export interface DesignReviewSummary {
 
 export interface DesignReviewView extends DesignReviewSummary {
   brief: string;
+  /** Current-product evidence attached to this pass; null before a pass starts. */
+  grounding?: DesignGrounding | null;
   stageVersions: Record<DesignStage, DesignVersionView[]>;
   versions: DesignVersionView[];
   gates: DesignGateDecisionView[];
@@ -467,18 +617,91 @@ export interface DesignExecutionView {
   createdAt: string;
 }
 
+const DesignGroundingRepositorySchema = z.object({
+  id: z.string().min(1).max(200),
+  name: z.string().min(1).max(300),
+  remoteUrl: z.string().max(2000).nullable(),
+  defaultBranch: z.string().min(1).max(300),
+});
+
+export const DesignGroundingProvenanceSchema = z.object({
+  repository: DesignGroundingRepositorySchema,
+  ref: z.string().min(1).max(500),
+  commit: z.string().regex(/^[0-9a-f]{7,64}$/i, "a grounding commit must be a git SHA"),
+  shortCommit: z.string().min(7).max(64),
+  capturedAt: z.string().min(1).max(100),
+  runtimeUrl: z.string().max(2000).nullable(),
+  runtimeCommit: z.string().max(64).nullable(),
+  commitMatchesRuntime: z.boolean().nullable(),
+});
+
+export const DesignGroundingScreenSchema = z.object({
+  id: z.string().min(1).max(200),
+  name: z.string().min(1).max(300),
+  route: z.string().max(2000),
+  url: z.string().max(2000).nullable(),
+  clicks: z.array(z.string().max(200)).max(20).optional(),
+  attachmentId: z.string().max(200).nullable(),
+  alt: z.string().max(300),
+  captured: z.boolean(),
+  missingReason: z.string().max(3000).nullable(),
+});
+
+export const DesignGroundingMissingSchema = z.object({
+  kind: z.enum(["commit", "screen", "component", "token", "convention", "runtime", "scope"]),
+  detail: z.string().min(1).max(3000),
+  route: z.string().max(2000).optional(),
+});
+
+export const DesignGroundingSchema = z.object({
+  status: z.enum(["captured", "partial", "unavailable"]),
+  provenance: DesignGroundingProvenanceSchema.nullable(),
+  requestedScreens: z.array(z.object({ name: z.string().max(300), route: z.string().max(2000) })).max(50),
+  screens: z.array(DesignGroundingScreenSchema).max(50),
+  components: z.array(z.object({ name: z.string().min(1).max(300), path: z.string().min(1).max(1000) })).max(200),
+  tokens: z.array(z.object({ name: z.string().min(1).max(200), value: z.string().max(500), source: z.string().min(1).max(1000) })).max(300),
+  conventions: z.array(z.object({ name: z.string().min(1).max(500), evidence: z.string().min(1).max(1000) })).max(100),
+  missing: z.array(DesignGroundingMissingSchema).max(100),
+  provisional: z.boolean(),
+  notes: z.array(z.string().max(3000)).max(50),
+});
+
+export const DesignProposalImpactSchema = z.object({
+  reuse: z.array(z.string().max(500)).max(100),
+  change: z.array(z.string().max(500)).max(100),
+  add: z.array(z.string().max(500)).max(100),
+  newPatternJustification: z.string().max(5000).optional(),
+});
+
+export const DesignCurrentStateSchema = z.object({
+  provenance: DesignGroundingProvenanceSchema.nullable(),
+  screenshots: z.array(DesignGroundingScreenSchema).max(50),
+  reuse: z.array(z.string().max(500)).max(100),
+  change: z.array(z.string().max(500)).max(100),
+  add: z.array(z.string().max(500)).max(100),
+  newPatterns: z.array(z.object({
+    name: z.string().min(1).max(500),
+    whyExistingInsufficient: z.string().min(1).max(5000),
+  })).max(50),
+  missing: z.array(DesignGroundingMissingSchema).max(100),
+  provisional: z.boolean(),
+  summary: z.string().max(5000),
+});
+
 /** Validate the runtime's output before it can become a reviewable version. */
 export const DesignArtifactSchema = z.object({
   kind: DesignStage,
   format: z.enum(["markdown", "html"]),
   title: z.string().trim().min(1).max(500),
   body: z.string().trim().min(1).max(2000000),
+  impact: DesignProposalImpactSchema.optional(),
   directions: z.array(z.object({
     id: z.string().trim().min(1).max(100),
     name: z.string().trim().min(1).max(300),
     summary: z.string().min(1).max(5000),
     tradeoffs: z.array(z.string().max(5000)).max(20),
     bestFor: z.string().min(1).max(5000),
+    impact: DesignProposalImpactSchema.optional(),
   })).max(10).optional(),
   options: z.array(z.object({
     id: z.string().trim().min(1).max(100),
@@ -487,8 +710,18 @@ export const DesignArtifactSchema = z.object({
     html: z.string().max(2000000).optional(),
     body: z.string().max(2000000).optional(),
     annotations: z.array(z.object({ id: z.string().min(1).max(100), target: z.string().min(1).max(500), note: z.string().min(1).max(20000) })).max(100).optional(),
+    impact: DesignProposalImpactSchema.optional(),
   })).max(12).optional(),
   annotations: z.array(z.object({ id: z.string().min(1).max(100), target: z.string().min(1).max(500), note: z.string().min(1).max(20000) })).max(100).optional(),
+  image: z.object({
+    prompt: z.string().max(5000),
+    alt: z.string().max(1000),
+    url: z.string().max(2000).nullable(),
+    available: z.boolean(),
+  }).optional(),
+  grounding: DesignGroundingSchema.optional(),
+  currentState: DesignCurrentStateSchema.optional(),
+  meta: z.record(z.string(), z.unknown()).optional(),
 });
 
 /**
@@ -496,30 +729,37 @@ export const DesignArtifactSchema = z.object({
  * selected pack does not declare. The fixed artifact type is the contract;
  * these prompts describe the thinking that must happen inside it.
  */
+const DESIGN_GROUNDING_PROMPT = `
+
+Current-product grounding is attached to this pass as a grounding pack: a named merged commit, screenshots of the screens in scope, and the components, tokens and conventions those screens use. Read it before proposing anything.
+- Start from the current state. Reuse the named components, tokens and conventions; do not redesign them or invent a parallel system.
+- For every direction or option set impact.reuse, impact.change and impact.add. Every reuse name must appear in the grounding inventory. If impact.add is non-empty, impact.newPatternJustification must explain why the existing patterns are insufficient.
+- Never claim a screenshot, component or token that is not in the grounding pack. If grounding.status is partial or unavailable, say exactly what is missing in the artifact and keep it provisional; do not present invented UI as grounded.`;
+
 export const DESIGN_STAGE_PROMPTS: Record<DesignStage, string> = {
   brief: `Run the Brief stage.
 
 Produce the fixed Brief artifact: the problem, who it is for, the current behaviour that changes, explicit non-goals for v1, success criteria a reviewer can check, constraints, and open questions.
 
-Do not propose a final direction yet. This artifact is what G1 approves; after approval it is immutable.`,
+Do not propose a final direction yet. This artifact is what G1 approves; after approval it is immutable.${DESIGN_GROUNDING_PROMPT}`,
   critique: `Run the Critique stage.
 
 Produce the fixed Critique artifact: an adversarial read of the approved brief. Cover missing requirements, failure and edge states, evidence gaps, and the questions that must be answered before directions are compared.
 
-Mark each finding blocker / follow-up / answered-by-brief.`,
+Mark each finding blocker / follow-up / answered-by-brief.${DESIGN_GROUNDING_PROMPT}`,
   directions: `Run the Directions stage.
 
-Produce exactly four materially different design options for the brief you have already discussed. Each direction names its premise, tradeoffs and best-fit situation. Each option must include a self-contained HTML preview in the html field so the reviewer can see the design rather than read about it. Finish with a comparison and a recommendation. The reviewer picks one option, which hands it to engineering.`,
+Produce exactly four materially different design options for the brief you have already discussed. Each direction names its premise, tradeoffs and best-fit situation. Each option must include a self-contained HTML preview in the html field so the reviewer can see the design rather than read about it. Finish with a comparison and a recommendation. The reviewer picks one option, which hands it to engineering.${DESIGN_GROUNDING_PROMPT}`,
   spec: `Run the Spec stage.
 
 Produce the fixed Spec artifact for the design option the reviewer picked, in the review's chosen output mode. Prefer the selected option's own HTML as the spec body when the output mode is html-prototype. Include the layout/flow, states (empty, loading, error, long content), accessibility and keyboard behaviour, data/API changes, non-goals, and testable acceptance criteria.
 
-The reviewer's pick pins this exact version. Later drafts never replace the pinned version used by handoff.`,
+The reviewer's pick pins this exact version. Later drafts never replace the pinned version used by handoff.${DESIGN_GROUNDING_PROMPT}`,
   handoff: `Run the Handoff stage.
 
 Produce the fixed Handoff artifact for the G3-approved pinned spec: the pinned version id, the chosen direction, the scope delivered by the implementation ticket, acceptance criteria, and explicit follow-ups that are out of scope.
 
-Create exactly one engineering planning ticket. Never start a worker or implementation from this flow.`,
+Create exactly one engineering planning ticket. Never start a worker or implementation from this flow.${DESIGN_GROUNDING_PROMPT}`,
 };
 
 /* ------------------------------------------------------------------ */

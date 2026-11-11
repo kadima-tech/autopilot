@@ -1,0 +1,78 @@
+# Current-product grounding for design passes
+
+A design pass no longer starts from a blank slate. Before the first stage runs,
+the control plane captures a **grounding pack** for the feature and attaches it
+to the design ticket's one review. Every stage artifact then carries a
+current-state section derived from that pack.
+
+## What a pack contains
+
+- The merged commit of the project's primary repository
+  (`refs/remotes/origin/<default-branch>` when available), with the exact ref
+  used, the repository name/remote and the capture time.
+- Screenshots of the screens in scope, stored as ordinary rows in
+  `attachments` and linked by `/api/attachments/<id>`.
+- The component, token and convention inventory projected from that commit:
+  components from the configured component directory, tokens from the configured
+  stylesheet's `:root`, and conventions observed in the scoped component source.
+- `missing`: exactly what could not be captured (no repo/commit, no route for a
+  named state, a screen that failed to render, an uninventoried component, a
+  missing token source, a running build that does not match the named commit).
+- `provisional`: true whenever anything is missing.
+
+The pack is evidence for one pass. It is not a component library and does not
+replace the design system, the component source or the repository model.
+
+## How capture works
+
+1. The primary repository row supplies the bare mirror and default branch.
+2. The commit is resolved read-only (`rev-parse`), never by changing a branch.
+3. The inventory is read from that commit (`ls-tree`, `show`).
+4. Each named screen is captured with headless Chrome over CDP. Screens are
+   named on the feature ticket / New design dialog as:
+   - `Design studio -> / [Design]` — navigate to `/`, then click the control
+     whose text contains `Design` (useful for this state-routed app).
+   - `Current run -> /` — navigate and capture as-is.
+   - `/settings` — a plain URL also works.
+5. A named state with no route is reported as missing; it is never replaced by a
+   screenshot of a different screen with the state's name attached.
+
+The running workbench is `AUTOPILOT_WORKBENCH_URL` (default
+`http://127.0.0.1:5180`). The API records its own commit at boot; the pack stores
+both the grounding commit and the running commit and marks a mismatch as missing
+evidence.
+
+## Artifact contract
+
+`DesignArtifact.grounding` is the authoritative pack. `DesignArtifact.currentState`
+is the section the reviewer reads:
+
+- `provenance` (repository, commit, ref, capture time, runtime verification)
+- `screenshots` (linked, never supplied by the harness)
+- `reuse`, `change`, `add`
+- `newPatterns[]` with `whyExistingInsufficient`
+- `missing`, `provisional` and a one-line `summary`
+
+Every direction and visual option must declare `impact.reuse/change/add`; a spec
+must declare `impact`. A claimed reuse name must resolve against the pack, and a
+non-empty `add` requires `impact.newPatternJustification`. The platform attaches
+the pack and rebuilds `currentState` from it, so a harness cannot invent a
+screenshot or a commit.
+
+Built-in artifacts also prepend a readable `## Current state (grounding)` section
+to their Markdown body. Harness bodies are preserved verbatim; their structured
+`currentState` is rendered beside the artifact in the studio.
+
+## Manual verification
+
+1. Open a design ticket whose feature names an entry route/screen.
+2. Start the pass. This captures the pack before the Brief runs.
+3. Open the canvas → **Current state**. Confirm the commit, screenshot links,
+   inventory and reuse/change/add. If anything is missing, confirm the
+   **Provisional** label and the exact missing entries.
+4. Check the screenshot URL resolves (it is the existing attachment route) and
+   that the component paths exist at the named commit:
+   `git show <commit>:<path>`.
+5. Confirm the artifact body and `currentState.provenance` cite the same commit.
+6. Pick a direction whose `impact.add` is non-empty; the canvas must show its
+   `whyExistingInsufficient` text before G3 is available.

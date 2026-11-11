@@ -14,6 +14,8 @@ import { store, type UiState } from "../src/lib/store";
 import type { DesignReviewView, DesignVersionView } from "@autopilot/contracts";
 import { DesignModeOfferingGrid } from "../src/components/DesignReviewDialog";
 import { DesignTicketPanel, FeatureDesignPanel } from "../src/components/DesignTicketPanel";
+import { DesignGroundingPanel } from "../src/components/DesignGroundingPanel";
+import type { DesignGrounding } from "@autopilot/contracts";
 
 function mode(overrides: Partial<DesignModeOffering> = {}): DesignModeOffering {
   return {
@@ -331,4 +333,83 @@ test("opening a design ticket routes directly to Design", () => {
     assert.equal(store.state.view, "design"); assert.equal(store.state.designTaskId, "design");
     assert.equal(store.state.projectTaskDetailId, null);
   } finally { store.refreshProjectTasks = refresh; store.loadProjectTask = load; store.set(before); }
+});
+
+
+const groundingFixture: DesignGrounding = {
+  status: "captured",
+  provenance: {
+    repository: { id: "repo_1", name: "checkout", remoteUrl: "https://example.test/checkout.git", defaultBranch: "main" },
+    ref: "refs/remotes/origin/main",
+    commit: "0123456789abcdef0123456789abcdef01234567",
+    shortCommit: "0123456",
+    capturedAt: "2026-11-09T09:00:00Z",
+    runtimeUrl: "http://127.0.0.1:5180",
+    runtimeCommit: "0123456789abcdef0123456789abcdef01234567",
+    commitMatchesRuntime: true,
+  },
+  requestedScreens: [{ name: "Project board", route: "/board" }],
+  screens: [{
+    id: "screen-board", name: "Project board", route: "/board",
+    url: "/api/attachments/att_board", attachmentId: "att_board",
+    alt: "Project board from checkout @ 0123456", captured: true, missingReason: null,
+  }],
+  components: [{ name: "ProjectTaskBoard", path: "apps/web/src/components/ProjectTaskBoard.tsx" }],
+  tokens: [{ name: "--accent", value: "#6b96f5", source: "apps/web/src/styles.css" }],
+  conventions: [{ name: "Primary actions use .btn", evidence: "ProjectTaskBoard.tsx: Uses .btn." }],
+  missing: [],
+  provisional: false,
+  notes: [],
+};
+
+test("the current-state section shows linked screenshots, provenance and reuse/change/add with new-pattern justification", () => {
+  const html = renderToStaticMarkup(createElement(DesignGroundingPanel, {
+    grounding: groundingFixture,
+    currentState: {
+      provenance: groundingFixture.provenance,
+      screenshots: groundingFixture.screens,
+      reuse: ["ProjectTaskBoard"],
+      change: ["/board"],
+      add: ["Review rail"],
+      newPatterns: [{ name: "Review rail", whyExistingInsufficient: "No existing component shows a review rail beside the board." }],
+      missing: [],
+      provisional: false,
+      summary: "Current state from checkout at 0123456.",
+    },
+  }));
+  assert.match(html, /Current state/);
+  assert.match(html, /0123456/);
+  assert.match(html, /api\/attachments\/att_board/);
+  assert.match(html, /Project board/);
+  assert.match(html, /ProjectTaskBoard/);
+  assert.match(html, /--accent/);
+  assert.match(html, /Primary actions use .btn/);
+  assert.match(html, /Review rail/);
+  assert.match(html, /No existing component shows a review rail/);
+  assert.match(html, /matches running build/);
+});
+
+test("a design with a missing grounding pack is visibly provisional in the studio", () => {
+  const review = reviewFixture();
+  review.grounding = {
+    ...groundingFixture,
+    status: "unavailable",
+    provenance: null,
+    screens: [],
+    components: [],
+    tokens: [],
+    conventions: [],
+    missing: [{ kind: "commit", detail: "This project has no repository." }],
+    provisional: true,
+  };
+  const html = renderToStaticMarkup(createElement(DesignReview, { reviewId: "review", initialReview: review }));
+  assert.match(html, /Current state/);
+  assert.match(html, /Provisional/);
+  assert.match(html, /no current-product grounding|not captured|missing/i);
+});
+
+test("new design lets the author name the screens the pass is grounded in", () => {
+  const html = renderToStaticMarkup(createElement(NewDesignDialog, { state: designState() }));
+  assert.match(html, /Entry route/);
+  assert.match(html, /Screens in scope/);
 });

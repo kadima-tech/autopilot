@@ -16,6 +16,7 @@ import { fetchDesignReview, postCommand, relativeTime } from "../lib/api";
 import { store } from "../lib/store";
 import { clampPaneWidth } from "../lib/paneLayout";
 import { DesignAgentChoice } from "./DesignAgentChoice";
+import { DesignGroundingPanel } from "./DesignGroundingPanel";
 import { Markdown } from "./Markdown";
 import { PaneResizer } from "./PaneResizer";
 import {
@@ -32,7 +33,7 @@ const CANVAS_MAX = 560;
 const CANVAS_DEFAULT = 420;
 const CANVAS_STORAGE_KEY = "autopilot.design-canvas-width";
 
-type CanvasTab = "options" | "brief" | "spec";
+type CanvasTab = "options" | "current" | "brief" | "spec";
 
 function readCanvasWidth(): number {
   if (typeof window === "undefined") return CANVAS_DEFAULT;
@@ -455,6 +456,12 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
   const designCount = options.length;
   const showEarlier = Boolean(earlierSetId && latestDirections && earlierSetId !== latestDirections.id);
   const spec = shownSpec;
+  const grounding = review.grounding ?? null;
+  const currentState =
+    shownSpec?.artifact.currentState ??
+    shownDirections?.artifact.currentState ??
+    [...review.versions].reverse().find((version) => version.artifact.currentState)?.artifact.currentState ??
+    null;
 
   return <div className="design-room" ref={roomRef}
     style={{ gridTemplateColumns: `minmax(0, 1fr) var(--splitter-width) ${safeCanvasWidth}px` }}>
@@ -597,22 +604,36 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
           <strong>Design canvas</strong>
           <span>{shownDirections ? `Set v${shownDirections.version}` : spec ? `Spec v${spec.version}` : "No designs"} · {designCount || (spec ? 1 : 0)} option{(designCount || (spec ? 1 : 0)) === 1 ? "" : "s"}</span>
           <span className="design-canvas-live"><i />live</span>
+          {grounding ? <span className={`tag ${grounding.provisional ? "amber" : "green"}`}>
+            {grounding.provisional ? "Provisional" : "Grounded"}{grounding.provenance ? ` · ${grounding.provenance.shortCommit}` : ""}
+          </span> : <span className="tag amber">No grounding</span>}
         </div>
         <nav className="tabs-strip design-canvas-tabs" aria-label="Canvas view">
           <button role="tab" aria-selected={canvasTab === "options"} data-active={canvasTab === "options"} onClick={() => setCanvasTab("options")}>Options</button>
           <button role="tab" aria-selected={canvasTab === "brief"} data-active={canvasTab === "brief"} onClick={() => setCanvasTab("brief")}>Brief</button>
+          <button role="tab" aria-selected={canvasTab === "current"} data-active={canvasTab === "current"} onClick={() => setCanvasTab("current")}>Current state</button>
           <button role="tab" aria-selected={canvasTab === "spec"} data-active={canvasTab === "spec"} onClick={() => setCanvasTab("spec")}>Spec</button>
         </nav>
       </header>
 
       <div className="design-canvas-body">
+        {!grounding || grounding.provisional ? <div className="design-grounding-warning" role="status">
+          <I.IconAlert size={12} />
+          <span>
+            {grounding
+              ? `Grounding is provisional — ${grounding.missing.length} current-product item${grounding.missing.length === 1 ? "" : "s"} missing.`
+              : "This pass has no current-product grounding. The proposal is provisional."}
+          </span>
+          <button className="btn tiny" onClick={() => setCanvasTab("current")}>Review current state</button>
+        </div> : null}
         {handedOff ? <div className="design-handoff-banner">
           <I.IconCheck size={14} />
           <div><strong>Handed off.</strong> {review.pinnedSpec ? `Pinned ${review.pinnedSpec.artifact.title} (v${review.pinnedSpec.version}).` : "The chosen design is pinned to the implementation ticket."} The design ticket is done; engineering starts separately.</div>
           {review.handoffProjectTaskId ? <button className="btn tiny" onClick={() => store.openProjectTask(review.handoffProjectTaskId!)}>Open ticket</button> : null}
         </div> : null}
 
-        {canvasTab === "brief" ? <div className="design-canvas-doc">
+        {canvasTab === "current" ? <DesignGroundingPanel grounding={grounding} currentState={currentState} />
+          : canvasTab === "brief" ? <div className="design-canvas-doc">
           <Markdown text={review.brief} />
         </div> : canvasTab === "spec" ? (spec ? <div className="design-canvas-doc">
           <div className="design-canvas-doc-head">
