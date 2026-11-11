@@ -407,7 +407,7 @@ test("planning: accounts are checked at lease time and OpenShell is refused", as
     assert.equal("error" in sent, false);
     try {
       const leased = await f.service.lease("rt_1", ["claude"]);
-      return { profile: leased?.profile?.sourcePath ?? null };
+      return { profile: (leased?.profile as { sourcePath?: string } | null | undefined)?.sourcePath ?? null };
     } catch (err) {
       return { error: err instanceof Error ? err.message : String(err) };
     }
@@ -512,7 +512,7 @@ test("design: accounts are checked at lease time and OpenShell is refused", asyn
     const enqueued = await runDesignStage(f.db, { reviewId: f.reviewId, stage: "brief" }, agent.execution);
     assert.equal(enqueued.ok, true, enqueued.error);
     const leased = await agent.lease("rt_1", ["claude"]);
-    if (leased) return { profile: leased.profile?.sourcePath ?? null };
+    if (leased) return { profile: (leased.profile as { sourcePath?: string } | null)?.sourcePath ?? null };
     const job = await f.db.one<any>(`select error from design_executions order by created_at desc limit 1`);
     return { error: String(job?.error) };
   };

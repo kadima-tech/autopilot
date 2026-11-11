@@ -51,7 +51,9 @@ import {
   setDesignTicketStatus,
 } from "./design-tickets";
 import { newId } from "./ids";
-import { catalogForAdapter, catalogsFromRuntimes, safeModelCatalog, validateModelChoice } from "./model-selection";
+import { harnessAvailability, resolveHarness } from "./chat/harness-resolver";
+import { HARNESS_SPECS } from "./chat/specs";
+import { catalogForAdapter, catalogsFromRuntimes, safeModelCatalog } from "./model-selection";
 
 type Row = Record<string, any>;
 
@@ -919,45 +921,6 @@ function defaultPolicy(configuration: unknown) {
   return projectHarnessPolicy(parseJson(configuration));
 }
 
-function chooseHarness(
-  options: DesignHarnessCapability[],
-  override: string | undefined,
-  policy: { defaultHarness: string | null },
-  stage: DesignStage,
-  mode: DesignOutputMode,
-): { harness: DesignHarnessCapability; reason: string } | { error: string } {
-  if (override) {
-    const match = options.find((entry) => entry.adapter === override);
-    if (!match) {
-      const available = options.map((entry) => entry.adapter);
-      return {
-        error: available.length
-          ? `"${override}" is not a qualified design harness; choose one of: ${available.join(", ")}`
-          : `"${override}" cannot be used: no harness is qualified for this review.`,
-      };
-    }
-    return {
-      harness: match,
-      reason: `User override: ${match.name} chosen for ${DESIGN_STAGE_LABELS[stage]} (${designModeLabel(mode)}).`,
-    };
-  }
-  if (policy.defaultHarness) {
-    const preferred = options.find((entry) => entry.adapter === policy.defaultHarness);
-    if (preferred) {
-      return {
-        harness: preferred,
-        reason: `Project default harness ${preferred.name} is qualified for ${designModeLabel(mode)}.`,
-      };
-    }
-  }
-  const first = options[0];
-  if (!first) return { error: "No harness is qualified for this design review." };
-  return {
-    harness: first,
-    reason: `Auto-selected ${first.name}: first qualified harness for ${designModeLabel(mode)}.`,
-  };
-}
-
 function stagePrompt(pack: DesignSkillPack | null, stage: DesignStage): string {
   return pack?.prompts[stage] ?? DESIGN_STAGE_PROMPTS[stage];
 }
@@ -1035,32 +998,28 @@ export async function runDesignStage(
 
   const qualified = mode!.qualifiedHarnesses.filter((harness) => !pack || satisfies(harness.needs, pack.needs));
   const policy = defaultPolicy(projectRow?.configuration);
-  const choice = chooseHarness(qualified, payload.harness, policy, payload.stage, mode!.id);
-  if ("error" in choice) {
-    await db.rows(`update design_reviews set status = 'blocked', last_error = $2, updated_at = now() where id = $1`, [
-      payload.reviewId,
-      choice.error,
-    ]);
-    return { ok: false, error: choice.error };
-  }
-
-  // The model belongs to the chosen harness, so validate it against that
+  // The model belongs to the chosen harness, so it is validated against that
   // harness's live catalog. A removed model blocks the run with the valid
   // alternatives instead of failing inside the provider with an opaque error.
-  const chosenCapability = capabilities.harnesses.find((harness) => harness.adapter === choice.harness.adapter);
-  const modelValidation = validateModelChoice(
-    choice.harness.adapter,
-    payload.model,
-    safeModelCatalog(chosenCapability?.models),
+  const resolved = resolveHarness(
+    HARNESS_SPECS.design,
+    policy,
+    {
+      adapter: payload.harness,
+      model: payload.model,
+      context: { stageLabel: DESIGN_STAGE_LABELS[payload.stage], modeLabel: designModeLabel(mode!.id) },
+    },
+    harnessAvailability([]),
+    () => qualified.map((harness) => ({ adapter: harness.adapter, name: harness.name, catalog: safeModelCatalog(harness.models) })),
   );
-  if (!modelValidation.ok) {
+  if ("error" in resolved) {
     await db.rows(`update design_reviews set status = 'blocked', last_error = $2, updated_at = now() where id = $1`, [
       payload.reviewId,
-      modelValidation.error,
+      resolved.error,
     ]);
-    return { ok: false, error: modelValidation.error };
+    return { ok: false, error: resolved.error };
   }
-  const selectedModel = modelValidation.choice?.model ?? null;
+  const selectedModel = resolved.model;
 
   const existing = await db.one<Row>(
     `select coalesce(max(version), 0)::int as version from design_versions where review_id = $1 and stage = $2`,
@@ -1145,8 +1104,8 @@ export async function runDesignStage(
           JSON.stringify(artifact),
           reviewRow.mode,
           reviewRow.pack_id,
-          choice.harness.adapter,
-          choice.reason,
+          resolved.adapter,
+          resolved.reason,
           prompt,
           String(payload.notes ?? ""),
         ],
@@ -1187,7 +1146,7 @@ export async function runDesignStage(
       await execution.enqueue({
         reviewId: payload.reviewId,
         stage: payload.stage,
-        harness: choice.harness.adapter,
+        harness: resolved.adapter,
         // Empty means the harness picks. The old "<harness>/default" was not a
         // model any harness knows, so OpenCode rejected the run outright.
         model: selectedModel,
@@ -1265,8 +1224,8 @@ export async function runDesignStage(
         JSON.stringify(artifact),
         reviewRow.mode,
         reviewRow.pack_id,
-        choice.harness.adapter,
-        choice.reason,
+        resolved.adapter,
+        resolved.reason,
         prompt,
         String(payload.notes ?? ""),
         execution.artifact !== undefined ? "harness-v2" : "builtin-v1",

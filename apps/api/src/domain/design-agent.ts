@@ -1,6 +1,8 @@
 import path from "node:path";
 import { projectAllowsHarness, projectHarnessAccount, projectHarnessPolicy, type ControlToWorker, type WorkerToControl } from "@autopilot/contracts";
 import type { Db } from "../db";
+import { resolveHarnessAccount } from "./chat/harness-resolver";
+import { HARNESS_SPECS } from "./chat/specs";
 import { newId } from "./ids";
 import { profilePayload } from "./harness-profiles";
 import { runDesignStage, type DesignStageExecution, type DesignStageRequest } from "./design-review";
@@ -50,10 +52,13 @@ export class DesignAgentService {
         const project = await this.db.one<Row>(`select configuration from projects where id=$1`, [job.project_id]);
         const policy = projectHarnessPolicy(object(project?.configuration));
         if (!projectAllowsHarness(policy, job.harness)) throw new Error("This design harness is no longer allowed by the project.");
-        const account = projectHarnessAccount(policy, job.harness);
-        const profile = account ? await profilePayload(this.db, account) : null;
-        if (account && (!profile || profile.harnessId !== job.harness)) throw new Error("The project's design harness account is missing or belongs to another harness.");
-        if (profile?.settings.openshell === true || profile?.settings.openshell === "true") throw new Error("Design stages require a native harness account. Choose a native account in project Harnesses settings.");
+        const account = await resolveHarnessAccount(
+          HARNESS_SPECS.design,
+          { adapter: job.harness, projectProfileId: projectHarnessAccount(policy, job.harness) },
+          (id) => profilePayload(this.db, id),
+        );
+        if ("error" in account) throw new Error(account.error);
+        const { profile } = account;
         this.changed();
         return {
           type: "lease", purpose: "design", runId: job.id, workstreamId: job.review_id,

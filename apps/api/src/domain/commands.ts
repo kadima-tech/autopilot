@@ -13,9 +13,7 @@ import {
   PlanningSettingsSchema,
   changeRequestNumber,
   changeRequestReadiness,
-  projectAllowsHarness,
   projectHarnessAccount,
-  projectHarnessModel,
   projectHarnessPolicy,
   refinementTicketObjective,
   type AttachmentRef,
@@ -49,12 +47,8 @@ import {
 import { approvalGatesRun, continuationRequiresApproval, requiresExecutionApproval } from "./approvals";
 import { resolveChangeRequest, type ChangeRequestSource } from "./change-request";
 import { createProfile, deleteProfile, importProfile, listProfiles, profilePayload, updateSettings } from "./harness-profiles";
-import {
-  catalogForAdapter,
-  catalogsFromRuntimes,
-  defaultModelFor,
-  validateModelChoice,
-} from "./model-selection";
+import { harnessAvailability, resolveHarness, resolveHarnessAccount } from "./chat/harness-resolver";
+import { HARNESS_SPECS } from "./chat/specs";
 import { newId } from "./ids";
 import { decideIntegration } from "./integration";
 import {
@@ -810,141 +804,14 @@ export class CommandService {
     const runtimes = await this.db.rows<Row>(
       `select name, capabilities from runtimes where status = 'online' order by last_seen desc`,
     );
-
-    const ready = new Map<string, { runtimeName: string; models: string[] }>();
-    // Harness reports, keyed by harness id *and* adapter id, so a request for
-    // either name gets an accurate explanation.
-    const reported = new Map<string, { status: string; detail: string; hasAdapter: boolean }>();
-    for (const runtime of runtimes) {
-      const caps = (typeof runtime.capabilities === "string"
-        ? JSON.parse(runtime.capabilities)
-        : runtime.capabilities) ?? {};
-      const models: string[] = Array.isArray(caps.models) ? caps.models : [];
-      for (const adapter of Array.isArray(caps.adapters) ? caps.adapters : []) {
-        if (adapter === "scripted") continue;
-        if (!ready.has(adapter)) ready.set(adapter, { runtimeName: runtime.name, models });
-      }
-      for (const harness of Array.isArray(caps.harnesses) ? caps.harnesses : []) {
-        if (!harness?.id) continue;
-        const entry = {
-          status: String(harness.status ?? "missing"),
-          detail: String(harness.detail ?? ""),
-          hasAdapter: Boolean(harness.adapter),
-        };
-        reported.set(harness.id, entry);
-        if (harness.adapter) reported.set(harness.adapter, entry);
-      }
-    }
-
-    const catalogs = catalogsFromRuntimes(runtimes);
-    const catalogFor = (adapter: string) => catalogForAdapter(catalogs, adapter);
-
-    /**
-     * Resolve the model alongside the harness.
-     *
-     * A saved project model is an explicit choice and wins over any default.
-     * A model passed by the caller for this one task wins over the project
-     * choice. When neither exists, the harness's own reported default is used;
-     * it is recorded on the run, never hidden behind "unset".
-     */
-    const resolveModel = (
-      adapter: string,
-      explicit: string,
-      source: "request" | "project",
-    ): { model: string } | { error: string } => {
-      const runCatalog = catalogFor(adapter);
-      const validation = validateModelChoice(adapter, explicit, runCatalog);
-      if (!validation.ok) {
-        return {
-          error:
-            `${source === "project" ? "The model saved for this project" : "The requested model"} ` +
-            `cannot be used: ${validation.error}. Choose a supported model in the harness settings.`,
-        };
-      }
-      if (validation.choice) return { model: validation.choice.model };
-      return { model: defaultModelFor(adapter, runCatalog) };
-    };
-
-    const savedModel = (adapter: string): string => projectHarnessModel(policy, adapter) ?? "";
-
-    if (requestedAdapter) {
-      if (requestedAdapter === "scripted") {
-        return { adapter: "scripted", model: requestedModel ?? "scripted/deterministic", reason: "explicitly requested adapter" };
-      }
-      if (!projectAllowsHarness(policy, requestedAdapter)) {
-        const allowed = policy.allowedHarnesses ?? [];
-        return {
-          error: allowed.length
-            ? `"${requestedAdapter}" is not assigned to this project (allowed: ${allowed.join(", ")})`
-            : `"${requestedAdapter}" is not assigned to this project; choose a harness in its Harnesses tab`,
-        };
-      }
-      const target = ready.get(requestedAdapter);
-      if (!target) {
-        const seen = reported.get(requestedAdapter);
-        const available = Array.from(ready.keys());
-        const suffix = available.length ? ` (available: ${available.join(", ")})` : "";
-        if (seen?.status === "broken") {
-          return { error: `"${requestedAdapter}" is installed but unusable: ${seen.detail}` };
-        }
-        if (seen?.status === "ready" && !seen.hasAdapter) {
-          return { error: `"${requestedAdapter}" is detected on a runtime, but no adapter drives it yet${suffix}` };
-        }
-        return { error: `"${requestedAdapter}" is not installed on any online runtime${suffix}` };
-      }
-      const explicit = requestedModel ?? savedModel(requestedAdapter);
-      const model = resolveModel(requestedAdapter, explicit, requestedModel ? "request" : "project");
-      if ("error" in model) return model;
-      return {
-        adapter: requestedAdapter,
-        model: model.model,
-        reason: `requested adapter, detected on ${target.runtimeName}`,
-      };
-    }
-
-    // A project can pin the harness auto-routing starts with. If that harness
-    // is offline, fall through to another allowed one instead of failing every
-    // task: the project default is a preference, not a hard gate.
-    const defaultHarness = policy.defaultHarness;
-    if (defaultHarness && projectAllowsHarness(policy, defaultHarness) && defaultHarness !== "scripted") {
-      const target = ready.get(defaultHarness);
-      if (target) {
-        const model = resolveModel(defaultHarness, savedModel(defaultHarness), "project");
-        if ("error" in model) return model;
-        return {
-          adapter: defaultHarness,
-          model: model.model,
-          reason: `project default harness, detected on ${target.runtimeName}`,
-        };
-      }
-    }
-
-    const candidates = Array.from(ready.entries()).filter(([adapter]) => projectAllowsHarness(policy, adapter));
-    const [firstAdapter, firstTarget] = candidates[0] ?? [];
-    if (firstAdapter && firstTarget) {
-      // Prefer a harness over the platform's own test double.
-      const preferred = ready.has("opencode") && projectAllowsHarness(policy, "opencode") ? "opencode" : firstAdapter;
-      const target = ready.get(preferred) ?? firstTarget;
-      const model = resolveModel(preferred, savedModel(preferred), "project");
-      if ("error" in model) return model;
-      return {
-        adapter: preferred,
-        model: model.model,
-        reason: `auto-routed to ${policy.allowedHarnesses === null ? "detected" : "allowed"} harness on ${target.runtimeName}`,
-      };
-    }
-
-    // With an explicit assignment an empty/offline fleet is a configuration
-    // problem, not a reason to quietly run the deterministic test double.
-    if (policy.allowedHarnesses !== null) {
-      return {
-        error: policy.allowedHarnesses.length
-          ? `None of this project's assigned harnesses (${policy.allowedHarnesses.join(", ")}) is available on an online runtime`
-          : "This project has no harness assigned; choose one in its Harnesses tab before creating a task",
-      };
-    }
-
-    return { adapter: "scripted", model: "scripted/deterministic", reason: "no harness detected; using scripted adapter" };
+    const resolved = resolveHarness(
+      HARNESS_SPECS.workstream,
+      policy,
+      { adapter: requestedAdapter, model: requestedModel },
+      harnessAvailability(runtimes),
+    );
+    if ("error" in resolved) return resolved;
+    return { adapter: resolved.adapter, model: resolved.model ?? "", reason: resolved.reason };
   }
 
   private async createTask(payload: CommandPayloadInput<"task.create">, actorId: string): Promise<CommandResult> {
@@ -1035,31 +902,17 @@ export class CommandService {
     // assigned one for the routed harness) is applied, so every task for the
     // project uses the subscription the user allocated to it rather than
     // whatever happens to be signed in ambiently.
-    const projectProfileId = projectHarnessAccount(harnessPolicy, adapter);
-    const requestedProfileId = payload.profileId || projectProfileId;
-    let profileId: string | null = null;
-    let sandboxRequested = false;
-    if (requestedProfileId) {
-      const profile = await profilePayload(this.db, requestedProfileId);
-      if (!profile) {
-        return {
-          ok: false,
-          error: payload.profileId
-            ? "Unknown harness profile"
-            : `The account this project assigns to "${adapter}" no longer exists. Choose another account in the project's Harnesses tab.`,
-        };
-      }
-      if (profile.harnessId !== adapter) {
-        return {
-          ok: false,
-          error: payload.profileId
-            ? `Profile belongs to "${profile.harnessId}" but this task routes to "${adapter}"`
-            : `The account this project assigns to "${adapter}" belongs to "${profile.harnessId}". Update the project's Harnesses tab.`,
-        };
-      }
-      profileId = requestedProfileId;
-      sandboxRequested = profile.settings?.openshell === true || String(profile.settings?.openshell ?? "") === "true";
-    }
+    const account = await resolveHarnessAccount(
+      HARNESS_SPECS.workstream,
+      {
+        adapter,
+        explicitProfileId: payload.profileId,
+        projectProfileId: projectHarnessAccount(harnessPolicy, adapter),
+      },
+      (id) => profilePayload(this.db, id),
+    );
+    if ("error" in account) return { ok: false, error: account.error };
+    const { profileId, sandboxRequested } = account;
 
     // OpenShell is a machine capability, not a harness: fail closed here so a
     // profile that asks for a sandbox does not queue a run that can only die at
@@ -1553,11 +1406,20 @@ export class CommandService {
     const runId = newId("run");
     // An imported Conductor session has no Autopilot run yet; inherit its
     // harness and model so a follow-up picks up where Conductor left off.
-    const adapter = previous?.adapter ?? imported?.adapter ?? "scripted";
-    const model =
-      previous?.model ??
-      imported?.model ??
-      (adapter === "scripted" ? "scripted/deterministic" : `${adapter}/default`);
+    const inherited = resolveHarness(
+      HARNESS_SPECS.workstream,
+      projectHarnessPolicy(null),
+      {
+        previous: {
+          adapter: previous?.adapter ?? imported?.adapter ?? null,
+          model: previous?.model ?? imported?.model ?? null,
+        },
+      },
+      harnessAvailability([]),
+    );
+    if ("error" in inherited) return { ok: false, error: inherited.error };
+    const { adapter } = inherited;
+    const model = inherited.model ?? "";
     // A follow-up is still work on the same risky branch: inherit the gate so a
     // steering message cannot turn a high-risk task into an ungated run.
     const risk = previousTask?.risk ?? "low";

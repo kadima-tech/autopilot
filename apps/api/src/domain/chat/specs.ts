@@ -1,0 +1,190 @@
+import type { ProjectHarnessPolicy } from "@autopilot/contracts";
+import type { HarnessAvailability, HarnessCandidate, HarnessSource } from "./harness-resolver";
+
+/**
+ * Local to apps/api until the chat contracts land in packages/contracts
+ * (`HarnessPolicySpec` in chat.ts); the message templates stay here either way.
+ */
+export type HarnessSurface = "workstream" | "planning" | "design";
+
+export interface HarnessMessages {
+  overrideUnavailable(ctx: {
+    adapter: string;
+    policy: ProjectHarnessPolicy;
+    availability: HarnessAvailability;
+    candidates: HarnessCandidate[];
+  }): string;
+  surfaceUnavailable(adapter: string): string;
+  noneAvailable(policy: ProjectHarnessPolicy): string;
+  modelInvalid(ctx: { source: "request" | "saved"; error: string }): string;
+  reason(ctx: {
+    source: HarnessSource;
+    adapter: string;
+    candidate?: HarnessCandidate;
+    policy: ProjectHarnessPolicy;
+    context?: Record<string, string>;
+  }): string;
+  accountMissing(ctx: { adapter: string; explicit: boolean }): string;
+  accountMismatch(ctx: { adapter: string; profileHarness: string; explicit: boolean }): string;
+  openShellRefused: string;
+}
+
+export interface HarnessPolicySpec {
+  surface: HarnessSurface;
+  /** Preferred adapters, tried in order before the first remaining candidate. */
+  fallbackOrder: string[];
+  allowOpenShell: boolean;
+  allowPerTurnOverride: boolean;
+  qualify?: "design-mode";
+  inheritFromPreviousTurn: boolean;
+  /** "scripted" may be requested, and is the last resort for an unrestricted project. */
+  scriptedFallback: boolean;
+  /** A harness pinned in the surface's own settings is a hard requirement. */
+  surfacePin: boolean;
+  /** A per-turn model is only honoured together with a per-turn harness. */
+  requestModelNeedsOverride: boolean;
+  applyProjectModel: boolean;
+  /** Otherwise an unset model is left to the harness (null). */
+  defaultModelWhenUnset: boolean;
+  messages: HarnessMessages;
+}
+
+const workstreamMessages: HarnessMessages = {
+  overrideUnavailable({ adapter, policy, availability }) {
+    if (adapter !== "scripted" && policy.allowedHarnesses !== null && !policy.allowedHarnesses.includes(adapter)) {
+      const allowed = policy.allowedHarnesses;
+      return allowed.length
+        ? `"${adapter}" is not assigned to this project (allowed: ${allowed.join(", ")})`
+        : `"${adapter}" is not assigned to this project; choose a harness in its Harnesses tab`;
+    }
+    const seen = availability.reported.get(adapter);
+    const available = Array.from(availability.ready.keys());
+    const suffix = available.length ? ` (available: ${available.join(", ")})` : "";
+    if (seen?.status === "broken") return `"${adapter}" is installed but unusable: ${seen.detail}`;
+    if (seen?.status === "ready" && !seen.hasAdapter) {
+      return `"${adapter}" is detected on a runtime, but no adapter drives it yet${suffix}`;
+    }
+    return `"${adapter}" is not installed on any online runtime${suffix}`;
+  },
+  surfaceUnavailable: (adapter) => `"${adapter}" is not installed on any online runtime`,
+  noneAvailable: (policy) =>
+    policy.allowedHarnesses?.length
+      ? `None of this project's assigned harnesses (${policy.allowedHarnesses.join(", ")}) is available on an online runtime`
+      : "This project has no harness assigned; choose one in its Harnesses tab before creating a task",
+  modelInvalid: ({ source, error }) =>
+    `${source === "saved" ? "The model saved for this project" : "The requested model"} ` +
+    `cannot be used: ${error}. Choose a supported model in the harness settings.`,
+  reason({ source, candidate, policy }) {
+    switch (source) {
+      case "override":
+        return `requested adapter, detected on ${candidate?.runtimeName}`;
+      case "scripted-override":
+        return "explicitly requested adapter";
+      case "project-default":
+        return `project default harness, detected on ${candidate?.runtimeName}`;
+      case "scripted-fallback":
+        return "no harness detected; using scripted adapter";
+      case "inherited":
+        return "follow-up message";
+      default:
+        return `auto-routed to ${policy.allowedHarnesses === null ? "detected" : "allowed"} harness on ${candidate?.runtimeName}`;
+    }
+  },
+  accountMissing: ({ adapter, explicit }) =>
+    explicit
+      ? "Unknown harness profile"
+      : `The account this project assigns to "${adapter}" no longer exists. Choose another account in the project's Harnesses tab.`,
+  accountMismatch: ({ adapter, profileHarness, explicit }) =>
+    explicit
+      ? `Profile belongs to "${profileHarness}" but this task routes to "${adapter}"`
+      : `The account this project assigns to "${adapter}" belongs to "${profileHarness}". Update the project's Harnesses tab.`,
+  openShellRefused: "",
+};
+
+const planningAccountError =
+  "The project's PM harness account is missing or belongs to another harness. Update the project's Harnesses settings.";
+
+const planningMessages: HarnessMessages = {
+  overrideUnavailable: ({ adapter }) =>
+    `The chosen PM harness (${adapter}) is not available on an online runtime or is not allowed by this project.`,
+  surfaceUnavailable: (adapter) => `The configured PM harness (${adapter}) is not available on an online runtime.`,
+  noneAvailable: () =>
+    "No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
+  modelInvalid: ({ source, error }) =>
+    source === "request"
+      ? `The chosen PM model cannot be used: ${error}`
+      : `The model saved for this project's PM harness is no longer supported: ${error}. Update it in Project manager settings.`,
+  reason: ({ source, adapter }) => `${source}: ${adapter}`,
+  accountMissing: () => planningAccountError,
+  accountMismatch: () => planningAccountError,
+  openShellRefused:
+    "PM conversations currently require a native harness account; the selected account requires OpenShell. Choose a native account in the project's Harnesses settings.",
+};
+
+const designAccountError = "The project's design harness account is missing or belongs to another harness.";
+
+const designMessages: HarnessMessages = {
+  overrideUnavailable({ adapter, candidates }) {
+    const available = candidates.map((entry) => entry.adapter);
+    return available.length
+      ? `"${adapter}" is not a qualified design harness; choose one of: ${available.join(", ")}`
+      : `"${adapter}" cannot be used: no harness is qualified for this review.`;
+  },
+  surfaceUnavailable: (adapter) => `"${adapter}" is not a qualified design harness.`,
+  noneAvailable: () => "No harness is qualified for this design review.",
+  modelInvalid: ({ error }) => error,
+  reason({ source, adapter, candidate, context }) {
+    const name = candidate?.name ?? adapter;
+    const mode = context?.modeLabel ?? "";
+    if (source === "override") return `User override: ${name} chosen for ${context?.stageLabel ?? ""} (${mode}).`;
+    if (source === "project-default") return `Project default harness ${name} is qualified for ${mode}.`;
+    return `Auto-selected ${name}: first qualified harness for ${mode}.`;
+  },
+  accountMissing: () => designAccountError,
+  accountMismatch: () => designAccountError,
+  openShellRefused: "Design stages require a native harness account. Choose a native account in project Harnesses settings.",
+};
+
+export const HARNESS_SPECS: Record<HarnessSurface, HarnessPolicySpec> = {
+  workstream: {
+    surface: "workstream",
+    // Prefer a harness over the platform's own test double.
+    fallbackOrder: ["opencode"],
+    allowOpenShell: true,
+    allowPerTurnOverride: true,
+    inheritFromPreviousTurn: true,
+    scriptedFallback: true,
+    surfacePin: false,
+    requestModelNeedsOverride: true,
+    applyProjectModel: true,
+    defaultModelWhenUnset: true,
+    messages: workstreamMessages,
+  },
+  planning: {
+    surface: "planning",
+    fallbackOrder: ["codex", "claude", "opencode", "dsh", "grok", "antigravity"],
+    allowOpenShell: false,
+    allowPerTurnOverride: true,
+    inheritFromPreviousTurn: false,
+    scriptedFallback: false,
+    surfacePin: true,
+    requestModelNeedsOverride: false,
+    applyProjectModel: true,
+    defaultModelWhenUnset: true,
+    messages: planningMessages,
+  },
+  design: {
+    surface: "design",
+    fallbackOrder: [],
+    allowOpenShell: false,
+    allowPerTurnOverride: true,
+    qualify: "design-mode",
+    inheritFromPreviousTurn: false,
+    scriptedFallback: false,
+    surfacePin: false,
+    requestModelNeedsOverride: false,
+    applyProjectModel: false,
+    defaultModelWhenUnset: false,
+    messages: designMessages,
+  },
+};
