@@ -22,6 +22,7 @@ import { ensureSeed } from "./seed";
 import { DesignAgentService } from "./domain/design-agent";
 import { PlanningService } from "./domain/planning";
 import { registerPlanningRoutes } from "./planning-routes";
+import { registerChatRoutes } from "./chat-routes";
 import { McpService } from "./domain/mcp";
 import { registerMcpRoutes } from "./mcp-routes";
 import { registerBugReportRoutes } from "./bug-report-routes";
@@ -166,6 +167,7 @@ async function main() {
   registerAuth(app, auth);
   registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, noteCaptures });
   registerPlanningRoutes(app, planning, hub);
+  registerChatRoutes(app, { db, store, planning });
   // External agents authenticate with a per-client token and act only through
   // the same project/ticket, note and delegation paths exposed to the PM.
   registerMcpRoutes(app, db, new McpService(db, store, planning));

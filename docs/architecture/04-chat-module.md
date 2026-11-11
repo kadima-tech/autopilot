@@ -1,8 +1,9 @@
 # Unified Chat module
 
 Status: wave 1 in progress. The contract (`packages/contracts/src/chat.ts`)
-and prompt parts (`packages/contracts/src/prompt-parts.ts`) exist; nothing
-renders or dispatches through them yet. Line references are at `cdd0ca1`.
+and prompt parts (`packages/contracts/src/prompt-parts.ts`) exist, and every
+chat is stored in `events` (S1); nothing renders or dispatches through the
+contract yet. Line references are at `cdd0ca1`.
 
 ## Why
 
@@ -148,27 +149,46 @@ conflict-fix, planning, breakout and design runs.
   `AdapterContext.purpose` becomes a workspace kind plus a composed prompt; the
   tool shim is table-driven from grants.
 
-### Single chat store (S1)
+### Single chat store (S1, built)
 
-- `events` gains `chat_surface text`, `chat_id text`, `turn_id text` and an
-  index on `(chat_surface, chat_id, seq)`.
-- Workstream rows are backfilled (`chat_surface = 'workstream'`,
-  `chat_id = workstream_id`). `workstream_id` keeps its meaning, so boot-time
-  projection rebuilds are unaffected.
-- `planning_events` migrates in (surface `planning` or `breakout`,
-  `chat_id = conversation_id`, `turn_id`), then the table is dropped. Planning
-  keeps the full agent stream, not just the latest `agent.message`.
-- Design writes its full agent stream as `design` rows for new executions. Old
-  design conversations stay derived; there is nothing to backfill from.
-- The global `seq` gives every chat the same SSE cursor, replay and live
-  stream. The web event log and projections filter by surface, so
-  non-workstream rows never reach workstream code paths.
-- EventStore API: `appendChat(ref, turnId, type, payload)` and
-  `readChat(ref, { before, limit })`, plus the planning/design writers and SSE
-  filtering.
+- `events` has `chat_surface`, `chat_id` and `turn_id` and an index on
+  `(chat_surface, chat_id, seq)`. Workstream rows set all three
+  (`chat_id = workstream_id`, `turn_id = run_id`). Planning, breakout and
+  design rows leave `workstream_id` and `run_id` null, so every existing
+  workstream reader (projections, boot rebuild, run lookups, Conductor sync)
+  is unchanged.
+- `migrateChatStore` (`apps/api/src/db/chat-store-migration.ts`) runs after
+  the schema on every boot and in `db:maintenance`:
+  - If `planning_events` exists, it is copied into `events` in one
+    transaction (surface `breakout` for breakout conversations, otherwise
+    `planning`; MCP conversations are `planning`), with explicit seqs after
+    the current maximum in legacy order, checked by count, and renamed to
+    `planning_events_legacy`. The legacy copy is dropped in a later release.
+  - Workstream rows are backfilled in 5000-row primary-key ranges, each its
+    own statement, so an interrupted boot resumes. A `schema_markers` row
+    makes later boots skip it.
+- Planning seqs changed in the move. A client holding a planning `before`
+  cursor from before the upgrade gets a wrong page once; the workspace
+  reloads detail on the next planning hint.
+- Planning stores every `agent.message` and the raw agent stream
+  (`CHAT_AGENT_STREAM_TYPES`: `agent.message`, `agent.thinking`, `tool.call`,
+  `run.progress`), plus the `agent.progress` intent rows as before. The PM
+  detail endpoint and the prompt transcript still read the old view: no raw
+  stream and the latest `agent.message` per turn. `planningProjection` shows
+  the latest `agent.message` per turn too.
+- Design stores the same agent stream types with `chat_id = review id` and
+  `turn_id = execution id`. Old reviews stay derived.
+- EventStore: `appendChat(ref, turnId, type, payload, { db? })`,
+  `publishChat(rows)` after a caller's transaction commits,
+  `readChat(ref, { before?, after?, limit })`, and `replaySince(cursor)`.
+- `/api/stream` replays and streams workstream rows as `kind: "event"` and
+  every other chat as `kind: "chat"` (`{ seq, surface, id, event }`, SSE id =
+  seq). Consumers of `kind: "event"` (web `eventLog`, native `stream.rs`)
+  never see another surface, so neither needed a change. The `planning` and
+  `design` refresh hints are unchanged.
+- `GET /api/chat/:surface/:id?before=&limit=` returns `{ ref, turn, entries,
+  hasOlder }`; `spec` joins it with the engine (C7).
 - Turn tables unify into one `chat_turns` table with C6.
-- High risk: back up first, make the migration idempotent and resumable, and
-  test it against a copy of a realistic `.data` directory, never the live one.
 
 ## Web (`apps/web/src/chat/`)
 

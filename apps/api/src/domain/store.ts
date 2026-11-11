@@ -1,12 +1,25 @@
 import { EventEmitter } from "node:events";
-import type { EventInput, NoteCaptureView, StoredEvent, WorkstreamView } from "@autopilot/contracts";
+import type { ChatRef, ChatStoredEvent, EventInput, NoteCaptureView, StoredEvent, WorkstreamView } from "@autopilot/contracts";
 import { capEventPayload, capStoredEvent, parseEvent } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { refreshWorkstream } from "./projector";
 
+/**
+ * A stored row from a chat other than a workstream. It travels as its own
+ * kind so every consumer of `kind: "event"` keeps seeing workstream rows only.
+ */
+export interface ChatStreamMessage {
+  kind: "chat";
+  seq: number;
+  surface: ChatRef["surface"];
+  id: string;
+  event: ChatStoredEvent;
+}
+
 export type StreamMessage =
   | { kind: "event"; seq: number; event: StoredEvent }
+  | ChatStreamMessage
   | { kind: "workstream"; workstream: WorkstreamView }
   | { kind: "planning"; projectId: string; conversationId: string }
   | { kind: "design" }
@@ -18,6 +31,15 @@ export type StreamMessage =
   | { kind: "runtime" }
   | { kind: "ready" };
 
+export type ReplayMessage = Extract<StreamMessage, { kind: "event" | "chat" }>;
+
+export interface ChatPage {
+  /** Oldest first. */
+  events: ChatStoredEvent[];
+  /** True when rows beyond the page (older for `before`, newer for `after`) exist. */
+  hasMore: boolean;
+}
+
 export interface WorkstreamEventPage {
   /** Oldest first, so a backwards page can be prepended as-is. */
   events: StoredEvent[];
@@ -26,6 +48,7 @@ export interface WorkstreamEventPage {
 }
 
 const EVENT_COLUMNS = `seq, workstream_id, run_id, type, payload, actor_id, created_at`;
+const CHAT_COLUMNS = `seq, chat_surface, chat_id, turn_id, type, payload, actor_id, created_at`;
 
 function mapEventRow(row: Record<string, any>): StoredEvent {
   return capStoredEvent({
@@ -37,6 +60,28 @@ function mapEventRow(row: Record<string, any>): StoredEvent {
     actorId: row.actor_id,
     createdAt: toIso(row.created_at)!,
   });
+}
+
+function mapChatRow(row: Record<string, any>): ChatStoredEvent {
+  return {
+    seq: Number(row.seq),
+    surface: row.chat_surface,
+    chatId: row.chat_id,
+    turnId: row.turn_id ?? null,
+    type: row.type,
+    payload: capEventPayload(row.type, row.payload ?? {}),
+    actorId: row.actor_id,
+    createdAt: toIso(row.created_at)!,
+  };
+}
+
+function chatMessage(event: ChatStoredEvent): ChatStreamMessage {
+  return { kind: "chat", seq: event.seq, surface: event.surface, id: event.chatId, event };
+}
+
+/** Rows written before the chat columns existed have no surface; they are workstream rows. */
+function isWorkstreamRow(row: Record<string, any>): boolean {
+  return row.chat_surface === null || row.chat_surface === undefined || row.chat_surface === "workstream";
 }
 
 /**
@@ -78,6 +123,36 @@ function affectsProjection(event: EventInput): boolean {
   }
 }
 
+async function insertWorkstreamEvents(
+  db: Db,
+  workstreamId: string,
+  parsed: Array<{ event: EventInput; createdAt: string | null }>,
+  actorId: string,
+): Promise<StoredEvent[]> {
+  const stored: StoredEvent[] = [];
+  await db.tx(async (tx) => {
+    for (const { event, createdAt } of parsed) {
+      const runId = ((event as any).runId ?? (event.payload as any)?.runId ?? null) as string | null;
+      const row = await tx.one<Record<string, any>>(
+        `insert into events (workstream_id, run_id, type, payload, actor_id, created_at, chat_surface, chat_id, turn_id)
+         values ($1,$2,$3,$4::jsonb,$5,coalesce($6::timestamptz, now()),'workstream',$1,$2)
+         returning seq, created_at`,
+        [workstreamId, runId, event.type, JSON.stringify(event.payload), actorId, createdAt],
+      );
+      stored.push({
+        seq: Number(row!.seq),
+        workstreamId,
+        runId,
+        type: event.type,
+        payload: event.payload as Record<string, unknown>,
+        actorId,
+        createdAt: toIso(row!.created_at)!,
+      });
+    }
+  });
+  return stored;
+}
+
 /**
  * C2 — the single write path. Nothing writes state directly; callers append
  * events and the projector derives the rest.
@@ -94,34 +169,7 @@ export class EventStore {
       event: boundedEvent(input as EventInput),
       createdAt: input.createdAt ?? null,
     }));
-    const stored: StoredEvent[] = [];
-
-    await this.db.tx(async (tx) => {
-      for (const { event, createdAt } of parsed) {
-        const row = await tx.one<Record<string, any>>(
-          `insert into events (workstream_id, run_id, type, payload, actor_id, created_at)
-           values ($1,$2,$3,$4::jsonb,$5,coalesce($6::timestamptz, now()))
-           returning seq, created_at`,
-          [
-            workstreamId,
-            (event as any).runId ?? (event.payload as any)?.runId ?? null,
-            event.type,
-            JSON.stringify(event.payload),
-            actorId,
-            createdAt,
-          ],
-        );
-        stored.push({
-          seq: Number(row!.seq),
-          workstreamId,
-          runId: ((event as any).runId ?? (event.payload as any)?.runId ?? null) as string | null,
-          type: event.type,
-          payload: event.payload as Record<string, unknown>,
-          actorId,
-          createdAt: toIso(row!.created_at)!,
-        });
-      }
-    });
+    const stored = await insertWorkstreamEvents(this.db, workstreamId, parsed, actorId);
 
     const view = parsed.some(({ event }) => affectsProjection(event))
       ? await refreshWorkstream(this.db, workstreamId)
@@ -139,39 +187,115 @@ export class EventStore {
       event: boundedEvent(input as EventInput),
       createdAt: input.createdAt ?? null,
     }));
-    const stored: StoredEvent[] = [];
-    await this.db.tx(async (tx) => {
-      for (const { event, createdAt } of parsed) {
-        const row = await tx.one<Record<string, any>>(
-          `insert into events (workstream_id, run_id, type, payload, actor_id, created_at)
-           values ($1,$2,$3,$4::jsonb,$5,coalesce($6::timestamptz, now())) returning seq, created_at`,
-          [
-            workstreamId,
-            (event as any).runId ?? (event.payload as any)?.runId ?? null,
-            event.type,
-            JSON.stringify(event.payload),
-            actorId,
-            createdAt,
-          ],
-        );
-        stored.push({
-          seq: Number(row!.seq),
-          workstreamId,
-          runId: ((event as any).runId ?? (event.payload as any)?.runId ?? null) as string | null,
-          type: event.type,
-          payload: event.payload as Record<string, unknown>,
-          actorId,
-          createdAt: toIso(row!.created_at)!,
-        });
-      }
-    });
+    return insertWorkstreamEvents(this.db, workstreamId, parsed, actorId);
+  }
+
+  /**
+   * Append one row to a chat. Workstream refs go through `append`, so the
+   * projection stays current; the other surfaces keep `workstream_id` and
+   * `run_id` null, which is what keeps them out of every workstream reader.
+   *
+   * With `db` the row is written in the caller's transaction and not
+   * published: the caller passes it to `publishChat` after commit, so a
+   * rolled-back row never reaches a client.
+   */
+  async appendChat(
+    ref: ChatRef,
+    turnId: string | null,
+    type: string,
+    payload: Record<string, unknown>,
+    options: { db?: Db; actorId?: string; createdAt?: string } = {},
+  ): Promise<ChatStoredEvent> {
+    if (ref.surface === "workstream") {
+      const input = { type, payload: turnId ? { ...payload, runId: turnId } : payload, createdAt: options.createdAt } as EventInput;
+      const [stored] = await this.append(ref.id, [input], options.actorId);
+      return {
+        seq: stored!.seq,
+        surface: "workstream",
+        chatId: ref.id,
+        turnId: stored!.runId,
+        type: stored!.type,
+        payload: stored!.payload,
+        actorId: stored!.actorId,
+        createdAt: stored!.createdAt,
+      };
+    }
+    const row = await (options.db ?? this.db).one<Record<string, any>>(
+      `insert into events (workstream_id, run_id, type, payload, actor_id, created_at, chat_surface, chat_id, turn_id)
+       values (null, null, $1, $2::jsonb, $3, coalesce($4::timestamptz, now()), $5, $6, $7)
+       returning ${CHAT_COLUMNS}`,
+      [
+        type,
+        JSON.stringify(capEventPayload(type, payload)),
+        options.actorId ?? "local-user",
+        options.createdAt ?? null,
+        ref.surface,
+        ref.id,
+        turnId,
+      ],
+    );
+    const stored = mapChatRow(row!);
+    if (!options.db) this.publishChat([stored]);
     return stored;
   }
 
+  publishChat(events: ChatStoredEvent[]) {
+    for (const event of events) this.bus.emit("message", chatMessage(event) satisfies StreamMessage);
+  }
+
+  /**
+   * A bounded page of one chat, oldest first. `before` pages towards older
+   * history (the newest page when omitted); `after` reads forward to resume.
+   */
+  async readChat(
+    ref: ChatRef,
+    options: { before?: number | null; after?: number | null; limit?: number } = {},
+  ): Promise<ChatPage> {
+    const limit = Math.max(1, Math.min(2000, Math.trunc(options.limit ?? 500)));
+    if (options.after !== undefined && options.after !== null) {
+      const rows = await this.db.rows<Record<string, any>>(
+        `select ${CHAT_COLUMNS} from events
+          where chat_surface = $1 and chat_id = $2 and seq > $3 order by seq asc limit $4`,
+        [ref.surface, ref.id, options.after, limit + 1],
+      );
+      const hasMore = rows.length > limit;
+      return { events: (hasMore ? rows.slice(0, limit) : rows).map(mapChatRow), hasMore };
+    }
+    const rows = await this.db.rows<Record<string, any>>(
+      `select ${CHAT_COLUMNS} from events
+        where chat_surface = $1 and chat_id = $2 and ($3::bigint is null or seq < $3)
+        order by seq desc limit $4`,
+      [ref.surface, ref.id, options.before ?? null, limit + 1],
+    );
+    const hasMore = rows.length > limit;
+    return { events: (hasMore ? rows.slice(0, limit) : rows).reverse().map(mapChatRow), hasMore };
+  }
+
+  /**
+   * Every row after `cursor`, as the stream sends it: workstream rows as
+   * `kind: "event"`, every other chat as `kind: "chat"`.
+   */
+  async replaySince(cursor: number, limit = 500): Promise<ReplayMessage[]> {
+    const rows = await this.db.rows<Record<string, any>>(
+      `select ${EVENT_COLUMNS}, chat_surface, chat_id, turn_id
+         from events where seq > $1 order by seq asc limit $2`,
+      [cursor, limit],
+    );
+    return rows.map((row): ReplayMessage => {
+      if (isWorkstreamRow(row)) {
+        const event = mapEventRow(row);
+        return { kind: "event", seq: event.seq, event };
+      }
+      return chatMessage(mapChatRow(row));
+    });
+  }
+
+  /** Workstream rows after `cursor`; other chats are skipped. */
   async since(cursor: number, limit = 500): Promise<StoredEvent[]> {
     const rows = await this.db.rows<Record<string, any>>(
       `select ${EVENT_COLUMNS}
-         from events where seq > $1 order by seq asc limit $2`,
+         from events where seq > $1 and (chat_surface is null or chat_surface = 'workstream')
+        order by seq asc limit $2`,
       [cursor, limit],
     );
     return rows.map(mapEventRow);

@@ -2,6 +2,7 @@ import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
+import { migrateChatStore } from "./chat-store-migration";
 import { MIGRATIONS, SCHEMA, splitSchema } from "./schema";
 
 export interface Db {
@@ -122,6 +123,13 @@ export async function bootSchema(db: { exec(sql: string): Promise<unknown> }): P
   if (process.env.AUTOPILOT_DB_LOG) console.error("[db] schema ready");
 }
 
+/** Schema, then the data migrations that need queries and transactions. */
+export async function bootDatabase(db: Db): Promise<void> {
+  await bootSchema(db);
+  await migrateChatStore(db);
+  if (process.env.AUTOPILOT_DB_LOG) console.error("[db] data migrations done");
+}
+
 async function openPglite(dataDir: string): Promise<Db> {
   const dir = path.resolve(dataDir);
   const releaseLock = await acquireDataDirLock(dir);
@@ -186,7 +194,7 @@ async function openPglite(dataDir: string): Promise<Db> {
     },
   });
 
-  await bootSchema(db);
+  await bootDatabase(db);
   return db;
 }
 
@@ -228,7 +236,7 @@ async function openPg(url: string): Promise<Db> {
     },
   });
 
-  await bootSchema(db);
+  await bootDatabase(db);
   return db;
 }
 
