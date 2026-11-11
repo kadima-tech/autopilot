@@ -219,7 +219,7 @@ impl SurfaceConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum ShellToSurface {
     /// Bring the window forward on this route (opening it if needed).
@@ -228,7 +228,31 @@ pub enum ShellToSurface {
     },
     Hide,
     Quit,
+    /// Write a PNG of the surface window (macOS; no screen-recording permission
+    /// needed for a process's own window).
+    Capture {
+        path: String,
+    },
+    /// Drive the window through GPUI's own event dispatch, for end-to-end
+    /// checks. A surface ignores it unless started with
+    /// `AUTOPILOT_NATIVE_TEST_INPUT=1`.
+    TestInput {
+        input: TestInput,
+    },
 }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum TestInput {
+    /// A left click at window coordinates in points.
+    Click { x: f32, y: f32 },
+    /// Text typed into whatever has focus.
+    Text { text: String },
+    /// Space-separated keystrokes in GPUI syntax, e.g. `enter` or `cmd-enter`.
+    Keys { keys: String },
+}
+
+pub const TEST_INPUT_ENV: &str = "AUTOPILOT_NATIVE_TEST_INPUT";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -365,6 +389,14 @@ mod tests {
             r#"@autopilot {"type":"open-external","url":"https://example.com/pr/1"}"#
         );
         assert_eq!(decode::<SurfaceToShell>(&encode(&link)), Some(link));
+        assert_eq!(
+            decode::<ShellToSurface>(
+                r#"@autopilot {"type":"test-input","input":{"kind":"click","x":10,"y":20.5}}"#
+            ),
+            Some(ShellToSurface::TestInput {
+                input: TestInput::Click { x: 10.0, y: 20.5 }
+            })
+        );
         assert_eq!(decode::<SurfaceToShell>("[gpui] some log line"), None);
         assert_eq!(decode::<SurfaceToShell>(r#"{"type":"closed"}"#), None);
     }

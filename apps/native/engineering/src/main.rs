@@ -10,6 +10,7 @@
 //! A control plane that requires a token reads it from `AUTOPILOT_API_TOKEN`.
 
 mod capture;
+mod input;
 mod ipc;
 mod view;
 
@@ -22,7 +23,8 @@ use gpui::{
 use std::path::PathBuf;
 use std::time::Duration;
 use view::{
-    EngineeringView, OpenInWeb, Options, SelectNext, SelectPrevious, ShowActivity, ShowChanges,
+    EngineeringView, FocusList, OpenInWeb, Options, SelectNext, SelectPrevious, ShowActivity,
+    ShowChanges,
 };
 
 gpui::actions!(app, [Quit, CloseWindow]);
@@ -109,17 +111,21 @@ fn main() {
     let hosted = options.hosted;
 
     Application::new().run(move |cx: &mut App| {
+        // Plain keys navigate only while the composer is not focused.
+        let list = Some("Engineering && !TextInput");
         cx.bind_keys([
-            KeyBinding::new("down", SelectNext, Some("Engineering")),
-            KeyBinding::new("j", SelectNext, Some("Engineering")),
-            KeyBinding::new("up", SelectPrevious, Some("Engineering")),
-            KeyBinding::new("k", SelectPrevious, Some("Engineering")),
-            KeyBinding::new("1", ShowActivity, Some("Engineering")),
-            KeyBinding::new("2", ShowChanges, Some("Engineering")),
+            KeyBinding::new("down", SelectNext, list),
+            KeyBinding::new("j", SelectNext, list),
+            KeyBinding::new("up", SelectPrevious, list),
+            KeyBinding::new("k", SelectPrevious, list),
+            KeyBinding::new("1", ShowActivity, list),
+            KeyBinding::new("2", ShowChanges, list),
+            KeyBinding::new("escape", FocusList, Some("Engineering")),
             KeyBinding::new("cmd-o", OpenInWeb, Some("Engineering")),
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("cmd-w", CloseWindow, None),
         ]);
+        cx.bind_keys(input::bindings());
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &CloseWindow, cx| {
             if let Some(window) = cx.active_window() {

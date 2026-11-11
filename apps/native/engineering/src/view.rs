@@ -1,27 +1,33 @@
-//! The engineering screen: workstream list + read-only workstream detail.
+//! The engineering screen: workstream list + workstream detail.
 //!
 //! Data comes from the same endpoints and SSE stream the web workbench uses.
 //! Every network call runs on GPUI's background executor; results are applied
-//! on the UI thread through `WeakEntity::update`.
+//! on the UI thread through `WeakEntity::update`. Writes are `/api/commands`
+//! calls; their effect arrives through the stream, never optimistically.
 
 use crate::capture;
+use crate::input::{InputEvent, TextInput};
 use crate::ipc::{self, ShellInput};
+use autopilot_shared::actions::{self, ActionContext, ActionKind, Command};
 use autopilot_shared::api::{
-    ApiClient, ApiResult, Diff, EventPage, Snapshot, StoredEvent, Workstream,
+    ApiClient, ApiResult, ChangeRequest, Diff, EventPage, Project, Provider, Snapshot, StoredEvent,
+    Workstream,
 };
 use autopilot_shared::present::{
     self, merge_events, parse_patch, timeline, DiffLineKind, ParsedDiff, RowKind, TimelineRow, Tone,
 };
 use autopilot_shared::stream::{self, LiveStream, LiveUpdate, StreamMessage};
 use autopilot_shared::surface::{
-    Implementation, Route, Screen, ShellToSurface, SurfaceToShell, ViewState,
+    Implementation, Route, Screen, ShellToSurface, SurfaceToShell, TestInput, ViewState,
+    TEST_INPUT_ENV,
 };
 use autopilot_shared::theme::{self, DARK, MONO_FONT, UI_FONT};
 use futures::channel::mpsc::{unbounded, UnboundedSender};
 use futures::StreamExt;
 use gpui::{
-    actions, div, prelude::*, px, rgb, uniform_list, AnyElement, ClickEvent, Context, FocusHandle,
-    FontWeight, Rgba, ScrollHandle, ScrollStrategy, SharedString, UniformListScrollHandle, Window,
+    actions, div, prelude::*, px, rgb, uniform_list, AnyElement, ClickEvent, Context, ElementId,
+    Entity, FocusHandle, Focusable, FontWeight, Rgba, ScrollHandle, ScrollStrategy, SharedString,
+    UniformListScrollHandle, Window,
 };
 use std::collections::HashMap;
 use std::ops::Range;
@@ -36,7 +42,8 @@ actions!(
         SelectPrevious,
         ShowActivity,
         ShowChanges,
-        OpenInWeb
+        OpenInWeb,
+        FocusList
     ]
 );
 
@@ -87,6 +94,15 @@ struct Detail {
     events_error: Option<String>,
     diff: DiffState,
     diff_stale: bool,
+    /// The detail's own `/change` read of a linked PR/MR.
+    change: Option<ChangeRequest>,
+    change_error: Option<String>,
+    /// The write in flight (its button key); one at a time per workstream.
+    busy: Option<String>,
+    action_error: Option<String>,
+    action_note: Option<String>,
+    /// The question the composer is answering, from an attention item.
+    answering: Option<String>,
 }
 
 impl Detail {
@@ -100,6 +116,12 @@ impl Detail {
             events_error: None,
             diff: DiffState::Idle,
             diff_stale: false,
+            change: None,
+            change_error: None,
+            busy: None,
+            action_error: None,
+            action_note: None,
+            answering: None,
         }
     }
 
@@ -116,9 +138,12 @@ enum Inbound {
 pub struct EngineeringView {
     client: ApiClient,
     hosted: bool,
+    test_input: bool,
     state_path: Option<PathBuf>,
     workstreams: Vec<Workstream>,
-    projects: HashMap<String, String>,
+    projects: HashMap<String, Project>,
+    providers: Vec<Provider>,
+    composer: Entity<TextInput>,
     loaded: bool,
     load_error: Option<String>,
     selected: Option<String>,
@@ -196,12 +221,21 @@ impl EngineeringView {
         let show_changes = options
             .show_changes
             .unwrap_or(saved.tab.as_deref() == Some("changes"));
+        let composer = cx.new(|cx| TextInput::new("Message the agent…", cx));
+        cx.subscribe(&composer, |this, _, event: &InputEvent, cx| match event {
+            InputEvent::Submit { now } => this.send_message(*now, cx),
+        })
+        .detach();
+
         let mut view = Self {
             client: ApiClient::new(options.api).with_token(options.token),
             hosted: options.hosted,
+            test_input: options.hosted && std::env::var(TEST_INPUT_ENV).as_deref() == Ok("1"),
             state_path: options.state,
             workstreams: Vec::new(),
             projects: HashMap::new(),
+            providers: Vec::new(),
+            composer,
             loaded: false,
             load_error: None,
             selected: None,
@@ -221,7 +255,169 @@ impl EngineeringView {
             stream: None,
         };
         view.load_snapshot(cx);
+        view.load_providers(cx);
         view
+    }
+
+    /* ---------------------------------------------------------------- */
+    /* Writes                                                            */
+    /* ---------------------------------------------------------------- */
+
+    /// Providers decide whether "Open pull request" is offered. A failed read
+    /// leaves the list empty, which only hides that action.
+    fn load_providers(&mut self, cx: &mut Context<Self>) {
+        self.fetch(
+            cx,
+            |client| client.providers(),
+            |this, result, cx| {
+                if let Ok(providers) = result {
+                    this.providers = providers;
+                    this.load_change(cx);
+                }
+            },
+        );
+    }
+
+    fn load_change(&mut self, cx: &mut Context<Self>) {
+        let Some(ws) = self.selected_workstream() else {
+            return;
+        };
+        let linked = ws.pr_url.is_some() || ws.pr_number.is_some();
+        if !linked || !matches!(ws.status.as_str(), "ready_to_merge" | "ready_for_review") {
+            return;
+        }
+        let id = ws.id.clone();
+        let request_id = id.clone();
+        self.fetch(
+            cx,
+            move |client| client.change_request(&request_id),
+            move |this, result, _| {
+                let Some(detail) = this.detail.as_mut().filter(|d| d.workstream_id == id) else {
+                    return;
+                };
+                match result {
+                    Ok(change) => {
+                        detail.change = change;
+                        detail.change_error = None;
+                    }
+                    Err(error) => detail.change_error = Some(error.to_string()),
+                }
+            },
+        );
+    }
+
+    /// Send one command for the selected workstream and report the outcome
+    /// inline. `key` names the button that shows the pending state.
+    fn run_command(&mut self, key: impl Into<String>, command: Command, cx: &mut Context<Self>) {
+        let Some(detail) = self.detail.as_mut() else {
+            return;
+        };
+        if detail.busy.is_some() {
+            return;
+        }
+        detail.busy = Some(key.into());
+        detail.action_error = None;
+        detail.action_note = None;
+        let id = detail.workstream_id.clone();
+        let Command {
+            kind,
+            payload,
+            fallback_error,
+        } = command;
+        cx.notify();
+        self.fetch(
+            cx,
+            move |client| client.command(kind, payload),
+            move |this, result, cx| {
+                let ws = this.workstreams.iter().find(|ws| ws.id == id).cloned();
+                let Some(detail) = this.detail.as_mut().filter(|d| d.workstream_id == id) else {
+                    return;
+                };
+                detail.busy = None;
+                match result {
+                    Ok(response) if response.ok => {
+                        let merged = detail.change.as_ref().is_some_and(|c| c.merged);
+                        detail.action_note = ws.as_ref().and_then(|ws| {
+                            let noun = actions::change_noun(ws.pr_provider.as_deref());
+                            actions::success_note(kind, response.result.as_ref(), ws, noun, merged)
+                        });
+                        if kind == "workstream.message" {
+                            detail.answering = None;
+                            this.composer.update(cx, |input, cx| input.clear(cx));
+                        }
+                        if matches!(
+                            kind,
+                            "workstream.markReady"
+                                | "workstream.openChange"
+                                | "workstream.integrate"
+                        ) {
+                            this.load_change(cx);
+                        }
+                    }
+                    Ok(response) => {
+                        detail.action_error = Some(response.error.unwrap_or(fallback_error));
+                        if kind == "workstream.integrate" {
+                            this.load_change(cx);
+                        }
+                    }
+                    Err(error) => detail.action_error = Some(error.to_string()),
+                }
+            },
+        );
+    }
+
+    fn send_message(&mut self, interrupt: bool, cx: &mut Context<Self>) {
+        let Some(ws) = self.selected_workstream() else {
+            return;
+        };
+        let text = self.composer.read(cx).text().trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        let interrupt = interrupt && ws.run_active();
+        let command = Command::message(&ws.id, &text, interrupt);
+        self.run_command(if interrupt { "send-now" } else { "send" }, command, cx);
+    }
+
+    fn primary(&mut self, cx: &mut Context<Self>) {
+        let Some(ws) = self.selected_workstream().cloned() else {
+            return;
+        };
+        let Some(action) = self.primary_action(&ws) else {
+            return;
+        };
+        if action.disabled {
+            if let Some(detail) = self.detail.as_mut() {
+                detail.action_error = action.title;
+            }
+            cx.notify();
+            return;
+        }
+        let noun = actions::change_noun(ws.pr_provider.as_deref());
+        match Command::for_action(action.kind, &ws, noun) {
+            Some(command) => self.run_command("primary", command, cx),
+            None => {
+                if let Some(detail) = self.detail.as_mut() {
+                    detail.action_error = Some(match action.kind {
+                        ActionKind::Approve => "The approval is no longer available.".to_owned(),
+                        _ => "There is no run for this action.".to_owned(),
+                    });
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    fn primary_action(&self, ws: &Workstream) -> Option<actions::PrimaryAction> {
+        let detail = self.detail.as_ref().filter(|d| d.workstream_id == ws.id);
+        let context = ActionContext::new(
+            ws,
+            self.projects.get(&ws.project_id),
+            &self.providers,
+            detail.and_then(|d| d.change.as_ref()),
+            detail.and_then(|d| d.change_error.as_deref()),
+        );
+        actions::primary_action(&context)
     }
 
     /* ---------------------------------------------------------------- */
@@ -287,7 +483,7 @@ impl EngineeringView {
         self.projects = snapshot
             .projects
             .into_iter()
-            .map(|project| (project.id, project.name))
+            .map(|project| (project.id.clone(), project))
             .collect();
         self.workstreams = snapshot.workstreams;
         self.sort();
@@ -309,20 +505,34 @@ impl EngineeringView {
             .sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     }
 
-    fn upsert(&mut self, workstream: Workstream) {
-        if workstream.archived {
+    /// An archived workstream leaves the list, except the selected one, which
+    /// stays (marked archived) so it can be restored from the detail.
+    fn upsert(&mut self, workstream: Workstream, cx: &mut Context<Self>) {
+        let selected = self.selected.as_deref() == Some(workstream.id.as_str());
+        if workstream.archived && !selected {
             self.workstreams.retain(|ws| ws.id != workstream.id);
             return;
         }
-        match self
+        let review_changed = match self
             .workstreams
             .iter_mut()
             .find(|ws| ws.id == workstream.id)
         {
-            Some(existing) => *existing = workstream,
-            None => self.workstreams.push(workstream),
-        }
+            Some(existing) => {
+                let changed =
+                    existing.status != workstream.status || existing.pr_url != workstream.pr_url;
+                *existing = workstream;
+                changed
+            }
+            None => {
+                self.workstreams.push(workstream);
+                true
+            }
+        };
         self.sort();
+        if selected && review_changed {
+            self.load_change(cx);
+        }
     }
 
     fn selected_workstream(&self) -> Option<&Workstream> {
@@ -337,12 +547,15 @@ impl EngineeringView {
         if let Some(ix) = self.workstreams.iter().position(|ws| ws.id == id) {
             self.list_scroll.scroll_to_item(ix, ScrollStrategy::Top);
         }
+        self.workstreams.retain(|ws| !ws.archived || ws.id == id);
         self.selected = Some(id.clone());
         self.detail = Some(Detail::new(id.clone()));
+        self.composer.update(cx, |input, cx| input.clear(cx));
         self.load_events(id, None, cx);
         if self.tab == Tab::Changes {
             self.load_diff(cx);
         }
+        self.load_change(cx);
         self.save_state();
         cx.notify();
     }
@@ -485,7 +698,7 @@ impl EngineeringView {
             }
             Inbound::Live(LiveUpdate::Message(message)) => match message {
                 StreamMessage::Snapshot(snapshot) => self.apply_snapshot(*snapshot, cx),
-                StreamMessage::Workstream(workstream) => self.upsert(*workstream),
+                StreamMessage::Workstream(workstream) => self.upsert(*workstream, cx),
                 StreamMessage::Event(event) => self.apply_event(*event, cx),
                 StreamMessage::Other(_) => return true,
             },
@@ -501,6 +714,17 @@ impl EngineeringView {
                 cx.activate(true);
             }
             Inbound::Shell(ShellInput::Message(ShellToSurface::Hide)) => window.minimize_window(),
+            Inbound::Shell(ShellInput::Message(ShellToSurface::TestInput { input })) => {
+                if self.test_input {
+                    dispatch_test_input(input, window, cx);
+                }
+            }
+            Inbound::Shell(ShellInput::Message(ShellToSurface::Capture { path })) => {
+                match capture::capture_window(window, std::path::Path::new(&path)) {
+                    Ok(()) => eprintln!("[native] captured {path}"),
+                    Err(error) => eprintln!("[native] capture failed: {error}"),
+                }
+            }
             Inbound::Shell(ShellInput::Message(ShellToSurface::Quit))
             | Inbound::Shell(ShellInput::Gone) => {
                 cx.quit();
@@ -553,6 +777,11 @@ impl EngineeringView {
         self.open_in_web();
     }
 
+    fn focus_list(&mut self, _: &FocusList, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus);
+        cx.notify();
+    }
+
     fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.tab = tab;
         self.save_state();
@@ -596,7 +825,7 @@ impl EngineeringView {
         let project = self
             .projects
             .get(&ws.project_id)
-            .cloned()
+            .map(|project| project.name.clone())
             .unwrap_or_else(|| "—".to_owned());
 
         let mut meta = div()
@@ -768,6 +997,7 @@ impl EngineeringView {
             .text_size(px(12.))
             .text_color(c(DARK.dim))
             .child(pill(&ws.status, present::status_label(&ws.status)))
+            .when(ws.archived, |el| el.child(pill("archived", "Archived")))
             .child(mono(ws.branch.clone()));
         if let Some(session) = present::session_label(ws) {
             sub = sub.child(session);
@@ -857,10 +1087,7 @@ impl EngineeringView {
                             )
                             .child(sub),
                     )
-                    .child(
-                        button("Open in web", self.hosted)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, _| this.open_in_web())),
-                    ),
+                    .child(self.render_head_actions(ws, cx)),
             )
             .when(
                 !ws.objective.trim().is_empty() && ws.objective.trim() != ws.title.trim(),
@@ -874,48 +1101,14 @@ impl EngineeringView {
                     )
                 },
             )
-            .children(ws.attentions.iter().map(|item| {
-                let urgent = item.severity == "urgent";
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .px(px(10.))
-                    .py(px(7.))
-                    .rounded(px(DARK.radius_px))
-                    .bg(c(0x1f1a12))
-                    .border_1()
-                    .border_color(c(if urgent { 0x5a2a20 } else { 0x4a3a22 }))
-                    .text_size(px(12.))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(c(if urgent { DARK.red } else { DARK.amber }))
-                            .child(item.kind.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(item.title.clone())
-                            .when(!item.detail.is_empty(), |el| {
-                                el.child(
-                                    div()
-                                        .text_color(c(DARK.dim))
-                                        .line_clamp(2)
-                                        .child(item.detail.clone()),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(c(DARK.faint))
-                            .child(format!("{} in web", item.action)),
-                    )
-            }))
+            .when(!ws.archived, |el| {
+                el.children(
+                    ws.attentions
+                        .iter()
+                        .map(|item| self.render_attention(ws, item, cx)),
+                )
+            })
+            .children(self.render_action_status())
             .child(
                 div()
                     .flex()
@@ -923,6 +1116,217 @@ impl EngineeringView {
                     .child(tab_button("Activity", Tab::Activity, cx))
                     .child(tab_button("Changes", Tab::Changes, cx)),
             )
+    }
+
+    fn render_head_actions(&self, ws: &Workstream, cx: &mut Context<Self>) -> impl IntoElement {
+        let busy = self.detail.as_ref().and_then(|d| d.busy.clone());
+        let idle = busy.is_none();
+        let primary = self.primary_action(ws).map(|action| {
+            let pending = busy.as_deref() == Some("primary");
+            let variant = match action.kind {
+                ActionKind::Cancel => Variant::Plain,
+                _ => Variant::Primary,
+            };
+            styled_button(
+                "primary-action",
+                pending_label(&action.label, pending),
+                variant,
+                idle && !action.disabled,
+            )
+            // Clicking a disabled action explains why, like the web's banner.
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.primary(cx)))
+        });
+        let archived = ws.archived;
+        let archive_label = if archived { "Restore" } else { "Archive" };
+        let id = ws.id.clone();
+        div()
+            .flex()
+            .flex_none()
+            .gap(px(6.))
+            .children(primary)
+            .child(
+                styled_button(
+                    "archive",
+                    pending_label(archive_label, busy.as_deref() == Some("archive")),
+                    Variant::Plain,
+                    idle,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.run_command("archive", Command::archive(&id, !archived), cx)
+                })),
+            )
+            .child(
+                button("Open in web", self.hosted)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, _| this.open_in_web())),
+            )
+    }
+
+    /// Pending, refused and confirmed writes, under the header.
+    fn render_action_status(&self) -> Option<AnyElement> {
+        let detail = self.detail.as_ref()?;
+        if let Some(error) = &detail.action_error {
+            return Some(
+                div()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .rounded(px(DARK.radius_px))
+                    .bg(c(0x241314))
+                    .border_1()
+                    .border_color(c(0x3d2220))
+                    .text_color(c(0xffb3a6))
+                    .text_size(px(12.))
+                    .child(error.clone())
+                    .into_any_element(),
+            );
+        }
+        let text = match (&detail.busy, &detail.action_note) {
+            (Some(_), _) => "Sending to the control plane…".to_owned(),
+            (None, Some(note)) => note.clone(),
+            (None, None) => return None,
+        };
+        Some(
+            div()
+                .text_size(px(12.))
+                .text_color(c(DARK.dim))
+                .child(text)
+                .into_any_element(),
+        )
+    }
+
+    fn render_attention(
+        &self,
+        ws: &Workstream,
+        item: &autopilot_shared::api::Attention,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let urgent = item.severity == "urgent";
+        let busy = self.detail.as_ref().and_then(|d| d.busy.clone());
+        let idle = busy.is_none();
+        let is = |key: &str| busy.as_deref() == Some(key);
+        let mut buttons: Vec<AnyElement> = Vec::new();
+        match (item.kind.as_str(), item.approval_id.clone()) {
+            ("approval", Some(approval)) => {
+                let (approve_key, deny_key) =
+                    (format!("approve:{}", item.id), format!("deny:{}", item.id));
+                let (approval_a, approve_key_a) = (approval.clone(), approve_key.clone());
+                buttons.push(
+                    styled_button(
+                        SharedString::from(approve_key.clone()),
+                        pending_label("Approve", is(&approve_key)),
+                        Variant::Primary,
+                        idle,
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.run_command(
+                            approve_key_a.clone(),
+                            Command::resolve_approval(&approval_a, true),
+                            cx,
+                        )
+                    }))
+                    .into_any_element(),
+                );
+                let deny_key_a = deny_key.clone();
+                buttons.push(
+                    styled_button(
+                        SharedString::from(deny_key.clone()),
+                        pending_label("Deny", is(&deny_key)),
+                        Variant::Danger,
+                        idle,
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.run_command(
+                            deny_key_a.clone(),
+                            Command::resolve_approval(&approval, false),
+                            cx,
+                        )
+                    }))
+                    .into_any_element(),
+                );
+            }
+            _ if item.action == "retry" && ws.latest_run.is_some() => {
+                let run = ws
+                    .latest_run
+                    .as_ref()
+                    .map(|r| r.id.clone())
+                    .unwrap_or_default();
+                let key = format!("retry:{}", item.id);
+                let key_a = key.clone();
+                buttons.push(
+                    styled_button(
+                        SharedString::from(key.clone()),
+                        pending_label("Retry", is(&key)),
+                        Variant::Plain,
+                        idle,
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.run_command(key_a.clone(), Command::retry(&run), cx)
+                    }))
+                    .into_any_element(),
+                );
+            }
+            _ if item.action == "answer" || item.kind == "clarification" => {
+                let prompt = item.title.clone();
+                buttons.push(
+                    styled_button(
+                        SharedString::from(format!("answer:{}", item.id)),
+                        "Answer",
+                        Variant::Primary,
+                        true,
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.tab = Tab::Activity;
+                        if let Some(detail) = this.detail.as_mut() {
+                            detail.answering = Some(prompt.clone());
+                        }
+                        window.focus(&this.composer.focus_handle(cx));
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+                );
+            }
+            _ => buttons.push(
+                div()
+                    .text_color(c(DARK.faint))
+                    .child(format!("{} in web", item.action))
+                    .into_any_element(),
+            ),
+        }
+
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px(px(10.))
+            .py(px(7.))
+            .rounded(px(DARK.radius_px))
+            .bg(c(0x1f1a12))
+            .border_1()
+            .border_color(c(if urgent { 0x5a2a20 } else { 0x4a3a22 }))
+            .text_size(px(12.))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(c(if urgent { DARK.red } else { DARK.amber }))
+                    .child(item.kind.clone()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(item.title.clone())
+                    .when(!item.detail.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .text_color(c(DARK.dim))
+                                .line_clamp(2)
+                                .child(item.detail.clone()),
+                        )
+                    }),
+            )
+            .child(div().flex_none().flex().gap(px(6.)).children(buttons))
+            .into_any_element()
     }
 
     fn render_timeline(&self, detail: &Detail, cx: &mut Context<Self>) -> AnyElement {
@@ -1057,6 +1461,8 @@ impl EngineeringView {
             Tab::Activity => self.render_timeline(detail, cx),
             Tab::Changes => self.render_changes(detail),
         };
+        let composer =
+            (self.tab == Tab::Activity && !ws.archived).then(|| self.render_composer(&ws, cx));
         div()
             .flex_1()
             .min_w_0()
@@ -1065,6 +1471,64 @@ impl EngineeringView {
             .flex_col()
             .child(self.render_detail_head(&ws, cx))
             .child(body)
+            .children(composer)
+            .into_any_element()
+    }
+
+    fn render_composer(&self, ws: &Workstream, cx: &mut Context<Self>) -> AnyElement {
+        let run_active = ws.run_active();
+        let busy = self.detail.as_ref().and_then(|d| d.busy.clone());
+        let idle = busy.is_none();
+        let has_text = !self.composer.read(cx).text().trim().is_empty();
+        let send_label = if run_active { "Queue" } else { "Send" };
+        let placeholder = match self.detail.as_ref().and_then(|d| d.answering.clone()) {
+            Some(question) => format!("Answer: {question}"),
+            None if run_active => "Steer this run — sent when the current turn ends…".to_owned(),
+            None => "Message the agent…".to_owned(),
+        };
+        self.composer.update(cx, |input, cx| {
+            if input.placeholder() != placeholder {
+                input.set_placeholder(placeholder);
+                cx.notify();
+            }
+        });
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(20.))
+            .py(px(10.))
+            .border_t_1()
+            .border_color(c(DARK.line))
+            .bg(c(DARK.panel))
+            .child(self.composer.clone())
+            .when(run_active, |el| {
+                el.child(
+                    styled_button(
+                        "send-now",
+                        pending_label("Send now", busy.as_deref() == Some("send-now")),
+                        Variant::Plain,
+                        idle && has_text,
+                    )
+                    .on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.send_message(true, cx)),
+                    ),
+                )
+            })
+            .child(
+                styled_button(
+                    "send",
+                    if busy.as_deref() == Some("send") {
+                        "Sending…".to_owned()
+                    } else {
+                        send_label.to_owned()
+                    },
+                    Variant::Primary,
+                    idle && has_text,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.send_message(false, cx))),
+            )
             .into_any_element()
     }
 }
@@ -1083,7 +1547,7 @@ impl Render for EngineeringView {
             .bg(c(DARK.panel))
             .text_size(px(11.))
             .text_color(c(DARK.faint))
-            .child("Engineering · native preview (read-only)")
+            .child("Engineering · native preview")
             .child(div().flex_1())
             .when_some(
                 match &self.connection {
@@ -1102,6 +1566,7 @@ impl Render for EngineeringView {
             .on_action(cx.listener(Self::show_activity))
             .on_action(cx.listener(Self::show_changes))
             .on_action(cx.listener(Self::open_in_web_action))
+            .on_action(cx.listener(Self::focus_list))
             .size_full()
             .flex()
             .flex_col()
@@ -1118,6 +1583,51 @@ impl Render for EngineeringView {
                     .child(self.render_detail(cx)),
             )
             .child(footer)
+    }
+}
+
+/// Keystrokes go through GPUI's dispatch (after this update); clicks are
+/// real NSEvents sent from a later main-thread task.
+fn dispatch_test_input(input: TestInput, window: &mut Window, cx: &mut Context<EngineeringView>) {
+    if let TestInput::Click { x, y } = input {
+        match capture::content_view(window) {
+            Ok(view) => cx
+                .spawn(async move |_, _| {
+                    if let Err(error) = capture::click(view, x as f64, y as f64) {
+                        eprintln!("[native] test click failed: {error}");
+                    }
+                })
+                .detach(),
+            Err(error) => eprintln!("[native] test click failed: {error}"),
+        }
+        return;
+    }
+    window.defer(cx, move |window, cx| type_test_input(input, window, cx));
+}
+
+fn type_test_input(input: TestInput, window: &mut Window, cx: &mut gpui::App) {
+    match input {
+        TestInput::Click { .. } => {}
+        TestInput::Text { text } => {
+            for ch in text.chars() {
+                let key = if ch == ' ' {
+                    "space".to_owned()
+                } else {
+                    ch.to_string()
+                };
+                if let Ok(mut keystroke) = gpui::Keystroke::parse(&key) {
+                    keystroke.key_char = Some(ch.to_string());
+                    window.dispatch_keystroke(keystroke, cx);
+                }
+            }
+        }
+        TestInput::Keys { keys } => {
+            for key in keys.split_whitespace() {
+                if let Ok(keystroke) = gpui::Keystroke::parse(key) {
+                    window.dispatch_keystroke(keystroke, cx);
+                }
+            }
+        }
     }
 }
 
@@ -1174,22 +1684,60 @@ fn mono(text: impl Into<SharedString>) -> impl IntoElement {
 }
 
 fn button(label: &'static str, enabled: bool) -> gpui::Stateful<gpui::Div> {
+    styled_button(label, label, Variant::Plain, enabled)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Variant {
+    Plain,
+    Primary,
+    Danger,
+}
+
+/// `.btn` / `.btn.primary` / `.btn.danger` from the web stylesheet. A
+/// disabled button keeps its shape and dims, so the layout does not jump while
+/// a command is pending.
+fn styled_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    variant: Variant,
+    enabled: bool,
+) -> gpui::Stateful<gpui::Div> {
+    let (bg, border, fg, hover_bg) = match variant {
+        Variant::Plain => (DARK.panel_2, DARK.line, DARK.text, DARK.panel_3),
+        Variant::Primary => (DARK.accent, DARK.accent, 0x0c0d0f, 0x86a9f7),
+        Variant::Danger => (0x241314, 0x4a2723, 0xffb3a6, 0x2e1718),
+    };
     div()
-        .id(label)
+        .id(id.into())
         .flex_none()
         .px(px(10.))
-        .py(px(5.))
+        .py(px(4.))
         .rounded(px(DARK.radius_px))
         .border_1()
-        .border_color(c(DARK.line))
-        .bg(c(DARK.panel_2))
+        .border_color(c(border))
+        .bg(c(bg))
+        .text_color(c(fg))
         .text_size(px(12.))
-        .when(enabled, |el| {
-            el.cursor_pointer()
-                .hover(|el| el.bg(c(DARK.panel_3)).border_color(c(DARK.accent_dim)))
+        .font_weight(if variant == Variant::Primary {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::NORMAL
         })
-        .when(!enabled, |el| el.text_color(c(DARK.faint)))
-        .child(label)
+        .when(enabled, |el| {
+            el.cursor_pointer().hover(move |el| el.bg(c(hover_bg)))
+        })
+        .when(!enabled, |el| el.opacity(0.55))
+        .child(label.into())
+}
+
+/// The label of a button whose command may be pending.
+fn pending_label(label: &str, busy: bool) -> String {
+    if busy {
+        format!("{label}…")
+    } else {
+        label.to_owned()
+    }
 }
 
 fn empty_note(text: String) -> AnyElement {

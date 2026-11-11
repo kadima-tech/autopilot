@@ -76,3 +76,73 @@ pub fn capture_window(window: &gpui::Window, path: &Path) -> Result<(), String> 
 pub fn capture_window(_window: &gpui::Window, _path: &Path) -> Result<(), String> {
     Err("window capture is only implemented on macOS".to_owned())
 }
+
+/// The window's NSView, as an address that can cross into a later main-thread
+/// task.
+#[cfg(target_os = "macos")]
+pub fn content_view(window: &gpui::Window) -> Result<usize, String> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let handle = HasWindowHandle::window_handle(window)
+        .map_err(|error| format!("no window handle: {error}"))?;
+    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+        return Err("not an AppKit window".to_owned());
+    };
+    Ok(appkit.ns_view.as_ptr() as usize)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn content_view(_window: &gpui::Window) -> Result<usize, String> {
+    Err("test clicks are only implemented on macOS".to_owned())
+}
+
+/// A left click at window coordinates (points, top-left origin), delivered
+/// as real NSEvents to the content view so it takes AppKit's and GPUI's normal
+/// path. Must run on the main thread outside any GPUI update, because the view
+/// re-enters the window.
+#[cfg(target_os = "macos")]
+pub fn click(view: usize, x: f64, y: f64) -> Result<(), String> {
+    use core_graphics::geometry::CGPoint;
+    use objc::runtime::{Class, Object};
+    use objc::{msg_send, sel, sel_impl};
+
+    let view = view as *mut Object;
+    unsafe {
+        let ns_window: *mut Object = msg_send![view, window];
+        if ns_window.is_null() {
+            return Err("the view has no window".to_owned());
+        }
+        let number: isize = msg_send![ns_window, windowNumber];
+        let content: *mut Object = msg_send![ns_window, contentView];
+        let frame: core_graphics::geometry::CGRect = msg_send![content, frame];
+        let location = CGPoint::new(x, frame.size.height - y);
+        let class = Class::get("NSEvent").ok_or("no NSEvent")?;
+        // NSEventTypeMouseMoved = 5, LeftMouseDown = 1, LeftMouseUp = 2.
+        for (kind, selector) in [
+            (5u64, sel!(mouseMoved:)),
+            (1, sel!(mouseDown:)),
+            (2, sel!(mouseUp:)),
+        ] {
+            let event: *mut Object = msg_send![class,
+                mouseEventWithType: kind
+                location: location
+                modifierFlags: 0u64
+                timestamp: 0.0f64
+                windowNumber: number
+                context: std::ptr::null_mut::<Object>()
+                eventNumber: 0isize
+                clickCount: if kind == 5 { 0isize } else { 1isize }
+                pressure: if kind == 1 { 1.0f32 } else { 0.0f32 }];
+            if event.is_null() {
+                return Err("could not create an NSEvent".to_owned());
+            }
+            let _: () = objc::__send_message(view, selector, (event,))
+                .map_err(|error| format!("{error:?}"))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn click(_view: usize, _x: f64, _y: f64) -> Result<(), String> {
+    Err("test clicks are only implemented on macOS".to_owned())
+}

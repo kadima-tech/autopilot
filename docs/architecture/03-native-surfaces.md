@@ -59,9 +59,11 @@ migration step.
   next navigation starts a new one (about 0.6 s to `ready` in a debug build).
 - **Protocol.** Newline-delimited JSON, each line prefixed `@autopilot ` so
   stray library output is ignored:
-  - shell → surface: `show {route}`, `hide`, `quit`;
+  - shell → surface: `show {route}`, `hide`, `quit`, `capture {path}`, and
+    `test-input {input}` (see End-to-end checks);
   - surface → shell: `ready {screen}`, `navigate {route, implementation?}`,
-    `closed`.
+    `open-external {url}` (the shell opens http(s) links in the browser, as
+    it does for the webview), `closed`.
   When stdin closes the surface exits, so a crashed shell never leaves an
   orphan window.
 - **Fallback is web.** If the binary is missing, the API base is not known
@@ -146,10 +148,41 @@ these methods, so a browser or Electron session is unaffected.
 - Live updates over SSE. The footer shows connection state and the API
   origin.
 
-Still on the web side (reached with **Open in web**, ⌘O): approve, reply and
-the composer, retry/cancel, merge, open or mark a PR ready, archive, fork
-("Continue in new workstream"), the terminal, the Plan and Details tabs,
-images, Markdown rendering, project filtering and archived lists.
+- **Write actions.** Each is a thin `POST /api/commands` with the web's command
+  type and payload (`autopilot_shared::actions::Command`):
+  - attention items: Approve / Deny (`approval.resolve`), Retry (`task.retry`),
+    and Answer, which focuses the composer on the question;
+  - the composer (`workstream.message`; ⌘Enter / **Send now** sets
+    `interrupt`);
+  - one primary next step, chosen by `actions::primary_action`, a port of
+    `workspaceAction` in `apps/web/src/lib/change.ts`: Approve, Retry, Cancel
+    (`run.cancel`), Merge to main / Merge PR / Sync merged
+    (`workstream.integrate`), Open PR (`workstream.openChange`), Set ready
+    (`workstream.markReady`) and Fix conflicts (`workstream.fixConflicts`).
+    It reads `/api/providers` and `/api/workstreams/:id/change`, like the
+    detail pane does;
+  - Archive / Restore (`workstream.archive` / `unarchive`). An archived
+    workstream stays selected, marked Archived, until you select another.
+
+  One write runs at a time per workstream. Its button shows a pending label,
+  a refusal shows the server's `error` inline, and success shows the web's
+  confirmation sentence. Nothing changes optimistically: the new state
+  arrives over `/api/stream`.
+
+Still on the web side (reached with **Open in web**, ⌘O): fork ("Continue in
+new workstream"), image attachments, the terminal, the Plan and Details tabs,
+project filtering and archived lists.
+
+### End-to-end checks
+
+A hosted surface started with `AUTOPILOT_NATIVE_TEST_INPUT=1` accepts
+`test-input` messages (`click {x, y}` in window points, `text`, `keys`) on
+stdin, and `capture {path}` writes a PNG of the window. Clicks are real
+NSEvents sent to the content view from a main-thread task, and keys go
+through GPUI's keystroke dispatch, so a check exercises the same hit-testing,
+focus and IME paths as a user. Events posted from outside the process
+(`CGEventPostToPid`) did not reliably reach an accessory GPUI window. Without
+the variable, the surface ignores `test-input`.
 
 ## Trade-offs
 
