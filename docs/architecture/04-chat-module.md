@@ -1,10 +1,12 @@
 # Unified Chat module
 
-Status: wave 1 in progress. The contract (`packages/contracts/src/chat.ts`)
-and prompt parts (`packages/contracts/src/prompt-parts.ts`) exist, and every
-chat is stored in `events` (S1), and the worker runs every surface through one
-chat runner on worker protocol v2 (C4, C5). Nothing renders through the
-contract yet. Line references are at `cdd0ca1`.
+Status: the backend is unified. The contract (`packages/contracts/src/chat.ts`)
+and prompt parts (`packages/contracts/src/prompt-parts.ts`) exist, every chat is
+stored in `events` (S1), the worker runs every surface through one chat runner
+on worker protocol v2 (C4, C5), every leased turn goes through a `TurnSource`
+and PM, breakout and design turns share `chat_turns` (C6), and `chat.send`,
+`chat.stop` and `chat.decide` run through one `ChatEngine` (C7). The web and
+native clients do not use the engine yet. Line references are at `cdd0ca1`.
 
 ## Why
 
@@ -57,6 +59,10 @@ Known defects found on the way:
 4. **Workstream follow-ups re-check the project's harness policy.** The
    previous turn's harness is kept only while the policy still allows it;
    otherwise the turn resolves like a new one and says why.
+5. **One turn table, with workstream runs read through a view (C6).** PM,
+   breakout and design turns live in `chat_turns`. Workstream turns stay in
+   `runs`, and the `chat_turns_all` view reads both. See "Why runs did not
+   move" below.
 
 ## Contract (`packages/contracts/src/chat.ts`)
 
@@ -131,19 +137,147 @@ conflict-fix, planning, breakout and design runs.
 
 ## Backend
 
-- `apps/api/src/domain/chat/`: `specs.ts` (`CHAT_SPECS` data),
+- `apps/api/src/domain/chat/`: `specs.ts` (`HARNESS_SPECS` and `CHAT_SPECS`),
   `harness-resolver.ts` (one `resolveHarness` replacing the three; keeps each
-  surface's error wording), `turn-source.ts` (port: claimNext, onEvent,
-  onComplete, expire, recover, cancel), `sources/{workstream,planning,design}.ts`,
-  `engine.ts` (`ChatEngine` send/stop/view/decide; idempotent via `requestKey`;
-  one active turn per chat; SSE hint `{ kind: "chat", surface, id }` beside the
-  legacy kinds), `handlers/{workstream,planning,design}.ts` (beforeSend,
-  enqueue, decide, project — delegating to existing code).
+  surface's error wording), `turn-store.ts`, `turn-source.ts`,
+  `sources/{workstream,planning,design}.ts`, `engine.ts`,
+  `handlers/{workstream,planning,design}.ts` and `create-engine.ts`. See C6 and
+  C7 below.
 - `GET /api/chat/:surface/:id?before=` returns a `ChatView`; `chat.send`,
   `chat.stop` and `chat.decide` go through `/api/commands`. Old routes stay as
   aliases until C8.
-- `WorkerHub.dispatch` iterates `TurnSource[]` (C6).
 - Worker: see "Worker protocol v2 and the chat runner (C4, C5, built)".
+
+### Turn sources and `chat_turns` (C6, built)
+
+- **`chat_turns`** (`apps/api/src/db/schema.ts`): `id, surface, chat_id,
+  request_key, status, adapter, model, profile_id, runtime_id, lease_id,
+  token, epoch, expires_at, attempt, progress, summary, error, data jsonb,
+  created_at, started_at, finished_at`. `surface` is `planning`, `breakout` or
+  `design`. Design keeps `stage`, `request` and `notes` in `data`
+  (`DESIGN_TURN_COLUMNS` reads them back under their old names). The owner
+  columns `conversation_id` and `review_id` carry the cascade from
+  `planning_conversations` and `design_reviews`, so deleting a project still
+  deletes its turns. `chat_turns_one_active_idx` allows one queued or running
+  turn per chat; `unique (surface, chat_id, request_key)` replaces the PM
+  request key.
+- **`chat_turns_all`** is a view over `chat_turns` and `runs` (as `surface =
+  'workstream'`, `chat_id = workstream_id`). The busy count for app updates,
+  `GET /api/chat` and the engine's one-active-turn check read it.
+- **`turn-store.ts`** is the one implementation of claim (bump the epoch,
+  set the lease and a 60 s expiry), fence (runtime, lease id, epoch, running
+  and unexpired, else `StaleLeaseError`; a match renews), finish, expiry and
+  recovery for stored turns. `PlanningService` and `DesignAgentService` use it
+  and keep their feature logic: PM context, transcript, tools, autonomy and
+  actions; the design stage machine, gates and artifact validation.
+- **`TurnSource`** (`turn-source.ts`): `surface`, `handles`, `claimNext(runtimeId,
+  adapters)`, `onHeartbeat`, `onEvent`, `onComplete`, `expire`, `recover`,
+  `cancel(turnId)`, `activeForRuntime`, optional `adopt` for a reconnecting
+  runtime. `sources/workstream.ts` holds what the hub used to do inline: the
+  in-memory lease map, git worktree reset, kickoff task, session resume, one
+  run per workstream, `run.stalled` on expiry and on boot. `sources/planning.ts`
+  covers `planning` and `breakout`; `sources/design.ts` maps the v2 `output` to
+  the design artifact.
+- **Dispatch.** `WorkerHub.dispatch` gives each open worker one grant per
+  round until every worker is full or every source is empty, and each grant
+  comes from `claimFairly`: sources are tried round-robin from a cursor that
+  moves past the source that granted. A source with a claimable turn is served
+  within `sources.length` grants however long the others' queues are
+  (`turn-sources.test.ts` checks the bound for several queue shapes;
+  `worker-hub.test.ts` checks that a full workstream queue does not hold back
+  PM and design turns, and the reverse, which the old dispatcher failed: it
+  always offered PM and design first). A source that throws is skipped for
+  that pass.
+- **Unchanged behaviour.** One active turn per conversation and per review;
+  workstream messages queue while a run is active and interrupt on request;
+  boot recovery stalls workstream runs and fails PM and design turns; an
+  expired lease stalls a workstream run and fails a PM or design turn; every
+  fenced write returns `stale lease epoch for run <id>` to v1 and v2 workers.
+- **Hints.** The hub emits `{ kind: "chat", surface, id }` (no `seq`, no
+  `event`) when a turn is leased, completes or expires. `/api/stream` forwards
+  it without moving the replay cursor. The web client ignores it; native
+  refetches the chat.
+
+#### Why runs did not move into `chat_turns`
+
+`runs` is the workstream's turn record and much more: before C6, 45 SQL statements in 8
+production files read or write it (24 in `commands.ts`), plus 40 in tests;
+`sessions.run_id` and `attachments.run_id` reference it with cascades;
+`leases`, `worktrees`, `approvals` and every workstream event carry `run_id`;
+and it stores the git fields (`branch`, `base_sha`, `worktree_path`, `mode`)
+and statuses (`leased`, `pending_approval`, `stalled`) no other surface has.
+Moving it would rewrite the git lifecycle, projections and approvals in a
+high-risk step for no behaviour change. A trigger-synced copy would be a second
+source of truth for every status write. The view gives every reader one place
+to ask "what is this chat's turn" without either. Moving `runs` stays possible
+later: the view's column list is the target shape.
+
+#### Migration (`apps/api/src/db/chat-turns-migration.ts`)
+
+Runs on every boot after the chat store migration (and in `db:maintenance`).
+For each of `planning_turns` and `design_executions` that still exists:
+
+1. Fail any active `chat_turns` row whose chat also has an active legacy turn
+   (only possible after a downgrade), so the copy cannot trip the one-active
+   index.
+2. Upsert rows into `chat_turns` in id-ordered batches of 1000
+   (`AUTOPILOT_DB_MIGRATION_BATCH` overrides), each its own statement. A
+   killed boot resumes; a re-run overwrites earlier copies.
+3. In one transaction: check that every legacy row is in `chat_turns` with the
+   same status (else boot fails before anything is renamed), drop foreign keys
+   into the legacy table (`planning_actions.turn_id`), drop its one-active
+   index, and rename it `<name>_legacy`, or merge into an existing legacy copy
+   and drop it after a downgrade. A `chat_turns.moved` marker records the row
+   counts.
+
+`planning_actions.turn_id` has no foreign key any more, so an older build
+writing `planning_turns` again after a rollback can still record actions.
+Drop `planning_turns_legacy` and `design_executions_legacy` one release later,
+with `planning_events_legacy`.
+
+### Chat engine (C7, built)
+
+- **`ChatEngine`** (`engine.ts`): `send(ref, input)`, `stop(ref)`,
+  `view(ref, { before, limit })` and `decide(ref, input)`. It owns what every
+  surface shares:
+  - **Idempotency.** `chat_requests (surface, chat_id, request_key)` holds
+    `pending` while the first request runs and its result once done. A retry
+    returns the stored result with `duplicate: true`; a concurrent retry waits
+    for it (up to 10 s); a failed send releases the key; a pending row older
+    than two minutes is treated as abandoned. A handler's `existing` hook
+    returns a result the surface already stored, so a PM request key used
+    before the upgrade still resolves to its turn.
+  - **One active turn.** The active turn comes from `chat_turns_all`. A
+    surface whose `ComposerSpec.queueWhileRunning` is false refuses with its
+    old wording (409); a workstream records the message for the next turn, or
+    interrupts it with `interrupt`.
+  - **Spec checks.** Attachments only where `composer.attachments`; a per-turn
+    harness only where `harness.allowPerTurnOverride` (a workstream follow-up
+    keeps its harness); `interrupt` only where `composer.interrupt`; a decision
+    only for a widget in the spec.
+  - **Hints and dispatch.** Every send, stop and decide emits
+    `{ kind: "chat", surface, id }` and wakes the hub. The legacy
+    `planning` and `design` hints still come from the feature code.
+  - **View.** `ChatView` with `spec` (`CHAT_SPECS`) and `turn` from
+    `chat_turns_all`.
+- **Handlers** (`handlers/*.ts`, `ChatHandler`): `assertExists`, `existing?`,
+  `enqueue`, `stop`, `decide`, `project`. They delegate:
+
+  | | send | stop | decide |
+  |---|---|---|---|
+  | workstream | `CommandService.messageWorkstream` (follow-up, queue or interrupt) | `run.cancel` on the active run | `approval` → `approval.resolve` |
+  | planning, breakout | `PlanningService.message` | `PlanningService.cancel` + hub cancel | `planning.action` → `applyAction`/`dismiss`; `planning.refinement` → `decideRefinement` |
+  | design | `CommandService.sendDesignMessageNow` (`sendDesignMessage`) | hub `cancelTurn("design")`: the stage is `cancelled`, the review is not blocked | `design.gate` → `design.gate.decide` (gate from the version's stage, `ids[0]` is the direction); `design.options` (`pick`) → `design.design.pick` |
+
+- **Commands** (`packages/contracts/src/index.ts`): `chat.send { ref, text,
+  attachments?, interrupt?, adapter?, model?, requestKey }`, `chat.stop
+  { ref }`, `chat.decide { ref, widget, targetId, decision, ids?, note? }`.
+- **Aliases until C8.** `workstream.message` and `design.message.send` call
+  the engine once it is attached to `CommandService` (`createChatEngine`);
+  `POST /api/planning/conversations/:id/messages` and `/stop` call
+  `engine.send` and `engine.stop` and keep their response shapes. Without an
+  attached engine (unit tests that build `CommandService` alone) the commands
+  take their direct path.
 
 ### Worker protocol v2 and the chat runner (C4, C5, built)
 
@@ -220,8 +354,8 @@ conflict-fix, planning, breakout and design runs.
   never see another surface, so neither needed a change. The `planning` and
   `design` refresh hints are unchanged.
 - `GET /api/chat/:surface/:id?before=&limit=` returns `{ ref, turn, entries,
-  hasOlder }`; `spec` joins it with the engine (C7).
-- Turn tables unify into one `chat_turns` table with C6.
+  hasOlder }`, and since C7 also `spec`.
+- PM, breakout and design turns moved to `chat_turns` in C6.
 
 ## Web (`apps/web/src/chat/`)
 
@@ -289,6 +423,9 @@ Every step ships alone and passes `pnpm typecheck && pnpm test` (native:
 | 7 | **C8** remove legacy routes and aliases. |
 
 ## Open decisions
+
+- Whether `runs` moves into `chat_turns`, and when. Today the view is enough;
+  see "Why runs did not move into `chat_turns`".
 
 - Where the global harness order lives in settings, and how a project policy
   narrows it.
