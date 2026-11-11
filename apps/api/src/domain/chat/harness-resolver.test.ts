@@ -7,7 +7,7 @@ import { loadHarnessFallbackOrder, saveAppSettings } from "../app-settings";
 import type { AppUpdater } from "../app-update";
 import { CommandService } from "../commands";
 import { DesignAgentService } from "../design-agent";
-import { runDesignStage } from "../design-review";
+import { loadDesignCapabilities, runDesignStage } from "../design-review";
 import { PlanningService } from "../planning";
 import type { RepoManager } from "../repo-manager";
 import { EventStore } from "../store";
@@ -568,6 +568,25 @@ test("design: qualified harnesses, project default and override", async (t) => {
   assert.deepEqual(await restricted.enqueue({ harness: "claude" }), {
     error: `"claude" is not a qualified design harness; choose one of: codex`,
   });
+});
+
+test("every surface needs an adapter on an online runtime to count a harness as ready", async (t) => {
+  // "claude" reports itself ready, but only "codex" has an adapter on the runtime.
+  const runtime = caps(["codex"], { harnesses: [{ id: "claude", adapter: "claude", status: "ready" }, { id: "codex", adapter: "codex", status: "ready" }] });
+  assert.equal((await route([runtime], {})).adapter, "codex");
+  assert.match((await route([runtime], {}, "claude")).error ?? "", /^"claude" is not installed on any online runtime/);
+  assert.equal((await (await planningFixture(t, {}, [runtime])).send()).adapter, "codex");
+  // Design used to qualify "claude" from its reported status alone and picked it first.
+  const design = await designFixture(t, {}, [runtime]);
+  assert.deepEqual(await design.enqueue(), { harness: "codex", model: null });
+  assert.deepEqual(await design.enqueue({ harness: "claude" }), {
+    error: `"claude" is not a qualified design harness; choose one of: codex`,
+  });
+  const claude = (await loadDesignCapabilities(design.db, "proj_1")).harnesses.find((harness) => harness.adapter === "claude");
+  assert.deepEqual(
+    { status: claude?.status, reason: claude?.reason },
+    { status: "missing", reason: "Detected on a runtime, but no adapter drives it yet." },
+  );
 });
 
 test("design: model resolution", async (t) => {

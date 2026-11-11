@@ -139,7 +139,6 @@ async function runtimeHarnessState(db: Db): Promise<RuntimeHarnessState> {
         ? (String(harness.status) as "ready" | "missing" | "broken")
         : "missing";
       reported.set(adapter, { status, detail: String(harness.detail ?? "") });
-      if (status === "ready" && adapter !== "scripted") ready.add(adapter);
     }
   }
   return { ready, reported, catalogs: catalogsFromRuntimes(rows) };
@@ -164,10 +163,13 @@ export async function loadDesignCapabilities(db: Db, projectId: string): Promise
     const allowed = projectAllowsHarness(policy, adapter);
     const modes = isReady ? (DESIGN_ADAPTER_MODES[adapter] ?? []) : [];
     const needs = isReady ? (DESIGN_ADAPTER_NEEDS[adapter] ?? []) : [];
-    const status = isReady ? "ready" : reported?.status === "broken" ? "broken" : reported?.status === "ready" ? "ready" : "missing";
+    // Ready means an online runtime lists the adapter, as for every other chat surface.
+    const status = isReady ? "ready" : reported?.status === "broken" ? "broken" : "missing";
     let reason: string;
     if (!isReady && status === "broken") {
       reason = `Detected but unusable${reported?.detail ? `: ${reported.detail}` : ""}.`;
+    } else if (!isReady && reported?.status === "ready") {
+      reason = "Detected on a runtime, but no adapter drives it yet.";
     } else if (!isReady) {
       reason = "Not detected on an online runtime.";
     } else if (!allowed) {
