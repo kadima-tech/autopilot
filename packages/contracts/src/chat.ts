@@ -762,16 +762,20 @@ export function chatEntriesFromDesignEvents(
   // Record entries belong to the newest page only, or every older page would repeat them.
   const record = options.latestPage === false ? [] : chatEntriesFromDesign(review);
   if (rows.length === 0) return record;
-  return chatEntriesFromEvents(
-    {
-      activityTypes: new Set(["agent.thinking", "tool.call", "run.progress"]),
-      prepare: () => null,
-      entries: designStreamEntries,
-      anchored: () => record,
-    },
+  const stream = chatEntriesFromEvents(
+    { activityTypes: new Set(["agent.thinking", "tool.call", "run.progress"]), prepare: () => null, entries: designStreamEntries },
     rows,
     options,
   );
+  // Not `anchored`: that re-sorts by key on equal times and would put a
+  // stage's options card above the stage itself.
+  const merged: ChatEntry[] = [];
+  let next = 0;
+  for (const entry of stream) {
+    while (next < record.length && Date.parse(record[next]!.createdAt) <= Date.parse(entry.createdAt)) merged.push(record[next++]!);
+    merged.push(entry);
+  }
+  return merged.concat(record.slice(next));
 }
 
 /**

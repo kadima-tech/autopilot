@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   chatEntriesFromDesign,
+  chatEntriesFromDesignEvents,
   chatEntriesFromPlanning,
   chatEntriesFromWorkstreamEvents,
   type ChatEntry,
@@ -250,4 +251,44 @@ test("a recorded design conversation is used as sent", () => {
     ["agent", "design.question"],
     ["system", "error"],
   ]);
+});
+
+test("the planning transcript shows each turn's latest agent message once the full stream is stored", () => {
+  const stream = [
+    ...planningEvents.slice(0, 2),
+    planningEvent(2.1, "agent.thinking", { text: "Weighing it" }, 2),
+    planningEvent(2.2, "tool.call", { name: "bash" }, 2),
+    planningEvent(2.3, "agent.message", { text: "I proposed" }, 3),
+    ...planningEvents.slice(2),
+  ];
+  const entries = chatEntriesFromPlanning(stream, planningDetail);
+  assert.deepEqual(entries.filter((entry) => entry.eventType === "agent.message").map((entry) => entry.text), ["I proposed one ticket."]);
+  assert.deepEqual(
+    entries.map((entry) => entry.key),
+    chatEntriesFromPlanning(planningEvents, planningDetail).map((entry) => entry.key),
+    "the raw stream does not change what the PM transcript shows",
+  );
+});
+
+test("a design review with a stored stream places the record entries among the agent rows", () => {
+  const rows = [
+    { seq: 1, type: "agent.thinking", payload: { text: "Reading" }, createdAt: at(1), turnId: "exec_1" },
+    { seq: 2, type: "tool.call", payload: { name: "write" }, createdAt: at(1), turnId: "exec_1" },
+    { seq: 3, type: "agent.message", payload: { text: "Directions ready" }, createdAt: at(3), turnId: "exec_2" },
+  ];
+  const entries = chatEntriesFromDesignEvents(review, rows);
+  assert.deepEqual(entries.map((entry) => entry.key), [
+    "brief",
+    "stage-dver_brief",
+    "activity:exec_1:1",
+    "gate-gate_1",
+    "stage-dver_dir",
+    "options-dver_dir",
+    "event-3",
+  ]);
+  assert.deepEqual(chatEntriesFromDesignEvents(review, []), chatEntriesFromDesign(review), "legacy reviews stay derived");
+  assert.deepEqual(
+    chatEntriesFromDesignEvents(review, rows, { latestPage: false }).map((entry) => entry.key),
+    ["activity:exec_1:1", "event-3"],
+  );
 });
