@@ -165,8 +165,49 @@ export function refinementTicketObjective(input: {
     : objective;
 }
 /** Who originated a planning surface. MCP conversations are visible approval surfaces, not a second PM. */
-export type PlanningConversationKind = "pm" | "mcp";
+export type PlanningConversationKind = "pm" | "mcp" | "breakout";
 export interface PlanningConversation { id: string; projectId: string; title: string; updatedAt: string; kind?: PlanningConversationKind }
+
+/**
+ * A breakout is a second conversation inside the same project, not a second
+ * project. It always names the PM conversation that opened it, and it returns
+ * findings through the existing note and planning-action stores.
+ *
+ * `open` means the focused conversation is still working. `returned` means the
+ * user reviewed the compact return dialog and sent a summary back to the PM
+ * thread; the breakout stays readable and findable afterwards.
+ */
+export type PlanningBreakoutStatus = "open" | "returned";
+export const BreakoutOpenSchema = z.object({
+  title: z.string().trim().min(1, "Give the breakout a title").max(160),
+  problem: z.string().trim().min(1, "Describe the problem to focus on").max(10000),
+});
+export type BreakoutOpenInput = z.infer<typeof BreakoutOpenSchema>;
+export const BreakoutReturnSchema = z.object({
+  summary: z.string().trim().min(1, "Write a summary before returning findings").max(30000),
+  noteIds: z.array(z.string().min(1).max(120)).max(100).default([]),
+  actionIds: z.array(z.string().min(1).max(120)).max(100).default([]),
+});
+export type BreakoutReturnInput = z.infer<typeof BreakoutReturnSchema>;
+export interface PlanningBreakout {
+  id: string;
+  projectId: string;
+  parentConversationId: string;
+  /** The PM thread title, so a breakout list never relies on the caller's cache. */
+  parentConversationTitle: string;
+  conversationId: string;
+  title: string;
+  problem: string;
+  status: PlanningBreakoutStatus;
+  summary: string | null;
+  /** Notes selected in the return dialog; always in the project's note store. */
+  noteIds: string[];
+  /** Pending ticket proposals selected in the return dialog; never auto-applied. */
+  actionIds: string[];
+  createdAt: string;
+  updatedAt: string;
+  returnedAt: string | null;
+}
 export interface PlanningEvent { seq: number; turnId: string | null; type: string; payload: Record<string, any>; createdAt: string }
 /** A named external client that proposed an action, retained on the action row. */
 export interface PlanningActor { kind: "mcp" | "system"; id: string; name: string }
@@ -174,7 +215,20 @@ export interface PlanningActor { kind: "mcp" | "system"; id: string; name: strin
 export interface PlanningAction { id: string; conversationId: string; action: PlanningActionInput; reason: string; status: "pending" | "applying" | "applied" | "failed" | "dismissed" | "superseded"; result: Record<string, any> | null; createdAt: string; actor?: PlanningActor | null }
 export interface PlanningTurn { id: string; status: "queued" | "running" | "completed" | "failed" | "cancelled"; adapter: string; /** Model this turn was recorded with. */ model: string; error: string | null }
 export interface PlanningPlan { body: string; revision: number; updatedAt: string }
-export interface PlanningDetail { plan: PlanningPlan | null; conversation: PlanningConversation; events: PlanningEvent[]; hasMoreEvents?: boolean; actions: PlanningAction[]; refinements: NoteRefinementSession[]; turn: PlanningTurn | null; settings: PlanningSettings }
+export interface PlanningDetail {
+  plan: PlanningPlan | null;
+  conversation: PlanningConversation;
+  events: PlanningEvent[];
+  hasMoreEvents?: boolean;
+  actions: PlanningAction[];
+  refinements: NoteRefinementSession[];
+  turn: PlanningTurn | null;
+  settings: PlanningSettings;
+  /** Set only when this conversation is a breakout. */
+  breakout: PlanningBreakout | null;
+  /** Breakouts opened from this PM thread, so its links survive a reload. */
+  breakouts: PlanningBreakout[];
+}
 
 /** One note's state inside a refinement session. */
 export interface NoteRefinementItem {

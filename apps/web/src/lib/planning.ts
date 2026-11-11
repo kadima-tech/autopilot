@@ -99,6 +99,9 @@ export function planningHistoryEntry(event: PlanningEvent, actions: import("@aut
     case "refinement.proposal_rejected": return {title:"Rejected a refinement proposal",description:"The note was left untouched and no ticket was created."};
     case "refinement.decided": return {title:`${event.payload.decision==="approve"?"Approved":"Rejected"} refinement proposals`,description:`${event.payload.applied??0} applied, ${event.payload.failed??0} could not be applied.`};
     case "plan.updated": return {title:"Updated the project plan",description:String(event.payload.summary??"")};
+    case "breakout.opened": return {title:`Opened breakout: ${String(event.payload.title??"focused problem")}`,description:String(event.payload.problem??"")};
+    case "breakout.returned": return {title:`Returned breakout findings: ${String(event.payload.title??"breakout")}`,description:String(event.payload.summary??"")};
+    case "breakout.linked": return {title:"Linked to a PM thread",description:String(event.payload.parentConversationTitle??"Breakout")};
     case "panel.focus": return {title:"Highlighted context",description:String(event.payload.reason??"")};
     case "turn.status": return {title:({queued:"Waiting for a PM runtime",running:"Reviewing your request",completed:"Finished responding",cancelled:"Stopped at your request",failed:"Could not finish responding"} as Record<string,string>)[String(event.payload.status)]??"PM status changed",description:String(event.payload.error??"")};
     case "agent.progress": {

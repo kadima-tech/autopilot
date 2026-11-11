@@ -369,7 +369,7 @@ export interface UiState {
   /** A filed capture to surface as a transient toast, on any screen. */
   captureNotice: NoteCaptureView | null;
   /** The Planning tab selected from inside the workspace or a ticket backlink. */
-  planningTab?: "conversation" | "decisions" | "history" | "notes";
+  planningTab?: "conversation" | "decisions" | "history" | "breakouts" | "notes";
   /** Note selected by a ticket's From note backlink. */
   planningNoteId?: string | null;
   selectedId: string | null;
