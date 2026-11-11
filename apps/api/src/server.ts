@@ -24,6 +24,9 @@ import { PlanningService } from "./domain/planning";
 import { registerPlanningRoutes } from "./planning-routes";
 import { McpService } from "./domain/mcp";
 import { registerMcpRoutes } from "./mcp-routes";
+import { registerBugReportRoutes } from "./bug-report-routes";
+import { bugReportOptionsFromEnv } from "./domain/bug-report";
+import { github } from "./domain/providers/github";
 
 // `env-bootstrap` runs before the other imports, so OAuth/provider values from
 // the checkout's .env are visible on every launch path; exported variables win.
@@ -154,6 +157,11 @@ async function main() {
   // External agents authenticate with a per-client token and act only through
   // the same project/ticket, note and delegation paths exposed to the PM.
   registerMcpRoutes(app, db, new McpService(db, store, planning));
+  registerBugReportRoutes(app, {
+    ...bugReportOptionsFromEnv(),
+    fetch: (input, init) => fetch(input, init),
+    resolveToken: () => github.token(),
+  });
 
   await app.listen({ port: PORT, host: "127.0.0.1" });
   hub.attach(app.server);

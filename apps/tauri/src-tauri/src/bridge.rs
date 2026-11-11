@@ -109,6 +109,10 @@ const BRIDGE_SCRIPT: &str = r#"(function () {
       return new Promise(function (resolve, reject) {
         externalQueue.push({ url: url, resolve: resolve, reject: reject });
       });
+    },
+    captureScreenshot: function () {
+      if (api) return invoke("capture_screenshot");
+      return Promise.reject(new Error("the desktop bridge is still starting"));
     }
   };
 
@@ -276,6 +280,7 @@ mod tests {
         assert!(script.contains("window.autopilotDesktop"));
         assert!(script.contains("renderer_ready"));
         assert!(script.contains("autopilot:command"));
+        assert!(script.contains("captureScreenshot"));
         assert!(!script.contains("__PLATFORM__"));
         if cfg!(target_os = "macos") {
             assert!(script.contains("var platform = \"darwin\""));

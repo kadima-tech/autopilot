@@ -3253,3 +3253,5 @@ export * from "./planning";
 export * from "./design-review";
 
 export * from "./mcp";
+
+export * from "./bug-report";

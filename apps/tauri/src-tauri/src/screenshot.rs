@@ -1,9 +1,9 @@
-//! Development-only capture of the WKWebView content.
+//! Capture of the WKWebView content.
 //!
 //! The OS screen recorder needs a TCC permission this build does not have, so
 //! the app can ask its own WKWebView for a snapshot instead. This is used by
-//! `AUTOPILOT_CAPTURE_PATH` to publish a visual artifact for a run; it is not
-//! part of the user-facing UI.
+//! `AUTOPILOT_CAPTURE_PATH` to publish a visual artifact for a run, and by the
+//! in-app bug reporter through `capture_screenshot`.
 
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
@@ -14,6 +14,34 @@ pub fn capture_webview(app: AppHandle, path: String) -> Result<(), String> {
         .get_webview_window("main")
         .ok_or_else(|| "the main window is not open".to_owned())?;
     capture(&window, PathBuf::from(path))
+}
+
+/// PNG bytes of the main window for the in-app bug reporter, returned raw so the
+/// webview receives an ArrayBuffer instead of a JSON number array.
+#[tauri::command]
+pub async fn capture_screenshot(app: AppHandle) -> Result<tauri::ipc::Response, String> {
+    // `capture` blocks until the main thread delivers the snapshot, so it must not
+    // run on the main thread itself.
+    tauri::async_runtime::spawn_blocking(move || {
+        let window = app
+            .get_webview_window("main")
+            .ok_or_else(|| "the main window is not open".to_owned())?;
+        let path = std::env::temp_dir().join(format!(
+            "autopilot-bug-report-{}-{}.png",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or_default()
+        ));
+        let outcome = capture(&window, path.clone()).and_then(|()| {
+            std::fs::read(&path).map_err(|error| format!("could not read the snapshot: {error}"))
+        });
+        let _ = std::fs::remove_file(&path);
+        outcome.map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|error| format!("the screenshot task failed: {error}"))?
 }
 
 #[cfg(target_os = "macos")]
