@@ -9,8 +9,10 @@
 //!
 //! A control plane that requires a token reads it from `AUTOPILOT_API_TOKEN`.
 
+mod chat_source;
 mod ipc;
 mod view;
+mod widgets;
 
 use autopilot_shared::api::API_TOKEN_ENV;
 use autopilot_shared::surface::{Screen, SurfaceToShell};
