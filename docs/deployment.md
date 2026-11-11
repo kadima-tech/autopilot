@@ -107,8 +107,24 @@ call time, so it is not written to disk.
 
 ## Build the images
 
-The Dockerfile has two targets. Build on an Apple Silicon Mac (native arm64) or
-anywhere with buildx:
+CI builds them: `.github/workflows/images.yml` typechecks and tests, builds both
+targets and runs `deploy/docker/smoke-test.sh` against them on every pull request
+and push. On `main` (and `v*` tags) it pushes multi-arch (`linux/amd64`,
+`linux/arm64`) images to Artifact Registry, tagged with the full commit SHA and
+`latest` (plus the version for tags). Deploy a SHA tag to know exactly what runs.
+
+The smoke test runs anywhere with Docker, so the published images can be checked
+on another machine before deploying:
+
+```sh
+deploy/docker/smoke-test.sh $REG/autopilot-api:<sha> $REG/autopilot-worker:<sha>
+```
+
+CI authenticates with the `home-network` workload identity provider, which must
+trust `kadima-tech/autopilot` (the `github_repos` Terraform variable in
+`home-network/terraform`), and reads the `GCP_*` repository variables.
+
+To build by hand, use an Apple Silicon Mac (native arm64) or anywhere with buildx:
 
 ```sh
 REG=europe-west1-docker.pkg.dev/kadima-home-network/home-network-apps
