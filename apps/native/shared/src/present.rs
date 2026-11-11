@@ -92,15 +92,61 @@ pub fn relative_time(iso: &str, now: i64) -> String {
     format!("{}d ago", (h as f64 / 24.0).round() as i64)
 }
 
-/// `HH:MM` in UTC; native views do not carry a timezone database.
+/// `HH:MM` in the machine's local time, like the web's `toLocaleTimeString`.
 pub fn clock(iso: &str) -> String {
     match parse_iso_seconds(iso) {
-        Some(seconds) => {
-            let day = seconds.rem_euclid(86_400);
-            format!("{:02}:{:02}", day / 3600, (day % 3600) / 60)
-        }
+        Some(seconds) => clock_at_offset(seconds, local_offset_seconds(seconds)),
         None => String::new(),
     }
+}
+
+pub fn clock_at_offset(utc_seconds: i64, offset_seconds: i64) -> String {
+    let day = (utc_seconds + offset_seconds).rem_euclid(86_400);
+    format!("{:02}:{:02}", day / 3600, (day % 3600) / 60)
+}
+
+/// The local UTC offset in effect at `utc_seconds` (so DST is per instant),
+/// from the C library's zone database.
+#[cfg(unix)]
+pub fn local_offset_seconds(utc_seconds: i64) -> i64 {
+    let time = utc_seconds as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let converted = unsafe { libc::localtime_r(&time, &mut tm) };
+    if converted.is_null() {
+        0
+    } else {
+        tm.tm_gmtoff as i64
+    }
+}
+
+#[cfg(not(unix))]
+pub fn local_offset_seconds(_utc_seconds: i64) -> i64 {
+    0
+}
+
+/// Markdown as one line of plain prose for a header: code blocks and rules
+/// dropped, list items and headings run together.
+pub fn summary_line(markdown: &str) -> String {
+    use crate::markdown::{parse, plain, Block};
+    fn collect(blocks: &[Block], out: &mut Vec<String>) {
+        for block in blocks {
+            match block {
+                Block::Heading { spans, .. } | Block::Paragraph(spans) => out.push(plain(spans)),
+                Block::Quote(inner) => collect(inner, out),
+                Block::List { items, .. } => items.iter().for_each(|item| collect(item, out)),
+                Block::Code { .. } | Block::Rule => {}
+            }
+        }
+    }
+    let mut parts = Vec::new();
+    collect(&parse(markdown), &mut parts);
+    let line = parts
+        .iter()
+        .map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    first_line(&line, 300)
 }
 
 /// The detail header's "sessionAdapter / model" line.
@@ -666,7 +712,28 @@ mod tests {
         assert_eq!(relative_time(iso, base + 600), "10m ago");
         assert_eq!(relative_time(iso, base + 3 * 3600), "3h ago");
         assert_eq!(relative_time(iso, base + 3 * 86_400), "3d ago");
-        assert_eq!(clock(iso), "00:00");
+        assert_eq!(clock_at_offset(base, 0), "00:00");
+        assert_eq!(clock_at_offset(base, 3600), "01:00");
+        assert_eq!(clock_at_offset(base, -5 * 3600 - 1800), "18:30");
+        assert_eq!(
+            clock(iso),
+            clock_at_offset(base, local_offset_seconds(base))
+        );
+    }
+
+    #[test]
+    fn summary_line_flattens_markdown() {
+        assert_eq!(
+            summary_line("Add a helper.\n\n## Acceptance\n\n- trims **padded**\n\n```js\nx()\n```\n\nSee [docs](https://x)."),
+            "Add a helper. · Acceptance · trims padded · See docs."
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_offset_is_a_real_zone_offset() {
+        let offset = local_offset_seconds(0);
+        assert!(offset.abs() <= 14 * 3600, "{offset}");
     }
 
     #[test]
@@ -702,7 +769,8 @@ mod tests {
         assert_eq!(rows[2].tone, Tone::Amber);
         assert_eq!(rows[3].kind, RowKind::Answer);
         assert_eq!(rows[4].text, "Task created · low risk");
-        assert_eq!(rows[0].clock, "09:05");
+        let at = parse_iso_seconds("2026-03-04T09:05:00.000Z").unwrap();
+        assert_eq!(rows[0].clock, clock_at_offset(at, local_offset_seconds(at)));
     }
 
     #[test]

@@ -8,6 +8,7 @@
 use crate::capture;
 use crate::input::{InputEvent, TextInput};
 use crate::ipc::{self, ShellInput};
+use crate::md;
 use autopilot_shared::actions::{self, ActionContext, ActionKind, Command};
 use autopilot_shared::api::{
     ApiClient, ApiResult, ChangeRequest, Diff, EventPage, Project, Provider, Snapshot, StoredEvent,
@@ -50,7 +51,6 @@ actions!(
 const EVENT_PAGE: u32 = 500;
 const ROW_HEIGHT: f32 = 60.0;
 const DIFF_ROW_HEIGHT: f32 = 19.0;
-const MAX_ANSWER_CHARS: usize = 6000;
 
 pub struct Options {
     pub api: String,
@@ -1097,7 +1097,7 @@ impl EngineeringView {
                             .text_size(px(12.))
                             .text_color(c(DARK.dim))
                             .line_clamp(3)
-                            .child(ws.objective.trim().to_owned()),
+                            .child(present::summary_line(&ws.objective)),
                     )
                 },
             )
@@ -1365,7 +1365,7 @@ impl EngineeringView {
             .flex_col()
             .gap(px(8.))
             .children(older)
-            .children(detail.rows.iter().map(timeline_row))
+            .children(detail.rows.iter().map(|row| timeline_row(row, self.hosted)))
             .into_any_element()
     }
 
@@ -1592,8 +1592,15 @@ fn dispatch_test_input(input: TestInput, window: &mut Window, cx: &mut Context<E
     if let TestInput::Click { x, y } = input {
         match capture::content_view(window) {
             Ok(view) => cx
-                .spawn(async move |_, _| {
-                    if let Err(error) = capture::click(view, x as f64, y as f64) {
+                .spawn(async move |_, cx| {
+                    let (x, y) = (x as f64, y as f64);
+                    let outcome = capture::mouse(view, x, y, capture::MousePhase::Down);
+                    cx.background_executor()
+                        .timer(Duration::from_millis(80))
+                        .await;
+                    if let Err(error) =
+                        outcome.and_then(|()| capture::mouse(view, x, y, capture::MousePhase::Up))
+                    {
                         eprintln!("[native] test click failed: {error}");
                     }
                 })
@@ -1754,16 +1761,8 @@ fn empty_note(text: String) -> AnyElement {
         .into_any_element()
 }
 
-fn clipped(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_owned();
-    }
-    let mut cut: String = text.chars().take(max).collect();
-    cut.push_str("\n… (open in web for the full message)");
-    cut
-}
-
-fn timeline_row(row: &TimelineRow) -> AnyElement {
+fn timeline_row(row: &TimelineRow, hosted: bool) -> AnyElement {
+    let markdown = || md::render(&row.text, &format!("row{}", row.seq), hosted);
     let clock = div()
         .flex_none()
         .w(px(40.))
@@ -1783,16 +1782,20 @@ fn timeline_row(row: &TimelineRow) -> AnyElement {
             .bg(c(DARK.panel_2))
             .border_1()
             .border_color(c(DARK.line))
-            .children(paragraphs(&clipped(&row.text, MAX_ANSWER_CHARS)))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .line_height(px(19.))
+            .children(markdown())
             .into_any_element(),
         RowKind::Answer => div()
             .flex_1()
             .min_w_0()
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(8.))
             .line_height(px(19.))
-            .children(paragraphs(&clipped(&row.text, MAX_ANSWER_CHARS)))
+            .children(markdown())
             .into_any_element(),
         RowKind::Activity => div()
             .flex_1()
@@ -1839,29 +1842,6 @@ fn timeline_row(row: &TimelineRow) -> AnyElement {
         .child(clock)
         .child(body)
         .into_any_element()
-}
-
-fn paragraphs(text: &str) -> Vec<AnyElement> {
-    text.split("\n\n")
-        .filter(|block| !block.trim().is_empty())
-        .map(|block| {
-            let code = block.trim_start().starts_with("```");
-            let block = block.trim().trim_matches('`').to_owned();
-            if code {
-                div()
-                    .px(px(8.))
-                    .py(px(6.))
-                    .rounded(px(4.))
-                    .bg(c(DARK.panel))
-                    .font_family(MONO_FONT)
-                    .text_size(px(11.5))
-                    .child(block)
-                    .into_any_element()
-            } else {
-                div().child(block).into_any_element()
-            }
-        })
-        .collect()
 }
 
 fn diff_row(parsed: &ParsedDiff, ix: usize) -> AnyElement {

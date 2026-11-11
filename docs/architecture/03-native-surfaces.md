@@ -78,7 +78,9 @@ migration step.
 | `stream` | The `/api/stream` SSE feed the web store uses: replay from cursor, `snapshot` / `workstream` / `event` messages, reconnect with backoff from the last seq |
 | `surface` | `Screen`, `Implementation`, `Route`, `SurfaceConfig`, and the line protocol |
 | `theme` | The `:root` tokens and `.pill.<status>` colours. A test parses `apps/web/src/styles.css` and fails on drift |
-| `present` | Status labels, relative time, timeline rows (mirrors `renderEvent`), unified-diff parsing |
+| `present` | Status labels, relative and local time, timeline rows (mirrors `renderEvent`), unified-diff parsing |
+| `markdown` | Agent Markdown as a block/span tree for native layout |
+| `actions` | Which write action a workstream offers (`workspaceAction`) and the `/api/commands` payloads |
 
 The Tauri shell depends on `autopilot-shared` by path. It does not depend on
 GPUI, so shell build times are unchanged.
@@ -139,9 +141,17 @@ these methods, so a browser or Electron session is unaffected.
 - Detail: title, status, branch, harness/model, diffstat, tests, PR number,
   objective, attention items, and two tabs:
   - **Activity**: the event timeline (first `task.created` as the prompt,
-    agent messages as plain text, runs of tool calls/thinking/progress
-    collapsed into one summary row). Follows the tail live. Older pages load
-    on demand (500 per page, like the web).
+    runs of tool calls/thinking/progress collapsed into one summary row).
+    Follows the tail live. Older pages load on demand (500 per page, like
+    the web). Prompts and agent messages render as Markdown
+    (`autopilot_shared::markdown` on pulldown-cmark, laid out by
+    `engineering/src/md.rs`): headings, nested and ordered lists, quotes,
+    fenced code, rules, task boxes, and bold, italic, strikethrough, inline
+    code and links. Only http(s) links are clickable. Hosted, a click asks
+    the shell (`open-external`) to open the link; standalone, the platform
+    opens it. Times are local (`localtime_r`'s offset at each instant, so
+    DST is right), like the web. The header shows the objective flattened
+    to one plain line.
   - **Changes**: summary plus a virtualised unified diff (`uniform_list`)
     with line numbers per file. It reloads when a live `file.changed`,
     `git.commit` or `run.completed` arrives for the selected workstream.

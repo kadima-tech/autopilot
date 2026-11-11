@@ -95,12 +95,21 @@ pub fn content_view(_window: &gpui::Window) -> Result<usize, String> {
     Err("test clicks are only implemented on macOS".to_owned())
 }
 
-/// A left click at window coordinates (points, top-left origin), delivered
-/// as real NSEvents to the content view so it takes AppKit's and GPUI's normal
-/// path. Must run on the main thread outside any GPUI update, because the view
-/// re-enters the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MousePhase {
+    /// Move there and press.
+    Down,
+    Up,
+}
+
+/// Half of a left click at window coordinates (points, top-left origin),
+/// delivered as real NSEvents to the content view so it takes AppKit's and
+/// GPUI's normal path. Send the halves on separate frames: some GPUI elements
+/// (links in text) only listen for the release after a repaint. Must run on
+/// the main thread outside any GPUI update, because the view re-enters the
+/// window.
 #[cfg(target_os = "macos")]
-pub fn click(view: usize, x: f64, y: f64) -> Result<(), String> {
+pub fn mouse(view: usize, x: f64, y: f64, phase: MousePhase) -> Result<(), String> {
     use core_graphics::geometry::CGPoint;
     use objc::runtime::{Class, Object};
     use objc::{msg_send, sel, sel_impl};
@@ -117,11 +126,11 @@ pub fn click(view: usize, x: f64, y: f64) -> Result<(), String> {
         let location = CGPoint::new(x, frame.size.height - y);
         let class = Class::get("NSEvent").ok_or("no NSEvent")?;
         // NSEventTypeMouseMoved = 5, LeftMouseDown = 1, LeftMouseUp = 2.
-        for (kind, selector) in [
-            (5u64, sel!(mouseMoved:)),
-            (1, sel!(mouseDown:)),
-            (2, sel!(mouseUp:)),
-        ] {
+        let events: &[(u64, objc::runtime::Sel)] = match phase {
+            MousePhase::Down => &[(5, sel!(mouseMoved:)), (1, sel!(mouseDown:))],
+            MousePhase::Up => &[(2, sel!(mouseUp:))],
+        };
+        for &(kind, selector) in events {
             let event: *mut Object = msg_send![class,
                 mouseEventWithType: kind
                 location: location
@@ -143,6 +152,6 @@ pub fn click(view: usize, x: f64, y: f64) -> Result<(), String> {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn click(_view: usize, _x: f64, _y: f64) -> Result<(), String> {
+pub fn mouse(_view: usize, _x: f64, _y: f64, _phase: MousePhase) -> Result<(), String> {
     Err("test clicks are only implemented on macOS".to_owned())
 }

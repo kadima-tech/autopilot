@@ -13,6 +13,7 @@
 pub mod actions;
 pub mod api;
 mod de;
+pub mod markdown;
 pub mod present;
 pub mod stream;
 pub mod surface;

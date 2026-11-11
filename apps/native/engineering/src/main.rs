@@ -12,6 +12,7 @@
 mod capture;
 mod input;
 mod ipc;
+mod md;
 mod view;
 
 use autopilot_shared::api::API_TOKEN_ENV;
