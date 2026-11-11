@@ -432,13 +432,10 @@ name = "autopilot-engineering"
 version = "0.1.0"
 dependencies = [
  "autopilot-shared",
- "core-graphics 0.24.0",
+ "autopilot-ui",
  "futures",
  "gpui",
- "image",
  "objc",
- "raw-window-handle",
- "unicode-segmentation",
 ]
 
 [[package]]
@@ -450,6 +447,19 @@ dependencies = [
  "serde",
  "serde_json",
  "ureq",
+]
+
+[[package]]
+name = "autopilot-ui"
+version = "0.1.0"
+dependencies = [
+ "autopilot-shared",
+ "core-graphics 0.24.0",
+ "gpui",
+ "image",
+ "objc",
+ "raw-window-handle",
+ "unicode-segmentation",
 ]
 
 [[package]]

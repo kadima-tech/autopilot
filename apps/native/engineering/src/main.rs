@@ -9,10 +9,7 @@
 //!
 //! A control plane that requires a token reads it from `AUTOPILOT_API_TOKEN`.
 
-mod capture;
-mod input;
 mod ipc;
-mod md;
 mod view;
 
 use autopilot_shared::api::API_TOKEN_ENV;
@@ -126,7 +123,7 @@ fn main() {
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("cmd-w", CloseWindow, None),
         ]);
-        cx.bind_keys(input::bindings());
+        autopilot_ui::init(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &CloseWindow, cx| {
             if let Some(window) = cx.active_window() {
