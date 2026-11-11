@@ -1,0 +1,449 @@
+//! The unified chat model, mirroring `packages/contracts/src/chat.ts`.
+//!
+//! Every chat surface (a workstream, a PM conversation, a breakout, a design
+//! review) is described by a [`ChatSpec`] and rendered from [`ChatEntry`]
+//! rows. Field names follow the contract (camelCase on the wire) and every
+//! reader is lenient: an unknown widget kind or role still parses, so a newer
+//! server never blanks an older native client.
+//!
+//! - [`project`]: the surface-neutral projection core (activity bursts).
+//! - [`workstream`]: the workstream projection, a port of
+//!   `chatEntriesFromWorkstreamEvents`, and the workstream [`ComposerSpec`].
+
+pub mod project;
+pub mod workstream;
+
+use crate::de;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::Value;
+use std::fmt;
+
+pub use project::{latest_thinking_line, ChatEventRow};
+pub use workstream::{workstream_composer, workstream_entries};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChatSurface {
+    #[default]
+    Workstream,
+    Planning,
+    Breakout,
+    Design,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatRef {
+    pub surface: ChatSurface,
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+}
+
+/// `WidgetKind`. Kinds this client does not know yet keep their name in
+/// [`WidgetKind::Other`], so a registry can still dispatch (or fall back).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum WidgetKind {
+    Approval,
+    RunStatus,
+    RunProgress,
+    ToolCall,
+    Diff,
+    FileChanged,
+    GitCommit,
+    TestResult,
+    Image,
+    Change,
+    PlanningAction,
+    PlanningRefinement,
+    PlanningBreakout,
+    PlanningFocus,
+    DesignBrief,
+    DesignStage,
+    DesignQuestion,
+    DesignGate,
+    DesignOptions,
+    Error,
+    Other(String),
+}
+
+impl WidgetKind {
+    const KNOWN: [WidgetKind; 20] = [
+        WidgetKind::Approval,
+        WidgetKind::RunStatus,
+        WidgetKind::RunProgress,
+        WidgetKind::ToolCall,
+        WidgetKind::Diff,
+        WidgetKind::FileChanged,
+        WidgetKind::GitCommit,
+        WidgetKind::TestResult,
+        WidgetKind::Image,
+        WidgetKind::Change,
+        WidgetKind::PlanningAction,
+        WidgetKind::PlanningRefinement,
+        WidgetKind::PlanningBreakout,
+        WidgetKind::PlanningFocus,
+        WidgetKind::DesignBrief,
+        WidgetKind::DesignStage,
+        WidgetKind::DesignQuestion,
+        WidgetKind::DesignGate,
+        WidgetKind::DesignOptions,
+        WidgetKind::Error,
+    ];
+
+    pub fn as_str(&self) -> &str {
+        match self {
+            WidgetKind::Approval => "approval",
+            WidgetKind::RunStatus => "run.status",
+            WidgetKind::RunProgress => "run.progress",
+            WidgetKind::ToolCall => "tool.call",
+            WidgetKind::Diff => "diff",
+            WidgetKind::FileChanged => "file.changed",
+            WidgetKind::GitCommit => "git.commit",
+            WidgetKind::TestResult => "test.result",
+            WidgetKind::Image => "image",
+            WidgetKind::Change => "change",
+            WidgetKind::PlanningAction => "planning.action",
+            WidgetKind::PlanningRefinement => "planning.refinement",
+            WidgetKind::PlanningBreakout => "planning.breakout",
+            WidgetKind::PlanningFocus => "planning.focus",
+            WidgetKind::DesignBrief => "design.brief",
+            WidgetKind::DesignStage => "design.stage",
+            WidgetKind::DesignQuestion => "design.question",
+            WidgetKind::DesignGate => "design.gate",
+            WidgetKind::DesignOptions => "design.options",
+            WidgetKind::Error => "error",
+            WidgetKind::Other(kind) => kind,
+        }
+    }
+
+    pub fn parse(kind: &str) -> Self {
+        Self::KNOWN
+            .iter()
+            .find(|known| known.as_str() == kind)
+            .cloned()
+            .unwrap_or_else(|| WidgetKind::Other(kind.to_owned()))
+    }
+}
+
+impl fmt::Display for WidgetKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl Serialize for WidgetKind {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for WidgetKind {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(WidgetKind::parse(&de::string(deserializer)?))
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HarnessPolicySpec {
+    pub allow_open_shell: bool,
+    pub allow_per_turn_override: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qualify: Option<String>,
+    pub inherit_from_previous_turn: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ComposerPlaceholder {
+    #[serde(deserialize_with = "de::string")]
+    pub idle: String,
+    #[serde(deserialize_with = "de::string")]
+    pub running: String,
+    #[serde(deserialize_with = "de::string")]
+    pub locked: String,
+}
+
+/// Enter sends, Shift+Enter inserts a newline and Cmd+Enter sends now
+/// (interrupting) on every surface.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ComposerSpec {
+    pub attachments: bool,
+    pub queue_while_running: bool,
+    pub interrupt: bool,
+    pub stop: bool,
+    pub harness_picker: bool,
+    pub placeholder: ComposerPlaceholder,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChatOutputSpec {
+    #[serde(deserialize_with = "de::string")]
+    pub kind: String,
+    #[serde(deserialize_with = "de::string")]
+    pub file: String,
+    #[serde(deserialize_with = "de::number")]
+    pub max_bytes: i64,
+}
+
+/// What a chat is: which harnesses may run it, the tools and system-prompt
+/// parts it is granted (server-side; carried here for display), the widgets
+/// it can render and how its composer behaves.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChatSpec {
+    pub surface: ChatSurface,
+    pub harness: HarnessPolicySpec,
+    #[serde(deserialize_with = "de::vec")]
+    pub tools: Vec<String>,
+    #[serde(deserialize_with = "de::vec")]
+    pub prompt: Vec<String>,
+    #[serde(deserialize_with = "de::vec")]
+    pub widgets: Vec<WidgetKind>,
+    pub composer: ComposerSpec,
+    #[serde(deserialize_with = "de::string")]
+    pub workspace: String,
+    #[serde(deserialize_with = "de::string")]
+    pub session: String,
+    #[serde(deserialize_with = "de::opt", skip_serializing_if = "Option::is_none")]
+    pub output: Option<ChatOutputSpec>,
+    #[serde(deserialize_with = "de::string")]
+    pub activity: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChatTurnState {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    /// `queued`, `running`, `completed`, `failed`, `cancelled` or
+    /// `pending_approval`.
+    #[serde(deserialize_with = "de::string")]
+    pub status: String,
+    #[serde(deserialize_with = "de::string")]
+    pub adapter: String,
+    #[serde(deserialize_with = "de::string")]
+    pub model: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub error: Option<String>,
+}
+
+impl ChatTurnState {
+    /// The turn still occupies the chat: a new message queues behind it.
+    pub fn is_active(&self) -> bool {
+        matches!(
+            self.status.as_str(),
+            "queued" | "running" | "leased" | "pending_approval"
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChatRole {
+    User,
+    Agent,
+    #[default]
+    #[serde(other)]
+    System,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChatEntryKind {
+    #[default]
+    Text,
+    Thinking,
+    Activity,
+    Widget,
+    #[serde(other)]
+    Unknown,
+}
+
+/// A folded burst of work: tool calls, thinking, progress, file changes.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChatActivity {
+    /// What the collapsed row shows: the latest action while live, the
+    /// summary once finished.
+    #[serde(deserialize_with = "de::string")]
+    pub label: String,
+    /// Actions in the burst; a streamed reasoning chain counts once.
+    #[serde(deserialize_with = "de::number")]
+    pub events: i64,
+    #[serde(deserialize_with = "de::string")]
+    pub latest: String,
+    #[serde(deserialize_with = "de::string")]
+    pub summary: String,
+    pub live: bool,
+    #[serde(deserialize_with = "de::string")]
+    pub duration: String,
+    #[serde(deserialize_with = "de::vec")]
+    pub entries: Vec<ChatEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatWidgetData {
+    #[serde(rename = "type")]
+    pub kind: WidgetKind,
+    pub data: Value,
+}
+
+impl Default for ChatWidgetData {
+    fn default() -> Self {
+        Self {
+            kind: WidgetKind::Other(String::new()),
+            data: Value::Null,
+        }
+    }
+}
+
+impl ChatWidgetData {
+    /// A string field of the widget's data, `""` when absent.
+    pub fn text(&self, key: &str) -> String {
+        value_text(self.data.get(key))
+    }
+
+    pub fn flag(&self, key: &str) -> bool {
+        matches!(self.data.get(key), Some(Value::Bool(true)))
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChatEntry {
+    #[serde(deserialize_with = "de::string")]
+    pub key: String,
+    #[serde(deserialize_with = "de::opt_number")]
+    pub seq: Option<i64>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub turn_id: Option<String>,
+    #[serde(deserialize_with = "de::string")]
+    pub created_at: String,
+    pub role: ChatRole,
+    pub kind: ChatEntryKind,
+    /// The stored event type this entry came from, when it came from one.
+    #[serde(
+        deserialize_with = "de::opt_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub event_type: Option<String>,
+    #[serde(
+        deserialize_with = "de::opt_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub text: Option<String>,
+    #[serde(deserialize_with = "de::vec", skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Value>,
+    #[serde(deserialize_with = "de::opt", skip_serializing_if = "Option::is_none")]
+    pub activity: Option<Box<ChatActivity>>,
+    #[serde(deserialize_with = "de::opt", skip_serializing_if = "Option::is_none")]
+    pub widget: Option<ChatWidgetData>,
+}
+
+impl ChatEntry {
+    pub fn text(&self) -> &str {
+        self.text.as_deref().unwrap_or("")
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChatView {
+    #[serde(rename = "ref")]
+    pub chat: ChatRef,
+    pub spec: ChatSpec,
+    #[serde(deserialize_with = "de::opt")]
+    pub turn: Option<ChatTurnState>,
+    #[serde(deserialize_with = "de::vec")]
+    pub entries: Vec<ChatEntry>,
+    pub has_older: bool,
+}
+
+/// JavaScript's `String(value)` for the scalar payload fields chat reads.
+pub(crate) fn value_text(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Number(number)) => number.to_string(),
+        Some(Value::Bool(flag)) => flag.to_string(),
+        _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn widget_kinds_round_trip_and_keep_unknown_names() {
+        assert_eq!(WidgetKind::parse("run.status"), WidgetKind::RunStatus);
+        assert_eq!(WidgetKind::parse("design.gate").as_str(), "design.gate");
+        let future: WidgetKind = serde_json::from_value(json!("board.card")).unwrap();
+        assert_eq!(future, WidgetKind::Other("board.card".into()));
+        assert_eq!(serde_json::to_value(&future).unwrap(), json!("board.card"));
+        assert_eq!(
+            serde_json::to_value(WidgetKind::ToolCall).unwrap(),
+            json!("tool.call")
+        );
+    }
+
+    #[test]
+    fn a_chat_view_parses_leniently_with_the_contract_field_names() {
+        let view: ChatView = serde_json::from_value(json!({
+            "ref": { "surface": "planning", "id": "conv_1" },
+            "spec": {
+                "surface": "planning",
+                "harness": { "allowOpenShell": false, "allowPerTurnOverride": true, "inheritFromPreviousTurn": true },
+                "tools": ["planning.action"],
+                "prompt": ["role.pm"],
+                "widgets": ["planning.action", "something.new"],
+                "composer": {
+                    "attachments": false, "queueWhileRunning": true, "interrupt": false, "stop": true,
+                    "harnessPicker": true,
+                    "placeholder": { "idle": "Ask", "running": "Queued", "locked": "Closed" }
+                },
+                "workspace": "scratch", "session": "transcript-replay", "activity": "intent-only"
+            },
+            "turn": { "id": "t1", "status": "running", "adapter": "codex", "model": "gpt", "error": null },
+            "entries": [
+                { "key": "event-1", "seq": 1, "turnId": null, "createdAt": "2026-01-01T00:00:00Z",
+                  "role": "user", "kind": "text", "text": "Hi" },
+                { "key": "event-2", "seq": "bad", "createdAt": "2026-01-01T00:00:01Z",
+                  "role": "narrator", "kind": "hologram" },
+                { "key": "activity:t1:3", "seq": 3, "turnId": "t1", "createdAt": "2026-01-01T00:00:02Z",
+                  "role": "agent", "kind": "activity",
+                  "activity": { "label": "bash", "events": 2, "latest": "bash", "summary": "2 actions",
+                                "live": true, "duration": "4s", "entries": [] } },
+                { "key": "event-4", "seq": 4, "createdAt": "2026-01-01T00:00:03Z", "role": "system",
+                  "kind": "widget", "widget": { "type": "approval", "data": { "approvalId": "apv_1" } } }
+            ],
+            "hasOlder": true
+        }))
+        .unwrap();
+        assert_eq!(view.chat.surface, ChatSurface::Planning);
+        assert!(view.spec.composer.queue_while_running && view.spec.composer.stop);
+        assert_eq!(view.spec.composer.placeholder.running, "Queued");
+        assert_eq!(
+            view.spec.widgets[1],
+            WidgetKind::Other("something.new".into())
+        );
+        assert!(view.turn.as_ref().unwrap().is_active());
+        assert_eq!(view.entries.len(), 4);
+        assert_eq!(view.entries[1].seq, None);
+        assert_eq!(view.entries[1].role, ChatRole::System);
+        assert_eq!(view.entries[1].kind, ChatEntryKind::Unknown);
+        assert_eq!(view.entries[2].activity.as_ref().unwrap().events, 2);
+        let widget = view.entries[3].widget.as_ref().unwrap();
+        assert_eq!(
+            (widget.kind.clone(), widget.text("approvalId")),
+            (WidgetKind::Approval, "apv_1".into())
+        );
+        assert!(view.has_older);
+    }
+}

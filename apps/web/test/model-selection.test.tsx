@@ -326,3 +326,18 @@ test("the harness settings panel shows the live catalog, freshness and retry", (
   assert.match(unavailable, /not signed in/);
   assert.match(unavailable, />Retry</);
 });
+
+test("with no harness chosen the model picker shows no catalog error or retry", () => {
+  const html = renderToStaticMarkup(
+    createElement(ModelPicker, {
+      adapter: "",
+      catalog: catalogForAdapter({ instances: [], harnesses: [] } as never, ""),
+      value: null,
+      onChange: () => {},
+      allowNotSet: true,
+      onRefresh: async () => ({ ok: true }),
+    }),
+  );
+  assert.doesNotMatch(html, /Model list unavailable/);
+  assert.doesNotMatch(html, /Retry/);
+});

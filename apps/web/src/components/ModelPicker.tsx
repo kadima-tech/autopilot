@@ -130,6 +130,8 @@ function ModelCatalogStatus({
   refreshError: string | null;
   compact: boolean;
 }) {
+  // With no harness chosen there is no catalog to report on; an error here is noise.
+  if (!adapter) return null;
   const unavailable = catalog.status !== "ok" && catalog.models.length === 0;
   const stale = catalog.stale && catalog.models.length > 0;
   return (

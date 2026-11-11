@@ -3,8 +3,9 @@ import type { NoteRefinementSession, PlanningAction, PlanningBreakout, PlanningC
 import { PROJECT_NOTE_STATUS_LABELS, projectHarnessPolicy, HARNESS_DEFAULT_MODEL } from "@autopilot/contracts";
 import { catalogForAdapter, modelSupport } from "../lib/models";
 import { readyHarnesses, store, type UiState } from "../lib/store";
-import { initialPlanningPanel, planningPanelReducer, planningRequest, planningHistoryEntry, planningConversationEntries, isActivePlanningWorker, isLivePlanningAction } from "../lib/planning";
-import { handlePlanningComposerKey, sendPlanningReply } from "../lib/planningComposer";
+import { initialPlanningPanel, planningPanelReducer, planningRequest, planningHistoryEntry, planningConversationEntries, isActivePlanningWorker, isLivePlanningAction, sendPlanningReply } from "../lib/planning";
+import { ChatComposer, type ComposerSendOptions, type ComposerSendResult } from "../chat/ChatComposer";
+import { BREAKOUT_COMPOSER, PLANNING_COMPOSER } from "../chat/spec";
 import { relativeTime } from "../lib/api";
 import { noteQuote } from "../lib/notes";
 import { Markdown } from "./Markdown";
@@ -210,29 +211,37 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
     // sees the linked breakout card and can keep planning from the overview.
     selectedRef.current=parentId;setSelected(parentId);setTab("conversation");setBefore(undefined);
   };
-  const send=async()=>{
-    if(sending.current)return;
-    if(!draft.trim()||busy||active)return;
-    if(runModelBlocked){setError(runModelState?.message??"Choose a model this harness currently reports.");return;}
+  const sendReply=async(text:string,{adapter,model}:ComposerSendOptions):Promise<ComposerSendResult>=>{
     setBusy(true);setError(null);
     try {
       const result=await sendPlanningReply({
-        text:draft,busy,active,
+        text,busy:false,active,
         inFlight:sending,
         requestKey,
-        adapter:runAdapter||undefined,
-        model:runModel||(runAdapter?HARNESS_DEFAULT_MODEL:undefined),
+        adapter:adapter||undefined,
+        model:model||(adapter?HARNESS_DEFAULT_MODEL:undefined),
         createRequestId:()=>crypto.randomUUID(),
-        resolveConversation:async()=>selected??await create("Project manager"),
+        resolveConversation:async()=>{
+          if(selected)return selected;
+          const id=await create("Project manager");
+          // The draft was typed before the thread existed; keep it with the thread so a refused first send stays editable.
+          setDrafts(current=>({...current,[id]:current[id]||current.new||"",new:""}));
+          return id;
+        },
         post:(id,body)=>planningRequest(conversationBase(id)+"/messages","POST",body),
       });
-      if(result.status==="sent") {
-        setBefore(undefined);transcriptPinned.current=true;
-        setDraft("");setTab("conversation");
-        const data=await planningRequest<PlanningDetail>(conversationBase(result.conversationId));setDetail(data);
-      } else if(result.status==="failed") setError(result.error);
-    } catch(e) { setError(e instanceof Error?e.message:String(e)); }
+      if(result.status==="failed")return {ok:false,error:result.error};
+      if(result.status==="ignored")return {ok:false,error:"The project manager is still answering the previous message."};
+      setDrafts(current=>({...current,[result.conversationId]:""}));
+      setBefore(undefined);transcriptPinned.current=true;setTab("conversation");
+      const data=await planningRequest<PlanningDetail>(conversationBase(result.conversationId));setDetail(data);
+      return {ok:true};
+    } catch(e) { return {ok:false,error:e instanceof Error?e.message:String(e)}; }
     finally { setBusy(false); }
+  };
+  const stopTurn=async():Promise<ComposerSendResult>=>{
+    try { await planningRequest(conversationBase(selected!)+"/stop","POST",{}); await refresh(); return {ok:true}; }
+    catch(e) { return {ok:false,error:e instanceof Error?e.message:String(e)}; }
   };
   const navigate=(target:PlanningFocus)=>dispatch({type:"navigate",target});
   const openFullBoard=()=>{conversationScroll.current=transcript.current?.scrollTop??0;setExpandedBoard(true);};
@@ -308,7 +317,26 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
         </div>:tab==="decisions"?<><div className="refinement-decisions">{detail?.refinements?.map(session=><RefinementSessionCard key={session.id} session={session} actions={detail.actions} busy={busy} onDecide={decideRefinement}/>)}</div><ActionList tasks={tasks} actions={genericPending} selectedId={undefined} busy={busy} onDecision={act}/></>:<div className="planning-activity">{before?<button className="btn tiny" onClick={()=>setBefore(undefined)}>Back to latest</button>:null}{detail?.hasMoreEvents?<button className="btn tiny" onClick={()=>setBefore(detail.events[0]?.seq)}>Earlier history</button>:null}{detail?.events.map(e=>{const entry=planningHistoryEntry(e,detail.actions,tasks);return entry?<div key={e.seq}><strong>{entry.title}</strong>{entry.description?<small>{entry.description}</small>:null}<time>{relativeTime(e.createdAt)}</time></div>:null;})}{!detail?.events.length?<p className="hint">The PM’s decisions, plan updates and project changes will appear here.</p>:null}</div>}
       </div>
       {externalSurface?<div className="planning-composer"><span className="hint">External MCP proposals appear here for approval. Use a project-manager conversation to chat.</span></div>:null}
-      <form className="planning-composer" style={externalSurface?{display:"none"}:undefined} onSubmit={e=>{e.preventDefault();void send();}}><textarea aria-label={detail?.breakout?"Message the breakout agent":"Message project manager"} placeholder={detail?.breakout?"Message the breakout agent…":"Message the project manager…"} title="Return sends · Shift+Return adds a line" value={draft} onChange={e=>{setDraft(e.target.value);requestKey.current=null;}} disabled={busy} onKeyDown={e=>handlePlanningComposerKey({key:e.key,shiftKey:e.shiftKey,isComposing:e.nativeEvent.isComposing,keyCode:e.keyCode,preventDefault:()=>e.preventDefault()},()=>{void send();})}/><div><button type="button" className="btn tiny" onClick={()=>setSettingsOpen(true)}>Project settings</button><label className="planning-run-choice" title="Overrides project settings for following messages"><span>Harness</span><select aria-label="PM harness" value={runAdapter} disabled={busy} onChange={event=>chooseAdapter(event.target.value)}><option value="">Project default</option>{pmHarnesses.map(harness=><option key={harness.id} value={harness.adapter}>{harness.name}</option>)}{runAdapter&&!pmHarnesses.some(harness=>harness.adapter===runAdapter)?<option value={runAdapter}>{runAdapter} (offline)</option>:null}</select></label><ModelPicker className="planning-run-choice" label="Model" adapter={effectiveRunAdapter} catalog={runCatalog} value={runModel} onChange={chooseModel} allowNotSet notSetLabel="Not set — use harness default" disabled={busy||!effectiveRunAdapter} onRefresh={()=>store.refreshHarnessModels(effectiveRunAdapter)} compact/><span className="hint">{project?.name} · {settings?policyLabels[settings.autonomy]:"Review changes"}</span><span className="grow"/>{active?<button type="button" className="btn tiny danger" disabled={busy} onClick={()=>void perform(()=>planningRequest(conversationBase(selected!)+"/stop","POST",{}))}>Stop</button>:<button className="btn tiny primary" type="submit" disabled={busy||!draft.trim()||runModelBlocked}>{busy?"Sending…":"Send ↑"}</button>}</div></form>
+      {externalSurface?null:<ChatComposer
+        spec={detail?.breakout?BREAKOUT_COMPOSER:PLANNING_COMPOSER}
+        state={{phase:active?"running":"idle",busy,blocked:runModelBlocked?(runModelState?.message??"Choose a model this harness currently reports."):null,status:`${project?.name??""} · ${settings?policyLabels[settings.autonomy]:"Review changes"}`}}
+        ariaLabel={detail?.breakout?"Message the breakout agent":"Message project manager"}
+        draft={draft}
+        onDraftChange={value=>{setDraft(value);requestKey.current=null;}}
+        onSend={sendReply}
+        onStop={stopTurn}
+        leading={<button type="button" className="btn tiny" onClick={()=>setSettingsOpen(true)}>Project settings</button>}
+        harness={{
+          harnesses:pmHarnesses.map(harness=>({adapter:harness.adapter,name:harness.name})),
+          adapter:runAdapter,onAdapterChange:chooseAdapter,
+          modelAdapter:effectiveRunAdapter,catalog:runCatalog,model:runModel,onModelChange:chooseModel,
+          harnessLabel:"PM harness",modelLabel:"Model",
+          allowNotSet:true,notSetLabel:"Not set — use harness default",
+          disabled:busy,
+          onRefresh:()=>store.refreshHarnessModels(effectiveRunAdapter),
+          title:"Overrides project settings for following messages",
+        }}
+      />}
       </>}
     </section>
     {panel.open&&<><PaneResizer label="Resize PM conversation" controls="planning-conversation" value={Math.max(0,bodyWidth-safeWidth-7)} min={Math.max(280,bodyWidth-607)} max={Math.max(430,bodyWidth-287)} defaultValue={Math.max(430,bodyWidth-367)} onChange={value=>{const next=Math.max(280,Math.min(600,bodyWidth-value-7));setWidth(next);try{localStorage.setItem("autopilot.planning-context-width",String(next));}catch{}}}/><aside className="planning-context" aria-label="Project context panel"><header><div className="row"><strong>Project context</strong><span className="grow"/><button className="btn tiny" aria-pressed={panel.follow} onClick={()=>dispatch({type:panel.follow?"pause":"follow"})}>{panel.follow?"Following PM":"Follow PM"}</button></div><nav className="tabs-strip" aria-label="Project context views">{(["plan","board","workers"] as const).map(value=><button key={value} data-active={contextFocus.panel===value} onClick={()=>navigate({panel:value,reason:""})}>{value[0].toUpperCase()+value.slice(1)}</button>)}{contextFocus.panel==="task"||contextFocus.panel==="decision"?<button data-active="true">{contextFocus.panel==="task"?"Task":"Decision"}</button>:null}</nav></header>{contextFocus.reason&&<div className="planning-focus-reason" role="status"><I.IconPanel size={12}/><span>PM focus: {contextFocus.reason}</span></div>}

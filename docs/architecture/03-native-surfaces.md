@@ -76,20 +76,22 @@ migration step.
 |---|---|---|---|
 | `autopilot-shared` | `shared/` | no | API client, SSE stream, routing, theme tokens, pure presentation. The Tauri shell depends on it too |
 | `autopilot-ui` | `ui/` | yes | The component library every native screen builds from |
-| `autopilot-engineering` | `engineering/` | yes | The surface binary: process/IPC (`main.rs`, `ipc.rs`) and the engineering screen (`view.rs`) |
+| `autopilot-chat` | `chat/` | yes | The one chat module: timeline, composer, widget registry, over a pluggable source |
+| `autopilot-engineering` | `engineering/` | yes | The surface binary: process/IPC (`main.rs`, `ipc.rs`), the app shell (`shell/`, `view/chrome.rs`), the engineering screen (`view.rs`) and its chat source and widgets (`chat_source.rs`, `widgets.rs`) |
 
-Dependencies point one way: `engineering → ui → shared`. A screen holds data
-and decides what to show; it does not style primitives itself.
+Dependencies point one way: `engineering → chat → ui → shared`. A screen holds
+data and decides what to show; it does not style primitives itself.
 
 ### Shared pieces (`apps/native/shared`, crate `autopilot-shared`)
 
 | Module | What it shares |
 |---|---|
+| `chat` | The unified chat model, mirrored from `packages/contracts/src/chat.ts` with its field names: `ChatSpec`, `ComposerSpec`, `ChatEntry`, `ChatActivity`, `ChatView`, `WidgetKind` (unknown kinds kept as `Other`). Plus the projection core and `workstream_entries`, a port of `chatEntriesFromWorkstreamEvents`, and `workstream_composer` (the web's `WORKSTREAM_COMPOSER`) |
 | `api` | Typed, lenient client for `/api/snapshot` (projects, workstreams, runtimes), `/api/workstreams[/:id]`, `/api/workstreams/:id/events`, `/api/workstreams/:id/diff`, `/api/runs/:id/diff`, `/api/runtimes`, `/api/harnesses` and `/api/providers`. Types mirror `packages/contracts`, but only the rendered fields. Malformed rows are dropped, not fatal |
 | `stream` | The `/api/stream` SSE feed the web store uses: replay from cursor, `snapshot` / `workstream` / `event` messages and the `planning`, `design` and `chat` refetch hints, reconnect with backoff from the last seq |
 | `surface` | `Screen`, `Implementation`, `Route`, `SurfaceConfig`, and the line protocol |
 | `theme` | The `:root` tokens and `.pill.<status>` colours. A test parses `apps/web/src/styles.css` and fails on drift |
-| `present` | Status labels, relative and local time, timeline rows (mirrors `renderEvent`), unified-diff parsing, the sidebar's status groups (`sidebar_groups`, a port of `Sidebar.tsx`) and the project-tab filter (`filter_projects`, `project_filter`, `ProjectScope`, ports of `store.ts`) |
+| `present` | Status labels, relative and local time, unified-diff parsing, the sidebar's status groups and row subtitles (`sidebar_groups`, `SidebarRow::sub`, ports of `Sidebar.tsx`), the project-tab filter (`filter_projects`, `project_filter`, `ProjectScope`, ports of `store.ts`) and the Runtimes / Harnesses rows (`harness_rows`, `login_command`, `runtime_detail`, `runtimes_online`) |
 | `markdown` | Agent Markdown as a block/span tree for native layout |
 | `actions` | Which write action a workstream offers (`workspaceAction`) and the `/api/commands` payloads |
 
@@ -117,7 +119,7 @@ take every colour from `theme`. No colour literal lives outside `theme.rs`.
 | `choice` | `Tabs` (underlined strip) and `Segmented`, sharing the `ChoiceBuilder` trait (`item`, `items`, `selected`, `on_select`) |
 | `collapsible` | `Collapsible`: group head with chevron, label, count and trailing slot; body while open; `on_toggle` |
 | `list` | `SelectableList` (virtualised `uniform_list` with selection chrome, click and ↓/j ↑/k), the `SelectNext` / `SelectPrevious` actions, `bindings(context)` and the pure `step` |
-| `text_input` | `TextInput`, the single-line field entity (IME, selection, clipboard; Enter / ⌘Enter emit `InputEvent::Submit`) |
+| `text_input` | `TextInput`, the field entity (IME, selection, clipboard; Enter / ⌘Enter emit `InputEvent::Submit`, never while an IME composition is open). `.multiline(rows)` wraps, grows to `rows`, then scrolls; Shift+Enter inserts a newline and ↑/↓ move between rows |
 | `markdown` | `markdown::render(text, id, &LinkHandler)`; the host decides what a link click does |
 | `harness` | Window capture to PNG and replay of `test-input` messages, for any native window |
 
@@ -126,6 +128,49 @@ whose root keeps focus binds `list::bindings("<its context>")` and moves the
 selection with `list::step`, as the engineering view does. `cargo run -p
 autopilot-ui --example gallery [-- --capture out.png]` shows every component
 in its states.
+
+### The chat module (`apps/native/chat`, crate `autopilot-chat`)
+
+Every native chat is one module, so a workstream, a planning conversation
+and a design review look and behave the same. A feature plugs in three
+things; the chat owns everything else:
+
+- **A source.** `ChatSource` is implemented on an entity that owns the data
+  and the writes: `view() -> &ChatViewModel` (entries, pinned entries, turn,
+  locked, has_older, loading, error, open decisions), `composer() ->
+  &ComposerSpec`, optional `spec() -> &ChatSpec`, `send(text, SendMode)`,
+  optional `stop()`, `decide(target, decision)` and `load_older()`. Writes
+  return `Task<Outcome>` (`Result<Option<note>, error>`). The harnesses a chat
+  may use, its tools and its system prompt are server-side; a source carries
+  them in its `ChatSpec` for display only.
+- **Widgets.** `ChatWidget { kind(), render(entry, &WidgetCx, …) }` registered
+  in a `WidgetRegistry`, keyed by the entry's `WidgetKind`, or for non-widget
+  entries by `prompt` / `answer` / `line` / `thinking` / `activity`. Anything
+  without a widget gets the fallback (its event type, faint mono), so a new
+  kind never vanishes. `widgets::builtins()` covers prompt, answer, line,
+  thinking, activity group (collapsible, nested entries rendered through the
+  registry), approval (Approve / Deny through `decide`), run status and diff
+  summary; a feature adds its own (engineering: tool call, progress, commit,
+  test, image, pull request, attention).
+- **A view.** `ChatView<S>` composes the timeline (local clocks, Load older,
+  stick-to-bottom), the pinned items (attention cards, actionable only there)
+  and the `Composer`, and tracks the one write in flight (`WriteState`).
+
+The composer follows the web's `chat/keymap.ts` and `ChatComposer.tsx` (pure,
+unit-tested in `keymap.rs`): Enter sends, or queues behind a running turn when
+the spec allows; Shift+Enter is a newline; ⌘Enter sends now, interrupting
+where `spec.interrupt` allows; Stop shows where `spec.stop` does. The hint is
+the web's (`↵ send · ⇧↵ new line`, `↵ queue · ⇧↵ new line · ⌘↵ send now`).
+One write runs at a time; the draft clears only after the server accepts it;
+a refusal shows the server's wording, a success the server's confirmation.
+
+Engineering's source is `WorkstreamChatSource` (`engineering/src/chat_source.rs`):
+the transcript is `workstream_entries` over `/api/workstreams/:id/events` plus
+live `event` messages, the workstream's open attention items are pinned
+(approval → approval widget, the rest → engineering's attention widget with
+Retry or Answer), and `send` / `decide` are `workstream.message`,
+`approval.resolve` and `task.retry`. Planning and design can plug in the same
+way over `/api/chat` once it lands.
 
 ### Choosing the implementation
 
@@ -181,13 +226,30 @@ these methods, so a browser or Electron session is unaffected.
 
 ## What the native engineering view does today
 
-- Workstream list: status pill (same labels and colours), title, conductor
-  tag, attention count, project · model · relative time · diffstat. Sorted by
-  `updatedAt` like the web store. Click or ↑/↓ (j/k) to select.
+- **Shell**, mirroring the web workbench (`shell/top_bar.rs`, `shell/sidebar.rs`,
+  `shell/status_bar.rs`; their data and actions in `view/chrome.rs`):
+  - Top bar: project tabs (All Work, then projects in the web's order) that
+    filter the sidebar through `project_filter` / `ProjectScope`; the views
+    toggle (Engineering · Design · Planning · Projects). Engineering is this
+    window. Any other view sends `navigate {route: {screen}}` to the shell,
+    which opens it in the web workbench (those screens are not
+    native-capable), and the status bar says "Planning opened in the web
+    workbench". ⌘2 / ⌘3 do the same, matching the shell's View menu (⌘1 is
+    Engineering). Standalone, the note says the view needs the desktop app.
+  - Sidebar: the web's status groups from `sidebar_groups` (labels, counts,
+    default open state, empty notes, one Needs Action row per attention item,
+    Archived loaded the first time it opens), then Runtimes and Harnesses.
+    j/k (↓/↑) walk the rows of the open groups.
+  - Status bar: connection, event cursor, runtimes online, visible
+    workstreams, a keycap and the API origin.
+  - The selected project tab and the sections the user opened or closed are
+    kept in the `--state` file with the workstream and tab.
 - Detail: title, status, branch, harness/model, diffstat, tests, PR number,
   objective, attention items, and two tabs:
-  - **Activity**: the event timeline (first `task.created` as the prompt,
-    runs of tool calls/thinking/progress collapsed into one summary row).
+  - **Activity**: the workstream's chat (see the chat module above): the
+    transcript (first `task.created` as the prompt, runs of tool calls,
+    thinking and progress folded into one expandable activity row), pinned
+    attention, and the composer.
     Follows the tail live. Older pages load on demand (500 per page, like
     the web). Prompts and agent messages render as Markdown
     (`autopilot_shared::markdown` on pulldown-cmark, laid out by
@@ -206,10 +268,11 @@ these methods, so a browser or Electron session is unaffected.
 
 - **Write actions.** Each is a thin `POST /api/commands` with the web's command
   type and payload (`autopilot_shared::actions::Command`):
-  - attention items: Approve / Deny (`approval.resolve`), Retry (`task.retry`),
-    and Answer, which focuses the composer on the question;
+  - pinned attention items (through the chat's `decide`): Approve / Deny
+    (`approval.resolve`), Retry (`task.retry`), and Answer, which focuses the
+    composer on the question;
   - the composer (`workstream.message`; ⌘Enter / **Send now** sets
-    `interrupt`);
+    `interrupt`), multi-line with Shift+Enter;
   - one primary next step, chosen by `actions::primary_action`, a port of
     `workspaceAction` in `apps/web/src/lib/change.ts`: Approve, Retry, Cancel
     (`run.cancel`), Merge to main / Merge PR / Sync merged
@@ -220,14 +283,15 @@ these methods, so a browser or Electron session is unaffected.
   - Archive / Restore (`workstream.archive` / `unarchive`). An archived
     workstream stays selected, marked Archived, until you select another.
 
-  One write runs at a time per workstream. Its button shows a pending label,
+  One write runs at a time in the header and one in the chat. Its button shows a pending label,
   a refusal shows the server's `error` inline, and success shows the web's
   confirmation sentence. Nothing changes optimistically: the new state
   arrives over `/api/stream`.
 
 Still on the web side (reached with **Open in web**, ⌘O): fork ("Continue in
 new workstream"), image attachments, the terminal, the Plan and Details tabs,
-project filtering and archived lists.
+the project filter menu (organisations, active only, search), project
+reordering, new task, the command palette, and the harness detail panel.
 
 ### End-to-end checks
 
@@ -301,9 +365,13 @@ AUTOPILOT_REMOTE_URL=https://autopilot.example AUTOPILOT_API_TOKEN=… pnpm app:
 ```
 
 `--capture <png> [--capture-delay-ms N] [--exit-after-capture]` writes a
-screenshot of the native window. macOS lets a process read its own windows
+screenshot of the native window. To drive a session end to end, play the
+shell's side of the protocol: start the binary with `--ipc` and
+`AUTOPILOT_NATIVE_TEST_INPUT=1`, write `test-input` and `capture` lines to
+its stdin, and read its `navigate` / `open-external` lines from stdout. macOS lets a process read its own windows
 without the Screen Recording permission. `--state <file>` is where the view
-keeps its last workstream and tab. The shell passes
+keeps its last workstream and tab, the project tab and the sidebar sections
+the user opened or closed. The shell passes
 `<app config dir>/native-engineering.json`, so reopening with ⌘1 lands where
 you left off. An explicit route (`--workstream`, a tray item) wins over it.
 

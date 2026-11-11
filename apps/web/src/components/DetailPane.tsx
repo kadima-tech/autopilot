@@ -17,7 +17,9 @@ import {
   type StoredEvent,
   type WorkstreamView,
 } from "@autopilot/contracts";
+import { ChatComposer, type ComposerSendOptions, type ComposerSendResult } from "../chat/ChatComposer";
 import { ChatTimeline } from "../chat/ChatTimeline";
+import { WORKSTREAM_COMPOSER } from "../chat/spec";
 import { condenseActivity, firstTaskPromptSeq } from "../chat/timeline";
 import { useStickyScroll } from "../chat/useStickyScroll";
 import { useTimelineWindow } from "../chat/useTimelineWindow";
@@ -35,7 +37,6 @@ import { readyHarnesses } from "../lib/store";
 import { fetchWorkstreamEventPage, prependOlderEvents } from "../lib/workstreamEvents";
 import { eventLog, store, type UiState } from "../lib/store";
 import { workspaceAction } from "../lib/change";
-import { AttachmentError, AttachmentStrip, AttachButton, useAttachments } from "./Attachments";
 import { DiffView } from "./DiffView";
 import { ModelPicker } from "./ModelPicker";
 import { runsWithAgentAnswer } from "./RunCompleted";
@@ -913,91 +914,33 @@ export function DetailPane({
           harness CLIs are one-shot rather than interactive. Archived work is
           read-only until it is restored. Composer owns its draft state so a
           keystroke does not re-render the transcript above. */}
-      {!archived && <Composer workstreamId={workstream.id} runActive={runActive} />}
+      {!archived && <WorkstreamComposer workstreamId={workstream.id} runActive={runActive} />}
     </section>
   );
 }
 
-function Composer({ workstreamId, runActive }: { workstreamId: string; runActive: boolean }) {
-  const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
-  const [sendNote, setSendNote] = useState<string | null>(null);
-  const attachments = useAttachments();
-
-  const send = async (interrupt = false) => {
-    const text = draft.trim();
-    if ((!text && attachments.items.length === 0) || sending) return;
-    setSending(true);
-    setSendNote(null);
-    const res = await postCommand("workstream.message", {
-      workstreamId,
-      text,
-      attachments: attachments.payload(),
-      interrupt,
-    });
-    setSending(false);
-    if (!res.ok) {
-      setSendNote(res.error ?? "Could not send");
-      return;
-    }
-    setDraft("");
-    attachments.clear();
-    setSendNote(
-      res.result?.interrupted
+function WorkstreamComposer({ workstreamId, runActive }: { workstreamId: string; runActive: boolean }) {
+  const send = async (text: string, { interrupt, attachments }: ComposerSendOptions): Promise<ComposerSendResult> => {
+    const res = await postCommand("workstream.message", { workstreamId, text, attachments, interrupt });
+    if (!res.ok) return { ok: false, error: res.error ?? "Could not send" };
+    return {
+      ok: true,
+      note: res.result?.interrupted
         ? "Interrupting this turn — your message becomes the next one, and any work already done is kept."
         : res.result?.queued
           ? "Queued — the agent picks this up when the current turn ends."
           : res.result?.requiresApproval
             ? "Sent — this follow-up needs your approval before it starts."
             : null,
-    );
+    };
   };
-
   return (
-    <div className={`composer ${attachments.dragging ? "drop-active" : ""}`} {...attachments.dropProps}>
-      <AttachmentStrip items={attachments.items} onRemove={attachments.remove} />
-      <textarea
-        value={draft}
-        placeholder={runActive ? "Steer this run — sent when the current turn ends…" : "Message the agent…"}
-        rows={2}
-        onChange={(e) => setDraft(e.target.value)}
-        onPaste={attachments.onPaste}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey) {
-            e.preventDefault();
-            void send();
-          }
-        }}
-      />
-      <AttachmentError message={attachments.error} />
-      <div className="composer-actions">
-        {sendNote && <span className="hint">{sendNote}</span>}
-        {attachments.dragging && <span className="hint">Drop images to attach</span>}
-        <span className="grow" />
-        <AttachButton
-          inputRef={attachments.inputRef}
-          onFiles={(files) => void attachments.add(files)}
-          onPick={attachments.openPicker}
-        />
-        {runActive && (
-          <button
-            className="btn"
-            title="Stop the current turn and apply this message now. Work already done is committed first."
-            disabled={sending || (!draft.trim() && attachments.items.length === 0)}
-            onClick={() => void send(true)}
-          >
-            Send now
-          </button>
-        )}
-        <button
-          className="btn primary"
-          disabled={sending || (!draft.trim() && attachments.items.length === 0)}
-          onClick={() => void send(false)}
-        >
-          {sending ? "Sending…" : runActive ? "Queue" : "Send"}
-        </button>
-      </div>
-    </div>
+    <ChatComposer
+      spec={WORKSTREAM_COMPOSER}
+      state={{ phase: runActive ? "running" : "idle" }}
+      onSend={send}
+      ariaLabel="Message the agent"
+    />
   );
 }
 

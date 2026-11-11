@@ -284,6 +284,11 @@ pub enum SurfaceToShell {
 pub struct ViewState {
     pub workstream_id: Option<String>,
     pub tab: Option<String>,
+    /// The selected project tab; `None` is All Work.
+    pub project_id: Option<String>,
+    /// Sidebar sections the user opened or closed, by key (`ready`,
+    /// `archived`, `runtimes`, `harnesses`…). Missing keys use the default.
+    pub groups: std::collections::BTreeMap<String, bool>,
 }
 
 impl ViewState {
@@ -409,6 +414,8 @@ mod tests {
         let state = ViewState {
             workstream_id: Some("ws_1".into()),
             tab: Some("changes".into()),
+            project_id: Some("proj_1".into()),
+            groups: [("archived".to_owned(), true)].into_iter().collect(),
         };
         state.save(&path).expect("save");
         assert_eq!(ViewState::load(&path), state);
