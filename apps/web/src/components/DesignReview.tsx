@@ -21,6 +21,12 @@ import { store } from "../lib/store";
 import { clampPaneWidth } from "../lib/paneLayout";
 import { ChatComposer, type ComposerSendResult } from "../chat/ChatComposer";
 import { DESIGN_COMPOSER } from "../chat/spec";
+import { CanvasOption } from "../chat/widgets/CanvasOption";
+import { DesignAgentMessage } from "../chat/widgets/DesignAgentMessage";
+import { DesignBrief } from "../chat/widgets/DesignBrief";
+import { DesignGate } from "../chat/widgets/DesignGate";
+import { DesignOptionCard } from "../chat/widgets/DesignOptionCard";
+import { INERT_WIDGET_CTX, type WidgetCtx } from "../chat/widgets/registry";
 import { useDesignAgentChoice } from "./DesignAgentChoice";
 import { DesignGroundingPanel } from "./DesignGroundingPanel";
 import { Markdown } from "./Markdown";
@@ -146,90 +152,10 @@ function conversationBody(entry: DesignConversationEntry): string {
 }
 
 function ConversationEntry({ entry, onOpenCanvas }: { entry: DesignConversationEntry; onOpenCanvas: () => void }) {
-  if (entry.role === "system") {
-    return <div className={`design-system-note design-system-note-${entry.kind}`} role={entry.kind === "error" ? "alert" : "status"}>
-      <span>{entry.body}</span>
-    </div>;
-  }
-  if (entry.role === "user") {
-    const lead = entry.body.split("\n").find(line => line.trim())?.replace(/^#+\s*/, "") ?? "Your brief";
-    return <div className="planning-user-message design-user-message">
-      <span className="design-message-meta">You{entry.kind === "brief" ? " · Brief" : ""}</span>
-      {entry.kind === "brief" ? <>
-        <p>{lead}</p>
-        <details><summary>Read the full brief</summary><Markdown text={entry.body} /></details>
-      </> : <p>{entry.body}</p>}
-    </div>;
-  }
-  return <div className="planning-agent-message design-agent-message">
-    <span className="planning-message-label">DESIGN AGENT{entry.stage ? ` · ${DESIGN_STAGE_LABELS[entry.stage].toUpperCase()}` : ""}</span>
-    <div className="design-agent-text"><Markdown text={conversationBody(entry)} /></div>
-    {entry.kind === "question" ? <div className="design-question"><I.IconChat size={11} /> Open questions for you</div> : null}
-    {entry.stage === "directions" ? <button className="btn tiny" onClick={onOpenCanvas}>Open the design canvas <I.IconArrowRight size={11} /></button> : null}
-  </div>;
-}
-
-function CanvasOption({ option, index, chosen, canPick, handedOff, busy, onPick, onReference, onExpand }: {
-  option: DesignVisualOption; index: number; chosen: boolean; canPick: boolean; handedOff: boolean; busy: boolean;
-  onPick: () => void; onReference: () => void; onExpand: () => void;
-}) {
-  return <article className="design-canvas-option" data-chosen={chosen}>
-    <div className="design-canvas-preview-wrap">
-      {option.html ? <iframe
-        referrerPolicy="no-referrer"
-        loading="lazy"
-        className="design-canvas-preview"
-        title={`${option.name} design preview`}
-        sandbox="allow-scripts"
-        srcDoc={designPreviewDocument(option.html)}
-      /> : option.body ? <div className="design-canvas-philosophy" aria-hidden="true"><i /><i /><i /></div> : <div className="design-canvas-missing">No visual</div>}
-      <button type="button" className="design-proposal-open" aria-label={`Open ${option.name} full screen`} title="Open full screen" onClick={onExpand}>
-        <I.IconExpand size={11} /> Full screen
-      </button>
-    </div>
-    <div className="design-canvas-option-body">
-      <strong>{option.name}</strong>
-      <p>{option.summary}</p>
-    </div>
-    <footer className="design-canvas-option-foot">
-      <span className="design-option-index">{index + 1}</span>
-      <button className="btn tiny" onClick={onReference} title="Reference this design in the conversation">Reference</button>
-      <button className="btn tiny primary" disabled={!canPick || chosen || handedOff || busy} onClick={onPick}>
-        {handedOff ? (chosen ? "Chosen" : "Not chosen") : chosen ? "Chosen" : "Choose"}
-      </button>
-    </footer>
-  </article>;
-}
-
-function DesignOptionCard({ option, index, chosen, canPick, handedOff, busy, onPick, onReference, onExpand }: {
-  option: DesignVisualOption; index: number; chosen: boolean; canPick: boolean; handedOff: boolean; busy: boolean;
-  onPick: () => void; onReference: () => void; onExpand: () => void;
-}) {
-  return <article className="design-option-card" data-chosen={chosen}>
-    <header className="design-option-head">
-      <span className="design-option-index">{index + 1}</span>
-      <div className="design-option-heading"><strong>{option.name}</strong><span className="hint">{option.summary}</span></div>
-      {chosen ? <span className="tag green"><I.IconCheck size={10} /> Chosen</span> : null}
-    </header>
-    <div className="design-option-preview-wrap">
-      {option.html ? <iframe
-        referrerPolicy="no-referrer"
-        className="design-option-preview"
-        title={`${option.name} design preview`}
-        sandbox="allow-scripts"
-        srcDoc={designPreviewDocument(option.html)}
-      /> : option.body ? <div className="design-option-text"><Markdown text={option.body} /></div> : <div className="design-option-missing">No visual was produced for this option.</div>}
-      <button type="button" className="design-proposal-open" aria-label={`Open ${option.name} full screen`} title="Open full screen" onClick={onExpand}>
-        <I.IconExpand size={11} /> Full screen
-      </button>
-    </div>
-    <footer className="design-option-foot">
-      <button className="btn tiny" onClick={onReference} title="Put this design's id in the conversation box">Reference in chat</button>
-      <button className="btn primary tiny" disabled={!canPick || chosen || handedOff || busy} onClick={onPick}>
-        {handedOff ? (chosen ? "Chosen" : "Not chosen") : chosen ? "Chosen" : "Choose this design"}
-      </button>
-    </footer>
-  </article>;
+  if (entry.role === "system") return <DesignGate data={{ kind: entry.kind, body: entry.body }} />;
+  if (entry.role === "user") return <DesignBrief data={{ kind: entry.kind === "brief" ? "brief" : "message", body: entry.body }} />;
+  const ctx: WidgetCtx = { ...INERT_WIDGET_CTX, open: target => { if (target.kind === "design.canvas") onOpenCanvas(); } };
+  return <DesignAgentMessage data={{ body: conversationBody(entry), stage: entry.stage, question: entry.kind === "question" }} ctx={ctx} />;
 }
 
 export function DesignReview({ reviewId, revision, onChanged, initialReview, ticket }: {
@@ -470,6 +396,21 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
     window.setTimeout(() => composerRef.current?.focus(), 0);
   };
 
+  const optionCtx: WidgetCtx = {
+    busy,
+    decide: optionId => {
+      const option = options.find(candidate => candidate.id === optionId);
+      if (option) void pick(option);
+    },
+    open: target => {
+      if (target.kind !== "design.option") return;
+      const option = options.find(candidate => candidate.id === target.id);
+      if (!option) return;
+      if (target.mode === "reference") referenceInChat(option);
+      else openOption(option);
+    },
+  };
+
   const retryDiscovery = async () => {
     if (!review) return;
     const stage = review.nextStage ?? "brief";
@@ -691,9 +632,8 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
         </div>) : shownDirections ? <>
           <p className="design-canvas-note"><I.IconSparkles size={11} /> Four materially different directions. Choose one, or ask the agent for a fresh set.</p>
           <div className="design-canvas-grid">
-            {options.map((option, index) => <CanvasOption key={option.id} option={option} index={index}
-              chosen={chosenId === option.id} canPick={canPick} handedOff={handedOff} busy={busy}
-              onPick={() => void pick(option)} onReference={() => referenceInChat(option)} onExpand={() => openOption(option)} />)}
+            {options.map((option, index) => <CanvasOption key={option.id} ctx={optionCtx}
+              data={{ option, index, chosen: chosenId === option.id, canPick, handedOff }} />)}
           </div>
           {options.length < 4 ? <p className="hint design-canvas-note-text">This set has {options.length} option{options.length === 1 ? "" : "s"}; the default workflow asks the agent for four. Sending feedback regenerates a full set.</p> : null}
           {directionVersions.length > 1 ? <section className="design-earlier-sets">
@@ -757,9 +697,8 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
       </header>
       <div className="design-gallery-overlay-body">
         <div className="design-option-grid" data-count={Math.max(options.length, 1)}>
-          {options.map((option, index) => <DesignOptionCard key={option.id} option={option} index={index}
-            chosen={chosenId === option.id} canPick={canPick} handedOff={handedOff} busy={busy}
-            onPick={() => void pick(option)} onReference={() => referenceInChat(option)} onExpand={() => openOption(option)} />)}
+          {options.map((option, index) => <DesignOptionCard key={option.id} ctx={optionCtx}
+            data={{ option, index, chosen: chosenId === option.id, canPick, handedOff }} />)}
         </div>
         {shownDirections ? <div className="design-gallery-meta">Set v{shownDirections.version} · {relativeTime(shownDirections.createdAt)} · {shownDirections.harness || "built-in"}</div> : null}
       </div>

@@ -1,6 +1,8 @@
 import type {
   ChatEntry,
   ChatSurface,
+  DesignStage,
+  DesignVisualOption,
   ImageOutput,
   NoteRefinementSession,
   PlanningAction,
@@ -11,12 +13,17 @@ import type {
 import type { DiffPayload } from "../../lib/api";
 import { planningHistoryEntry } from "../../lib/planning";
 import { ApprovalNote } from "./ApprovalNote";
+import { BreakoutCard } from "./BreakoutCard";
 import { ChangeNote } from "./ChangeNote";
+import { DesignAgentMessage, type DesignAgentMessageData } from "./DesignAgentMessage";
+import { DesignBrief, type DesignBriefData } from "./DesignBrief";
+import { DesignGate, type DesignGateData } from "./DesignGate";
+import { DesignOptionsCard, type DesignOptionsCardData } from "./DesignOptionsCard";
+import { DesignQuestion } from "./DesignQuestion";
 import { DiffWidget } from "./DiffWidget";
 import { FileChanged } from "./FileChanged";
 import { GitCommit } from "./GitCommit";
 import { ImageWidget } from "./ImageWidget";
-import { BreakoutCard } from "./BreakoutCard";
 import { PlanningActionEntry, type PlanningActionEntryData } from "./PlanningActionEntry";
 import { PlanningFocusLink } from "./PlanningFocusLink";
 import { RefinementCard, type RefinementCardData } from "./RefinementCard";
@@ -113,9 +120,47 @@ export const planningWidgets: WidgetRegistry = {
   "planning.focus": defineWidget(PlanningFocusLink, readFocus),
 };
 
+function readDesignBody(data: unknown): { body: string; stage: DesignStage | null } | null {
+  const record = asRecord(data);
+  return record && typeof record.body === "string" ? { body: record.body, stage: (record.stage as DesignStage | null) ?? null } : null;
+}
+
+function readDesignBrief(data: unknown): DesignBriefData | null {
+  const body = readDesignBody(data);
+  return body && { body: body.body, kind: "brief" };
+}
+
+function readDesignStage(data: unknown): DesignAgentMessageData | null {
+  return readDesignBody(data);
+}
+
+function readDesignNote(kind: string) {
+  return (data: unknown): DesignGateData | null => {
+    const record = asRecord(data);
+    return record && typeof record.body === "string" ? { kind: typeof record.kind === "string" ? record.kind : kind, body: record.body } : null;
+  };
+}
+
+function readDesignOptions(data: unknown): DesignOptionsCardData | null {
+  const record = asRecord(data);
+  return record && Array.isArray(record.options) ? { ...record, options: record.options as DesignVisualOption[] } : null;
+}
+
+export const designWidgets: WidgetRegistry = {
+  "design.brief": defineWidget(DesignBrief, readDesignBrief),
+  "design.stage": defineWidget(DesignAgentMessage, readDesignStage),
+  "design.question": defineWidget(DesignQuestion, readDesignStage),
+  "design.gate": defineWidget(DesignGate, readDesignNote("gate")),
+  "design.options": defineWidget(DesignOptionsCard, readDesignOptions),
+  "error": defineWidget(DesignGate, readDesignNote("error")),
+  "tool.call": engineeringWidgets["tool.call"],
+  "run.progress": engineeringWidgets["run.progress"],
+};
+
+/** The one place each surface's widget set is registered. */
 export const WIDGET_SETS: Record<ChatSurface, WidgetRegistry> = {
   workstream: engineeringWidgets,
   planning: planningWidgets,
   breakout: planningWidgets,
-  design: {},
+  design: designWidgets,
 };
