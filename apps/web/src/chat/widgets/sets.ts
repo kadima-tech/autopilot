@@ -68,17 +68,29 @@ export const engineeringWidgets: WidgetRegistry = {
   "change": defineWidget(ChangeNote, asRecord),
 };
 
-function readPlanningAction(data: unknown, entry: ChatEntry): PlanningActionEntryData | null {
-  const record = asRecord(data);
-  if (record?.kind === "proposal" && asRecord(record.action)) return { kind: "proposal", action: record.action as PlanningAction };
-  if (record?.kind !== "outcome") return null;
-  const event = { seq: entry.seq ?? 0, type: entry.eventType ?? "action.result", payload: asRecord(record.payload) ?? {}, createdAt: entry.createdAt } as PlanningEvent;
-  return { kind: "outcome", actionId: String(record.actionId ?? ""), title: planningHistoryEntry(event, [])?.title ?? "" };
+/** What the surface knows beyond an entry's data: the conversation's actions and the project's task titles. */
+export interface PlanningWidgetContext {
+  actions: PlanningAction[];
+  tasks: { id: string; title: string }[];
 }
 
-function readRefinement(data: unknown): RefinementCardData | null {
-  const record = asRecord(data);
-  return record && asRecord(record.session) ? { session: record.session as NoteRefinementSession, actions: Array.isArray(record.actions) ? record.actions : [] } : null;
+function readPlanningAction(context: PlanningWidgetContext) {
+  return (data: unknown, entry: ChatEntry): PlanningActionEntryData | null => {
+    const record = asRecord(data);
+    if (record?.kind === "proposal" && asRecord(record.action)) return { kind: "proposal", action: record.action as PlanningAction, tasks: context.tasks };
+    if (record?.kind !== "outcome") return null;
+    const event = { seq: entry.seq ?? 0, type: entry.eventType ?? "action.result", payload: asRecord(record.payload) ?? {}, createdAt: entry.createdAt } as PlanningEvent;
+    const actions = asRecord(record.action) ? [record.action as PlanningAction] : context.actions;
+    return { kind: "outcome", actionId: String(record.actionId ?? ""), title: planningHistoryEntry(event, actions, context.tasks)?.title ?? "" };
+  };
+}
+
+function readRefinement(context: PlanningWidgetContext) {
+  return (data: unknown): RefinementCardData | null => {
+    const record = asRecord(data);
+    if (!record || !asRecord(record.session)) return null;
+    return { session: record.session as NoteRefinementSession, actions: Array.isArray(record.actions) ? record.actions : context.actions };
+  };
 }
 
 /** The linked breakout, or the one its link event describes when the breakout list has not loaded it. */
@@ -113,12 +125,17 @@ function readFocus(data: unknown): { focus: PlanningFocus } | null {
   return focus && typeof focus.panel === "string" ? { focus: focus as PlanningFocus } : null;
 }
 
-export const planningWidgets: WidgetRegistry = {
-  "planning.action": defineWidget(PlanningActionEntry, readPlanningAction),
-  "planning.refinement": defineWidget(RefinementCard, readRefinement),
-  "planning.breakout": defineWidget(BreakoutCard, readBreakout),
-  "planning.focus": defineWidget(PlanningFocusLink, readFocus),
-};
+/** The planning set with the surface's context; memoise it, rows re-render when the registry changes. */
+export function planningWidgetsFor(context: PlanningWidgetContext): WidgetRegistry {
+  return {
+    "planning.action": defineWidget(PlanningActionEntry, readPlanningAction(context)),
+    "planning.refinement": defineWidget(RefinementCard, readRefinement(context)),
+    "planning.breakout": defineWidget(BreakoutCard, readBreakout),
+    "planning.focus": defineWidget(PlanningFocusLink, readFocus),
+  };
+}
+
+export const planningWidgets: WidgetRegistry = planningWidgetsFor({ actions: [], tasks: [] });
 
 function readDesignBody(data: unknown): { body: string; stage: DesignStage | null } | null {
   const record = asRecord(data);

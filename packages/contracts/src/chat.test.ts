@@ -179,6 +179,24 @@ test("planning entries follow the PM transcript order with refinements in place"
   ]);
 });
 
+test("planning widget data carries what the cards render: the outcome's action and a session's proposals", () => {
+  const applied = action("act_old", "applied", 10);
+  const proposal = action("act_ref", "pending", 9);
+  const started = {
+    ...session("ref_started", 9),
+    notes: [{ noteId: "n1", title: "Note", noteStatus: "raw", state: "proposed", reason: "", producedTickets: [], proposals: [{ actionId: "act_ref", intent: "create", title: "T" }] }],
+  } as unknown as NoteRefinementSession;
+  const entries = chatEntriesFromPlanning(planningEvents, {
+    ...planningDetail,
+    actions: [...planningDetail.actions, applied, proposal],
+    refinements: [started],
+  });
+  const outcome = entries.find((entry) => entry.key === "event-12")?.widget?.data as { action: PlanningAction | null };
+  assert.equal(outcome.action, applied);
+  const refinement = entries.find((entry) => entry.key === "event-11")?.widget?.data as { actions: PlanningAction[] };
+  assert.deepEqual(refinement.actions, [proposal]);
+});
+
 test("an older planning page leaves out entries that only belong to the newest page", () => {
   const keys = chatEntriesFromPlanning(planningEvents, planningDetail, { latestPage: false }).map((entry) => entry.key);
   assert.equal(keys.includes("refinement-ref_unanchored"), false);
