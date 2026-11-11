@@ -384,6 +384,16 @@ export class RepoManager {
    * run (old git, missing ref), which is reported as unknown rather than used to
    * block a legitimate change request.
    */
+  /** Commits on `headRef` that `baseRef` lacks; null when either ref cannot be read. */
+  async commitsAhead(repoPath: string, baseRef: string, headRef: string): Promise<number | null> {
+    try {
+      const count = Number(await git(["-C", repoPath, "rev-list", "--count", `${baseRef}..${headRef}`]));
+      return Number.isFinite(count) ? count : null;
+    } catch {
+      return null;
+    }
+  }
+
   async hasMergeConflict(repoPath: string, baseRef: string, headRef: string): Promise<boolean | null> {
     try {
       await git(["-C", repoPath, "merge-tree", "--write-tree", "--quiet", baseRef, headRef]);

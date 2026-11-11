@@ -1,0 +1,821 @@
+import { z } from "zod";
+import type { AttachmentRef, StoredEvent } from "./index";
+import { parseImageOutput } from "./index";
+import type { NoteRefinementSession, PlanningAction, PlanningBreakout, PlanningDetail, PlanningEvent } from "./planning";
+import type { DesignConversationEntry, DesignReviewView, DesignVersionView, DesignVisualOption } from "./design-review";
+import { DESIGN_GATES, DESIGN_STAGE_LABELS } from "./design-review";
+import type { PromptPartId } from "./prompt-parts";
+
+/*
+ * The unified chat model (docs/architecture/04-chat-module.md).
+ *
+ * Every chat surface — a workstream, a PM conversation, a breakout, a design
+ * review — is described by a ChatSpec and rendered from ChatEntry rows. The
+ * projectors below turn stored rows into entries; they are pure and
+ * deterministic so the API, the web app and native clients agree on the
+ * transcript.
+ */
+
+export const ChatSurface = z.enum(["workstream", "planning", "breakout", "design"]);
+export type ChatSurface = z.infer<typeof ChatSurface>;
+
+export const ChatRef = z.object({ surface: ChatSurface, id: z.string().min(1) });
+export type ChatRef = z.infer<typeof ChatRef>;
+
+export type ToolGrantId =
+  | "pr.open"
+  | "image.add"
+  | "planning.context"
+  | "planning.focus"
+  | "planning.action"
+  | "planning.plan"
+  | "planning.refine"
+  | "planning.note";
+
+export type { PromptPartId };
+
+export type WidgetKind =
+  | "approval"
+  | "run.status"
+  | "run.progress"
+  | "tool.call"
+  | "diff"
+  | "file.changed"
+  | "git.commit"
+  | "test.result"
+  | "image"
+  | "change"
+  | "planning.action"
+  | "planning.refinement"
+  | "planning.breakout"
+  | "planning.focus"
+  | "design.brief"
+  | "design.stage"
+  | "design.question"
+  | "design.gate"
+  | "design.options"
+  | "error";
+
+/**
+ * How a surface picks its harness. The fallback order itself is one global,
+ * settings-configured order shared by every chat.
+ */
+export interface HarnessPolicySpec {
+  allowOpenShell: boolean;
+  allowPerTurnOverride: boolean;
+  /** Design filters candidates by mode/skill-pack support before the global order applies. */
+  qualify?: "design-mode";
+  /** A follow-up keeps the previous turn's harness only while the project policy still allows it. */
+  inheritFromPreviousTurn: boolean;
+}
+
+/** Enter sends, Shift+Enter inserts a newline and Cmd/Ctrl+Enter sends now (interrupting) on every surface. */
+export interface ComposerSpec {
+  attachments: boolean;
+  queueWhileRunning: boolean;
+  interrupt: boolean;
+  stop: boolean;
+  harnessPicker: boolean;
+  placeholder: Record<"idle" | "running" | "locked", string>;
+}
+
+export interface ChatSpec {
+  surface: ChatSurface;
+  harness: HarnessPolicySpec;
+  tools: ToolGrantId[];
+  prompt: PromptPartId[];
+  widgets: WidgetKind[];
+  composer: ComposerSpec;
+  workspace: "git-worktree" | "scratch";
+  session: "harness-resume" | "transcript-replay" | "none";
+  output?: { kind: "json-file"; file: string; maxBytes: number };
+  activity: "full" | "intent-only" | "progress-only";
+}
+
+export interface ChatTurnState {
+  id: string;
+  status: "queued" | "running" | "completed" | "failed" | "cancelled" | "pending_approval";
+  adapter: string;
+  model: string;
+  error: string | null;
+}
+
+export interface ChatActivity {
+  /** What the collapsed row shows: the latest action while live, the summary once finished. */
+  label: string;
+  /** Actions in the burst; a streamed reasoning chain counts once. */
+  events: number;
+  latest: string;
+  summary: string;
+  live: boolean;
+  duration: string;
+  /** One entry per folded event, for the expanded view. */
+  entries: ChatEntry[];
+}
+
+export interface ChatEntry {
+  key: string;
+  seq: number | null;
+  turnId: string | null;
+  createdAt: string;
+  role: "user" | "agent" | "system";
+  kind: "text" | "thinking" | "activity" | "widget";
+  /** The stored event type this entry came from, when it came from one. */
+  eventType?: string;
+  text?: string;
+  attachments?: AttachmentRef[];
+  activity?: ChatActivity;
+  widget?: { type: WidgetKind; data: unknown };
+}
+
+export interface ChatView {
+  ref: ChatRef;
+  spec: ChatSpec;
+  turn: ChatTurnState | null;
+  entries: ChatEntry[];
+  hasOlder: boolean;
+}
+
+/* ------------------------------------------------------------------ */
+/* Projection core                                                     */
+/* ------------------------------------------------------------------ */
+
+/** A stored chat event row, as every surface records it. */
+export interface ChatEventRow {
+  seq: number;
+  type: string;
+  payload: Record<string, unknown>;
+  createdAt: string;
+  turnId: string | null;
+}
+
+/**
+ * Worker events every chat records as its agent stream. Planning and design
+ * turns store these as they arrive; other worker event types stay
+ * workstream-only.
+ */
+export const CHAT_AGENT_STREAM_TYPES: ReadonlySet<string> = new Set([
+  "agent.message",
+  "agent.thinking",
+  "tool.call",
+  "run.progress",
+]);
+
+/** A row of the chat store (`events` with its chat columns), as the API and stream send it. */
+export interface ChatStoredEvent extends ChatEventRow {
+  surface: ChatSurface;
+  chatId: string;
+  actorId: string;
+}
+
+/**
+ * The surface-specific part of a projection. Everything else — ordering,
+ * folding activity bursts, interleaving entries that are not events — is
+ * shared by every surface.
+ */
+export interface ChatProjectionStrategy<State> {
+  /** Rows the transcript shows; the rest stay in the store for other views. */
+  visible?(row: ChatEventRow): boolean;
+  /** Event types folded into one rolling activity line. */
+  activityTypes?: ReadonlySet<string>;
+  prepare(rows: ChatEventRow[]): State;
+  entries(row: ChatEventRow, state: State): ChatEntry[];
+  /** Entries without an event of their own, placed by `createdAt` before the first later event. */
+  anchored?(state: State): ChatEntry[];
+  /** Entries that always follow the transcript. */
+  trailing?(state: State): ChatEntry[];
+}
+
+export interface ChatProjectionOptions {
+  /** The surface's turn is still running, so its trailing activity burst is live. */
+  live?: boolean;
+}
+
+export function chatEntriesFromEvents<State>(
+  strategy: ChatProjectionStrategy<State>,
+  events: ChatEventRow[],
+  options: ChatProjectionOptions = {},
+): ChatEntry[] {
+  const rows = [...events].filter((row) => strategy.visible?.(row) ?? true).sort((a, b) => a.seq - b.seq);
+  const state = strategy.prepare(rows);
+  const anchored = [...(strategy.anchored?.(state) ?? [])].sort(
+    (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.key.localeCompare(b.key),
+  );
+  const entries: ChatEntry[] = [];
+  let burst: ChatEventRow[] | null = null;
+  let cursor = 0;
+
+  const closeBurst = (live: boolean) => {
+    if (burst) entries.push(activityEntry(burst, live, (row) => strategy.entries(row, state)));
+    burst = null;
+  };
+
+  for (const row of rows) {
+    const at = Date.parse(row.createdAt);
+    while (cursor < anchored.length && Date.parse(anchored[cursor]!.createdAt) <= at) {
+      closeBurst(false);
+      entries.push(anchored[cursor++]!);
+    }
+    if (strategy.activityTypes?.has(row.type)) {
+      (burst ??= []).push(row);
+      continue;
+    }
+    closeBurst(false);
+    entries.push(...strategy.entries(row, state));
+  }
+  if (cursor < anchored.length) {
+    closeBurst(false);
+    entries.push(...anchored.slice(cursor));
+  }
+  // Only the trailing burst is still happening; earlier ones were ended by a
+  // message or lifecycle event.
+  closeBurst(Boolean(options.live));
+  entries.push(...(strategy.trailing?.(state) ?? []));
+  return entries;
+}
+
+function activityEntry(rows: ChatEventRow[], live: boolean, project: (row: ChatEventRow) => ChatEntry[]): ChatEntry {
+  const first = rows[0]!;
+  const last = rows[rows.length - 1]!;
+  const latest = latestActivity(last);
+  const summary = summarizeActivity(rows);
+  return {
+    // Pinned to the first event so an expanded burst stays expanded as it grows.
+    key: `activity:${first.turnId ?? "none"}:${first.seq}`,
+    seq: first.seq,
+    turnId: first.turnId,
+    createdAt: first.createdAt,
+    role: "agent",
+    kind: "activity",
+    activity: {
+      label: live ? latest : summary,
+      events: activityCount(rows),
+      latest,
+      summary,
+      live,
+      duration: formatDuration(first.createdAt, last.createdAt),
+      entries: rows.flatMap(project),
+    },
+  };
+}
+
+function str(value: unknown, fallback = ""): string {
+  return value === undefined || value === null ? fallback : String(value);
+}
+
+function countLabel(count: number): string {
+  return `${count} action${count === 1 ? "" : "s"}`;
+}
+
+/** A streamed reasoning chain is one thing the model did, so it counts once. */
+function activityCount(rows: ChatEventRow[]): number {
+  let count = 0;
+  let thinking = false;
+  for (const row of rows) {
+    if (row.type === "agent.thinking") thinking = true;
+    else count += 1;
+  }
+  return count + (thinking ? 1 : 0);
+}
+
+function summarizeActivity(rows: ChatEventRow[]): string {
+  // A file reported when written and again when committed counts once.
+  const files = new Set<string>();
+  let commits = 0;
+  let tests = 0;
+  let failedTests = 0;
+  for (const row of rows) {
+    const payload = row.payload;
+    if (row.type === "file.changed") {
+      const file = str(payload.path).trim();
+      if (file) files.add(file);
+    } else if (row.type === "git.commit") commits += 1;
+    else if (row.type === "test.result") {
+      tests += 1;
+      if (payload.status === "failed") failedTests += 1;
+    }
+  }
+  const parts = [countLabel(activityCount(rows))];
+  if (files.size > 0) parts.push(`${files.size} file${files.size === 1 ? "" : "s"}`);
+  if (commits > 0) parts.push(`${commits} commit${commits === 1 ? "" : "s"}`);
+  if (tests > 0) {
+    parts.push(
+      failedTests > 0
+        ? `${tests} test${tests === 1 ? "" : "s"}, ${failedTests} failed`
+        : `${tests} test${tests === 1 ? "" : "s"} passed`,
+    );
+  }
+  return parts.join(" · ");
+}
+
+function latestActivity(row: ChatEventRow): string {
+  const payload = row.payload;
+  switch (row.type) {
+    case "tool.call": {
+      const output = str(payload.output);
+      const lines = output ? output.split("\n").length : 0;
+      return `${payload.ok === false ? "Failed " : ""}${str(payload.name ?? "tool")}${lines ? ` · ${lines} lines` : ""}`;
+    }
+    case "run.progress":
+      return str(payload.message ?? "Working");
+    case "agent.thinking":
+      return latestThinkingLine(str(payload.text));
+    case "file.changed":
+      return `${str(payload.path ?? "file")} +${str(payload.additions ?? 0)} −${str(payload.deletions ?? 0)}`;
+    case "git.commit":
+      return `Committed ${str(payload.sha).slice(0, 7)} · ${str(payload.subject)}`;
+    case "test.result":
+      return `${str(payload.name ?? "tests")} ${str(payload.status)}`;
+    default:
+      return row.type;
+  }
+}
+
+/** The one line a collapsed reasoning block shows: its latest line, without Markdown decoration. */
+export function latestThinkingLine(text: string): string {
+  const lines = str(text)
+    .replace(/\r\n?/g, "\n")
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return (lines[lines.length - 1] ?? "")
+    .replace(/^#{1,6}\s+/, "")
+    .replace(/^>\s*/, "")
+    .replace(/^([-*+]|\d+[.)])\s+/, "")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/[*_~`]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function formatDuration(from: string, to: string): string {
+  const start = new Date(from).getTime();
+  const end = new Date(to).getTime();
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return "";
+  const seconds = Math.max(1, Math.round((end - start) / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  if (minutes < 60) return rest ? `${minutes}m ${rest}s` : `${minutes}m`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+function base(row: ChatEventRow, role: ChatEntry["role"], kind: ChatEntry["kind"], key = `event-${row.seq}`): ChatEntry {
+  return { key, seq: row.seq, turnId: row.turnId, createdAt: row.createdAt, role, kind, eventType: row.type };
+}
+
+function textEntry(row: ChatEventRow, role: ChatEntry["role"], text: string, attachments?: unknown): ChatEntry {
+  const entry: ChatEntry = { ...base(row, role, "text"), text };
+  if (Array.isArray(attachments)) entry.attachments = attachments as AttachmentRef[];
+  return entry;
+}
+
+function widgetEntry(row: ChatEventRow, role: ChatEntry["role"], type: WidgetKind, data: unknown, key?: string): ChatEntry {
+  return { ...base(row, role, "widget", key), widget: { type, data } };
+}
+
+/* ------------------------------------------------------------------ */
+/* Workstream                                                          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Events the model emits while it works, rather than things it has to say.
+ * They fold into one burst; a message, approval or lifecycle event ends it.
+ */
+export const WORKSTREAM_ACTIVITY_TYPES: ReadonlySet<string> = new Set([
+  "run.progress",
+  "agent.thinking",
+  "tool.call",
+  "file.changed",
+  "git.commit",
+  "test.result",
+]);
+
+interface WorkstreamState {
+  firstTaskSeq: number | null;
+  answeredTurns: Set<string>;
+}
+
+/**
+ * The first task row is the objective the workstream opened with, unless a
+ * user message came first (an imported transcript, or a follow-up's trigger).
+ */
+function firstTaskPromptSeq(rows: ChatEventRow[]): number | null {
+  const task = rows.find((row) => row.type === "task.created");
+  if (!task) return null;
+  return rows.some((row) => row.type === "user.message" && row.seq < task.seq) ? null : task.seq;
+}
+
+/** Turns whose answer was already streamed; their completion summary would repeat it. */
+function turnsWithAgentAnswer(rows: ChatEventRow[]): Set<string> {
+  const answered = new Set<string>();
+  for (const row of rows) {
+    if (row.type !== "agent.message" || !row.turnId) continue;
+    const text = row.payload.text;
+    if (typeof text === "string" && text.trim()) answered.add(row.turnId);
+  }
+  return answered;
+}
+
+function workstreamLine(row: ChatEventRow): string {
+  const p = row.payload;
+  switch (row.type) {
+    case "workstream.created":
+      return `Workstream created on ${str(p.branch)}`;
+    case "workstream.imported":
+      return `Imported from ${str(p.source)} workspace ${str(p.workspaceName || p.workspaceId)} on ${str(p.branch)}${p.state ? ` · state: ${str(p.state)}` : ""}`;
+    case "task.created":
+      return `Task created · ${str(p.risk)} risk`;
+    case "routing.decided":
+      return `Routed to ${str(p.adapter)} / ${str(p.model)}`;
+    case "run.queued":
+      return `Run queued (attempt ${str(p.attempt)})`;
+    case "run.leased":
+      return `Leased to ${str(p.runtimeId)} · epoch ${str(p.epoch)}`;
+    case "run.started":
+      return "Run started";
+    case "attention.resolved":
+      return `Attention resolved · ${str(p.dedupeKey)}`;
+    case "workstream.integrated":
+      return `Merged into ${str(p.branch)}`;
+    case "workstream.archived":
+      return "Archived · hidden from the lists (branch kept)";
+    case "workstream.unarchived":
+      return "Restored to the lists";
+    default:
+      return row.type;
+  }
+}
+
+function workstreamEntries(row: ChatEventRow, state: WorkstreamState): ChatEntry[] {
+  const p = row.payload;
+  switch (row.type) {
+    case "user.message":
+      return [textEntry(row, "user", str(p.text), p.attachments)];
+    case "task.created": {
+      const prompt = str(p.objective).trim() || str(p.title).trim();
+      if (row.seq === state.firstTaskSeq && prompt) return [textEntry(row, "user", prompt, p.attachments)];
+      return [textEntry(row, "system", workstreamLine(row))];
+    }
+    case "agent.message":
+      return [textEntry(row, "agent", str(p.text))];
+    case "agent.thinking":
+      return [{ ...base(row, "agent", "thinking"), text: str(p.text) }];
+    case "agent.image":
+      return [widgetEntry(row, "agent", "image", { image: parseImageOutput(p.image) })];
+    case "tool.call":
+      return [widgetEntry(row, "agent", "tool.call", p)];
+    case "run.progress":
+      return [widgetEntry(row, "system", "run.progress", p)];
+    case "file.changed":
+    case "git.commit":
+    case "test.result":
+      return [widgetEntry(row, "agent", row.type, p)];
+    case "run.completed":
+      return [widgetEntry(row, "system", "run.status", {
+        status: "completed",
+        hasAnswer: row.turnId ? state.answeredTurns.has(row.turnId) : false,
+        payload: p,
+      })];
+    case "run.failed":
+      return [widgetEntry(row, "system", "run.status", { status: "failed", error: str(p.error), payload: p })];
+    case "run.stalled":
+      return [widgetEntry(row, "system", "run.status", { status: "stalled", reason: str(p.reason), payload: p })];
+    case "run.cancelled":
+      return [widgetEntry(row, "system", "run.status", { status: "cancelled", reason: str(p.reason), payload: p })];
+    case "approval.requested":
+    case "approval.resolved":
+      return [widgetEntry(row, "system", "approval", p)];
+    case "change.requested":
+    case "change.opened":
+    case "change.ready":
+    case "change.failed":
+      return [widgetEntry(row, "system", "change", p)];
+    default:
+      return [textEntry(row, "system", workstreamLine(row))];
+  }
+}
+
+export const workstreamProjection: ChatProjectionStrategy<WorkstreamState> = {
+  activityTypes: WORKSTREAM_ACTIVITY_TYPES,
+  prepare: (rows) => ({ firstTaskSeq: firstTaskPromptSeq(rows), answeredTurns: turnsWithAgentAnswer(rows) }),
+  entries: workstreamEntries,
+};
+
+/** Workstream events keep their run id as the turn id. */
+export function chatRowFromStoredEvent(event: StoredEvent): ChatEventRow {
+  return { seq: event.seq, type: event.type, payload: event.payload, createdAt: event.createdAt, turnId: event.runId };
+}
+
+export function chatEntriesFromWorkstreamEvents(events: StoredEvent[], options: ChatProjectionOptions = {}): ChatEntry[] {
+  return chatEntriesFromEvents(workstreamProjection, events.map(chatRowFromStoredEvent), options);
+}
+
+/* ------------------------------------------------------------------ */
+/* Planning and breakout                                               */
+/* ------------------------------------------------------------------ */
+
+export const PLANNING_TRANSCRIPT_TYPES: ReadonlySet<string> = new Set([
+  "user.message",
+  "agent.message",
+  "action.proposed",
+  "action.result",
+  "panel.focus",
+  "refinement.started",
+  "breakout.opened",
+  "breakout.returned",
+]);
+
+export interface PlanningProjectionContext {
+  actions: PlanningAction[];
+  refinements: NoteRefinementSession[];
+  /** Set when this conversation is itself a breakout. */
+  breakout: PlanningBreakout | null;
+  /** Breakouts known for the project, beyond the ones this detail carries. */
+  breakouts: PlanningBreakout[];
+  /**
+   * The newest page of the transcript. Refinement sessions without an event
+   * and pending proposals without one only belong there.
+   */
+  latestPage: boolean;
+}
+
+interface PlanningState {
+  context: PlanningProjectionContext;
+  started: Set<string>;
+  proposed: Set<string>;
+  superseded: Set<number>;
+}
+
+/**
+ * Every `agent.message` row but the newest of its turn. Harnesses re-emit a
+ * message as it grows, and the PM transcript shows one answer per turn.
+ */
+export function supersededAgentMessages(rows: ChatEventRow[]): Set<number> {
+  const latest = new Map<string, number>();
+  for (const row of rows) {
+    if (row.type !== "agent.message" || !row.turnId) continue;
+    latest.set(row.turnId, Math.max(latest.get(row.turnId) ?? -Infinity, row.seq));
+  }
+  const superseded = new Set<number>();
+  for (const row of rows) {
+    if (row.type === "agent.message" && row.turnId && latest.get(row.turnId) !== row.seq) superseded.add(row.seq);
+  }
+  return superseded;
+}
+
+function isLiveAction(action: PlanningAction): boolean {
+  return action.status === "pending" || action.status === "applying";
+}
+
+function planningEntries(row: ChatEventRow, { context, superseded }: PlanningState): ChatEntry[] {
+  const p = row.payload;
+  switch (row.type) {
+    case "user.message":
+      return [textEntry(row, "user", str(p.text))];
+    case "agent.message":
+      return superseded.has(row.seq) ? [] : [textEntry(row, "agent", str(p.text))];
+    case "panel.focus":
+      return [widgetEntry(row, "agent", "planning.focus", { focus: p })];
+    case "breakout.opened":
+    case "breakout.returned": {
+      const linked =
+        context.breakouts.find((item) => item.id === p.breakoutId) ??
+        (context.breakout?.id === p.breakoutId ? context.breakout : null);
+      // A returned breakout is one card at its return point; inside the
+      // breakout itself the banner already shows the return.
+      if (row.type === "breakout.opened" && linked?.status === "returned") return [];
+      if (row.type === "breakout.returned" && context.breakout) return [];
+      return [widgetEntry(row, "system", "planning.breakout", { breakoutId: str(p.breakoutId), breakout: linked ?? null, payload: p })];
+    }
+    case "refinement.started": {
+      const session = context.refinements.find((item) => item.id === p.sessionId);
+      return session ? [widgetEntry(row, "agent", "planning.refinement", { session })] : [];
+    }
+    case "action.proposed":
+      return context.actions
+        .filter((action) => action.id === p.actionId && isLiveAction(action) && action.action.kind !== "refine_note")
+        .map((action) => widgetEntry(row, "agent", "planning.action", { kind: "proposal", action }, `event-${row.seq}-${action.id}`));
+    default:
+      return [widgetEntry(row, "system", "planning.action", { kind: "outcome", actionId: str(p.actionId), payload: p })];
+  }
+}
+
+function refinementEntry(session: NoteRefinementSession): ChatEntry {
+  return {
+    key: `refinement-${session.id}`,
+    seq: null,
+    turnId: null,
+    createdAt: session.createdAt,
+    role: "agent",
+    kind: "widget",
+    widget: { type: "planning.refinement", data: { session } },
+  };
+}
+
+export function planningProjection(context: PlanningProjectionContext): ChatProjectionStrategy<PlanningState> {
+  return {
+    visible: (row) => PLANNING_TRANSCRIPT_TYPES.has(row.type),
+    prepare: (rows) => ({
+      context,
+      started: new Set(rows.filter((row) => row.type === "refinement.started").map((row) => str(row.payload.sessionId))),
+      proposed: new Set(rows.filter((row) => row.type === "action.proposed").map((row) => str(row.payload.actionId))),
+      superseded: supersededAgentMessages(rows),
+    }),
+    entries: planningEntries,
+    anchored: ({ started }) =>
+      context.latestPage
+        ? [...context.refinements]
+            .filter((session) => !started.has(session.id))
+            .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id))
+            .map(refinementEntry)
+        : [],
+    trailing: ({ proposed }) =>
+      context.latestPage
+        ? context.actions
+            .filter((action) => action.status === "pending" && action.action.kind !== "refine_note" && !proposed.has(action.id))
+            .map((action) => ({
+              key: `action-${action.id}`,
+              seq: null,
+              turnId: null,
+              createdAt: action.createdAt,
+              role: "agent" as const,
+              kind: "widget" as const,
+              widget: { type: "planning.action" as const, data: { kind: "proposal", action } },
+            }))
+        : [],
+  };
+}
+
+export function chatRowFromPlanningEvent(event: PlanningEvent): ChatEventRow {
+  return { seq: event.seq, type: event.type, payload: event.payload, createdAt: event.createdAt, turnId: event.turnId };
+}
+
+export function chatEntriesFromPlanning(
+  events: PlanningEvent[],
+  detail: Pick<PlanningDetail, "actions" | "refinements" | "breakout"> & { breakouts?: PlanningBreakout[] },
+  options: { breakouts?: PlanningBreakout[]; latestPage?: boolean } = {},
+): ChatEntry[] {
+  const context: PlanningProjectionContext = {
+    actions: detail.actions,
+    refinements: detail.refinements ?? [],
+    breakout: detail.breakout,
+    breakouts: [...(options.breakouts ?? []), ...(detail.breakouts ?? [])],
+    latestPage: options.latestPage ?? true,
+  };
+  return chatEntriesFromEvents(planningProjection(context), events.map(chatRowFromPlanningEvent));
+}
+
+/* ------------------------------------------------------------------ */
+/* Design (legacy derived conversations)                               */
+/* ------------------------------------------------------------------ */
+
+function designStageSummary(version: DesignVersionView): string {
+  if (version.stage === "brief") {
+    return "I wrote the discovery brief and listed the questions I need answered before drawing designs.";
+  }
+  if (version.stage === "directions") {
+    const items = version.artifact.options ?? version.artifact.directions ?? [];
+    if (items.length > 0) return `I worked out ${items.length} designs: ${items.map((item) => item.name).join(", ")}. The canvas has the previews.`;
+  }
+  if (version.artifact.format === "html") {
+    return `${version.artifact.title}. The interactive prototype is ready in the Spec tab of the canvas.`;
+  }
+  const clean = version.artifact.body.replace(/^#{1,6}\s+.*$/gm, "").replace(/^_.*_$/gm, "").trim();
+  const paragraph = clean.split(/\n\s*\n/).map((part) => part.trim()).find((part) => part.length > 0);
+  return paragraph ? `${version.artifact.title}. ${paragraph.slice(0, 280)}${paragraph.length > 280 ? "…" : ""}` : version.artifact.title;
+}
+
+/** The transcript a review derives when the API did not send one. */
+function derivedDesignConversation(review: DesignReviewView): DesignConversationEntry[] {
+  const entries: DesignConversationEntry[] = [
+    { id: "brief", role: "user", kind: "brief", body: review.brief, stage: null, versionId: null, createdAt: review.createdAt },
+  ];
+  for (const version of [...review.versions].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+    if (version.notes.trim()) {
+      entries.push({ id: `note-${version.id}`, role: "user", kind: "message", body: version.notes, stage: version.stage, versionId: version.id, createdAt: version.createdAt });
+    }
+    entries.push({ id: `stage-${version.id}`, role: "agent", kind: "stage", body: designStageSummary(version), stage: version.stage, versionId: version.id, createdAt: version.createdAt });
+  }
+  for (const decision of review.gates) {
+    entries.push({
+      id: `gate-${decision.id}`,
+      role: "system",
+      kind: decision.gate === "g2" && decision.decision === "approved" ? "handoff" : "gate",
+      body: decision.decision === "approved"
+        ? `${decision.gate.toUpperCase()} approved${decision.directionId ? ` — ${decision.directionId}` : ""}.${decision.note ? ` ${decision.note}` : ""}`
+        : `${decision.gate.toUpperCase()} rejected.${decision.note ? ` ${decision.note}` : ""}`,
+      stage: DESIGN_GATES.find((gate) => gate.id === decision.gate)?.stage ?? null,
+      versionId: decision.versionId,
+      createdAt: decision.createdAt,
+    });
+  }
+  return entries.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+function designOptions(version: DesignVersionView): DesignVisualOption[] {
+  if (version.artifact.options?.length) return version.artifact.options;
+  return (version.artifact.directions ?? []).map((direction) => ({
+    id: direction.id,
+    name: direction.name,
+    summary: direction.summary,
+    body: [`## ${direction.name}`, "", direction.summary, "", ...direction.tradeoffs.map((tradeoff) => `- ${tradeoff}`), "", `**Best for:** ${direction.bestFor}`].join("\n"),
+  }));
+}
+
+function designBody(entry: DesignConversationEntry): string {
+  // Older rows were projected from HTML artifact bodies before they were summarised.
+  if (entry.role === "agent" && entry.stage === "spec" && /<!doctype\s+html/i.test(entry.body)) {
+    return `${DESIGN_STAGE_LABELS[entry.stage]} output. The interactive prototype is ready in the Spec tab of the canvas.`;
+  }
+  return entry.body;
+}
+
+function designStreamEntries(row: ChatEventRow): ChatEntry[] {
+  const p = row.payload;
+  switch (row.type) {
+    case "agent.message":
+      return [textEntry(row, "agent", str(p.text))];
+    case "agent.thinking":
+      return [{ ...base(row, "agent", "thinking"), text: str(p.text) }];
+    case "tool.call":
+      return [widgetEntry(row, "agent", "tool.call", p)];
+    case "run.progress":
+      return [widgetEntry(row, "system", "run.progress", p)];
+    default:
+      return [];
+  }
+}
+
+/**
+ * A design review whose turns recorded their agent stream. The review record
+ * still owns the brief, stage outputs and gates, so those are placed among the
+ * stream rows by time.
+ */
+export function chatEntriesFromDesignEvents(
+  review: DesignReviewView,
+  rows: ChatEventRow[],
+  options: ChatProjectionOptions & { latestPage?: boolean } = {},
+): ChatEntry[] {
+  // Record entries belong to the newest page only, or every older page would repeat them.
+  const record = options.latestPage === false ? [] : chatEntriesFromDesign(review);
+  if (rows.length === 0) return record;
+  const stream = chatEntriesFromEvents(
+    { activityTypes: new Set(["agent.thinking", "tool.call", "run.progress"]), prepare: () => null, entries: designStreamEntries },
+    rows,
+    options,
+  );
+  // Not `anchored`: that re-sorts by key on equal times and would put a
+  // stage's options card above the stage itself.
+  const merged: ChatEntry[] = [];
+  let next = 0;
+  for (const entry of stream) {
+    while (next < record.length && Date.parse(record[next]!.createdAt) <= Date.parse(entry.createdAt)) merged.push(record[next++]!);
+    merged.push(entry);
+  }
+  return merged.concat(record.slice(next));
+}
+
+/**
+ * Entries for a design review whose conversation is derived from the review
+ * record. Reviews that record their agent stream as chat events use
+ * `chatEntriesFromEvents` instead.
+ */
+export function chatEntriesFromDesign(review: DesignReviewView): ChatEntry[] {
+  const conversation = review.conversation?.length ? review.conversation : derivedDesignConversation(review);
+  const entries: ChatEntry[] = [];
+  for (const item of conversation) {
+    const entry: ChatEntry = { key: item.id, seq: null, turnId: null, createdAt: item.createdAt, role: item.role, kind: "widget" };
+    const meta = { stage: item.stage, versionId: item.versionId };
+    switch (item.kind) {
+      case "brief":
+        entries.push({ ...entry, widget: { type: "design.brief", data: { ...meta, body: item.body } } });
+        break;
+      case "message":
+        entries.push({ ...entry, kind: "text", text: item.body });
+        break;
+      case "stage": {
+        entries.push({ ...entry, widget: { type: "design.stage", data: { ...meta, body: designBody(item) } } });
+        const version = item.stage === "directions" ? review.versions.find((candidate) => candidate.id === item.versionId) : undefined;
+        const options = version ? designOptions(version) : [];
+        if (options.length) {
+          entries.push({ ...entry, key: `options-${item.versionId}`, widget: { type: "design.options", data: { ...meta, options } } });
+        }
+        break;
+      }
+      case "question":
+        entries.push({ ...entry, widget: { type: "design.question", data: { ...meta, body: item.body } } });
+        break;
+      case "gate":
+      case "handoff":
+        entries.push({ ...entry, widget: { type: "design.gate", data: { ...meta, kind: item.kind, body: item.body } } });
+        break;
+      case "error":
+        entries.push({ ...entry, widget: { type: "error", data: { ...meta, body: item.body } } });
+        break;
+    }
+  }
+  return entries;
+}

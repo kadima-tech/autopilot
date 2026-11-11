@@ -15,7 +15,7 @@
     "app:build": "pnpm --filter @autopilot/desktop build",
     "app:bundle": "node apps/desktop/scripts/ensure-electron.mjs && node scripts/bundle-app.mjs",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm --filter @autopilot/runtime-agent test && pnpm --filter @autopilot/api test && pnpm --filter @autopilot/desktop test && pnpm --filter @autopilot/web test",
+    "test": "pnpm --filter @autopilot/contracts test && pnpm --filter @autopilot/runtime-agent test && pnpm --filter @autopilot/api test && pnpm --filter @autopilot/desktop test && pnpm --filter @autopilot/web test",
     "tauri:check": "cargo check --manifest-path apps/tauri/src-tauri/Cargo.toml",
     "tauri:test": "cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml",
     "tauri:fmt": "cargo fmt --manifest-path apps/tauri/src-tauri/Cargo.toml -- --check",
