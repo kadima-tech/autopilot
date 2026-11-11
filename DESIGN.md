@@ -76,7 +76,7 @@ Overlays dim the app with `rgba(5, 6, 8, 0.62)` and a 2px backdrop blur.
   button. Clicking the scrim and Escape close it.
 - **Popover** (`.update-panel`): anchored above its status-bar trigger,
   right-aligned, 340px.
-- **Banner** (`.banner`): inline error (red tint) or `.neutral` notice.
+- **Banner** (`.banner`): inline error (red tint) or `.neutral` notice. The outcome of a detail pane's primary action (error or confirmation) sits in the fixed header (`.detail-head-banner`), never in the scrolling body where it can land off-screen.
 - **Counts and chips**: pill counts (`.count`, `.count.attention`),
   outlined amber pill for stalls (`.stall-chip`), keycap (`.kbd`).
 - **Status bar** (`.statusbar`): 11px `--faint` text. Left: connection dot
