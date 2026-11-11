@@ -373,6 +373,13 @@ export function parseImageOutputs(value: unknown): ImageOutput[] {
 }
 
 /** A browser-supplied image: base64 (optionally a data URL), not yet stored. */
+/** A chat reference in a command; mirrors `ChatRef` in chat.ts, which imports this module. */
+const ChatRefInput = z.object({ surface: z.enum(["workstream", "planning", "breakout", "design"]), id: Id });
+
+/** Widgets a person can decide through `chat.decide`. */
+export const ChatDecisionWidget = z.enum(["approval", "planning.action", "planning.refinement", "design.gate", "design.options"]);
+export type ChatDecisionWidget = z.infer<typeof ChatDecisionWidget>;
+
 export const ImageAttachmentInput = z.object({
   name: z.string().min(1).max(200),
   mimeType: z.string().min(1).max(100),
@@ -1419,6 +1426,35 @@ export const CommandPayloads = {
   "note.capture.retry": z.object({ captureId: Id }),
   /** Mark a filed/failed notification as seen. */
   "note.capture.ack": z.object({ captureId: Id }),
+  /**
+   * Send a message to any chat. `requestKey` makes a retry return the first
+   * result instead of sending twice. `interrupt` stops a running workstream
+   * turn and delivers now; a chat that cannot queue refuses while busy.
+   */
+  "chat.send": z.object({
+    ref: ChatRefInput,
+    text: z.string().max(100000).default(""),
+    attachments: z.array(ImageAttachmentInput).max(MAX_ATTACHMENTS).optional(),
+    interrupt: z.boolean().optional(),
+    adapter: z.string().trim().min(1).max(80).optional(),
+    model: z.string().trim().max(200).optional(),
+    requestKey: z.string().trim().min(1).max(200),
+  }),
+  /** Stop the chat's queued or running turn. */
+  "chat.stop": z.object({ ref: ChatRefInput }),
+  /**
+   * Decide a widget in a chat: an approval, a PM action or refinement, a
+   * design gate or a design option. `targetId` is the approval, action,
+   * refinement session, design version or option id.
+   */
+  "chat.decide": z.object({
+    ref: ChatRefInput,
+    widget: ChatDecisionWidget,
+    targetId: Id,
+    decision: z.string().trim().min(1).max(40),
+    ids: z.array(z.string().min(1)).max(500).optional(),
+    note: z.string().max(4000).optional(),
+  }),
 } as const;
 
 export type CommandType = keyof typeof CommandPayloads;

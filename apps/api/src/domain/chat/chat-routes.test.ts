@@ -8,6 +8,7 @@ import { openMemoryDb } from "../../db/testing";
 import { registerRoutes } from "../../routes";
 import { CommandService } from "../commands";
 import { PlanningService } from "../planning";
+import { createChatEngine } from "./create-engine";
 import { EventStore } from "../store";
 
 async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
@@ -32,14 +33,15 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
     terminals: {} as any,
     noteCaptures: {} as any,
   });
-  registerChatRoutes(app, { db, store, planning });
+  const engine = createChatEngine({ db, store, commands, planning });
+  registerChatRoutes(app, { engine });
   await app.listen({ port: 0, host: "127.0.0.1" });
   t.after(async () => {
     await app.close();
     await db.close();
   });
   const port = (app.server.address() as AddressInfo).port;
-  return { db, store, planning, app, port };
+  return { db, store, planning, commands, engine, app, port };
 }
 
 interface Frame {

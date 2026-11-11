@@ -543,6 +543,9 @@ export class PlanningService {
     this.store.publishChat(written);
     return result;
   }
+  async chatRefFor(conversationId: string): Promise<ChatRef> {
+    return this.chatRef(await this.conversation(conversationId));
+  }
   private async chatRef(c: Row, db = this.db): Promise<ChatRef> {
     const kind = c.kind ?? (await db.one<Row>(`select kind from planning_conversations where id=$1`, [c.id]))?.kind;
     return planningChatRef(String(c.id), kind);

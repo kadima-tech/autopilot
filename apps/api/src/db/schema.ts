@@ -736,6 +736,18 @@ create unique index if not exists chat_turns_one_active_idx on chat_turns (surfa
 create index if not exists chat_turns_queue_idx on chat_turns (status, created_at);
 create index if not exists chat_turns_chat_idx on chat_turns (chat_id, created_at);
 create index if not exists chat_turns_token_idx on chat_turns (token) where token is not null;
+
+-- One row per chat.send requestKey: a retry returns the stored result instead
+-- of sending twice. 'pending' while the first request is still running.
+create table if not exists chat_requests (
+  surface      text not null,
+  chat_id      text not null,
+  request_key  text not null,
+  status       text not null default 'pending',
+  result       jsonb,
+  created_at   timestamptz not null default now(),
+  primary key (surface, chat_id, request_key)
+);
 `;
 
 /**

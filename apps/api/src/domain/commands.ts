@@ -55,6 +55,7 @@ import {
   type HarnessResolutionResult,
 } from "./chat/harness-resolver";
 import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
+import type { ChatEngine } from "./chat/engine";
 import { newId } from "./ids";
 import { decideIntegration } from "./integration";
 import {
@@ -235,6 +236,22 @@ export class CommandService {
     this.hub = hub;
   }
 
+  private chat: ChatEngine | null = null;
+
+  /** Once attached, chat commands and the legacy message commands run through the chat engine. */
+  attachChatEngine(engine: ChatEngine) {
+    this.chat = engine;
+  }
+
+  private async viaChat(fn: (engine: ChatEngine) => Promise<Record<string, unknown>>): Promise<CommandResult> {
+    if (!this.chat) return { ok: false, error: "The chat engine is not running" };
+    try {
+      return { ok: true, result: await fn(this.chat) };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
   private async serializeBoardStart<T>(fn: () => Promise<T>): Promise<T> {
     const previous = this.boardStartQueue;
     let release!: () => void;
@@ -263,6 +280,10 @@ export class CommandService {
         case "workstream.forkTranscript":
           return await this.forkTranscript(input.payload, actorId);
         case "workstream.message":
+          if (this.chat) {
+            const { workstreamId, text, attachments, interrupt } = input.payload;
+            return await this.viaChat((engine) => engine.send({ surface: "workstream", id: workstreamId }, { text, attachments, interrupt, actorId }));
+          }
           return await this.messageWorkstream(
             input.payload.workstreamId,
             input.payload.text,
@@ -270,6 +291,16 @@ export class CommandService {
             actorId,
             input.payload.interrupt === true,
           );
+        case "chat.send": {
+          const { ref, ...message } = input.payload;
+          return await this.viaChat((engine) => engine.send(ref, { ...message, actorId }));
+        }
+        case "chat.stop":
+          return await this.viaChat((engine) => engine.stop(input.payload.ref));
+        case "chat.decide": {
+          const { ref, ...decision } = input.payload;
+          return await this.viaChat((engine) => engine.decide(ref, { ...decision, actorId }));
+        }
         case "approval.resolve":
           return await this.resolveApproval(input.payload.approvalId, input.payload.decision, input.payload.note, actorId);
         case "workstream.integrate":
@@ -471,13 +502,13 @@ export class CommandService {
           return { ok: true, result: { review: run.review, version: run.version } };
         }
         case "design.message.send": {
-          const sent = await sendDesignMessage(this.db, input.payload, this.designStageExecution());
-          if (!sent.ok) return { ok: false, error: sent.error };
-          if (sent.contactedBoard) {
-            this.boardChanged();
-            this.projectsChanged();
+          if (this.chat) {
+            const { reviewId, text, harness, model } = input.payload;
+            return await this.viaChat((engine) =>
+              engine.send({ surface: "design", id: reviewId }, { text, ...(harness ? { adapter: harness } : {}), ...(model ? { model } : {}), actorId }),
+            );
           }
-          return { ok: true, result: { review: sent.review, version: sent.version } };
+          return await this.sendDesignMessageNow(input.payload);
         }
         case "design.design.pick": {
           const picked = await pickDesignOption(this.db, input.payload, actorId);
@@ -1318,7 +1349,18 @@ export class CommandService {
     };
   }
 
-  private async messageWorkstream(
+  /** Run the next design stage with this reply as its notes. */
+  async sendDesignMessageNow(payload: { reviewId: string; text: string; harness?: string; model?: string }): Promise<CommandResult> {
+    const sent = await sendDesignMessage(this.db, payload, this.designStageExecution());
+    if (!sent.ok) return { ok: false, error: sent.error };
+    if (sent.contactedBoard) {
+      this.boardChanged();
+      this.projectsChanged();
+    }
+    return { ok: true, result: { review: sent.review, version: sent.version } };
+  }
+
+  async messageWorkstream(
     workstreamId: string,
     textInput: string,
     attachmentsInput: unknown,

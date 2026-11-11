@@ -1,13 +1,13 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
-import type { PlanningService } from "./domain/planning";
-import type { WorkerHub } from "./domain/worker-hub";
+import { ChatError, type ChatEngine } from "./domain/chat/engine";
+import { messageSchema, type PlanningService } from "./domain/planning";
 
-export function registerPlanningRoutes(app: FastifyInstance, planning: PlanningService, hub: WorkerHub) {
+export function registerPlanningRoutes(app: FastifyInstance, planning: PlanningService, engine: ChatEngine) {
   const respond = async (reply: FastifyReply, fn: () => Promise<unknown>) => {
     try { return await fn(); } catch(err) {
       const error=err instanceof Error?err.message:String(err);
-      return reply.code(/not found/i.test(error)?404:/token/i.test(error)?401:400).send({ok:false,error});
+      return reply.code(err instanceof ChatError?err.status:/not found/i.test(error)?404:/token/i.test(error)?401:400).send({ok:false,error});
     }
   };
   app.get<{Params:{projectId:string}}>("/api/projects/:projectId/planning",(req,reply)=>respond(reply,async()=>({conversations:await planning.list(req.params.projectId),settings:await planning.settings(req.params.projectId),plan:await planning.plan(req.params.projectId),breakouts:await planning.listBreakouts(req.params.projectId)})));
@@ -21,11 +21,16 @@ export function registerPlanningRoutes(app: FastifyInstance, planning: PlanningS
   app.post<{Params:{id:string}}>("/api/planning/conversations/:id/breakouts",(req,reply)=>respond(reply,async()=>({ok:true,breakout:await planning.openBreakout(req.params.id,req.body)})));
   /** Send the reviewed summary back to the PM thread. Nothing is applied here. */
   app.post<{Params:{id:string}}>("/api/planning/breakouts/:id/return",(req,reply)=>respond(reply,async()=>({ok:true,breakout:await planning.returnBreakout(req.params.id,req.body)})));
+  /** Alias of chat.send for a PM or breakout conversation. */
   app.post<{Params:{id:string}}>("/api/planning/conversations/:id/messages",(req,reply)=>respond(reply,async()=>{
-    const result=await planning.message(req.params.id,req.body);hub.wake();return {ok:true,...result};
+    const body=messageSchema.parse(req.body);
+    const result=await engine.send(await planning.chatRefFor(req.params.id),{text:body.text,requestKey:body.requestId,adapter:body.adapter,model:body.model});
+    const {duplicate:_duplicate,...turn}=result;
+    return {ok:true,...turn};
   }));
+  /** Alias of chat.stop. */
   app.post<{Params:{id:string}}>("/api/planning/conversations/:id/stop",(req,reply)=>respond(reply,async()=>{
-    const t=await planning.cancel(req.params.id);if(t)hub.cancelPlanningRun(t.id,t.runtime_id);return {ok:true};
+    await engine.stop(await planning.chatRefFor(req.params.id));return {ok:true};
   }));
   app.post<{Params:{id:string;actionId:string}}>("/api/planning/conversations/:id/actions/:actionId",(req,reply)=>respond(reply,async()=>{
     const detail=await planning.detail(req.params.id);

@@ -1,0 +1,38 @@
+import type { Db } from "../../db";
+import type { CommandService } from "../commands";
+import type { DesignAgentService } from "../design-agent";
+import type { PlanningService } from "../planning";
+import type { EventStore } from "../store";
+import { ChatEngine } from "./engine";
+import { DesignChatHandler, type DesignStopSink } from "./handlers/design";
+import { PlanningChatHandler, type PlanningStopSink } from "./handlers/planning";
+import { WorkstreamChatHandler } from "./handlers/workstream";
+
+export interface ChatRuntime extends PlanningStopSink, DesignStopSink {
+  wake(): void;
+}
+
+/** The engine with every surface's handler, attached to CommandService so the legacy commands route through it. */
+export function createChatEngine(deps: {
+  db: Db;
+  store: EventStore;
+  commands: CommandService;
+  planning: PlanningService;
+  design?: DesignAgentService | null;
+  runtime?: ChatRuntime | null;
+}): ChatEngine {
+  const { db, store, commands, planning } = deps;
+  const runtime = () => deps.runtime ?? null;
+  const engine = new ChatEngine(
+    db,
+    store,
+    [
+      new WorkstreamChatHandler(db, store, commands),
+      new PlanningChatHandler(db, planning, runtime),
+      new DesignChatHandler(db, store, commands, runtime, deps.design ?? null),
+    ],
+    { wake: () => deps.runtime?.wake() },
+  );
+  commands.attachChatEngine(engine);
+  return engine;
+}

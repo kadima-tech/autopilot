@@ -1,0 +1,64 @@
+import { randomUUID } from "node:crypto";
+import type { ChatRef, ChatTurnState } from "@autopilot/contracts";
+import type { Db } from "../../../db";
+import { planningChatRef, type PlanningService } from "../../planning";
+import { ChatError, type ChatDecideInput, type ChatHandler, type ChatResult, type ChatSendInput } from "../engine";
+
+type Row = Record<string, any>;
+
+export interface PlanningStopSink {
+  cancelPlanningRun(runId: string, runtimeId: string | null): void;
+}
+
+/** PM and breakout chats, through PlanningService. */
+export class PlanningChatHandler implements ChatHandler {
+  readonly surfaces = ["planning", "breakout"] as const;
+  readonly busyMessage = "The PM is still responding. Wait or stop this turn before sending another message.";
+
+  constructor(private db: Db, private planning: PlanningService, private runtime: () => PlanningStopSink | null) {}
+
+  async assertExists(ref: ChatRef) {
+    const c = await this.db.one<Row>(`select kind from planning_conversations where id = $1`, [ref.id]);
+    if (!c || planningChatRef(ref.id, c.kind).surface !== ref.surface) throw new ChatError("Conversation not found", 404);
+  }
+
+  async existing(ref: ChatRef, requestKey: string): Promise<ChatResult | null> {
+    const turn = await this.db.one<Row>(`select id from chat_turns where conversation_id = $1 and request_key = $2`, [ref.id, requestKey]);
+    return turn ? { turnId: String(turn.id) } : null;
+  }
+
+  async enqueue(ref: ChatRef, input: ChatSendInput): Promise<ChatResult> {
+    return this.planning.message(ref.id, {
+      text: input.text,
+      requestId: input.requestKey ?? randomUUID(),
+      ...(input.adapter ? { adapter: input.adapter } : {}),
+      ...(input.model ? { model: input.model } : {}),
+    });
+  }
+
+  async stop(ref: ChatRef) {
+    const turn = await this.planning.cancel(ref.id);
+    if (turn) this.runtime()?.cancelPlanningRun(String(turn.id), turn.runtime_id ? String(turn.runtime_id) : null);
+  }
+
+  async decide(ref: ChatRef, input: ChatDecideInput): Promise<ChatResult> {
+    const apply = input.decision === "apply" || input.decision === "approve";
+    if (!apply && input.decision !== "dismiss" && input.decision !== "reject") throw new ChatError("A PM decision is apply or dismiss.");
+    if (input.widget === "planning.action") {
+      const action = await this.db.one(`select id from planning_actions where id = $1 and conversation_id = $2`, [input.targetId, ref.id]);
+      if (!action) throw new ChatError("Action not found in this conversation", 404);
+      return (apply ? await this.planning.applyAction(input.targetId) : await this.planning.dismiss(input.targetId)) as ChatResult;
+    }
+    if (input.widget === "planning.refinement") {
+      const session = await this.db.one(`select id from note_refinement_sessions where id = $1 and conversation_id = $2`, [input.targetId, ref.id]);
+      if (!session) throw new ChatError("Refinement session not found in this conversation", 404);
+      return (await this.planning.decideRefinement(ref.id, input.targetId, apply ? "approve" : "reject", input.ids)) as ChatResult;
+    }
+    throw new ChatError(`A ${ref.surface} chat has no ${input.widget} decisions.`);
+  }
+
+  async project(ref: ChatRef, page: { before?: number; limit: number; turn: ChatTurnState | null }) {
+    const view = await this.planning.chatEntries(ref, { before: page.before, limit: page.limit });
+    return { entries: view.entries, hasOlder: view.hasOlder };
+  }
+}

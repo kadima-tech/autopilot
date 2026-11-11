@@ -23,6 +23,7 @@ import { DesignAgentService } from "./domain/design-agent";
 import { PlanningService } from "./domain/planning";
 import { registerPlanningRoutes } from "./planning-routes";
 import { registerChatRoutes } from "./chat-routes";
+import { createChatEngine } from "./domain/chat/create-engine";
 import { McpService } from "./domain/mcp";
 import { registerMcpRoutes } from "./mcp-routes";
 import { registerBugReportRoutes } from "./bug-report-routes";
@@ -97,6 +98,7 @@ async function main() {
   const hub = new WorkerHub(db, store, commands, repos, apiBaseUrl, planning, design);
   hub.configureAccess(auth, await ensureInstallId(DATA_DIR));
   commands.attachHub(hub);
+  const chat = createChatEngine({ db, store, commands, planning, design, runtime: hub });
 
   // No worker can survive a platform restart: every lease was in memory. Close
   // out turns the previous process left open before anything reads the snapshot.
@@ -164,8 +166,8 @@ async function main() {
   await app.register(cors, { origin: auth.apiToken ? false : true, exposedHeaders: ["x-idempotency-key"] });
   registerAuth(app, auth);
   registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, noteCaptures });
-  registerPlanningRoutes(app, planning, hub);
-  registerChatRoutes(app, { db, store, planning });
+  registerPlanningRoutes(app, planning, chat);
+  registerChatRoutes(app, { engine: chat });
   // External agents authenticate with a per-client token and act only through
   // the same project/ticket, note and delegation paths exposed to the PM.
   registerMcpRoutes(app, db, new McpService(db, store, planning));

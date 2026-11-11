@@ -126,7 +126,7 @@ export class WorkerHub {
   private auth: AuthConfig = { apiToken: null, workerToken: null };
   private workspaceProbe: { path: string; id: string } | null = null;
   private readonly workstream: WorkstreamTurnSource;
-  private sources: TurnSource[];
+  private readonly sources: TurnSource[];
   /** Where the next fair claim starts; see claimFairly. */
   private cursor = 0;
   private sandboxInstalls = new Map<string, SandboxInstallWaiter>();
@@ -162,12 +162,6 @@ export class WorkerHub {
       ...(planning ? [new PlanningTurnSource(db, planning)] : []),
       ...(design ? [new DesignTurnSource(db, design)] : []),
     ];
-  }
-
-  /** Test seam: dispatch from these sources instead. */
-  useTurnSources(sources: TurnSource[]) {
-    this.sources = sources;
-    this.cursor = 0;
   }
 
   private sourceFor(surface: ChatSurface): TurnSource | undefined {
