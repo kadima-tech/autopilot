@@ -1,0 +1,25 @@
+[package]
+name = "autopilot-ui"
+version = "0.1.0"
+description = "GPUI component library for Autopilot's native surfaces"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+autopilot-shared = { path = "../shared" }
+unicode-segmentation = "1"
+# runtime_shaders compiles the Metal shaders at launch, so a build does not
+# need Xcode's separately-downloaded Metal toolchain.
+gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
+
+# Versions match what gpui 0.2.2 already links, so these add no new crates.
+[target.'cfg(target_os = "macos")'.dependencies]
+core-graphics = "0.24"
+image = { version = "0.25", default-features = false, features = ["png"] }
+objc = "0.2"
+raw-window-handle = "0.6"
+
+# objc 0.2's msg_send! expands to a cfg on a `cargo-clippy` feature.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cargo-clippy"))'] }

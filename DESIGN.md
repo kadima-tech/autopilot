@@ -76,7 +76,7 @@ Overlays dim the app with `rgba(5, 6, 8, 0.62)` and a 2px backdrop blur.
   button. Clicking the scrim and Escape close it.
 - **Popover** (`.update-panel`): anchored above its status-bar trigger,
   right-aligned, 340px.
-- **Banner** (`.banner`): inline error (red tint) or `.neutral` notice.
+- **Banner** (`.banner`): inline error (red tint) or `.neutral` notice. The outcome of a detail pane's primary action (error or confirmation) sits in the fixed header (`.detail-head-banner`), never in the scrolling body where it can land off-screen.
 - **Counts and chips**: pill counts (`.count`, `.count.attention`),
   outlined amber pill for stalls (`.stall-chip`), keycap (`.kbd`).
 - **Status bar** (`.statusbar`): 11px `--faint` text. Left: connection dot
@@ -119,6 +119,15 @@ Overlays dim the app with `rgba(5, 6, 8, 0.62)` and a 2px backdrop blur.
 ## Native surfaces
 
 Native (GPUI) screens mirror these tokens through `apps/native/shared/src/theme.rs`; a test fails if they drift from `styles.css`. The native engineering view uses a 360px list (selected row: `--panel-3` fill plus a 2px accent stripe), a flexible detail pane and a 24px footer. On macOS it runs as an accessory app with a transparent titlebar (traffic lights inset 14px) and does not animate yet. When a native surface lacks an interaction, its copy names where it lives ("inspect in web").
+
+Native screens build only from the `autopilot-ui` component library (`apps/native/ui`); its `theme` module is the one place a colour literal lives, holding the shared tokens plus the per-rule tints from `styles.css` (error banner, attention card `#1f1a12` / `#4a3a22`, urgent border `#5a2a20`, warning count `#3a2614`, diff fills). Its pieces and their native metrics:
+
+- **Interaction states.** Hover lifts a fill one step (`--panel-2` → `--panel-3`, list rows and group heads `--panel-2`); pressed goes one step further (plain button `--line`, primary `#5a86e6`, danger `#38191b`, rows and segments `--panel-3`). Disabled and pending controls dim to 55% and lose hover, press and the pointer cursor. Components are controlled: they show the state they are given and report intent, so a click never changes state optimistically.
+- **Tabs** are the detail strip: 12px, 7×10px padding, a 2px accent underline on the active tab, `--dim` idle text that turns `--text` on hover. **Segmented** follows `.segmented`: a `--panel-2` track with a `--line` border and 2px padding, 11.5px segments, the active one `--panel-3`.
+- **Collapsible** follows `.group-head`: 12.5px semibold, 9×12px padding, a `--faint` ▾/▸ chevron, a count badge, a `--line-soft` hairline above every group but the first.
+- **Selectable list**: equal-height rows with a `--line-soft` divider; the selected row is `--panel-3` with a 2px accent stripe. ↓/j and ↑/k move the selection (clamped at the ends; the first press selects the first row) and scroll it into view.
+- **Counts** are 10.5px on a 9px-radius pill, at least 18px wide: neutral `--panel-3`/`--dim`, attention `#3a1a18`/`#ff8a72`, warning `#3a2614`/amber. **Keycaps** are 10.5px `--faint` in a 4px-radius `--line` outline. **Status dots** are 6px: green live, `--faint` idle, amber warning, red error, accent selected.
+- **Banners** are 12px with 6×10px padding and a trailing action slot: error uses the error tint, neutral is `--panel` / `--line` / `--dim`. **Empty notes** are `--faint`, 12px with 20px padding in a pane, or 11.5px with `8px 14px 10px` padding inside a group. **Panels** are `--panel` (or `--panel-2` raised, `--bg` well) flex columns with `--line` borders on the edges the screen picks.
 
 Native write controls copy the web's: buttons are `.btn` (`--panel-2`, `--line` border), `.btn.primary` (accent fill, dark semibold text) and `.btn.danger` (`#241314` / `#4a2723` / `#ffb3a6`), 12px text, 6px radius. The detail header holds one primary next-step button (the same label `workspaceAction` picks: Approve, Retry, Cancel, Merge to main, Open pull request, Set ready, Fix conflicts…), then Archive/Restore and Open in web. A pending button shows its label with a trailing ellipsis and every write button dims to 55% opacity until the command answers. Success is never shown optimistically: the state changes when the stream says so. A refusal shows the server's wording in an error banner under the header, and confirmations use the web's sentences in `--dim`. The composer is a single-line field in a `--panel` footer bar under the activity timeline: Enter sends, or queues while a run is active; ⌘Enter or **Send now** interrupts. Escape returns focus to the list, so j/k and 1/2 navigate again.
 

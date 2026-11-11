@@ -1,26 +1,33 @@
 //! Lays out `autopilot_shared::markdown` blocks with the workbench's
 //! `.markdown` look: 13px body, 19px line height, bold headings, mono code
-//! wells on `--bg`, accent links that open in the browser.
+//! wells on `--bg`, accent links.
+//!
+//! What a link click does belongs to the host ([`LinkHandler`]): a hosted
+//! surface asks the shell, a standalone one asks the platform.
 
-use crate::ipc;
+use crate::theme::{color, theme, MONO_FONT};
 use autopilot_shared::markdown::{self, Block, Span};
-use autopilot_shared::surface::SurfaceToShell;
-use autopilot_shared::theme::{DARK, MONO_FONT};
 use gpui::{
-    div, prelude::*, px, rgb, AnyElement, App, FontStyle, FontWeight, HighlightStyle,
-    InteractiveText, SharedString, StrikethroughStyle, StyledText, UnderlineStyle, Window,
+    div, prelude::*, px, AnyElement, App, FontStyle, FontWeight, HighlightStyle, InteractiveText,
+    SharedString, StrikethroughStyle, StyledText, UnderlineStyle, Window,
 };
 use std::ops::Range;
+use std::rc::Rc;
+
+/// Opens an http(s) link the user clicked. Only openable links reach it.
+pub type LinkHandler = Rc<dyn Fn(&str, &mut App)>;
 
 /// Text past this many characters is cut, like the web's long-message guard.
 pub const MAX_CHARS: usize = 6000;
 
-pub fn render(text: &str, id: &str, hosted: bool) -> Vec<AnyElement> {
+/// The blocks of `text`, for a flex column the caller styles. `id` keeps the
+/// element ids of clickable text unique across messages.
+pub fn render(text: &str, id: &str, on_link: &LinkHandler) -> Vec<AnyElement> {
     let text = clipped(text, MAX_CHARS);
     let mut counter = 0;
     markdown::parse(&text)
         .iter()
-        .map(|block| render_block(block, id, hosted, &mut counter))
+        .map(|block| render_block(block, id, on_link, &mut counter))
         .collect()
 }
 
@@ -33,7 +40,7 @@ fn clipped(text: &str, max: usize) -> String {
     cut
 }
 
-fn render_block(block: &Block, id: &str, hosted: bool, counter: &mut usize) -> AnyElement {
+fn render_block(block: &Block, id: &str, on_link: &LinkHandler, counter: &mut usize) -> AnyElement {
     match block {
         Block::Heading { level, spans } => {
             let size = match level {
@@ -45,23 +52,23 @@ fn render_block(block: &Block, id: &str, hosted: bool, counter: &mut usize) -> A
                 .pt(px(4.))
                 .text_size(px(size))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(rich(spans, id, hosted, counter))
+                .child(rich(spans, id, on_link, counter))
                 .into_any_element()
         }
         Block::Paragraph(spans) => div()
-            .child(rich(spans, id, hosted, counter))
+            .child(rich(spans, id, on_link, counter))
             .into_any_element(),
         Block::Code { text, .. } => div()
             .px(px(10.))
             .py(px(8.))
-            .rounded(px(DARK.radius_px))
-            .bg(rgb(DARK.bg))
+            .rounded(theme().radius())
+            .bg(color(theme().base.bg))
             .border_1()
-            .border_color(rgb(DARK.line_soft))
+            .border_color(color(theme().base.line_soft))
             .font_family(MONO_FONT)
             .text_size(px(11.5))
             .line_height(px(17.))
-            .text_color(rgb(0xc9cdd4))
+            .text_color(color(theme().code.block_fg))
             .children(text.lines().map(|line| {
                 div().whitespace_nowrap().child(if line.is_empty() {
                     " ".to_owned()
@@ -73,12 +80,12 @@ fn render_block(block: &Block, id: &str, hosted: bool, counter: &mut usize) -> A
         Block::Quote(blocks) => div()
             .pl(px(10.))
             .border_l_2()
-            .border_color(rgb(DARK.line))
-            .text_color(rgb(DARK.dim))
+            .border_color(color(theme().base.line))
+            .text_color(color(theme().base.dim))
             .flex()
             .flex_col()
             .gap(px(6.))
-            .children(blocks.iter().map(|b| render_block(b, id, hosted, counter)))
+            .children(blocks.iter().map(|b| render_block(b, id, on_link, counter)))
             .into_any_element(),
         Block::List { start, items } => div()
             .flex()
@@ -96,7 +103,7 @@ fn render_block(block: &Block, id: &str, hosted: bool, counter: &mut usize) -> A
                         div()
                             .flex_none()
                             .min_w(px(14.))
-                            .text_color(rgb(DARK.faint))
+                            .text_color(color(theme().base.faint))
                             .child(marker),
                     )
                     .child(
@@ -106,19 +113,19 @@ fn render_block(block: &Block, id: &str, hosted: bool, counter: &mut usize) -> A
                             .flex()
                             .flex_col()
                             .gap(px(3.))
-                            .children(item.iter().map(|b| render_block(b, id, hosted, counter))),
+                            .children(item.iter().map(|b| render_block(b, id, on_link, counter))),
                     )
             }))
             .into_any_element(),
         Block::Rule => div()
             .h(px(1.))
             .my(px(4.))
-            .bg(rgb(DARK.line))
+            .bg(color(theme().base.line))
             .into_any_element(),
     }
 }
 
-fn rich(spans: &[Span], id: &str, hosted: bool, counter: &mut usize) -> AnyElement {
+fn rich(spans: &[Span], id: &str, on_link: &LinkHandler, counter: &mut usize) -> AnyElement {
     let mut text = String::new();
     let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
     let mut links: Vec<(Range<usize>, String)> = Vec::new();
@@ -140,11 +147,11 @@ fn rich(spans: &[Span], id: &str, hosted: bool, counter: &mut usize) -> AnyEleme
             });
         }
         if span.code {
-            style.background_color = Some(rgb(DARK.panel_3).into());
-            style.color = Some(rgb(0xe6c07b).into());
+            style.background_color = Some(color(theme().base.panel_3).into());
+            style.color = Some(color(theme().code.inline_fg).into());
         }
         if let Some(url) = span.link.as_ref().filter(|url| markdown::is_openable(url)) {
-            style.color = Some(rgb(DARK.accent).into());
+            style.color = Some(color(theme().base.accent).into());
             style.underline = Some(UnderlineStyle {
                 thickness: px(1.),
                 color: None,
@@ -163,26 +170,12 @@ fn rich(spans: &[Span], id: &str, hosted: bool, counter: &mut usize) -> AnyEleme
     *counter += 1;
     let element_id = SharedString::from(format!("{id}-md-{counter}"));
     let (ranges, urls): (Vec<_>, Vec<_>) = links.into_iter().unzip();
+    let on_link = on_link.clone();
     InteractiveText::new(element_id, styled)
         .on_click(ranges, move |ix, _: &mut Window, cx: &mut App| {
             if let Some(url) = urls.get(ix) {
-                open_link(url, hosted, cx);
+                on_link(url.trim(), cx);
             }
         })
         .into_any_element()
-}
-
-/// Hosted, the shell opens links (one path for the webview and native);
-/// standalone, the platform does.
-pub fn open_link(url: &str, hosted: bool, cx: &mut App) {
-    if !markdown::is_openable(url) {
-        return;
-    }
-    if hosted {
-        ipc::send(&SurfaceToShell::OpenExternal {
-            url: url.trim().to_owned(),
-        });
-    } else {
-        cx.open_url(url.trim());
-    }
 }

@@ -1712,6 +1712,12 @@ export class CommandService {
       // base before pushing, so a conflicting branch is never presented as an
       // open change request.
       const base = await this.repos.fetchBase(repoPath, repo.remote_url, baseBranch);
+      if ((await this.repos.commitsAhead(repoPath, base.ref, ws.branch)) === 0) {
+        return {
+          ok: false,
+          error: `${ws.branch} has no commits beyond the latest ${baseBranch}, so there is nothing to review. Archive the workstream instead.`,
+        };
+      }
       const conflict = await this.repos.hasMergeConflict(repoPath, base.ref, ws.branch);
       if (conflict === true) {
         return {

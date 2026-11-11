@@ -1,0 +1,171 @@
+//! Pick one of a few options: [`Tabs`] (an underlined strip that switches
+//! the pane below it) and [`Segmented`] (a compact switch, like the top
+//! bar's view picker). Both take the same builder calls through
+//! [`ChoiceBuilder`].
+
+use crate::events::SelectHandler;
+use crate::theme::{color, text, theme};
+use gpui::{div, prelude::*, px, App, ClickEvent, Div, ElementId, SharedString, Stateful, Window};
+use std::rc::Rc;
+
+/// The state every one-of-many control shares.
+pub struct Choices {
+    id: ElementId,
+    labels: Vec<SharedString>,
+    selected: Option<usize>,
+    on_select: Option<SelectHandler>,
+}
+
+impl Choices {
+    fn new(id: impl Into<ElementId>) -> Self {
+        Self {
+            id: id.into(),
+            labels: Vec::new(),
+            selected: None,
+            on_select: None,
+        }
+    }
+
+    /// One clickable item per label, with `style(item, active)` applied.
+    fn items(
+        self,
+        style: impl Fn(Stateful<Div>, bool) -> Stateful<Div>,
+    ) -> impl Iterator<Item = Stateful<Div>> {
+        let Choices {
+            id,
+            labels,
+            selected,
+            on_select,
+        } = self;
+        labels.into_iter().enumerate().map(move |(ix, label)| {
+            let active = selected == Some(ix);
+            let item = div()
+                .id(ElementId::NamedChild(
+                    Box::new(id.clone()),
+                    ix.to_string().into(),
+                ))
+                .cursor_pointer()
+                .child(label);
+            let item = style(item, active);
+            match on_select.clone() {
+                Some(handler) if !active => {
+                    item.on_click(move |_: &ClickEvent, window, cx| handler(&ix, window, cx))
+                }
+                _ => item,
+            }
+        })
+    }
+}
+
+/// Builder calls shared by [`Tabs`] and [`Segmented`].
+pub trait ChoiceBuilder: Sized {
+    fn choices(&mut self) -> &mut Choices;
+
+    fn item(mut self, label: impl Into<SharedString>) -> Self {
+        self.choices().labels.push(label.into());
+        self
+    }
+
+    fn items<L: Into<SharedString>>(mut self, labels: impl IntoIterator<Item = L>) -> Self {
+        self.choices()
+            .labels
+            .extend(labels.into_iter().map(Into::into));
+        self
+    }
+
+    fn selected(mut self, ix: usize) -> Self {
+        self.choices().selected = Some(ix);
+        self
+    }
+
+    /// Called with the index of an item the user picked (not the active one).
+    fn on_select(mut self, handler: impl Fn(&usize, &mut Window, &mut App) + 'static) -> Self {
+        self.choices().on_select = Some(Rc::new(handler));
+        self
+    }
+}
+
+/// `.tabs-strip`: an accent underline marks the active tab.
+#[derive(IntoElement)]
+pub struct Tabs(Choices);
+
+impl Tabs {
+    pub fn new(id: impl Into<ElementId>) -> Self {
+        Self(Choices::new(id))
+    }
+}
+
+impl ChoiceBuilder for Tabs {
+    fn choices(&mut self) -> &mut Choices {
+        &mut self.0
+    }
+}
+
+impl RenderOnce for Tabs {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let base = theme().base;
+        div()
+            .flex()
+            .gap(px(4.))
+            .children(self.0.items(move |item, active| {
+                item.px(px(10.))
+                    .py(px(7.))
+                    .text_size(text::control())
+                    .border_b_2()
+                    .when(active, |el| {
+                        el.border_color(color(base.accent))
+                            .text_color(color(base.text))
+                    })
+                    .when(!active, |el| {
+                        el.border_color(color(base.bg))
+                            .text_color(color(base.dim))
+                            .hover(move |el| el.text_color(color(base.text)))
+                    })
+            }))
+    }
+}
+
+/// `.segmented`: the active segment is `--panel-3` inside a `--panel-2` track.
+#[derive(IntoElement)]
+pub struct Segmented(Choices);
+
+impl Segmented {
+    pub fn new(id: impl Into<ElementId>) -> Self {
+        Self(Choices::new(id))
+    }
+}
+
+impl ChoiceBuilder for Segmented {
+    fn choices(&mut self) -> &mut Choices {
+        &mut self.0
+    }
+}
+
+impl RenderOnce for Segmented {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let theme = theme();
+        let base = theme.base;
+        div()
+            .flex()
+            .flex_none()
+            .p(px(2.))
+            .rounded(theme.radius())
+            .border_1()
+            .border_color(color(base.line))
+            .bg(color(base.panel_2))
+            .children(self.0.items(move |item, active| {
+                item.px(px(10.))
+                    .py(px(3.))
+                    .rounded(px(4.))
+                    .text_size(text::mono())
+                    .when(active, |el| {
+                        el.bg(color(base.panel_3)).text_color(color(base.text))
+                    })
+                    .when(!active, |el| {
+                        el.text_color(color(base.dim))
+                            .hover(move |el| el.text_color(color(base.text)))
+                            .active(move |el| el.bg(color(base.panel_3)))
+                    })
+            }))
+    }
+}

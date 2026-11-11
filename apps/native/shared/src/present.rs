@@ -6,6 +6,12 @@
 
 use crate::api::{StoredEvent, Workstream};
 
+mod projects;
+mod sidebar;
+
+pub use projects::{filter_projects, organizations, project_filter, ProjectFilters, ProjectScope};
+pub use sidebar::{sidebar_groups, GroupKey, SidebarGroup, SidebarRow};
+
 pub fn status_label(status: &str) -> &str {
     match status {
         "backlog" => "Backlog",

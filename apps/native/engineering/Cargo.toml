@@ -12,18 +12,15 @@ path = "src/main.rs"
 
 [dependencies]
 autopilot-shared = { path = "../shared" }
+autopilot-ui = { path = "../ui" }
 futures = "0.3"
-unicode-segmentation = "1"
 # runtime_shaders compiles the Metal shaders at launch, so a build does not
 # need Xcode's separately-downloaded Metal toolchain.
 gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
 
-# Versions match what gpui 0.2.2 already links, so these add no new crates.
+# Matches what gpui 0.2.2 already links, so it adds no new crates.
 [target.'cfg(target_os = "macos")'.dependencies]
-core-graphics = "0.24"
-image = { version = "0.25", default-features = false, features = ["png"] }
 objc = "0.2"
-raw-window-handle = "0.6"
 
 # objc 0.2's msg_send! expands to a cfg on a `cargo-clippy` feature.
 [lints.rust]
