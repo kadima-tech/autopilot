@@ -191,6 +191,8 @@ pub struct ActionContext<'a> {
     pub noun: &'static str,
     pub has_review_provider: bool,
     pub can_open_change: bool,
+    /// The finished run committed nothing, so there is no branch to review.
+    pub made_no_changes: bool,
 }
 
 impl<'a> ActionContext<'a> {
@@ -233,6 +235,8 @@ impl<'a> ActionContext<'a> {
             None => ws.pr_url.as_deref() == Some(change.url.as_str()),
         });
         let reviewable_status = matches!(ws.status.as_str(), "ready_to_merge" | "ready_for_review");
+        let made_no_changes =
+            ws.latest_run.is_some() && ws.stats.commits == 0 && ws.stats.files_changed == 0;
         Self {
             status: &ws.status,
             archived: ws.archived,
@@ -244,7 +248,11 @@ impl<'a> ActionContext<'a> {
             change_error,
             noun,
             has_review_provider,
-            can_open_change: !has_change_link && reviewable_status && has_review_provider,
+            can_open_change: !has_change_link
+                && reviewable_status
+                && has_review_provider
+                && !made_no_changes,
+            made_no_changes,
         }
     }
 }
@@ -287,6 +295,9 @@ pub fn primary_action(cx: &ActionContext) -> Option<PrimaryAction> {
         return None;
     }
     let noun = cx.noun;
+    if !cx.has_change_link && cx.made_no_changes {
+        return None;
+    }
     if !cx.has_change_link {
         if cx.can_open_change {
             return action(OpenChange, format!("Open {noun}"));
@@ -609,6 +620,24 @@ mod tests {
                 .unwrap()
                 .kind,
             "workstream.integrate"
+        );
+    }
+
+    #[test]
+    fn a_run_that_changed_nothing_offers_no_change_request() {
+        let empty = ws(json!({ "id": "w", "status": "ready_to_merge",
+            "repoUrl": "https://github.com/o/r", "repoProvider": "github",
+            "latestRun": { "id": "r", "status": "completed" },
+            "stats": { "filesChanged": 0, "additions": 0, "deletions": 0, "commits": 0 } }));
+        assert!(primary(&empty, &github(), None).is_none());
+
+        let changed = ws(json!({ "id": "w", "status": "ready_to_merge",
+            "repoUrl": "https://github.com/o/r", "repoProvider": "github",
+            "latestRun": { "id": "r", "status": "completed" },
+            "stats": { "filesChanged": 2, "additions": 3, "deletions": 0, "commits": 1 } }));
+        assert_eq!(
+            primary(&changed, &github(), None).unwrap().kind,
+            ActionKind::OpenChange
         );
     }
 

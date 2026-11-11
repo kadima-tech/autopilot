@@ -7,6 +7,7 @@ import {
   reviewStateDetail,
   reviewStateLabel,
   workspaceAction,
+  workstreamMadeNoChanges,
   workstreamReviewLabel,
   type WorkspaceActionInput,
 } from "../src/lib/change";
@@ -211,4 +212,15 @@ test("archived workstreams and active runs keep their own actions", () => {
   const failure = action({ status: "needs_action", hasFailure: true });
   assert.equal(failure?.kind, "retry");
   assert.equal(failure?.label, "Retry");
+});
+
+test("a finished run that changed nothing offers no pull request to open", () => {
+  const unlinked = { hasChangeLink: false, change: null };
+  assert.equal(action({ ...unlinked, canOpenChange: true })?.kind, "open-change");
+  assert.equal(action({ ...unlinked, madeNoChanges: true }), null);
+  assert.equal(action({ ...unlinked, hasReviewProvider: false, madeNoChanges: true }), null);
+  assert.equal(action({ madeNoChanges: true })?.kind, "merge", "a linked PR keeps its own action");
+  assert.equal(workstreamMadeNoChanges({ commits: 0, filesChanged: 0 }), true);
+  assert.equal(workstreamMadeNoChanges({ commits: 1, filesChanged: 0 }), false);
+  assert.equal(workstreamMadeNoChanges({ commits: 0, filesChanged: 2 }), false);
 });
