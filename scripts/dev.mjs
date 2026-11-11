@@ -65,6 +65,7 @@ const RESET = "\u001b[0m";
 let restarting = false;
 let shuttingDown = false;
 let watcher = null;
+const pendingRestarts = new Set();
 
 function start({ name, args, cwd, env }) {
   const child = spawn(nodeBin, args, {
@@ -89,7 +90,7 @@ function start({ name, args, cwd, env }) {
   pipe(child.stderr, true);
   child.on("exit", (code, signal) => {
     const how = signal ? `signal ${signal}` : `code ${code ?? "unknown"}`;
-    if (shuttingDown) return;
+    if (shuttingDown || child.stoppedOnPurpose) return;
     // A crashed service used to leave the UI talking to nothing, with no line in
     // the terminal saying so. Name it, and restart it.
     console.error(`${prefix} stopped unexpectedly (${how})`);
@@ -97,9 +98,11 @@ function start({ name, args, cwd, env }) {
       console.error(`${prefix} restarting in 2s — the workbench reconnects automatically`);
       const index = children.indexOf(child);
       if (index >= 0) children.splice(index, 1);
-      setTimeout(() => {
-        if (!shuttingDown) start({ name, args, cwd, env });
+      const timer = setTimeout(() => {
+        pendingRestarts.delete(timer);
+        if (!shuttingDown && !restarting) start({ name, args, cwd, env });
       }, 2000);
+      pendingRestarts.add(timer);
     }
   });
   children.push(child);
@@ -121,6 +124,7 @@ async function waitForHealth(url, timeoutMs = 45000) {
 }
 
 function stopChild(child) {
+  child.stoppedOnPurpose = true;
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
   return new Promise((resolve) => {
     let settled = false;
@@ -136,8 +140,8 @@ function stopChild(child) {
       } catch {
         /* already gone */
       }
-      finish();
-    }, 5000);
+      setTimeout(finish, 5000).unref();
+    }, 15000);
     child.once("exit", finish);
     try {
       child.kill("SIGTERM");
@@ -148,6 +152,8 @@ function stopChild(child) {
 }
 
 async function stopAll() {
+  for (const timer of pendingRestarts) clearTimeout(timer);
+  pendingRestarts.clear();
   const current = children.splice(0);
   await Promise.all(current.map(stopChild));
 }

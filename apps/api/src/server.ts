@@ -158,7 +158,9 @@ async function main() {
   // Image attachments are sent inline as base64 with the command; the command
   // layer enforces the per-image and total limits.
   const terminals = new TerminalManager(repos);
-  const app = Fastify({ logger: false, bodyLimit: 24 * 1024 * 1024 });
+  // The workbench always holds an /api/stream connection open; without forcing
+  // it closed, close() never resolves and the database is killed mid-write.
+  const app = Fastify({ logger: false, bodyLimit: 24 * 1024 * 1024, forceCloseConnections: true });
   // With auth on, every legitimate browser client is same-origin; reflecting any origin would only widen exposure.
   await app.register(cors, { origin: auth.apiToken ? false : true, exposedHeaders: ["x-idempotency-key"] });
   registerAuth(app, auth);
@@ -224,13 +226,25 @@ async function main() {
   console.log(`[api] auth ${auth.apiToken ? "required (operator token)" : "off (loopback only)"}`);
   if (servingWeb) console.log(`[api] serving the workbench from ${webDir}`);
 
+  let stopping = false;
   const shutdown = async () => {
+    if (stopping) return;
+    stopping = true;
     changes.stop();
     if (trackerSyncTimer) clearInterval(trackerSyncTimer);
     terminals.closeAll();
     hub.stop();
-    await app.close();
-    await db.close();
+    try {
+      await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 3000))]);
+    } catch (err) {
+      console.error("[api] closing the HTTP server failed:", err instanceof Error ? err.message : err);
+    }
+    try {
+      await db.close();
+    } catch (err) {
+      console.error("[api] closing the database failed:", err instanceof Error ? err.message : err);
+      process.exit(1);
+    }
     process.exit(0);
   };
   process.on("SIGINT", shutdown);
