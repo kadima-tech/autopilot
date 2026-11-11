@@ -93,6 +93,33 @@ Overlays dim the app with `rgba(5, 6, 8, 0.62)` and a 2px backdrop blur.
 - **Sign-in page** (`/login`, served by the API when a token is configured): a
   single 360px card on `--panel` with the same tokens, one password field and a
   full-width primary button.
+- **Chat composer** (`chat/ChatComposer.tsx`, `.chat-composer`): the one
+  composer for the workstream, PM, breakout and design chats. A `--panel`
+  footer with a hairline top border holds a 46px+ `--bg` textarea (8px radius,
+  accent border on focus), then one action bar: surface controls on the left
+  (e.g. Project settings, the harness/model choice), a `--faint` status such as
+  "Working · Brief", then Attach image, Stop (`.danger`), Send now and the
+  primary Send/Queue — all `.btn.tiny`. A foot line shows the inline error
+  (`.error-text`) or the server's confirmation on the left and the key hint on
+  the right. A `ComposerSpec` per surface (`chat/spec.ts`) decides which
+  controls exist (attachments, queue while running, interrupt, stop, harness
+  picker) and the placeholder for idle / running / locked. States: while a send
+  is pending the button reads "Sending…" and the textarea is read-only; the
+  draft clears only after the server accepts it (never optimistic); a refused
+  send keeps the draft with the error inline. Running with queueing shows
+  **Queue** + **Send now**; running without it shows **Stop** where allowed,
+  otherwise a disabled Send while the next reply can still be drafted. Locked
+  (archived / handed off) disables the textarea.
+- **Composer keymap** (every chat): **Enter** sends (or queues), **Shift+Enter**
+  inserts a newline, **⌘/Ctrl+Enter** sends now, interrupting a running turn
+  where the surface allows it and otherwise just sending. Enter that commits an
+  IME composition never sends. The hint reads `↵ send · ⇧↵ new line` plus
+  `· ⌘↵ send now` where interrupt exists (`Ctrl+↵` off Apple platforms).
+- **Harness/model choice** (`chat/HarnessModelChoice.tsx`): a "Harness" select
+  (first option "Project default", an unknown saved harness shown as
+  "(offline)") beside the shared `ModelPicker`. Inline in composers at 10px;
+  stacked `.field`s in the design harnesses rail. Each surface supplies its
+  own allowed harnesses and stores the choice its own way.
 
 ## Motion
 
