@@ -1,25 +1,9 @@
-import { execFile } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
 import { applyProfile } from "../profile";
 import { agentToolEnv } from "../tools";
-import { buildPrompt, finalizeRun, harnessBinary, runHarness, sessionHome } from "./shared";import type { Adapter, AdapterContext } from "./types";
-
-const run = promisify(execFile);
-
-const GIT_ENV = {
-  ...process.env,
-  GIT_AUTHOR_NAME: "Autopilot",
-  GIT_AUTHOR_EMAIL: "agent@localhost",
-  GIT_COMMITTER_NAME: "Autopilot",
-  GIT_COMMITTER_EMAIL: "agent@localhost",
-};
-
-async function git(cwd: string, ...args: string[]): Promise<string> {
-  const { stdout } = await run("git", args, { cwd, env: GIT_ENV, maxBuffer: 32 * 1024 * 1024 });
-  return stdout.trim();
-}
+import { buildPrompt, finalizeRun, harnessBinary, runHarness, sessionHome } from "./shared";
+import type { Adapter, AdapterContext } from "./types";
 
 /**
  * Harnesses keep mutable state (session DB, logs, snapshots, tool output) under

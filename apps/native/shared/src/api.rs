@@ -1,0 +1,832 @@
+//! Typed client for the control-plane endpoints the native views read.
+//!
+//! The types mirror `packages/contracts` (`WorkstreamView`, `Snapshot`,
+//! `StoredEvent`, the diff payload) but only carry the fields a native screen
+//! renders. Unknown fields are ignored and malformed values fall back to
+//! defaults, so a contract addition never breaks the desktop app.
+
+use crate::de;
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use std::sync::Arc;
+use std::time::Duration;
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Project {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub name: String,
+    #[serde(deserialize_with = "de::flag")]
+    pub has_remote: bool,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub provider: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Run {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::number")]
+    pub attempt: i64,
+    #[serde(deserialize_with = "de::string")]
+    pub status: String,
+    #[serde(deserialize_with = "de::string")]
+    pub adapter: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub model: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub summary: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub error: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub started_at: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub finished_at: Option<String>,
+}
+
+impl Run {
+    pub fn is_active(&self) -> bool {
+        matches!(
+            self.status.as_str(),
+            "pending_approval" | "queued" | "leased" | "running"
+        )
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Attention {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub kind: String,
+    #[serde(deserialize_with = "de::string")]
+    pub severity: String,
+    #[serde(deserialize_with = "de::string")]
+    pub title: String,
+    #[serde(deserialize_with = "de::string")]
+    pub detail: String,
+    #[serde(deserialize_with = "de::string")]
+    pub action: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub approval_id: Option<String>,
+    #[serde(deserialize_with = "de::string")]
+    pub created_at: String,
+}
+
+/// The forge's view of a linked PR/MR (`ChangeRequestStatus` in contracts).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChangeRequest {
+    #[serde(deserialize_with = "de::string")]
+    pub provider: String,
+    #[serde(deserialize_with = "de::number")]
+    pub number: i64,
+    #[serde(deserialize_with = "de::string")]
+    pub url: String,
+    #[serde(deserialize_with = "de::flag")]
+    pub merged: bool,
+    #[serde(deserialize_with = "de::flag")]
+    pub draft: bool,
+    #[serde(deserialize_with = "de::opt")]
+    pub mergeable: Option<bool>,
+    #[serde(deserialize_with = "de::string")]
+    pub mergeable_state: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProviderCapabilities {
+    #[serde(deserialize_with = "de::flag")]
+    pub change_requests: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Provider {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::flag")]
+    pub available: bool,
+    pub capabilities: ProviderCapabilities,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Stats {
+    #[serde(deserialize_with = "de::number")]
+    pub files_changed: i64,
+    #[serde(deserialize_with = "de::number")]
+    pub additions: i64,
+    #[serde(deserialize_with = "de::number")]
+    pub deletions: i64,
+    #[serde(deserialize_with = "de::number")]
+    pub commits: i64,
+    #[serde(deserialize_with = "de::number")]
+    pub tests_passed: i64,
+    #[serde(deserialize_with = "de::number")]
+    pub tests_failed: i64,
+    #[serde(deserialize_with = "de::number")]
+    pub steps_done: i64,
+    #[serde(deserialize_with = "de::number")]
+    pub steps_total: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ImportedSession {
+    #[serde(deserialize_with = "de::opt_string")]
+    pub harness: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Workstream {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub project_id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub title: String,
+    #[serde(deserialize_with = "de::string")]
+    pub objective: String,
+    #[serde(deserialize_with = "de::string")]
+    pub status: String,
+    #[serde(deserialize_with = "de::string")]
+    pub branch: String,
+    #[serde(deserialize_with = "de::string")]
+    pub base_branch: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub repo_name: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub source: Option<String>,
+    #[serde(deserialize_with = "de::opt")]
+    pub imported_session: Option<ImportedSession>,
+    #[serde(deserialize_with = "de::string")]
+    pub created_at: String,
+    #[serde(deserialize_with = "de::string")]
+    pub updated_at: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub pr_url: Option<String>,
+    #[serde(deserialize_with = "de::opt_number")]
+    pub pr_number: Option<i64>,
+    #[serde(deserialize_with = "de::flag")]
+    pub archived: bool,
+    #[serde(deserialize_with = "de::opt")]
+    pub latest_run: Option<Run>,
+    #[serde(deserialize_with = "de::number")]
+    pub run_count: i64,
+    #[serde(deserialize_with = "de::vec")]
+    pub attentions: Vec<Attention>,
+    #[serde(deserialize_with = "de::opt")]
+    pub change_request: Option<ChangeRequest>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub pr_provider: Option<String>,
+    /// `None` when the server did not send the field (older control planes),
+    /// which the web reads as "fall back to the project".
+    #[serde(deserialize_with = "de::present_opt_string")]
+    pub repo_url: Option<Option<String>>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub repo_provider: Option<String>,
+    pub stats: Stats,
+}
+
+impl Workstream {
+    /// Harness/model to show for the workstream, matching the web list.
+    pub fn model_label(&self) -> Option<String> {
+        let model = self
+            .latest_run
+            .as_ref()
+            .and_then(|run| run.model.clone())
+            .or_else(|| {
+                self.imported_session
+                    .as_ref()
+                    .and_then(|session| session.model.clone())
+            })?;
+        Some(model.split('/').next().unwrap_or(&model).to_owned())
+    }
+
+    pub fn run_active(&self) -> bool {
+        self.latest_run.as_ref().is_some_and(Run::is_active)
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Snapshot {
+    #[serde(deserialize_with = "de::number")]
+    pub cursor: i64,
+    #[serde(deserialize_with = "de::vec")]
+    pub projects: Vec<Project>,
+    #[serde(deserialize_with = "de::vec")]
+    pub workstreams: Vec<Workstream>,
+    #[serde(deserialize_with = "de::string")]
+    pub now: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StoredEvent {
+    #[serde(deserialize_with = "de::number")]
+    pub seq: i64,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub workstream_id: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub run_id: Option<String>,
+    #[serde(rename = "type", deserialize_with = "de::string")]
+    pub kind: String,
+    #[serde(deserialize_with = "de::object")]
+    pub payload: Map<String, Value>,
+    #[serde(deserialize_with = "de::string")]
+    pub created_at: String,
+}
+
+impl StoredEvent {
+    pub fn text(&self, key: &str) -> String {
+        match self.payload.get(key) {
+            Some(Value::String(text)) => text.clone(),
+            Some(Value::Number(number)) => number.to_string(),
+            Some(Value::Bool(flag)) => flag.to_string(),
+            _ => String::new(),
+        }
+    }
+
+    pub fn number(&self, key: &str) -> Option<f64> {
+        self.payload.get(key).and_then(Value::as_f64)
+    }
+
+    pub fn flag(&self, key: &str) -> bool {
+        matches!(self.payload.get(key), Some(Value::Bool(true)))
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EventPage {
+    #[serde(deserialize_with = "de::vec")]
+    pub events: Vec<StoredEvent>,
+    #[serde(deserialize_with = "de::flag")]
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Commit {
+    #[serde(deserialize_with = "de::string")]
+    pub sha: String,
+    #[serde(deserialize_with = "de::string")]
+    pub subject: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NumStat {
+    #[serde(deserialize_with = "de::string")]
+    pub path: String,
+    #[serde(deserialize_with = "de::number")]
+    pub additions: i64,
+    #[serde(deserialize_with = "de::number")]
+    pub deletions: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Diff {
+    #[serde(deserialize_with = "de::string")]
+    pub patch: String,
+    #[serde(deserialize_with = "de::number")]
+    pub files: i64,
+    #[serde(deserialize_with = "de::number")]
+    pub additions: i64,
+    #[serde(deserialize_with = "de::number")]
+    pub deletions: i64,
+    #[serde(deserialize_with = "de::vec")]
+    pub commits: Vec<Commit>,
+    #[serde(deserialize_with = "de::vec")]
+    pub numstat: Vec<NumStat>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub base: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub head: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub note: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApiError {
+    /// Nothing answered: the control plane is down or the URL is wrong.
+    Unreachable(String),
+    /// 401: the control plane wants a token and none (or the wrong one) was sent.
+    Unauthorized {
+        token_sent: bool,
+    },
+    Status {
+        status: u16,
+        message: String,
+    },
+    Decode(String),
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreachable(detail) => write!(f, "control plane unreachable: {detail}"),
+            Self::Unauthorized { token_sent: false } => {
+                write!(f, "the control plane requires a token; set {API_TOKEN_ENV}")
+            }
+            Self::Unauthorized { token_sent: true } => {
+                write!(f, "the control plane rejected {API_TOKEN_ENV}")
+            }
+            Self::Status { status, message } => write!(f, "HTTP {status}: {message}"),
+            Self::Decode(detail) => write!(f, "unexpected response: {detail}"),
+        }
+    }
+}
+
+/// The shell hands the operator token to a native surface in this environment
+/// variable, never on the command line.
+pub const API_TOKEN_ENV: &str = "AUTOPILOT_API_TOKEN";
+
+/// The reply of `POST /api/commands`. `result` is command-specific.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct CommandResponse {
+    pub ok: bool,
+    pub result: Option<Value>,
+    pub error: Option<String>,
+}
+
+impl CommandResponse {
+    pub fn result_flag(&self, key: &str) -> bool {
+        self.result
+            .as_ref()
+            .and_then(|result| result.get(key))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+
+    pub fn result_text(&self, key: &str) -> Option<String> {
+        self.result
+            .as_ref()
+            .and_then(|result| result.get(key))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    }
+}
+
+impl std::error::Error for ApiError {}
+
+pub type ApiResult<T> = Result<T, ApiError>;
+
+/// Blocking client. Call it from a background thread, never a UI thread.
+#[derive(Clone)]
+pub struct ApiClient {
+    base: String,
+    agent: ureq::Agent,
+    token: Option<Arc<str>>,
+}
+
+impl ApiClient {
+    /// `base` is the API origin (`http://127.0.0.1:3001`) or the workbench
+    /// origin, which proxies `/api`.
+    pub fn new(base: impl Into<String>) -> Self {
+        Self::with_timeout(base, Duration::from_secs(15))
+    }
+
+    pub fn with_timeout(base: impl Into<String>, timeout: Duration) -> Self {
+        let base = base.into().trim().trim_end_matches('/').to_owned();
+        Self {
+            base,
+            agent: ureq::AgentBuilder::new().timeout(timeout).build(),
+            token: None,
+        }
+    }
+
+    /// Send `Authorization: Bearer <token>` on every request, the stream included.
+    pub fn with_token(mut self, token: Option<String>) -> Self {
+        self.token = token
+            .map(|token| token.trim().to_owned())
+            .filter(|token| !token.is_empty())
+            .map(Arc::from);
+        self
+    }
+
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
+    pub fn url(&self, path: &str) -> String {
+        format!("{}{}", self.base, path)
+    }
+
+    pub fn has_token(&self) -> bool {
+        self.token.is_some()
+    }
+
+    pub fn authorization(&self) -> Option<String> {
+        self.token.as_ref().map(|token| format!("Bearer {token}"))
+    }
+
+    /// A request with the auth header on `agent`, for callers (the stream)
+    /// that need their own timeouts.
+    pub fn request_on(&self, agent: &ureq::Agent, method: &str, path: &str) -> ureq::Request {
+        let request = agent.request(method, &self.url(path));
+        match self.authorization() {
+            Some(value) => request.set("Authorization", &value),
+            None => request,
+        }
+    }
+
+    pub fn get_json<T: DeserializeOwned>(&self, path: &str) -> ApiResult<T> {
+        self.read(self.request_on(&self.agent, "GET", path).call())
+    }
+
+    /// `POST /api/commands`, the endpoint every web write goes through. A
+    /// command the server refuses with a JSON `error` comes back as `Ok` with
+    /// `ok: false`, so callers show the server's wording.
+    pub fn command(&self, kind: &str, payload: Value) -> ApiResult<CommandResponse> {
+        let body = serde_json::json!({ "type": kind, "payload": payload });
+        let outcome = self
+            .request_on(&self.agent, "POST", "/api/commands")
+            .set("x-idempotency-key", &idempotency_key())
+            .send_json(body);
+        match outcome {
+            Err(ureq::Error::Status(status, response)) if status != 401 => {
+                match response.into_json::<CommandResponse>() {
+                    Ok(body) if body.error.is_some() => Ok(CommandResponse { ok: false, ..body }),
+                    _ => Err(ApiError::Status {
+                        status,
+                        message: "command failed".to_owned(),
+                    }),
+                }
+            }
+            other => self.read(other),
+        }
+    }
+
+    fn read<T: DeserializeOwned>(
+        &self,
+        outcome: Result<ureq::Response, ureq::Error>,
+    ) -> ApiResult<T> {
+        let response = match outcome {
+            Ok(response) => response,
+            Err(ureq::Error::Status(401, _)) => {
+                return Err(ApiError::Unauthorized {
+                    token_sent: self.has_token(),
+                })
+            }
+            Err(ureq::Error::Status(status, response)) => {
+                let message = response
+                    .into_json::<Value>()
+                    .ok()
+                    .and_then(|body| body.get("error").and_then(Value::as_str).map(str::to_owned))
+                    .unwrap_or_else(|| "request failed".to_owned());
+                return Err(ApiError::Status { status, message });
+            }
+            Err(error) => return Err(ApiError::Unreachable(error.to_string())),
+        };
+        response
+            .into_json::<T>()
+            .map_err(|error| ApiError::Decode(error.to_string()))
+    }
+
+    pub fn health(&self) -> ApiResult<()> {
+        self.get_json::<Value>("/api/health").map(|_| ())
+    }
+
+    pub fn snapshot(&self) -> ApiResult<Snapshot> {
+        self.get_json("/api/snapshot")
+    }
+
+    /// The raw snapshot, for callers that apply their own lenient parsing.
+    pub fn snapshot_value(&self) -> ApiResult<Value> {
+        self.get_json("/api/snapshot")
+    }
+
+    pub fn workstreams(&self, archived: bool) -> ApiResult<Vec<Workstream>> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Body {
+            #[serde(deserialize_with = "de::vec")]
+            workstreams: Vec<Workstream>,
+        }
+        let path = if archived {
+            "/api/workstreams?archived=1"
+        } else {
+            "/api/workstreams"
+        };
+        self.get_json::<Body>(path).map(|body| body.workstreams)
+    }
+
+    pub fn workstream(&self, id: &str) -> ApiResult<Workstream> {
+        self.get_json(&format!("/api/workstreams/{}", encode(id)))
+    }
+
+    /// Newest page of a workstream's events, or the page older than `before`.
+    pub fn workstream_events(
+        &self,
+        id: &str,
+        before: Option<i64>,
+        limit: u32,
+    ) -> ApiResult<EventPage> {
+        let mut path = format!("/api/workstreams/{}/events?limit={limit}", encode(id));
+        if let Some(before) = before {
+            path.push_str(&format!("&before={before}"));
+        }
+        self.get_json(&path)
+    }
+
+    pub fn workstream_diff(&self, id: &str) -> ApiResult<Diff> {
+        self.get_json(&format!("/api/workstreams/{}/diff", encode(id)))
+    }
+
+    pub fn run_diff(&self, run_id: &str) -> ApiResult<Diff> {
+        self.get_json(&format!("/api/runs/{}/diff", encode(run_id)))
+    }
+
+    /// The live forge reading for a workstream's linked PR/MR.
+    pub fn change_request(&self, id: &str) -> ApiResult<Option<ChangeRequest>> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Body {
+            #[serde(deserialize_with = "de::opt")]
+            change: Option<ChangeRequest>,
+        }
+        self.get_json::<Body>(&format!("/api/workstreams/{}/change", encode(id)))
+            .map(|body| body.change)
+    }
+
+    pub fn providers(&self) -> ApiResult<Vec<Provider>> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Body {
+            #[serde(deserialize_with = "de::vec")]
+            providers: Vec<Provider>,
+        }
+        self.get_json::<Body>("/api/providers")
+            .map(|body| body.providers)
+    }
+}
+
+/// Unique per call; the server dedupes a retried command by it.
+fn idempotency_key() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    format!(
+        "native-{}-{nanos:x}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+/// Percent-encode a path segment. Ids are opaque strings from the API.
+fn encode(segment: &str) -> String {
+    let mut out = String::with_capacity(segment.len());
+    for byte in segment.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn workstreams_parse_leniently_and_drop_malformed_rows() {
+        let snapshot: Snapshot = serde_json::from_value(json!({
+            "cursor": 42,
+            "projects": [{ "id": "p1", "name": "Notes" }],
+            "workstreams": [
+                {
+                    "id": "ws_1",
+                    "projectId": "p1",
+                    "title": "Add search",
+                    "objective": null,
+                    "status": "running",
+                    "branch": "ap/search",
+                    "prNumber": 12,
+                    "latestRun": { "id": "run_1", "status": "running", "model": "anthropic/claude", "attempt": 1 },
+                    "attentions": [{ "id": "a", "kind": "approval", "title": "Approve" }, 7],
+                    "stats": { "filesChanged": 3, "additions": 10, "deletions": "2" },
+                    "futureField": { "ignored": true }
+                },
+                "not a workstream"
+            ]
+        }))
+        .expect("snapshot");
+        assert_eq!(snapshot.cursor, 42);
+        assert_eq!(snapshot.workstreams.len(), 1);
+        let ws = &snapshot.workstreams[0];
+        assert_eq!(ws.objective, "");
+        assert_eq!(ws.pr_number, Some(12));
+        assert_eq!(ws.attentions.len(), 1);
+        assert_eq!(ws.stats.deletions, 2);
+        assert_eq!(ws.model_label().as_deref(), Some("anthropic"));
+        assert!(ws.run_active());
+    }
+
+    #[test]
+    fn events_keep_their_type_and_payload() {
+        let page: EventPage = serde_json::from_value(json!({
+            "events": [{
+                "seq": 7, "workstreamId": "ws_1", "runId": null, "type": "tool.call",
+                "payload": { "name": "bash", "ok": true }, "actorId": "agent", "createdAt": "2026-01-01T00:00:00.000Z"
+            }],
+            "hasMore": true
+        }))
+        .expect("page");
+        assert!(page.has_more);
+        assert_eq!(page.events[0].kind, "tool.call");
+        assert_eq!(page.events[0].text("name"), "bash");
+        assert!(page.events[0].flag("ok"));
+    }
+
+    #[test]
+    fn path_segments_are_encoded() {
+        assert_eq!(encode("ws_1"), "ws_1");
+        assert_eq!(encode("a/b c"), "a%2Fb%20c");
+    }
+
+    #[test]
+    fn base_url_is_normalised() {
+        let client = ApiClient::new("http://127.0.0.1:3001/ ");
+        assert_eq!(
+            client.url("/api/health"),
+            "http://127.0.0.1:3001/api/health"
+        );
+    }
+
+    #[test]
+    fn an_unreachable_server_is_reported_as_such() {
+        let client = ApiClient::with_timeout("http://127.0.0.1:9", Duration::from_millis(300));
+        assert!(matches!(client.health(), Err(ApiError::Unreachable(_))));
+    }
+
+    #[test]
+    fn https_is_supported() {
+        let client = ApiClient::with_timeout("https://127.0.0.1:9", Duration::from_millis(300));
+        match client.health() {
+            Err(ApiError::Unreachable(detail)) => {
+                assert!(!detail.to_lowercase().contains("scheme"), "{detail}")
+            }
+            other => panic!("expected a connection error, got {other:?}"),
+        }
+    }
+
+    /// Serves one canned response per connection and hands back each raw request.
+    fn serve(responses: Vec<&'static str>) -> (String, std::sync::mpsc::Receiver<String>) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let base = format!("http://{}", listener.local_addr().expect("addr"));
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for response in responses {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+                let mut request = String::new();
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap_or(0);
+                    }
+                    request.push_str(&line);
+                }
+                let mut body = vec![0; length];
+                let _ = reader.read_exact(&mut body);
+                request.push_str(&String::from_utf8_lossy(&body));
+                let _ = sender.send(request);
+                let (status, body) = response.split_once('|').expect("status|body");
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        (base, receiver)
+    }
+
+    #[test]
+    fn every_request_carries_the_bearer_token() {
+        let (base, requests) = serve(vec!["200 OK|{\"ok\":true}"]);
+        let client = ApiClient::new(base).with_token(Some(" secret-token ".to_owned()));
+        client.health().expect("health");
+        let request = requests.recv().expect("request");
+        assert!(
+            request.contains("Authorization: Bearer secret-token\r\n"),
+            "{request}"
+        );
+    }
+
+    #[test]
+    fn a_blank_token_sends_no_header() {
+        let (base, requests) = serve(vec!["200 OK|{}"]);
+        ApiClient::new(base)
+            .with_token(Some("  ".to_owned()))
+            .health()
+            .expect("health");
+        assert!(!requests.recv().expect("request").contains("Authorization"));
+    }
+
+    #[test]
+    fn a_401_names_the_token() {
+        let (base, _requests) = serve(vec![
+            "401 Unauthorized|{\"error\":\"authentication required\"}",
+            "401 Unauthorized|{\"error\":\"authentication required\"}",
+        ]);
+        let anonymous = ApiClient::new(base.clone());
+        assert_eq!(
+            anonymous.snapshot().unwrap_err(),
+            ApiError::Unauthorized { token_sent: false }
+        );
+        let wrong = ApiClient::new(base).with_token(Some("nope".to_owned()));
+        let error = wrong.snapshot().unwrap_err();
+        assert_eq!(error, ApiError::Unauthorized { token_sent: true });
+        assert!(error.to_string().contains(API_TOKEN_ENV));
+    }
+
+    #[test]
+    fn commands_post_type_and_payload_with_an_idempotency_key() {
+        let (base, requests) = serve(vec!["200 OK|{\"ok\":true,\"result\":{\"queued\":true}}"]);
+        let client = ApiClient::new(base).with_token(Some("t".to_owned()));
+        let response = client
+            .command(
+                "workstream.message",
+                json!({ "workstreamId": "ws_1", "text": "hi" }),
+            )
+            .expect("command");
+        assert!(response.ok);
+        assert!(response.result_flag("queued"));
+        let request = requests.recv().expect("request");
+        assert!(request.starts_with("POST /api/commands "), "{request}");
+        assert!(request.contains("x-idempotency-key: native-"), "{request}");
+        assert!(request.contains("Authorization: Bearer t\r\n"));
+        let body: Value =
+            serde_json::from_str(request.rsplit("\r\n").next().unwrap()).expect("json body");
+        assert_eq!(
+            body,
+            json!({ "type": "workstream.message", "payload": { "workstreamId": "ws_1", "text": "hi" } })
+        );
+    }
+
+    #[test]
+    fn a_refused_command_keeps_the_server_wording() {
+        let (base, _requests) = serve(vec![
+            "400 Bad Request|{\"ok\":false,\"error\":\"run is not active\"}",
+            "500 Internal Server Error|not json",
+        ]);
+        let client = ApiClient::new(base);
+        let refused = client
+            .command("run.cancel", json!({ "runId": "run_1" }))
+            .expect("refusal is a response");
+        assert!(!refused.ok);
+        assert_eq!(refused.error.as_deref(), Some("run is not active"));
+        assert!(matches!(
+            client.command("run.cancel", json!({ "runId": "run_1" })),
+            Err(ApiError::Status { status: 500, .. })
+        ));
+    }
+
+    #[test]
+    fn change_requests_and_repo_fields_parse() {
+        let ws: Workstream = serde_json::from_value(json!({
+            "id": "ws", "repoUrl": null, "prProvider": "gitlab",
+            "changeRequest": { "provider": "gitlab", "number": 4, "url": "u", "state": "opened",
+                "merged": false, "draft": true, "mergeable": null, "mergeableState": "draft" },
+            "attentions": [{ "id": "a", "kind": "approval", "approvalId": "ap_1" }]
+        }))
+        .expect("workstream");
+        assert_eq!(ws.repo_url, Some(None));
+        assert_eq!(ws.attentions[0].approval_id.as_deref(), Some("ap_1"));
+        let change = ws.change_request.expect("change");
+        assert!(change.draft);
+        assert_eq!(change.mergeable, None);
+        let missing: Workstream = serde_json::from_value(json!({ "id": "ws" })).expect("ws");
+        assert_eq!(missing.repo_url, None);
+    }
+}

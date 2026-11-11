@@ -11,8 +11,10 @@ import {
   type DesignStage,
   type DesignVersionView,
   type DesignVisualOption,
+  type CommandType,
   type ProjectTaskSummary,
 } from "@autopilot/contracts";
+import type { CommandPayloadInput } from "@autopilot/contracts/command-payload";
 import { fetchDesignReview, postCommand, relativeTime } from "../lib/api";
 import { catalogForAdapter, modelSupport } from "../lib/models";
 import { store } from "../lib/store";
@@ -356,7 +358,7 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
     return false;
   };
 
-  const sendCommand = async (type: string, payload: Record<string, unknown>) => {
+  const sendCommand = async <T extends CommandType>(type: T, payload: CommandPayloadInput<T>) => {
     const result = await postCommand(type, payload);
     if (!result.ok) throw new Error(result.error ?? "The design could not be updated.");
     const next = result.result?.review as DesignReviewView | undefined;
@@ -383,7 +385,7 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
     return null;
   };
 
-  const runAction = async (type: string, payload: Record<string, unknown>) => {
+  const runAction = async <T extends CommandType>(type: T, payload: CommandPayloadInput<T>) => {
     if (!checkDesignModel()) return;
     setBusy(true); setError(null);
     try { await sendCommand(type, payload); }

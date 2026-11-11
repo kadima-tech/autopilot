@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { acquireDataDirLock } from "../db";
 
@@ -56,5 +58,32 @@ test("an unreadable lock file does not block boot", async () => {
 
   const release = await acquireDataDirLock(root);
   await release();
+  await rm(root, { recursive: true, force: true });
+});
+
+test("processes racing for one stale lock produce exactly one owner", async () => {
+  const root = await dir();
+  await writeFile(path.join(root, "autopilot.lock"), "999999 2026-01-01T00:00:00.000Z\n", "utf8");
+  const dbModule = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../db/index.ts");
+  const script = `
+    const { acquireDataDirLock } = await import(${JSON.stringify(dbModule)});
+    try {
+      await acquireDataDirLock(${JSON.stringify(root)});
+      console.log("won");
+      setTimeout(() => {}, 1500);
+    } catch {
+      console.log("lost");
+    }
+  `;
+  const racers = Array.from({ length: 4 }, () =>
+    new Promise<string>((resolve) => {
+      const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script]);
+      let out = "";
+      child.stdout.on("data", (chunk) => (out += chunk));
+      child.on("exit", () => resolve(out.trim()));
+    }),
+  );
+  const results = await Promise.all(racers);
+  assert.equal(results.filter((r) => r === "won").length, 1, `results: ${results.join(", ")}`);
   await rm(root, { recursive: true, force: true });
 });

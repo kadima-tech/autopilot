@@ -2,7 +2,6 @@ import type { ProjectTaskStatus } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { newId } from "./ids";
 import {
-  mapProjectIntegrationView,
   parseJson,
   type ProjectIntegrationDriver,
 } from "./project-integrations";
@@ -1199,15 +1198,5 @@ async function resolveUser(client: LinearClient, userId: string): Promise<Linear
     name: String(user.name ?? ""),
     email: typeof user.email === "string" ? user.email : null,
   };
-}
-
-/** Map a stored integration row to the browser-safe view. */
-export function mapLinearIntegration(row: Row) {
-  return mapProjectIntegrationView(row, linearIntegrationDriver);
-}
-
-/** Human-readable ticket reference used in sync summaries and errors. */
-export function ticketReference(task: Pick<Row, "external_identifier" | "external_id">): string {
-  return String(task.external_identifier ?? task.external_id ?? "ticket");
 }
 

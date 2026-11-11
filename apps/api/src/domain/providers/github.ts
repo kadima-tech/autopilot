@@ -68,6 +68,12 @@ class GitHubProvider implements RepoProvider {
     return this.cached;
   }
 
+  /** The install's own GitHub credential (GITHUB_TOKEN, GH_TOKEN or `gh auth token`). */
+  async token(): Promise<string | null> {
+    const identity = await this.identity().catch(() => null);
+    return identity?.token ?? null;
+  }
+
   async detect(): Promise<ProviderStatus> {
     const identity = await this.identity().catch(() => null);
     const base = {

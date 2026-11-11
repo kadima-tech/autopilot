@@ -4,6 +4,7 @@ use crate::bridge;
 use crate::menu;
 use crate::monitor::{spawn_poller, HttpSnapshotSource, PollOutcome};
 use crate::state::{lock, AppState};
+use autopilot_shared::surface::Route;
 use std::env;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -127,8 +128,7 @@ pub fn reveal_workstream(app: &AppHandle, workstream_id: &str) {
     if workstream_id.is_empty() {
         return;
     }
-    show_window(app);
-    bridge::open_workstream(app, workstream_id);
+    crate::surfaces::navigate(app, Route::workstream(workstream_id), None);
 }
 
 pub fn quit(app: &AppHandle) {
@@ -137,6 +137,7 @@ pub fn quit(app: &AppHandle) {
         return;
     }
     state.poller_stop.store(true, Ordering::SeqCst);
+    crate::surfaces::stop_native(app);
 
     // Taking the backend stops it exactly once; `Backend` also stops on drop,
     // but taking it here makes the shutdown ordering explicit.
@@ -159,12 +160,23 @@ struct Startup {
 pub fn boot(app: AppHandle) {
     std::thread::spawn(move || match resolve_startup(&app) {
         Ok(startup) => {
+            // An attached workbench (AUTOPILOT_APP_URL) proxies /api itself.
+            let api_base = startup
+                .backend
+                .as_ref()
+                .map(Backend::api_url)
+                .unwrap_or_else(|| startup.url.clone());
+            crate::surfaces::set_api_base(&app, &api_base);
+            let attached = startup.backend.is_none();
             if let Some(backend) = startup.backend {
                 let state = app.state::<AppState>();
                 *lock(&state.backend) = Some(backend);
             }
             if let Some(origin) = origin_of_str(&startup.url) {
                 app.state::<AppState>().allow_origin(origin);
+            }
+            if attached {
+                crate::remote::grant_bridge(&app, &startup.url);
             }
 
             let app_for_ui = app.clone();
@@ -187,16 +199,13 @@ pub fn boot(app: AppHandle) {
 }
 
 fn resolve_startup(app: &AppHandle) -> Result<Startup, String> {
-    if let Some(external) = env::var("AUTOPILOT_APP_URL")
-        .ok()
-        .map(|url| url.trim().to_owned())
-        .filter(|url| !url.is_empty())
-    {
-        let parsed = Url::parse(&external)
-            .map_err(|error| format!("AUTOPILOT_APP_URL is not a valid URL: {error}"))?;
+    if let Some((name, external)) = external_url() {
+        let parsed =
+            Url::parse(&external).map_err(|error| format!("{name} is not a valid URL: {error}"))?;
         if !matches!(parsed.scheme(), "http" | "https") {
-            return Err("AUTOPILOT_APP_URL must be an http(s) URL.".to_owned());
+            return Err(format!("{name} must be an http(s) URL."));
         }
+        let external = external.trim_end_matches('/').to_owned();
         return Ok(Startup {
             url: external,
             backend: None,
@@ -226,6 +235,22 @@ fn resolve_startup(app: &AppHandle) -> Result<Startup, String> {
         url: status.url,
         backend: Some(backend),
     })
+}
+
+/// `AUTOPILOT_REMOTE_URL` names a control plane on another machine; `AUTOPILOT_APP_URL` is the older local-attach spelling.
+fn external_url() -> Option<(&'static str, String)> {
+    pick_external_url(|name| env::var(name).ok())
+}
+
+fn pick_external_url(read: impl Fn(&str) -> Option<String>) -> Option<(&'static str, String)> {
+    ["AUTOPILOT_REMOTE_URL", "AUTOPILOT_APP_URL"]
+        .into_iter()
+        .find_map(|name| {
+            read(name)
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+                .map(|value| (name, value))
+        })
 }
 
 fn env_port(name: &str) -> Option<u16> {
@@ -326,7 +351,7 @@ fn start_monitor(app: &AppHandle, base_url: &str) {
         .filter(|value| *value >= 250)
         .unwrap_or(4000);
 
-    let source = HttpSnapshotSource::new(base_url.to_owned());
+    let source = HttpSnapshotSource::new(base_url.to_owned(), crate::remote::api_token());
     let app_handle = app.clone();
     let poller = spawn_poller(
         source,
@@ -459,4 +484,36 @@ pub fn attention_count(app: &AppHandle) -> usize {
 
 pub fn emit_command(app: &AppHandle, command: &str) {
     let _ = app.emit("autopilot:command", command);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pick_external_url;
+
+    #[test]
+    fn remote_url_wins_over_the_local_attach_url() {
+        let picked = pick_external_url(|name| match name {
+            "AUTOPILOT_REMOTE_URL" => Some(" https://autopilot.example ".to_owned()),
+            "AUTOPILOT_APP_URL" => Some("http://127.0.0.1:5180".to_owned()),
+            _ => None,
+        });
+        assert_eq!(
+            picked,
+            Some((
+                "AUTOPILOT_REMOTE_URL",
+                "https://autopilot.example".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn blank_values_mean_start_the_local_stack() {
+        assert_eq!(pick_external_url(|_| Some("  ".to_owned())), None);
+        assert_eq!(
+            pick_external_url(
+                |name| (name == "AUTOPILOT_APP_URL").then(|| "http://127.0.0.1:5180".to_owned())
+            ),
+            Some(("AUTOPILOT_APP_URL", "http://127.0.0.1:5180".to_owned()))
+        );
+    }
 }

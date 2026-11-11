@@ -17,8 +17,6 @@ import {
  * an empty set that could falsely invalidate every saved choice.
  */
 
-type Row = Record<string, any>;
-
 const STATUSES: HarnessModelStatus[] = ["ok", "unavailable", "error"];
 
 function recordOf(value: unknown): Record<string, unknown> | null {
@@ -291,18 +289,4 @@ export function defaultModelFor(adapter: string, catalog: HarnessModelCatalog): 
     return chosen.startsWith(`${adapter}/`) ? chosen : `${adapter}/${chosen}`;
   }
   return `${adapter}/${HARNESS_DEFAULT_MODEL}`;
-}
-
-/** A readable list for errors and UI hints. */
-export function modelAlternativesText(catalog: HarnessModelCatalog): string {
-  if (catalog.models.length === 0) return "no alternatives are currently reported";
-  return alternatives(catalog);
-}
-
-/** Extract adapter/model from a row's capabilities without losing the raw report. */
-export function modelCatalogRows(runtimes: Row[]): RuntimeCapabilitiesRow[] {
-  return runtimes.map((runtime) => ({
-    capabilities:
-      typeof runtime.capabilities === "string" ? JSON.parse(runtime.capabilities) : runtime.capabilities,
-  }));
 }

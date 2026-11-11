@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PGlite } from "@electric-sql/pglite";
-import { MIGRATIONS, SCHEMA } from "../db/schema";
 import type { Db } from "../db";
 import {
   claimLinearTask,
@@ -13,6 +11,7 @@ import {
   type FetchLike,
 } from "./linear";
 import { mergeIntegrationConfig, redactConfig } from "./project-integrations";
+import { openMemoryDb } from "../db/testing";
 
 /* ------------------------------------------------------------------ */
 /* A tiny in-memory Linear                                                    */
@@ -143,27 +142,6 @@ function fakeLinear(initial: { issues: FakeNode[]; states?: FakeNode["state"][] 
 /* ------------------------------------------------------------------ */
 /* Test database                                                             */
 /* ------------------------------------------------------------------ */
-
-async function makeDb(): Promise<{ db: Db; client: PGlite }> {
-  const client = new PGlite();
-  await client.waitReady;
-  const db = {
-    rows: async <T>(sql: string, params: unknown[] = []) =>
-      (await client.query(sql, params as any[])).rows as T[],
-    one: async <T>(sql: string, params: unknown[] = []) => {
-      const rows = (await client.query(sql, params as any[])).rows as T[];
-      return rows[0] ?? null;
-    },
-    exec: async (sql: string) => {
-      await client.exec(sql);
-    },
-    tx: async <T>(fn: (inner: Db) => Promise<T>) => fn(db as Db),
-    close: async () => {},
-  } as Db;
-  await db.exec(SCHEMA);
-  for (const migration of MIGRATIONS) await db.exec(migration);
-  return { db, client };
-}
 
 async function seedIntegration(db: Db, config: Record<string, unknown> = {}) {
   await db.rows(`insert into projects (id, name, slug) values ('proj_1','Checkout','checkout')`);
@@ -313,8 +291,8 @@ test("an explicit issue cap still limits the pages read", async () => {
 /* ------------------------------------------------------------------ */
 
 test("an issue moved to Started in Linear updates the card but never starts an agent", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(() => client.close());
+  const db = await openMemoryDb();
+  t.after(() => db.close());
   await seedIntegration(db);
 
   const { remote, fetchImpl } = fakeLinear({ issues: [issueNode()] });
@@ -352,8 +330,8 @@ test("an issue moved to Started in Linear updates the card but never starts an a
 });
 
 test("sync imports a team with more than 500 issues", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(() => client.close());
+  const db = await openMemoryDb();
+  t.after(() => db.close());
   await seedIntegration(db);
 
   const total = 503;
@@ -376,8 +354,8 @@ test("sync imports a team with more than 500 issues", async (t) => {
 });
 
 test("a local edit is pushed back to Linear instead of being overwritten by the next pull", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(() => client.close());
+  const db = await openMemoryDb();
+  t.after(() => db.close());
   await seedIntegration(db);
 
   const { remote, fetchImpl } = fakeLinear({ issues: [issueNode()] });
@@ -404,8 +382,8 @@ test("a local edit is pushed back to Linear instead of being overwritten by the 
 });
 
 test("claiming a ticket assigns it to the connected user and records the assignee", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(() => client.close());
+  const db = await openMemoryDb();
+  t.after(() => db.close());
   await seedIntegration(db);
   const { remote, fetchImpl } = fakeLinear({ issues: [issueNode()] });
   await syncLinearIntegration(db, "int_1", { fetchImpl });
@@ -426,8 +404,8 @@ test("claiming a ticket assigns it to the connected user and records the assigne
 });
 
 test("local cards without a ticket are exported when the connection allows it", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(() => client.close());
+  const db = await openMemoryDb();
+  t.after(() => db.close());
   await seedIntegration(db);
   await db.rows(
     `insert into project_tasks (id, project_id, title, objective, status, sort_order)

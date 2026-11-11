@@ -1157,11 +1157,6 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** True when a headless Chrome binary is present on this machine. */
-export function chromeCaptureAvailable(): boolean {
-  return CHROME_CANDIDATES.some((candidate) => existsSync(candidate));
-}
-
 /**
  * Screenshot a URL with the same headless Chrome CDP path as `pnpm shot`.
  *

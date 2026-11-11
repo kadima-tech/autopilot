@@ -6,6 +6,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import type { AgentToolAccess, ControlToWorker, DetectedSandbox, EventInput, HarnessModelCatalog, WorkerToControl } from "@autopilot/contracts";
 import { parseEvent } from "@autopilot/contracts";
 import type { Db } from "../db";
+import { type AuthConfig, workerAuthorized } from "./auth";
 import type { CommandService } from "./commands";
 import { buildWorkerKickoffTask } from "./design-handoff";
 import { attachmentPayloads } from "./attachments";
@@ -114,7 +115,9 @@ const LEASE_TTL_MS = 60000;
  */
 export class WorkerHub {
   private wss: WebSocketServer | null = null;
-  private sockets = new Map<string, { runtimeId: string; ws: WebSocket; active: number; max: number }>();
+  private sockets = new Map<string, { runtimeId: string; ws: WebSocket; active: number; max: number; workspace: boolean | null }>();
+  private auth: AuthConfig = { apiToken: null, workerToken: null };
+  private workspaceProbe: { path: string; id: string } | null = null;
   private leases = new Map<string, Lease>();
   private inFlight = new Set<string>();
   private sandboxInstalls = new Map<string, SandboxInstallWaiter>();
@@ -144,6 +147,15 @@ export class WorkerHub {
     private planning?: PlanningService,
     private design?: DesignAgentService,
   ) {}
+
+  /**
+   * Without a probe every runtime is assumed to share this filesystem, which is
+   * how tests and older embeddings construct the hub.
+   */
+  configureAccess(auth: AuthConfig, workspaceProbe: { path: string; id: string } | null) {
+    this.auth = auth;
+    this.workspaceProbe = workspaceProbe;
+  }
 
   attach(server: Server) {
     this.stopped = false;
@@ -317,10 +329,23 @@ export class WorkerHub {
       try {
         if (msg.type === "hello") {
           const runtime = await this.db.one<Row>(`select * from runtimes where id = $1`, [msg.runtimeId]);
-          if (!runtime || runtime.token !== msg.token) {
+          if (
+            typeof msg.runtimeId !== "string" ||
+            !/^[A-Za-z0-9_.-]{1,64}$/.test(msg.runtimeId) ||
+            !workerAuthorized(this.auth, String(msg.token ?? ""), runtime ? String(runtime.token ?? "") : null)
+          ) {
             this.send(ws, { type: "error", message: "invalid runtime credentials" });
             ws.close(4001, "unauthorized");
             return;
+          }
+          if (!runtime) {
+            // Enrolled by the shared secret. The stored token is never accepted while auth is on.
+            await this.db.rows(
+              `insert into runtimes (id, name, host, os, arch, capabilities, status, token)
+               values ($1,$2,$3,$4,$5,'{}'::jsonb,'offline',$6) on conflict (id) do nothing`,
+              [msg.runtimeId, msg.name, msg.host, msg.os, msg.arch, randomUUID()],
+            );
+            console.log(`[api] enrolled runtime ${msg.runtimeId} (${msg.host})`);
           }
           runtimeId = msg.runtimeId;
           // A runtime restart loses its in-process catalog cache. Keep the
@@ -339,8 +364,14 @@ export class WorkerHub {
             ws,
             active: existing?.active ?? (this.planning?.activeForRuntime(msg.runtimeId) ?? 0) + (this.design?.activeForRuntime(msg.runtimeId) ?? 0),
             max: maxConcurrentFor(msg.capabilities as Record<string, unknown>),
+            workspace: existing?.ws === ws ? existing.workspace : this.workspaceProbe === null ? true : null,
           });
-          this.send(ws, { type: "hello.ok", runtimeId: msg.runtimeId, heartbeatMs: HEARTBEAT_MS });
+          this.send(ws, {
+            type: "hello.ok",
+            runtimeId: msg.runtimeId,
+            heartbeatMs: HEARTBEAT_MS,
+            ...(this.workspaceProbe ? { workspaceProbe: this.workspaceProbe.path } : {}),
+          });
 
           // Re-adopt runs this runtime is still executing. A reconnect can arrive
           // after the socket blipped while the adapters kept working; without
@@ -374,6 +405,22 @@ export class WorkerHub {
           return;
         }
         if (!runtimeId) return;
+
+        if (msg.type === "workspace.probe") {
+          const entry = this.sockets.get(runtimeId);
+          if (!entry || entry.ws !== ws) return;
+          const shared = this.workspaceProbe === null || msg.installId === this.workspaceProbe.id;
+          if (shared !== entry.workspace) {
+            console.log(
+              shared
+                ? `[api] runtime ${runtimeId} shares this data directory; it can take leases`
+                : `[api] runtime ${runtimeId} cannot see this data directory (${this.workspaceProbe?.path}); it stays connected but receives no leases`,
+            );
+          }
+          entry.workspace = shared;
+          if (shared) this.wake();
+          return;
+        }
 
         if (msg.type === "sandbox.install.result") {
           const pending = this.sandboxInstalls.get(msg.requestId);
@@ -631,7 +678,7 @@ export class WorkerHub {
    */
   private async dispatch(): Promise<boolean> {
     const open = [...this.sockets.values()].filter(
-      (entry) => entry.ws.readyState === WebSocket.OPEN && entry.active < entry.max,
+      (entry) => entry.ws.readyState === WebSocket.OPEN && entry.workspace === true && entry.active < entry.max,
     );
     if (open.length === 0) return false;
 

@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PGlite } from "@electric-sql/pglite";
-import { MIGRATIONS, SCHEMA } from "../db/schema";
-import type { Db } from "../db";
 import {
   GithubOAuthService,
   githubOAuthBaseUrl,
@@ -15,27 +12,7 @@ import {
   syncGithubIntegration,
 } from "./github";
 import type { GithubFetchLike } from "./github";
-
-async function makeDb(): Promise<{ db: Db; client: PGlite }> {
-  const client = new PGlite();
-  await client.waitReady;
-  const db = {
-    rows: async <T>(sql: string, params: unknown[] = []) =>
-      (await client.query(sql, params as any[])).rows as T[],
-    one: async <T>(sql: string, params: unknown[] = []) => {
-      const rows = (await client.query(sql, params as any[])).rows as T[];
-      return rows[0] ?? null;
-    },
-    exec: async (sql: string) => {
-      await client.exec(sql);
-    },
-    tx: async <T>(fn: (inner: Db) => Promise<T>) => fn(db as Db),
-    close: async () => {},
-  } as Db;
-  await db.exec(SCHEMA);
-  for (const migration of MIGRATIONS) await db.exec(migration);
-  return { db, client };
-}
+import { openMemoryDb } from "../db/testing";
 
 function response(status: number, payload: unknown) {
   return {
@@ -129,9 +106,9 @@ test("GitHub OAuth settings require a client id and derive the web host from the
 });
 
 test("the device flow stores an OAuth token on the project connection without exposing it", async (t) => {
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   t.after(async () => {
-    await client.close();
+    await db.close();
   });
   await db.rows(`insert into projects (id, name, slug) values ('proj_1','Checkout','checkout')`);
   await db.rows(
@@ -185,9 +162,9 @@ test("the device flow stores an OAuth token on the project connection without ex
 });
 
 test("a fresh device-flow authorization is immediately usable for issue reads and writes", async (t) => {
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   t.after(async () => {
-    await client.close();
+    await db.close();
   });
   await db.rows(`insert into projects (id, name, slug) values ('proj_1','Checkout','checkout')`);
 
@@ -260,9 +237,9 @@ test("a fresh device-flow authorization is immediately usable for issue reads an
 });
 
 test("connecting a project with no integration creates the connection after approval", async (t) => {
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   t.after(async () => {
-    await client.close();
+    await db.close();
   });
   await db.rows(`insert into projects (id, name, slug) values ('proj_1','Checkout','checkout')`);
   const service = new GithubOAuthService(db, {
@@ -293,9 +270,9 @@ test("connecting a project with no integration creates the connection after appr
 });
 
 test("repository discovery reuses the stored OAuth token and never returns it", async (t) => {
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   t.after(async () => {
-    await client.close();
+    await db.close();
   });
   await db.rows(`insert into projects (id, name, slug) values ('proj_1','Checkout','checkout')`);
   await db.rows(
@@ -336,9 +313,9 @@ test("repository discovery reuses the stored OAuth token and never returns it", 
 });
 
 test("a flow is scoped to its project and an unapproved request stores no token", async (t) => {
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   t.after(async () => {
-    await client.close();
+    await db.close();
   });
   await db.rows(`insert into projects (id, name, slug) values ('proj_1','Checkout','checkout')`);
   await db.rows(`insert into projects (id, name, slug) values ('proj_2','Storefront','storefront')`);
@@ -364,9 +341,9 @@ test("a flow is scoped to its project and an unapproved request stores no token"
 });
 
 test("a missing client id fails before a device code is requested", async (t) => {
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   t.after(async () => {
-    await client.close();
+    await db.close();
   });
   await db.rows(`insert into projects (id, name, slug) values ('proj_1','Checkout','checkout')`);
   let called = false;
@@ -385,9 +362,9 @@ test("a missing client id fails before a device code is requested", async (t) =>
 });
 
 test("the public integration view marks OAuth connections and still hides the credential", async (t) => {
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   t.after(async () => {
-    await client.close();
+    await db.close();
   });
   const row = {
     id: "int_1",
@@ -414,9 +391,9 @@ test("the public integration view marks OAuth connections and still hides the cr
 });
 
 test("a GitHub OAuth App without device flow gets an actionable error", async (t) => {
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   t.after(async () => {
-    await client.close();
+    await db.close();
   });
   await db.rows(`insert into projects (id, name, slug) values ('proj_1','Checkout','checkout')`);
   const service = new GithubOAuthService(db, {

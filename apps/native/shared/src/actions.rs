@@ -1,0 +1,729 @@
+//! Which write actions a workstream offers, and the `/api/commands` payloads
+//! they send. Mirrors `workspaceAction` in `apps/web/src/lib/change.ts` and the
+//! readiness helpers in `packages/contracts`, so both views offer the same next
+//! step for the same state.
+
+use crate::api::{Attention, ChangeRequest, Project, Provider, Workstream};
+use serde_json::{json, Value};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Readiness {
+    Merged,
+    Draft,
+    Conflict,
+    Blocked,
+    Ready,
+    Unknown,
+}
+
+impl Readiness {
+    /// Higher is safer; see `mostRestrictiveChange`.
+    fn rank(self) -> u8 {
+        match self {
+            Readiness::Merged => 6,
+            Readiness::Conflict | Readiness::Blocked => 5,
+            Readiness::Draft => 4,
+            Readiness::Unknown => 3,
+            Readiness::Ready => 1,
+        }
+    }
+}
+
+pub fn is_draft(change: &ChangeRequest) -> bool {
+    change.draft || change.mergeable_state.eq_ignore_ascii_case("draft")
+}
+
+pub fn readiness(change: Option<&ChangeRequest>) -> Readiness {
+    let Some(change) = change else {
+        return Readiness::Unknown;
+    };
+    if change.merged {
+        return Readiness::Merged;
+    }
+    if is_draft(change) {
+        return Readiness::Draft;
+    }
+    let state = if change.mergeable_state.is_empty() {
+        "unknown".to_owned()
+    } else {
+        change.mergeable_state.to_ascii_lowercase()
+    };
+    if matches!(
+        state.as_str(),
+        "conflicting" | "dirty" | "cannot_be_merged" | "conflict"
+    ) {
+        return Readiness::Conflict;
+    }
+    if change.mergeable == Some(false) {
+        return if state == "unknown" {
+            Readiness::Unknown
+        } else {
+            Readiness::Blocked
+        };
+    }
+    if matches!(
+        state.as_str(),
+        "mergeable" | "clean" | "can_be_merged" | "unstable" | "behind" | "has_hooks"
+    ) {
+        return Readiness::Ready;
+    }
+    if state == "unknown" {
+        Readiness::Unknown
+    } else {
+        Readiness::Blocked
+    }
+}
+
+/// Keep the safer of two readings so a late, older answer cannot turn a
+/// blocked PR green again.
+pub fn most_restrictive<'a>(
+    left: Option<&'a ChangeRequest>,
+    right: Option<&'a ChangeRequest>,
+) -> Option<&'a ChangeRequest> {
+    match (left, right) {
+        (None, other) | (other, None) => other,
+        (Some(l), Some(r)) => {
+            if readiness(Some(l)).rank() >= readiness(Some(r)).rank() {
+                Some(l)
+            } else {
+                Some(r)
+            }
+        }
+    }
+}
+
+pub fn change_noun(provider: Option<&str>) -> &'static str {
+    if provider == Some("gitlab") {
+        "merge request"
+    } else {
+        "pull request"
+    }
+}
+
+pub fn blocker(change: &ChangeRequest, noun: &str) -> Option<String> {
+    match readiness(Some(change)) {
+        Readiness::Merged | Readiness::Ready | Readiness::Unknown => None,
+        Readiness::Draft => Some(format!(
+            "This {noun} is still a draft on {}; mark it ready for review before merging.",
+            change.provider
+        )),
+        Readiness::Conflict => Some(format!(
+            "This {noun} is conflicting on {}; resolve the conflict before merging.",
+            change.provider
+        )),
+        Readiness::Blocked => Some(format!(
+            "This {noun} is not mergeable on {} (state: {}).",
+            change.provider,
+            if change.mergeable_state.is_empty() {
+                "blocked".to_owned()
+            } else {
+                change.mergeable_state.to_ascii_lowercase()
+            }
+        )),
+    }
+}
+
+/// The number of a linked PR/MR, preferring the stored number over the URL.
+pub fn change_number(pr_number: Option<i64>, pr_url: Option<&str>) -> Option<i64> {
+    if let Some(number) = pr_number.filter(|n| *n > 0) {
+        return Some(number);
+    }
+    let url = pr_url?;
+    ["/pulls/", "/pull/", "/merge_requests/"]
+        .iter()
+        .find_map(|marker| {
+            let rest = &url[url.find(marker)? + marker.len()..];
+            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            digits.parse().ok()
+        })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActionKind {
+    Approve,
+    Cancel,
+    Retry,
+    Merge,
+    SyncMerged,
+    MarkReady,
+    FixConflicts,
+    OpenChange,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrimaryAction {
+    pub kind: ActionKind,
+    pub label: String,
+    pub disabled: bool,
+    /// Why the action is unavailable, or what it will do.
+    pub title: Option<String>,
+}
+
+fn action(kind: ActionKind, label: impl Into<String>) -> Option<PrimaryAction> {
+    Some(PrimaryAction {
+        kind,
+        label: label.into(),
+        disabled: false,
+        title: None,
+    })
+}
+
+fn unavailable(kind: ActionKind, label: impl Into<String>, why: String) -> Option<PrimaryAction> {
+    Some(PrimaryAction {
+        kind,
+        label: label.into(),
+        disabled: true,
+        title: Some(why),
+    })
+}
+
+/// Everything `primary_action` reads, derived from the read models.
+#[derive(Debug, Clone)]
+pub struct ActionContext<'a> {
+    pub status: &'a str,
+    pub archived: bool,
+    pub approval: Option<&'a Attention>,
+    pub has_failure: bool,
+    pub has_run: bool,
+    pub has_change_link: bool,
+    pub change: Option<&'a ChangeRequest>,
+    pub change_error: Option<&'a str>,
+    pub noun: &'static str,
+    pub has_review_provider: bool,
+    pub can_open_change: bool,
+}
+
+impl<'a> ActionContext<'a> {
+    /// `live` is the detail's own `/change` read; the cached reading on the
+    /// workstream is used too, whichever is more restrictive.
+    pub fn new(
+        ws: &'a Workstream,
+        project: Option<&'a Project>,
+        providers: &'a [Provider],
+        live: Option<&'a ChangeRequest>,
+        change_error: Option<&'a str>,
+    ) -> Self {
+        let repo_provider = ws
+            .repo_provider
+            .as_deref()
+            .or_else(|| project.and_then(|p| p.provider.as_deref()));
+        let linked_remote = match &ws.repo_url {
+            None => project.is_some_and(|p| p.has_remote),
+            Some(url) => url.is_some(),
+        };
+        let reviewable = linked_remote && repo_provider != Some("local");
+        let project_provider = ws.pr_provider.as_deref().or(repo_provider);
+        let available: Vec<&Provider> = providers
+            .iter()
+            .filter(|p| p.available && p.capabilities.change_requests)
+            .collect();
+        let has_review_provider = reviewable
+            && available
+                .iter()
+                .any(|p| project_provider.is_none_or(|id| p.id == id));
+        let noun = change_noun(
+            ws.pr_provider
+                .as_deref()
+                .or_else(|| available.first().map(|p| p.id.as_str())),
+        );
+        let has_change_link = ws.pr_url.is_some() || ws.pr_number.is_some();
+        let expected = change_number(ws.pr_number, ws.pr_url.as_deref());
+        let live = live.filter(|change| match expected {
+            Some(number) => change.number == number,
+            None => ws.pr_url.as_deref() == Some(change.url.as_str()),
+        });
+        let reviewable_status = matches!(ws.status.as_str(), "ready_to_merge" | "ready_for_review");
+        Self {
+            status: &ws.status,
+            archived: ws.archived,
+            approval: ws.attentions.iter().find(|a| a.kind == "approval"),
+            has_failure: ws.attentions.iter().any(|a| a.kind == "failure"),
+            has_run: ws.latest_run.is_some(),
+            has_change_link,
+            change: most_restrictive(live, ws.change_request.as_ref()),
+            change_error,
+            noun,
+            has_review_provider,
+            can_open_change: !has_change_link && reviewable_status && has_review_provider,
+        }
+    }
+}
+
+/// The one primary next step for a workstream, or None when there is none.
+pub fn primary_action(cx: &ActionContext) -> Option<PrimaryAction> {
+    use ActionKind::*;
+    let no_run = || "There is no failed run to retry.".to_owned();
+    if cx.archived {
+        return None;
+    }
+    if cx.approval.is_some() {
+        return action(Approve, "Approve");
+    }
+    if cx.status == "needs_action" && cx.has_failure {
+        return if cx.has_run {
+            action(Retry, "Retry")
+        } else {
+            unavailable(Retry, "Retry", no_run())
+        };
+    }
+    if matches!(cx.status, "running" | "queued") {
+        return if cx.has_run {
+            action(Cancel, "Cancel")
+        } else {
+            None
+        };
+    }
+    if cx.status == "backlog" {
+        return None;
+    }
+    if cx.status == "failed" {
+        return if cx.has_run {
+            action(Retry, "Retry")
+        } else {
+            unavailable(Retry, "Retry", no_run())
+        };
+    }
+    if !matches!(cx.status, "ready_to_merge" | "ready_for_review") {
+        return None;
+    }
+    let noun = cx.noun;
+    if !cx.has_change_link {
+        if cx.can_open_change {
+            return action(OpenChange, format!("Open {noun}"));
+        }
+        if !cx.has_review_provider && cx.status == "ready_to_merge" {
+            return action(Merge, "Merge to main");
+        }
+        if cx.has_review_provider {
+            return unavailable(
+                OpenChange,
+                format!("Open {noun}"),
+                if cx.status == "ready_to_merge" {
+                    "No review provider is available.".to_owned()
+                } else {
+                    "Available once a run completes.".to_owned()
+                },
+            );
+        }
+        return None;
+    }
+    let waiting = |provider: &str| {
+        cx.change_error.map(str::to_owned).unwrap_or_else(|| {
+            format!("Waiting for {provider} to report whether this {noun} can merge.")
+        })
+    };
+    let Some(change) = cx.change else {
+        return unavailable(Merge, format!("Checking {noun}…"), waiting("the provider"));
+    };
+    match readiness(Some(change)) {
+        Readiness::Merged => Some(PrimaryAction {
+            kind: SyncMerged,
+            label: format!("Sync merged {noun}"),
+            disabled: false,
+            title: Some(format!(
+                "The {noun} is already merged; advance the local base to finish."
+            )),
+        }),
+        Readiness::Draft => Some(PrimaryAction {
+            kind: MarkReady,
+            label: "Set ready".to_owned(),
+            disabled: false,
+            title: Some(format!(
+                "This {noun} is a draft. Mark it ready for review before merging."
+            )),
+        }),
+        Readiness::Conflict => Some(PrimaryAction {
+            kind: FixConflicts,
+            label: "Fix conflicts".to_owned(),
+            disabled: false,
+            title: Some(format!(
+                "This {noun} conflicts with its base. Start a run to resolve the conflict."
+            )),
+        }),
+        Readiness::Ready => action(Merge, format!("Merge {noun}")),
+        Readiness::Blocked => unavailable(
+            Merge,
+            format!("Merge {noun}"),
+            blocker(change, noun).unwrap_or_else(|| format!("This {noun} is not mergeable yet.")),
+        ),
+        Readiness::Unknown => unavailable(
+            Merge,
+            format!("Checking {noun}…"),
+            waiting(&change.provider),
+        ),
+    }
+}
+
+/// A `/api/commands` call: the same `type` and payload the web sends.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Command {
+    pub kind: &'static str,
+    pub payload: Value,
+    /// Shown when the server refuses without an error message.
+    pub fallback_error: String,
+}
+
+impl Command {
+    fn new(kind: &'static str, payload: Value, fallback_error: impl Into<String>) -> Self {
+        Self {
+            kind,
+            payload,
+            fallback_error: fallback_error.into(),
+        }
+    }
+
+    pub fn resolve_approval(approval_id: &str, approved: bool) -> Self {
+        Self::new(
+            "approval.resolve",
+            json!({ "approvalId": approval_id, "decision": if approved { "approved" } else { "denied" } }),
+            "Could not resolve the approval.",
+        )
+    }
+
+    pub fn message(workstream_id: &str, text: &str, interrupt: bool) -> Self {
+        let mut payload = json!({ "workstreamId": workstream_id, "text": text, "attachments": [] });
+        if interrupt {
+            payload["interrupt"] = Value::Bool(true);
+        }
+        Self::new("workstream.message", payload, "Could not send")
+    }
+
+    pub fn retry(run_id: &str) -> Self {
+        Self::new(
+            "task.retry",
+            json!({ "runId": run_id }),
+            "Could not retry the run.",
+        )
+    }
+
+    pub fn cancel(run_id: &str) -> Self {
+        Self::new(
+            "run.cancel",
+            json!({ "runId": run_id }),
+            "Could not cancel the run.",
+        )
+    }
+
+    pub fn archive(workstream_id: &str, archived: bool) -> Self {
+        Self::new(
+            if archived {
+                "workstream.archive"
+            } else {
+                "workstream.unarchive"
+            },
+            json!({ "workstreamId": workstream_id }),
+            "Could not update the archive.",
+        )
+    }
+
+    /// The command behind a primary action. Approve needs the approval id.
+    pub fn for_action(kind: ActionKind, ws: &Workstream, noun: &str) -> Option<Self> {
+        let id = json!({ "workstreamId": ws.id });
+        let run = ws.latest_run.as_ref().map(|run| run.id.as_str());
+        Some(match kind {
+            ActionKind::Approve => {
+                let approval = ws.attentions.iter().find(|a| a.kind == "approval")?;
+                Self::resolve_approval(approval.approval_id.as_deref()?, true)
+            }
+            ActionKind::Cancel => Self::cancel(run?),
+            ActionKind::Retry => Self::retry(run?),
+            ActionKind::Merge | ActionKind::SyncMerged => {
+                Self::new("workstream.integrate", id, "Integration failed.")
+            }
+            ActionKind::MarkReady => Self::new(
+                "workstream.markReady",
+                id,
+                format!("Could not mark the {noun} ready."),
+            ),
+            ActionKind::FixConflicts => Self::new(
+                "workstream.fixConflicts",
+                id,
+                "Could not start a conflict-resolution run.",
+            ),
+            ActionKind::OpenChange => Self::new(
+                "workstream.openChange",
+                id,
+                format!("Could not open the {noun}."),
+            ),
+        })
+    }
+}
+
+/// The confirmation the web shows after a successful command, if any.
+pub fn success_note(
+    kind: &str,
+    result: Option<&Value>,
+    ws: &Workstream,
+    noun: &str,
+    merged_by_provider: bool,
+) -> Option<String> {
+    let flag = |key: &str| {
+        result
+            .and_then(|r| r.get(key))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    };
+    let base = &ws.base_branch;
+    match kind {
+        "workstream.message" => {
+            if flag("interrupted") {
+                Some("Interrupting this turn — your message becomes the next one, and any work already done is kept.".to_owned())
+            } else if flag("queued") {
+                Some("Queued — the agent picks this up when the current turn ends.".to_owned())
+            } else if flag("requiresApproval") {
+                Some("Sent — this follow-up needs your approval before it starts.".to_owned())
+            } else {
+                None
+            }
+        }
+        "workstream.markReady" => Some(
+            result
+                .and_then(|r| r.get("message"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("Marked the {noun} ready for review.")),
+        ),
+        "workstream.fixConflicts" => Some(if flag("queued") {
+            format!("Queued a run to resolve the conflict with {base}.")
+        } else {
+            format!("Started a run to resolve the conflict with {base}.")
+        }),
+        "workstream.openChange" => Some(format!("Opened the {noun}.")),
+        "workstream.integrate" => Some(if merged_by_provider {
+            format!("Synced local {base} from the merged {noun}.")
+        } else {
+            format!("Merged into {base}.")
+        }),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ws(value: Value) -> Workstream {
+        serde_json::from_value(value).expect("workstream")
+    }
+
+    fn change(state: &str) -> ChangeRequest {
+        ChangeRequest {
+            provider: "github".into(),
+            number: 7,
+            url: "https://github.com/o/r/pull/7".into(),
+            mergeable_state: state.into(),
+            ..Default::default()
+        }
+    }
+
+    fn github() -> Vec<Provider> {
+        serde_json::from_value(json!([{ "id": "github", "available": true, "capabilities": { "changeRequests": true } }]))
+            .expect("providers")
+    }
+
+    fn primary(
+        ws: &Workstream,
+        providers: &[Provider],
+        live: Option<&ChangeRequest>,
+    ) -> Option<PrimaryAction> {
+        primary_action(&ActionContext::new(ws, None, providers, live, None))
+    }
+
+    #[test]
+    fn readiness_matches_the_contract() {
+        assert_eq!(readiness(None), Readiness::Unknown);
+        assert_eq!(readiness(Some(&change("dirty"))), Readiness::Conflict);
+        assert_eq!(readiness(Some(&change("clean"))), Readiness::Ready);
+        assert_eq!(readiness(Some(&change("draft"))), Readiness::Draft);
+        assert_eq!(readiness(Some(&change(""))), Readiness::Unknown);
+        assert_eq!(readiness(Some(&change("weird"))), Readiness::Blocked);
+        let mut blocked = change("clean");
+        blocked.mergeable = Some(false);
+        assert_eq!(readiness(Some(&blocked)), Readiness::Blocked);
+        let mut merged = change("dirty");
+        merged.merged = true;
+        assert_eq!(readiness(Some(&merged)), Readiness::Merged);
+        assert_eq!(
+            most_restrictive(Some(&change("clean")), Some(&change("dirty")))
+                .map(|c| c.mergeable_state.as_str()),
+            Some("dirty")
+        );
+    }
+
+    #[test]
+    fn approval_wins_then_failure_then_run_state() {
+        let approval = ws(json!({ "id": "w", "status": "needs_action",
+            "latestRun": { "id": "r", "status": "pending_approval" },
+            "attentions": [{ "id": "a", "kind": "approval", "approvalId": "ap" }, { "id": "f", "kind": "failure" }] }));
+        assert_eq!(
+            primary(&approval, &[], None).unwrap().kind,
+            ActionKind::Approve
+        );
+        let cmd = Command::for_action(ActionKind::Approve, &approval, "pull request").unwrap();
+        assert_eq!(cmd.kind, "approval.resolve");
+        assert_eq!(
+            cmd.payload,
+            json!({ "approvalId": "ap", "decision": "approved" })
+        );
+
+        let failed = ws(
+            json!({ "id": "w", "status": "needs_action", "latestRun": { "id": "r", "status": "failed" },
+            "attentions": [{ "id": "f", "kind": "failure" }] }),
+        );
+        assert_eq!(primary(&failed, &[], None).unwrap().kind, ActionKind::Retry);
+        assert_eq!(
+            Command::for_action(ActionKind::Retry, &failed, "")
+                .unwrap()
+                .payload,
+            json!({ "runId": "r" })
+        );
+
+        let running = ws(
+            json!({ "id": "w", "status": "running", "latestRun": { "id": "r", "status": "running" } }),
+        );
+        assert_eq!(
+            primary(&running, &[], None).unwrap().kind,
+            ActionKind::Cancel
+        );
+        let imported = ws(json!({ "id": "w", "status": "running" }));
+        assert_eq!(primary(&imported, &[], None), None);
+
+        let archived = ws(
+            json!({ "id": "w", "status": "failed", "archived": true, "latestRun": { "id": "r" } }),
+        );
+        assert_eq!(primary(&archived, &[], None), None);
+    }
+
+    #[test]
+    fn a_local_repo_merges_to_main() {
+        let local = ws(
+            json!({ "id": "w", "status": "ready_to_merge", "repoUrl": null, "repoProvider": "local" }),
+        );
+        let action = primary(&local, &github(), None).unwrap();
+        assert_eq!(
+            (action.kind, action.label.as_str()),
+            (ActionKind::Merge, "Merge to main")
+        );
+        assert_eq!(
+            Command::for_action(ActionKind::Merge, &local, "")
+                .unwrap()
+                .kind,
+            "workstream.integrate"
+        );
+    }
+
+    #[test]
+    fn a_reviewable_repo_opens_a_change_request_first() {
+        let remote = ws(json!({ "id": "w", "status": "ready_to_merge",
+            "repoUrl": "https://github.com/o/r", "repoProvider": "github" }));
+        let action = primary(&remote, &github(), None).unwrap();
+        assert_eq!(
+            (action.kind, action.label.as_str()),
+            (ActionKind::OpenChange, "Open pull request")
+        );
+        assert!(!action.disabled);
+        let action = primary(&remote, &[], None).unwrap();
+        assert_eq!(
+            action.label, "Merge to main",
+            "no provider: integrate locally"
+        );
+    }
+
+    #[test]
+    fn a_linked_change_request_follows_the_forge() {
+        let linked = |cached: Value| {
+            ws(
+                json!({ "id": "w", "status": "ready_to_merge", "prNumber": 7, "prUrl": "https://github.com/o/r/pull/7",
+                "repoUrl": "https://github.com/o/r", "repoProvider": "github", "changeRequest": cached }),
+            )
+        };
+        let unread = linked(Value::Null);
+        let action = primary(&unread, &github(), None).unwrap();
+        assert!(action.disabled);
+        assert_eq!(action.label, "Checking pull request…");
+
+        let clean = change("clean");
+        assert_eq!(
+            primary(&unread, &github(), Some(&clean)).unwrap().label,
+            "Merge pull request"
+        );
+        let other = ChangeRequest {
+            number: 8,
+            ..change("clean")
+        };
+        assert!(
+            primary(&unread, &github(), Some(&other)).unwrap().disabled,
+            "another PR's reading is ignored"
+        );
+
+        let conflicted = linked(
+            serde_json::to_value(
+                json!({ "provider": "github", "number": 7, "mergeableState": "dirty" }),
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            primary(&conflicted, &github(), Some(&clean)).unwrap().kind,
+            ActionKind::FixConflicts
+        );
+        let draft = linked(json!({ "provider": "github", "number": 7, "draft": true }));
+        assert_eq!(
+            primary(&draft, &github(), None).unwrap().kind,
+            ActionKind::MarkReady
+        );
+        let merged = linked(json!({ "provider": "github", "number": 7, "merged": true }));
+        assert_eq!(
+            primary(&merged, &github(), None).unwrap().kind,
+            ActionKind::SyncMerged
+        );
+    }
+
+    #[test]
+    fn message_payload_matches_the_web_composer() {
+        assert_eq!(
+            Command::message("ws_1", "hi", false).payload,
+            json!({ "workstreamId": "ws_1", "text": "hi", "attachments": [] })
+        );
+        assert_eq!(
+            Command::message("ws_1", "hi", true).payload["interrupt"],
+            json!(true)
+        );
+        assert_eq!(Command::archive("ws_1", false).kind, "workstream.unarchive");
+    }
+
+    #[test]
+    fn change_numbers_come_from_the_field_or_the_url() {
+        assert_eq!(change_number(Some(3), None), Some(3));
+        assert_eq!(
+            change_number(None, Some("https://gitlab.com/g/p/-/merge_requests/12")),
+            Some(12)
+        );
+        assert_eq!(
+            change_number(None, Some("https://github.com/o/r/pull/9/files")),
+            Some(9)
+        );
+        assert_eq!(change_number(None, None), None);
+    }
+
+    #[test]
+    fn success_notes_match_the_web() {
+        let w = ws(json!({ "id": "w", "baseBranch": "main" }));
+        let queued = json!({ "queued": true });
+        assert_eq!(
+            success_note(
+                "workstream.message",
+                Some(&queued),
+                &w,
+                "pull request",
+                false
+            )
+            .as_deref(),
+            Some("Queued — the agent picks this up when the current turn ends.")
+        );
+        assert_eq!(
+            success_note("workstream.integrate", None, &w, "pull request", false).as_deref(),
+            Some("Merged into main.")
+        );
+        assert_eq!(success_note("task.retry", None, &w, "", false), None);
+    }
+}

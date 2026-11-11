@@ -7,9 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { PGlite } from "@electric-sql/pglite";
 import { projectTaskDelivery } from "@autopilot/contracts";
-import { MIGRATIONS, SCHEMA } from "../db/schema";
 import type { Db } from "../db";
 import { CommandService } from "./commands";
 import {
@@ -28,6 +26,7 @@ import {
 import { syncProjectIntegrations } from "./integration-sync";
 import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
+import { openMemoryDb } from "../db/testing";
 
 const run = promisify(execFile);
 
@@ -255,27 +254,6 @@ async function startGithubStub(initial: {
 /* Test database                                                       */
 /* ------------------------------------------------------------------ */
 
-async function makeDb(): Promise<{ db: Db; client: PGlite }> {
-  const client = new PGlite();
-  await client.waitReady;
-  const db = {
-    rows: async <T>(sql: string, params: unknown[] = []) =>
-      (await client.query(sql, params as any[])).rows as T[],
-    one: async <T>(sql: string, params: unknown[] = []) => {
-      const rows = (await client.query(sql, params as any[])).rows as T[];
-      return rows[0] ?? null;
-    },
-    exec: async (sql: string) => {
-      await client.exec(sql);
-    },
-    tx: async <T>(fn: (inner: Db) => Promise<T>) => fn(db as Db),
-    close: async () => {},
-  } as Db;
-  await db.exec(SCHEMA);
-  for (const migration of MIGRATIONS) await db.exec(migration);
-  return { db, client };
-}
-
 async function seedIntegration(
   db: Db,
   apiBaseUrl: string,
@@ -432,7 +410,7 @@ test("GitHub config parses owner/name and keeps the token out of the public view
 /* ------------------------------------------------------------------ */
 
 test("sync imports issues, skips pull requests and excluded labels", async (t) => {
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   const stub = await startGithubStub({
     issues: [
       issue({ id: 1, number: 1, title: "Ship onboarding" }),
@@ -448,7 +426,7 @@ test("sync imports issues, skips pull requests and excluded labels", async (t) =
   });
   t.after(async () => {
     await stub.close();
-    await client.close();
+    await db.close();
   });
   await seedIntegration(db, stub.url, { excludeLabels: ["wontfix"] });
 
@@ -473,11 +451,11 @@ test("sync imports issues, skips pull requests and excluded labels", async (t) =
 });
 
 test("a rejected device-flow credential becomes an explicit, durable needs-reauthorization state", async (t) => {
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   const stub = await startGithubStub({ issues: [issue()] });
   t.after(async () => {
     await stub.close();
-    await client.close();
+    await db.close();
   });
   await seedIntegration(db, stub.url, {
     token: "gho_revoked_secret",
@@ -522,9 +500,9 @@ test("a rejected device-flow credential becomes an explicit, durable needs-reaut
 });
 
 test("an expired OAuth token without a refresh token is never sent to GitHub", async (t) => {
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   t.after(async () => {
-    await client.close();
+    await db.close();
   });
   await seedIntegration(db, "http://127.0.0.1:9", {
     token: "gho_expired_secret",
@@ -552,11 +530,11 @@ test("an expired OAuth token without a refresh token is never sent to GitHub", a
 });
 
 test("an expiring OAuth token is renewed and persisted before the sync uses it", async (t) => {
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   const stub = await startGithubStub({ issues: [issue()] });
   t.after(async () => {
     await stub.close();
-    await client.close();
+    await db.close();
   });
   await seedIntegration(db, stub.url, {
     token: "gho_expired_secret",
@@ -618,11 +596,11 @@ test("GitHub auth messages redact token-shaped values", async () => {
 });
 
 test("an inbound issue edit is applied within one sync", async (t) => {
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   const stub = await startGithubStub({ issues: [issue()] });
   t.after(async () => {
     await stub.close();
-    await client.close();
+    await db.close();
   });
   await seedIntegration(db, stub.url);
   await syncGithubIntegration(db, "int_1");
@@ -645,11 +623,11 @@ test("an inbound issue edit is applied within one sync", async (t) => {
 });
 
 test("an ignored imported ticket stays ignored and unique across a sync", async (t) => {
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   const stub = await startGithubStub({ issues: [issue()] });
   t.after(async () => {
     await stub.close();
-    await client.close();
+    await db.close();
   });
   await seedIntegration(db, stub.url);
   await syncGithubIntegration(db, "int_1");
@@ -695,11 +673,11 @@ test("an ignored imported ticket stays ignored and unique across a sync", async 
 });
 
 test("a local status change closes the issue, and reopening it reopens the issue", async (t) => {
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   const stub = await startGithubStub({ issues: [issue()] });
   t.after(async () => {
     await stub.close();
-    await client.close();
+    await db.close();
   });
   await seedIntegration(db, stub.url);
 
@@ -726,11 +704,11 @@ test("a local status change closes the issue, and reopening it reopens the issue
 });
 
 test("claiming an issue assigns the token owner and records it locally", async (t) => {
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   const stub = await startGithubStub({ issues: [issue()] });
   t.after(async () => {
     await stub.close();
-    await client.close();
+    await db.close();
   });
   await seedIntegration(db, stub.url);
   await syncGithubIntegration(db, "int_1");
@@ -749,11 +727,11 @@ test("claiming an issue assigns the token owner and records it locally", async (
 });
 
 test("export creates an issue for a local card and records its identity", async (t) => {
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   const stub = await startGithubStub({ issues: [] });
   t.after(async () => {
     await stub.close();
-    await client.close();
+    await db.close();
   });
   await seedIntegration(db, stub.url);
   await db.rows(
@@ -772,7 +750,7 @@ test("export creates an issue for a local card and records its identity", async 
 });
 
 test("a polling pass reports when it stops at the issue cap", async (t) => {
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   const stub = await startGithubStub({
     issues: Array.from({ length: 5 }, (_, index) =>
       issue({ id: index + 1, number: index + 1, title: `Issue ${index + 1}` }),
@@ -780,7 +758,7 @@ test("a polling pass reports when it stops at the issue cap", async (t) => {
   });
   t.after(async () => {
     await stub.close();
-    await client.close();
+    await db.close();
   });
   await seedIntegration(db, stub.url);
 
@@ -795,11 +773,11 @@ test("a polling pass reports when it stops at the issue cap", async (t) => {
 /* ------------------------------------------------------------------ */
 
 test("the project sync dispatcher runs GitHub and reports an unknown stored provider", async (t) => {
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   const stub = await startGithubStub({ issues: [issue()] });
   t.after(async () => {
     await stub.close();
-    await client.close();
+    await db.close();
   });
   await seedIntegration(db, stub.url);
   await db.rows(
@@ -816,9 +794,9 @@ test("the project sync dispatcher runs GitHub and reports an unknown stored prov
 
 test("an unsupported integration provider returns a readable error", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-github-provider-"));
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   t.after(async () => {
-    await client.close();
+    await db.close();
     await rm(root, { recursive: true, force: true });
   });
   await db.rows(`insert into projects (id, name, slug) values ('proj_1','Checkout','checkout')`);
@@ -844,9 +822,9 @@ test("starting a GitHub-backed planning task names the branch after the issue", 
   const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-github-branch-"));
   const repoPath = path.join(root, "repo");
   const dataDir = path.join(root, "data");
-  const { db, client } = await makeDb();
+  const db = await openMemoryDb();
   t.after(async () => {
-    await client.close();
+    await db.close();
     await rm(root, { recursive: true, force: true });
   });
 

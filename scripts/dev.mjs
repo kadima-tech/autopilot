@@ -65,6 +65,7 @@ const RESET = "\u001b[0m";
 let restarting = false;
 let shuttingDown = false;
 let watcher = null;
+const pendingRestarts = new Set();
 
 function start({ name, args, cwd, env }) {
   const child = spawn(nodeBin, args, {
@@ -89,7 +90,7 @@ function start({ name, args, cwd, env }) {
   pipe(child.stderr, true);
   child.on("exit", (code, signal) => {
     const how = signal ? `signal ${signal}` : `code ${code ?? "unknown"}`;
-    if (shuttingDown) return;
+    if (shuttingDown || child.stoppedOnPurpose) return;
     // A crashed service used to leave the UI talking to nothing, with no line in
     // the terminal saying so. Name it, and restart it.
     console.error(`${prefix} stopped unexpectedly (${how})`);
@@ -97,9 +98,11 @@ function start({ name, args, cwd, env }) {
       console.error(`${prefix} restarting in 2s — the workbench reconnects automatically`);
       const index = children.indexOf(child);
       if (index >= 0) children.splice(index, 1);
-      setTimeout(() => {
-        if (!shuttingDown) start({ name, args, cwd, env });
+      const timer = setTimeout(() => {
+        pendingRestarts.delete(timer);
+        if (!shuttingDown && !restarting) start({ name, args, cwd, env });
       }, 2000);
+      pendingRestarts.add(timer);
     }
   });
   children.push(child);
@@ -121,6 +124,7 @@ async function waitForHealth(url, timeoutMs = 45000) {
 }
 
 function stopChild(child) {
+  child.stoppedOnPurpose = true;
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
   return new Promise((resolve) => {
     let settled = false;
@@ -136,8 +140,8 @@ function stopChild(child) {
       } catch {
         /* already gone */
       }
-      finish();
-    }, 5000);
+      setTimeout(finish, 5000).unref();
+    }, 15000);
     child.once("exit", finish);
     try {
       child.kill("SIGTERM");
@@ -148,11 +152,62 @@ function stopChild(child) {
 }
 
 async function stopAll() {
+  for (const timer of pendingRestarts) clearTimeout(timer);
+  pendingRestarts.clear();
   const current = children.splice(0);
   await Promise.all(current.map(stopChild));
 }
 
+const remoteUrl = process.env.AUTOPILOT_REMOTE_URL?.trim().replace(/\/+$/, "") || null;
+const workerToken = process.env.AUTOPILOT_WORKER_TOKEN?.trim() || process.env.AUTOPILOT_API_TOKEN?.trim() || null;
+
+function startWeb(apiTarget) {
+  start({
+    name: "web",
+    args: [
+      path.join(root, "apps/web/node_modules/vite/bin/vite.js"),
+      "--port",
+      String(webPort),
+      "--strictPort",
+      "--host",
+      "127.0.0.1",
+    ],
+    cwd: path.join(root, "apps/web"),
+    env: { WEB_PORT: String(webPort), API_TARGET: apiTarget },
+  });
+}
+
+/** Workbench (and optionally a worker) against a control plane on another machine. */
+async function startRemote() {
+  const healthy = await waitForHealth(`${remoteUrl}/api/health`, 10000);
+  if (!healthy) console.error(`[dev] ${remoteUrl}/api/health did not answer; starting the workbench anyway`);
+  if (!process.env.AUTOPILOT_API_TOKEN) {
+    console.error("[dev] AUTOPILOT_API_TOKEN is not set; a remote control plane will refuse every request");
+  }
+  startWeb(remoteUrl);
+  if (process.env.AUTOPILOT_REMOTE_WORKER === "1") {
+    start({
+      name: "worker",
+      args: [path.join(root, "node_modules/tsx/dist/cli.mjs"), "workers/runtime-agent/src/index.ts"],
+      cwd: root,
+      env: {
+        CONTROL_URL: `${remoteUrl.replace(/^http/, "ws")}/api/worker`,
+        RUNTIME_ID: process.env.RUNTIME_ID ?? `rt_${os.hostname().split(".")[0].replace(/[^A-Za-z0-9_-]/g, "-")}`,
+        ...(workerToken && !process.env.RUNTIME_TOKEN ? { RUNTIME_TOKEN: workerToken } : {}),
+      },
+    });
+  }
+  console.log();
+  console.log("  Autopilot (remote control plane)");
+  console.log("  ---------------------");
+  console.log(`  workbench  http://127.0.0.1:${webPort}`);
+  console.log(`  api        ${remoteUrl}`);
+  console.log("");
+  return true;
+}
+
 async function startAll() {
+  if (remoteUrl) return startRemote();
   start({
     name: "api",
     args: [path.join(root, "node_modules/tsx/dist/cli.mjs"), "apps/api/src/server.ts"],
@@ -172,22 +227,13 @@ async function startAll() {
     name: "worker",
     args: [path.join(root, "node_modules/tsx/dist/cli.mjs"), "workers/runtime-agent/src/index.ts"],
     cwd: root,
-    env: { CONTROL_URL: `ws://127.0.0.1:${apiPort}/api/worker` },
+    env: {
+      CONTROL_URL: `ws://127.0.0.1:${apiPort}/api/worker`,
+      ...(workerToken && !process.env.RUNTIME_TOKEN ? { RUNTIME_TOKEN: workerToken } : {}),
+    },
   });
 
-  start({
-    name: "web",
-    args: [
-      path.join(root, "apps/web/node_modules/vite/bin/vite.js"),
-      "--port",
-      String(webPort),
-      "--strictPort",
-      "--host",
-      "127.0.0.1",
-    ],
-    cwd: path.join(root, "apps/web"),
-    env: { WEB_PORT: String(webPort), API_TARGET: `http://127.0.0.1:${apiPort}` },
-  });
+  startWeb(`http://127.0.0.1:${apiPort}`);
 
   console.log(`[dev] node: ${nodeBin}`);
   console.log();
@@ -207,6 +253,17 @@ const shutdown = () => {
 };
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
+process.on("SIGHUP", shutdown);
+
+// When the desktop shell or terminal that started us dies without signalling,
+// we are re-parented; stay and we keep a second API on the data directory.
+const parentPid = process.ppid;
+setInterval(() => {
+  if (!shuttingDown && process.ppid !== parentPid) {
+    console.error("[dev] parent process exited; stopping api, worker and web");
+    shutdown();
+  }
+}, 2000).unref();
 
 async function checkRestartRequest() {
   if (restarting || !existsSync(restartFile)) return;

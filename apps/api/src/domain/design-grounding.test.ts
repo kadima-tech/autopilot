@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import test from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { DesignArtifactSchema, type DesignArtifact, type DesignGrounding } from "@autopilot/contracts";
 import type { Db } from "../db";
-import { MIGRATIONS, SCHEMA } from "../db/schema";
 import { CommandService } from "./commands";
 import {
   attachGroundingToArtifact,
@@ -15,6 +13,7 @@ import {
   type DesignGroundingScreenCapture,
 } from "./design-grounding";
 import { EventStore } from "./store";
+import { openMemoryDb } from "../db/testing";
 
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -54,27 +53,6 @@ function fakeCapture(): DesignGroundingScreenCapture {
       await writeFile(outFile, Buffer.from(PNG, "base64"));
     },
   };
-}
-
-async function makeDb(): Promise<{ db: Db; client: PGlite }> {
-  const client = new PGlite();
-  await client.waitReady;
-  const db = {
-    rows: async <T>(sql: string, params: unknown[] = []) =>
-      (await client.query(sql, params as any[])).rows as T[],
-    one: async <T>(sql: string, params: unknown[] = []) => {
-      const rows = (await client.query(sql, params as any[])).rows as T[];
-      return rows[0] ?? null;
-    },
-    exec: async (sql: string) => {
-      await client.exec(sql);
-    },
-    tx: async <T>(fn: (inner: Db) => Promise<T>) => fn(db as Db),
-    close: async () => {},
-  } as Db;
-  await db.exec(SCHEMA);
-  for (const migration of MIGRATIONS) await db.exec(migration);
-  return { db, client };
 }
 
 async function seedProject(db: Db, options: { repo?: boolean; runtime?: boolean } = {}): Promise<void> {
@@ -122,8 +100,8 @@ function collector(db: Db, overrides: { capture?: DesignGroundingScreenCapture |
 }
 
 test("grounding assembly captures screenshots at a named commit with the component, token and convention inventory", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seedProject(db);
 
   const grounding = await collector(db).collect({
@@ -156,8 +134,8 @@ test("grounding assembly captures screenshots at a named commit with the compone
 });
 
 test("grounding is scoped to the feature and degrades to explicit missing evidence when nothing can be captured", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seedProject(db, { repo: false, runtime: false });
 
   const grounding = await collector(db).collect({
@@ -204,8 +182,8 @@ test("a named state without a route is reported missing instead of screenshotted
 });
 
 test("a capture failure marks the pass provisional with the exact route that failed", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seedProject(db);
 
   // Only /design fails; /projects still produces a PNG.
@@ -231,8 +209,8 @@ test("a capture failure marks the pass provisional with the exact route that fai
 });
 
 test("a stored pack is reused so every stage cites the same commit", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seedProject(db);
   await db.rows(
     `insert into design_reviews (id, project_id, design_for_task_id, title, brief, mode, status, stage, context)
@@ -260,8 +238,8 @@ test("a stored pack is reused so every stage cites the same commit", async (t) =
 });
 
 test("the artifact carries authoritative provenance, screenshots and reuse/change/add and validates", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seedProject(db);
   const grounding = await collector(db).collect({
     projectId: "proj_1",
@@ -327,8 +305,8 @@ test("the artifact carries authoritative provenance, screenshots and reuse/chang
 });
 
 test("a proposal cannot claim an uninventoried component or add a pattern without justification", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seedProject(db);
   const grounding = await collector(db).collect({
     projectId: "proj_1",
@@ -410,8 +388,8 @@ test("a proposal cannot claim an uninventoried component or add a pattern withou
 });
 
 test("starting a design ticket stores the pack on the review and emits a current-state artifact", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seedProject(db);
   await db.rows(
     `insert into project_tasks (id, project_id, title, objective, status, sort_order)
@@ -451,8 +429,8 @@ test("starting a design ticket stores the pack on the review and emits a current
 });
 
 test("the design worker objective carries the grounding pack and its usage contract", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seedProject(db);
   await db.rows(
     `insert into project_tasks (id, project_id, title, objective, status, sort_order)
@@ -493,8 +471,8 @@ test("the design worker objective carries the grounding pack and its usage contr
 });
 
 test("a pass with no collector writes a provisional pack onto the review", async (t) => {
-  const { db, client } = await makeDb();
-  t.after(async () => client.close());
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
   await seedProject(db, { repo: false, runtime: false });
   await db.rows(
     `insert into design_reviews (id, project_id, design_for_task_id, title, brief, mode, status, stage, context)

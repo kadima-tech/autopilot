@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
+import { bootSchema } from "../db";
 import { MIGRATIONS, SCHEMA, splitSchema } from "../db/schema";
 
 /**
@@ -11,12 +12,6 @@ import { MIGRATIONS, SCHEMA, splitSchema } from "../db/schema";
  * that references such a column — an index, especially — must therefore run
  * after the ALTERs, or boot dies with `column "…" does not exist`.
  */
-async function boot(db: PGlite): Promise<void> {
-  const schema = splitSchema(SCHEMA);
-  await db.exec(schema.tables);
-  for (const migration of MIGRATIONS) await db.exec(migration);
-  if (schema.indexes) await db.exec(schema.indexes);
-}
 
 /**
  * Every column only a migration can add, per table.
@@ -106,7 +101,7 @@ test("boots on a database created before newer columns existed", async () => {
     insert into repos (id, project_id, name, mirror_path) values ('r1', 'p1', 'old', '/tmp/x.git');
   `);
 
-  await assert.doesNotReject(() => boot(db), "boot must not fail on a pre-migration database");
+  await assert.doesNotReject(() => bootSchema(db), "boot must not fail on a pre-migration database");
 
   const columns = await db.query<{ column_name: string }>(
     `select column_name from information_schema.columns where table_name = 'repos'`,
@@ -129,8 +124,8 @@ test("boots twice, because every statement is idempotent", async () => {
   const db = new PGlite();
   await db.waitReady;
 
-  await boot(db);
-  await assert.doesNotReject(() => boot(db), "a second boot must be a no-op, not an error");
+  await bootSchema(db);
+  await assert.doesNotReject(() => bootSchema(db), "a second boot must be a no-op, not an error");
 
   await db.close();
 });
@@ -168,7 +163,7 @@ test("adds global capture to an existing project_notes table", async () => {
     );
   `);
 
-  await assert.doesNotReject(() => boot(db), "old notes databases must migrate instead of failing boot");
+  await assert.doesNotReject(() => bootSchema(db), "old notes databases must migrate instead of failing boot");
 
   const columns = await db.query<{ column_name: string }>(
     `select column_name from information_schema.columns where table_name = 'project_notes'`,
@@ -212,7 +207,7 @@ test("boots on a database that predates every migrated column", async () => {
 
   const old = preMigrationSql();
   await assert.doesNotReject(() => db.exec(old), "the pre-migration schema itself must be valid");
-  await assert.doesNotReject(() => boot(db), "boot must add the columns before the indexes that use them");
+  await assert.doesNotReject(() => bootSchema(db), "boot must add the columns before the indexes that use them");
 
   const columns = await db.query<{ table_name: string; column_name: string }>(
     `select table_name, column_name from information_schema.columns`,

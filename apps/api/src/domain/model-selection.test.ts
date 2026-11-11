@@ -6,7 +6,6 @@ import {
   catalogsFromRuntimes,
   defaultModelFor,
   mergeModelCatalogWithLastKnown,
-  modelAlternativesText,
   safeModelCatalog,
   validateModelChoice,
 } from "./model-selection";
@@ -62,7 +61,6 @@ test("a removed model is rejected with the live alternatives", () => {
   assert.equal(result.ok, false);
   assert.match(result.ok ? "" : result.error, /currently reports/);
   assert.match(result.ok ? "" : result.error, /sonnet, opus/);
-  assert.equal(modelAlternativesText(catalog()), "sonnet, opus");
 });
 
 test("an unavailable catalog leaves a saved choice unverified instead of rejecting it", () => {

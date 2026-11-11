@@ -890,6 +890,72 @@ body.resizing * {
 .conn[data-state="live"] .dot { background: var(--green); }
 .conn[data-state="reconnecting"] .dot { background: var(--amber); }
 
+/* Quiet, always-present status bar actions (bug report). */
+.statusbar-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 5px;
+  color: var(--faint);
+  font-size: 11px;
+  transition: background 120ms ease, color 120ms ease;
+}
+.statusbar-action:hover { background: var(--panel-3); color: var(--text); }
+.statusbar-action:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.statusbar-action:disabled { cursor: default; color: var(--faint); background: none; }
+
+/* Bug report dialog. Hidden (not unmounted) while a screenshot is taken. */
+.bug-report-overlay[data-hidden="true"] { visibility: hidden; }
+.bug-report .modal-body { max-height: 70vh; overflow-y: auto; }
+.bug-report textarea { resize: vertical; min-height: 96px; line-height: 1.45; }
+.bug-report-head { display: inline-flex; align-items: center; gap: 7px; }
+.bug-report-head svg { color: var(--red); }
+.bug-report-shot { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; }
+.bug-report-shot .update-toggle .hint { margin-left: 2px; }
+.bug-report-shot-actions { display: flex; gap: 6px; }
+.bug-report-preview {
+  display: block;
+  max-width: 100%;
+  max-height: 220px;
+  object-fit: contain;
+  object-position: left top;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  transition: opacity 120ms ease;
+}
+.bug-report-preview[data-excluded="true"] { opacity: 0.35; }
+.bug-report-details summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--dim);
+}
+.bug-report-details summary:hover { color: var(--text); }
+.bug-report-context {
+  margin: 8px 0 0;
+  max-height: 260px;
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.bug-report-done { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.bug-report-done svg { color: var(--green); flex: none; }
+.bug-report-warning { color: var(--amber); }
+.bug-report .modal-foot { align-items: center; }
+
 /* Modal */
 
 .overlay {
@@ -4710,3 +4776,9 @@ a.pr-link:hover { text-decoration: underline; }
 .design-agent-choice .model-picker .model-picker-field { flex-direction: row; align-items: center; }
 .design-agent-choice .model-picker .model-picker-field > span { font-size: 10px; color: var(--faint); }
 .design-agent-choice .model-picker select { width: auto; max-width: 150px; font-size: 10px; padding: 2px 5px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; }
+
+/* Native surface hand-off (desktop shell) */
+.native-surface-notice { display: grid; place-items: center; min-height: 0; padding: 32px; }
+.native-surface-notice > div { max-width: 460px; }
+.native-surface-title { font-size: 15px; font-weight: 600; padding: 0 14px 6px; }
+.native-surface-actions { display: flex; gap: 8px; padding: 6px 14px; }

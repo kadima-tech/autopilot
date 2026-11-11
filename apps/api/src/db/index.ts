@@ -27,7 +27,7 @@ function serialize<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-function attachHelpers(base: Omit<Db, "one">): Db {
+export function attachHelpers(base: Omit<Db, "one">): Db {
   return {
     ...base,
     one: async <T>(sql: string, params: unknown[] = []) => {
@@ -49,24 +49,41 @@ export async function acquireDataDirLock(dir: string): Promise<() => Promise<voi
   const lockPath = path.join(dir, "autopilot.lock");
   await mkdir(dir, { recursive: true });
 
-  try {
-    const existing = await readFile(lockPath, "utf8");
-    const pid = Number(existing.trim().split(/\s+/)[0]);
+  // Exclusive create, so two processes starting together cannot both read a
+  // stale lock and both take it.
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await writeFile(lockPath, `${process.pid} ${new Date().toISOString()}\n`, { encoding: "utf8", flag: "wx" });
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST" || attempt > 0) {
+        if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+          throw new Error(`Another Autopilot process took ${lockPath} while this one was starting.`);
+        }
+        throw err;
+      }
+    }
+    let pid = Number.NaN;
+    try {
+      pid = Number((await readFile(lockPath, "utf8")).trim().split(/\s+/)[0]);
+    } catch {
+      /* unreadable: treat as stale */
+    }
     if (Number.isFinite(pid) && pid > 0 && pid !== process.pid && isProcessAlive(pid)) {
       throw new Error(
         `Another Autopilot process (pid ${pid}) is already using ${dir}. ` +
           "Two processes over one database corrupt it — stop the other one first.",
       );
     }
-  } catch (err) {
-    if (!(err instanceof Error) || !err.message.includes("is already using")) {
-      /* no lock, or an unreadable one: take it */
-    } else {
-      throw err;
-    }
+    await unlink(lockPath).catch(() => undefined);
   }
-
-  await writeFile(lockPath, `${process.pid} ${new Date().toISOString()}\n`, "utf8");
+  // A racer that judged the same stale lock may have removed ours; whoever's pid
+  // is in the file after the dust settles owns the directory.
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  const owner = Number((await readFile(lockPath, "utf8").catch(() => "")).trim().split(/\s+/)[0]);
+  if (owner !== process.pid) {
+    throw new Error(`Another Autopilot process took ${lockPath} while this one was starting.`);
+  }
   return async () => {
     try {
       const current = await readFile(lockPath, "utf8");
@@ -85,6 +102,24 @@ function isProcessAlive(pid: number): boolean {
     // EPERM means it exists but belongs to someone else; ESRCH means it is gone.
     return (err as NodeJS.ErrnoException).code === "EPERM";
   }
+}
+
+/**
+ * Tables first, then column migrations, then indexes: an index may reference a
+ * column only a migration can add.
+ */
+export async function bootSchema(db: { exec(sql: string): Promise<unknown> }): Promise<void> {
+  const schema = splitSchema(SCHEMA);
+  // These lines are the difference between "it aborted" and knowing which phase.
+  if (process.env.AUTOPILOT_DB_LOG) console.error("[db] applying tables");
+  await db.exec(schema.tables);
+  if (process.env.AUTOPILOT_DB_LOG) console.error(`[db] applying ${MIGRATIONS.length} migration(s)`);
+  for (const migration of MIGRATIONS) await db.exec(migration);
+  if (schema.indexes) {
+    if (process.env.AUTOPILOT_DB_LOG) console.error("[db] applying indexes");
+    await db.exec(schema.indexes);
+  }
+  if (process.env.AUTOPILOT_DB_LOG) console.error("[db] schema ready");
 }
 
 async function openPglite(dataDir: string): Promise<Db> {
@@ -151,19 +186,7 @@ async function openPglite(dataDir: string): Promise<Db> {
     },
   });
 
-  // Tables first, then column migrations, then indexes: an index may reference a
-  // column only a migration can add.
-  const schema = splitSchema(SCHEMA);
-  // These lines are the difference between "it aborted" and knowing which phase.
-  if (process.env.AUTOPILOT_DB_LOG) console.error("[db] applying tables");
-  await db.exec(schema.tables);
-  if (process.env.AUTOPILOT_DB_LOG) console.error(`[db] applying ${MIGRATIONS.length} migration(s)`);
-  for (const migration of MIGRATIONS) await db.exec(migration);
-  if (schema.indexes) {
-    if (process.env.AUTOPILOT_DB_LOG) console.error("[db] applying indexes");
-    await db.exec(schema.indexes);
-  }
-  if (process.env.AUTOPILOT_DB_LOG) console.error("[db] schema ready");
+  await bootSchema(db);
   return db;
 }
 
@@ -205,19 +228,7 @@ async function openPg(url: string): Promise<Db> {
     },
   });
 
-  // Tables first, then column migrations, then indexes: an index may reference a
-  // column only a migration can add.
-  const schema = splitSchema(SCHEMA);
-  // These lines are the difference between "it aborted" and knowing which phase.
-  if (process.env.AUTOPILOT_DB_LOG) console.error("[db] applying tables");
-  await db.exec(schema.tables);
-  if (process.env.AUTOPILOT_DB_LOG) console.error(`[db] applying ${MIGRATIONS.length} migration(s)`);
-  for (const migration of MIGRATIONS) await db.exec(migration);
-  if (schema.indexes) {
-    if (process.env.AUTOPILOT_DB_LOG) console.error("[db] applying indexes");
-    await db.exec(schema.indexes);
-  }
-  if (process.env.AUTOPILOT_DB_LOG) console.error("[db] schema ready");
+  await bootSchema(db);
   return db;
 }
 

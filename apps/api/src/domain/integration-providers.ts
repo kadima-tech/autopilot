@@ -23,7 +23,3 @@ export function integrationDriver(provider: string): ProjectIntegrationDriver | 
 export function integrationProviders(): ProjectIntegrationProvider[] {
   return Array.from(drivers.keys()) as ProjectIntegrationProvider[];
 }
-
-export function integrationProviderLabel(provider: string): string {
-  return drivers.get(provider)?.label ?? provider;
-}
