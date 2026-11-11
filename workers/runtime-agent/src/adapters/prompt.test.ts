@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import { AUTOPILOT_RULES, CONFLICT_FIX_RULES, buildPrompt, buildSystemPrompt, buildTaskPrompt } from "./prompt";
+import { buildPrompt as buildCombinedPrompt } from "./shared";
+import type { AdapterContext } from "./types";
 
 const task = { title: "Add retries", objective: "Retry transient failures.", risk: "low" };
 
@@ -118,4 +121,68 @@ test("breakout prompts carry the focused problem and the narrower tool contract"
   assert.doesNotMatch(prompt, /autopilot planning plan/);
   assert.doesNotMatch(prompt, /autopilot planning refine/);
   assert.doesNotMatch(prompt, /autopilot pr open/);
+});
+
+// Captured before the prompt text moved to contracts; regenerate only for an intended change.
+const goldenFile = new URL("./prompt.golden.json", import.meta.url);
+const pinnedDesign = {
+  reviewId: "dreview_1",
+  versionId: "dver_spec",
+  version: 2,
+  title: "Checkout review spec",
+  mode: "annotated-spec" as const,
+  format: "markdown" as const,
+  path: "/tmp/worktree/.autopilot/design/dreview_1/dver_spec-v2.md",
+};
+const workspace = {
+  runId: "run_golden",
+  worktree: "/tmp/worktree",
+  branch: "autopilot/run-1",
+  baseBranch: "develop",
+  workstreamBranch: "autopilot/ws-1",
+  model: "test/model",
+  profile: null,
+};
+const goldenCases: Record<string, Partial<AdapterContext>> = {
+  "task.minimal": { task },
+  "task.empty-objective": { task: { ...task, objective: "" } },
+  "task.tools": { ...workspace, task, tools },
+  "task.tools-without-review-remote": { ...workspace, task, tools: { ...tools, openChangeUrl: null } },
+  "task.no-tools": { ...workspace, task, tools: null },
+  "task.pinned-design": { ...workspace, task: { ...task, design: pinnedDesign }, tools },
+  "conflict-fix.minimal": { task, conflictFix: true },
+  "conflict-fix.tools": { ...workspace, task: { title: "Resolve conflict", objective: "Merge develop.", risk: "low" }, tools, conflictFix: true },
+  planning: { ...workspace, purpose: "planning", task: { title: "Project manager", objective: "Plan the next release.", risk: "low" }, tools },
+  breakout: {
+    ...workspace,
+    purpose: "breakout",
+    task: { title: "Breakout: Pricing model", objective: "Problem: decide usage pricing.\nLinked PM thread: Project manager", risk: "low" },
+    tools,
+  },
+  design: { ...workspace, purpose: "design", task: { title: "Design checkout", objective: "Explore three directions", risk: "low" }, tools },
+  "design.conflict-flag-ignored": { purpose: "design", task: { title: "Design checkout", objective: "", risk: "low" }, conflictFix: true },
+};
+
+function renderGolden(): Record<string, { system: string; task: string; combined: string }> {
+  return Object.fromEntries(
+    Object.entries(goldenCases).map(([name, partial]) => {
+      const ctx = partial as AdapterContext;
+      return [name, { system: buildSystemPrompt(ctx), task: buildTaskPrompt(ctx), combined: buildCombinedPrompt(ctx) }];
+    }),
+  );
+}
+
+test("every purpose renders byte-identical system, task and combined prompts", () => {
+  const rendered = renderGolden();
+  if (process.env.UPDATE_PROMPT_GOLDEN === "1") {
+    writeFileSync(goldenFile, `${JSON.stringify(rendered, null, 2)}\n`);
+    return;
+  }
+  const golden = JSON.parse(readFileSync(goldenFile, "utf8")) as typeof rendered;
+  assert.deepEqual(Object.keys(rendered).sort(), Object.keys(golden).sort());
+  for (const [name, expected] of Object.entries(golden)) {
+    for (const channel of ["system", "task", "combined"] as const) {
+      assert.equal(rendered[name]![channel], expected[channel], `${name}.${channel} changed`);
+    }
+  }
 });
