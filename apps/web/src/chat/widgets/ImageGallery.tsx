@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { attachmentUrl } from "../lib/api";
-import { ImagePreview, type PreviewImage } from "./ImagePreview";
+import { attachmentUrl } from "../../lib/api";
+import { ImagePreview, type PreviewImage } from "../../components/ImagePreview";
 
 /** An attachment reference plus the optional caption an agent gave it. */
 export type GalleryImage = PreviewImage;
