@@ -7,7 +7,8 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./command-payload": "./src/command-payload.ts"
+    "./command-payload": "./src/command-payload.ts",
+    "./prompt-parts": "./src/prompt-parts.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit"

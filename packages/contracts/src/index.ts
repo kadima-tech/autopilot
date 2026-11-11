@@ -3262,3 +3262,5 @@ export * from "./design-review";
 export * from "./mcp";
 
 export * from "./bug-report";
+
+export * from "./prompt-parts";

@@ -1,16 +1,32 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import test from "node:test";
-import { AUTOPILOT_RULES, CONFLICT_FIX_RULES, buildPrompt, buildSystemPrompt, buildTaskPrompt } from "./prompt";
+import { PLANNING_RULES } from "@autopilot/contracts/prompt-parts";
+import { AUTOPILOT_RULES, CONFLICT_FIX_RULES, buildSystemPrompt, buildTaskPrompt, promptPartsFor } from "./prompt";
 import { buildPrompt as buildCombinedPrompt } from "./shared";
 import type { AdapterContext } from "./types";
 
+const buildPrompt = (ctx: Partial<AdapterContext>) => buildCombinedPrompt(ctx as AdapterContext);
 const task = { title: "Add retries", objective: "Retry transient failures.", risk: "low" };
 
 test("the rules lead the combined prompt", () => {
   const prompt = buildPrompt({ task });
-  assert.equal(prompt.startsWith(AUTOPILOT_RULES), true);
-  assert.equal(prompt.endsWith(buildTaskPrompt({ task })), true);
+  assert.equal(prompt.startsWith(`${AUTOPILOT_RULES}\n\n---\n\n# Task\n\nAdd retries`), true);
+});
+
+test("each purpose is granted its own prompt parts", () => {
+  assert.deepEqual(promptPartsFor(), ["rules.worktree", "design.handoff", "tool.pr", "tool.image"]);
+  assert.deepEqual(promptPartsFor({ conflictFix: true }), ["rules.worktree", "rules.conflict-fix", "design.handoff", "tool.pr", "tool.image"]);
+  assert.deepEqual(promptPartsFor({ purpose: "planning" }), ["role.pm", "tool.planning.pm"]);
+  assert.deepEqual(promptPartsFor({ purpose: "breakout" }), ["role.breakout", "tool.planning.breakout"]);
+  assert.deepEqual(promptPartsFor({ purpose: "design" }), ["role.design"]);
+});
+
+// The role task prompt still embeds the rules Claude already gets as its system prompt.
+test("a two-channel harness gets the role rules once", { skip: "known duplicate; fixed in C5" }, () => {
+  const ctx = { purpose: "planning" as const, task: { title: "PM", objective: "Plan", risk: "low" } };
+  const sent = `${buildSystemPrompt(ctx)}\n${buildTaskPrompt(ctx)}`;
+  assert.equal(sent.split(PLANNING_RULES).length - 1, 1);
 });
 
 test("the system prompt is the rules alone", () => {

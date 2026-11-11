@@ -3,7 +3,6 @@ import { execFile } from "node:child_process";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { composeAgentPrompt } from "@autopilot/contracts";
 import { appendLineChunk, appendTail } from "../buffers";
 import { openshellEnabled, runHarnessInOpenShell } from "../openshell";
 import type { AdapterContext, AdapterResult } from "./types";
@@ -408,41 +407,14 @@ export async function finalizeRun(
 
 /**
  * Two layers, deliberately:
- *  1. the run rules (./prompt) — workspace boundaries and what the platform owns;
+ *  1. the run rules (@autopilot/contracts/prompt-parts) — workspace boundaries and what the platform owns;
  *  2. the pull-request contract (packages/contracts) — the lifecycle an agent
  *     has to satisfy, including the `autopilot pr open` hand-off.
  * The rules come first, and claude.ts still sends them as a real system prompt;
  * harnesses with a single message channel get both in one string.
  */
 export { AUTOPILOT_RULES, buildSystemPrompt, buildTaskPrompt, IMAGE_TOOL_PROMPT } from "./prompt";
-import { AUTOPILOT_RULES, CONFLICT_FIX_RULES, IMAGE_TOOL_PROMPT, buildPlanningPrompt, buildBreakoutPrompt, buildDesignPrompt } from "./prompt";
-
-export function buildPrompt(ctx: AdapterContext): string {
-  if (ctx.purpose === "design") return buildDesignPrompt(ctx);
-  if (ctx.purpose === "breakout") return buildBreakoutPrompt(ctx);
-  if (ctx.purpose === "planning") return buildPlanningPrompt(ctx);
-  return [
-    AUTOPILOT_RULES,
-    "",
-    "---",
-    "",
-    composeAgentPrompt({
-      title: ctx.task.title,
-      objective: ctx.task.objective,
-      worktree: ctx.worktree,
-      branch: ctx.branch,
-      baseBranch: ctx.baseBranch,
-      workstreamBranch: ctx.workstreamBranch,
-      design: ctx.task.design ?? null,
-    }),
-    // The exception comes after the portable PR contract so it is the last word
-    // on this run's narrower git permission.
-    ...(ctx.conflictFix ? ["", CONFLICT_FIX_RULES] : []),
-    // The pull-request contract above covers `autopilot pr open`; this adds the
-    // screenshot hand-off that is available on every run, including local repos.
-    ...(ctx.tools?.imageUrl ? ["", IMAGE_TOOL_PROMPT] : []),
-  ].join("\n");
-}
+export { buildCombinedPrompt as buildPrompt } from "./prompt";
 
 /** Settings come from the profile; adapters read them with sane fallbacks. */
 export function setting(ctx: AdapterContext, key: string): string | undefined {
