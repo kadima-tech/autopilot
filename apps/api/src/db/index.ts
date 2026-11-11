@@ -49,24 +49,41 @@ export async function acquireDataDirLock(dir: string): Promise<() => Promise<voi
   const lockPath = path.join(dir, "autopilot.lock");
   await mkdir(dir, { recursive: true });
 
-  try {
-    const existing = await readFile(lockPath, "utf8");
-    const pid = Number(existing.trim().split(/\s+/)[0]);
+  // Exclusive create, so two processes starting together cannot both read a
+  // stale lock and both take it.
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await writeFile(lockPath, `${process.pid} ${new Date().toISOString()}\n`, { encoding: "utf8", flag: "wx" });
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST" || attempt > 0) {
+        if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+          throw new Error(`Another Autopilot process took ${lockPath} while this one was starting.`);
+        }
+        throw err;
+      }
+    }
+    let pid = Number.NaN;
+    try {
+      pid = Number((await readFile(lockPath, "utf8")).trim().split(/\s+/)[0]);
+    } catch {
+      /* unreadable: treat as stale */
+    }
     if (Number.isFinite(pid) && pid > 0 && pid !== process.pid && isProcessAlive(pid)) {
       throw new Error(
         `Another Autopilot process (pid ${pid}) is already using ${dir}. ` +
           "Two processes over one database corrupt it — stop the other one first.",
       );
     }
-  } catch (err) {
-    if (!(err instanceof Error) || !err.message.includes("is already using")) {
-      /* no lock, or an unreadable one: take it */
-    } else {
-      throw err;
-    }
+    await unlink(lockPath).catch(() => undefined);
   }
-
-  await writeFile(lockPath, `${process.pid} ${new Date().toISOString()}\n`, "utf8");
+  // A racer that judged the same stale lock may have removed ours; whoever's pid
+  // is in the file after the dust settles owns the directory.
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  const owner = Number((await readFile(lockPath, "utf8").catch(() => "")).trim().split(/\s+/)[0]);
+  if (owner !== process.pid) {
+    throw new Error(`Another Autopilot process took ${lockPath} while this one was starting.`);
+  }
   return async () => {
     try {
       const current = await readFile(lockPath, "utf8");
