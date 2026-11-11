@@ -253,6 +253,17 @@ const shutdown = () => {
 };
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
+process.on("SIGHUP", shutdown);
+
+// When the desktop shell or terminal that started us dies without signalling,
+// we are re-parented; stay and we keep a second API on the data directory.
+const parentPid = process.ppid;
+setInterval(() => {
+  if (!shuttingDown && process.ppid !== parentPid) {
+    console.error("[dev] parent process exited; stopping api, worker and web");
+    shutdown();
+  }
+}, 2000).unref();
 
 async function checkRestartRequest() {
   if (restarting || !existsSync(restartFile)) return;
