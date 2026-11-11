@@ -5,34 +5,35 @@
 //! on the UI thread through `WeakEntity::update`. Writes are `/api/commands`
 //! calls; their effect arrives through the stream, never optimistically.
 
+mod chrome;
+
 use crate::chat_source::WorkstreamChatSource;
 use crate::ipc::{self, ShellInput};
+use crate::shell::Connection;
 use crate::widgets;
 use autopilot_chat::{chat_view, ChatView, WidgetRegistry};
 use autopilot_shared::actions::{self, ActionContext, ActionKind, Command};
 use autopilot_shared::api::{
-    ApiClient, ApiResult, ChangeRequest, Diff, Project, Provider, Snapshot, StoredEvent, Workstream,
+    ApiClient, ApiResult, ChangeRequest, Diff, Harness, Project, Provider, Runtime, Snapshot,
+    StoredEvent, Workstream,
 };
-use autopilot_shared::present::{self, parse_patch, DiffLineKind, ParsedDiff};
+use autopilot_shared::present::{self, parse_patch, DiffLineKind, ParsedDiff, ProjectScope};
 use autopilot_shared::stream::{self, LiveStream, LiveUpdate, StreamMessage};
 use autopilot_shared::surface::{
     Implementation, Route, Screen, ShellToSurface, SurfaceToShell, ViewState, TEST_INPUT_ENV,
 };
-use autopilot_ui::list::{self, SelectNext, SelectPrevious};
+use autopilot_ui::list::{SelectNext, SelectPrevious};
 use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, theme, MONO_FONT, UI_FONT};
-use autopilot_ui::{
-    harness, mono, Banner, Button, ButtonVariant, Count, CountTone, DotTone, EmptyNote, Panel,
-    Pill, SelectableList, StatusDot, Tabs, Tag,
-};
+use autopilot_ui::{harness, mono, Banner, Button, ButtonVariant, EmptyNote, Pill, Tabs};
 use futures::channel::mpsc::{unbounded, UnboundedSender};
 use futures::StreamExt;
 use gpui::{
     actions, div, prelude::*, px, uniform_list, AnyElement, App, ClickEvent, Context, Entity,
-    FocusHandle, FontWeight, ScrollStrategy, UniformListScrollHandle, Window,
+    FocusHandle, FontWeight, UniformListScrollHandle, Window,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -40,10 +41,17 @@ use std::time::Duration;
 
 actions!(
     engineering,
-    [ShowActivity, ShowChanges, OpenInWeb, FocusList]
+    [
+        ShowActivity,
+        ShowChanges,
+        OpenInWeb,
+        FocusList,
+        ShowEngineering,
+        ShowPlanning,
+        ShowProjects
+    ]
 );
 
-const ROW_HEIGHT: f32 = 60.0;
 const DIFF_ROW_HEIGHT: f32 = 19.0;
 
 pub struct Options {
@@ -60,13 +68,6 @@ pub struct Options {
 enum Tab {
     Activity,
     Changes,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Connection {
-    Connecting,
-    Live,
-    Reconnecting(String),
 }
 
 enum DiffState {
@@ -126,6 +127,22 @@ pub struct EngineeringView {
     state_path: Option<PathBuf>,
     workstreams: Vec<Workstream>,
     projects: HashMap<String, Project>,
+    /// Projects in the web's tab order.
+    project_order: Vec<Project>,
+    runtimes: Vec<Runtime>,
+    harnesses: Vec<Harness>,
+    /// The archive, loaded the first time its group opens.
+    archived: Option<Vec<Workstream>>,
+    archived_loading: bool,
+    scope: ProjectScope,
+    /// Sidebar sections the user opened or closed (`shell::nav::is_open`).
+    groups: BTreeMap<String, bool>,
+    /// The sidebar row j/k last moved to (a workstream can have several).
+    row_cursor: Option<usize>,
+    /// The highest event seq seen, as the web's status bar shows it.
+    cursor: i64,
+    /// A transient status-bar note, such as a hand-off to the web.
+    note: Option<String>,
     providers: Vec<Provider>,
     registry: Rc<WidgetRegistry>,
     loaded: bool,
@@ -136,7 +153,6 @@ pub struct EngineeringView {
     tab: Tab,
     connection: Connection,
     focus: FocusHandle,
-    list_scroll: UniformListScrollHandle,
     diff_scroll: UniformListScrollHandle,
     inbound: UnboundedSender<Inbound>,
     stream: Option<LiveStream>,
@@ -201,6 +217,20 @@ impl EngineeringView {
             state_path: options.state,
             workstreams: Vec::new(),
             projects: HashMap::new(),
+            project_order: Vec::new(),
+            runtimes: Vec::new(),
+            harnesses: Vec::new(),
+            archived: None,
+            archived_loading: false,
+            scope: saved
+                .project_id
+                .clone()
+                .map(ProjectScope::Project)
+                .unwrap_or_default(),
+            groups: saved.groups.clone(),
+            row_cursor: None,
+            cursor: 0,
+            note: None,
             providers: Vec::new(),
             registry: widgets::registry(),
             loaded: false,
@@ -215,13 +245,16 @@ impl EngineeringView {
             },
             connection: Connection::Connecting,
             focus,
-            list_scroll: UniformListScrollHandle::new(),
             diff_scroll: UniformListScrollHandle::new(),
             inbound,
             stream: None,
         };
         view.load_snapshot(cx);
         view.load_providers(cx);
+        view.poll_machines(cx);
+        if view.group_open(present::GroupKey::Archived.key()) {
+            view.load_archived(cx);
+        }
         view
     }
 
@@ -405,6 +438,7 @@ impl EngineeringView {
                 }
                 Err(error) => {
                     this.load_error = Some(error.to_string());
+                    this.connection = Connection::Offline(error.to_string());
                     // Retry: the shell can launch the view before the API is up.
                     cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(Duration::from_secs(2)).await;
@@ -429,6 +463,12 @@ impl EngineeringView {
     fn apply_snapshot(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
         self.loaded = true;
         self.load_error = None;
+        if matches!(self.connection, Connection::Offline(_)) {
+            self.connection = Connection::Connecting;
+        }
+        self.cursor = self.cursor.max(snapshot.cursor);
+        self.runtimes = snapshot.runtimes;
+        self.project_order = snapshot.projects.clone();
         self.projects = snapshot
             .projects
             .into_iter()
@@ -461,6 +501,15 @@ impl EngineeringView {
     /// stays (marked archived) so it can be restored from the detail.
     fn upsert(&mut self, workstream: Workstream, cx: &mut Context<Self>) {
         let selected = self.selected.as_deref() == Some(workstream.id.as_str());
+        let archive_changed = self
+            .workstreams
+            .iter()
+            .chain(self.archived.iter().flatten())
+            .find(|ws| ws.id == workstream.id)
+            .is_none_or(|ws| ws.archived != workstream.archived);
+        if archive_changed && self.archived.is_some() {
+            self.load_archived(cx);
+        }
         if workstream.archived && !selected {
             self.workstreams.retain(|ws| ws.id != workstream.id);
             return;
@@ -508,9 +557,6 @@ impl EngineeringView {
         if self.selected.as_deref() == Some(id.as_str()) {
             return;
         }
-        if let Some(ix) = self.workstreams.iter().position(|ws| ws.id == id) {
-            self.list_scroll.scroll_to_item(ix, ScrollStrategy::Top);
-        }
         self.workstreams.retain(|ws| !ws.archived || ws.id == id);
         self.selected = Some(id.clone());
         let workstream = self
@@ -539,6 +585,8 @@ impl EngineeringView {
             return;
         };
         let state = ViewState {
+            project_id: self.scope.project_id().map(str::to_owned),
+            groups: self.groups.clone(),
             workstream_id: self.selected.clone(),
             tab: Some(
                 match self.tab {
@@ -586,6 +634,7 @@ impl EngineeringView {
     }
 
     fn apply_event(&mut self, event: StoredEvent, cx: &mut Context<Self>) {
+        self.cursor = self.cursor.max(event.seq);
         let tab = self.tab;
         let Some(detail) = self.detail.as_mut() else {
             return;
@@ -662,17 +711,6 @@ impl EngineeringView {
     /* Actions                                                           */
     /* ---------------------------------------------------------------- */
 
-    fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let current = self
-            .selected
-            .as_ref()
-            .and_then(|id| self.workstreams.iter().position(|ws| &ws.id == id));
-        if let Some(next) = list::step(current, delta, self.workstreams.len()) {
-            let id = self.workstreams[next].id.clone();
-            self.select(id, cx);
-        }
-    }
-
     fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
         self.move_selection(1, cx);
     }
@@ -732,158 +770,6 @@ impl EngineeringView {
     /* ---------------------------------------------------------------- */
     /* Rendering                                                         */
     /* ---------------------------------------------------------------- */
-
-    fn render_list_row(&self, ix: usize) -> AnyElement {
-        let ws = &self.workstreams[ix];
-        let now = present::now_seconds();
-        let project = self
-            .projects
-            .get(&ws.project_id)
-            .map(|project| project.name.clone())
-            .unwrap_or_else(|| "—".to_owned());
-
-        let mut meta = div()
-            .flex()
-            .gap(px(5.))
-            .text_size(px(11.))
-            .text_color(color(theme().base.faint))
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .child(project)
-            .child("·")
-            .child(ws.model_label().unwrap_or_else(|| "—".to_owned()))
-            .child("·")
-            .child(present::relative_time(&ws.updated_at, now));
-        if ws.stats.files_changed > 0 {
-            meta = meta
-                .child("·")
-                .child(format!("{} files", ws.stats.files_changed))
-                .child(
-                    div()
-                        .text_color(color(theme().base.green))
-                        .child(format!("+{}", ws.stats.additions)),
-                )
-                .child(
-                    div()
-                        .text_color(color(theme().base.red))
-                        .child(format!("−{}", ws.stats.deletions)),
-                );
-        }
-
-        div()
-            .flex_1()
-            .min_w_0()
-            .px(px(12.))
-            .py(px(8.))
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(7.))
-                    .child(Pill::new(
-                        ws.status.clone(),
-                        present::status_label(&ws.status).to_owned(),
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_size(px(13.))
-                            .child(ws.title.clone()),
-                    )
-                    .when(ws.source.as_deref() == Some("conductor"), |row| {
-                        row.child(Tag::new("conductor"))
-                    })
-                    .when(!ws.attentions.is_empty(), |row| {
-                        row.child(Count::new(ws.attentions.len()).tone(CountTone::Warning))
-                    }),
-            )
-            .child(meta)
-            .into_any_element()
-    }
-
-    fn render_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let count = self.workstreams.len();
-        let (dot, label) = match &self.connection {
-            Connection::Live => (DotTone::Live, "live"),
-            Connection::Connecting => (DotTone::Idle, "connecting"),
-            Connection::Reconnecting(_) => (DotTone::Warning, "reconnecting"),
-        };
-        let body: AnyElement = if !self.loaded {
-            EmptyNote::new(match &self.load_error {
-                Some(error) => format!("Waiting for the control plane…\n{error}"),
-                None => "Loading workstreams…".to_owned(),
-            })
-            .into_any_element()
-        } else if count == 0 {
-            EmptyNote::new(
-                "No workstreams yet.\nCreate one from the web workbench (⌘N).".to_owned(),
-            )
-            .into_any_element()
-        } else {
-            let selected = self
-                .selected
-                .as_ref()
-                .and_then(|id| self.workstreams.iter().position(|ws| &ws.id == id));
-            SelectableList::new(
-                "workstreams",
-                count,
-                cx.processor(|this, ix: usize, _window, _cx| this.render_list_row(ix)),
-            )
-            .row_height(px(ROW_HEIGHT))
-            .selected(selected)
-            .track_scroll(self.list_scroll.clone())
-            .on_select(cx.listener(|this, ix: &usize, _, cx| {
-                if let Some(ws) = this.workstreams.get(*ix) {
-                    let id = ws.id.clone();
-                    this.select(id, cx);
-                }
-            }))
-            .into_any_element()
-        };
-
-        Panel::new()
-            .w(px(360.))
-            .flex_none()
-            .h_full()
-            .border_r_1()
-            .child(
-                // Room for the traffic lights of the transparent titlebar.
-                div()
-                    .h(px(42.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .pl(px(84.))
-                    .pr(px(14.))
-                    .gap(px(8.))
-                    .border_b_1()
-                    .border_color(color(theme().base.line))
-                    .text_size(px(12.))
-                    .text_color(color(theme().base.dim))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(color(theme().base.text))
-                            .child("All work"),
-                    )
-                    .child(div().flex_1())
-                    .child(StatusDot::new(dot))
-                    .child(label)
-                    .child(
-                        div()
-                            .text_color(color(theme().base.faint))
-                            .child(count.to_string()),
-                    ),
-            )
-            .child(body)
-    }
 
     fn render_detail_head(&self, ws: &Workstream, cx: &mut Context<Self>) -> impl IntoElement {
         let mut sub = div()
@@ -1176,29 +1062,6 @@ impl EngineeringView {
 
 impl Render for EngineeringView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let footer = div()
-            .h(px(24.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .px(px(12.))
-            .border_t_1()
-            .border_color(color(theme().base.line))
-            .bg(color(theme().base.panel))
-            .text_size(px(11.))
-            .text_color(color(theme().base.faint))
-            .child("Engineering · native preview")
-            .child(div().flex_1())
-            .when_some(
-                match &self.connection {
-                    Connection::Reconnecting(error) => Some(error.clone()),
-                    _ => None,
-                },
-                |el, error| el.child(div().text_color(color(theme().base.amber)).child(error)),
-            )
-            .child(mono(self.client.base().to_owned()));
-
         div()
             .key_context("Engineering")
             .track_focus(&self.focus)
@@ -1208,6 +1071,9 @@ impl Render for EngineeringView {
             .on_action(cx.listener(Self::show_changes))
             .on_action(cx.listener(Self::open_in_web_action))
             .on_action(cx.listener(Self::focus_list))
+            .on_action(cx.listener(Self::show_engineering))
+            .on_action(cx.listener(Self::show_planning))
+            .on_action(cx.listener(Self::show_projects))
             .size_full()
             .flex()
             .flex_col()
@@ -1215,15 +1081,16 @@ impl Render for EngineeringView {
             .text_color(color(theme().base.text))
             .font_family(UI_FONT)
             .text_size(px(13.))
+            .child(self.render_top_bar(cx))
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(self.render_list(cx))
+                    .child(self.render_sidebar(cx))
                     .child(self.render_detail(cx)),
             )
-            .child(footer)
+            .child(self.render_status_bar())
     }
 }
 
