@@ -1,0 +1,788 @@
+{
+  "events": [
+    {
+      "seq": 100,
+      "workstreamId": "ws_1",
+      "runId": null,
+      "type": "workstream.created",
+      "payload": {
+        "branch": "autopilot/ws-1",
+        "baseBranch": "main"
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:00:00.000Z"
+    },
+    {
+      "seq": 101,
+      "workstreamId": "ws_1",
+      "runId": null,
+      "type": "task.created",
+      "payload": {
+        "title": "Add retries",
+        "objective": "Retry transient failures in the fetcher.",
+        "risk": "low",
+        "attachments": [
+          {
+            "id": "att_1",
+            "name": "before.png",
+            "mimeType": "image/png",
+            "size": 2048
+          }
+        ]
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:00:01.000Z"
+    },
+    {
+      "seq": 102,
+      "workstreamId": "ws_1",
+      "runId": "run_1",
+      "type": "routing.decided",
+      "payload": {
+        "adapter": "claude",
+        "model": "claude/sonnet",
+        "reason": "default"
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:00:02.000Z"
+    },
+    {
+      "seq": 103,
+      "workstreamId": "ws_1",
+      "runId": "run_1",
+      "type": "run.queued",
+      "payload": {
+        "attempt": 1
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:00:02.000Z"
+    },
+    {
+      "seq": 104,
+      "workstreamId": "ws_1",
+      "runId": "run_1",
+      "type": "run.leased",
+      "payload": {
+        "runtimeId": "rt_local",
+        "epoch": 1
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:00:03.000Z"
+    },
+    {
+      "seq": 105,
+      "workstreamId": "ws_1",
+      "runId": "run_1",
+      "type": "run.started",
+      "payload": {},
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:00:03.000Z"
+    },
+    {
+      "seq": 106,
+      "workstreamId": "ws_1",
+      "runId": "run_1",
+      "type": "run.progress",
+      "payload": {
+        "message": "Preparing worktree",
+        "step": 1,
+        "total": 3
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:00:04.000Z"
+    },
+    {
+      "seq": 107,
+      "workstreamId": "ws_1",
+      "runId": "run_1",
+      "type": "agent.thinking",
+      "payload": {
+        "text": "Looking at the **fetcher**."
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:00:05.000Z"
+    },
+    {
+      "seq": 108,
+      "workstreamId": "ws_1",
+      "runId": "run_1",
+      "type": "agent.thinking",
+      "payload": {
+        "text": "## Plan\n- add backoff\n- cover with [tests](http://x)"
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:00:06.000Z"
+    },
+    {
+      "seq": 109,
+      "workstreamId": "ws_1",
+      "runId": "run_1",
+      "type": "tool.call",
+      "payload": {
+        "name": "Read",
+        "ok": true,
+        "output": "line 1\nline 2\nline 3"
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:00:08.000Z"
+    },
+    {
+      "seq": 110,
+      "workstreamId": "ws_1",
+      "runId": "run_1",
+      "type": "tool.call",
+      "payload": {
+        "name": "Bash",
+        "ok": false,
+        "output": ""
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:00:12.000Z"
+    },
+    {
+      "seq": 111,
+      "workstreamId": "ws_1",
+      "runId": "run_1",
+      "type": "file.changed",
+      "payload": {
+        "path": "src/fetch.ts",
+        "additions": 12,
+        "deletions": 2
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:00:20.000Z"
+    },
+    {
+      "seq": 112,
+      "workstreamId": "ws_1",
+      "runId": "run_1",
+      "type": "test.result",
+      "payload": {
+        "name": "fetch retries",
+        "status": "failed"
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:00:30.000Z"
+    },
+    {
+      "seq": 113,
+      "workstreamId": "ws_1",
+      "runId": "run_1",
+      "type": "agent.thinking",
+      "payload": {
+        "text": "The test needs a fake clock."
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:00:31.000Z"
+    },
+    {
+      "seq": 114,
+      "workstreamId": "ws_1",
+      "runId": "run_1",
+      "type": "test.result",
+      "payload": {
+        "name": "fetch retries",
+        "status": "passed"
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:00:40.000Z"
+    },
+    {
+      "seq": 115,
+      "workstreamId": "ws_1",
+      "runId": "run_1",
+      "type": "file.changed",
+      "payload": {
+        "path": "src/fetch.ts",
+        "additions": 14,
+        "deletions": 2
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:01:35.000Z"
+    },
+    {
+      "seq": 116,
+      "workstreamId": "ws_1",
+      "runId": "run_1",
+      "type": "git.commit",
+      "payload": {
+        "sha": "abcdef1234567",
+        "subject": "Add retries",
+        "branch": "autopilot/run-1"
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:01:36.000Z"
+    },
+    {
+      "seq": 117,
+      "workstreamId": "ws_1",
+      "runId": "run_1",
+      "type": "agent.message",
+      "payload": {
+        "text": "Added exponential backoff with a fake-clock test."
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:01:37.000Z"
+    },
+    {
+      "seq": 118,
+      "workstreamId": "ws_1",
+      "runId": "run_1",
+      "type": "run.completed",
+      "payload": {
+        "summary": "Added exponential backoff",
+        "stats": {}
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:01:38.000Z"
+    },
+    {
+      "seq": 119,
+      "workstreamId": "ws_1",
+      "runId": null,
+      "type": "change.opened",
+      "payload": {
+        "url": "https://github.com/x/y/pull/7",
+        "number": 7,
+        "provider": "github",
+        "head": "autopilot/ws-1",
+        "base": "main"
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:01:40.000Z"
+    },
+    {
+      "seq": 120,
+      "workstreamId": "ws_1",
+      "runId": null,
+      "type": "user.message",
+      "payload": {
+        "text": "Also cap the delay at 30s",
+        "attachments": []
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:03:20.000Z"
+    },
+    {
+      "seq": 121,
+      "workstreamId": "ws_1",
+      "runId": null,
+      "type": "task.created",
+      "payload": {
+        "title": "Follow-up",
+        "objective": "Also cap the delay at 30s",
+        "risk": "low"
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:03:21.000Z"
+    },
+    {
+      "seq": 122,
+      "workstreamId": "ws_1",
+      "runId": "run_2",
+      "type": "run.queued",
+      "payload": {
+        "attempt": 1
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:03:22.000Z"
+    },
+    {
+      "seq": 123,
+      "workstreamId": "ws_1",
+      "runId": "run_2",
+      "type": "run.started",
+      "payload": {},
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:03:23.000Z"
+    },
+    {
+      "seq": 124,
+      "workstreamId": "ws_1",
+      "runId": "run_2",
+      "type": "tool.call",
+      "payload": {
+        "name": "Edit",
+        "ok": true,
+        "output": "ok"
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T09:03:30.000Z"
+    },
+    {
+      "seq": 125,
+      "workstreamId": "ws_1",
+      "runId": "run_2",
+      "type": "run.completed",
+      "payload": {
+        "summary": "Capped the delay",
+        "stats": {}
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T10:03:20.000Z"
+    },
+    {
+      "seq": 126,
+      "workstreamId": "ws_1",
+      "runId": null,
+      "type": "approval.requested",
+      "payload": {
+        "title": "Merge into main?",
+        "approvalId": "ap_1"
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T10:03:21.000Z"
+    },
+    {
+      "seq": 127,
+      "workstreamId": "ws_1",
+      "runId": null,
+      "type": "agent.image",
+      "payload": {
+        "image": {
+          "id": "att_2",
+          "name": "after.png",
+          "mimeType": "image/png",
+          "size": 2048,
+          "caption": "after"
+        }
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T10:03:22.000Z"
+    },
+    {
+      "seq": 128,
+      "workstreamId": "ws_1",
+      "runId": null,
+      "type": "attention.resolved",
+      "payload": {
+        "dedupeKey": "approval:ap_1"
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T10:03:23.000Z"
+    },
+    {
+      "seq": 129,
+      "workstreamId": "ws_1",
+      "runId": null,
+      "type": "user.message",
+      "payload": {
+        "text": "Run the tests again"
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T10:05:00.000Z"
+    },
+    {
+      "seq": 130,
+      "workstreamId": "ws_1",
+      "runId": "run_3",
+      "type": "run.started",
+      "payload": {},
+      "actorId": "system",
+      "createdAt": "2026-11-11T10:05:01.000Z"
+    },
+    {
+      "seq": 131,
+      "workstreamId": "ws_1",
+      "runId": "run_3",
+      "type": "run.progress",
+      "payload": {
+        "message": "Running tests"
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T10:05:02.000Z"
+    },
+    {
+      "seq": 132,
+      "workstreamId": "ws_1",
+      "runId": "run_3",
+      "type": "agent.thinking",
+      "payload": {
+        "text": "Running the suite"
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T10:05:03.000Z"
+    },
+    {
+      "seq": 133,
+      "workstreamId": "ws_1",
+      "runId": "run_3",
+      "type": "tool.call",
+      "payload": {
+        "name": "Bash",
+        "ok": true,
+        "output": "a\nb"
+      },
+      "actorId": "system",
+      "createdAt": "2026-11-11T10:05:10.000Z"
+    }
+  ],
+  "expected": {
+    "idle": [
+      {
+        "kind": "event",
+        "seq": 100,
+        "type": "workstream.created",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 101,
+        "type": "task.created",
+        "asPrompt": true,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 102,
+        "type": "routing.decided",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 103,
+        "type": "run.queued",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 104,
+        "type": "run.leased",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 105,
+        "type": "run.started",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "group",
+        "id": "activity:run_1:106",
+        "seqs": [
+          106,
+          107,
+          108,
+          109,
+          110,
+          111,
+          112,
+          113,
+          114,
+          115,
+          116
+        ],
+        "live": false,
+        "label": "9 actions · 1 file · 1 commit · 2 tests, 1 failed",
+        "count": 9,
+        "latest": "Committed abcdef1 · Add retries",
+        "duration": "1m 32s"
+      },
+      {
+        "kind": "event",
+        "seq": 117,
+        "type": "agent.message",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 118,
+        "type": "run.completed",
+        "asPrompt": false,
+        "hasAnswer": true
+      },
+      {
+        "kind": "event",
+        "seq": 119,
+        "type": "change.opened",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 120,
+        "type": "user.message",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 121,
+        "type": "task.created",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 122,
+        "type": "run.queued",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 123,
+        "type": "run.started",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "group",
+        "id": "activity:run_2:124",
+        "seqs": [
+          124
+        ],
+        "live": false,
+        "label": "1 action",
+        "count": 1,
+        "latest": "Edit · 1 lines",
+        "duration": ""
+      },
+      {
+        "kind": "event",
+        "seq": 125,
+        "type": "run.completed",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 126,
+        "type": "approval.requested",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 127,
+        "type": "agent.image",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 128,
+        "type": "attention.resolved",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 129,
+        "type": "user.message",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 130,
+        "type": "run.started",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "group",
+        "id": "activity:run_3:131",
+        "seqs": [
+          131,
+          132,
+          133
+        ],
+        "live": false,
+        "label": "3 actions",
+        "count": 3,
+        "latest": "Bash · 2 lines",
+        "duration": "8s"
+      }
+    ],
+    "live": [
+      {
+        "kind": "event",
+        "seq": 100,
+        "type": "workstream.created",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 101,
+        "type": "task.created",
+        "asPrompt": true,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 102,
+        "type": "routing.decided",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 103,
+        "type": "run.queued",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 104,
+        "type": "run.leased",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 105,
+        "type": "run.started",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "group",
+        "id": "activity:run_1:106",
+        "seqs": [
+          106,
+          107,
+          108,
+          109,
+          110,
+          111,
+          112,
+          113,
+          114,
+          115,
+          116
+        ],
+        "live": false,
+        "label": "9 actions · 1 file · 1 commit · 2 tests, 1 failed",
+        "count": 9,
+        "latest": "Committed abcdef1 · Add retries",
+        "duration": "1m 32s"
+      },
+      {
+        "kind": "event",
+        "seq": 117,
+        "type": "agent.message",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 118,
+        "type": "run.completed",
+        "asPrompt": false,
+        "hasAnswer": true
+      },
+      {
+        "kind": "event",
+        "seq": 119,
+        "type": "change.opened",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 120,
+        "type": "user.message",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 121,
+        "type": "task.created",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 122,
+        "type": "run.queued",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 123,
+        "type": "run.started",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "group",
+        "id": "activity:run_2:124",
+        "seqs": [
+          124
+        ],
+        "live": false,
+        "label": "1 action",
+        "count": 1,
+        "latest": "Edit · 1 lines",
+        "duration": ""
+      },
+      {
+        "kind": "event",
+        "seq": 125,
+        "type": "run.completed",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 126,
+        "type": "approval.requested",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 127,
+        "type": "agent.image",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 128,
+        "type": "attention.resolved",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 129,
+        "type": "user.message",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "event",
+        "seq": 130,
+        "type": "run.started",
+        "asPrompt": false,
+        "hasAnswer": false
+      },
+      {
+        "kind": "group",
+        "id": "activity:run_3:131",
+        "seqs": [
+          131,
+          132,
+          133
+        ],
+        "live": true,
+        "label": "Bash · 2 lines",
+        "count": 3,
+        "latest": "Bash · 2 lines",
+        "duration": "8s"
+      }
+    ]
+  }
+}
