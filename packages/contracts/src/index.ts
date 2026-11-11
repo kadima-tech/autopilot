@@ -3264,3 +3264,4 @@ export * from "./mcp";
 export * from "./bug-report";
 
 export * from "./prompt-parts";
+export * from "./chat";

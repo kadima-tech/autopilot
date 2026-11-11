@@ -8,10 +8,12 @@
   "exports": {
     ".": "./src/index.ts",
     "./command-payload": "./src/command-payload.ts",
-    "./prompt-parts": "./src/prompt-parts.ts"
+    "./prompt-parts": "./src/prompt-parts.ts",
+    "./chat": "./src/chat.ts"
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsx --test src/*.test.ts"
   },
   "dependencies": {
     "zod": "^4.6.7"

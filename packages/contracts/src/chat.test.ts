@@ -1,0 +1,253 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import {
+  chatEntriesFromDesign,
+  chatEntriesFromPlanning,
+  chatEntriesFromWorkstreamEvents,
+  type ChatEntry,
+} from "./chat";
+import type { DesignReviewView, DesignVersionView } from "./design-review";
+import type { StoredEvent } from "./index";
+import type { NoteRefinementSession, PlanningAction, PlanningBreakout, PlanningEvent } from "./planning";
+
+/*
+ * The expected grouping in this fixture was produced by running DetailPane's
+ * own condenseActivity/firstTaskPromptSeq/runsWithAgentAnswer/summarizeActivity
+ * (copied verbatim from apps/web at cdd0ca1) over the same events.
+ */
+const fixture = JSON.parse(readFileSync(new URL("./fixtures/workstream-events.json", import.meta.url), "utf8")) as {
+  events: StoredEvent[];
+  expected: { idle: unknown[]; live: unknown[] };
+};
+
+function detailPaneShape(entries: ChatEntry[]) {
+  return entries.map((entry) => {
+    if (entry.kind === "activity") {
+      const activity = entry.activity!;
+      return {
+        kind: "group",
+        id: entry.key,
+        seqs: activity.entries.map((item) => item.seq),
+        live: activity.live,
+        label: activity.label,
+        count: activity.events,
+        latest: activity.latest,
+        duration: activity.duration,
+      };
+    }
+    const status = entry.widget?.type === "run.status" ? (entry.widget.data as { status: string; hasAnswer?: boolean }) : null;
+    return {
+      kind: "event",
+      seq: entry.seq,
+      type: entry.eventType,
+      asPrompt: entry.eventType === "task.created" && entry.role === "user",
+      hasAnswer: status?.status === "completed" ? Boolean(status.hasAnswer) : false,
+    };
+  });
+}
+
+test("the workstream projector groups exactly like DetailPane", () => {
+  assert.deepEqual(detailPaneShape(chatEntriesFromWorkstreamEvents(fixture.events)), fixture.expected.idle);
+  assert.deepEqual(detailPaneShape(chatEntriesFromWorkstreamEvents(fixture.events, { live: true })), fixture.expected.live);
+});
+
+test("workstream events classify into user, agent, system and widget entries", () => {
+  const entries = chatEntriesFromWorkstreamEvents(fixture.events);
+  const bySeq = new Map(entries.map((entry) => [entry.seq, entry]));
+
+  const opening = bySeq.get(101)!;
+  assert.equal(opening.role, "user");
+  assert.equal(opening.text, "Retry transient failures in the fetcher.");
+  assert.equal(opening.attachments?.[0]?.id, "att_1");
+
+  const followUp = bySeq.get(121)!;
+  assert.deepEqual([followUp.role, followUp.kind, followUp.text], ["system", "text", "Task created · low risk"]);
+
+  assert.equal(bySeq.get(100)!.text, "Workstream created on autopilot/ws-1");
+  assert.equal(bySeq.get(102)!.text, "Routed to claude / claude/sonnet");
+  assert.equal(bySeq.get(117)!.role, "agent");
+  assert.equal(bySeq.get(119)!.widget?.type, "change");
+  assert.equal(bySeq.get(126)!.widget?.type, "approval");
+  assert.equal((bySeq.get(127)!.widget?.data as { image: { caption: string } }).image.caption, "after");
+
+  const burst = entries.find((entry) => entry.kind === "activity")!;
+  assert.deepEqual(
+    burst.activity!.entries.map((entry) => entry.widget?.type ?? entry.kind),
+    ["run.progress", "thinking", "thinking", "tool.call", "tool.call", "file.changed", "test.result", "thinking", "test.result", "file.changed", "git.commit"],
+  );
+  assert.equal(burst.turnId, "run_1");
+});
+
+test("projection is pure: same input, same output, input untouched", () => {
+  const before = JSON.stringify(fixture.events);
+  const shuffled = [...fixture.events].reverse();
+  assert.deepEqual(chatEntriesFromWorkstreamEvents(shuffled), chatEntriesFromWorkstreamEvents(fixture.events));
+  assert.equal(JSON.stringify(fixture.events), before);
+});
+
+const at = (minute: number) => new Date(Date.UTC(2026, 10, 11, 10, minute)).toISOString();
+const planningEvent = (seq: number, type: string, payload: Record<string, unknown>, minute: number): PlanningEvent => ({
+  seq,
+  turnId: type === "user.message" ? null : "turn_1",
+  type,
+  payload,
+  createdAt: at(minute),
+});
+const action = (id: string, status: PlanningAction["status"], minute: number): PlanningAction => ({
+  id,
+  conversationId: "conv_1",
+  action: { kind: "create_task", title: `Ticket ${id}`, objective: "Outcome", status: "backlog" } as PlanningAction["action"],
+  reason: "One outcome",
+  status,
+  result: null,
+  createdAt: at(minute),
+});
+const session = (id: string, minute: number): NoteRefinementSession => ({
+  id,
+  projectId: "proj_1",
+  conversationId: "conv_1",
+  status: "open",
+  notes: [],
+  createdAt: at(minute),
+  updatedAt: at(minute),
+});
+const breakout = (id: string, status: PlanningBreakout["status"]): PlanningBreakout => ({
+  id,
+  projectId: "proj_1",
+  parentConversationId: "conv_1",
+  parentConversationTitle: "Project manager",
+  conversationId: `conv_${id}`,
+  title: "Pricing",
+  problem: "Decide usage pricing",
+  status,
+  summary: status === "returned" ? "Usage-based" : null,
+  noteIds: [],
+  actionIds: [],
+  createdAt: at(0),
+  updatedAt: at(0),
+  returnedAt: null,
+});
+
+const planningEvents = [
+  planningEvent(1, "user.message", { text: "Plan the release" }, 1),
+  planningEvent(2, "turn.status", { status: "running" }, 1),
+  planningEvent(3, "agent.progress", { message: "Reading context" }, 2),
+  planningEvent(4, "panel.focus", { panel: "board", reason: "Compare priorities" }, 3),
+  planningEvent(5, "action.proposed", { actionId: "act_1" }, 4),
+  planningEvent(6, "action.proposed", { actionId: "act_gone" }, 4),
+  planningEvent(7, "agent.message", { text: "I proposed one ticket." }, 6),
+  planningEvent(8, "breakout.opened", { breakoutId: "bo_open" }, 7),
+  planningEvent(9, "breakout.opened", { breakoutId: "bo_done" }, 7),
+  planningEvent(10, "breakout.returned", { breakoutId: "bo_done", summary: "Usage-based" }, 8),
+  planningEvent(11, "refinement.started", { sessionId: "ref_started" }, 9),
+  planningEvent(12, "action.result", { actionId: "act_old", ok: true }, 10),
+];
+const planningDetail = {
+  actions: [action("act_1", "pending", 4), action("act_gone", "superseded", 4), action("act_loose", "pending", 11)],
+  refinements: [session("ref_started", 9), session("ref_unanchored", 5)],
+  breakout: null,
+  breakouts: [breakout("bo_open", "open"), breakout("bo_done", "returned")],
+};
+
+test("planning entries follow the PM transcript order with refinements in place", () => {
+  const entries = chatEntriesFromPlanning(planningEvents, planningDetail);
+  assert.deepEqual(entries.map((entry) => entry.key), [
+    "event-1",
+    "event-4",
+    "event-5-act_1",
+    "refinement-ref_unanchored",
+    "event-7",
+    "event-8",
+    "event-10",
+    "event-11",
+    "event-12",
+    "action-act_loose",
+  ]);
+  assert.deepEqual(entries.map((entry) => entry.widget?.type ?? entry.role), [
+    "user",
+    "planning.focus",
+    "planning.action",
+    "planning.refinement",
+    "agent",
+    "planning.breakout",
+    "planning.breakout",
+    "planning.refinement",
+    "planning.action",
+    "planning.action",
+  ]);
+});
+
+test("an older planning page leaves out entries that only belong to the newest page", () => {
+  const keys = chatEntriesFromPlanning(planningEvents, planningDetail, { latestPage: false }).map((entry) => entry.key);
+  assert.equal(keys.includes("refinement-ref_unanchored"), false);
+  assert.equal(keys.includes("action-act_loose"), false);
+});
+
+test("inside a breakout the return card is left to the banner", () => {
+  const entries = chatEntriesFromPlanning(planningEvents, { ...planningDetail, breakout: breakout("bo_done", "returned") });
+  assert.equal(entries.some((entry) => entry.key === "event-10"), false);
+});
+
+const version = (id: string, stage: DesignVersionView["stage"], minute: number, artifact: Partial<DesignVersionView["artifact"]> = {}, notes = ""): DesignVersionView => ({
+  id,
+  reviewId: "dreview_1",
+  stage,
+  version: 1,
+  artifact: { kind: stage, format: "markdown", title: `${stage} output`, body: "## Heading\n\nThe first paragraph.", ...artifact } as DesignVersionView["artifact"],
+  mode: "annotated-spec",
+  packId: null,
+  harness: "claude",
+  harnessReason: "",
+  generator: "agent",
+  prompt: "",
+  notes,
+  status: "draft",
+  approvedAt: null,
+  approvedBy: null,
+  createdAt: at(minute),
+});
+const directions = version("dver_dir", "directions", 3, {
+  options: [
+    { id: "opt_a", name: "Calm", summary: "Quiet layout" },
+    { id: "opt_b", name: "Bold", summary: "Loud layout" },
+  ],
+});
+const review = {
+  brief: "# Checkout\nMake checkout faster",
+  createdAt: at(0),
+  versions: [version("dver_brief", "brief", 1), directions],
+  gates: [{ id: "gate_1", reviewId: "dreview_1", gate: "g1", versionId: "dver_brief", decision: "approved", directionId: null, note: "", actorId: "u", createdAt: at(2) }],
+} as unknown as DesignReviewView;
+
+test("a derived design conversation becomes brief, stage, gate and options entries", () => {
+  const entries = chatEntriesFromDesign(review);
+  assert.deepEqual(entries.map((entry) => [entry.key, entry.widget?.type ?? entry.kind]), [
+    ["brief", "design.brief"],
+    ["stage-dver_brief", "design.stage"],
+    ["gate-gate_1", "design.gate"],
+    ["stage-dver_dir", "design.stage"],
+    ["options-dver_dir", "design.options"],
+  ]);
+  const options = entries.at(-1)!.widget!.data as { options: Array<{ id: string }> };
+  assert.deepEqual(options.options.map((option) => option.id), ["opt_a", "opt_b"]);
+  assert.match(String((entries[3]!.widget!.data as { body: string }).body), /I worked out 2 designs: Calm, Bold/);
+});
+
+test("a recorded design conversation is used as sent", () => {
+  const entries = chatEntriesFromDesign({
+    ...review,
+    conversation: [
+      { id: "brief", role: "user", kind: "brief", body: "Brief", stage: null, versionId: null, createdAt: at(0) },
+      { id: "note-x", role: "user", kind: "message", body: "Make it calmer", stage: "directions", versionId: "x", createdAt: at(1) },
+      { id: "questions-y", role: "agent", kind: "question", body: "- Which market?", stage: "brief", versionId: "y", createdAt: at(1) },
+      { id: "error-z", role: "system", kind: "error", body: "The Spec run failed.", stage: "spec", versionId: null, createdAt: at(2) },
+    ],
+  });
+  assert.deepEqual(entries.map((entry) => [entry.role, entry.widget?.type ?? entry.kind]), [
+    ["user", "design.brief"],
+    ["user", "text"],
+    ["agent", "design.question"],
+    ["system", "error"],
+  ]);
+});
