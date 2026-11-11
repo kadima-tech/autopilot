@@ -1,17 +1,53 @@
 import { useEffect, useState } from "react";
 import { desktopBridge, type SurfaceMap } from "../lib/desktop";
-import { store, type UiState } from "../lib/store";
+import { store } from "../lib/store";
+
+const OVERRIDE_KEY = "autopilot.engineering.web";
+
+type SessionLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+function session(): SessionLike | null {
+  try {
+    return typeof window === "undefined" ? null : window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether this window chose to show engineering itself instead of the native view. */
+export function readEngineeringOverride(storage: SessionLike | null = session()): boolean {
+  try {
+    return storage?.getItem(OVERRIDE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeEngineeringOverride(on: boolean, storage: SessionLike | null = session()): void {
+  try {
+    if (on) storage?.setItem(OVERRIDE_KEY, "1");
+    else storage?.removeItem(OVERRIDE_KEY);
+  } catch {
+    // Storage can be unavailable; the choice then lasts until reload.
+  }
+}
 
 /**
  * Whether the engineering screen is served by the desktop shell's native view.
  *
  * `override` is set when the shell hands a route back to the web app (the
- * native view's "Open in web", or a failed native launch); it lasts until the
- * user leaves the engineering screen.
+ * native view's "Open in web", or a failed launch) or the user picks "Show
+ * here instead". It lasts for this window's session, across screen changes,
+ * until the native/web preference changes; ⌘1 and the tray still open the
+ * native window through the shell.
  */
-export function useEngineeringSurface(view: UiState["view"]) {
+export function useEngineeringSurface() {
   const [surfaces, setSurfaces] = useState<SurfaceMap>({});
-  const [override, setOverride] = useState(false);
+  const [override, setOverrideState] = useState(() => readEngineeringOverride());
+  const setOverride = (on: boolean) => {
+    writeEngineeringOverride(on);
+    setOverrideState(on);
+  };
 
   useEffect(() => {
     const bridge = desktopBridge();
@@ -21,7 +57,10 @@ export function useEngineeringSurface(view: UiState["view"]) {
       .surfaces()
       .then((map) => live && setSurfaces(map))
       .catch(() => undefined);
-    const offSurfaces = bridge.onSurfaces?.((map) => setSurfaces(map));
+    const offSurfaces = bridge.onSurfaces?.((map) => {
+      setSurfaces(map);
+      setOverride(false);
+    });
     const offNavigate = bridge.onNavigate?.((route) => {
       if (route.screen !== "engineering") return;
       setOverride(true);
@@ -33,10 +72,6 @@ export function useEngineeringSurface(view: UiState["view"]) {
       offNavigate?.();
     };
   }, []);
-
-  useEffect(() => {
-    if (view !== "workspace") setOverride(false);
-  }, [view]);
 
   return {
     native: surfaces.engineering === "native" && !override,
@@ -65,8 +100,8 @@ export function NativeSurfaceNotice({
       <div>
         <div className="native-surface-title">Engineering is open in the native window</div>
         <p className="empty-note">
-          The native view is a read-only preview. Approvals, replies, the terminal and merging stay here: use
-          “Open in web” in the native window, or show this screen here for now.
+          Approvals, replies, retries, merges and archiving work there. The terminal, images and continuing in a new
+          workstream stay here: use “Open in web” in the native window, or show this screen here.
         </p>
         <div className="native-surface-actions">
           <button className="btn primary" onClick={open}>

@@ -129,8 +129,12 @@ and the native surface talk to that origin.
 The web app asks the bridge (`surfaces()`, `onSurfaces`). When engineering is
 native, the workspace area shows a hand-off notice and forwards the current
 selection with `navigate()`. When the shell forces web (`autopilot:navigate`,
-from "Open in web" or a failed launch), the web view renders engineering in
-place until the user leaves that screen. The Electron preload has none of
+from "Open in web" or a failed launch), or the user picks "Show here
+instead", the web view renders engineering in place. That choice is kept in
+`sessionStorage` for the window's session, across screen switches, so going
+to Planning and back does not bounce the user to the native window. Changing
+the View-menu preference clears it, and ⌘1 and the tray still open the
+native window through the shell. The Electron preload has none of
 these methods, so a browser or Electron session is unaffected.
 
 ## What the native engineering view does today
@@ -246,8 +250,49 @@ pnpm native:test           # autopilot-shared unit tests
 pnpm native:clippy
 pnpm native:run -- --api http://127.0.0.1:3001 [--workstream ws_…] [--tab changes]
 pnpm app:native            # build + run the desktop app with native engineering
+
+# Against a remote or token-protected control plane: the same commands, with
+# the token in the environment (never as an argument).
+AUTOPILOT_API_TOKEN=… pnpm native:run -- --api https://autopilot.example
+AUTOPILOT_REMOTE_URL=https://autopilot.example AUTOPILOT_API_TOKEN=… pnpm app:native
 ```
 
 `--capture <png> [--capture-delay-ms N] [--exit-after-capture]` writes a
 screenshot of the native window. macOS lets a process read its own windows
-without the Screen Recording permission.
+without the Screen Recording permission. `--state <file>` is where the view
+keeps its last workstream and tab. The shell passes
+`<app config dir>/native-engineering.json`, so reopening with ⌘1 lands where
+you left off. An explicit route (`--workstream`, a tray item) wins over it.
+
+The shell uses `AUTOPILOT_NATIVE_BIN` if set. Otherwise it looks next to its
+own executable, then picks the newer of `apps/native/target/release` and
+`target/debug`, so a stale release build never shadows a fresh debug one. It
+logs the path it started.
+
+## Packaging (planned; not built yet)
+
+When Tauri bundling is set up, the native surface ships as a Tauri
+**sidecar**:
+
+1. A pre-bundle step (`beforeBundleCommand`, or `scripts/bundle-app.mjs`)
+   builds `cargo build --release -p autopilot-engineering` for each target
+   and copies the binary to
+   `apps/tauri/src-tauri/binaries/autopilot-engineering-<target-triple>`
+   (for example `-aarch64-apple-darwin`). Tauri's `externalBin` needs that
+   suffix.
+2. `tauri.conf.json` → `bundle.externalBin: ["binaries/autopilot-engineering"]`.
+   Tauri strips the triple and installs it next to the shell executable
+   (`Autopilot.app/Contents/MacOS/autopilot-engineering`). `find_binary`
+   already checks that location first, so the shell needs no change.
+3. macOS: the sidecar is signed with the app's identity and the hardened
+   runtime, and notarised with the bundle. A universal build `lipo`s the
+   x86_64 and arm64 binaries into the one triple Tauri asks for
+   (`universal-apple-darwin`).
+4. Release builds should switch GPUI from `runtime_shaders` to precompiled
+   Metal shaders (that needs Xcode's Metal toolchain on the build machine),
+   so the first window does not pay for shader compilation.
+5. The surface needs no entitlements of its own: it only makes outbound
+   HTTPS to the control plane and reads its own window for `capture`.
+
+Until then, `pnpm app:native` builds the debug surface and the shell finds it
+in `apps/native/target`.

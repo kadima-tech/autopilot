@@ -63,7 +63,7 @@ export function App() {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const bodyWidth = useElementWidth(bodyRef);
-  const engineering = useEngineeringSurface(state.view);
+  const engineering = useEngineeringSurface();
 
   // A saved width can be too wide for the current window. Clamp it for display
   // (and for the drag range) without discarding the user's preferred size.

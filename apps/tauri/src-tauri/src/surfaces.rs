@@ -265,8 +265,10 @@ pub fn stop_native(app: &AppHandle) {
     let _ = process.child.wait();
 }
 
-/// `AUTOPILOT_NATIVE_BIN`, then next to the shell binary (a bundle), then the
-/// checkout's `apps/native/target` (release before debug).
+/// `AUTOPILOT_NATIVE_BIN`, then next to the shell binary (a bundle, where
+/// Tauri's `externalBin` puts it), then the newer of the checkout's
+/// `apps/native/target/{release,debug}` builds, so a stale release build
+/// never shadows the one just made.
 fn find_binary() -> Result<PathBuf, String> {
     if let Some(explicit) = std::env::var_os(NATIVE_BIN_ENV) {
         let path = PathBuf::from(explicit);
@@ -279,18 +281,55 @@ fn find_binary() -> Result<PathBuf, String> {
             ))
         };
     }
-    let mut candidates = Vec::new();
-    if let Some(dir) = std::env::current_exe()
+    if let Some(bundled) = std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(PathBuf::from))
+        .and_then(|exe| exe.parent().map(|dir| dir.join(BINARY)))
+        .filter(|path| path.is_file())
     {
-        candidates.push(dir.join(BINARY));
+        return Ok(bundled);
     }
     let native = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native/target");
-    candidates.push(native.join("release").join(BINARY));
-    candidates.push(native.join("debug").join(BINARY));
+    newest([
+        native.join("release").join(BINARY),
+        native.join("debug").join(BINARY),
+    ])
+    .ok_or_else(|| "build it first with `pnpm native:build`".to_owned())
+}
+
+fn newest(candidates: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
     candidates
         .into_iter()
-        .find(|path| path.is_file())
-        .ok_or_else(|| "build it first with `pnpm native:build`".to_owned())
+        .filter_map(|path| {
+            let modified = std::fs::metadata(&path).ok()?.modified().ok()?;
+            path.is_file().then_some((modified, path))
+        })
+        .max_by_key(|(modified, _)| *modified)
+        .map(|(_, path)| path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::newest;
+
+    #[test]
+    fn the_newest_existing_build_wins() {
+        let dir = std::env::temp_dir().join(format!("ap-native-bin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (old, new) = (dir.join("release"), dir.join("debug"));
+        std::fs::write(&old, "old").unwrap();
+        let earlier = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(earlier)
+            .unwrap();
+        std::fs::write(&new, "new").unwrap();
+        assert_eq!(
+            newest([old.clone(), new.clone(), dir.join("missing")]),
+            Some(new)
+        );
+        assert_eq!(newest([dir.join("missing")]), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
