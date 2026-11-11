@@ -3,6 +3,9 @@
 //! - [`actions`]: which write actions a workstream offers and their
 //!   `/api/commands` payloads (a port of the web's `workspaceAction`).
 //! - [`api`]: typed, lenient client for the Autopilot control-plane HTTP API.
+//! - [`chat`]: the unified chat model (`ChatSpec`, `ChatEntry`, `WidgetKind`)
+//!   mirrored from `packages/contracts/src/chat.ts`, and the workstream
+//!   projection.
 //! - [`stream`]: the `/api/stream` SSE feed the web workbench also uses.
 //! - [`surface`]: which implementation (web or native) serves each screen, and
 //!   the line protocol the shell and a native surface process speak.
@@ -13,6 +16,7 @@
 
 pub mod actions;
 pub mod api;
+pub mod chat;
 mod de;
 pub mod markdown;
 pub mod present;

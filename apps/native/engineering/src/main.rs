@@ -9,8 +9,11 @@
 //!
 //! A control plane that requires a token reads it from `AUTOPILOT_API_TOKEN`.
 
+mod chat_source;
 mod ipc;
+mod shell;
 mod view;
+mod widgets;
 
 use autopilot_shared::api::API_TOKEN_ENV;
 use autopilot_shared::surface::{Screen, SurfaceToShell};
@@ -20,7 +23,10 @@ use gpui::{
 };
 use std::path::PathBuf;
 use std::time::Duration;
-use view::{EngineeringView, FocusList, OpenInWeb, Options, ShowActivity, ShowChanges};
+use view::{
+    EngineeringView, FocusList, OpenInWeb, Options, ShowActivity, ShowChanges, ShowEngineering,
+    ShowPlanning, ShowProjects,
+};
 
 gpui::actions!(app, [Quit, CloseWindow]);
 
@@ -115,6 +121,10 @@ fn main() {
             KeyBinding::new("2", ShowChanges, list),
             KeyBinding::new("escape", FocusList, Some("Engineering")),
             KeyBinding::new("cmd-o", OpenInWeb, Some("Engineering")),
+            // The shell's View menu shortcuts.
+            KeyBinding::new("cmd-1", ShowEngineering, Some("Engineering")),
+            KeyBinding::new("cmd-2", ShowPlanning, Some("Engineering")),
+            KeyBinding::new("cmd-3", ShowProjects, Some("Engineering")),
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("cmd-w", CloseWindow, None),
         ]);

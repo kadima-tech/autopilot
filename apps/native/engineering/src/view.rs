@@ -5,35 +5,35 @@
 //! on the UI thread through `WeakEntity::update`. Writes are `/api/commands`
 //! calls; their effect arrives through the stream, never optimistically.
 
+mod chrome;
+
+use crate::chat_source::WorkstreamChatSource;
 use crate::ipc::{self, ShellInput};
+use crate::shell::Connection;
+use crate::widgets;
+use autopilot_chat::{chat_view, ChatView, WidgetRegistry};
 use autopilot_shared::actions::{self, ActionContext, ActionKind, Command};
 use autopilot_shared::api::{
-    ApiClient, ApiResult, ChangeRequest, Diff, EventPage, Project, Provider, Snapshot, StoredEvent,
-    Workstream,
+    ApiClient, ApiResult, ChangeRequest, Diff, Harness, Project, Provider, Runtime, Snapshot,
+    StoredEvent, Workstream,
 };
-use autopilot_shared::present::{
-    self, merge_events, parse_patch, timeline, DiffLineKind, ParsedDiff, RowKind, TimelineRow,
-};
+use autopilot_shared::present::{self, parse_patch, DiffLineKind, ParsedDiff, ProjectScope};
 use autopilot_shared::stream::{self, LiveStream, LiveUpdate, StreamMessage};
 use autopilot_shared::surface::{
     Implementation, Route, Screen, ShellToSurface, SurfaceToShell, ViewState, TEST_INPUT_ENV,
 };
-use autopilot_ui::list::{self, SelectNext, SelectPrevious};
-use autopilot_ui::markdown::{self, LinkHandler};
+use autopilot_ui::list::{SelectNext, SelectPrevious};
+use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, theme, MONO_FONT, UI_FONT};
-use autopilot_ui::{
-    harness, mono, Banner, Button, ButtonVariant, Count, CountTone, DotTone, EmptyNote, InputEvent,
-    Panel, Pill, SelectableList, StatusDot, Tabs, Tag, TextInput,
-};
+use autopilot_ui::{harness, mono, Banner, Button, ButtonVariant, EmptyNote, Pill, Tabs};
 use futures::channel::mpsc::{unbounded, UnboundedSender};
 use futures::StreamExt;
 use gpui::{
     actions, div, prelude::*, px, uniform_list, AnyElement, App, ClickEvent, Context, Entity,
-    FocusHandle, Focusable, FontWeight, ScrollHandle, ScrollStrategy, SharedString,
-    UniformListScrollHandle, Window,
+    FocusHandle, FontWeight, UniformListScrollHandle, Window,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -41,11 +41,17 @@ use std::time::Duration;
 
 actions!(
     engineering,
-    [ShowActivity, ShowChanges, OpenInWeb, FocusList]
+    [
+        ShowActivity,
+        ShowChanges,
+        OpenInWeb,
+        FocusList,
+        ShowEngineering,
+        ShowPlanning,
+        ShowProjects
+    ]
 );
 
-const EVENT_PAGE: u32 = 500;
-const ROW_HEIGHT: f32 = 60.0;
 const DIFF_ROW_HEIGHT: f32 = 19.0;
 
 pub struct Options {
@@ -64,13 +70,6 @@ enum Tab {
     Changes,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Connection {
-    Connecting,
-    Live,
-    Reconnecting(String),
-}
-
 enum DiffState {
     Idle,
     Loading,
@@ -83,11 +82,7 @@ enum DiffState {
 
 struct Detail {
     workstream_id: String,
-    events: Vec<StoredEvent>,
-    rows: Vec<TimelineRow>,
-    has_more: bool,
-    loading_events: bool,
-    events_error: Option<String>,
+    chat: Entity<ChatView<WorkstreamChatSource>>,
     diff: DiffState,
     diff_stale: bool,
     /// The detail's own `/change` read of a linked PR/MR.
@@ -97,19 +92,13 @@ struct Detail {
     busy: Option<String>,
     action_error: Option<String>,
     action_note: Option<String>,
-    /// The question the composer is answering, from an attention item.
-    answering: Option<String>,
 }
 
 impl Detail {
-    fn new(workstream_id: String) -> Self {
+    fn new(workstream_id: String, chat: Entity<ChatView<WorkstreamChatSource>>) -> Self {
         Self {
             workstream_id,
-            events: Vec::new(),
-            rows: Vec::new(),
-            has_more: false,
-            loading_events: true,
-            events_error: None,
+            chat,
             diff: DiffState::Idle,
             diff_stale: false,
             change: None,
@@ -117,12 +106,11 @@ impl Detail {
             busy: None,
             action_error: None,
             action_note: None,
-            answering: None,
         }
     }
 
-    fn rebuild(&mut self) {
-        self.rows = timeline(&self.events);
+    fn source(&self, cx: &App) -> Entity<WorkstreamChatSource> {
+        self.chat.read(cx).source().clone()
     }
 }
 
@@ -139,8 +127,24 @@ pub struct EngineeringView {
     state_path: Option<PathBuf>,
     workstreams: Vec<Workstream>,
     projects: HashMap<String, Project>,
+    /// Projects in the web's tab order.
+    project_order: Vec<Project>,
+    runtimes: Vec<Runtime>,
+    harnesses: Vec<Harness>,
+    /// The archive, loaded the first time its group opens.
+    archived: Option<Vec<Workstream>>,
+    archived_loading: bool,
+    scope: ProjectScope,
+    /// Sidebar sections the user opened or closed (`shell::nav::is_open`).
+    groups: BTreeMap<String, bool>,
+    /// The sidebar row j/k last moved to (a workstream can have several).
+    row_cursor: Option<usize>,
+    /// The highest event seq seen, as the web's status bar shows it.
+    cursor: i64,
+    /// A transient status-bar note, such as a hand-off to the web.
+    note: Option<String>,
     providers: Vec<Provider>,
-    composer: Entity<TextInput>,
+    registry: Rc<WidgetRegistry>,
     loaded: bool,
     load_error: Option<String>,
     selected: Option<String>,
@@ -149,8 +153,6 @@ pub struct EngineeringView {
     tab: Tab,
     connection: Connection,
     focus: FocusHandle,
-    list_scroll: UniformListScrollHandle,
-    timeline_scroll: ScrollHandle,
     diff_scroll: UniformListScrollHandle,
     inbound: UnboundedSender<Inbound>,
     stream: Option<LiveStream>,
@@ -206,11 +208,6 @@ impl EngineeringView {
         let show_changes = options
             .show_changes
             .unwrap_or(saved.tab.as_deref() == Some("changes"));
-        let composer = cx.new(|cx| TextInput::new("Message the agent…", cx));
-        cx.subscribe(&composer, |this, _, event: &InputEvent, cx| match event {
-            InputEvent::Submit { now } => this.send_message(*now, cx),
-        })
-        .detach();
 
         let mut view = Self {
             client: ApiClient::new(options.api).with_token(options.token),
@@ -220,8 +217,22 @@ impl EngineeringView {
             state_path: options.state,
             workstreams: Vec::new(),
             projects: HashMap::new(),
+            project_order: Vec::new(),
+            runtimes: Vec::new(),
+            harnesses: Vec::new(),
+            archived: None,
+            archived_loading: false,
+            scope: saved
+                .project_id
+                .clone()
+                .map(ProjectScope::Project)
+                .unwrap_or_default(),
+            groups: saved.groups.clone(),
+            row_cursor: None,
+            cursor: 0,
+            note: None,
             providers: Vec::new(),
-            composer,
+            registry: widgets::registry(),
             loaded: false,
             load_error: None,
             selected: None,
@@ -234,14 +245,16 @@ impl EngineeringView {
             },
             connection: Connection::Connecting,
             focus,
-            list_scroll: UniformListScrollHandle::new(),
-            timeline_scroll: ScrollHandle::new(),
             diff_scroll: UniformListScrollHandle::new(),
             inbound,
             stream: None,
         };
         view.load_snapshot(cx);
         view.load_providers(cx);
+        view.poll_machines(cx);
+        if view.group_open(present::GroupKey::Archived.key()) {
+            view.load_archived(cx);
+        }
         view
     }
 
@@ -327,10 +340,6 @@ impl EngineeringView {
                             let noun = actions::change_noun(ws.pr_provider.as_deref());
                             actions::success_note(kind, response.result.as_ref(), ws, noun, merged)
                         });
-                        if kind == "workstream.message" {
-                            detail.answering = None;
-                            this.composer.update(cx, |input, cx| input.clear(cx));
-                        }
                         if matches!(
                             kind,
                             "workstream.markReady"
@@ -350,19 +359,6 @@ impl EngineeringView {
                 }
             },
         );
-    }
-
-    fn send_message(&mut self, interrupt: bool, cx: &mut Context<Self>) {
-        let Some(ws) = self.selected_workstream() else {
-            return;
-        };
-        let text = self.composer.read(cx).text().trim().to_owned();
-        if text.is_empty() {
-            return;
-        }
-        let interrupt = interrupt && ws.run_active();
-        let command = Command::message(&ws.id, &text, interrupt);
-        self.run_command(if interrupt { "send-now" } else { "send" }, command, cx);
     }
 
     fn primary(&mut self, cx: &mut Context<Self>) {
@@ -442,6 +438,7 @@ impl EngineeringView {
                 }
                 Err(error) => {
                     this.load_error = Some(error.to_string());
+                    this.connection = Connection::Offline(error.to_string());
                     // Retry: the shell can launch the view before the API is up.
                     cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(Duration::from_secs(2)).await;
@@ -466,6 +463,12 @@ impl EngineeringView {
     fn apply_snapshot(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
         self.loaded = true;
         self.load_error = None;
+        if matches!(self.connection, Connection::Offline(_)) {
+            self.connection = Connection::Connecting;
+        }
+        self.cursor = self.cursor.max(snapshot.cursor);
+        self.runtimes = snapshot.runtimes;
+        self.project_order = snapshot.projects.clone();
         self.projects = snapshot
             .projects
             .into_iter()
@@ -473,6 +476,9 @@ impl EngineeringView {
             .collect();
         self.workstreams = snapshot.workstreams;
         self.sort();
+        if let Some(ws) = self.selected_workstream().cloned() {
+            self.forward_workstream(ws, cx);
+        }
         let wanted = self
             .pending_selection
             .take()
@@ -495,9 +501,21 @@ impl EngineeringView {
     /// stays (marked archived) so it can be restored from the detail.
     fn upsert(&mut self, workstream: Workstream, cx: &mut Context<Self>) {
         let selected = self.selected.as_deref() == Some(workstream.id.as_str());
+        let archive_changed = self
+            .workstreams
+            .iter()
+            .chain(self.archived.iter().flatten())
+            .find(|ws| ws.id == workstream.id)
+            .is_none_or(|ws| ws.archived != workstream.archived);
+        if archive_changed && self.archived.is_some() {
+            self.load_archived(cx);
+        }
         if workstream.archived && !selected {
             self.workstreams.retain(|ws| ws.id != workstream.id);
             return;
+        }
+        if selected {
+            self.forward_workstream(workstream.clone(), cx);
         }
         let review_changed = match self
             .workstreams
@@ -521,6 +539,15 @@ impl EngineeringView {
         }
     }
 
+    /// The chat keys its composer and pinned items on the workstream.
+    fn forward_workstream(&self, workstream: Workstream, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail.as_ref() {
+            detail
+                .source(cx)
+                .update(cx, |source, cx| source.set_workstream(workstream, cx));
+        }
+    }
+
     fn selected_workstream(&self) -> Option<&Workstream> {
         let id = self.selected.as_deref()?;
         self.workstreams.iter().find(|ws| ws.id == id)
@@ -530,14 +557,21 @@ impl EngineeringView {
         if self.selected.as_deref() == Some(id.as_str()) {
             return;
         }
-        if let Some(ix) = self.workstreams.iter().position(|ws| ws.id == id) {
-            self.list_scroll.scroll_to_item(ix, ScrollStrategy::Top);
-        }
         self.workstreams.retain(|ws| !ws.archived || ws.id == id);
         self.selected = Some(id.clone());
-        self.detail = Some(Detail::new(id.clone()));
-        self.composer.update(cx, |input, cx| input.clear(cx));
-        self.load_events(id, None, cx);
+        let workstream = self
+            .workstreams
+            .iter()
+            .find(|ws| ws.id == id)
+            .cloned()
+            .unwrap_or_else(|| Workstream {
+                id: id.clone(),
+                ..Default::default()
+            });
+        let client = self.client.clone();
+        let source = cx.new(|cx| WorkstreamChatSource::new(client, workstream, cx));
+        let chat = chat_view(source, self.registry.clone(), self.links.clone(), cx);
+        self.detail = Some(Detail::new(id, chat));
         if self.tab == Tab::Changes {
             self.load_diff(cx);
         }
@@ -551,6 +585,8 @@ impl EngineeringView {
             return;
         };
         let state = ViewState {
+            project_id: self.scope.project_id().map(str::to_owned),
+            groups: self.groups.clone(),
             workstream_id: self.selected.clone(),
             tab: Some(
                 match self.tab {
@@ -563,48 +599,6 @@ impl EngineeringView {
         if let Err(error) = state.save(path) {
             eprintln!("[native] could not save {}: {error}", path.display());
         }
-    }
-
-    fn load_events(&mut self, id: String, before: Option<i64>, cx: &mut Context<Self>) {
-        let request_id = id.clone();
-        self.fetch(
-            cx,
-            move |client| client.workstream_events(&request_id, before, EVENT_PAGE),
-            move |this, result: ApiResult<EventPage>, _cx| {
-                let Some(detail) = this.detail.as_mut().filter(|d| d.workstream_id == id) else {
-                    return;
-                };
-                detail.loading_events = false;
-                match result {
-                    Ok(page) => {
-                        if before.is_none() || page.has_more {
-                            detail.has_more = page.has_more;
-                        } else {
-                            detail.has_more = false;
-                        }
-                        merge_events(&mut detail.events, page.events);
-                        detail.rebuild();
-                        detail.events_error = None;
-                        if before.is_none() {
-                            this.timeline_scroll.scroll_to_bottom();
-                        }
-                    }
-                    Err(error) => detail.events_error = Some(error.to_string()),
-                }
-            },
-        );
-    }
-
-    fn load_older(&mut self, cx: &mut Context<Self>) {
-        let Some(detail) = self.detail.as_mut() else {
-            return;
-        };
-        let Some(oldest) = detail.events.first().map(|event| event.seq) else {
-            return;
-        };
-        detail.loading_events = true;
-        let id = detail.workstream_id.clone();
-        self.load_events(id, Some(oldest), cx);
     }
 
     fn load_diff(&mut self, cx: &mut Context<Self>) {
@@ -639,14 +633,8 @@ impl EngineeringView {
         );
     }
 
-    fn timeline_at_bottom(&self) -> bool {
-        let offset = self.timeline_scroll.offset();
-        let max = self.timeline_scroll.max_offset();
-        (-offset.y) >= max.height - px(24.)
-    }
-
     fn apply_event(&mut self, event: StoredEvent, cx: &mut Context<Self>) {
-        let follow = self.timeline_at_bottom();
+        self.cursor = self.cursor.max(event.seq);
         let tab = self.tab;
         let Some(detail) = self.detail.as_mut() else {
             return;
@@ -658,11 +646,9 @@ impl EngineeringView {
             event.kind.as_str(),
             "file.changed" | "git.commit" | "run.completed" | "workstream.integrated"
         );
-        merge_events(&mut detail.events, [event]);
-        detail.rebuild();
-        if follow {
-            self.timeline_scroll.scroll_to_bottom();
-        }
+        detail
+            .source(cx)
+            .update(cx, |source, cx| source.apply_event(event, cx));
         if touches_diff {
             detail.diff_stale = true;
             if tab == Tab::Changes {
@@ -725,17 +711,6 @@ impl EngineeringView {
     /* Actions                                                           */
     /* ---------------------------------------------------------------- */
 
-    fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let current = self
-            .selected
-            .as_ref()
-            .and_then(|id| self.workstreams.iter().position(|ws| &ws.id == id));
-        if let Some(next) = list::step(current, delta, self.workstreams.len()) {
-            let id = self.workstreams[next].id.clone();
-            self.select(id, cx);
-        }
-    }
-
     fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
         self.move_selection(1, cx);
     }
@@ -795,158 +770,6 @@ impl EngineeringView {
     /* ---------------------------------------------------------------- */
     /* Rendering                                                         */
     /* ---------------------------------------------------------------- */
-
-    fn render_list_row(&self, ix: usize) -> AnyElement {
-        let ws = &self.workstreams[ix];
-        let now = present::now_seconds();
-        let project = self
-            .projects
-            .get(&ws.project_id)
-            .map(|project| project.name.clone())
-            .unwrap_or_else(|| "—".to_owned());
-
-        let mut meta = div()
-            .flex()
-            .gap(px(5.))
-            .text_size(px(11.))
-            .text_color(color(theme().base.faint))
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .child(project)
-            .child("·")
-            .child(ws.model_label().unwrap_or_else(|| "—".to_owned()))
-            .child("·")
-            .child(present::relative_time(&ws.updated_at, now));
-        if ws.stats.files_changed > 0 {
-            meta = meta
-                .child("·")
-                .child(format!("{} files", ws.stats.files_changed))
-                .child(
-                    div()
-                        .text_color(color(theme().base.green))
-                        .child(format!("+{}", ws.stats.additions)),
-                )
-                .child(
-                    div()
-                        .text_color(color(theme().base.red))
-                        .child(format!("−{}", ws.stats.deletions)),
-                );
-        }
-
-        div()
-            .flex_1()
-            .min_w_0()
-            .px(px(12.))
-            .py(px(8.))
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(7.))
-                    .child(Pill::new(
-                        ws.status.clone(),
-                        present::status_label(&ws.status).to_owned(),
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_size(px(13.))
-                            .child(ws.title.clone()),
-                    )
-                    .when(ws.source.as_deref() == Some("conductor"), |row| {
-                        row.child(Tag::new("conductor"))
-                    })
-                    .when(!ws.attentions.is_empty(), |row| {
-                        row.child(Count::new(ws.attentions.len()).tone(CountTone::Warning))
-                    }),
-            )
-            .child(meta)
-            .into_any_element()
-    }
-
-    fn render_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let count = self.workstreams.len();
-        let (dot, label) = match &self.connection {
-            Connection::Live => (DotTone::Live, "live"),
-            Connection::Connecting => (DotTone::Idle, "connecting"),
-            Connection::Reconnecting(_) => (DotTone::Warning, "reconnecting"),
-        };
-        let body: AnyElement = if !self.loaded {
-            EmptyNote::new(match &self.load_error {
-                Some(error) => format!("Waiting for the control plane…\n{error}"),
-                None => "Loading workstreams…".to_owned(),
-            })
-            .into_any_element()
-        } else if count == 0 {
-            EmptyNote::new(
-                "No workstreams yet.\nCreate one from the web workbench (⌘N).".to_owned(),
-            )
-            .into_any_element()
-        } else {
-            let selected = self
-                .selected
-                .as_ref()
-                .and_then(|id| self.workstreams.iter().position(|ws| &ws.id == id));
-            SelectableList::new(
-                "workstreams",
-                count,
-                cx.processor(|this, ix: usize, _window, _cx| this.render_list_row(ix)),
-            )
-            .row_height(px(ROW_HEIGHT))
-            .selected(selected)
-            .track_scroll(self.list_scroll.clone())
-            .on_select(cx.listener(|this, ix: &usize, _, cx| {
-                if let Some(ws) = this.workstreams.get(*ix) {
-                    let id = ws.id.clone();
-                    this.select(id, cx);
-                }
-            }))
-            .into_any_element()
-        };
-
-        Panel::new()
-            .w(px(360.))
-            .flex_none()
-            .h_full()
-            .border_r_1()
-            .child(
-                // Room for the traffic lights of the transparent titlebar.
-                div()
-                    .h(px(42.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .pl(px(84.))
-                    .pr(px(14.))
-                    .gap(px(8.))
-                    .border_b_1()
-                    .border_color(color(theme().base.line))
-                    .text_size(px(12.))
-                    .text_color(color(theme().base.dim))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(color(theme().base.text))
-                            .child("All work"),
-                    )
-                    .child(div().flex_1())
-                    .child(StatusDot::new(dot))
-                    .child(label)
-                    .child(
-                        div()
-                            .text_color(color(theme().base.faint))
-                            .child(count.to_string()),
-                    ),
-            )
-            .child(body)
-    }
 
     fn render_detail_head(&self, ws: &Workstream, cx: &mut Context<Self>) -> impl IntoElement {
         let mut sub = div()
@@ -1045,13 +868,6 @@ impl EngineeringView {
                     )
                 },
             )
-            .when(!ws.archived, |el| {
-                el.children(
-                    ws.attentions
-                        .iter()
-                        .map(|item| self.render_attention(ws, item, cx)),
-                )
-            })
             .children(self.render_action_status())
             .child(
                 Tabs::new("detail-tabs")
@@ -1131,174 +947,6 @@ impl EngineeringView {
                 .child(text)
                 .into_any_element(),
         )
-    }
-
-    fn render_attention(
-        &self,
-        ws: &Workstream,
-        item: &autopilot_shared::api::Attention,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let urgent = item.severity == "urgent";
-        let busy = self.detail.as_ref().and_then(|d| d.busy.clone());
-        let idle = busy.is_none();
-        let is = |key: &str| busy.as_deref() == Some(key);
-        let mut buttons: Vec<AnyElement> = Vec::new();
-        match (item.kind.as_str(), item.approval_id.clone()) {
-            ("approval", Some(approval)) => {
-                let (approve_key, deny_key) =
-                    (format!("approve:{}", item.id), format!("deny:{}", item.id));
-                let (approval_a, approve_key_a) = (approval.clone(), approve_key.clone());
-                buttons.push(
-                    Button::new(SharedString::from(approve_key.clone()), "Approve")
-                        .primary()
-                        .pending(is(&approve_key))
-                        .disabled(!idle)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.run_command(
-                                approve_key_a.clone(),
-                                Command::resolve_approval(&approval_a, true),
-                                cx,
-                            )
-                        }))
-                        .into_any_element(),
-                );
-                let deny_key_a = deny_key.clone();
-                buttons.push(
-                    Button::new(SharedString::from(deny_key.clone()), "Deny")
-                        .danger()
-                        .pending(is(&deny_key))
-                        .disabled(!idle)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.run_command(
-                                deny_key_a.clone(),
-                                Command::resolve_approval(&approval, false),
-                                cx,
-                            )
-                        }))
-                        .into_any_element(),
-                );
-            }
-            _ if item.action == "retry" && ws.latest_run.is_some() => {
-                let run = ws
-                    .latest_run
-                    .as_ref()
-                    .map(|r| r.id.clone())
-                    .unwrap_or_default();
-                let key = format!("retry:{}", item.id);
-                let key_a = key.clone();
-                buttons.push(
-                    Button::new(SharedString::from(key.clone()), "Retry")
-                        .pending(is(&key))
-                        .disabled(!idle)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.run_command(key_a.clone(), Command::retry(&run), cx)
-                        }))
-                        .into_any_element(),
-                );
-            }
-            _ if item.action == "answer" || item.kind == "clarification" => {
-                let prompt = item.title.clone();
-                buttons.push(
-                    Button::new(SharedString::from(format!("answer:{}", item.id)), "Answer")
-                        .primary()
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            this.tab = Tab::Activity;
-                            if let Some(detail) = this.detail.as_mut() {
-                                detail.answering = Some(prompt.clone());
-                            }
-                            window.focus(&this.composer.focus_handle(cx));
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                );
-            }
-            _ => buttons.push(
-                div()
-                    .text_color(color(theme().base.faint))
-                    .child(format!("{} in web", item.action))
-                    .into_any_element(),
-            ),
-        }
-
-        div()
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .px(px(10.))
-            .py(px(7.))
-            .rounded(theme().radius())
-            .bg(color(theme().attention.bg))
-            .border_1()
-            .border_color(color(if urgent {
-                theme().urgent_border
-            } else {
-                theme().attention.border
-            }))
-            .text_size(px(12.))
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(color(if urgent {
-                        theme().base.red
-                    } else {
-                        theme().base.amber
-                    }))
-                    .child(item.kind.clone()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(item.title.clone())
-                    .when(!item.detail.is_empty(), |el| {
-                        el.child(
-                            div()
-                                .text_color(color(theme().base.dim))
-                                .line_clamp(2)
-                                .child(item.detail.clone()),
-                        )
-                    }),
-            )
-            .child(div().flex_none().flex().gap(px(6.)).children(buttons))
-            .into_any_element()
-    }
-
-    fn render_timeline(&self, detail: &Detail, cx: &mut Context<Self>) -> AnyElement {
-        if detail.rows.is_empty() {
-            let text = if detail.loading_events {
-                "Loading activity…".to_owned()
-            } else if let Some(error) = &detail.events_error {
-                format!("Could not load activity: {error}")
-            } else {
-                "No activity yet.".to_owned()
-            };
-            return EmptyNote::new(text).into_any_element();
-        }
-        let older = detail.has_more.then(|| {
-            div().flex().justify_center().py(px(6.)).child(
-                Button::new("load-older", "Load older events")
-                    .pending(detail.loading_events)
-                    .pending_label("Loading…")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.load_older(cx))),
-            )
-        });
-        div()
-            .id("timeline")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.timeline_scroll)
-            .px(px(20.))
-            .py(px(12.))
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .children(older)
-            .children(detail.rows.iter().map(|row| timeline_row(row, &self.links)))
-            .into_any_element()
     }
 
     fn render_changes(&self, detail: &Detail) -> AnyElement {
@@ -1397,11 +1045,9 @@ impl EngineeringView {
         };
         let ws = ws.clone();
         let body = match self.tab {
-            Tab::Activity => self.render_timeline(detail, cx),
+            Tab::Activity => detail.chat.clone().into_any_element(),
             Tab::Changes => self.render_changes(detail),
         };
-        let composer =
-            (self.tab == Tab::Activity && !ws.archived).then(|| self.render_composer(&ws, cx));
         div()
             .flex_1()
             .min_w_0()
@@ -1410,87 +1056,12 @@ impl EngineeringView {
             .flex_col()
             .child(self.render_detail_head(&ws, cx))
             .child(body)
-            .children(composer)
-            .into_any_element()
-    }
-
-    fn render_composer(&self, ws: &Workstream, cx: &mut Context<Self>) -> AnyElement {
-        let run_active = ws.run_active();
-        let busy = self.detail.as_ref().and_then(|d| d.busy.clone());
-        let idle = busy.is_none();
-        let has_text = !self.composer.read(cx).text().trim().is_empty();
-        let send_label = if run_active { "Queue" } else { "Send" };
-        let placeholder = match self.detail.as_ref().and_then(|d| d.answering.clone()) {
-            Some(question) => format!("Answer: {question}"),
-            None if run_active => "Steer this run — sent when the current turn ends…".to_owned(),
-            None => "Message the agent…".to_owned(),
-        };
-        self.composer.update(cx, |input, cx| {
-            if input.placeholder() != placeholder {
-                input.set_placeholder(placeholder);
-                cx.notify();
-            }
-        });
-        div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .px(px(20.))
-            .py(px(10.))
-            .border_t_1()
-            .border_color(color(theme().base.line))
-            .bg(color(theme().base.panel))
-            .child(self.composer.clone())
-            .when(run_active, |el| {
-                el.child(
-                    Button::new("send-now", "Send now")
-                        .pending(busy.as_deref() == Some("send-now"))
-                        .disabled(!idle || !has_text)
-                        .on_click(
-                            cx.listener(|this, _: &ClickEvent, _, cx| this.send_message(true, cx)),
-                        ),
-                )
-            })
-            .child(
-                Button::new("send", send_label)
-                    .primary()
-                    .pending(busy.as_deref() == Some("send"))
-                    .pending_label("Sending…")
-                    .disabled(!idle || !has_text)
-                    .on_click(
-                        cx.listener(|this, _: &ClickEvent, _, cx| this.send_message(false, cx)),
-                    ),
-            )
             .into_any_element()
     }
 }
 
 impl Render for EngineeringView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let footer = div()
-            .h(px(24.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .px(px(12.))
-            .border_t_1()
-            .border_color(color(theme().base.line))
-            .bg(color(theme().base.panel))
-            .text_size(px(11.))
-            .text_color(color(theme().base.faint))
-            .child("Engineering · native preview")
-            .child(div().flex_1())
-            .when_some(
-                match &self.connection {
-                    Connection::Reconnecting(error) => Some(error.clone()),
-                    _ => None,
-                },
-                |el, error| el.child(div().text_color(color(theme().base.amber)).child(error)),
-            )
-            .child(mono(self.client.base().to_owned()));
-
         div()
             .key_context("Engineering")
             .track_focus(&self.focus)
@@ -1500,6 +1071,9 @@ impl Render for EngineeringView {
             .on_action(cx.listener(Self::show_changes))
             .on_action(cx.listener(Self::open_in_web_action))
             .on_action(cx.listener(Self::focus_list))
+            .on_action(cx.listener(Self::show_engineering))
+            .on_action(cx.listener(Self::show_planning))
+            .on_action(cx.listener(Self::show_projects))
             .size_full()
             .flex()
             .flex_col()
@@ -1507,15 +1081,16 @@ impl Render for EngineeringView {
             .text_color(color(theme().base.text))
             .font_family(UI_FONT)
             .text_size(px(13.))
+            .child(self.render_top_bar(cx))
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(self.render_list(cx))
+                    .child(self.render_sidebar(cx))
                     .child(self.render_detail(cx)),
             )
-            .child(footer)
+            .child(self.render_status_bar())
     }
 }
 
@@ -1531,93 +1106,6 @@ fn link_handler(hosted: bool) -> LinkHandler {
             cx.open_url(url);
         }
     })
-}
-
-fn timeline_row(row: &TimelineRow, links: &LinkHandler) -> AnyElement {
-    let markdown = || markdown::render(&row.text, &format!("row{}", row.seq), links);
-    let clock = div()
-        .flex_none()
-        .w(px(40.))
-        .pt(px(1.))
-        .font_family(MONO_FONT)
-        .text_size(px(10.5))
-        .text_color(color(theme().base.faint))
-        .child(row.clock.clone());
-
-    let body: AnyElement = match row.kind {
-        RowKind::Prompt => div()
-            .flex_1()
-            .min_w_0()
-            .px(px(12.))
-            .py(px(8.))
-            .rounded(theme().radius())
-            .bg(color(theme().base.panel_2))
-            .border_1()
-            .border_color(color(theme().base.line))
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .line_height(px(19.))
-            .children(markdown())
-            .into_any_element(),
-        RowKind::Answer => div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .line_height(px(19.))
-            .children(markdown())
-            .into_any_element(),
-        RowKind::Activity => div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .gap(px(8.))
-            .text_size(px(12.))
-            .text_color(color(theme().tone(row.tone)))
-            .child(div().flex_none().child(format!("› {}", row.text)))
-            .when_some(row.detail.clone(), |el, detail| {
-                el.child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_color(color(theme().base.faint))
-                        .child(detail),
-                )
-            })
-            .into_any_element(),
-        RowKind::Line => div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_wrap()
-            .gap(px(6.))
-            .text_size(px(12.))
-            .text_color(color(theme().tone(row.tone)))
-            .child(if row.mono {
-                mono(row.text.clone()).into_any_element()
-            } else {
-                div().child(row.text.clone()).into_any_element()
-            })
-            .when_some(row.detail.clone(), |el, detail| {
-                el.child(
-                    div()
-                        .text_color(color(theme().base.dim))
-                        .child(mono(detail)),
-                )
-            })
-            .into_any_element(),
-    };
-
-    div()
-        .flex()
-        .gap(px(10.))
-        .child(clock)
-        .child(body)
-        .into_any_element()
 }
 
 fn diff_row(parsed: &ParsedDiff, ix: usize) -> AnyElement {

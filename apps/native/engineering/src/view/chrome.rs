@@ -1,0 +1,315 @@
+//! The engineering screen's shell: what the top bar, sidebar and status bar
+//! show, and what their controls do. Rendering lives in `crate::shell`.
+
+use super::{EngineeringView, ShowEngineering, ShowPlanning, ShowProjects};
+use crate::ipc;
+use crate::shell::nav::{self, RowRef, HARNESSES, RUNTIMES};
+use crate::shell::sidebar::{Group, Row};
+use crate::shell::{Sidebar, StatusBar, TopBar};
+use autopilot_shared::api::Workstream;
+use autopilot_shared::present::{
+    self, harness_rows, project_filter, runtimes_online, sidebar_groups, GroupKey, ProjectFilters,
+    ProjectScope, SidebarGroup,
+};
+use autopilot_shared::surface::{Route, Screen, SurfaceToShell};
+use autopilot_ui::list;
+use autopilot_ui::DotTone;
+use gpui::{Context, SharedString, Window};
+use std::rc::Rc;
+use std::time::Duration;
+
+/// Runtimes and harnesses change rarely and have no stream message of their own.
+const MACHINES_POLL: Duration = Duration::from_secs(30);
+
+impl EngineeringView {
+    pub(super) fn group_open(&self, key: &str) -> bool {
+        nav::is_open(key, &self.groups)
+    }
+
+    fn visible(&self) -> Vec<Workstream> {
+        project_filter(
+            &self.workstreams,
+            &self.project_order,
+            &ProjectFilters::default(),
+            &self.scope,
+        )
+        .into_iter()
+        .cloned()
+        .collect()
+    }
+
+    fn sidebar_groups<'a>(
+        &self,
+        visible: &'a [Workstream],
+        archived: &'a [Workstream],
+    ) -> Vec<SidebarGroup<'a>> {
+        sidebar_groups(visible, archived, self.scope.project_id())
+    }
+
+    fn navigable_rows(&self) -> Vec<RowRef> {
+        let visible = self.visible();
+        let archived = self.archived.clone().unwrap_or_default();
+        let groups = self.sidebar_groups(&visible, &archived);
+        nav::navigable(&groups, |key| self.group_open(key.key()))
+    }
+
+    pub(super) fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let rows = self.navigable_rows();
+        let current = nav::current_row(&rows, self.row_cursor, self.selected.as_deref());
+        if let Some(next) = list::step(current, delta, rows.len()) {
+            self.select_row(&rows, next, cx);
+        }
+    }
+
+    fn select_row(&mut self, rows: &[RowRef], ix: usize, cx: &mut Context<Self>) {
+        let Some(row) = rows.get(ix) else { return };
+        self.row_cursor = Some(ix);
+        let id = row.workstream_id.clone();
+        if !self.workstreams.iter().any(|ws| ws.id == id) {
+            if let Some(ws) = self.archived.iter().flatten().find(|ws| ws.id == id) {
+                self.workstreams.push(ws.clone());
+            }
+        }
+        self.select(id, cx);
+        cx.notify();
+    }
+
+    fn toggle_group(&mut self, key: &str, open: bool, cx: &mut Context<Self>) {
+        self.groups.insert(key.to_owned(), open);
+        if key == GroupKey::Archived.key() && open && self.archived.is_none() {
+            self.load_archived(cx);
+        }
+        self.save_state();
+        cx.notify();
+    }
+
+    fn set_scope(&mut self, scope: ProjectScope, cx: &mut Context<Self>) {
+        self.scope = scope;
+        self.row_cursor = None;
+        self.save_state();
+        cx.notify();
+    }
+
+    pub(super) fn load_archived(&mut self, cx: &mut Context<Self>) {
+        if self.archived_loading {
+            return;
+        }
+        self.archived_loading = true;
+        self.fetch(
+            cx,
+            |client| client.workstreams(true),
+            |this, result, _| {
+                this.archived_loading = false;
+                match result {
+                    Ok(list) => this.archived = Some(list),
+                    Err(error) => this.note = Some(format!("Could not load the archive: {error}")),
+                }
+            },
+        );
+    }
+
+    pub(super) fn poll_machines(&mut self, cx: &mut Context<Self>) {
+        self.fetch(
+            cx,
+            |client| Ok((client.runtimes()?, client.harnesses()?)),
+            |this, result, _| {
+                if let Ok((runtimes, harnesses)) = result {
+                    this.runtimes = runtimes;
+                    this.harnesses = harnesses;
+                }
+            },
+        );
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(MACHINES_POLL).await;
+            let _ = this.update(cx, |this, cx| this.poll_machines(cx));
+        })
+        .detach();
+    }
+
+    /// Engineering is this window; every other view is the web workbench's,
+    /// reached through the shell's router.
+    pub(super) fn navigate(&mut self, screen: Screen, cx: &mut Context<Self>) {
+        if screen == Screen::Engineering {
+            return;
+        }
+        let label = nav::VIEWS
+            .iter()
+            .find(|(_, s)| *s == screen)
+            .map(|(label, _)| *label)
+            .unwrap_or("That view");
+        if self.hosted {
+            ipc::send(&SurfaceToShell::Navigate {
+                route: Route::screen(screen),
+                implementation: None,
+            });
+            self.note = Some(format!("{label} opened in the web workbench"));
+        } else {
+            self.note = Some(format!(
+                "{label} is in the web workbench; run the desktop app to switch views"
+            ));
+        }
+        cx.notify();
+    }
+
+    pub(super) fn show_engineering(
+        &mut self,
+        _: &ShowEngineering,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigate(Screen::Engineering, cx);
+    }
+
+    pub(super) fn show_planning(
+        &mut self,
+        _: &ShowPlanning,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigate(Screen::Planning, cx);
+    }
+
+    pub(super) fn show_projects(
+        &mut self,
+        _: &ShowProjects,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigate(Screen::Projects, cx);
+    }
+
+    pub(super) fn render_top_bar(&self, cx: &mut Context<Self>) -> TopBar {
+        let visible = present::filter_projects(
+            &self.project_order,
+            &ProjectFilters::default(),
+            &self.workstreams,
+        );
+        let selected = match &self.scope {
+            ProjectScope::All => 0,
+            ProjectScope::Project(id) => visible
+                .iter()
+                .position(|p| &p.id == id)
+                .map_or(0, |ix| ix + 1),
+        };
+        let ids: Vec<String> = visible.iter().map(|p| p.id.clone()).collect();
+        let names: Vec<SharedString> = visible.iter().map(|p| p.name.clone().into()).collect();
+        let this = cx.entity().downgrade();
+        let view = this.clone();
+        TopBar::new(
+            names,
+            selected,
+            move |ix, _, cx| {
+                let scope = match ix.checked_sub(1).and_then(|ix| ids.get(ix)) {
+                    Some(id) => ProjectScope::Project(id.clone()),
+                    None => ProjectScope::All,
+                };
+                let _ = this.update(cx, |this, cx| this.set_scope(scope, cx));
+            },
+            move |screen, _, cx| {
+                let _ = view.update(cx, |this, cx| this.navigate(screen, cx));
+            },
+        )
+    }
+
+    pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> Sidebar {
+        let visible = self.visible();
+        let archived = self.archived.clone().unwrap_or_default();
+        let groups = self.sidebar_groups(&visible, &archived);
+        let rows = nav::navigable(&groups, |key| self.group_open(key.key()));
+        let current = nav::current_row(&rows, self.row_cursor, self.selected.as_deref());
+        let project_name = |id: &str| {
+            self.projects
+                .get(id)
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| "—".to_owned())
+        };
+
+        let mut offset = 0;
+        let models: Vec<Group> = groups
+            .iter()
+            .map(|group| {
+                let open = self.group_open(group.key.key());
+                let rows: Vec<Row> = group
+                    .rows
+                    .iter()
+                    .map(|row| Row {
+                        title: row.title().to_owned().into(),
+                        sub: row.sub(group.key, project_name).into(),
+                        dot: row_dot(group.key, row.workstream, row.attention),
+                    })
+                    .collect();
+                let selected = current
+                    .filter(|ix| open && (offset..offset + rows.len()).contains(ix))
+                    .map(|ix| ix - offset);
+                let model = Group {
+                    key: group.key,
+                    open,
+                    selected,
+                    offset,
+                    loading: group.key == GroupKey::Archived && self.archived_loading,
+                    rows: Rc::new(rows),
+                };
+                if open {
+                    offset += model.rows.len();
+                }
+                model
+            })
+            .collect();
+
+        let (harnesses, instances, sign_in) = harness_rows(&self.harnesses);
+        let (toggle, select) = (cx.entity().downgrade(), cx.entity().downgrade());
+        Sidebar {
+            groups: models,
+            runtimes: self.runtimes.clone(),
+            runtimes_open: self.group_open(RUNTIMES),
+            harnesses,
+            harness_instances: instances,
+            harness_sign_in: sign_in,
+            harnesses_open: self.group_open(HARNESSES),
+            on_toggle: Rc::new(move |key, open, _, cx| {
+                let _ = toggle.update(cx, |this, cx| this.toggle_group(key, open, cx));
+            }),
+            on_select: Rc::new(move |ix, window, cx| {
+                let _ = select.update(cx, |this, cx| {
+                    let rows = this.navigable_rows();
+                    this.select_row(&rows, ix, cx);
+                    window.focus(&this.focus);
+                });
+            }),
+        }
+    }
+
+    pub(super) fn render_status_bar(&self) -> StatusBar {
+        StatusBar {
+            connection: self.connection.clone(),
+            cursor: self.cursor,
+            runtimes: runtimes_online(&self.runtimes),
+            workstreams: self.visible().len(),
+            origin: self.client.base().to_owned().into(),
+            note: self.note.clone().map(Into::into),
+        }
+    }
+}
+
+/// The dot the web draws before a row: green while running or merged, the
+/// attention tone for an item that needs the user.
+fn row_dot(
+    key: GroupKey,
+    ws: &Workstream,
+    attention: Option<&autopilot_shared::api::Attention>,
+) -> Option<DotTone> {
+    match key {
+        GroupKey::NeedsAction => Some(match attention {
+            Some(item) if item.severity == "urgent" => DotTone::Error,
+            _ => DotTone::Warning,
+        }),
+        GroupKey::Running => Some(DotTone::Live),
+        GroupKey::Recent => Some(if ws.status == "done" {
+            DotTone::Live
+        } else {
+            DotTone::Idle
+        }),
+        GroupKey::Ready => Some(DotTone::Accent),
+        GroupKey::Backlog | GroupKey::Queued | GroupKey::Archived => Some(DotTone::Idle),
+    }
+}
