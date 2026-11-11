@@ -1,7 +1,6 @@
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -18,18 +17,13 @@ import {
   type StoredEvent,
   type WorkstreamView,
 } from "@autopilot/contracts";
+import { ChatTimeline } from "../chat/ChatTimeline";
+import { condenseActivity, firstTaskPromptSeq } from "../chat/timeline";
+import { useStickyScroll } from "../chat/useStickyScroll";
+import { useTimelineWindow } from "../chat/useTimelineWindow";
 import { fetchChangeRequest, postCommand, relativeTime } from "../lib/api";
-import {
-  ACTIVITY_WINDOW_STEP,
-  MAX_VISIBLE_ACTIVITY,
-  hiddenActivityCount,
-  tailWindow,
-} from "../lib/activityWindow";
 import { changeRequestNoun, mostRestrictiveChange, reviewStateDetail, reviewStateLabel } from "../lib/change";
 import { mergeWorkstreamEvents } from "../lib/events";
-import { ActivityGroupRow } from "../chat/entries/ActivityGroup";
-import { TimelineRow } from "../chat/entries/TimelineRow";
-import { condenseActivity, firstTaskPromptSeq } from "../chat/timeline";
 import { catalogForAdapter, modelSupport } from "../lib/models";
 import { readyHarnesses } from "../lib/store";
 import { fetchWorkstreamEventPage, prependOlderEvents } from "../lib/workstreamEvents";
@@ -56,7 +50,8 @@ const STATUS_LABEL: Record<string, string> = {
   cancelled: "Cancelled",
 };
 
-export { TimelineRow, firstTaskPromptSeq };
+export { TimelineRow } from "../chat/entries/TimelineRow";
+export { firstTaskPromptSeq } from "../chat/timeline";
 
 export function DetailPane({
   state,
@@ -81,8 +76,6 @@ export function DetailPane({
   const [forkBusy, setForkBusy] = useState(false);
   const [forkAdapter, setForkAdapter] = useState("");
   const [forkModel, setForkModel] = useState("");
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-
   const allEvents = useSyncExternalStore(eventLog.subscribe, eventLog.getSnapshot);
   const workstreamId = workstream?.id ?? null;
   const hasChangeLink = Boolean(workstream?.prUrl || workstream?.prNumber != null);
@@ -94,27 +87,41 @@ export function DetailPane({
   const [historyHasOlder, setHistoryHasOlder] = useState(false);
   const [historyLoadingOlder, setHistoryLoadingOlder] = useState(false);
   const [historyVersion, setHistoryVersion] = useState(0);
-  /** How much of the loaded transcript is rendered; older rows are revealed on demand. */
-  const [activityLimit, setActivityLimit] = useState(MAX_VISIBLE_ACTIVITY);
   const historyRequestRef = useRef(0);
   const historyLoadingOlderRef = useRef(false);
-  const stickToBottomRef = useRef(true);
-  const scrollToBottomRef = useRef(true);
-  const restoreScrollRef = useRef<{
-    node: HTMLDivElement;
-    height: number;
-    top: number;
-    version: number;
-  } | null>(null);
+
+  const events = useMemo(
+    () => mergeWorkstreamEvents(history, allEvents, workstreamId),
+    [history, allEvents, workstreamId],
+  );
+  const steps = useMemo(() => dedupeSteps(events), [events]);
+  // The completion summary is a capped copy of the streamed answer, so only a
+  // run without an answer should render it as one.
+  const answeredRuns = useMemo(() => runsWithAgentAnswer(events), [events]);
+  // Consecutive reasoning events are one collapsible unit. Grouping before
+  // render keeps each streaming update as a cheap append instead of a new row.
+  const runStreaming = workstream?.status === "running" || workstream?.status === "queued";
+  const timeline = useMemo(() => condenseActivity(events, runStreaming), [events, runStreaming]);
+  // A long transcript is kept in memory for paging but only the newest window is
+  // mounted. This bounds React rows and, importantly, the screenshots the
+  // browser decodes for inline galleries.
+  const timelineWindow = useTimelineWindow(timeline, workstreamId);
+  const sticky = useStickyScroll({
+    active: tab === "activity",
+    resetKey: workstreamId,
+    version: historyVersion,
+    contentSize: events.length,
+  });
+  const { anchorBeforePrepend, cancelAnchor } = sticky;
+  const { widen } = timelineWindow;
 
   useEffect(() => {
     const requestId = ++historyRequestRef.current;
     historyLoadingOlderRef.current = false;
-    restoreScrollRef.current = null;
+    cancelAnchor();
     setHistory([]);
     setHistoryHasOlder(false);
     setHistoryLoadingOlder(false);
-    setActivityLimit(MAX_VISIBLE_ACTIVITY);
     if (!workstreamId) return;
 
     fetchWorkstreamEventPage(workstreamId)
@@ -134,7 +141,7 @@ export function DetailPane({
     return () => {
       if (historyRequestRef.current === requestId) historyRequestRef.current++;
     };
-  }, [workstreamId]);
+  }, [workstreamId, cancelAnchor]);
 
   const loadOlder = useCallback(() => {
     if (!workstreamId || !historyHasOlder || historyLoadingOlderRef.current) return;
@@ -142,15 +149,7 @@ export function DetailPane({
     if (oldest === undefined) return;
 
     const requestId = historyRequestRef.current;
-    const node = scrollRef.current;
-    if (node) {
-      restoreScrollRef.current = {
-        node,
-        height: node.scrollHeight,
-        top: node.scrollTop,
-        version: historyVersion,
-      };
-    }
+    anchorBeforePrepend();
     historyLoadingOlderRef.current = true;
     setHistoryLoadingOlder(true);
 
@@ -161,11 +160,11 @@ export function DetailPane({
         setHistoryHasOlder(page.hasMore);
         // An explicit "load earlier" is a request to read that page, so widen
         // the render window by what arrived instead of hiding it behind the cap.
-        setActivityLimit((limit) => limit + page.events.length);
+        widen(page.events.length);
       })
       .catch(() => {
         // Keep hasMore so the button (or scrolling up again) can retry.
-        restoreScrollRef.current = null;
+        cancelAnchor();
       })
       .finally(() => {
         if (requestId !== historyRequestRef.current) return;
@@ -173,28 +172,11 @@ export function DetailPane({
         setHistoryLoadingOlder(false);
         setHistoryVersion((version) => version + 1);
       });
-  }, [workstreamId, historyHasOlder, historyVersion, history]);
+  }, [workstreamId, historyHasOlder, history, anchorBeforePrepend, cancelAnchor, widen]);
 
-  const events = useMemo(
-    () => mergeWorkstreamEvents(history, allEvents, workstreamId),
-    [history, allEvents, workstreamId],
-  );
-  const steps = useMemo(() => dedupeSteps(events), [events]);
-  // The completion summary is a capped copy of the streamed answer, so only a
-  // run without an answer should render it as one.
-  const answeredRuns = useMemo(() => runsWithAgentAnswer(events), [events]);
-  // Consecutive reasoning events are one collapsible unit. Grouping before
-  // render keeps each streaming update as a cheap append instead of a new row.
-  const runStreaming = workstream?.status === "running" || workstream?.status === "queued";
-  const timeline = useMemo(() => condenseActivity(events, runStreaming), [events, runStreaming]);
-  // A long transcript is kept in memory for paging but only the newest window is
-  // mounted. This bounds React rows and, importantly, the screenshots the
-  // browser decodes for inline galleries.
-  const visibleTimeline = useMemo(() => tailWindow(timeline, activityLimit), [timeline, activityLimit]);
-  const hiddenTimeline = hiddenActivityCount(timeline.length, visibleTimeline.length);
   const revealEarlier = () => {
-    if (hiddenTimeline > 0) {
-      setActivityLimit((limit) => limit + ACTIVITY_WINDOW_STEP);
+    if (timelineWindow.hidden > 0) {
+      timelineWindow.showEarlier();
       return;
     }
     void loadOlder();
@@ -212,40 +194,8 @@ export function DetailPane({
     });
   };
 
-  // Selecting a workstream (or returning to Activity) starts at the newest
-  // event. While the user reads older events, live arrivals must not yank the
-  // viewport back to the bottom.
-  useEffect(() => {
-    if (tab !== "activity") return;
-    stickToBottomRef.current = true;
-    scrollToBottomRef.current = true;
-    restoreScrollRef.current = null;
-  }, [workstreamId, tab]);
-
-  useLayoutEffect(() => {
-    const node = scrollRef.current;
-    if (!node || tab !== "activity") return;
-    const restore = restoreScrollRef.current;
-    if (restore && restore.node === node && restore.version !== historyVersion) {
-      node.scrollTop = restore.top + Math.max(0, node.scrollHeight - restore.height);
-      restoreScrollRef.current = null;
-      return;
-    }
-    if (scrollToBottomRef.current || stickToBottomRef.current) {
-      node.scrollTop = node.scrollHeight;
-      scrollToBottomRef.current = false;
-    }
-  }, [historyVersion, events.length, tab, workstreamId]);
-
   const onActivityScroll = (event: UIEvent<HTMLDivElement>) => {
-    if (tab !== "activity") return;
-    const node = event.currentTarget;
-    const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
-    stickToBottomRef.current = distanceFromBottom <= 48;
-    // A short panel has no scrollbar; the explicit button is the only way to
-    // ask for older events there.
-    if (node.scrollHeight <= node.clientHeight + 1) return;
-    if (node.scrollTop <= 64) void loadOlder();
+    if (sticky.trackScroll(event)) void loadOlder();
   };
 
   // Action feedback belongs to the workstream that produced it, not to every
@@ -649,7 +599,7 @@ export function DetailPane({
 
       <div
         className={tab === "terminal" ? "detail-body terminal-body" : "detail-body"}
-        ref={scrollRef}
+        ref={sticky.scrollRef}
         onScroll={onActivityScroll}
       >
         {archived && (
@@ -805,48 +755,18 @@ export function DetailPane({
         )}
 
         {tab === "activity" && (
-          <div className="timeline">
-            {(hiddenTimeline > 0 || historyHasOlder || historyLoadingOlder) && (
-              <button
-                className="timeline-older"
-                disabled={historyLoadingOlder && hiddenTimeline === 0}
-                onClick={revealEarlier}
-                title={
-                  hiddenTimeline > 0
-                    ? "Render the next older part of this transcript"
-                    : "Fetch the previous page of this workstream's event history"
-                }
-              >
-                {hiddenTimeline > 0
-                  ? `Show ${Math.min(ACTIVITY_WINDOW_STEP, hiddenTimeline)} earlier`
-                  : historyLoadingOlder
-                    ? "Loading earlier activity…"
-                    : "Load earlier activity"}
-              </button>
-            )}
-            {events.length === 0 && <div className="hint">Waiting for the first event…</div>}
-            {visibleTimeline.map((item) =>
-              item.kind === "event" ? (
-                <TimelineRow
-                  key={item.event.seq}
-                  event={item.event}
-                  asPrompt={item.event.seq === firstTaskSeq}
-                  hasAnswer={
-                    item.event.type === "run.completed" && item.event.runId
-                      ? answeredRuns.has(item.event.runId)
-                      : false
-                  }
-                />
-              ) : (
-                <ActivityGroupRow
-                  key={item.id}
-                  group={item}
-                  open={item.live || expandedGroups.has(item.id)}
-                  onToggle={() => (item.live ? undefined : toggleGroup(item.id))}
-                />
-              ),
-            )}
-          </div>
+          <ChatTimeline
+            items={timelineWindow.visible}
+            empty={events.length === 0}
+            hiddenCount={timelineWindow.hidden}
+            hasOlder={historyHasOlder}
+            loadingOlder={historyLoadingOlder}
+            onRevealEarlier={revealEarlier}
+            promptSeq={firstTaskSeq}
+            answeredRuns={answeredRuns}
+            expandedGroups={expandedGroups}
+            onToggleGroup={toggleGroup}
+          />
         )}
 
         {tab === "diff" && (
