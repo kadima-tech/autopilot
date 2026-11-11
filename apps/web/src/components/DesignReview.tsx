@@ -6,7 +6,6 @@ import {
   DESIGN_GATES,
   HARNESS_DEFAULT_MODEL,
   PROJECT_TASK_STATUSES,
-  type DesignConversationEntry,
   type DesignReviewView,
   type DesignStage,
   type DesignVersionView,
@@ -19,14 +18,14 @@ import { fetchDesignReview, postCommand, relativeTime } from "../lib/api";
 import { catalogForAdapter, modelSupport } from "../lib/models";
 import { store } from "../lib/store";
 import { clampPaneWidth } from "../lib/paneLayout";
-import { ChatComposer, type ComposerSendResult } from "../chat/ChatComposer";
-import { DESIGN_COMPOSER } from "../chat/spec";
+import { Chat } from "../chat/Chat";
+import type { ComposerSendResult } from "../chat/ChatComposer";
+import { DESIGN_CHAT } from "../chat/spec";
+import { useDesignChat } from "../chat/sources/useDesignChat";
 import { CanvasOption } from "../chat/widgets/CanvasOption";
-import { DesignAgentMessage } from "../chat/widgets/DesignAgentMessage";
-import { DesignBrief } from "../chat/widgets/DesignBrief";
-import { DesignGate } from "../chat/widgets/DesignGate";
 import { DesignOptionCard } from "../chat/widgets/DesignOptionCard";
-import { INERT_WIDGET_CTX, type WidgetCtx } from "../chat/widgets/registry";
+import type { WidgetCtx, WidgetRegistry, WidgetTarget } from "../chat/widgets/registry";
+import { designWidgets } from "../chat/widgets/sets";
 import { useDesignAgentChoice } from "./DesignAgentChoice";
 import { DesignGroundingPanel } from "./DesignGroundingPanel";
 import { Markdown } from "./Markdown";
@@ -47,6 +46,9 @@ const CANVAS_STORAGE_KEY = "autopilot.design-canvas-width";
 
 type CanvasTab = "options" | "current" | "brief" | "spec";
 
+/** The options a stage drew live on the canvas, so the conversation does not repeat them. */
+const CONVERSATION_WIDGETS: WidgetRegistry = { ...designWidgets, "design.options": () => null };
+
 function readCanvasWidth(): number {
   if (typeof window === "undefined") return CANVAS_DEFAULT;
   try {
@@ -62,55 +64,6 @@ function latestVersion(review: DesignReviewView, stage: DesignStage) { return re
 export function designOutputStage(review: DesignReviewView): DesignStage {
   return DESIGN_GATES.find(gate => gate.id === review.awaitingGate)?.stage
     ?? [...review.versions].reverse()[0]?.stage ?? review.nextStage ?? review.stage;
-}
-
-function stageSummary(version: DesignVersionView): string {
-  if (version.stage === "brief") {
-    return "I wrote the discovery brief and listed the questions I need answered before drawing designs.";
-  }
-  if (version.stage === "directions") {
-    const count = version.artifact.options?.length ?? version.artifact.directions?.length ?? 0;
-    const names = (version.artifact.options ?? version.artifact.directions ?? []).map(item => item.name);
-    if (count > 0) return `I worked out ${count} designs: ${names.join(", ")}. The canvas has the previews.`;
-  }
-  // HTML prototypes are not prose. Keep the raw document in the Spec tab and
-  // give the transcript a readable summary instead of dumping markup into it.
-  if (version.artifact.format === "html") {
-    return `${version.artifact.title}. The interactive prototype is ready in the Spec tab of the canvas.`;
-  }
-  const clean = version.artifact.body
-    .replace(/^#{1,6}\s+.*$/gm, "")
-    .replace(/^_.*_$/gm, "")
-    .trim();
-  const paragraph = clean.split(/\n\s*\n/).map(part => part.trim()).find(part => part.length > 0);
-  return paragraph ? `${version.artifact.title}. ${paragraph.slice(0, 280)}${paragraph.length > 280 ? "…" : ""}` : version.artifact.title;
-}
-
-function fallbackConversation(review: DesignReviewView): DesignConversationEntry[] {
-  const entries: DesignConversationEntry[] = [{
-    id: "brief", role: "user", kind: "brief", body: review.brief, stage: null, versionId: null,
-    createdAt: review.createdAt,
-  }];
-  for (const version of [...review.versions].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
-    if (version.notes.trim()) entries.push({
-      id: `note-${version.id}`, role: "user", kind: "message", body: version.notes,
-      stage: version.stage, versionId: version.id, createdAt: version.createdAt,
-    });
-    entries.push({
-      id: `stage-${version.id}`, role: "agent", kind: "stage", body: stageSummary(version),
-      stage: version.stage, versionId: version.id, createdAt: version.createdAt,
-    });
-  }
-  for (const decision of review.gates) entries.push({
-    id: `gate-${decision.id}`, role: "system",
-    kind: decision.gate === "g2" && decision.decision === "approved" ? "handoff" : "gate",
-    body: decision.decision === "approved"
-      ? `${decision.gate.toUpperCase()} approved${decision.directionId ? ` — ${decision.directionId}` : ""}.${decision.note ? ` ${decision.note}` : ""}`
-      : `${decision.gate.toUpperCase()} rejected.${decision.note ? ` ${decision.note}` : ""}`,
-    stage: DESIGN_GATES.find(gate => gate.id === decision.gate)?.stage ?? null,
-    versionId: decision.versionId, createdAt: decision.createdAt,
-  });
-  return entries.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 function visualOptions(version: DesignVersionView | null): DesignVisualOption[] {
@@ -140,24 +93,6 @@ function visualOptions(version: DesignVersionView | null): DesignVisualOption[] 
   }];
 }
 
-/**
- * Older transcript rows were projected from artifact bodies before HTML was
- * summarized. Keep the raw document in the Spec tab and render prose here.
- */
-function conversationBody(entry: DesignConversationEntry): string {
-  if (entry.role === "agent" && entry.stage === "spec" && /<!doctype\s+html/i.test(entry.body)) {
-    return `${DESIGN_STAGE_LABELS[entry.stage ?? "spec"]} output. The interactive prototype is ready in the Spec tab of the canvas.`;
-  }
-  return entry.body;
-}
-
-function ConversationEntry({ entry, onOpenCanvas }: { entry: DesignConversationEntry; onOpenCanvas: () => void }) {
-  if (entry.role === "system") return <DesignGate data={{ kind: entry.kind, body: entry.body }} />;
-  if (entry.role === "user") return <DesignBrief data={{ kind: entry.kind === "brief" ? "brief" : "message", body: entry.body }} />;
-  const ctx: WidgetCtx = { ...INERT_WIDGET_CTX, open: target => { if (target.kind === "design.canvas") onOpenCanvas(); } };
-  return <DesignAgentMessage data={{ body: conversationBody(entry), stage: entry.stage, question: entry.kind === "question" }} ctx={ctx} />;
-}
-
 export function DesignReview({ reviewId, revision, onChanged, initialReview, ticket }: {
   reviewId: string; revision?: number; onChanged?: () => void;
   initialReview?: DesignReviewView;
@@ -175,7 +110,6 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
   const [canvasWidth, setCanvasWidth] = useState(readCanvasWidth);
   const [roomWidth, setRoomWidth] = useState(0);
   const alive = useRef(true);
-  const scrollRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const roomRef = useRef<HTMLDivElement | null>(null);
   const tab = store.state.designTab ?? "conversation";
@@ -225,12 +159,6 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [reviewId, active?.id]);
 
-  // The transcript grows from the bottom; keep the newest reply visible without
-  // fighting a reviewer who scrolled up to read an earlier turn.
-  useEffect(() => {
-    const node = scrollRef.current;
-    if (node) node.scrollTop = node.scrollHeight;
-  }, [review?.conversation?.length, active?.progress, tab]);
 
   const directionVersions = review?.stageVersions.directions ?? [];
   const latestDirections = directionVersions.at(-1) ?? null;
@@ -238,7 +166,6 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
   const options = useMemo(() => visualOptions(shownDirections), [shownDirections]);
   const latestSpec = review ? latestVersion(review, "spec") : null;
   const shownSpec = review?.pinnedSpec ?? latestSpec;
-  const conversation = review ? (review.conversation?.length ? review.conversation : fallbackConversation(review)) : [];
   const chosenId = review?.chosenDirectionId ?? null;
   const handedOff = review?.status === "handed_off";
   const currentSet = Boolean(shownDirections && latestDirections && shownDirections.id === latestDirections.id);
@@ -367,21 +294,29 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
     } finally { setBusy(false); }
   };
 
-  const sendMessage = async (text: string): Promise<ComposerSendResult> => {
-    if (!review) return { ok: false, error: "This design is still loading." };
-    setBusy(true); setError(null);
-    try {
-      await sendCommand("design.message.send", { reviewId, text, ...picks() });
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : "The agent could not read this message." };
-    } finally { setBusy(false); }
-  };
+  const chat = useDesignChat({
+    reviewId,
+    review,
+    picks,
+    onResult: result => {
+      const next = result.result?.review as DesignReviewView | undefined;
+      if (next && alive.current) apply(next);
+      if (result.result?.continuationError) setError(String(result.result.continuationError));
+      onChanged?.();
+    },
+  });
+  const chatSource = useMemo(() => ({
+    ...chat,
+    send: async (...args: Parameters<typeof chat.send>): Promise<ComposerSendResult> => {
+      setBusy(true); setError(null);
+      try { return await chat.send(...args); } finally { setBusy(false); }
+    },
+  }), [chat]);
 
   const pick = async (option: DesignVisualOption) => {
     setBusy(true); setError(null);
     try {
-      await sendCommand("design.design.pick", { reviewId, optionId: option.id, note: `Picked ${option.name}.` });
+      await chat.decide(option.id, "pick");
       setGalleryOpen(false);
       setCanvasTab("spec");
     } catch (err) {
@@ -394,6 +329,11 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
     setGalleryOpen(false);
     setTab("conversation");
     window.setTimeout(() => composerRef.current?.focus(), 0);
+  };
+
+  const openTarget = (target: WidgetTarget) => {
+    if (target.kind === "design.canvas") setCanvasTab("options");
+    else optionCtx.open(target);
   };
 
   const optionCtx: WidgetCtx = {
@@ -484,7 +424,42 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
         {review.lastError && !active ? <button className="btn tiny" disabled={busy || designModelBlocked} onClick={() => void retryDiscovery()}>Try again with this model</button> : null}
       </div> : null}
 
-      {tab === "history" ? <div className="design-history" aria-label="Design history">
+      <Chat
+        source={chatSource}
+        spec={DESIGN_CHAT}
+        widgets={CONVERSATION_WIDGETS}
+        resetKey={reviewId}
+        busy={busy}
+        onOpen={openTarget}
+        scroll={tab === "history" ? { className: "design-history", label: "Design history" } : { className: "design-transcript", label: "Design conversation" }}
+        emptyState={active ? null : <div className="design-welcome">
+          <I.IconSparkles size={24} />
+          <h2>Start with the problem, not the pixels.</h2>
+          <p>The design agent will work out the brief, challenge its own assumptions and come back with four visual designs. Answer its questions here whenever something is unclear.</p>
+          <button className="btn primary" disabled={busy || designModelBlocked} onClick={() => void startDiscovery()}><I.IconPlay size={12} /> Start discovery</button>
+        </div>}
+        footer={<>
+        {active ? <div className="planning-agent-message design-agent-message" role="status">
+          <span className="planning-message-label">DESIGN AGENT · {DESIGN_STAGE_LABELS[active.stage].toUpperCase()}</span>
+          <div className="design-agent-text">{active.status === "queued" ? "Waiting for a design runtime…" : active.progress || "Working on the next output…"}</div>
+          <span className="design-typing" aria-hidden="true"><i /><i /><i /></span>
+        </div> : null}
+        {pendingGate === "g1" && !active ? <div className="design-next-action">
+          <p>The brief is ready. Continue to the critique and the four designs when you are happy with it.</p>
+          <button className="btn primary" disabled={busy || designModelBlocked} onClick={() => void startDiscovery()}>Approve brief &amp; continue</button>
+        </div> : null}
+        {pendingGate === "g2" && !active ? <div className="design-next-action">
+          <p>The four designs are ready in the canvas. Pick one to pin the spec, or describe what should change to redraw the set.</p>
+          <button className="btn" onClick={() => setCanvasTab("options")}>Open the options</button>
+        </div> : null}
+        {pendingGate === "g3" && latestSpec && !active ? <div className="design-next-action">
+          <p>This design is ready to hand off with the pinned spec v{latestSpec.version}.</p>
+          <button className="btn primary" disabled={busy} onClick={() => void runAction("design.gate.decide", {
+            reviewId, gate: "g3", decision: "approved", versionId: latestSpec.id, note: feedback || "Approved in the workspace.",
+          })}>Approve & hand off <I.IconArrowRight size={11} /></button>
+        </div> : null}
+        </>}
+        body={tab === "history" ? <>
         <p className="hint">Every reviewed output stays here. A new direction set replaces the options in the canvas; it never rewrites this history.</p>
         <div className="design-history-list">
           {[...review.versions].reverse().map(version => <button key={version.id} className="design-history-row"
@@ -512,52 +487,23 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
             {decision.note ? <p>{decision.note}</p> : null}
           </div>)}
         </section> : null}
-      </div> : <div className="design-transcript" ref={scrollRef} aria-label="Design conversation">
-        {!conversation.length && !active ? <div className="design-welcome">
-          <I.IconSparkles size={24} />
-          <h2>Start with the problem, not the pixels.</h2>
-          <p>The design agent will work out the brief, challenge its own assumptions and come back with four visual designs. Answer its questions here whenever something is unclear.</p>
-          <button className="btn primary" disabled={busy || designModelBlocked} onClick={() => void startDiscovery()}><I.IconPlay size={12} /> Start discovery</button>
-        </div> : null}
-        {conversation.map(entry => <ConversationEntry key={entry.id} entry={entry} onOpenCanvas={() => setCanvasTab("options")} />)}
-        {active ? <div className="planning-agent-message design-agent-message" role="status">
-          <span className="planning-message-label">DESIGN AGENT · {DESIGN_STAGE_LABELS[active.stage].toUpperCase()}</span>
-          <div className="design-agent-text">{active.status === "queued" ? "Waiting for a design runtime…" : active.progress || "Working on the next output…"}</div>
-          <span className="design-typing" aria-hidden="true"><i /><i /><i /></span>
-        </div> : null}
-        {pendingGate === "g1" && !active ? <div className="design-next-action">
-          <p>The brief is ready. Continue to the critique and the four designs when you are happy with it.</p>
-          <button className="btn primary" disabled={busy || designModelBlocked} onClick={() => void startDiscovery()}>Approve brief &amp; continue</button>
-        </div> : null}
-        {pendingGate === "g2" && !active ? <div className="design-next-action">
-          <p>The four designs are ready in the canvas. Pick one to pin the spec, or describe what should change to redraw the set.</p>
-          <button className="btn" onClick={() => setCanvasTab("options")}>Open the options</button>
-        </div> : null}
-        {pendingGate === "g3" && latestSpec && !active ? <div className="design-next-action">
-          <p>This design is ready to hand off with the pinned spec v{latestSpec.version}.</p>
-          <button className="btn primary" disabled={busy} onClick={() => void runAction("design.gate.decide", {
-            reviewId, gate: "g3", decision: "approved", versionId: latestSpec.id, note: feedback || "Approved in the workspace.",
-          })}>Approve & hand off <I.IconArrowRight size={11} /></button>
-        </div> : null}
-      </div>}
-
-      <ChatComposer
-        spec={DESIGN_COMPOSER}
-        state={{
-          phase: handedOff ? "locked" : active ? "running" : "idle",
-          busy,
-          blocked: designModelBlocked ? (designModelState?.message ?? "Choose a model the design harness currently reports.") : null,
-          status: active ? `${active.status === "queued" ? "Queued" : "Working"} · ${DESIGN_STAGE_LABELS[active.stage]}` : pendingGate === "g2" ? "Feedback replaces the four options" : null,
+        </> : undefined}
+        composer={{
+          state: {
+            phase: handedOff ? "locked" : active ? "running" : "idle",
+            busy,
+            blocked: designModelBlocked ? (designModelState?.message ?? "Choose a model the design harness currently reports.") : null,
+            status: active ? `${active.status === "queued" ? "Queued" : "Working"} · ${DESIGN_STAGE_LABELS[active.stage]}` : pendingGate === "g2" ? "Feedback replaces the four options" : null,
+          },
+          ariaLabel: "Message the design agent",
+          placeholder: !handedOff && !active && pendingGate === "g2" ? "Want different options? Describe what should change and the agent will redraw all four." : undefined,
+          sendLabel: pendingGate === "g2" ? "Send & redraw" : "Send",
+          draft: feedback,
+          onDraftChange: setFeedback,
+          harness: agentChoice,
+          textareaRef: composerRef,
+          trailing: !review.versions.length ? <button type="button" className="btn tiny" disabled={busy || designModelBlocked} onClick={() => void startDiscovery()}><I.IconPlay size={12} /> Start discovery</button> : null,
         }}
-        ariaLabel="Message the design agent"
-        placeholder={!handedOff && !active && pendingGate === "g2" ? "Want different options? Describe what should change and the agent will redraw all four." : undefined}
-        sendLabel={pendingGate === "g2" ? "Send & redraw" : "Send"}
-        draft={feedback}
-        onDraftChange={setFeedback}
-        onSend={sendMessage}
-        harness={agentChoice}
-        textareaRef={composerRef}
-        trailing={!review.versions.length ? <button type="button" className="btn tiny" disabled={busy || designModelBlocked} onClick={() => void startDiscovery()}><I.IconPlay size={12} /> Start discovery</button> : null}
       />
     </section>
 

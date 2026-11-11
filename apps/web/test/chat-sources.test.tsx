@@ -188,3 +188,61 @@ test("usePlanningChat routes a widget decision to the action or the refinement s
     await act(async () => root.unmount());
   }
 });
+
+test("useDesignChat derives the conversation until the stored stream lands, then follows it and sends design commands", async (t) => {
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  const { useDesignChat } = await import("../src/chat/sources/useDesignChat");
+  const review = {
+    id: "r1",
+    brief: "# Checkout\nMake paying obvious.",
+    createdAt: at(0),
+    conversation: [],
+    versions: [{
+      id: "v1", stage: "directions", version: 1, notes: "", createdAt: at(2),
+      artifact: { title: "Designs", body: "", format: "markdown", options: [{ id: "opt_a", name: "Calm", summary: "s", body: "b" }] },
+    }],
+    gates: [],
+  } as unknown as import("@autopilot/contracts").DesignReviewView;
+  let stream: ChatEntry[] = [text(20, "agent", "Thinking about the layout")];
+  const calls = mockFetch((call) => {
+    if (call.url === "/api/chat/design/r1?limit=1000") return { turn: null, entries: stream, hasOlder: false };
+    if (call.url === "/api/commands") return { ok: true, result: { review: { id: "r1" } } };
+    return {};
+  });
+  let source: Source | null = null;
+  const results: unknown[] = [];
+  function Harness() {
+    source = useDesignChat({ reviewId: "r1", review, picks: () => ({ harness: "claude", model: "default" }), onResult: (result) => void results.push(result.result) });
+    return null;
+  }
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  renderToStaticMarkup(createElement(Harness));
+  assert.deepEqual(source!.view.entries.map((entry) => entry.widget?.type ?? entry.kind), ["design.brief", "design.stage", "design.options"], "the review record renders before any fetch");
+
+  const root = createRoot(document.createElement("div"));
+  try {
+    await act(async () => root.render(createElement(Harness)));
+    await settle(10);
+    assert.deepEqual(source!.view.entries.map((entry) => entry.text), ["Thinking about the layout"]);
+
+    stream = [...stream, text(21, "agent", "Drew four options")];
+    store.emitChat({ surface: "design", id: "r1", event: { seq: 21 } as never });
+    await settle(250);
+    assert.deepEqual(source!.view.entries.map((entry) => entry.text), ["Thinking about the layout", "Drew four options"]);
+
+    await act(async () => {
+      await source!.send("Make it warmer", { interrupt: false, attachments: [] });
+      await source!.decide("opt_a", "pick");
+    });
+    const commands = calls.filter((call) => call.url === "/api/commands").map((call) => call.body);
+    assert.deepEqual(commands, [
+      { type: "design.message.send", payload: { reviewId: "r1", text: "Make it warmer", harness: "claude", model: "default" } },
+      { type: "design.design.pick", payload: { reviewId: "r1", optionId: "opt_a", note: "Picked Calm." } },
+    ]);
+    assert.equal(results.length, 2, "each command's result reaches the surface");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
