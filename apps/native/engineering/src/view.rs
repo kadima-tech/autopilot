@@ -686,7 +686,10 @@ impl EngineeringView {
                 StreamMessage::Snapshot(snapshot) => self.apply_snapshot(*snapshot, cx),
                 StreamMessage::Workstream(workstream) => self.upsert(*workstream, cx),
                 StreamMessage::Event(event) => self.apply_event(*event, cx),
-                StreamMessage::Other(_) => return true,
+                StreamMessage::Planning { .. }
+                | StreamMessage::Design
+                | StreamMessage::Chat { .. }
+                | StreamMessage::Other(_) => return true,
             },
             Inbound::Shell(ShellInput::Message(ShellToSurface::Show { route })) => {
                 if let Some(id) = route.workstream_id {
