@@ -1,4 +1,4 @@
-import type { ProjectHarnessPolicy } from "@autopilot/contracts";
+import { HARNESS_CATALOG, type ProjectHarnessPolicy } from "@autopilot/contracts";
 import type { HarnessAvailability, HarnessCandidate, HarnessSource } from "./harness-resolver";
 
 /**
@@ -31,7 +31,7 @@ export interface HarnessMessages {
 
 export interface HarnessPolicySpec {
   surface: HarnessSurface;
-  /** Preferred adapters, tried in order before the first remaining candidate. */
+  /** Preferred adapters, tried in order before the first remaining candidate; "scripted" stays last. */
   fallbackOrder: string[];
   allowOpenShell: boolean;
   allowPerTurnOverride: boolean;
@@ -145,11 +145,27 @@ const designMessages: HarnessMessages = {
   openShellRefused: "Design stages require a native harness account. Choose a native account in project Harnesses settings.",
 };
 
+/**
+ * One order for every chat surface, overridable in app settings
+ * (`harnessFallbackOrder`): Claude, Codex, OpenCode, then the rest of the catalog.
+ */
+export const DEFAULT_HARNESS_FALLBACK_ORDER: readonly string[] = [
+  ...new Set([
+    "claude",
+    "codex",
+    "opencode",
+    ...HARNESS_CATALOG.flatMap((harness) => (harness.adapter ? [harness.adapter] : [])),
+  ]),
+];
+
+export function withFallbackOrder(spec: HarnessPolicySpec, order: readonly string[]): HarnessPolicySpec {
+  return { ...spec, fallbackOrder: [...order] };
+}
+
 export const HARNESS_SPECS: Record<HarnessSurface, HarnessPolicySpec> = {
   workstream: {
     surface: "workstream",
-    // Prefer a harness over the platform's own test double.
-    fallbackOrder: ["opencode"],
+    fallbackOrder: [...DEFAULT_HARNESS_FALLBACK_ORDER],
     allowOpenShell: true,
     allowPerTurnOverride: true,
     inheritFromPreviousTurn: true,
@@ -162,7 +178,7 @@ export const HARNESS_SPECS: Record<HarnessSurface, HarnessPolicySpec> = {
   },
   planning: {
     surface: "planning",
-    fallbackOrder: ["codex", "claude", "opencode", "dsh", "grok", "antigravity"],
+    fallbackOrder: [...DEFAULT_HARNESS_FALLBACK_ORDER],
     allowOpenShell: false,
     allowPerTurnOverride: true,
     inheritFromPreviousTurn: false,
@@ -175,7 +191,7 @@ export const HARNESS_SPECS: Record<HarnessSurface, HarnessPolicySpec> = {
   },
   design: {
     surface: "design",
-    fallbackOrder: [],
+    fallbackOrder: [...DEFAULT_HARNESS_FALLBACK_ORDER],
     allowOpenShell: false,
     allowPerTurnOverride: true,
     qualify: "design-mode",

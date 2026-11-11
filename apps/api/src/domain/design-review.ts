@@ -52,7 +52,8 @@ import {
 } from "./design-tickets";
 import { newId } from "./ids";
 import { harnessAvailability, resolveHarness } from "./chat/harness-resolver";
-import { HARNESS_SPECS } from "./chat/specs";
+import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
+import { loadHarnessFallbackOrder } from "./app-settings";
 import { catalogForAdapter, catalogsFromRuntimes, safeModelCatalog } from "./model-selection";
 
 type Row = Record<string, any>;
@@ -1002,7 +1003,7 @@ export async function runDesignStage(
   // harness's live catalog. A removed model blocks the run with the valid
   // alternatives instead of failing inside the provider with an opaque error.
   const resolved = resolveHarness(
-    HARNESS_SPECS.design,
+    withFallbackOrder(HARNESS_SPECS.design, await loadHarnessFallbackOrder(db)),
     policy,
     {
       adapter: payload.harness,

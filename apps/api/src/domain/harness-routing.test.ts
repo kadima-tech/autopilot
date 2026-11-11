@@ -139,11 +139,11 @@ test("an assigned harness that is offline reports the assignment instead of runn
   assert.match(route.error ?? "", /assigned harnesses \(claude\)/);
 });
 
-test("without an assignment the previous ambient routing is unchanged", async () => {
-  const service = serviceWithRuntimes([runtime(["codex", "opencode"])]);
+test("without an assignment auto-routing follows the global fallback order", async () => {
+  const service = serviceWithRuntimes([runtime(["opencode", "codex"])]);
   const route = await choose(service, undefined, unrestricted);
 
-  assert.equal(route.adapter, "opencode");
+  assert.equal(route.adapter, "codex");
   assert.match(route.reason ?? "", /detected harness/);
 });
 

@@ -9,7 +9,8 @@ import type { EventStore } from "./store";
 import { newId } from "./ids";
 import { profilePayload } from "./harness-profiles";
 import { harnessAvailability, resolveHarness, resolveHarnessAccount } from "./chat/harness-resolver";
-import { HARNESS_SPECS } from "./chat/specs";
+import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
+import { loadHarnessFallbackOrder } from "./app-settings";
 import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
 import { getProjectNoteView, listProjectNoteViews } from "./project-notes";
 import {
@@ -570,7 +571,7 @@ export class PlanningService {
     // harness must be usable; silently routing it elsewhere would make the
     // failed-model retry a lie.
     const resolved = resolveHarness(
-      HARNESS_SPECS.planning,
+      withFallbackOrder(HARNESS_SPECS.planning, await loadHarnessFallbackOrder(this.db)),
       policy,
       { adapter: body.adapter, model: body.model, surface: { adapter: config.adapter, model: config.model } },
       harnessAvailability(runtimes),

@@ -30,7 +30,7 @@ import type { CommandPayload, CommandPayloadInput } from "@autopilot/contracts/c
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { AppUpdater } from "./app-update";
-import { saveAppSettings } from "./app-settings";
+import { loadHarnessFallbackOrder, saveAppSettings } from "./app-settings";
 import {
   attachmentRefs,
   insertAttachments,
@@ -48,7 +48,7 @@ import { approvalGatesRun, continuationRequiresApproval, requiresExecutionApprov
 import { resolveChangeRequest, type ChangeRequestSource } from "./change-request";
 import { createProfile, deleteProfile, importProfile, listProfiles, profilePayload, updateSettings } from "./harness-profiles";
 import { harnessAvailability, resolveHarness, resolveHarnessAccount } from "./chat/harness-resolver";
-import { HARNESS_SPECS } from "./chat/specs";
+import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { newId } from "./ids";
 import { decideIntegration } from "./integration";
 import {
@@ -805,7 +805,7 @@ export class CommandService {
       `select name, capabilities from runtimes where status = 'online' order by last_seen desc`,
     );
     const resolved = resolveHarness(
-      HARNESS_SPECS.workstream,
+      withFallbackOrder(HARNESS_SPECS.workstream, await loadHarnessFallbackOrder(this.db)),
       policy,
       { adapter: requestedAdapter, model: requestedModel },
       harnessAvailability(runtimes),

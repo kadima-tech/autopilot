@@ -1,5 +1,6 @@
 import type { AppSettings } from "@autopilot/contracts";
 import type { Db } from "../db";
+import { DEFAULT_HARNESS_FALLBACK_ORDER } from "./chat/specs";
 
 export const DEFAULT_APP_SETTINGS: AppSettings = { autoUpdate: true };
 
@@ -17,12 +18,25 @@ export async function loadAppSettings(db: Db): Promise<AppSettings> {
   const settings: AppSettings = { ...DEFAULT_APP_SETTINGS };
 
   for (const row of rows) {
-    if (row.key !== "autoUpdate") continue;
     const value = parseValue(row.value);
-    if (typeof value === "boolean") settings.autoUpdate = value;
+    if (row.key === "autoUpdate" && typeof value === "boolean") settings.autoUpdate = value;
+    if (row.key === "harnessFallbackOrder") {
+      const order = harnessOrder(value);
+      if (order?.length) settings.harnessFallbackOrder = order;
+    }
   }
 
   return settings;
+}
+
+function harnessOrder(value: unknown): string[] | null {
+  if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) return null;
+  return [...new Set(value.map((entry: string) => entry.trim()).filter(Boolean))];
+}
+
+/** The global order chat surfaces fall back through; an empty saved list means the default. */
+export async function loadHarnessFallbackOrder(db: Db): Promise<string[]> {
+  return (await loadAppSettings(db)).harnessFallbackOrder ?? [...DEFAULT_HARNESS_FALLBACK_ORDER];
 }
 
 export interface SaveSettingsResult {
@@ -47,6 +61,10 @@ export async function saveAppSettings(
       if (typeof value !== "boolean") return { ok: false, error: "autoUpdate must be true or false" };
       continue;
     }
+    if (key === "harnessFallbackOrder") {
+      if (!harnessOrder(value)) return { ok: false, error: "harnessFallbackOrder must be a list of harness ids" };
+      continue;
+    }
     return { ok: false, error: `Unknown setting "${key}"` };
   }
 
@@ -55,7 +73,7 @@ export async function saveAppSettings(
       `insert into app_settings (key, value, updated_at)
        values ($1,$2::jsonb,now())
        on conflict (key) do update set value = excluded.value, updated_at = now()`,
-      [key, JSON.stringify(value)],
+      [key, JSON.stringify(key === "harnessFallbackOrder" ? harnessOrder(value) : value)],
     );
   }
 

@@ -3,6 +3,7 @@ import test from "node:test";
 import type { ProjectHarnessPolicy } from "@autopilot/contracts";
 import type { Db } from "../../db";
 import { openMemoryDb } from "../../db/testing";
+import { loadHarnessFallbackOrder, saveAppSettings } from "../app-settings";
 import type { AppUpdater } from "../app-update";
 import { CommandService } from "../commands";
 import { DesignAgentService } from "../design-agent";
@@ -10,6 +11,7 @@ import { runDesignStage } from "../design-review";
 import { PlanningService } from "../planning";
 import type { RepoManager } from "../repo-manager";
 import { EventStore } from "../store";
+import { DEFAULT_HARNESS_FALLBACK_ORDER } from "./specs";
 
 /**
  * Harness resolution matrix, exercised through each surface's real entry
@@ -108,9 +110,13 @@ async function route(
   policy: Partial<ProjectHarnessPolicy>,
   adapter?: string,
   model?: string,
+  fallbackOrder?: string[],
 ): Promise<Route> {
   const rows = runtimes.map((capabilities, index) => ({ name: `runtime-${index + 1}`, capabilities }));
-  const db = { rows: async (sql: string) => (sql.includes("from runtimes") ? rows : []) } as unknown as Db;
+  const settings = fallbackOrder ? [{ key: "harnessFallbackOrder", value: fallbackOrder }] : [];
+  const db = {
+    rows: async (sql: string) => (sql.includes("from runtimes") ? rows : sql.includes("from app_settings") ? settings : []),
+  } as unknown as Db;
   const service = new CommandService(db, {} as EventStore, {} as RepoManager, {} as AppUpdater) as unknown as {
     chooseRouting(adapter?: string, model?: string, policy?: ProjectHarnessPolicy): Promise<Route>;
   };
@@ -118,11 +124,16 @@ async function route(
 }
 
 test("workstream: auto-routing, project default and fallback", async () => {
-  assert.deepEqual(await route([caps(["claude", "opencode"])], {}), {
-    adapter: "opencode",
-    model: "opencode/default",
+  // The global order (claude, codex, opencode, ...) replaced the old opencode-first preference.
+  assert.deepEqual(await route([caps(["opencode", "codex", "claude"])], {}), {
+    adapter: "claude",
+    model: "claude/default",
     reason: "auto-routed to detected harness on runtime-1",
   });
+  assert.equal((await route([caps(["opencode", "codex"])], {})).adapter, "codex");
+  assert.equal((await route([caps(["opencode", "mystery"])], {})).adapter, "opencode");
+  assert.equal((await route([caps(["mystery"])], {})).adapter, "mystery");
+  assert.equal((await route([caps(["claude", "opencode"])], {}, undefined, undefined, ["opencode"])).adapter, "opencode");
   assert.deepEqual(await route([caps(["claude", "codex"])], {}), {
     adapter: "claude",
     model: "claude/default",
@@ -334,10 +345,12 @@ async function planningFixture(t: { after: (fn: () => unknown) => void }, config
 }
 
 test("planning: fallback order, defaults and the PM setting", async (t) => {
+  // The global order (claude, codex, opencode, ...) replaced the old codex-first PM order.
   assert.deepEqual(await (await planningFixture(t, {}, [caps(["opencode", "claude", "codex"])])).send(), {
-    adapter: "codex",
-    model: "codex/default",
+    adapter: "claude",
+    model: "claude/default",
   });
+  assert.equal((await (await planningFixture(t, {}, [caps(["opencode", "codex"])])).send()).adapter, "codex");
   assert.equal((await (await planningFixture(t, {}, [caps(["opencode", "grok"])])).send()).adapter, "opencode");
   assert.equal((await (await planningFixture(t, {}, [caps(["mystery", "grok"])])).send()).adapter, "grok");
   assert.equal((await (await planningFixture(t, {}, [caps(["mystery"])])).send()).adapter, "mystery");
@@ -389,15 +402,15 @@ test("planning: model resolution", async (t) => {
   assert.deepEqual(await f.send({ adapter: "claude", model: "claude/sonnet" }), { adapter: "claude", model: "claude/sonnet" });
   assert.match((await f.send({ model: "codex/nope" })).error ?? "", /^The chosen PM model cannot be used: /);
 
-  const saved = await planningFixture(t, { harnessModels: { codex: "codex/nope" } }, [runtime]);
+  const saved = await planningFixture(t, { harnessModels: { claude: "claude/nope" } }, [runtime]);
   assert.match(
     (await saved.send()).error ?? "",
     /^The model saved for this project's PM harness is no longer supported: .*Update it in Project manager settings\.$/,
   );
   const fallback = await planningFixture(t, {}, [runtime]);
-  assert.deepEqual(await fallback.send(), { adapter: "codex", model: "codex/gpt" });
+  assert.deepEqual(await fallback.send(), { adapter: "claude", model: "claude/sonnet" });
   // Unlike workstreams, a requested model applies without a requested harness.
-  assert.deepEqual(await fallback.send({ model: "codex/mini" }), { adapter: "codex", model: "codex/mini" });
+  assert.deepEqual(await fallback.send({ model: "claude/opus" }), { adapter: "claude", model: "claude/opus" });
 });
 
 test("planning: accounts are checked at lease time and OpenShell is refused", async (t) => {
@@ -424,15 +437,15 @@ test("planning: accounts are checked at lease time and OpenShell is refused", as
 });
 
 test("planning: each turn resolves afresh instead of inheriting", async (t) => {
-  const f = await planningFixture(t, {}, [caps(["codex", "claude"])]);
+  const f = await planningFixture(t, {}, [caps(["opencode", "codex"])]);
   const conversation = await f.service.create("proj_1");
   const first = await f.service.message(conversation.id, { text: "One", requestId: "a" });
   await f.db.rows(`update planning_turns set status='completed' where id=$1`, [first.turnId]);
-  await f.db.rows(`update runtimes set capabilities=$1::jsonb`, [JSON.stringify(caps(["claude"]))]);
+  await f.db.rows(`update runtimes set capabilities=$1::jsonb`, [JSON.stringify(caps(["opencode"]))]);
   const second = await f.service.message(conversation.id, { text: "Two", requestId: "b" });
   const turns = await f.db.rows<any>(`select id, adapter from planning_turns where conversation_id=$1`, [conversation.id]);
   assert.equal(turns.find((turn) => turn.id === first.turnId)?.adapter, "codex");
-  assert.equal(turns.find((turn) => turn.id === second.turnId)?.adapter, "claude");
+  assert.equal(turns.find((turn) => turn.id === second.turnId)?.adapter, "opencode");
 });
 
 /* ------------------------------------------------------------------ */
@@ -523,4 +536,44 @@ test("design: accounts are checked at lease time and OpenShell is refused", asyn
   assert.deepEqual(await lease({ harnessAccounts: { claude: "prof_codex" } }), {
     error: "The project's design harness account is missing or belongs to another harness.",
   });
+});
+
+test("every surface follows the one global fallback order from app settings", async (t) => {
+  const order = async (db: Db, value: string[]) =>
+    db.rows(`insert into app_settings (key, value, updated_at) values ('harnessFallbackOrder',$1::jsonb,now())`, [JSON.stringify(value)]);
+  const runtime = [caps(["claude", "codex", "opencode"])];
+
+  assert.equal((await route(runtime, {}, undefined, undefined, ["codex"])).adapter, "codex");
+
+  const planning = await planningFixture(t, {}, runtime);
+  await order(planning.db, ["codex"]);
+  assert.equal((await planning.send()).adapter, "codex");
+
+  const design = await designFixture(t, {}, runtime);
+  assert.equal((await design.enqueue()).harness, "claude");
+  await order(design.db, ["codex"]);
+  assert.equal((await design.enqueue()).harness, "codex");
+  assert.equal(await design.reason(), "Auto-selected Codex CLI: first qualified harness for Annotated low-fi spec.");
+  // Qualification still applies first: an order naming an unqualified harness falls through.
+  await design.db.rows(`update app_settings set value=$1::jsonb where key='harnessFallbackOrder'`, [JSON.stringify(["grok", "codex"])]);
+  assert.equal((await design.enqueue()).harness, "codex");
+});
+
+test("the global fallback order is saved through app settings", async (t) => {
+  const db = await openMemoryDb();
+  t.after(() => db.close());
+  assert.deepEqual(await loadHarnessFallbackOrder(db), [...DEFAULT_HARNESS_FALLBACK_ORDER]);
+  assert.deepEqual(DEFAULT_HARNESS_FALLBACK_ORDER.slice(0, 3), ["claude", "codex", "opencode"]);
+  const saved = await commandsFor(db).execute({
+    type: "app.settings.update",
+    payload: { harnessFallbackOrder: ["codex", " claude ", "codex"] },
+  } as any);
+  assert.equal(saved.ok, true, saved.error);
+  assert.deepEqual(await loadHarnessFallbackOrder(db), ["codex", "claude"]);
+  assert.equal((await saveAppSettings(db, { harnessFallbackOrder: [] })).ok, true);
+  assert.deepEqual(await loadHarnessFallbackOrder(db), [...DEFAULT_HARNESS_FALLBACK_ORDER]);
+  assert.equal(
+    (await saveAppSettings(db, { harnessFallbackOrder: "codex" as unknown as string[] })).error,
+    "harnessFallbackOrder must be a list of harness ids",
+  );
 });
