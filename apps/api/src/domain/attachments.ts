@@ -1,4 +1,6 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import path from "node:path";
 import {
   MAX_ATTACHMENTS,
   MAX_ATTACHMENT_BYTES,
@@ -10,10 +12,13 @@ import type { Db } from "../db";
 /**
  * Control-plane handling for images attached to tasks and steering messages.
  *
- * The browser sends base64, the API stores it in the same database as the event
- * log, and the worker receives it with the lease. Keeping the payload out of
- * the event stream means the log stays cheap to replay while an attachment is
- * still durable.
+ * The browser sends base64 and the bytes are written to a content-addressed
+ * store on disk (<dataDir>/attachments/<prefix>/<sha256>). The database keeps
+ * only metadata: a base64 column made every attachment cost memory in the
+ * embedded database, and enough images made it abort.
+ *
+ * The store is content-addressed, so the same screenshot attached twice is one
+ * file, and a file's name proves its contents.
  */
 export interface PreparedAttachment extends AttachmentRef {
   data: string;
@@ -80,6 +85,45 @@ export function prepareAttachments(inputs: unknown): PreparedAttachment[] {
   });
 }
 
+/** Root of the blob store; set once at boot. */
+let blobRoot: string | null = null;
+
+export function configureAttachmentStore(dataDir: string): void {
+  blobRoot = path.join(dataDir, "attachments");
+}
+
+function storeRoot(): string {
+  if (!blobRoot) throw new Error("The attachment store is not configured");
+  return blobRoot;
+}
+
+/** Where a blob lives: a two-character fan-out keeps directories small. */
+export function attachmentBlobPath(sha256: string): string {
+  return path.join(storeRoot(), sha256.slice(0, 2), sha256);
+}
+
+/** Write base64 bytes and return their digest and size. */
+export async function storeAttachmentBlob(base64: string): Promise<{ sha256: string; size: number }> {
+  const bytes = Buffer.from(base64, "base64");
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const target = attachmentBlobPath(sha256);
+  await mkdir(path.dirname(target), { recursive: true });
+  try {
+    // Content-addressed: an existing file with this name has these bytes.
+    await readFile(target);
+  } catch {
+    const temporary = `${target}.${randomUUID()}.tmp`;
+    await writeFile(temporary, bytes);
+    await rename(temporary, target);
+  }
+  return { sha256, size: bytes.length };
+}
+
+/** Read a stored blob. */
+export async function readAttachmentBlob(sha256: string): Promise<Buffer> {
+  return readFile(attachmentBlobPath(sha256));
+}
+
 /** Metadata that is safe to put in the event log. */
 export function attachmentRefs(prepared: PreparedAttachment[]): AttachmentRef[] {
   return prepared.map(({ data: _data, ...ref }) => ref);
@@ -91,9 +135,10 @@ export async function insertAttachments(
   scope: { workstreamId: string; taskId?: string | null; runId?: string | null },
 ): Promise<void> {
   for (const attachment of prepared) {
+    const stored = await storeAttachmentBlob(attachment.data);
     await db.rows(
-      `insert into attachments (id, workstream_id, task_id, run_id, name, mime_type, size, data)
-       values ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      `insert into attachments (id, workstream_id, task_id, run_id, name, mime_type, size, storage, sha256)
+       values ($1,$2,$3,$4,$5,$6,$7,'file',$8)`,
       [
         attachment.id,
         scope.workstreamId,
@@ -101,8 +146,8 @@ export async function insertAttachments(
         scope.runId ?? null,
         attachment.name,
         attachment.mimeType,
-        attachment.size,
-        attachment.data,
+        stored.size,
+        stored.sha256,
       ],
     );
   }
@@ -127,4 +172,89 @@ export async function linkAttachments(
       [id, scope.taskId, scope.runId, scope.workstreamId],
     );
   }
+}
+
+export interface StoredAttachment {
+  name: string;
+  mimeType: string;
+  bytes: Buffer;
+}
+
+/**
+ * Read one attachment's bytes.
+ *
+ * Rows written before the move still carry base64 in `data`; they are served and
+ * backfilled from here, so an upgrade is not a migration outage.
+ */
+export async function readAttachment(db: Db, id: string): Promise<StoredAttachment | null> {
+  const row = await db.one<Record<string, any>>(
+    `select name, mime_type, storage, sha256, data from attachments where id = $1`,
+    [id],
+  );
+  if (!row) return null;
+
+  if (row.storage === "file" && row.sha256) {
+    try {
+      return { name: String(row.name), mimeType: String(row.mime_type), bytes: await readAttachmentBlob(String(row.sha256)) };
+    } catch {
+      return null;
+    }
+  }
+
+  const bytes = Buffer.from(String(row.data ?? ""), "base64");
+  if (bytes.length === 0) return null;
+  return { name: String(row.name), mimeType: String(row.mime_type), bytes };
+}
+
+/** The attachments a lease hands to a worker, as base64. */
+export async function attachmentPayloads(
+  db: Db,
+  ids: string[],
+): Promise<Array<{ id: string; name: string; mimeType: string; size: number; data: string }>> {
+  const payloads: Array<{ id: string; name: string; mimeType: string; size: number; data: string }> = [];
+  for (const id of ids) {
+    const stored = await readAttachment(db, id);
+    if (!stored) continue;
+    payloads.push({
+      id,
+      name: stored.name,
+      mimeType: stored.mimeType,
+      size: stored.bytes.length,
+      data: stored.bytes.toString("base64"),
+    });
+  }
+  return payloads;
+}
+
+/**
+ * Move legacy base64 rows to the blob store.
+ *
+ * Batched and idempotent: it runs at boot, and a restart resumes where it
+ * stopped. Each row keeps its id, so every reference in the event log and every
+ * existing URL keeps working.
+ */
+export async function backfillAttachmentBlobs(
+  db: Db,
+  log: (message: string) => void = () => {},
+  onMoved?: () => void,
+): Promise<number> {
+  let moved = 0;
+  for (;;) {
+    const rows = await db.rows<Record<string, any>>(
+      `select id, data from attachments where storage = 'db' and data is not null limit 25`,
+    );
+    if (rows.length === 0) break;
+    for (const row of rows) {
+      const stored = await storeAttachmentBlob(String(row.data));
+      await db.rows(`update attachments set storage = 'file', sha256 = $2, data = null, size = $3 where id = $1`, [
+        String(row.id),
+        stored.sha256,
+        stored.size,
+      ]);
+      moved += 1;
+    }
+    onMoved?.();
+    log(`[api] moved ${moved} attachment(s) out of the database`);
+  }
+  return moved;
 }

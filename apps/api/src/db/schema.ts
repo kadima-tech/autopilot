@@ -348,10 +348,12 @@ create table if not exists runs (
   created_at     timestamptz not null default now()
 );
 
--- Images attached to a task or a steering message. Payloads live in the same
--- database as the event log so a workstream remains reproducible after a
--- restart; the data column is base64, which keeps the driver portable between PGlite
--- (single-file) and Postgres.
+-- Images attached to a task or a steering message.
+--
+-- The bytes live on disk in a content-addressed store (<dataDir>/attachments),
+-- not in this table: base64 payloads bloat the embedded database's memory and
+-- every row read pays for them. The sha256 column names the file; storage='db'
+-- marks a legacy row whose data column has not been migrated yet.
 create table if not exists attachments (
   id             text primary key,
   workstream_id  text references workstreams(id) on delete cascade,
@@ -360,7 +362,9 @@ create table if not exists attachments (
   name           text not null,
   mime_type      text not null,
   size           integer not null,
-  data           text not null,
+  storage        text not null default 'db',
+  sha256         text,
+  data           text,
   created_at     timestamptz not null default now()
 );
 create index if not exists attachments_workstream_idx on attachments (workstream_id);
@@ -869,6 +873,11 @@ export const MIGRATIONS: string[] = [
   // feature/implementation ticket it serves, and the review is owned by that
   // design ticket. Everything is additive so a v1 project-level review can be
   // backfilled into a design ticket at boot (see design-tickets.ts).
+  // Attachment bytes moved out of the database; these describe where they went.
+  `alter table attachments add column if not exists storage text not null default 'db'`,
+  `alter table attachments add column if not exists sha256 text`,
+  `alter table attachments alter column data drop not null`,
+  `create index if not exists attachments_sha_idx on attachments (sha256)`,
   `alter table project_tasks add column if not exists kind text not null default 'feature'`,
   `alter table project_tasks add column if not exists needs_design boolean not null default false`,
   `alter table project_tasks add column if not exists design_for_task_id text references project_tasks(id) on delete set null`,

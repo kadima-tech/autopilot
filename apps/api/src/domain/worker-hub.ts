@@ -8,6 +8,7 @@ import { parseEvent } from "@autopilot/contracts";
 import type { Db } from "../db";
 import type { CommandService } from "./commands";
 import { buildWorkerKickoffTask } from "./design-handoff";
+import { attachmentPayloads } from "./attachments";
 import { newId } from "./ids";
 import { profilePayload } from "./harness-profiles";
 import { providerForRemote } from "./providers";
@@ -737,14 +738,13 @@ export class WorkerHub {
     // Attachments are part of the work, not UI decoration: the worker needs the
     // bytes to materialise them for the harness.
     const attachmentRows = await this.db.rows<Row>(
-      `select id, name, mime_type, size, data from attachments
-        where task_id = $1 order by created_at asc`,
+      `select id from attachments where task_id = $1 order by created_at asc`,
       [run.task_id],
     );
-    const attachments = attachmentRows.map((attachment) => ({
+    const attachments = (await attachmentPayloads(this.db, attachmentRows.map((row) => String(row.id)))).map((attachment) => ({
       id: attachment.id,
       name: attachment.name,
-      mimeType: attachment.mime_type,
+      mimeType: attachment.mimeType,
       size: Number(attachment.size),
       data: attachment.data,
     }));

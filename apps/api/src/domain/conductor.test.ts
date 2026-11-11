@@ -5,6 +5,7 @@ import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import type { ConductorProjectCandidate, EventInput } from "@autopilot/contracts";
 import type { Db } from "../db";
+import { configureAttachmentStore } from "./attachments";
 import {
   buildConductorCandidates,
   conductorAdapter,
@@ -940,6 +941,8 @@ test("syncConductorWorkspaces adopts the Conductor chat transcript on import", a
 
 test("syncConductorWorkspaces imports the images Conductor mentioned in a prompt", async () => {
   const dir = await mkdtemp(path.join(process.cwd(), ".tmp-conductor-sync-images-"));
+  // Imported images are written to the content-addressed store, not the database.
+  configureAttachmentStore(dir);
   const imagePath = path.join(dir, "shot.png");
   await writeFile(imagePath, Buffer.from(PNG_1X1, "base64"));
   try {
@@ -980,6 +983,7 @@ test("syncConductorWorkspaces imports the images Conductor mentioned in a prompt
 });
 
 test("syncConductorWorkspaces backfills images into an already imported transcript", async () => {
+  configureAttachmentStore(await mkdtemp(path.join(process.cwd(), ".tmp-conductor-sync-images-")));
   const dir = await mkdtemp(path.join(process.cwd(), ".tmp-conductor-backfill-"));
   const imagePath = path.join(dir, "shot.png");
   await writeFile(imagePath, Buffer.from(PNG_1X1, "base64"));

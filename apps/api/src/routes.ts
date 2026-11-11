@@ -7,6 +7,7 @@ import type { AppUpdater } from "./domain/app-update";
 import { loadAppSettings, resolveUpdateAction } from "./domain/app-settings";
 import type { ChangeRequestSync } from "./domain/change-sync";
 import type { CommandService } from "./domain/commands";
+import { readAttachment } from "./domain/attachments";
 import { loadConductorImportStatus } from "./domain/conductor";
 import {
   listDesignReviewSummaries,
@@ -129,17 +130,14 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   // Images are referenced by id from the event log, so the timeline can render
   // them without holding a browser-side object URL that dies on reload.
   app.get("/api/attachments/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    const row = await db.one<Row>(`select id, name, mime_type, data from attachments where id = $1`, [
-      req.params.id,
-    ]);
-    if (!row) return reply.code(404).send({ error: "not found" });
-    const buffer = Buffer.from(String(row.data ?? ""), "base64");
-    if (buffer.length === 0) return reply.code(404).send({ error: "not found" });
+    // Bytes live on disk; the database only knows where.
+    const stored = await readAttachment(db, req.params.id);
+    if (!stored) return reply.code(404).send({ error: "not found" });
     return reply
       .header("cache-control", "private, max-age=31536000, immutable")
       .header("x-content-type-options", "nosniff")
-      .type(String(row.mime_type || "application/octet-stream"))
-      .send(buffer);
+      .type(stored.mimeType || "application/octet-stream")
+      .send(stored.bytes);
   });
 
   app.get("/api/snapshot", async () => loadSnapshot(db));

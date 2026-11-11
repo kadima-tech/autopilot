@@ -3,6 +3,7 @@ import path from "node:path";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import { openDb } from "./db";
+import { backfillAttachmentBlobs, configureAttachmentStore } from "./domain/attachments";
 import { AppUpdater } from "./domain/app-update";
 import { ChangeRequestSync } from "./domain/change-sync";
 import { CommandService } from "./domain/commands";
@@ -130,6 +131,10 @@ async function main() {
     );
   }
 
+  // Attachment bytes live outside the database; the store has to know where
+  // before the first command writes one.
+  configureAttachmentStore(DATA_DIR);
+
   // Image attachments are sent inline as base64 with the command; the command
   // layer enforces the per-image and total limits.
   const terminals = new TerminalManager(repos);
@@ -143,6 +148,14 @@ async function main() {
 
   await app.listen({ port: PORT, host: "127.0.0.1" });
   hub.attach(app.server);
+
+  // Move any attachments still stored as base64 out of the database. Batched and
+  // idempotent, so a restart resumes it; startup never waits on it.
+  void backfillAttachmentBlobs(db, (message) => console.log(message))
+    .then((moved) => {
+      if (moved > 0) console.log(`[api] attachment store: ${moved} attachment(s) moved to disk`);
+    })
+    .catch((error) => console.error("[api] attachment backfill failed:", error));
 
   // Mergeability is forge state. Poll it after listening so startup is never
   // blocked on a slow provider, and let the broadcast refresh every client.
