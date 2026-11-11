@@ -26,7 +26,11 @@ import { backfillAttachmentBlobs, configureAttachmentStore } from "./domain/atta
  */
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const configuredDir = process.env.DATA_DIR?.trim();
-const DATA_DIR = path.resolve(configuredDir && configuredDir.length > 0 ? configuredDir : path.join(REPO_ROOT, ".data"));
+// A relative DATA_DIR is relative to the repository, not to this package: the
+// command runs with apps/api as cwd, so "./.data" used to mean apps/api/.data.
+const DATA_DIR = path.resolve(
+  configuredDir && configuredDir.length > 0 ? path.resolve(REPO_ROOT, configuredDir) : path.join(REPO_ROOT, ".data"),
+);
 
 async function main(): Promise<void> {
   process.env.AUTOPILOT_DB_LOG ??= "1";

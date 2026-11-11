@@ -94,7 +94,24 @@ async function openPglite(dataDir: string): Promise<Db> {
   // Memory is configurable because a large install can otherwise abort inside
   // WASM while applying the schema, with no JS stack to diagnose.
   const memoryMb = Number(process.env.AUTOPILOT_DB_MEMORY_MB ?? 0);
-  const client = new PGlite(path.join(dir, "pgdata"), memoryMb > 0 ? { initialMemory: memoryMb * 1024 * 1024 } : undefined);
+  const options: Record<string, unknown> = {};
+  if (memoryMb > 0) options.initialMemory = memoryMb * 1024 * 1024;
+
+  // Recovery knobs for a database that aborts while starting up. Postgres can
+  // skip damaged pages and checksum failures; without them a single torn page
+  // from an unclean shutdown (or two processes on one directory) aborts the
+  // whole server before any query runs.
+  if (process.env.AUTOPILOT_DB_RECOVERY === "1") {
+    options.postgresqlconf = [
+      "zero_damaged_pages=on",
+      "ignore_checksum_failure=on",
+      "ignore_invalid_pages=on",
+      "full_page_writes=off",
+    ];
+    console.error("[db] recovery mode: damaged pages will be zeroed");
+  }
+
+  const client = new PGlite(path.join(dir, "pgdata"), Object.keys(options).length > 0 ? (options as never) : undefined);
   await client.waitReady;
 
   const rawRows = async <T>(sql: string, params: unknown[] = []) => {
