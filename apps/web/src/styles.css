@@ -1286,15 +1286,16 @@ a.pr-link:hover { text-decoration: underline; }
 .chat-composer textarea:focus { outline: none; border-color: var(--accent); }
 .chat-composer textarea:disabled { opacity: 0.6; }
 .chat-composer textarea[aria-busy="true"] { color: var(--dim); }
-.chat-composer-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.chat-composer-bar .grow, .chat-composer-foot .grow { flex: 1; }
-.chat-composer-status { font-size: 10.5px; }
+.chat-composer-bar { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+.chat-composer-actions { display: flex; align-items: flex-start; gap: 8px; margin-left: auto; }
+.chat-composer-foot .grow { flex: 1; }
+.chat-composer-status { font-size: 10.5px; line-height: 22px; }
 .chat-composer-foot { display: flex; align-items: baseline; gap: 8px; min-height: 14px; font-size: 10.5px; }
 .chat-composer-foot .hint, .chat-composer-foot .error-text { font-size: 10.5px; }
 .chat-composer-keys { color: var(--faint); white-space: nowrap; }
 
 /* Harness and model for the next turn: inline in the composer, stacked fields in the design rail. */
-.harness-model-choice.inline { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.harness-model-choice.inline { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
 .harness-model-choice.field { display: flex; flex-direction: column; gap: 10px; }
 .harness-model-choice-field { display: inline-flex; align-items: center; gap: 4px; font-size: 10px; color: var(--faint); }
 .harness-model-choice-field select { font-size: 10px; padding: 2px 5px; max-width: 140px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; }

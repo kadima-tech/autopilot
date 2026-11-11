@@ -176,42 +176,43 @@ export function ChatComposer({
       <div className="chat-composer-bar">
         {leading}
         {spec.harnessPicker && harness ? <HarnessModelChoice {...harness} disabled={harness.disabled || pending} /> : null}
-        <span className="grow" />
-        {state.status ? <span className="hint chat-composer-status">{state.status}</span> : null}
-        {spec.attachments && !locked ? (
-          <AttachButton
-            inputRef={attachments.inputRef}
-            onFiles={(files) => void attachments.add(files)}
-            onPick={attachments.openPicker}
-          />
-        ) : null}
-        {trailing}
-        {showStop ? (
-          <button type="button" className="btn tiny danger" disabled={stopping} onClick={() => void stop()}>
-            {stopping ? "Stopping…" : "Stop"}
-          </button>
-        ) : null}
-        {canInterrupt ? (
-          <button
-            type="button"
-            className="btn tiny"
-            title={`Stop the current turn and apply this message now (${mod}). Work already done is kept.`}
-            disabled={!sendable}
-            onClick={() => void submit(true)}
-          >
-            Send now
-          </button>
-        ) : null}
-        {showPrimary ? (
-          <button
-            type="button"
-            className="btn tiny primary"
-            disabled={!sendable || (running && !canQueue) || Boolean(state.blocked)}
-            onClick={() => void submit(false)}
-          >
-            {sending ? "Sending…" : canQueue ? "Queue" : sendLabel}
-          </button>
-        ) : null}
+        <div className="chat-composer-actions">
+          {state.status ? <span className="hint chat-composer-status">{state.status}</span> : null}
+          {spec.attachments && !locked ? (
+            <AttachButton
+              inputRef={attachments.inputRef}
+              onFiles={(files) => void attachments.add(files)}
+              onPick={attachments.openPicker}
+            />
+          ) : null}
+          {trailing}
+          {showStop ? (
+            <button type="button" className="btn tiny danger" disabled={stopping} onClick={() => void stop()}>
+              {stopping ? "Stopping…" : "Stop"}
+            </button>
+          ) : null}
+          {canInterrupt ? (
+            <button
+              type="button"
+              className="btn tiny"
+              title={`Stop the current turn and apply this message now (${mod}). Work already done is kept.`}
+              disabled={!sendable}
+              onClick={() => void submit(true)}
+            >
+              Send now
+            </button>
+          ) : null}
+          {showPrimary ? (
+            <button
+              type="button"
+              className="btn tiny primary"
+              disabled={!sendable || (running && !canQueue) || Boolean(state.blocked)}
+              onClick={() => void submit(false)}
+            >
+              {sending ? "Sending…" : canQueue ? "Queue" : sendLabel}
+            </button>
+          ) : null}
+        </div>
       </div>
       <div className="chat-composer-foot">
         {error ? (
