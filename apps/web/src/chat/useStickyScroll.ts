@@ -48,7 +48,8 @@ export function useStickyScroll({
   active: boolean;
   resetKey: unknown;
   version: number;
-  contentSize: number;
+  /** Any value that changes when rows are added or the newest row grows. */
+  contentSize: unknown;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
@@ -94,5 +95,11 @@ export function useStickyScroll({
     return reachedTop(node);
   };
 
-  return { scrollRef, trackScroll, anchorBeforePrepend, cancelAnchor };
+  /** Follows the newest row again from the next content change, e.g. after the reader sends. */
+  const pin = useCallback(() => {
+    stickToBottomRef.current = true;
+    scrollToBottomRef.current = true;
+  }, []);
+
+  return { scrollRef, trackScroll, anchorBeforePrepend, cancelAnchor, pin };
 }

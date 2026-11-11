@@ -1,4 +1,5 @@
 import type { ComposerSpec } from "@autopilot/contracts";
+import type { ChatClientSpec } from "./source";
 
 export type { ComposerSpec };
 export type ComposerPhase = keyof ComposerSpec["placeholder"];
@@ -50,3 +51,8 @@ export const DESIGN_COMPOSER: ComposerSpec = {
     locked: "This design is handed off. Start a new design to keep iterating.",
   },
 };
+
+export const WORKSTREAM_CHAT: ChatClientSpec = { surface: "workstream", composer: WORKSTREAM_COMPOSER };
+export const PLANNING_CHAT: ChatClientSpec = { surface: "planning", composer: PLANNING_COMPOSER };
+export const BREAKOUT_CHAT: ChatClientSpec = { surface: "breakout", composer: BREAKOUT_COMPOSER };
+export const DESIGN_CHAT: ChatClientSpec = { surface: "design", composer: DESIGN_COMPOSER };

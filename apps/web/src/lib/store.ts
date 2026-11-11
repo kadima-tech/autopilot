@@ -1,5 +1,7 @@
 import type {
   AttentionItem,
+  ChatRef,
+  ChatStoredEvent,
   HarnessView,
   NoteCaptureView,
   ProjectStage,
@@ -667,6 +669,26 @@ export class Store {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
   };
+
+  private chatListeners = new Map<string, Set<(event: ChatStoredEvent) => void>>();
+
+  /** Rows of one non-workstream chat as `/api/stream` delivers them (`kind: "chat"`). */
+  subscribeChat = (ref: ChatRef, fn: (event: ChatStoredEvent) => void) => {
+    const key = `${ref.surface}:${ref.id}`;
+    let set = this.chatListeners.get(key);
+    if (!set) this.chatListeners.set(key, (set = new Set()));
+    set.add(fn);
+    return () => {
+      set.delete(fn);
+      if (set.size === 0) this.chatListeners.delete(key);
+    };
+  };
+
+  emitChat(message: { surface?: string; id?: string; event?: ChatStoredEvent }) {
+    if (!message.event) return;
+    const set = this.chatListeners.get(`${message.surface}:${message.id}`);
+    if (set) for (const fn of [...set]) fn(message.event);
+  }
 
   getSnapshot = () => this.state;
 
@@ -1415,6 +1437,7 @@ export class Store {
       }
       if (payload.kind === "snapshot") this.applySnapshot(payload.snapshot);
       else if (payload.kind === "event") this.appendEvent(payload.event);
+      else if (payload.kind === "chat") this.emitChat(payload);
       else if (payload.kind === "workstream") this.upsertWorkstream(payload.workstream);
       else if (payload.kind === "design") {
         this.set({ designVersion: (this.state.designVersion ?? 0) + 1 });
