@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent } from "react";
 import type { NoteRefinementSession, PlanningAction, PlanningConversation, PlanningDetail, PlanningFocus, PlanningSettings, PlanningPlan, ProjectTaskSummary, ProjectTaskView } from "@autopilot/contracts";
-import { PROJECT_NOTE_STATUS_LABELS } from "@autopilot/contracts";
+import { PROJECT_NOTE_STATUS_LABELS, projectHarnessPolicy } from "@autopilot/contracts";
 import { readyHarnesses, store, type UiState } from "../lib/store";
 import { initialPlanningPanel, planningPanelReducer, planningRequest, planningHistoryEntry, isActivePlanningWorker, isLivePlanningAction } from "../lib/planning";
 import { handlePlanningComposerKey, sendPlanningReply } from "../lib/planningComposer";
@@ -15,6 +15,25 @@ import * as I from "./icons";
 
 const policyLabels: Record<PlanningSettings["autonomy"], string> = { review: "Review changes", board: "Manage board", delegate: "Delegate within limits" };
 const statusLabels: Record<string,string> = { backlog:"Backlog",planned:"Planned",in_progress:"In Progress",in_review:"In Review",done:"Done",cancelled:"Cancelled" };
+
+/**
+ * Models reported by online runtimes for one harness.
+ *
+ * They seed the model field as suggestions; PM models are free-form strings so
+ * an operator can use a model a harness accepts but does not advertise.
+ */
+function modelsForAdapter(state: UiState, adapter: string): string[] {
+  if (!adapter) return [];
+  const models = new Set<string>();
+  for (const runtime of state.runtimes) {
+    const reported = runtime.capabilities.models;
+    if (!Array.isArray(reported)) continue;
+    for (const model of reported) {
+      if (typeof model === "string" && model.startsWith(`${adapter}/`)) models.add(model);
+    }
+  }
+  return [...models].sort();
+}
 
 /**
  * The design decision a proposal carries. It is shown before approval so the
@@ -64,6 +83,9 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
   const [history,setHistory]=useState(false);
   const [newTitle,setNewTitle]=useState<string|null>(null);
   const [settingsOpen,setSettingsOpen]=useState(false);
+  // A per-message choice, so a failed model can be swapped without rewriting
+  // the project setting. Null means the next turn follows project settings.
+  const [runChoice,setRunChoice]=useState<{adapter:string;model:string}|null>(null);
   const [before,setBefore]=useState<number|undefined>();
   const [tab,setTab]=useState<PlanningTab>(state.planningTab ?? "conversation");
   const [panel,dispatch]=useReducer(planningPanelReducer,initialPlanningPanel);
@@ -147,6 +169,13 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
   useLayoutEffect(()=>{if(expandedBoard)return;const node=transcript.current;if(node)node.scrollTop=conversationScroll.current;},[expandedBoard]);
   const safeWidth=Math.min(width,Math.max(280,bodyWidth-430));
   const settings=projectSettings??detail?.settings;
+  const harnessPolicy=projectHarnessPolicy(project?.configuration);
+  const pmHarnesses=readyHarnesses(state).filter(harness=>harnessPolicy.allowedHarnesses===null||harnessPolicy.allowedHarnesses.includes(harness.adapter));
+  const runAdapter=runChoice?.adapter??settings?.adapter??"";
+  const runModel=runChoice?.model??settings?.model??"";
+  const runModels=modelsForAdapter(state,runAdapter);
+  const chooseAdapter=(next:string)=>{requestKey.current=null;setRunChoice(next===(settings?.adapter??"")?null:{adapter:next,model:""});};
+  const chooseModel=(next:string)=>{requestKey.current=null;setRunChoice({adapter:runAdapter,model:next});};
   const pending=detail?.actions.filter(a=>a.status==="pending")??[];
   /** Refinement proposals render in their session card; board changes stay in ActionList. */
   const genericPending=pending.filter(a=>a.action.kind!=="refine_note");
@@ -213,18 +242,18 @@ function PlanningProject({ projectId, state }: { projectId: string; state: UiSta
           {!before&&detail?.refinements?.filter(session=>!detail.events.some(e=>e.type==="refinement.started"&&e.payload.sessionId===session.id)).map(session=><RefinementSessionCard key={session.id} session={session} actions={detail.actions} busy={busy} onDecide={decideRefinement}/>)}
           {!before&&genericPending.filter(a=>!detail?.events.some(e=>e.type==="action.proposed"&&e.payload.actionId===a.id)).map(a=><ActionList tasks={tasks} key={a.id} actions={[a]} busy={busy} onDecision={act}/>)}
           {active&&<div className="planning-progress" role="status"><span className="dot"/>{detail?.turn?.status==="queued"?"Waiting for runtime capacity…":String(detail?.events.filter(e=>e.type==="agent.progress").at(-1)?.payload.message??"Project manager is working…")}</div>}
-          {detail?.turn?.error&&<div className="planning-error" role="status">{detail.turn.error} {detail.turn.status==="failed"?"Send a follow-up to continue.":""}</div>}
+          {detail?.turn?.error&&<div className="planning-error" role="status">{detail.turn.error} {detail.turn.status==="failed"?`Last attempt: ${detail.turn.adapter} / ${detail.turn.model}. Change the model below if that is what failed, then send a follow-up.`:""}</div>}
         </>:tab==="decisions"?<><div className="refinement-decisions">{detail?.refinements?.map(session=><RefinementSessionCard key={session.id} session={session} actions={detail.actions} busy={busy} onDecide={decideRefinement}/>)}</div><ActionList tasks={tasks} actions={genericPending} selectedId={undefined} busy={busy} onDecision={act}/></>:<div className="planning-activity">{before?<button className="btn tiny" onClick={()=>setBefore(undefined)}>Back to latest</button>:null}{detail?.hasMoreEvents?<button className="btn tiny" onClick={()=>setBefore(detail.events[0]?.seq)}>Earlier history</button>:null}{detail?.events.map(e=>{const entry=planningHistoryEntry(e,detail.actions,tasks);return entry?<div key={e.seq}><strong>{entry.title}</strong>{entry.description?<small>{entry.description}</small>:null}<time>{relativeTime(e.createdAt)}</time></div>:null;})}{!detail?.events.length?<p className="hint">The PM’s decisions, plan updates and project changes will appear here.</p>:null}</div>}
       </div>
       {externalSurface?<div className="planning-composer"><span className="hint">External MCP proposals appear here for approval. Use a project-manager conversation to chat.</span></div>:null}
-      <form className="planning-composer" style={externalSurface?{display:"none"}:undefined} onSubmit={e=>{e.preventDefault();void send();}}><textarea aria-label="Message project manager" placeholder="Message the project manager…" title="Return sends · Shift+Return adds a line" value={draft} onChange={e=>{setDraft(e.target.value);requestKey.current=null;}} disabled={busy} onKeyDown={e=>handlePlanningComposerKey({key:e.key,shiftKey:e.shiftKey,isComposing:e.nativeEvent.isComposing,keyCode:e.keyCode,preventDefault:()=>e.preventDefault()},()=>{void send();})}/><div><button type="button" className="btn tiny" onClick={()=>setSettingsOpen(true)}>Project settings</button><span className="hint">{project?.name} · {settings?policyLabels[settings.autonomy]:"Review changes"}</span><span className="grow"/>{active?<button type="button" className="btn tiny danger" disabled={busy} onClick={()=>void perform(()=>planningRequest(conversationBase(selected!)+"/stop","POST",{}))}>Stop</button>:<button className="btn tiny primary" type="submit" disabled={busy||!draft.trim()}>{busy?"Sending…":"Send ↑"}</button>}</div></form>
+      <form className="planning-composer" style={externalSurface?{display:"none"}:undefined} onSubmit={e=>{e.preventDefault();void send();}}><textarea aria-label="Message project manager" placeholder="Message the project manager…" title="Return sends · Shift+Return adds a line" value={draft} onChange={e=>{setDraft(e.target.value);requestKey.current=null;}} disabled={busy} onKeyDown={e=>handlePlanningComposerKey({key:e.key,shiftKey:e.shiftKey,isComposing:e.nativeEvent.isComposing,keyCode:e.keyCode,preventDefault:()=>e.preventDefault()},()=>{void send();})}/><div><button type="button" className="btn tiny" onClick={()=>setSettingsOpen(true)}>Project settings</button><label className="planning-run-choice" title="Overrides project settings for following messages"><span>Harness</span><select aria-label="PM harness" value={runAdapter} disabled={busy} onChange={event=>chooseAdapter(event.target.value)}><option value="">Project default</option>{pmHarnesses.map(harness=><option key={harness.id} value={harness.adapter}>{harness.name}</option>)}{runAdapter&&!pmHarnesses.some(harness=>harness.adapter===runAdapter)?<option value={runAdapter}>{runAdapter} (offline)</option>:null}</select></label><label className="planning-run-choice" title="Overrides project settings for following messages"><span>Model</span><input aria-label="PM model" list="pm-model-options" value={runModel} placeholder={runAdapter?`${runAdapter} default`:"Project default"} maxLength={160} disabled={busy} onChange={event=>chooseModel(event.target.value)}/></label><datalist id="pm-model-options">{runModels.map(model=><option key={model} value={model}/>)}</datalist><span className="hint">{project?.name} · {settings?policyLabels[settings.autonomy]:"Review changes"}</span><span className="grow"/>{active?<button type="button" className="btn tiny danger" disabled={busy} onClick={()=>void perform(()=>planningRequest(conversationBase(selected!)+"/stop","POST",{}))}>Stop</button>:<button className="btn tiny primary" type="submit" disabled={busy||!draft.trim()}>{busy?"Sending…":"Send ↑"}</button>}</div></form>
       </>}
     </section>
     {panel.open&&<><PaneResizer label="Resize PM conversation" controls="planning-conversation" value={Math.max(0,bodyWidth-safeWidth-7)} min={Math.max(280,bodyWidth-607)} max={Math.max(430,bodyWidth-287)} defaultValue={Math.max(430,bodyWidth-367)} onChange={value=>{const next=Math.max(280,Math.min(600,bodyWidth-value-7));setWidth(next);try{localStorage.setItem("autopilot.planning-context-width",String(next));}catch{}}}/><aside className="planning-context" aria-label="Project context panel"><header><div className="row"><strong>Project context</strong><span className="grow"/><button className="btn tiny" aria-pressed={panel.follow} onClick={()=>dispatch({type:panel.follow?"pause":"follow"})}>{panel.follow?"Following PM":"Follow PM"}</button></div><nav className="tabs-strip" aria-label="Project context views">{(["plan","board","workers"] as const).map(value=><button key={value} data-active={contextFocus.panel===value} onClick={()=>navigate({panel:value,reason:""})}>{value[0].toUpperCase()+value.slice(1)}</button>)}{contextFocus.panel==="task"||contextFocus.panel==="decision"?<button data-active="true">{contextFocus.panel==="task"?"Task":"Decision"}</button>:null}</nav></header>{contextFocus.reason&&<div className="planning-focus-reason" role="status"><I.IconPanel size={12}/><span>PM focus: {contextFocus.reason}</span></div>}
       <PlanningContext state={state} projectId={projectId} focus={contextFocus} tasks={tasks} actions={genericPending} busy={busy} onDecision={act} onFocus={navigate} onExpandBoard={()=>{dispatch({type:"navigate",target:{panel:"board",reason:""}});openFullBoard();}} plan={projectPlan}/>
     </aside></>}
     {newTitle!==null&&<div className="overlay" onKeyDown={e=>{if(e.key==="Escape")setNewTitle(null);}}><form className="modal planning-modal" role="dialog" aria-modal="true" aria-label="New PM conversation" onSubmit={e=>{e.preventDefault();void perform(()=>create(newTitle.trim()||"Project manager"));}}><div className="modal-head">New conversation<button type="button" className="icon-btn" aria-label="Close new conversation" onClick={()=>setNewTitle(null)}>×</button></div><div className="modal-body"><label htmlFor="pm-conversation-title">Topic</label><input id="pm-conversation-title" autoFocus value={newTitle} onChange={e=>setNewTitle(e.target.value)} placeholder="Project manager" maxLength={160}/><p className="hint">Project context is shared. Each conversation keeps its own transcript.</p><button className="btn primary" disabled={busy}>Create conversation</button></div></form></div>}
-    {settingsOpen&&<PlanningSettingsDialog projectId={projectId} settings={settings} state={state} onClose={()=>setSettingsOpen(false)} onSave={()=>{void refresh();void loadConversations();}}/>}
+    {settingsOpen&&<PlanningSettingsDialog projectId={projectId} settings={settings} state={state} onClose={()=>setSettingsOpen(false)} onSave={()=>{requestKey.current=null;setRunChoice(null);void refresh();void loadConversations();}}/>}
   </div>;
 }
 

@@ -16,6 +16,8 @@ function sender({
   requestKey = { current: null as string | null },
   busy = false,
   active = false,
+  adapter,
+  model,
 }: {
   text: string;
   post: (conversationId: string, body: PlanningReplyRequest) => Promise<unknown>;
@@ -25,6 +27,8 @@ function sender({
   requestKey?: { current: string | null };
   busy?: boolean;
   active?: boolean;
+  adapter?: string;
+  model?: string;
 }) {
   return sendPlanningReply({
     text,
@@ -35,6 +39,8 @@ function sender({
     createRequestId,
     resolveConversation,
     post,
+    adapter,
+    model,
   });
 }
 
@@ -83,6 +89,32 @@ test("Return sends the trimmed reply, then clears the request key", async () => 
     { conversationId: "conv_return", body: { text: "Ship the release.", requestId: "req_return" } },
   ]);
   assert.equal(requestKey.current, null);
+});
+
+test("the next message carries a chosen harness and model", async () => {
+  const calls: { conversationId: string; body: PlanningReplyRequest }[] = [];
+  const result = await sender({
+    text: "Try this model instead.",
+    adapter: "  claude  ",
+    model: "  claude/sonnet  ",
+    post: async (conversationId, body) => {
+      calls.push({ conversationId, body });
+    },
+  });
+  assert.equal(result.status, "sent");
+  assert.deepEqual(calls[0]?.body, {
+    text: "Try this model instead.",
+    requestId: "req_1",
+    adapter: "claude",
+    model: "claude/sonnet",
+  });
+});
+
+test("no chooser means the project setting, not an empty override", async () => {
+  const calls: PlanningReplyRequest[] = [];
+  await sender({ text: "Keep the project model.", post: async (_id, body) => void calls.push(body) });
+  assert.equal("adapter" in (calls[0] ?? {}), false);
+  assert.equal("model" in (calls[0] ?? {}), false);
 });
 
 test("Return prevents the default and sends, while Shift+Return leaves the newline alone", () => {

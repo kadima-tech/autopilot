@@ -313,12 +313,15 @@ Project manager settings support **Review changes**, **Manage board**, and
 **Delegate within limits**, plus the worker limit, harness/model choice, and
 project-specific planning instructions. These instructions can describe design,
 engineering, and research conventions; they are guidance for the PM, not a new
-workflow state machine. A user drag into **In Progress** is the start action:
-under Delegate autonomy it queues one worker directly, while Review and Board
-autonomy keep the existing approval gate and create exactly one pending
-approval. Tracker sync, API writes and PM board changes never start work, and
-existing execution risk gates still apply. The same drag-and-drop board is
-available in the context panel; **Open full board** expands it.
+workflow state machine. The composer also carries a harness and model override:
+swapping a failing model there does not rewrite the project default, and each
+turn records the pair it used. A user drag into **In Progress** is the start
+action: under Delegate autonomy it queues one worker
+directly, while Review and Board autonomy keep the existing approval gate and
+create exactly one pending approval. Tracker sync, API writes and PM board
+changes never start work, and existing execution risk gates still apply. The
+same drag-and-drop board is available in the context panel; **Open full board**
+expands it.
 
 See [Planning implementation and tools](docs/planning.md) for the agent focus
 contract, recovery behavior, and API. PM conversations currently require native

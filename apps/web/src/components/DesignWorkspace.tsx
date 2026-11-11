@@ -2,11 +2,10 @@ import { useEffect, useState } from "react";
 import {
   DESIGN_STAGE_LABELS,
   PROJECT_TASK_STATUSES,
-  type DesignCapabilityView,
   type ProjectTaskSummary,
 } from "@autopilot/contracts";
-import { fetchDesignCapabilities } from "../lib/api";
 import { filterProjects, store, type UiState } from "../lib/store";
+import { DesignAgentChoice } from "./DesignAgentChoice";
 import { DesignReview } from "./DesignReview";
 import * as I from "./icons";
 
@@ -54,56 +53,6 @@ export function groupDesignWorkspaceTasks(tasks: ProjectTaskSummary[]): Array<{
     label: DESIGN_WORKSPACE_GROUP_LABELS[key],
     tasks: groups[key],
   }));
-}
-
-/**
- * Harness and model choice for the next design turn.
- *
- * Design has no terminal, but it does have the same runtime capacity as
- * engineering. Putting the choice beside the ticket list means a reviewer can
- * see which agent will draw the next iteration before they send a message.
- */
-function DesignRunSettings({ state, task }: { state: UiState; task: ProjectTaskSummary | null }) {
-  const projectId = task?.projectId ?? (state.projectId === "all" ? null : state.projectId);
-  const [capabilities, setCapabilities] = useState<DesignCapabilityView | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!projectId) { setCapabilities(null); return; }
-    let cancelled = false;
-    void fetchDesignCapabilities(projectId).then(result => {
-      if (cancelled) return;
-      if (result.ok && result.capabilities) { setCapabilities(result.capabilities); setError(null); }
-      else setError(result.error ?? "Could not read the project harnesses.");
-    });
-    return () => { cancelled = true; };
-  }, [projectId]);
-
-  const mode = task?.design?.mode ?? null;
-  const ready = (capabilities?.harnesses ?? []).filter(harness =>
-    harness.status === "ready" && harness.allowed && (!mode || harness.modes.includes(mode)));
-  const selected = ready.some(harness => harness.adapter === state.designHarness) ? (state.designHarness ?? "") : "";
-
-  return <section className="design-run-settings" aria-label="Design harnesses">
-    <div className="design-run-settings-head"><I.IconTerminal size={13} /><span>Next run</span></div>
-    <label className="field"><span>Agent harness</span>
-      <select aria-label="Design harness" value={selected} onChange={event => store.set({ designHarness: event.target.value })}>
-        <option value="">Project default</option>
-        {ready.map(harness => <option key={harness.adapter} value={harness.adapter}>{harness.name}</option>)}
-      </select>
-    </label>
-    <label className="field"><span>Model</span>
-      <input aria-label="Design model" value={state.designModel ?? ""} placeholder={selected || "project default"} onChange={event => store.set({ designModel: event.target.value })} />
-    </label>
-    {ready.length > 0 ? <ul className="design-harness-list">
-      {ready.map(harness => <li key={harness.adapter}>
-        <span className="status-dot green" />
-        <span className="grow">{harness.name}</span>
-        <span className="faint">{harness.modes.length} mode{harness.modes.length === 1 ? "" : "s"}</span>
-      </li>)}
-    </ul> : <p className="hint">{projectId ? "No ready harness assigned to this project. Set one up in Project → Harnesses." : "Open a design ticket to see its harnesses."}</p>}
-    {error ? <p className="design-run-error">{error}</p> : null}
-  </section>;
 }
 
 function statusTone(task: ProjectTaskSummary): string {
@@ -199,7 +148,7 @@ export function DesignWorkspace({ state }: { state: UiState }) {
             <span className="label">Harnesses</span>
             {installedHarnesses > 0 ? <span className="count">{installedHarnesses}</span> : null}
           </button>
-          {harnessesOpen ? <div className="design-harness-panel"><DesignRunSettings state={state} task={task} /></div> : null}
+          {harnessesOpen ? <div className="design-harness-panel"><DesignAgentChoice state={state} projectId={task?.projectId ?? (state.projectId === "all" ? null : state.projectId)} mode={task?.design?.mode ?? null} /></div> : null}
         </section>
       </div>
 
