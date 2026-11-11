@@ -91,7 +91,10 @@ async function openPglite(dataDir: string): Promise<Db> {
   const dir = path.resolve(dataDir);
   const releaseLock = await acquireDataDirLock(dir);
   await mkdir(dir, { recursive: true });
-  const client = new PGlite(path.join(dir, "pgdata"));
+  // Memory is configurable because a large install can otherwise abort inside
+  // WASM while applying the schema, with no JS stack to diagnose.
+  const memoryMb = Number(process.env.AUTOPILOT_DB_MEMORY_MB ?? 0);
+  const client = new PGlite(path.join(dir, "pgdata"), memoryMb > 0 ? { initialMemory: memoryMb * 1024 * 1024 } : undefined);
   await client.waitReady;
 
   const rawRows = async <T>(sql: string, params: unknown[] = []) => {
@@ -134,9 +137,16 @@ async function openPglite(dataDir: string): Promise<Db> {
   // Tables first, then column migrations, then indexes: an index may reference a
   // column only a migration can add.
   const schema = splitSchema(SCHEMA);
+  // These lines are the difference between "it aborted" and knowing which phase.
+  if (process.env.AUTOPILOT_DB_LOG) console.error("[db] applying tables");
   await db.exec(schema.tables);
+  if (process.env.AUTOPILOT_DB_LOG) console.error(`[db] applying ${MIGRATIONS.length} migration(s)`);
   for (const migration of MIGRATIONS) await db.exec(migration);
-  if (schema.indexes) await db.exec(schema.indexes);
+  if (schema.indexes) {
+    if (process.env.AUTOPILOT_DB_LOG) console.error("[db] applying indexes");
+    await db.exec(schema.indexes);
+  }
+  if (process.env.AUTOPILOT_DB_LOG) console.error("[db] schema ready");
   return db;
 }
 
@@ -181,9 +191,16 @@ async function openPg(url: string): Promise<Db> {
   // Tables first, then column migrations, then indexes: an index may reference a
   // column only a migration can add.
   const schema = splitSchema(SCHEMA);
+  // These lines are the difference between "it aborted" and knowing which phase.
+  if (process.env.AUTOPILOT_DB_LOG) console.error("[db] applying tables");
   await db.exec(schema.tables);
+  if (process.env.AUTOPILOT_DB_LOG) console.error(`[db] applying ${MIGRATIONS.length} migration(s)`);
   for (const migration of MIGRATIONS) await db.exec(migration);
-  if (schema.indexes) await db.exec(schema.indexes);
+  if (schema.indexes) {
+    if (process.env.AUTOPILOT_DB_LOG) console.error("[db] applying indexes");
+    await db.exec(schema.indexes);
+  }
+  if (process.env.AUTOPILOT_DB_LOG) console.error("[db] schema ready");
   return db;
 }
 

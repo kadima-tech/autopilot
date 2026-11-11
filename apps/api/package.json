@@ -8,7 +8,8 @@
     "start": "tsx src/server.ts",
     "test": "node --import tsx --test src/domain/*.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "design:self-review": "tsx scripts/design-self-review.ts"
+    "design:self-review": "tsx scripts/design-self-review.ts",
+    "db:maintenance": "tsx src/maintenance.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.15",
