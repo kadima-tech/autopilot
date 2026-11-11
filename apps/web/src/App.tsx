@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { DesignWorkspace } from "./components/DesignWorkspace";
 import { NewDesignDialog } from "./components/NewDesignDialog";
 import { AttentionChip } from "./components/AttentionChip";
+import { BugReportButton } from "./components/BugReportButton";
 import { CaptureNotice } from "./components/CaptureNotice";
 import { CapturePrompt } from "./components/CapturePrompt";
 import { CaptureResolve } from "./components/CaptureResolve";
@@ -362,6 +363,7 @@ export function App() {
         </span>
         <span>{visible.length} workstream{visible.length === 1 ? "" : "s"}</span>
         <span className="kbd">⌘K</span>
+        <BugReportButton state={state} />
         <UpdateChip />
       </footer>
 

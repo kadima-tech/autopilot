@@ -42,7 +42,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             bridge::renderer_ready,
             bridge::open_external,
-            screenshot::capture_webview
+            screenshot::capture_webview,
+            screenshot::capture_screenshot
         ])
         .setup(|app| {
             let handle = app.handle().clone();

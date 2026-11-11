@@ -36,6 +36,8 @@ export interface DesktopBridge {
   onCommand(callback: (command: DesktopCommand) => void): () => void;
   onAttention(callback: (state: DesktopAttentionState) => void): () => void;
   openExternal(url: string): Promise<boolean>;
+  /** PNG bytes of the app window. Absent in shells that cannot capture it. */
+  captureScreenshot?(): Promise<ArrayBuffer>;
 }
 
 declare global {
