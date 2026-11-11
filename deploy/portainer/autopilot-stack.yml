@@ -18,6 +18,8 @@ services:
   autopilot-api:
     image: ${AUTOPILOT_API_IMAGE:-europe-west1-docker.pkg.dev/kadima-home-network/home-network-apps/autopilot-api:latest}
     environment:
+      # Below the container memory limit, so Node collects garbage instead of being OOM-killed.
+      NODE_OPTIONS: ${AUTOPILOT_API_NODE_OPTIONS:---max-old-space-size=384}
       DATABASE_URL: postgres://autopilot:${AUTOPILOT_DB_PASSWORD:?Set AUTOPILOT_DB_PASSWORD}@db:5432/autopilot
       DATA_DIR: /data
       AUTOPILOT_HOST: 0.0.0.0
@@ -44,6 +46,9 @@ services:
     stop_grace_period: 30s
     deploy:
       replicas: 1
+      resources:
+        limits:
+          memory: ${AUTOPILOT_API_MEMORY:-512M}
       placement:
         constraints:
           - node.labels.autopilot == true
@@ -66,7 +71,7 @@ services:
       RUNTIME_NAME: ${AUTOPILOT_RUNTIME_NAME:-pi-worker}
       RUNTIME_TOKEN: ${AUTOPILOT_WORKER_TOKEN:?Set AUTOPILOT_WORKER_TOKEN}
       DATA_DIR: /data
-      AUTOPILOT_MAX_CONCURRENT_RUNS: ${AUTOPILOT_MAX_CONCURRENT_RUNS:-2}
+      AUTOPILOT_MAX_CONCURRENT_RUNS: ${AUTOPILOT_MAX_CONCURRENT_RUNS:-1}
       AUTOPILOT_GIT_NAME: ${AUTOPILOT_GIT_NAME:-Autopilot}
       AUTOPILOT_GIT_EMAIL: ${AUTOPILOT_GIT_EMAIL:-autopilot@localhost}
       # Keeps Claude Code's settings file inside the persisted volume instead of $HOME.
@@ -86,6 +91,9 @@ services:
     stop_grace_period: 60s
     deploy:
       replicas: 1
+      resources:
+        limits:
+          memory: ${AUTOPILOT_WORKER_MEMORY:-1536M}
       placement:
         constraints:
           - node.labels.autopilot == true
