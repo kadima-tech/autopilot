@@ -415,10 +415,11 @@ export async function finalizeRun(
  * harnesses with a single message channel get both in one string.
  */
 export { AUTOPILOT_RULES, buildSystemPrompt, buildTaskPrompt, IMAGE_TOOL_PROMPT } from "./prompt";
-import { AUTOPILOT_RULES, CONFLICT_FIX_RULES, IMAGE_TOOL_PROMPT, buildPlanningPrompt, buildDesignPrompt } from "./prompt";
+import { AUTOPILOT_RULES, CONFLICT_FIX_RULES, IMAGE_TOOL_PROMPT, buildPlanningPrompt, buildBreakoutPrompt, buildDesignPrompt } from "./prompt";
 
 export function buildPrompt(ctx: AdapterContext): string {
   if (ctx.purpose === "design") return buildDesignPrompt(ctx);
+  if (ctx.purpose === "breakout") return buildBreakoutPrompt(ctx);
   if (ctx.purpose === "planning") return buildPlanningPrompt(ctx);
   return [
     AUTOPILOT_RULES,

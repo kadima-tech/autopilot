@@ -220,7 +220,7 @@ const WRAPPER = (nodePath: string) => `#!/bin/sh\nexec ${JSON.stringify(nodePath
  */
 export async function agentToolEnv(ctx: AdapterContext): Promise<Record<string, string>> {
   if (!ctx.tools) return {};
-  const gitDir = ctx.purpose === "planning"
+  const gitDir = ctx.purpose === "planning" || ctx.purpose === "breakout"
     ? path.join(ctx.worktree, ".autopilot")
     : (await run("git", ["rev-parse", "--absolute-git-dir"], { cwd: ctx.worktree })).stdout.trim();
   const binDir = path.join(gitDir, "autopilot", "bin");
