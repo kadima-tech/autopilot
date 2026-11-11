@@ -94,3 +94,28 @@ test("design prompts describe artifact work without the engineering PR lifecycle
   assert.match(prompt, /Explore three directions/);
   assert.doesNotMatch(prompt, /autopilot pr open|git commit/);
 });
+
+test("breakout prompts carry the focused problem and the narrower tool contract", () => {
+  const ctx = {
+    purpose: "breakout" as const,
+    task: {
+      title: "Breakout: Pricing model",
+      objective: "Problem: decide usage pricing.\nLinked PM thread: Project manager",
+      risk: "low",
+    },
+  };
+  const system = buildSystemPrompt(ctx);
+  assert.match(system, /breakout agent in Autopilot Planning/);
+  assert.match(system, /same project, not a second project/);
+  assert.match(system, /Capture is not refinement/);
+  assert.match(system, /never creates a ticket and never starts a worker/);
+  const prompt = buildPrompt(ctx);
+  assert.match(prompt, /Breakout: Pricing model/);
+  assert.match(prompt, /decide usage pricing/);
+  assert.match(prompt, /autopilot planning context/);
+  assert.match(prompt, /autopilot planning note/);
+  assert.match(prompt, /autopilot planning action/);
+  assert.doesNotMatch(prompt, /autopilot planning plan/);
+  assert.doesNotMatch(prompt, /autopilot planning refine/);
+  assert.doesNotMatch(prompt, /autopilot pr open/);
+});
