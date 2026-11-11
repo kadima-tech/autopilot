@@ -43,6 +43,9 @@ pub struct Extras {
     pub open_decisions: HashSet<String>,
     /// Replaces the generic "working" line while a turn runs.
     pub status: Option<String>,
+    /// Why the chat is stuck, shown where a failed turn's error goes when
+    /// the turn itself has none (a blocked design review).
+    pub error: Option<String>,
 }
 
 /// A surface's side of an [`ApiChatSource`]. Every method but [`local`]
@@ -301,7 +304,9 @@ impl ApiChatSource {
                 (None, _) => self.backend.working().to_owned(),
             }
         });
-        self.view.turn_error = turn.and_then(turn_error);
+        self.view.turn_error = turn
+            .and_then(turn_error)
+            .or_else(|| self.extras.error.clone());
     }
 
     fn load_harnesses(&mut self, cx: &mut Context<Self>) {
@@ -373,7 +378,7 @@ fn turn_error(turn: &ChatTurnState) -> Option<String> {
     }
     Some(if turn.status == "failed" && !turn.adapter.is_empty() {
         format!(
-            "{error} Last attempt: {} / {}.",
+            "{error} Last attempt: {} / {}. Change the harness below if that is what failed, then send a follow-up.",
             turn.adapter,
             if turn.model.is_empty() {
                 "default"
@@ -563,7 +568,7 @@ mod tests {
         };
         assert_eq!(
             turn_error(&turn("failed", Some("No runtime."))),
-            Some("No runtime. Last attempt: codex / default.".to_owned())
+            Some("No runtime. Last attempt: codex / default. Change the harness below if that is what failed, then send a follow-up.".to_owned())
         );
         assert_eq!(
             turn_error(&turn("cancelled", Some("Stopped."))),

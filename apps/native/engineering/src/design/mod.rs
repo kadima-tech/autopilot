@@ -77,6 +77,7 @@ impl ChatBackend for DesignBackend {
             open_decisions: step.iter().map(|step| step.target.clone()).collect(),
             pinned: step.iter().map(|step| step.entry()).collect(),
             status,
+            error: review.last_error.clone().filter(|e| !e.trim().is_empty()),
         })
     }
 
@@ -358,6 +359,9 @@ impl DesignScreen {
         {
             Some("g2") => ("needs_action", "Pick a design".to_owned()),
             Some(_) => ("needs_action", "Needs your feedback".to_owned()),
+            None if task.design.as_ref().is_some_and(|d| d.status == "blocked") => {
+                ("failed", "Blocked".to_owned())
+            }
             None => (task.status.as_str(), task.status.replace('_', " ")),
         };
         let sub = div()
