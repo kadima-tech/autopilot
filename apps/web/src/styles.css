@@ -1262,28 +1262,49 @@ a.pr-link:hover { text-decoration: underline; }
 .settings-actions { display: flex; gap: 10px; align-items: center; margin-top: 4px; }
 .btn.small { padding: 3px 8px; font-size: 11.5px; }
 
-/* Composer: the steering surface for a workstream. */
-.composer {
+/* Chat composer: one steering surface for every chat (workstream, PM, breakout, design). */
+.chat-composer {
+  flex: none;
   border-top: 1px solid var(--line);
-  padding: 10px 12px;
+  padding: 10px 16px 8px;
   display: flex;
   flex-direction: column;
   gap: 6px;
   background: var(--panel);
 }
-.composer textarea {
+.chat-composer textarea {
+  width: 100%;
   resize: none;
   min-height: 46px;
+  max-height: 200px;
   font: inherit;
   font-size: 12.5px;
+  line-height: 1.55;
   color: var(--text);
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 8px 10px;
 }
-.composer textarea:focus { outline: none; border-color: var(--accent); }
-.composer-actions { display: flex; align-items: center; gap: 8px; }
+.chat-composer textarea:focus { outline: none; border-color: var(--accent); }
+.chat-composer textarea:disabled { opacity: 0.6; }
+.chat-composer textarea[aria-busy="true"] { color: var(--dim); }
+.chat-composer-bar { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+.chat-composer-actions { display: flex; align-items: flex-start; gap: 8px; margin-left: auto; }
+.chat-composer-foot .grow { flex: 1; }
+.chat-composer-status { font-size: 10.5px; line-height: 22px; }
+.chat-composer-foot { display: flex; align-items: baseline; gap: 8px; min-height: 14px; font-size: 10.5px; }
+.chat-composer-foot .hint, .chat-composer-foot .error-text { font-size: 10.5px; }
+.chat-composer-keys { color: var(--faint); white-space: nowrap; }
+
+/* Harness and model for the next turn: inline in the composer, stacked fields in the design rail. */
+.harness-model-choice.inline { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+.harness-model-choice.field { display: flex; flex-direction: column; gap: 10px; }
+.harness-model-choice-field { display: inline-flex; align-items: center; gap: 4px; font-size: 10px; color: var(--faint); }
+.harness-model-choice-field select { font-size: 10px; padding: 2px 5px; max-width: 140px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; }
+.harness-model-choice .model-picker.compact { display: inline-flex; flex-direction: column; gap: 2px; }
+.harness-model-choice .model-picker.compact .model-catalog-status { gap: 3px; }
+.harness-model-choice-error { font-size: 10px; color: var(--red); }
 
 /* Update notice: a compact icon in the status bar and a commit panel above it. */
 .update { position: relative; display: flex; align-items: center; }
@@ -1672,7 +1693,7 @@ a.pr-link:hover { text-decoration: underline; }
 }
 
 .drop-target.drop-active,
-.composer.drop-active {
+.chat-composer.drop-active {
   outline: 1px dashed var(--accent);
   outline-offset: 3px;
   background: rgba(107, 150, 245, 0.06);
@@ -1939,7 +1960,6 @@ a.pr-link:hover { text-decoration: underline; }
   .image-preview-file { display: none; }
 }
 
-.composer-actions .grow { flex: 1; }
 
 /* ------------------------------------------------------------------ */
 /* Terminal                                                            */
@@ -3369,13 +3389,6 @@ a.pr-link:hover { text-decoration: underline; }
 .planning-welcome p { color:var(--dim); line-height:1.6; }
 .planning-prompts { display:flex; flex-wrap:wrap; gap:7px; margin:17px 0; }
 .planning-composer { padding:12px 20px; background:var(--panel); border-top:1px solid var(--line); }
-.planning-composer textarea { width:100%; min-height:62px; max-height:200px; resize:vertical; font-size:12.5px; line-height:1.55; }
-.planning-composer>div { display:flex; align-items:center; gap:8px; margin-top:8px; flex-wrap:wrap; }
-.planning-composer .hint { font-size:10px; }
-.planning-run-choice { display:flex; align-items:center; gap:4px; font-size:10px; color:var(--faint); }
-.planning-run-choice select,.planning-run-choice input { font-size:10.5px; padding:2px 5px; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:4px; }
-.planning-run-choice input { width:132px; }
-.planning-run-choice select { max-width:130px; }
 .planning-context { min-width:0; min-height:0; overflow:auto; background:var(--panel); }
 .planning-context>header { position:sticky; top:0; background:var(--panel); z-index:1; padding:14px 14px 0; border-bottom:1px solid var(--line); }
 .planning-context>header strong { font-size:12.5px; }
@@ -3460,7 +3473,7 @@ a.pr-link:hover { text-decoration: underline; }
   .planning-conversation { flex:none; min-height:500px; height:70vh; }
   .planning-room>.pane-resizer { display:none; }
   .planning-context { min-height:320px; max-height:65vh; border-top:1px solid var(--line); flex:none; }
-  .planning-composer { padding:12px 14px; }
+  .planning-composer, .chat-composer { padding:10px 14px 8px; }
   .planning-transcript { padding:16px 14px; }
   .planning-chat-actions { width:100%; margin-left:0; justify-content:flex-start; }
 }
@@ -3914,12 +3927,6 @@ a.pr-link:hover { text-decoration: underline; }
 .design-harness-list { display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 0; list-style: none; }
 .design-harness-list li { display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--dim); }
 .design-harness-list .faint { font-size: 9.5px; }
-.design-run-error { margin: 0; font-size: 10px; color: var(--red); }
-.design-agent-choice { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
-.design-agent-choice-field { display:inline-flex; align-items:center; gap:4px; font-size:10px; color:var(--faint); }
-.design-agent-choice-field select,.design-agent-choice-field input { font-size:10px; padding:2px 5px; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:4px; }
-.design-agent-choice-field input { width:124px; }
-.design-agent-choice-field select { max-width:128px; }
 
 .design-studio-empty { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto; }
 .design-studio-empty .detail-head { flex: none; }
@@ -3983,11 +3990,6 @@ a.pr-link:hover { text-decoration: underline; }
 .design-typing i:nth-child(3) { animation-delay: 0.3s; }
 @keyframes design-typing { 0%, 60%, 100% { opacity: 0.25; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-2px); } }
 
-.design-composer { flex: none; display: flex; flex-direction: column; gap: 7px; padding: 9px 20px 11px; border-top: 1px solid var(--line); background: var(--panel); }
-.design-composer textarea { width: 100%; resize: none; min-height: 46px; max-height: 160px; padding: 8px 10px; font-size: 12px; line-height: 1.55; }
-.design-composer-actions { display: flex; align-items: center; gap: 8px; }
-.design-composer-actions .grow { flex: 1; }
-.design-composer-actions .hint { font-size: 10px; }
 
 /* History: every reviewed output, without rewriting the canvas. */
 .design-history { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px 24px; }
@@ -4250,7 +4252,6 @@ a.pr-link:hover { text-decoration: underline; }
 @media (max-width: 620px) {
   .design-head-actions { justify-content: flex-start; }
   .design-transcript { padding: 14px; }
-  .design-composer { padding: 9px 14px 11px; }
   .design-gallery-overlay-body { padding: 12px; }
   .design-option-grid { grid-template-columns: minmax(0, 1fr); }
   .design-option-preview { height: 240px; }
@@ -4774,11 +4775,6 @@ a.pr-link:hover { text-decoration: underline; }
 .project-harness-models .project-detail-panel-head { margin: 0; }
 .project-harness-models .model-picker { padding: 8px 9px; border: 1px solid var(--line-soft); border-radius: 7px; background: var(--panel-2); }
 .design-run-settings .model-picker select { width: 100%; }
-.design-agent-choice .model-picker { display: inline-flex; flex-direction: column; gap: 2px; }
-.design-agent-choice .model-picker .model-catalog-status { gap: 3px; }
-.design-agent-choice .model-picker .model-picker-field { flex-direction: row; align-items: center; }
-.design-agent-choice .model-picker .model-picker-field > span { font-size: 10px; color: var(--faint); }
-.design-agent-choice .model-picker select { width: auto; max-width: 150px; font-size: 10px; padding: 2px 5px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; }
 
 /* Native surface hand-off (desktop shell) */
 .native-surface-notice { display: grid; place-items: center; min-height: 0; padding: 32px; }
