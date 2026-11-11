@@ -142,6 +142,13 @@ export interface WorkspaceActionInput {
   hasReviewProvider: boolean;
   /** Opening a change request is allowed (finished run, remote, provider). */
   canOpenChange: boolean;
+  /** The finished run committed nothing, so there is no branch to review. */
+  madeNoChanges?: boolean;
+}
+
+/** A run that committed nothing and touched no files leaves nothing to review or merge. */
+export function workstreamMadeNoChanges(stats: { commits?: number; filesChanged: number }): boolean {
+  return (stats.commits ?? 0) === 0 && stats.filesChanged === 0;
 }
 
 /**
@@ -166,6 +173,7 @@ export function workspaceAction(input: WorkspaceActionInput): WorkspaceAction | 
     noun,
     hasReviewProvider,
     canOpenChange,
+    madeNoChanges,
   } = input;
 
   if (archived) return null;
@@ -188,6 +196,7 @@ export function workspaceAction(input: WorkspaceActionInput): WorkspaceAction | 
       : { kind: "retry", label: "Retry", disabled: true, title: "There is no failed run to retry." };
   }
   if (status !== "ready_to_merge" && status !== "ready_for_review") return null;
+  if (!hasChangeLink && madeNoChanges) return null;
 
   if (!hasChangeLink) {
     if (canOpenChange) return { kind: "open-change", label: `Open ${noun}`, disabled: false };
