@@ -52,6 +52,13 @@ async function main(): Promise<void> {
   const moved = await backfillAttachmentBlobs(db, (message) => console.log(`[maintenance] ${message}`));
   console.log(`[maintenance] done: ${moved} attachment(s) moved to disk`);
 
+  // Nothing is running, so this is the safe moment to write a checkpoint: it
+  // truncates the WAL that every start had to replay, which is what made an
+  // unclean kill so expensive.
+  console.log("[maintenance] checkpointing so the next start does not replay the WAL");
+  await db.exec("CHECKPOINT");
+  console.log("[maintenance] checkpoint written");
+
   await db.close();
 }
 
