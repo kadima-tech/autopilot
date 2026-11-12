@@ -731,10 +731,7 @@ mod tests {
 
         draft.project_id = "b".into();
         let other = draft.resolve(&projects, &fleet);
-        assert_eq!(
-            (other.model.as_str(), other.profile.as_str()),
-            ("", "")
-        );
+        assert_eq!((other.model.as_str(), other.profile.as_str()), ("", ""));
         assert!(other.needs_repository());
         assert!(other.repo.is_none());
     }

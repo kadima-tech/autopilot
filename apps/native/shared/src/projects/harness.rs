@@ -71,10 +71,11 @@ impl HarnessPolicy {
             .map(str::trim)
             .filter(|text| !text.is_empty())
             .map(str::to_owned);
-        let auto_route_models = match pick(&["autoRouteModels", "autoRoute"]).and_then(Value::as_bool) {
-            Some(value) => value,
-            None => true,
-        };
+        let auto_route_models =
+            match pick(&["autoRouteModels", "autoRoute"]).and_then(Value::as_bool) {
+                Some(value) => value,
+                None => true,
+            };
         Self {
             allowed: string_list(pick(&["allowedHarnesses", "harnesses", "allowedAdapters"])),
             default_harness,

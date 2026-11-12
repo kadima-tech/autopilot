@@ -30,6 +30,18 @@ test("a breakout is not granted plan or refine; the PM is", () => {
   assert.equal(leaseChat("planning", { tools }).contextFile?.file, "project-context.txt");
 });
 
+test("shared-library grants replace the surface defaults and keep their pinned version", () => {
+  const chat = leaseChat("workstream", {
+    tools: { openChangeUrl: "http://api/pr", imageUrl: "http://api/image" },
+    toolGrants: [{ id: "image.add", url: "http://api/image", version: 4 }],
+  });
+  assert.deepEqual(chat.toolGrants, [{ id: "image.add", url: "http://api/image", version: 4 }]);
+  // The prompt only advertises the granted verb; an ungranted one is neither
+  // callable nor promised.
+  assert.ok(chat.promptParts.includes("tool.image"));
+  assert.ok(!chat.promptParts.includes("tool.pr"));
+});
+
 test("design declares its context and output files and has no tools", () => {
   const chat = leaseChat("design");
   assert.deepEqual(chat.toolGrants, []);

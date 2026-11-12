@@ -19,6 +19,7 @@ import { DesignSurface } from "./DesignSurface";
 import { GithubIntegrationPanel } from "./GithubIntegrationPanel";
 import { LinearIntegrationPanel } from "./LinearIntegrationPanel";
 import { McpAccessPanel } from "./McpAccessPanel";
+import { ToolsPanel } from "./ToolsPanel";
 import { ModelPicker } from "./ModelPicker";
 import { ProjectStageBadge } from "./ProjectStageBadge";
 import { usageSummary } from "./HarnessUsage";
@@ -836,7 +837,12 @@ export function ProjectDetail({
           </div>
         ) : null}
 
-        {tab === "agents" ? <McpAccessPanel project={project} /> : null}
+        {tab === "agents" ? (
+          <>
+            <ToolsPanel project={project} />
+            <McpAccessPanel project={project} />
+          </>
+        ) : null}
 
         {tab === "rules" ? (
           <div className="project-detail-columns">

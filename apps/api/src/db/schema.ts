@@ -540,6 +540,78 @@ create table if not exists mcp_calls (
 create index if not exists mcp_calls_client_idx on mcp_calls (client_id, created_at desc);
 create index if not exists mcp_calls_project_idx on mcp_calls (project_id, created_at desc);
 
+-- Shared tool library. A definition is managed once; every edit appends an
+-- immutable version, and grants pin the version they were made against. The
+-- definition itself never stores a credential: secret_ref names an entry in
+-- an existing secret store (an environment variable or a project integration
+-- field), and the value is resolved at use time.
+create table if not exists tool_definitions (
+  id              text primary key,
+  key             text not null unique,
+  name            text not null,
+  description     text not null default '',
+  permission      text not null,
+  parameters      jsonb not null default '[]'::jsonb,
+  secret_ref      text,
+  -- The runtime handler this definition maps to. Null means the definition is
+  -- management-only until a runtime ships a handler for the key.
+  handler         text,
+  current_version integer not null default 1,
+  created_by      text not null default 'local-user',
+  archived_at     timestamptz,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now()
+);
+create table if not exists tool_versions (
+  id          text primary key,
+  tool_id     text not null references tool_definitions(id) on delete cascade,
+  version     integer not null,
+  name        text not null,
+  description text not null default '',
+  permission  text not null,
+  parameters  jsonb not null default '[]'::jsonb,
+  secret_ref  text,
+  created_by  text not null default 'local-user',
+  created_at  timestamptz not null default now(),
+  unique (tool_id, version)
+);
+create index if not exists tool_versions_tool_idx on tool_versions (tool_id, version desc);
+
+-- A grant is deliberately scoped: role grants apply everywhere, project grants
+-- only in one project. A project grant wins over a role grant for the same
+-- tool. Revoking keeps the row for audit; a re-grant re-enables it.
+create table if not exists tool_grants (
+  id          text primary key,
+  tool_id     text not null references tool_definitions(id) on delete cascade,
+  version     integer not null,
+  scope_kind  text not null,
+  scope_id    text not null,
+  granted_by  text not null default 'local-user',
+  revoked_at  timestamptz,
+  revoked_by  text,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  unique (tool_id, scope_kind, scope_id),
+  check (scope_kind in ('role','project'))
+);
+create index if not exists tool_grants_scope_idx on tool_grants (scope_kind, scope_id, revoked_at);
+
+-- Snapshot of the tools a lease was issued with. The row is the version pin:
+-- a later definition edit must not change what a running worker may call.
+-- Access is still checked against live grants so revocation takes effect.
+create table if not exists tool_leases (
+  lease_id    text not null,
+  tool_key    text not null,
+  tool_id     text not null,
+  version     integer not null,
+  scope_kind  text not null,
+  scope_id    text not null,
+  definition  jsonb not null default '{}'::jsonb,
+  created_at  timestamptz not null default now(),
+  primary key (lease_id, tool_key)
+);
+create index if not exists tool_leases_lease_idx on tool_leases (lease_id);
+
 -- PM conversations are planning state, never code branches or pull requests.
 -- The kind column separates an ordinary PM conversation from the visible
 -- approval surface used by external MCP clients. Both are planning state; an
@@ -1372,6 +1444,66 @@ export const MIGRATIONS: string[] = [
    )`,
   `create index if not exists routing_policies_project_idx
      on routing_policies (project_id, position, created_at)`,
+
+  // Shared tool management arrived after the first planning board. The tables
+  // are additive and the default catalog is seeded by `seedToolCatalog`, so an
+  // existing install keeps the tool set it had before this feature.
+  `create table if not exists tool_definitions (
+     id              text primary key,
+     key             text not null unique,
+     name            text not null,
+     description     text not null default '',
+     permission      text not null,
+     parameters      jsonb not null default '[]'::jsonb,
+     secret_ref      text,
+     handler         text,
+     current_version integer not null default 1,
+     created_by      text not null default 'local-user',
+     archived_at     timestamptz,
+     created_at      timestamptz not null default now(),
+     updated_at      timestamptz not null default now()
+   )`,
+  `create table if not exists tool_versions (
+     id          text primary key,
+     tool_id     text not null references tool_definitions(id) on delete cascade,
+     version     integer not null,
+     name        text not null,
+     description text not null default '',
+     permission  text not null,
+     parameters  jsonb not null default '[]'::jsonb,
+     secret_ref  text,
+     created_by  text not null default 'local-user',
+     created_at  timestamptz not null default now(),
+     unique (tool_id, version)
+   )`,
+  `create index if not exists tool_versions_tool_idx on tool_versions (tool_id, version desc)`,
+  `create table if not exists tool_grants (
+     id          text primary key,
+     tool_id     text not null references tool_definitions(id) on delete cascade,
+     version     integer not null,
+     scope_kind  text not null,
+     scope_id    text not null,
+     granted_by  text not null default 'local-user',
+     revoked_at  timestamptz,
+     revoked_by  text,
+     created_at  timestamptz not null default now(),
+     updated_at  timestamptz not null default now(),
+     unique (tool_id, scope_kind, scope_id),
+     check (scope_kind in ('role','project'))
+   )`,
+  `create index if not exists tool_grants_scope_idx on tool_grants (scope_kind, scope_id, revoked_at)`,
+  `create table if not exists tool_leases (
+     lease_id    text not null,
+     tool_key    text not null,
+     tool_id     text not null,
+     version     integer not null,
+     scope_kind  text not null,
+     scope_id    text not null,
+     definition  jsonb not null default '{}'::jsonb,
+     created_at  timestamptz not null default now(),
+     primary key (lease_id, tool_key)
+   )`,
+  `create index if not exists tool_leases_lease_idx on tool_leases (lease_id)`,
 
   // The single chat store. Nullable columns without a default are a catalog
   // change only; the row backfill runs in migrateChatStore.

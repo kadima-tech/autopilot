@@ -22,6 +22,7 @@ import type { Db } from "../db";
 import { toIso } from "../db";
 import type { EventStore } from "./store";
 import { newId } from "./ids";
+import { checkToolAccess, leaseHasPinnedTools } from "./tools";
 import {
   MemoryContentError,
   MEMORY_SEARCH_VECTOR_SQL,
@@ -600,6 +601,17 @@ export class MemoryService {
     );
     if (!lease) throw new Error("This run token is invalid or expired");
     if (!["leased", "running"].includes(String(lease.status))) throw new Error("The run has already finished; it cannot propose a learning");
+    // A revoked grant stops the next candidate call on an already-running
+    // worker; the version pin itself is still enforced by the lease snapshot.
+    if (await leaseHasPinnedTools(this.db, String(lease.id))) {
+      const access = await checkToolAccess(this.db, {
+        leaseId: String(lease.id),
+        projectId: String(lease.project_id),
+        role: "engineering",
+        toolKey: "memory.propose",
+      });
+      if (!access.ok) throw new Error(access.error ?? "This tool is not available.");
+    }
     const clean = sanitizeMemoryStatement(input.statement, input);
     const total = await this.db.one<Row>(`select count(*)::int as n from memory_candidates where run_id=$1`, [String(lease.id)]);
     if (number(total?.n) >= 5) throw new Error("A run can propose at most 5 candidate learnings");

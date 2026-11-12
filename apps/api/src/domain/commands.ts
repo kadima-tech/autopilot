@@ -117,6 +117,7 @@ import {
 } from "./project-integrations";
 import { imagesFromEvents } from "./run-images";
 import { parseRepoSlug, providerForRemote } from "./providers";
+import { checkToolAccess, leaseHasPinnedTools } from "./tools";
 import { baseRefFor, type RepoManager } from "./repo-manager";
 import { projectSlug, slugify } from "./slug";
 import type { EventStore } from "./store";
@@ -645,6 +646,29 @@ export class CommandService {
   }
 
   /**
+   * A run-scoped tool call is allowed only while the shared library still
+   * grants it. The version is the lease pin, but revocation is live: taking
+   * access away stops the next call on an already-running worker.
+   *
+   * Leases created before the library have no pinned rows; they keep the old
+   * token-only behaviour so an in-flight run is not cut off by an upgrade.
+   */
+  private async verifyRunToolAccess(
+    lease: Row,
+    toolKey: string,
+    projectId: string,
+  ): Promise<CommandResult | null> {
+    if (!(await leaseHasPinnedTools(this.db, String(lease.id)))) return null;
+    const access = await checkToolAccess(this.db, {
+      leaseId: String(lease.id),
+      projectId,
+      role: "engineering",
+      toolKey,
+    });
+    return access.ok ? null : { ok: false, error: access.error ?? "This tool is not available." };
+  }
+
+  /**
    * Record a pull-request title and description supplied by an agent.
    *
    * This is the server side of the run-scoped tool. The request is deliberately
@@ -678,6 +702,8 @@ export class CommandService {
 
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [run.workstream_id]);
     if (!ws) return { ok: false, error: "Unknown workstream" };
+    const denied = await this.verifyRunToolAccess(lease, "pr.open", String(ws.project_id));
+    if (denied) return denied;
     if (ws.pr_url) {
       return {
         ok: true,
@@ -776,6 +802,11 @@ export class CommandService {
     if (!["leased", "running"].includes(String(run.status))) {
       return { ok: false, error: "The run has already finished; it cannot publish an image" };
     }
+
+    const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [run.workstream_id]);
+    if (!ws) return { ok: false, error: "Unknown workstream" };
+    const denied = await this.verifyRunToolAccess(lease, "image.add", String(ws.project_id));
+    if (denied) return denied;
 
     const published = await this.db.one<Row>(
       `select count(*)::int as n from events where run_id = $1 and type = 'agent.image'`,

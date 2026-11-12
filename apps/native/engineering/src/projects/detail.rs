@@ -277,6 +277,7 @@ impl ProjectsScreen {
 
         if self.tab != DetailTab::Agents {
             self.agents = None;
+            self.tools = None;
         }
         let body = match self.tab {
             DetailTab::Overview => self.overview_tab(project, cx),

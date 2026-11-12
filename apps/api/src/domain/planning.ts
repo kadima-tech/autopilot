@@ -28,6 +28,7 @@ import { loadProjectView, listWorkstreamViews } from "./views";
 import { createPmNotes } from "./pm-notes";
 import type { MemoryService } from "./memory";
 import { MemoryToolSchema, type MemorySelection } from "@autopilot/contracts";
+import { checkToolAccess, leaseHasPinnedTools, pinLeaseTools, resolveLeaseToolGrants } from "./tools";
 
 type Row = Record<string, any>;
 const object = (v: any) => typeof v === "string" ? JSON.parse(v) : v ?? {};
@@ -725,7 +726,22 @@ export class PlanningService {
         await this.event(c,t.id,"turn.status",{status:"running"});
         this.changed(c.project_id,c.id);
         const tools={openChangeUrl:null,imageUrl:"",planningUrl:`${this.apiUrl}/api/planning/tools`,token};
-        return {type:"lease",purpose:breakout?"breakout":"planning",chat:leaseChat(breakout?"breakout":"planning",{tools}),runId:t.id,workstreamId:c.id,leaseId,epoch:claimed.epoch,adapter:t.adapter,model:t.model,profile,resumeSessionId:null,
+        // PM and breakout runs share the planning endpoints but have different
+        // grants. The library decides which verbs make it into the lease.
+        const resolvedTools = await resolveLeaseToolGrants(this.db, {
+          projectId: String(c.project_id),
+          role: breakout ? "breakout" : "pm",
+          endpoints: {
+            "planning.context": tools.planningUrl,
+            "planning.focus": tools.planningUrl,
+            "planning.action": tools.planningUrl,
+            "planning.plan": tools.planningUrl,
+            "planning.refine": tools.planningUrl,
+            "planning.note": tools.planningUrl,
+          },
+        });
+        await pinLeaseTools(this.db, String(t.id), resolvedTools);
+        return {type:"lease",purpose:breakout?"breakout":"planning",chat:leaseChat(breakout?"breakout":"planning",{tools,toolGrants:resolvedTools.grants}),runId:t.id,workstreamId:c.id,leaseId,epoch:claimed.epoch,adapter:t.adapter,model:t.model,profile,resumeSessionId:null,
           tools,
           task:breakout
             ? {title:`Breakout: ${breakout.title}`,risk:"low",objective:breakoutObjective(breakout,String(parent?.title??"Project manager"),snapshot,transcript)}
@@ -811,6 +827,21 @@ export class PlanningService {
   }
   async tool(token:string,body:unknown) {
     const request=toolSchema.parse(body),t=await this.authorize(token), c=await this.conversation(t.conversation_id);
+    // The breakout/PM split above is a role rule; this is the live grant rule.
+    // A revoked planning tool is refused on the next call, while a normal
+    // definition edit leaves this turn on its pinned version.
+    // The PM memory tool is part of the planning role prompt rather than a
+    // shared-library grant, so the library check only covers the verbs that
+    // have a catalog definition.
+    if (request.tool !== "memory" && (await leaseHasPinnedTools(this.db, String(t.id)))) {
+      const access = await checkToolAccess(this.db, {
+        leaseId: String(t.id),
+        projectId: String(t.project_id),
+        role: c.kind === "breakout" ? "breakout" : "pm",
+        toolKey: `planning.${request.tool}`,
+      });
+      if (!access.ok) throw new Error(access.error ?? "This tool is not available.");
+    }
     // A breakout agent may read project context, capture notes, focus the
     // existing context panel and propose new tickets. It is narrower than the
     // PM on purpose: it cannot rewrite the shared plan, run refinement, change

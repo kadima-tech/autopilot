@@ -151,7 +151,11 @@ impl ProjectsScreen {
             "projectId": project_id,
             "jevApiKey": if clear { Value::Null } else { Value::String(key) },
         });
-        let done = if clear { "Jev key removed; routing falls back safely." } else { "Jev key saved for this project." };
+        let done = if clear {
+            "Jev key removed; routing falls back safely."
+        } else {
+            "Jev key saved for this project."
+        };
         screen::fetch(
             &self.client,
             cx,

@@ -18,6 +18,7 @@ pub(crate) mod new_task;
 mod overview;
 pub mod reorder;
 mod routing;
+mod tools;
 
 use crate::screen::{self, ScreenEvent};
 use autopilot_shared::api::{ApiClient, Harness, Project, Provider, Workstream};
@@ -108,6 +109,7 @@ pub struct ProjectsScreen {
     reorder: WriteStatus,
     dialog: Option<(Entity<ProjectDialog>, Subscription)>,
     agents: Option<Entity<agents::AgentsPanel>>,
+    tools: Option<Entity<tools::ToolsPanel>>,
     import: Option<(Entity<import::ImportDialog>, Subscription)>,
     integrations: Option<(Entity<integrations::IntegrationsPanel>, Subscription)>,
     routing: Option<(Entity<routing::RoutingPanel>, Subscription)>,
@@ -150,6 +152,7 @@ impl ProjectsScreen {
             reorder: WriteStatus::default(),
             dialog: None,
             agents: None,
+            tools: None,
             import: None,
             integrations: None,
             routing: None,

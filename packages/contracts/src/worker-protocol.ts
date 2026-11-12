@@ -1,5 +1,6 @@
 import type { ChatSurface, ToolGrantId } from "./chat";
 import type { PromptPartId } from "./prompt-parts";
+import type { LeaseToolGrant } from "./tools";
 
 /**
  * Worker protocol versions.
@@ -23,8 +24,12 @@ export interface LeaseChat {
   surface: ChatSurface;
   /** Prompt parts the run is granted, laid out by `composePrompt`. */
   promptParts: PromptPartId[];
-  /** Tool verbs the run may call and where each one posts. A verb not listed is refused by the tool shim. */
-  toolGrants: Array<{ id: ToolGrantId; url: string }>;
+  /**
+   * Tool verbs the run may call and where each one posts. A verb not listed is
+   * refused by the tool shim. `version` is the definition version pinned when
+   * the lease was issued; a later library change does not alter this lease.
+   */
+  toolGrants: LeaseToolGrant[];
   workspace: "git-worktree" | "scratch";
   /**
    * The lease's task objective is written to `file` in the workspace, and the
@@ -131,20 +136,51 @@ const SURFACE_LEASES: Record<ChatSurface, Omit<LeaseChat, "toolGrants" | "prompt
  * A tool is granted only when the run has an endpoint for it, so a repository
  * without a review remote gets no `pr.open`.
  */
-export function leaseChat(surface: ChatSurface, options: { conflictFix?: boolean; tools?: LeaseToolUrls | null } = {}): LeaseChat {
+export function leaseChat(
+  surface: ChatSurface,
+  options: {
+    conflictFix?: boolean;
+    tools?: LeaseToolUrls | null;
+    /**
+     * Resolved grants from the shared tool library. When supplied they replace
+     * the surface's static defaults, so a revoked grant simply is not in the
+     * list. Each grant keeps the version pinned at lease time.
+     */
+    toolGrants?: LeaseToolGrant[];
+  } = {},
+): LeaseChat {
   const { tools: grantable, promptParts, ...rest } = SURFACE_LEASES[surface];
   const parts: PromptPartId[] =
     surface === "workstream" && options.conflictFix
       ? ["rules.worktree", "rules.conflict-fix", ...promptParts.slice(1)]
       : [...promptParts];
+  const toolGrants =
+    options.toolGrants ??
+    grantable.flatMap((id) => {
+      const url = options.tools?.[TOOL_URL[id]];
+      return url ? [{ id, url }] : [];
+    });
+  const granted = (id: string) => toolGrants.some((grant) => grant.id === id);
+  // A tool prompt part is only advertised when the run actually holds at least
+  // one of that tool family. The shim would refuse an ungranted verb anyway;
+  // this keeps the prompt from promising it.
+  const visibleParts = options.toolGrants
+    ? parts.filter((part) => {
+        if (part === "tool.pr") return granted("pr.open");
+        if (part === "tool.image") return granted("image.add");
+        if (part === "tool.memory") return granted("memory.propose");
+        if (part === "tool.planning.pm" || part === "tool.planning.breakout") {
+          return toolGrants.some((grant) => grant.id.startsWith("planning."));
+        }
+        return true;
+      })
+    : [...parts];
   // Candidate learnings are only advertised when the run actually has the
   // endpoint. Older control planes and offline runtimes keep the old prompt.
-  if (surface === "workstream" && options.tools?.memoryUrl && !parts.includes("tool.memory")) parts.push("tool.memory");
-  const toolGrants = grantable.flatMap((id) => {
-    const url = options.tools?.[TOOL_URL[id]];
-    return url ? [{ id, url }] : [];
-  });
-  return { ...rest, promptParts: parts, toolGrants };
+  if (!options.toolGrants && surface === "workstream" && options.tools?.memoryUrl && !visibleParts.includes("tool.memory")) {
+    visibleParts.push("tool.memory");
+  }
+  return { ...rest, promptParts: visibleParts, toolGrants };
 }
 
 export function surfaceForPurpose(purpose: LeasePurpose | undefined): ChatSurface {
