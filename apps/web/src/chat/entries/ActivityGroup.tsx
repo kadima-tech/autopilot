@@ -1,46 +1,48 @@
-import type { StoredEvent } from "@autopilot/contracts";
+import { memo } from "react";
 import { MAX_VISIBLE_GROUP_EVENTS, hiddenActivityCount, tailWindow } from "../../lib/activityWindow";
-import { latestThinkingLine } from "../../components/Markdown";
 import * as I from "../../components/icons";
-import {
-  activityCount,
-  countLabel,
-  formatDuration,
-  summarizeActivity,
-  type ActivityGroup,
-} from "../timeline";
-import { TimelineRow } from "./TimelineRow";
+import type { WebChatEntry } from "../source";
+import { countLabel } from "../timeline";
+import type { WidgetCtx, WidgetRegistry } from "../widgets/registry";
+import { TimelineEntryRow } from "./EntryRow";
 
-export function ActivityGroupRow({
-  group,
+/**
+ * One folded burst of agent work. Collapsed it is a single line: the latest
+ * action while the turn runs, the summary once it is done. Expanded it shows
+ * the newest of its entries as ordinary rows.
+ */
+export const ActivityGroupRow = memo(function ActivityGroupRow({
+  entry,
   open,
   onToggle,
+  registry,
+  ctx,
 }: {
-  group: ActivityGroup;
+  entry: WebChatEntry;
   open: boolean;
-  onToggle: () => void;
+  onToggle: (key: string) => void;
+  registry: WidgetRegistry;
+  ctx: WidgetCtx;
 }) {
-  const first = group.events[0];
-  const last = group.events[group.events.length - 1];
-  const span = formatDuration(first.createdAt, last.createdAt);
-  const summary = group.live ? "" : summarizeActivity(group.events);
-  const visibleEvents = tailWindow(group.events, MAX_VISIBLE_GROUP_EVENTS);
-  const hiddenEvents = hiddenActivityCount(group.events.length, visibleEvents.length);
+  const activity = entry.activity!;
+  const live = activity.live;
+  const visible = tailWindow(activity.entries, MAX_VISIBLE_GROUP_EVENTS);
+  const hidden = hiddenActivityCount(activity.entries.length, visible.length);
 
   return (
-    <div className="activity-group" data-live={group.live ? "true" : "false"}>
+    <div className="activity-group" data-live={live ? "true" : "false"}>
       <button
         type="button"
         className="activity-summary"
         aria-expanded={open}
         title={open ? "Hide full activity" : "Show full activity"}
-        onClick={onToggle}
+        onClick={() => (live ? undefined : onToggle(entry.key))}
       >
         <span className="activity-chev" data-open={open}>
           <I.IconChevronRight size={12} />
         </span>
         <span className="activity-glyph">
-          {group.live ? (
+          {live ? (
             <span className="activity-running">
               <I.IconRunning size={13} />
             </span>
@@ -49,56 +51,30 @@ export function ActivityGroupRow({
           )}
         </span>
         <span className="activity-text">
-          {group.live ? (
+          {live ? (
             <>
-              <span className="activity-latest">{latestActivity(last)}</span>
-              <span className="activity-meta">{countLabel(activityCount(group.events))}</span>
+              <span className="activity-latest">{activity.latest}</span>
+              <span className="activity-meta">{countLabel(activity.events)}</span>
             </>
           ) : (
-            <span className="activity-latest">{summary}</span>
+            <span className="activity-latest">{activity.summary}</span>
           )}
         </span>
-        <span className="activity-time">{span}</span>
+        <span className="activity-time">{activity.duration}</span>
       </button>
 
       {open && (
         <div className="activity-rows">
-          {hiddenEvents > 0 && (
+          {hidden > 0 && (
             <div className="hint">
-              {hiddenEvents} earlier action{hiddenEvents === 1 ? "" : "s"} not shown to keep this run light.
+              {hidden} earlier action{hidden === 1 ? "" : "s"} not shown to keep this run light.
             </div>
           )}
-          {visibleEvents.map((event) => (
-            <TimelineRow key={event.seq} event={event} />
+          {visible.map((item) => (
+            <TimelineEntryRow key={item.key} entry={item} registry={registry} ctx={ctx} />
           ))}
         </div>
       )}
     </div>
   );
-}
-
-/** One short label for the rolling line: the thing happening right now. */
-export function latestActivity(event: StoredEvent): string {
-  const payload = event.payload as Record<string, any>;
-
-  switch (event.type) {
-    case "tool.call": {
-      const output = String(payload.output ?? "");
-      const lines = output ? output.split("\n").length : 0;
-      const suffix = lines ? ` · ${lines} lines` : "";
-      return `${payload.ok === false ? "Failed " : ""}${String(payload.name ?? "tool")}${suffix}`;
-    }
-    case "run.progress":
-      return String(payload.message ?? "Working");
-    case "agent.thinking":
-      return latestThinkingLine(String(payload.text ?? ""));
-    case "file.changed":
-      return `${String(payload.path ?? "file")} +${payload.additions ?? 0} −${payload.deletions ?? 0}`;
-    case "git.commit":
-      return `Committed ${String(payload.sha ?? "").slice(0, 7)} · ${String(payload.subject ?? "")}`;
-    case "test.result":
-      return `${String(payload.name ?? "tests")} ${String(payload.status ?? "")}`;
-    default:
-      return event.type;
-  }
-}
+});

@@ -128,6 +128,24 @@ Overlays dim the app with `rgba(5, 6, 8, 0.62)` and a 2px backdrop blur.
   surface, never the store. Each surface registers its set in
   `chat/widgets/sets.ts`; an unknown kind or unreadable data renders the
   `--faint` mono fallback line with the event or widget type.
+- **Chat** (`chat/Chat.tsx`): every chat surface (workstream Activity, PM,
+  breakout, design conversation) is one `<Chat>`: a scroll area (surface
+  class: `.detail-body`, `.planning-transcript`, `.design-transcript`) holding
+  a header slot (banners, a welcome), the timeline and a footer slot (progress,
+  next actions), then an optional aside and the composer. It renders as a
+  fragment inside the surface's own column, so the surface layouts are
+  unchanged. Rows keep each surface's look: workstream rows are `.tl-item`
+  lines with an icon gutter and clock; PM/breakout rows are
+  `.planning-user-message` / `.planning-agent-message` bubbles; design rows are
+  the design brief, agent and gate notes. Folded agent work (thinking, tool
+  calls, progress) is the same `.activity-group` line on every surface. The
+  earlier-page control is the `.timeline-older` button everywhere ("Load
+  earlier activity" on a workstream, "Earlier messages" in a conversation).
+  Every transcript follows the newest row only while the reader is within 48px
+  of the bottom; sending in a PM or breakout chat jumps back to the newest row.
+  Another tab of the surface (Changes, Decisions, History…) replaces the
+  transcript inside the chat, so the composer and its draft stay put. Design
+  option cards stay on the canvas, not in the conversation.
 
 ## Motion
 

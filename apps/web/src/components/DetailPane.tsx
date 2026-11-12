@@ -1,12 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type UIEvent,
-} from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   changeRequestBlocker,
   changeRequestNumber,
@@ -17,13 +9,11 @@ import {
   type StoredEvent,
   type WorkstreamView,
 } from "@autopilot/contracts";
-import { ChatComposer, type ComposerSendOptions, type ComposerSendResult } from "../chat/ChatComposer";
-import { ChatTimeline } from "../chat/ChatTimeline";
-import { WORKSTREAM_COMPOSER } from "../chat/spec";
-import { condenseActivity, firstTaskPromptSeq } from "../chat/timeline";
-import { useStickyScroll } from "../chat/useStickyScroll";
-import { useTimelineWindow } from "../chat/useTimelineWindow";
+import { Chat } from "../chat/Chat";
+import { WORKSTREAM_CHAT } from "../chat/spec";
+import { useWorkstreamChat } from "../chat/sources/useWorkstreamChat";
 import { ApprovalCard } from "../chat/widgets/ApprovalCard";
+import { engineeringWidgets } from "../chat/widgets/sets";
 import { fetchChangeRequest, postCommand, relativeTime } from "../lib/api";
 import {
   changeRequestNoun,
@@ -32,15 +22,12 @@ import {
   reviewStateLabel,
   workstreamMadeNoChanges,
 } from "../lib/change";
-import { mergeWorkstreamEvents } from "../lib/events";
 import { catalogForAdapter, modelSupport } from "../lib/models";
 import { readyHarnesses } from "../lib/store";
-import { fetchWorkstreamEventPage, prependOlderEvents } from "../lib/workstreamEvents";
-import { eventLog, store, type UiState } from "../lib/store";
+import { store, type UiState } from "../lib/store";
 import { workspaceAction } from "../lib/change";
 import { DiffView } from "./DiffView";
 import { ModelPicker } from "./ModelPicker";
-import { runsWithAgentAnswer } from "./RunCompleted";
 import { TerminalPane } from "./TerminalPane";
 import * as I from "./icons";
 
@@ -79,132 +66,20 @@ export function DetailPane({
   const [actionNote, setActionNote] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [archiveBusy, setArchiveBusy] = useState(false);
-  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set<string>());
   const [confirmFork, setConfirmFork] = useState(false);
   const [forkBusy, setForkBusy] = useState(false);
   const [forkAdapter, setForkAdapter] = useState("");
   const [forkModel, setForkModel] = useState("");
-  const allEvents = useSyncExternalStore(eventLog.subscribe, eventLog.getSnapshot);
   const workstreamId = workstream?.id ?? null;
   const hasChangeLink = Boolean(workstream?.prUrl || workstream?.prNumber != null);
-
-  // The live log is a bounded global tail, so a quiet or older workstream can
-  // fall out of it entirely. Load the newest page for the selected workstream
-  // and keep older pages on the server until the user scrolls up for them.
-  const [history, setHistory] = useState<StoredEvent[]>([]);
-  const [historyHasOlder, setHistoryHasOlder] = useState(false);
-  const [historyLoadingOlder, setHistoryLoadingOlder] = useState(false);
-  const [historyVersion, setHistoryVersion] = useState(0);
-  const historyRequestRef = useRef(0);
-  const historyLoadingOlderRef = useRef(false);
-
-  const events = useMemo(
-    () => mergeWorkstreamEvents(history, allEvents, workstreamId),
-    [history, allEvents, workstreamId],
-  );
-  const steps = useMemo(() => dedupeSteps(events), [events]);
-  // The completion summary is a capped copy of the streamed answer, so only a
-  // run without an answer should render it as one.
-  const answeredRuns = useMemo(() => runsWithAgentAnswer(events), [events]);
-  // Consecutive reasoning events are one collapsible unit. Grouping before
-  // render keeps each streaming update as a cheap append instead of a new row.
   const runStreaming = workstream?.status === "running" || workstream?.status === "queued";
-  const timeline = useMemo(() => condenseActivity(events, runStreaming), [events, runStreaming]);
-  // A long transcript is kept in memory for paging but only the newest window is
-  // mounted. This bounds React rows and, importantly, the screenshots the
-  // browser decodes for inline galleries.
-  const timelineWindow = useTimelineWindow(timeline, workstreamId);
-  const sticky = useStickyScroll({
-    active: tab === "activity",
-    resetKey: workstreamId,
-    version: historyVersion,
-    contentSize: events.length,
+  const { source: chat, events } = useWorkstreamChat({
+    workstreamId,
+    streaming: runStreaming,
+    run: workstream?.latestRun,
   });
-  const { anchorBeforePrepend, cancelAnchor } = sticky;
-  const { widen } = timelineWindow;
+  const steps = useMemo(() => dedupeSteps(events), [events]);
 
-  useEffect(() => {
-    const requestId = ++historyRequestRef.current;
-    historyLoadingOlderRef.current = false;
-    cancelAnchor();
-    setHistory([]);
-    setHistoryHasOlder(false);
-    setHistoryLoadingOlder(false);
-    if (!workstreamId) return;
-
-    fetchWorkstreamEventPage(workstreamId)
-      .then((page) => {
-        if (requestId !== historyRequestRef.current) return;
-        setHistory(page.events);
-        setHistoryHasOlder(page.hasMore);
-        setHistoryVersion((version) => version + 1);
-      })
-      .catch(() => {
-        if (requestId !== historyRequestRef.current) return;
-        setHistory([]);
-        setHistoryHasOlder(false);
-        setHistoryVersion((version) => version + 1);
-      });
-
-    return () => {
-      if (historyRequestRef.current === requestId) historyRequestRef.current++;
-    };
-  }, [workstreamId, cancelAnchor]);
-
-  const loadOlder = useCallback(() => {
-    if (!workstreamId || !historyHasOlder || historyLoadingOlderRef.current) return;
-    const oldest = history[0]?.seq;
-    if (oldest === undefined) return;
-
-    const requestId = historyRequestRef.current;
-    anchorBeforePrepend();
-    historyLoadingOlderRef.current = true;
-    setHistoryLoadingOlder(true);
-
-    fetchWorkstreamEventPage(workstreamId, { before: oldest })
-      .then((page) => {
-        if (requestId !== historyRequestRef.current) return;
-        setHistory((current) => prependOlderEvents(current, page.events));
-        setHistoryHasOlder(page.hasMore);
-        // An explicit "load earlier" is a request to read that page, so widen
-        // the render window by what arrived instead of hiding it behind the cap.
-        widen(page.events.length);
-      })
-      .catch(() => {
-        // Keep hasMore so the button (or scrolling up again) can retry.
-        cancelAnchor();
-      })
-      .finally(() => {
-        if (requestId !== historyRequestRef.current) return;
-        historyLoadingOlderRef.current = false;
-        setHistoryLoadingOlder(false);
-        setHistoryVersion((version) => version + 1);
-      });
-  }, [workstreamId, historyHasOlder, history, anchorBeforePrepend, cancelAnchor, widen]);
-
-  const revealEarlier = () => {
-    if (timelineWindow.hidden > 0) {
-      timelineWindow.showEarlier();
-      return;
-    }
-    void loadOlder();
-  };
-  // The first task is the prompt the workstream started with. Later task rows
-  // are follow-ups whose text is already in a user.message.
-  const firstTaskSeq = useMemo(() => firstTaskPromptSeq(events), [events]);
-
-  const toggleGroup = (id: string) => {
-    setExpandedGroups((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const onActivityScroll = (event: UIEvent<HTMLDivElement>) => {
-    if (sticky.trackScroll(event)) void loadOlder();
-  };
 
   // Action feedback belongs to the workstream that produced it, not to every
   // later status tick (a successful merge immediately changes the status).
@@ -632,11 +507,24 @@ export function DetailPane({
         </div>
       </div>
 
-      <div
-        className={tab === "terminal" ? "detail-body terminal-body" : "detail-body"}
-        ref={sticky.scrollRef}
-        onScroll={onActivityScroll}
-      >
+      {/* Chat is the steering surface: one message = one turn, since the
+          harness CLIs are one-shot rather than interactive. Archived work is
+          read-only until it is restored. The other tabs replace the transcript
+          inside the chat, so the composer and its draft stay on every tab. */}
+      <Chat
+        source={chat}
+        spec={WORKSTREAM_CHAT}
+        widgets={engineeringWidgets}
+        resetKey={workstream.id}
+        scroll={{ className: tab === "terminal" ? "detail-body terminal-body" : "detail-body" }}
+        emptyState={<div className="hint">Waiting for the first event…</div>}
+        composer={
+          archived
+            ? null
+            : { state: { phase: runActive ? "running" : "idle" }, ariaLabel: "Message the agent" }
+        }
+        header={
+      <>
         {archived && (
           <div className="banner neutral">
             <I.IconArchive size={15} />
@@ -764,30 +652,14 @@ export function DetailPane({
         {!archived && workstream.status === "needs_action" && approval && (
           <ApprovalCard
             data={approval}
-            ctx={{
-              busy: false,
-              open: () => undefined,
-              decide: (approvalId, decision) =>
-                postCommand("approval.resolve", { approvalId, decision: decision as "approved" | "denied" }),
-            }}
+            ctx={{ busy: false, open: () => undefined, decide: chat.decide }}
           />
         )}
-
-        {tab === "activity" && (
-          <ChatTimeline
-            items={timelineWindow.visible}
-            empty={events.length === 0}
-            hiddenCount={timelineWindow.hidden}
-            hasOlder={historyHasOlder}
-            loadingOlder={historyLoadingOlder}
-            onRevealEarlier={revealEarlier}
-            promptSeq={firstTaskSeq}
-            answeredRuns={answeredRuns}
-            expandedGroups={expandedGroups}
-            onToggleGroup={toggleGroup}
-          />
-        )}
-
+      </>
+        }
+        body={
+          tab === "activity" ? undefined : (
+      <>
         {tab === "diff" && (
           <DiffView runId={run?.id ?? null} workstreamId={workstream.id} patchKey={workstream.updatedAt} />
         )}
@@ -906,39 +778,11 @@ export function DetailPane({
             )}
           </dl>
         )}
-      </div>
-
-      {/* Chat is the steering surface: one message = one turn, since the
-          harness CLIs are one-shot rather than interactive. Archived work is
-          read-only until it is restored. Composer owns its draft state so a
-          keystroke does not re-render the transcript above. */}
-      {!archived && <WorkstreamComposer workstreamId={workstream.id} runActive={runActive} />}
+      </>
+          )
+        }
+      />
     </section>
-  );
-}
-
-function WorkstreamComposer({ workstreamId, runActive }: { workstreamId: string; runActive: boolean }) {
-  const send = async (text: string, { interrupt, attachments }: ComposerSendOptions): Promise<ComposerSendResult> => {
-    const res = await postCommand("workstream.message", { workstreamId, text, attachments, interrupt });
-    if (!res.ok) return { ok: false, error: res.error ?? "Could not send" };
-    return {
-      ok: true,
-      note: res.result?.interrupted
-        ? "Interrupting this turn — your message becomes the next one, and any work already done is kept."
-        : res.result?.queued
-          ? "Queued — the agent picks this up when the current turn ends."
-          : res.result?.requiresApproval
-            ? "Sent — this follow-up needs your approval before it starts."
-            : null,
-    };
-  };
-  return (
-    <ChatComposer
-      spec={WORKSTREAM_COMPOSER}
-      state={{ phase: runActive ? "running" : "idle" }}
-      onSend={send}
-      ariaLabel="Message the agent"
-    />
   );
 }
 

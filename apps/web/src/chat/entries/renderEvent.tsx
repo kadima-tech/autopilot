@@ -25,6 +25,39 @@ export function renderEvent(event: StoredEvent, hasAnswer = false, asPrompt = fa
   const p = event.payload as Record<string, any>;
 
   switch (event.type) {
+    case "task.created": {
+      // The opening objective is the first thing in the session, so it reads as
+      // the user's prompt. Continuation tasks are already covered by the
+      // user.message that triggered them.
+      const prompt = taskPromptText(p);
+      if (asPrompt && prompt) {
+        return <UserMessage text={prompt} attachments={p.attachments} />;
+      }
+      return systemLine(event.type, p);
+    }
+    case "agent.message":
+      return <AgentMessage text={String(p.text ?? "")} />;
+    case "agent.thinking":
+      return <ThinkingText text={String(p.text ?? "")} />;
+    case "user.message":
+      return <UserMessage text={String(p.text ?? "")} attachments={p.attachments} />;
+    default:
+      return systemLine(event.type, p);
+  }
+}
+
+/** Reasoning shown on its own: inside an expanded activity burst, or an event that was never folded. */
+export function ThinkingText({ text }: { text: string }) {
+  return (
+    <div className="msg thinking-fallback">
+      <Markdown text={text} />
+    </div>
+  );
+}
+
+/** The status line of a lifecycle, routing or other non-conversational event. */
+export function systemLine(type: string, p: Record<string, any>) {
+  switch (type) {
     case "workstream.created":
       return (
         <SystemNote>
@@ -44,14 +77,7 @@ export function renderEvent(event: StoredEvent, hasAnswer = false, asPrompt = fa
           </span>
         </SystemNote>
       );
-    case "task.created": {
-      // The opening objective is the first thing in the session, so it reads as
-      // the user's prompt. Continuation tasks are already covered by the
-      // user.message that triggered them.
-      const prompt = taskPromptText(p);
-      if (asPrompt && prompt) {
-        return <UserMessage text={prompt} attachments={p.attachments} />;
-      }
+    case "task.created":
       return (
         <SystemNote>
           <span>
@@ -59,7 +85,6 @@ export function renderEvent(event: StoredEvent, hasAnswer = false, asPrompt = fa
           </span>
         </SystemNote>
       );
-    }
     case "routing.decided":
       return (
         <SystemNote>
@@ -88,18 +113,6 @@ export function renderEvent(event: StoredEvent, hasAnswer = false, asPrompt = fa
           <span>Run started</span>
         </SystemNote>
       );
-    case "agent.message":
-      return <AgentMessage text={String(p.text ?? "")} />;
-    case "agent.thinking":
-      // Thinking is normally grouped before it reaches here; this keeps a
-      // malformed or ungrouped event readable rather than dropping it.
-      return (
-        <div className="msg thinking-fallback">
-          <Markdown text={String(p.text ?? "")} />
-        </div>
-      );
-    case "user.message":
-      return <UserMessage text={String(p.text ?? "")} attachments={p.attachments} />;
     case "attention.resolved":
       return (
         <SystemNote>
@@ -129,7 +142,7 @@ export function renderEvent(event: StoredEvent, hasAnswer = false, asPrompt = fa
     default:
       return (
         <SystemNote>
-          <span className="mono">{event.type}</span>
+          <span className="mono">{type}</span>
         </SystemNote>
       );
   }
