@@ -13,6 +13,7 @@ export type PromptPartId =
   | "rules.conflict-fix"
   | "tool.pr"
   | "tool.image"
+  | "tool.memory"
   | "role.pm"
   | "role.breakout"
   | "role.design"
@@ -67,6 +68,21 @@ This run was started to resolve a merge conflict. For this turn only, the platfo
 - Never touch another worktree, the primary checkout, or another branch.
 
 Resolve every conflict and stage the result. If a conflict is genuinely unresolvable, run \`git merge --abort\`, leave the tree clean, and report the conflicting paths and what each side changed.`;
+
+/**
+ * Guidance for the run-scoped candidate-learning tool.
+ *
+ * A worker can surface a reusable lesson for the PM to assess, but the prompt
+ * is explicit that this is not a write: only the PM's end-of-session
+ * assessment can create durable memory.
+ */
+export const MEMORY_CANDIDATE_PROMPT = `## Candidate learnings
+
+At the end of the run you may surface at most five reusable project learnings for the PM to assess. This does not write memory and does not guarantee anything is stored; the PM decides.
+
+    autopilot memory propose --input '{"statement":"<one durable claim>","evidence":"<what showed it>","tags":["<tag>"]}'
+
+Write a concise claim, not a transcript, ticket text, repository content, code or a secret. Those are rejected by the server. Prefer lessons that will help a future worker on this project. Do not propose task status, plans or anything already recorded as a ticket or note.
 
 /** Guidance for the run-scoped screenshot tool. */
 export const IMAGE_TOOL_PROMPT = `## Show the visual change
@@ -170,6 +186,7 @@ export const PROMPT_PARTS: Readonly<Record<Exclude<PromptPartId, "design.handoff
   "rules.conflict-fix": CONFLICT_FIX_RULES,
   "tool.pr": PULL_REQUEST_TOOL_PROMPT,
   "tool.image": IMAGE_TOOL_PROMPT,
+  "tool.memory": MEMORY_CANDIDATE_PROMPT,
   "role.pm": PLANNING_RULES,
   "role.breakout": BREAKOUT_RULES,
   "role.design": DESIGN_RULES,
@@ -179,7 +196,7 @@ export const PROMPT_PARTS: Readonly<Record<Exclude<PromptPartId, "design.handoff
 
 export interface PromptContext {
   task?: { title: string; objective: string; design?: DesignHandoffReference | null };
-  tools?: { openChangeUrl?: string | null; imageUrl?: string | null } | null;
+  tools?: { openChangeUrl?: string | null; imageUrl?: string | null; memoryUrl?: string | null } | null;
   workspace?: { worktree: string; branch: string; baseBranch?: string; workstreamBranch?: string };
 }
 
@@ -226,6 +243,7 @@ export function composePrompt(parts: readonly PromptPartId[], ctx: PromptContext
     ...(handoff ? ["", handoff] : []),
     ...(has("tool.pr") && ctx.tools?.openChangeUrl ? ["", PULL_REQUEST_TOOL_PROMPT] : []),
     ...(image ? ["", IMAGE_TOOL_PROMPT] : []),
+    ...(has("tool.memory") && ctx.tools?.memoryUrl ? ["", MEMORY_CANDIDATE_PROMPT] : []),
   ].join("\n");
   const workspace = ctx.workspace;
   const combined = [
@@ -246,6 +264,7 @@ export function composePrompt(parts: readonly PromptPartId[], ctx: PromptContext
     // on this run's narrower git permission.
     ...(conflictFix ? ["", CONFLICT_FIX_RULES] : []),
     ...(image ? ["", IMAGE_TOOL_PROMPT] : []),
+    ...(has("tool.memory") && ctx.tools?.memoryUrl ? ["", MEMORY_CANDIDATE_PROMPT] : []),
   ].join("\n");
   return { system, task, combined };
 }

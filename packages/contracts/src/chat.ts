@@ -30,7 +30,8 @@ export type ToolGrantId =
   | "planning.action"
   | "planning.plan"
   | "planning.refine"
-  | "planning.note";
+  | "planning.note"
+  | "memory.propose";
 
 export type { PromptPartId };
 
@@ -46,6 +47,7 @@ export type WidgetKind =
   | "image"
   | "change"
   | "planning.action"
+  | "planning.memory"
   | "planning.refinement"
   | "planning.breakout"
   | "planning.focus"
@@ -569,6 +571,8 @@ export const PLANNING_TRANSCRIPT_TYPES: ReadonlySet<string> = new Set([
   "action.result",
   "panel.focus",
   "refinement.started",
+  "memory.created",
+  "memory.corrected",
   "breakout.opened",
   "breakout.returned",
 ]);

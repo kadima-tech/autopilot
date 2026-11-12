@@ -3397,6 +3397,8 @@ export type ControlToWorker =
 
 export * from "./planning";
 
+export * from "./memory";
+
 export * from "./design-review";
 
 export * from "./mcp";

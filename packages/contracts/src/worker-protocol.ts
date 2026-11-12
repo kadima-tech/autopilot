@@ -68,6 +68,7 @@ export interface LeaseToolUrls {
   openChangeUrl?: string | null;
   imageUrl?: string | null;
   planningUrl?: string | null;
+  memoryUrl?: string | null;
 }
 
 const PLANNING_CONTEXT_OBJECTIVE =
@@ -86,13 +87,14 @@ const TOOL_URL: Record<ToolGrantId, keyof LeaseToolUrls> = {
   "planning.plan": "planningUrl",
   "planning.refine": "planningUrl",
   "planning.note": "planningUrl",
+  "memory.propose": "memoryUrl",
 };
 
 const SURFACE_LEASES: Record<ChatSurface, Omit<LeaseChat, "toolGrants" | "promptParts"> & { tools: ToolGrantId[]; promptParts: PromptPartId[] }> = {
   workstream: {
     surface: "workstream",
     promptParts: ["rules.worktree", "design.handoff", "tool.pr", "tool.image"],
-    tools: ["pr.open", "image.add"],
+    tools: ["pr.open", "image.add", "memory.propose"],
     workspace: "git-worktree",
     activity: "full",
   },
@@ -135,6 +137,9 @@ export function leaseChat(surface: ChatSurface, options: { conflictFix?: boolean
     surface === "workstream" && options.conflictFix
       ? ["rules.worktree", "rules.conflict-fix", ...promptParts.slice(1)]
       : [...promptParts];
+  // Candidate learnings are only advertised when the run actually has the
+  // endpoint. Older control planes and offline runtimes keep the old prompt.
+  if (surface === "workstream" && options.tools?.memoryUrl && !parts.includes("tool.memory")) parts.push("tool.memory");
   const toolGrants = grantable.flatMap((id) => {
     const url = options.tools?.[TOOL_URL[id]];
     return url ? [{ id, url }] : [];
