@@ -10,6 +10,9 @@ pub enum BannerKind {
     Error,
     /// Information that does not need action.
     Neutral,
+    /// Something provisional to keep in mind (the design canvas's grounding
+    /// warning), in the attention tint.
+    Warning,
 }
 
 #[derive(IntoElement)]
@@ -36,6 +39,14 @@ impl Banner {
         }
     }
 
+    pub fn warning(message: impl Into<SharedString>) -> Self {
+        Self {
+            kind: BannerKind::Warning,
+            message: message.into(),
+            action: None,
+        }
+    }
+
     /// A control at the trailing edge, usually a [`crate::Button`].
     pub fn action(mut self, action: impl IntoElement) -> Self {
         self.action = Some(action.into_any_element());
@@ -49,6 +60,11 @@ impl RenderOnce for Banner {
         let (bg, border, fg) = match self.kind {
             BannerKind::Error => (theme.error.bg, theme.error.border, theme.error.fg),
             BannerKind::Neutral => (theme.base.panel, theme.base.line, theme.base.dim),
+            BannerKind::Warning => (
+                theme.attention.bg,
+                theme.attention.border,
+                theme.attention.fg,
+            ),
         };
         div()
             .flex()
