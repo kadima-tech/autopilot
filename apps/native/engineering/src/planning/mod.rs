@@ -5,6 +5,7 @@
 //! `/api/chat/{planning|breakout}/:id`; sends, decisions, breakouts and the
 //! autonomy policy use the routes the web's `PlanningWorkspace` uses.
 
+mod board;
 mod tabs;
 mod widgets;
 
@@ -183,6 +184,7 @@ pub struct PlanningScreen {
     write_error: Option<String>,
     breakout_title: Entity<TextInput>,
     breakout_problem: Entity<TextInput>,
+    board: board::BoardState,
 }
 
 impl EventEmitter<ScreenEvent> for PlanningScreen {}
@@ -211,6 +213,7 @@ impl PlanningScreen {
             })
             .detach();
         }
+        let board = board::BoardState::new(cx);
         Self {
             client,
             links,
@@ -236,6 +239,7 @@ impl PlanningScreen {
             write_error: None,
             breakout_title,
             breakout_problem,
+            board,
         }
     }
 

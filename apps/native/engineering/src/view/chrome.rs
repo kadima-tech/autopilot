@@ -156,8 +156,11 @@ impl EngineeringView {
                 let remembered = self.saved.planning_conversations.clone();
                 let tab = PlanningTab::parse(self.saved.planning_tab.as_deref());
                 let hidden = self.saved.planning_context_hidden;
-                let entity =
-                    cx.new(|cx| PlanningScreen::new(client, links, remembered, tab, hidden, cx));
+                let board = self.saved.planning_board.clone();
+                let entity = cx.new(|cx| {
+                    PlanningScreen::new(client, links, remembered, tab, hidden, cx)
+                        .with_board_filters(board, cx)
+                });
                 self._screens
                     .push(cx.subscribe(&entity, Self::on_screen_event));
                 self.planning = Some(entity);

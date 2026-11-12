@@ -72,6 +72,14 @@ pub struct ProjectTask {
     pub delivery: Option<TaskDelivery>,
     #[serde(deserialize_with = "de::opt")]
     pub assignee: Option<TaskAssignee>,
+    /// Present while a feature's linked design is not approved yet.
+    #[serde(deserialize_with = "de::opt")]
+    pub design_block: Option<TaskDesignBlock>,
+    /// An imported ticket the viewer has ignored (display state only).
+    #[serde(deserialize_with = "de::flag")]
+    pub ignored: bool,
+    #[serde(deserialize_with = "de::opt")]
+    pub sync: Option<TaskSync>,
     pub progress: TaskProgress,
     pub stats: TaskStats,
     #[serde(deserialize_with = "de::vec")]
@@ -89,8 +97,34 @@ pub struct TaskDelivery {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TaskAssignee {
+    /// The tracker's user id (Linear), when known.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub id: Option<String>,
     #[serde(deserialize_with = "de::string")]
     pub name: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub email: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskDesignBlock {
+    #[serde(deserialize_with = "de::string")]
+    pub design_task_id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub design_task_title: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub stage: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub awaiting_gate: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskSync {
+    /// Local values differ from the last agreed tracker snapshot.
+    #[serde(deserialize_with = "de::flag")]
+    pub pending: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -100,6 +134,8 @@ pub struct TaskProgress {
     pub total: i64,
     #[serde(deserialize_with = "de::number")]
     pub needs_action: i64,
+    #[serde(deserialize_with = "de::number")]
+    pub running: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -118,6 +154,8 @@ pub struct TaskStats {
 pub struct TaskWorkstream {
     #[serde(deserialize_with = "de::string")]
     pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub title: String,
     #[serde(deserialize_with = "de::string")]
     pub status: String,
 }

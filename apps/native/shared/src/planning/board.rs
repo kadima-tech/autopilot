@@ -1,0 +1,985 @@
+//! The planning board's rules, ported from the web's `ProjectTaskBoard`,
+//! `store.filterProjectTasks` and `reorderProjectTaskIds`: the filters and
+//! scoped views, the card and column wording, and the moves a drag or a card
+//! button posts as `projectTask.reorder`.
+
+use crate::design::{stage_label, BoardColumn, ProjectTask, TaskAssignee, BOARD_COLUMNS};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{json, Value};
+
+/// The board's scoped views: cuts of the same columns, never separate boards.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BoardScope {
+    #[default]
+    All,
+    Mine,
+    Ready,
+}
+
+impl BoardScope {
+    pub const ALL: [BoardScope; 3] = [BoardScope::All, BoardScope::Mine, BoardScope::Ready];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            BoardScope::All => "Everyone",
+            BoardScope::Mine => "My work",
+            BoardScope::Ready => "Ready to pick up",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            BoardScope::All => "Every ticket in the current project and text filters",
+            BoardScope::Mine => "Tickets assigned to you",
+            BoardScope::Ready => "Unassigned tickets that are not blocked and not already running",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|scope| *scope == self)
+            .unwrap_or(0)
+    }
+}
+
+impl<'de> Deserialize<'de> for BoardScope {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match Value::deserialize(deserializer)?.as_str() {
+            Some("mine") => BoardScope::Mine,
+            Some("ready") => BoardScope::Ready,
+            _ => BoardScope::All,
+        })
+    }
+}
+
+/// Who "me" is for My work. There is no sign-in, so this is a local
+/// preference matched against a ticket's provider-neutral assignee.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BoardViewer {
+    pub id: Option<String>,
+    pub name: String,
+    pub email: Option<String>,
+}
+
+fn optional(text: &str) -> Option<String> {
+    Some(text.trim().to_owned()).filter(|text| !text.is_empty())
+}
+
+impl BoardViewer {
+    /// `saveIdentity`: trimmed, empty optional fields dropped, and no viewer
+    /// without a name.
+    pub fn new(name: &str, email: &str, id: &str) -> Option<Self> {
+        Some(Self {
+            id: optional(id),
+            name: optional(name)?,
+            email: optional(email),
+        })
+    }
+
+    pub fn assignee(&self) -> TaskAssignee {
+        TaskAssignee {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            email: self.email.clone(),
+        }
+    }
+}
+
+fn viewer<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<BoardViewer>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    let text = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or("");
+    Ok(BoardViewer::new(text("name"), text("email"), text("id")))
+}
+
+/// The board's filters, kept in the window state like the web keeps them in
+/// `localStorage`. The project is the screen's selection, not a filter here.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BoardFilters {
+    pub query: String,
+    pub show_design_blocked: bool,
+    pub show_ignored: bool,
+    pub scope: BoardScope,
+    #[serde(deserialize_with = "viewer")]
+    pub viewer: Option<BoardViewer>,
+}
+
+/// `assigneeInitials`: two letters of a single name, else first and last
+/// initials.
+pub fn assignee_initials(name: &str) -> String {
+    let parts: Vec<&str> = name.split_whitespace().collect();
+    match parts.as_slice() {
+        [] => "?".to_owned(),
+        [one] => one.chars().take(2).collect::<String>().to_uppercase(),
+        [first, .., last] => first
+            .chars()
+            .take(1)
+            .chain(last.chars().take(1))
+            .collect::<String>()
+            .to_uppercase(),
+    }
+}
+
+/// The avatar's tooltip.
+pub fn assignee_title(assignee: &TaskAssignee) -> String {
+    match &assignee.email {
+        Some(email) => format!("Assigned to {} <{email}>", assignee.name),
+        None => format!("Assigned to {}", assignee.name),
+    }
+}
+
+/// `taskAssignedTo`: a tracker id wins when both sides have one, then
+/// email, then the display name.
+pub fn assigned_to(task: &ProjectTask, viewer: Option<&BoardViewer>) -> bool {
+    let (Some(viewer), Some(assignee)) = (viewer, task.assignee.as_ref()) else {
+        return false;
+    };
+    if viewer.name.trim().is_empty() {
+        return false;
+    }
+    if let (Some(a), Some(b)) = (&viewer.id, &assignee.id) {
+        return a == b;
+    }
+    if let (Some(a), Some(b)) = (&viewer.email, &assignee.email) {
+        return a.trim().eq_ignore_ascii_case(b.trim());
+    }
+    viewer.name.trim().to_lowercase() == assignee.name.trim().to_lowercase()
+}
+
+pub fn is_running(task: &ProjectTask) -> bool {
+    task.status == "in_progress" || task.progress.running > 0
+}
+
+/// Nobody owns it, no unapproved design blocks it, nothing has started, and
+/// it sits in Backlog or Planned.
+pub fn ready_to_pick_up(task: &ProjectTask) -> bool {
+    task.assignee.is_none()
+        && task.design_block.is_none()
+        && !is_running(task)
+        && matches!(task.status.as_str(), "backlog" | "planned")
+}
+
+/// Only work imported from a tracker can be ignored.
+pub fn ignorable(task: &ProjectTask) -> bool {
+    task.external_source.is_some()
+}
+
+fn hidden_as_ignored(task: &ProjectTask, filters: &BoardFilters) -> bool {
+    !filters.show_ignored && task.ignored && ignorable(task)
+}
+
+fn matches_query(task: &ProjectTask, project_name: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let workstreams: Vec<&str> = task
+        .workstreams
+        .iter()
+        .map(|ws| ws.title.as_str())
+        .collect();
+    format!(
+        "{} {} {} {} {}",
+        task.title,
+        task.kind,
+        project_name,
+        task.design_for_task_title.as_deref().unwrap_or(""),
+        workstreams.join(" ")
+    )
+    .to_lowercase()
+    .contains(needle)
+}
+
+fn apply_scope<'a>(tasks: Vec<&'a ProjectTask>, filters: &BoardFilters) -> Vec<&'a ProjectTask> {
+    match filters.scope {
+        BoardScope::All => tasks,
+        BoardScope::Mine => tasks
+            .into_iter()
+            .filter(|task| assigned_to(task, filters.viewer.as_ref()))
+            .collect(),
+        BoardScope::Ready => tasks.into_iter().filter(|t| ready_to_pick_up(t)).collect(),
+    }
+}
+
+/// `filterProjectTasks` for one project: text, design-blocked and ignored
+/// filters, then the scope.
+pub fn filter_tasks<'a>(
+    tasks: &'a [ProjectTask],
+    project_id: &str,
+    project_name: &str,
+    filters: &BoardFilters,
+) -> Vec<&'a ProjectTask> {
+    let needle = filters.query.trim().to_lowercase();
+    apply_scope(
+        tasks
+            .iter()
+            .filter(|task| task.project_id == project_id)
+            .filter(|task| filters.show_design_blocked || task.design_block.is_none())
+            .filter(|task| !hidden_as_ignored(task, filters))
+            .filter(|task| matches_query(task, project_name, &needle))
+            .collect(),
+        filters,
+    )
+}
+
+fn by_board_order(a: &&ProjectTask, b: &&ProjectTask) -> std::cmp::Ordering {
+    a.sort_order
+        .total_cmp(&b.sort_order)
+        .then_with(|| a.created_at.cmp(&b.created_at))
+}
+
+/// One rendered column: its tasks in board order and how many the scope hid.
+pub struct ColumnView<'a> {
+    pub column: BoardColumn,
+    pub tasks: Vec<&'a ProjectTask>,
+    pub hidden_by_scope: usize,
+}
+
+/// Everything the board header, scope bar and columns show, with the counts
+/// the web derives so a card never disappears without saying so.
+pub struct BoardView<'a> {
+    pub shown: usize,
+    pub columns: Vec<ColumnView<'a>>,
+    pub blocked: usize,
+    pub ignored: usize,
+    pub hidden_blocked: usize,
+    pub hidden_ignored: usize,
+    pub hidden_by_scope: usize,
+    pub scope_counts: [usize; 3],
+}
+
+pub fn board_view<'a>(
+    tasks: &'a [ProjectTask],
+    project_id: &str,
+    project_name: &str,
+    filters: &BoardFilters,
+) -> BoardView<'a> {
+    let with = |patch: &dyn Fn(&mut BoardFilters)| {
+        let mut f = filters.clone();
+        patch(&mut f);
+        filter_tasks(tasks, project_id, project_name, &f)
+    };
+    let base = with(&|f| {
+        f.show_design_blocked = true;
+        f.show_ignored = true;
+        f.scope = BoardScope::All;
+    });
+    let revealed = with(&|f| {
+        f.show_design_blocked = true;
+        f.show_ignored = true;
+    });
+    let shown = filter_tasks(tasks, project_id, project_name, filters);
+    let blocked = revealed.iter().filter(|t| t.design_block.is_some()).count();
+    let ignored = revealed
+        .iter()
+        .filter(|t| t.ignored && ignorable(t))
+        .count();
+    let scope_counts = BoardScope::ALL.map(|scope| with(&|f| f.scope = scope).len());
+    let columns = BOARD_COLUMNS
+        .iter()
+        .map(|column| {
+            let in_column =
+                |list: &[&ProjectTask]| list.iter().filter(|t| t.status == column.status).count();
+            let mut list: Vec<&ProjectTask> = shown
+                .iter()
+                .copied()
+                .filter(|t| t.status == column.status)
+                .collect();
+            list.sort_by(by_board_order);
+            ColumnView {
+                column: *column,
+                tasks: list,
+                hidden_by_scope: in_column(&base).saturating_sub(in_column(&revealed)),
+            }
+        })
+        .collect();
+    BoardView {
+        shown: shown.len(),
+        columns,
+        blocked,
+        ignored,
+        hidden_blocked: if filters.show_design_blocked {
+            0
+        } else {
+            blocked
+        },
+        hidden_ignored: if filters.show_ignored { 0 } else { ignored },
+        hidden_by_scope: base.len() - revealed.len(),
+        scope_counts,
+    }
+}
+
+fn plural(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
+impl BoardView<'_> {
+    /// The `board-sub` line under the title.
+    pub fn summary(&self) -> String {
+        let mut line = format!("{} across 1 project", plural(self.shown, "task", "tasks"));
+        if self.blocked > 0 {
+            line.push_str(&if self.hidden_blocked > 0 {
+                format!(" · {} blocked by design hidden", self.hidden_blocked)
+            } else {
+                format!(" · {} blocked by design shown", self.blocked)
+            });
+        }
+        if self.ignored > 0 {
+            line.push_str(&if self.hidden_ignored > 0 {
+                format!(" · {} ignored hidden", self.hidden_ignored)
+            } else {
+                format!(" · {} ignored shown", self.ignored)
+            });
+        }
+        line
+    }
+
+    /// The scope bar's note after the buttons.
+    pub fn scope_note(&self, scope: BoardScope) -> String {
+        match scope {
+            BoardScope::All => "Every ticket that matches the project and text filters".to_owned(),
+            _ if self.hidden_by_scope > 0 => {
+                format!("{} hidden by {}", self.hidden_by_scope, scope.label())
+            }
+            _ => format!("{} hides nothing here", scope.label()),
+        }
+    }
+
+    /// The `board-empty-hint` sentence when nothing matches.
+    pub fn empty_message(&self, filters: &BoardFilters) -> String {
+        let scope = filters.scope;
+        let mut text = match (scope, &filters.viewer) {
+            (BoardScope::Mine, Some(viewer)) => {
+                format!("No tickets are assigned to {} in this view.", viewer.name)
+            }
+            (BoardScope::Mine, None) => {
+                "No one is set as you yet, so the board cannot tell which tickets are yours."
+                    .to_owned()
+            }
+            (BoardScope::Ready, _) => "Nothing is ready to pick up in this view.".to_owned(),
+            _ => "No planning tasks match this view. Create one to describe what you intend to do — it does not start an agent.".to_owned(),
+        };
+        if scope != BoardScope::All && self.hidden_by_scope > 0 {
+            let n = self.hidden_by_scope;
+            text.push_str(&format!(
+                " {n} ticket{} hidden by {}.",
+                if n == 1 { " is" } else { "s are" },
+                scope.label()
+            ));
+        }
+        if self.hidden_blocked > 0 {
+            let n = self.hidden_blocked;
+            text.push_str(&format!(
+                " {n} ticket{} hidden because {} design is not approved.",
+                if n == 1 { " is" } else { "s are" },
+                if n == 1 { "its" } else { "their" }
+            ));
+        }
+        if self.hidden_ignored > 0 {
+            let n = self.hidden_ignored;
+            text.push_str(&format!(
+                " {n} external ticket{} hidden because you ignored {}.",
+                if n == 1 { " is" } else { "s are" },
+                if n == 1 { "it" } else { "them" }
+            ));
+        }
+        text
+    }
+}
+
+/// `columnEmptyMessage`.
+pub fn column_empty(filters: &BoardFilters, column: &BoardColumn) -> String {
+    match (filters.scope, &filters.viewer) {
+        (BoardScope::Mine, Some(viewer)) => format!("Nothing assigned to {} here", viewer.name),
+        (BoardScope::Mine, None) => "Set who you are to fill this view".to_owned(),
+        (BoardScope::Ready, _) if !matches!(column.status, "cancelled" | "done") => {
+            "Nothing ready to pick up here".to_owned()
+        }
+        _ => column.empty.to_owned(),
+    }
+}
+
+/// `blockedByLabel`: the linked design ticket, then where it is.
+pub fn blocked_label(task: &ProjectTask) -> Option<(String, String)> {
+    let block = task.design_block.as_ref()?;
+    let stage = match block.stage.as_deref().map(stage_label) {
+        Some(label) if !label.is_empty() => label,
+        _ => "Not started",
+    };
+    let detail = match &block.awaiting_gate {
+        Some(gate) => format!("{stage} · {} pending", gate.to_uppercase()),
+        None => stage.to_owned(),
+    };
+    Some((format!("Blocked by {}", block.design_task_title), detail))
+}
+
+/// `sourceLabel`: the tracker and ticket key, whatever drives delivery.
+pub fn tracker_label(task: &ProjectTask) -> String {
+    let provider = match task.external_source.as_deref() {
+        Some("linear") => "Linear",
+        Some("github") => "GitHub",
+        Some(other) => other,
+        None => "External",
+    };
+    let ticket = task
+        .external_identifier
+        .clone()
+        .or_else(|| task.external_number.map(|n| format!("#{n}")));
+    match ticket {
+        Some(ticket) => format!("{provider} · {ticket}"),
+        None => provider.to_owned(),
+    }
+}
+
+/// Where a release over a card lands: its top half is before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DropPosition {
+    Before,
+    After,
+}
+
+impl DropPosition {
+    pub fn of(pointer_y: f32, top: f32, height: f32) -> Self {
+        if pointer_y < top + height / 2. {
+            DropPosition::Before
+        } else {
+            DropPosition::After
+        }
+    }
+}
+
+/// The gesture behind a move. The server only retries a worker start for a
+/// `drag`, so a same-column priority change must not claim to be one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveTrigger {
+    Drag,
+    Reorder,
+    Keyboard,
+}
+
+impl MoveTrigger {
+    pub fn key(self) -> &'static str {
+        match self {
+            MoveTrigger::Drag => "drag",
+            MoveTrigger::Reorder => "reorder",
+            MoveTrigger::Keyboard => "keyboard",
+        }
+    }
+}
+
+/// A card going to a column, before or after a neighbour, or to the end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskMove {
+    pub task_id: String,
+    pub status: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+    pub trigger: MoveTrigger,
+}
+
+/// `reorderProjectTaskIds`: put `moving` before `before`, else after
+/// `after`, else last.
+pub fn reorder_ids(
+    ids: &[String],
+    moving: &str,
+    before: Option<&str>,
+    after: Option<&str>,
+) -> Vec<String> {
+    let mut rest: Vec<String> = ids.iter().filter(|id| *id != moving).cloned().collect();
+    let find = |target: &str| rest.iter().position(|id| id == target);
+    let index = match (before, after) {
+        (Some(before), _) => find(before),
+        (None, Some(after)) => find(after).map(|at| at + 1),
+        _ => None,
+    }
+    .unwrap_or(rest.len());
+    rest.insert(index, moving.to_owned());
+    rest
+}
+
+/// A release over another card. Dropping a card on itself does nothing.
+pub fn card_drop(
+    tasks: &[ProjectTask],
+    moving: &str,
+    target: &ProjectTask,
+    position: DropPosition,
+) -> Option<TaskMove> {
+    if moving == target.id {
+        return None;
+    }
+    let same_column = tasks
+        .iter()
+        .find(|task| task.id == moving)
+        .is_some_and(|task| task.status == target.status);
+    let target_id = Some(target.id.clone());
+    Some(TaskMove {
+        task_id: moving.to_owned(),
+        status: target.status.clone(),
+        before: (position == DropPosition::Before)
+            .then(|| target_id.clone())
+            .flatten(),
+        after: (position == DropPosition::After)
+            .then_some(target_id)
+            .flatten(),
+        trigger: if same_column {
+            MoveTrigger::Keyboard
+        } else {
+            MoveTrigger::Drag
+        },
+    })
+}
+
+/// A release on a column but not on a card: the end of that column.
+pub fn column_drop(moving: &str, status: &str) -> TaskMove {
+    TaskMove {
+        task_id: moving.to_owned(),
+        status: status.to_owned(),
+        before: None,
+        after: None,
+        trigger: MoveTrigger::Drag,
+    }
+}
+
+/// Raise (`-1`) or lower (`1`) priority past the visible neighbour.
+pub fn step(column: &[&ProjectTask], task_id: &str, direction: isize) -> Option<TaskMove> {
+    let index = column.iter().position(|task| task.id == task_id)?;
+    let neighbour = column.get(index.checked_add_signed(direction)?)?;
+    let status = column[index].status.clone();
+    let neighbour = Some(neighbour.id.clone());
+    Some(TaskMove {
+        task_id: task_id.to_owned(),
+        status,
+        before: if direction < 0 {
+            neighbour.clone()
+        } else {
+            None
+        },
+        after: if direction > 0 { neighbour } else { None },
+        trigger: MoveTrigger::Reorder,
+    })
+}
+
+/// The column one step left (`-1`) or right (`1`) of `status`.
+pub fn neighbour_column(status: &str, direction: isize) -> Option<&'static BoardColumn> {
+    let index = BOARD_COLUMNS.iter().position(|c| c.status == status)?;
+    BOARD_COLUMNS.get(index.checked_add_signed(direction)?)
+}
+
+/// The card's ← / → buttons: the end of the neighbouring column.
+pub fn move_status(task: &ProjectTask, direction: isize) -> Option<TaskMove> {
+    let column = neighbour_column(&task.status, direction)?;
+    Some(TaskMove {
+        trigger: MoveTrigger::Keyboard,
+        ..column_drop(&task.id, column.status)
+    })
+}
+
+/// The ← / → button's tooltip.
+pub fn move_status_title(task: &ProjectTask, direction: isize) -> String {
+    match neighbour_column(&task.status, direction) {
+        Some(column) => format!("Move to {}", column.label),
+        None if direction < 0 => "Already in the first column".to_owned(),
+        None => "Already in the last column".to_owned(),
+    }
+}
+
+/// The board after `mv`, as the web shows it before the server answers,
+/// and the complete destination order the command must carry: every task
+/// in that status across every project, as the server checks.
+pub fn apply_move(tasks: &[ProjectTask], mv: &TaskMove) -> Option<(Vec<ProjectTask>, Vec<String>)> {
+    tasks.iter().find(|task| task.id == mv.task_id)?;
+    let mut destination: Vec<&ProjectTask> = tasks
+        .iter()
+        .filter(|task| task.status == mv.status && task.id != mv.task_id)
+        .collect();
+    destination.sort_by(by_board_order);
+    let ids: Vec<String> = destination.iter().map(|task| task.id.clone()).collect();
+    let ordered = reorder_ids(&ids, &mv.task_id, mv.before.as_deref(), mv.after.as_deref());
+    let next = tasks
+        .iter()
+        .map(|task| {
+            let mut task = task.clone();
+            if let Some(index) = ordered.iter().position(|id| *id == task.id) {
+                task.status = mv.status.clone();
+                task.sort_order = index as f64;
+            }
+            task
+        })
+        .collect();
+    Some((next, ordered))
+}
+
+pub fn reorder_payload(mv: &TaskMove, ordered: &[String]) -> Value {
+    json!({
+        "taskId": mv.task_id,
+        "status": mv.status,
+        "taskIds": ordered,
+        "trigger": mv.trigger.key(),
+    })
+}
+
+/// `projectTask.assign`; `None` unassigns.
+pub fn assign_payload(task_id: &str, assignee: Option<&TaskAssignee>) -> Value {
+    json!({
+        "taskId": task_id,
+        "assigneeId": assignee.and_then(|a| a.id.clone()),
+        "assigneeName": assignee.map(|a| a.name.clone()),
+        "assigneeEmail": assignee.and_then(|a| a.email.clone()),
+    })
+}
+
+pub fn ignore_payload(task_id: &str, ignored: bool) -> Value {
+    json!({ "taskId": task_id, "ignored": ignored })
+}
+
+/// What the web's banner says after a move that may have started work.
+pub fn move_outcome(result: Option<&Value>, design: bool) -> Option<String> {
+    let result = result?;
+    let text = |key: &str| {
+        result
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    let flag = |key: &str| result.get(key).and_then(Value::as_bool) == Some(true);
+    if let Some(error) = text("startError") {
+        return Some(error);
+    }
+    if flag("requiresApproval") {
+        return Some(text("startMessage").unwrap_or_else(|| {
+            "Approval requested. The worker starts once the approval card is approved.".to_owned()
+        }));
+    }
+    if let Some(message) = text("startMessage") {
+        return Some(message);
+    }
+    flag("started").then(|| {
+        if design {
+            "Design started. Open Design to review the output.".to_owned()
+        } else {
+            "Ticket claimed and an agent was started for this card.".to_owned()
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::design::{TaskDesignBlock, TaskWorkstream};
+
+    fn task(id: &str, status: &str, order: f64) -> ProjectTask {
+        ProjectTask {
+            id: id.into(),
+            project_id: "p".into(),
+            kind: "feature".into(),
+            title: format!("Task {id}"),
+            status: status.into(),
+            sort_order: order,
+            created_at: format!("2026-01-0{order}"),
+            ..Default::default()
+        }
+    }
+
+    fn owner(name: &str, email: Option<&str>, id: Option<&str>) -> TaskAssignee {
+        TaskAssignee {
+            id: id.map(str::to_owned),
+            name: name.into(),
+            email: email.map(str::to_owned),
+        }
+    }
+
+    fn ids(list: &[&ProjectTask]) -> Vec<String> {
+        list.iter().map(|t| t.id.clone()).collect()
+    }
+
+    #[test]
+    fn initials_and_tooltip_follow_the_web() {
+        assert_eq!(assignee_initials("Ada Lovelace"), "AL");
+        assert_eq!(assignee_initials("  ada  "), "AD");
+        assert_eq!(assignee_initials("Grace Brewster Hopper"), "GH");
+        assert_eq!(assignee_initials(" "), "?");
+        assert_eq!(
+            assignee_title(&owner("Ada", Some("ada@x.io"), None)),
+            "Assigned to Ada <ada@x.io>"
+        );
+        assert_eq!(assignee_title(&owner("Ada", None, None)), "Assigned to Ada");
+    }
+
+    #[test]
+    fn viewer_matches_by_id_then_email_then_name() {
+        let mut t = task("a", "backlog", 1.);
+        let me = BoardViewer::new(" Ada ", "ADA@x.io", "").unwrap();
+        assert!(!assigned_to(&t, Some(&me)));
+        t.assignee = Some(owner("Someone else", Some("ada@x.io"), None));
+        assert!(assigned_to(&t, Some(&me)));
+        t.assignee = Some(owner("ada", None, None));
+        assert!(assigned_to(&t, Some(&me)));
+        let with_id = BoardViewer::new("Ada", "", "u1").unwrap();
+        t.assignee = Some(owner("Ada", None, Some("u2")));
+        assert!(!assigned_to(&t, Some(&with_id)));
+        assert!(!assigned_to(&t, None));
+        assert_eq!(BoardViewer::new("  ", "a@b", "x"), None);
+    }
+
+    #[test]
+    fn filters_compose_text_design_ignored_and_scope() {
+        let mut blocked = task("blocked", "backlog", 1.);
+        blocked.design_block = Some(TaskDesignBlock {
+            design_task_id: "d".into(),
+            design_task_title: "Checkout look".into(),
+            stage: Some("directions".into()),
+            awaiting_gate: Some("g2".into()),
+        });
+        let mut ignored = task("ignored", "planned", 1.);
+        ignored.external_source = Some("linear".into());
+        ignored.ignored = true;
+        let mut mine = task("mine", "planned", 2.);
+        mine.assignee = Some(owner("Ada", None, None));
+        let mut running = task("running", "backlog", 3.);
+        running.progress.running = 1;
+        running.workstreams = vec![TaskWorkstream {
+            id: "w".into(),
+            title: "Wire payments".into(),
+            status: "running".into(),
+        }];
+        let mut elsewhere = task("elsewhere", "backlog", 1.);
+        elsewhere.project_id = "q".into();
+        let ready = task("ready", "backlog", 4.);
+        let done = task("done", "done", 1.);
+        let tasks = vec![blocked, ignored, mine, running, elsewhere, ready, done];
+
+        let mut filters = BoardFilters::default();
+        let view = board_view(&tasks, "p", "Shop", &filters);
+        assert_eq!(view.shown, 4);
+        assert_eq!((view.blocked, view.hidden_blocked), (1, 1));
+        assert_eq!((view.ignored, view.hidden_ignored), (1, 1));
+        assert_eq!(
+            view.summary(),
+            "4 tasks across 1 project · 1 blocked by design hidden · 1 ignored hidden"
+        );
+        assert_eq!(ids(&view.columns[0].tasks), ["running", "ready"]);
+        assert_eq!(view.scope_counts, [4, 0, 1]);
+
+        filters.query = "PAYMENTS".into();
+        assert_eq!(
+            ids(&filter_tasks(&tasks, "p", "Shop", &filters)),
+            ["running"]
+        );
+        filters.query = "shop".into();
+        assert_eq!(filter_tasks(&tasks, "p", "Shop", &filters).len(), 4);
+        filters.query.clear();
+
+        filters.show_design_blocked = true;
+        filters.show_ignored = true;
+        let view = board_view(&tasks, "p", "Shop", &filters);
+        assert_eq!(view.shown, 6);
+        assert_eq!(
+            view.summary(),
+            "6 tasks across 1 project · 1 blocked by design shown · 1 ignored shown"
+        );
+
+        filters.scope = BoardScope::Ready;
+        let view = board_view(&tasks, "p", "Shop", &filters);
+        assert_eq!(
+            ids(&filter_tasks(&tasks, "p", "Shop", &filters)),
+            ["ignored", "ready"]
+        );
+        assert_eq!(view.hidden_by_scope, 4);
+        assert_eq!(view.columns[0].hidden_by_scope, 2);
+        assert_eq!(
+            view.scope_note(filters.scope),
+            "4 hidden by Ready to pick up"
+        );
+        assert_eq!(
+            column_empty(&filters, &BOARD_COLUMNS[1]),
+            "Nothing ready to pick up here"
+        );
+        assert_eq!(
+            column_empty(&filters, &BOARD_COLUMNS[4]),
+            "Shipped or merged"
+        );
+
+        filters.scope = BoardScope::Mine;
+        assert!(filter_tasks(&tasks, "p", "Shop", &filters).is_empty());
+        assert_eq!(
+            column_empty(&filters, &BOARD_COLUMNS[0]),
+            "Set who you are to fill this view"
+        );
+        filters.viewer = BoardViewer::new("ada", "", "");
+        let view = board_view(&tasks, "p", "Shop", &filters);
+        assert_eq!(ids(&view.columns[1].tasks), ["mine"]);
+        assert_eq!(
+            column_empty(&filters, &BOARD_COLUMNS[0]),
+            "Nothing assigned to ada here"
+        );
+        filters.query = "nothing matches".into();
+        let view = board_view(&tasks, "p", "Shop", &filters);
+        assert_eq!(view.shown, 0);
+        assert_eq!(
+            view.empty_message(&filters),
+            "No tickets are assigned to ada in this view."
+        );
+    }
+
+    #[test]
+    fn filters_survive_bad_saved_values() {
+        let filters: BoardFilters = serde_json::from_value(json!({
+            "query": "x", "scope": "everything", "showIgnored": true,
+            "viewer": { "name": "  ", "email": "a@b" }
+        }))
+        .unwrap();
+        assert_eq!(filters.scope, BoardScope::All);
+        assert!(filters.show_ignored && filters.viewer.is_none());
+        let saved = BoardFilters {
+            scope: BoardScope::Mine,
+            viewer: BoardViewer::new("Ada", "", "u1"),
+            ..Default::default()
+        };
+        let text = serde_json::to_value(&saved).unwrap();
+        assert_eq!(text["scope"], "mine");
+        assert_eq!(serde_json::from_value::<BoardFilters>(text).unwrap(), saved);
+    }
+
+    #[test]
+    fn card_labels() {
+        let mut t = task("a", "backlog", 1.);
+        t.design_block = Some(TaskDesignBlock {
+            design_task_title: "Design: Checkout".into(),
+            awaiting_gate: Some("g2".into()),
+            stage: Some("directions".into()),
+            ..Default::default()
+        });
+        assert_eq!(
+            blocked_label(&t).unwrap(),
+            (
+                "Blocked by Design: Checkout".to_owned(),
+                "Directions · G2 pending".to_owned()
+            )
+        );
+        t.design_block.as_mut().unwrap().stage = None;
+        t.design_block.as_mut().unwrap().awaiting_gate = None;
+        assert_eq!(blocked_label(&t).unwrap().1, "Not started");
+        t.external_source = Some("linear".into());
+        t.external_identifier = Some("ENG-1".into());
+        assert_eq!(tracker_label(&t), "Linear · ENG-1");
+        assert_eq!(move_status_title(&t, -1), "Already in the first column");
+        assert_eq!(move_status_title(&t, 1), "Move to Planned");
+    }
+
+    #[test]
+    fn reorder_ids_matches_the_contract() {
+        let column: Vec<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(reorder_ids(&column, "c", Some("a"), None), ["c", "a", "b"]);
+        assert_eq!(reorder_ids(&column, "a", None, Some("c")), ["b", "c", "a"]);
+        assert_eq!(reorder_ids(&column, "a", None, None), ["b", "c", "a"]);
+        assert_eq!(
+            reorder_ids(&column, "x", Some("gone"), None),
+            ["a", "b", "c", "x"]
+        );
+    }
+
+    #[test]
+    fn drops_pick_position_and_trigger_like_the_web() {
+        assert_eq!(DropPosition::of(10., 0., 40.), DropPosition::Before);
+        assert_eq!(DropPosition::of(20., 0., 40.), DropPosition::After);
+        let tasks = vec![
+            task("a", "backlog", 0.),
+            task("b", "backlog", 1.),
+            task("c", "planned", 0.),
+        ];
+        assert_eq!(card_drop(&tasks, "a", &tasks[0], DropPosition::After), None);
+        let same = card_drop(&tasks, "a", &tasks[1], DropPosition::After).unwrap();
+        assert_eq!(same.trigger, MoveTrigger::Keyboard);
+        assert_eq!((same.before, same.after.as_deref()), (None, Some("b")));
+        let across = card_drop(&tasks, "a", &tasks[2], DropPosition::Before).unwrap();
+        assert_eq!(across.trigger, MoveTrigger::Drag);
+        assert_eq!(
+            (across.status.as_str(), across.before.as_deref()),
+            ("planned", Some("c"))
+        );
+        let to_column = column_drop("a", "in_review");
+        assert_eq!(to_column.trigger, MoveTrigger::Drag);
+        assert!(to_column.before.is_none() && to_column.after.is_none());
+    }
+
+    #[test]
+    fn buttons_step_within_and_across_columns() {
+        let tasks = [task("a", "backlog", 0.), task("b", "backlog", 1.)];
+        let column: Vec<&ProjectTask> = tasks.iter().collect();
+        assert_eq!(step(&column, "a", -1), None);
+        assert_eq!(step(&column, "b", 1), None);
+        let up = step(&column, "b", -1).unwrap();
+        assert_eq!(
+            (up.before.as_deref(), up.trigger),
+            (Some("a"), MoveTrigger::Reorder)
+        );
+        let down = step(&column, "a", 1).unwrap();
+        assert_eq!(down.after.as_deref(), Some("b"));
+        assert_eq!(move_status(&tasks[0], -1), None);
+        let right = move_status(&tasks[0], 1).unwrap();
+        assert_eq!(
+            (right.status.as_str(), right.trigger),
+            ("planned", MoveTrigger::Keyboard)
+        );
+    }
+
+    #[test]
+    fn a_move_orders_the_whole_destination_status() {
+        let mut other = task("x", "planned", 1.5);
+        other.project_id = "q".into();
+        let tasks = vec![
+            task("a", "backlog", 0.),
+            task("b", "planned", 0.),
+            task("c", "planned", 1.),
+            other,
+        ];
+        let mv = card_drop(&tasks, "a", &tasks[2], DropPosition::Before).unwrap();
+        let (next, ordered) = apply_move(&tasks, &mv).unwrap();
+        assert_eq!(ordered, ["b", "a", "c", "x"]);
+        let a = next.iter().find(|t| t.id == "a").unwrap();
+        assert_eq!((a.status.as_str(), a.sort_order), ("planned", 1.));
+        assert_eq!(next.iter().find(|t| t.id == "x").unwrap().sort_order, 3.);
+        assert_eq!(
+            reorder_payload(&mv, &ordered),
+            json!({ "taskId": "a", "status": "planned", "taskIds": ["b", "a", "c", "x"], "trigger": "drag" })
+        );
+        assert!(apply_move(&tasks, &column_drop("missing", "done")).is_none());
+    }
+
+    #[test]
+    fn payloads_and_outcomes() {
+        assert_eq!(
+            assign_payload("t", Some(&owner("Ada", Some("a@x"), None))),
+            json!({ "taskId": "t", "assigneeId": null, "assigneeName": "Ada", "assigneeEmail": "a@x" })
+        );
+        assert_eq!(
+            assign_payload("t", None),
+            json!({ "taskId": "t", "assigneeId": null, "assigneeName": null, "assigneeEmail": null })
+        );
+        assert_eq!(
+            ignore_payload("t", false),
+            json!({ "taskId": "t", "ignored": false })
+        );
+        assert_eq!(move_outcome(Some(&json!({})), false), None);
+        assert_eq!(
+            move_outcome(Some(&json!({ "started": true })), false).unwrap(),
+            "Ticket claimed and an agent was started for this card."
+        );
+        assert_eq!(
+            move_outcome(
+                Some(&json!({ "startError": "No runtime", "started": true })),
+                false
+            )
+            .unwrap(),
+            "No runtime"
+        );
+        assert!(
+            move_outcome(Some(&json!({ "requiresApproval": true })), false)
+                .unwrap()
+                .starts_with("Approval requested")
+        );
+    }
+}

@@ -162,6 +162,8 @@ pub struct ViewState {
     pub design_tab: Option<String>,
     /// The Planning screen's active-work panel was hidden.
     pub planning_context_hidden: bool,
+    /// The Planning board's search, reveal toggles, scope and "who you are".
+    pub planning_board: crate::planning::board::BoardFilters,
 }
 
 impl ViewState {
@@ -265,6 +267,10 @@ mod tests {
             planning_tab: Some("board".into()),
             design_tab: Some("options".into()),
             planning_context_hidden: true,
+            planning_board: crate::planning::board::BoardFilters {
+                query: "checkout".into(),
+                ..Default::default()
+            },
         };
         state.save(&path).expect("save");
         assert_eq!(ViewState::load(&path), state);

@@ -106,7 +106,7 @@ data and decides what to show; it does not style primitives itself.
 | Module | What it shares |
 |---|---|
 | `chat` | The unified chat model, mirrored from `packages/contracts/src/chat.ts` with its field names: `ChatSpec`, `ComposerSpec`, `ChatEntry`, `ChatActivity`, `ChatView`, `WidgetKind` (unknown kinds kept as `Other`). Plus the projection core and `workstream_entries`, a port of `chatEntriesFromWorkstreamEvents`, and `workstream_composer` (the web's `WORKSTREAM_COMPOSER`) |
-| `planning` | `/api/projects/:id/planning` (conversations, breakouts, autonomy, plan), `/api/planning/conversations/:id` (events and actions for History), `/api/projects/:id/notes`, creating a PM conversation, and the web's planning writes (`messages` with a request key and optional harness, `stop`, `actions/:id`, `refinements/:id/decisions`, `breakouts`, `PUT …/planning/settings` via `autonomy_settings`); the web's planning/breakout composer specs; `PlanningTab`; the active-work filter (`active_work`); the card targets (`PlanningTarget`), `open_decisions`, card wording (`action_title`, `apply_label`, `outcome_title`) and `history_entry` (a port of `planningHistoryEntry`) |
+| `planning` | `/api/projects/:id/planning` (conversations, breakouts, autonomy, plan), `/api/planning/conversations/:id` (events and actions for History), `/api/projects/:id/notes`, creating a PM conversation, and the web's planning writes (`messages` with a request key and optional harness, `stop`, `actions/:id`, `refinements/:id/decisions`, `breakouts`, `PUT …/planning/settings` via `autonomy_settings`); the web's planning/breakout composer specs; `PlanningTab`; the active-work filter (`active_work`); the card targets (`PlanningTarget`), `open_decisions`, card wording (`action_title`, `apply_label`, `outcome_title`) and `history_entry` (a port of `planningHistoryEntry`); `planning::board`, the board's filters and scopes (`filterProjectTasks`, `taskAssignedTo`, `isTaskReadyToPickUp`), counts and wording, `assignee_initials`, and its moves (`reorderProjectTaskIds`, drop position and trigger, the `projectTask.reorder` / `.assign` / `.ignore` payloads) |
 | `design` | `/api/project-tasks` and `/api/design/reviews/:id` (versions with their artifacts, options, grounding, current state, gates, pinned spec); the design list's grouping and row wording (`design_tasks`, `design_groups`, `row_meta`, ports of `DesignWorkspace`); the planning board's columns and card wording (`board_columns`, `source_label`, `progress_label`, `stats_label`, ports of `ProjectTaskBoard`); `DesignTab`; `visual_options` (a port of the canvas's `visualOptions`), `pick_command` (`design.design.pick`), `reference_draft`, the grounding tag and warning; the review's `next_step` and its `/api/commands` call (`step_command`), `message_payload` and `design_composer`; `design::preview`: the viewer's `Proposal` (a port of `DesignProposal` with `from_option` / `from_version` and the format labels and hints), `preview_document` (the web's content security policy in front of the agent's HTML), the preview navigation policy, image artifact sources (`design_image` reads `/api/attachments/…` with the token) and gallery stepping |
 | `api` | Typed, lenient client for `/api/chat/:surface/:id` (`chat_view`, entries already projected by the server), `/api/snapshot` (projects, workstreams, runtimes), `/api/workstreams[/:id]`, `/api/workstreams/:id/events`, `/api/workstreams/:id/diff`, `/api/runs/:id/diff`, `/api/runtimes`, `/api/harnesses` (with imported profiles) and `/api/providers`. `Project` carries the full `ProjectView` (stage, description, repositories with remote and default branch, counts, configuration, integrations, activity). Types mirror `packages/contracts`, but only the rendered fields. Malformed rows are dropped, not fatal |
 | `stream` | The `/api/stream` SSE feed the web store uses: replay from cursor, `snapshot` / `workstream` / `event` messages, `note-capture` (one capture) and `note-captures` (re-read the list), and the `planning`, `design` and `chat` refetch hints, reconnect with backoff from the last seq |
@@ -355,15 +355,32 @@ reordering, and the harness detail panel.
     Breakouts lists the PM threads (+ New conversation) and the project's
     breakouts, and opens a new breakout from the PM thread (`POST
     …/:id/breakouts`, then switches to it); Notes lists the project's open
-    notes (writing and refining stay in web); Board is the full project board
-    from `/api/project-tasks` in the web's six columns (moving cards, new
-    tasks and spawning stay in web); Plan is the project plan from the
+    notes (writing and refining stay in web); Board is the web's
+    `ProjectTaskBoard` for the project (`planning/board.rs`, rules in
+    `autopilot_shared::planning::board`); Plan is the project plan from the
     overview. Every tab but Notes keeps the composer and its draft, as the
     web's Chat body slot does.
   - Breakout cards, the Breakouts tab and the header's "+ Breakout" switch
     conversations in place; a breakout's header has "← PM thread". With no
     conversation yet, "Start a PM conversation" creates one. An MCP
     conversation is locked with the web's sentence.
+  - Board: the six columns from `/api/project-tasks`, filtered like the
+    web's `filterProjectTasks` (search, the "Blocked by design" and "Ignored"
+    reveals, the Everyone / My work / Ready to pick up scopes with counts and
+    hidden-by-scope notes, and "who you are" for My work). Cards show the
+    assignee's initials avatar, the design block and ignored markers. Cards
+    drag between columns (to the end of the column, or before/after the card
+    under the pointer by its top/bottom half) and within one, or move with
+    their ← ↑ ↓ → buttons; every move posts `projectTask.reorder` with the
+    whole destination status's order across projects (the server rejects
+    anything less) and the web's trigger (`drag` across columns, `keyboard`
+    for a same-column drop or a ←/→, `reorder` for ↑/↓), shows the move at
+    once, and restores the board with the server's reason on refusal.
+    "Ignore" / "Restore" post `projectTask.ignore`; the assignee opens the
+    task page's owner editor (Assign to me, Unassign, Change owner) on the
+    card, which posts `projectTask.assign`. The filters and identity are kept
+    in the `--state` file (`planningBoard`), as the web keeps them in
+    `localStorage`. New task and Spawn stay in web ("New task in web").
   - The header's autonomy **Segmented** saves the policy with the settings
     dialog's `PUT` (every other saved field sent back unchanged).
   - The right panel lists only the project's `running`, `in_progress`,
@@ -411,7 +428,8 @@ reordering, and the harness detail panel.
   popover's per-conversation titles, project planning settings beyond the
   autonomy policy, per-turn model choice (native picks a harness and sends its
   default model), refinement "Approve selected", Follow PM and the task focus
-  panel, board edits (moves, new task, spawn, ignore), note editing and
+  panel, the board's new task, spawn, task page and all-projects board,
+  note editing and
   refinement; for design, earlier option sets (the native gallery and
   canvas show the newest set), grounding screenshots, start a design ticket that has no review,
   ticket status and editing. A conversation's draft is not kept when switching
@@ -579,7 +597,7 @@ on, and capture, a stale frame.
 4. Promote write actions by POSTing the existing `/api/commands`. No new
    server API is needed for parity.
 
-Next: board edits.
+Next: the board's new task and spawn.
 
 ### HTML previews (Design)
 

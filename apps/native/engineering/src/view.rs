@@ -701,6 +701,10 @@ impl EngineeringView {
                 Some(planning) => planning.read(cx).context_hidden(),
                 None => self.saved.planning_context_hidden,
             },
+            planning_board: match &self.planning {
+                Some(planning) => planning.read(cx).board_filters().clone(),
+                None => self.saved.planning_board.clone(),
+            },
         };
         if let Err(error) = state.save(path) {
             eprintln!("[native] could not save {}: {error}", path.display());

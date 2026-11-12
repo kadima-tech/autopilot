@@ -5,22 +5,11 @@
 use super::{Busy, PlanningScreen};
 use crate::cards::{self, card, hint, row, title};
 use crate::screen::{section_head, tab_body, ScreenEvent};
-use autopilot_shared::design::{board_columns, workstream_tone};
 use autopilot_shared::planning::{active_work, history_entry, PlanningTab};
-use autopilot_shared::present::{now_seconds, relative_time, status_label, Tone};
+use autopilot_shared::present::{now_seconds, relative_time, status_label};
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{markdown, Button, Count, DotTone, EmptyNote, Panel, Pill, StatusDot, Tag};
+use autopilot_ui::{markdown, Button, Count, EmptyNote, Panel, Pill, Tag};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, SharedString};
-
-fn dot(tone: Tone) -> DotTone {
-    match tone {
-        Tone::Green => DotTone::Live,
-        Tone::Red => DotTone::Error,
-        Tone::Amber => DotTone::Warning,
-        Tone::Accent => DotTone::Accent,
-        _ => DotTone::Idle,
-    }
-}
 
 fn note(text_: impl Into<SharedString>) -> AnyElement {
     EmptyNote::new(text_).into_any_element()
@@ -337,163 +326,6 @@ impl PlanningScreen {
             )))
         })
         .into_any_element()
-    }
-
-    pub(super) fn render_board(&self, cx: &mut Context<Self>) -> AnyElement {
-        let base = theme().base;
-        let Some(project) = self.project.as_deref() else {
-            return note("Choose a project to see its board.");
-        };
-        let Some(tasks) = &self.tasks.value else {
-            return tab_body("planning-board")
-                .child(note(match &self.tasks.error {
-                    Some(error) => format!("Could not load the board: {error}"),
-                    None => "Loading the board…".to_owned(),
-                }))
-                .into_any_element();
-        };
-        let columns = board_columns(tasks, project);
-        let total: usize = columns.iter().map(|(_, list)| list.len()).sum();
-        let head =
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .px(px(20.))
-                .pt(px(12.))
-                .pb(px(8.))
-                .child(section_head(
-                    format!("{total} planning task{}", if total == 1 { "" } else { "s" }),
-                    None,
-                ))
-                .child(hint(
-                    "Moving cards, new tasks and spawning workers stay in web.",
-                ))
-                .child(div().flex_1())
-                .child(Button::new("board-web", "Edit board in web").on_click(
-                    cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ScreenEvent::OpenInWeb)),
-                ));
-        let columns = columns.into_iter().map(|(column, list)| {
-            let count = list.len();
-            Panel::new()
-                .surface(autopilot_ui::Surface::Panel)
-                .w(px(250.))
-                .flex_none()
-                .h_full()
-                .border_1()
-                .rounded(theme().radius())
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .px(px(10.))
-                        .py(px(8.))
-                        .border_b_1()
-                        .border_color(color(base.line_soft))
-                        .child(
-                            div()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_size(text::control())
-                                .child(column.label),
-                        )
-                        .child(Count::new(count)),
-                )
-                .child(
-                    div()
-                        .id(SharedString::from(format!("board-body-{}", column.status)))
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .p(px(8.))
-                        .when(list.is_empty(), |el| el.child(hint(column.empty)))
-                        .children(list.into_iter().map(|task| self.board_card(task))),
-                )
-        });
-        div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .child(head)
-            .child(
-                div()
-                    .id("planning-board-columns")
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .min_w_0()
-                    .overflow_x_scroll()
-                    .flex()
-                    .gap(px(8.))
-                    .px(px(20.))
-                    .pb(px(12.))
-                    .children(columns),
-            )
-            .into_any_element()
-    }
-
-    fn board_card(&self, task: &autopilot_shared::design::ProjectTask) -> AnyElement {
-        let base = theme().base;
-        let chips = task.workstreams.iter().take(3).map(|ws| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .px(px(6.))
-                .rounded(px(10.))
-                .bg(color(base.panel_2))
-                .text_size(text::badge())
-                .text_color(color(base.dim))
-                .child(StatusDot::new(dot(workstream_tone(&ws.status))))
-                .child(ws.status.replace('_', " "))
-        });
-        let more = task.workstreams.len().saturating_sub(3);
-        card()
-            .flex_none()
-            .bg(color(base.panel_2))
-            .child(title(task.title.clone()))
-            .child(
-                row()
-                    .text_size(text::small())
-                    .when(task.kind == "design", |el| el.child(Tag::new("Design")))
-                    .child(Tag::new(task.source_label()))
-                    .when_some(task.assignee.as_ref(), |el, a| {
-                        el.child(div().text_color(color(base.dim)).child(a.name.clone()))
-                    })
-                    .child(
-                        div()
-                            .text_color(color(base.faint))
-                            .child(task.progress_label()),
-                    ),
-            )
-            .when(task.progress.total > 0, |el| {
-                el.child(
-                    row()
-                        .children(chips)
-                        .when(more > 0, |el| el.child(hint(format!("+{more}")))),
-                )
-            })
-            .child(
-                div()
-                    .text_size(text::small())
-                    .text_color(color(
-                        if task.progress.needs_action > 0 && task.stats.files_changed == 0 {
-                            base.amber
-                        } else {
-                            base.faint
-                        },
-                    ))
-                    .child(task.stats_label()),
-            )
-            .into_any_element()
     }
 
     pub(super) fn render_plan(&self, cx: &mut Context<Self>) -> AnyElement {
