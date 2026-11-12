@@ -2,6 +2,15 @@
 
 ## Maintenance Log
 
+### 2026-11-12 — Runtimes on another machine take work over git
+
+- Removed the "workers must share the control plane's disk" limitation. A runtime that cannot read `DATA_DIR/install-id` now takes leases in `git` mode: it clones from `/api/git/<repoId>.git` (served by `git http-backend`, authorised by a lease token) and pushes to `refs/autopilot/runs/<runId>`; the API fast-forwards the branch on `complete`. Modes and the security model are in `docs/deployment.md`.
+- Operational notes:
+  - The API needs git's `http-backend` (`git --exec-path`/git-http-backend). Without it the API logs a warning and remote runtimes get no leases, as before.
+  - A Mac worker keeps clones under `~/.autopilot/runtimes/<id>` (or `AUTOPILOT_WORKER_DATA_DIR`). Nothing prunes them yet; delete the directory to reclaim space (the next lease re-clones).
+  - Left-over `refs/autopilot/runs/*` in a mirror (a run that stalled mid-push) are harmless (nothing reads them; a re-grant of the same run deletes its ref first). Remove them with `git update-ref -d` if they pile up.
+  - Runtimes that never upgraded still connect and get no leases; the API logs `does not support the git workspace transport`.
+
 ### 2026-11-11 — Recovered a PGlite database that aborted at boot
 
 - **Symptom:** the API died at `starting: open database` with `RuntimeError: Aborted()`. Running with PGlite `debug: 1` showed the real cause: `PANIC: could not locate a valid checkpoint record`. `pg_control` pointed at a WAL record that had been overwritten, most likely after an unclean kill.

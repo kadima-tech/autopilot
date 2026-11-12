@@ -3,7 +3,15 @@ import type { Server } from "node:http";
 import { randomUUID } from "node:crypto";
 import type { PlanningService } from "./planning";
 import { WebSocket, WebSocketServer } from "ws";
-import type { ChatRef, ChatSurface, ControlToWorker, DetectedSandbox, HarnessModelCatalog, WorkerToControl } from "@autopilot/contracts";
+import type {
+  ChatRef,
+  ChatSurface,
+  ControlToWorker,
+  DetectedSandbox,
+  HarnessModelCatalog,
+  WorkerToControl,
+  WorkspaceTransport,
+} from "@autopilot/contracts";
 import { WORKER_PROTOCOL_VERSION, readLeaseMessage } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { type AuthConfig, workerAuthorized } from "./auth";
@@ -14,6 +22,7 @@ import { claimFairly, type EndedTurn, type LeaseCompleteMessage, type LeaseGrant
 import type { CommandService } from "./commands";
 import { StaleLeaseError } from "./lease-fence";
 import { mergeModelCatalogWithLastKnown } from "./model-selection";
+import type { GitGrant } from "./git-http";
 import type { RepoManager } from "./repo-manager";
 import type { EventStore, StreamMessage } from "./store";
 
@@ -34,6 +43,7 @@ interface LeaseWireMessage {
   output?: unknown;
   /** v1 `design.complete` artifact. */
   artifact?: unknown;
+  headSha?: string;
 }
 
 /**
@@ -93,6 +103,25 @@ interface ModelRefreshWaiter {
   timer: NodeJS.Timeout;
 }
 
+/** null until the runtime answers the workspace probe. */
+type WorkspaceMode = WorkspaceTransport | "none" | null;
+
+interface SocketEntry {
+  runtimeId: string;
+  ws: WebSocket;
+  active: number;
+  max: number;
+  mode: WorkspaceMode;
+  /** What the runtime advertised in `capabilities.workspaces`. */
+  transports: WorkspaceTransport[];
+  protocol: number;
+}
+
+function advertisedTransports(capabilities: Record<string, unknown> | null | undefined): WorkspaceTransport[] {
+  const listed = Array.isArray(capabilities?.workspaces) ? capabilities.workspaces : ["shared"];
+  return listed.filter((value): value is WorkspaceTransport => value === "shared" || value === "git");
+}
+
 const HEARTBEAT_MS = 5000;
 /** The installer itself is capped at 15 minutes; leave room for transfer + cleanup. */
 const SANDBOX_INSTALL_TIMEOUT_MS = 20 * 60_000;
@@ -122,9 +151,10 @@ function maxConcurrentFor(runtimeCapabilities: Record<string, unknown> | null | 
  */
 export class WorkerHub {
   private wss: WebSocketServer | null = null;
-  private sockets = new Map<string, { runtimeId: string; ws: WebSocket; active: number; max: number; workspace: boolean | null; protocol: number }>();
+  private sockets = new Map<string, SocketEntry>();
   private auth: AuthConfig = { apiToken: null, workerToken: null };
   private workspaceProbe: { path: string; id: string } | null = null;
+  private gitTransport = false;
   private readonly workstream: WorkstreamTurnSource;
   private readonly sources: TurnSource[];
   /** Where the next fair claim starts; see claimFairly. */
@@ -184,11 +214,29 @@ export class WorkerHub {
 
   /**
    * Without a probe every runtime is assumed to share this filesystem, which is
-   * how tests and older embeddings construct the hub.
+   * how tests and older embeddings construct the hub. `gitTransport` says the
+   * git endpoint is served, so a runtime that cannot see the data directory
+   * may still take leases over git.
    */
-  configureAccess(auth: AuthConfig, workspaceProbe: { path: string; id: string } | null) {
+  configureAccess(auth: AuthConfig, workspaceProbe: { path: string; id: string } | null, options: { gitTransport?: boolean } = {}) {
     this.auth = auth;
     this.workspaceProbe = workspaceProbe;
+    this.gitTransport = options.gitTransport ?? false;
+  }
+
+  /** Authorise a request to the git endpoint by its lease token. */
+  authorizeGit(token: string, repoId: string): GitGrant | null {
+    return this.workstream.authorizeGit(token, repoId);
+  }
+
+  /**
+   * How a runtime that answered the probe takes leases: the shared data
+   * directory when it can see it, otherwise git when both sides support it,
+   * otherwise not at all (a runtime that predates the git transport).
+   */
+  private modeFor(entry: SocketEntry, installId: string | null): WorkspaceMode {
+    if (this.workspaceProbe === null || installId === this.workspaceProbe.id) return "shared";
+    return this.gitTransport && entry.transports.includes("git") ? "git" : "none";
   }
 
   attach(server: Server) {
@@ -418,7 +466,8 @@ export class WorkerHub {
             ws,
             active: existing?.active ?? this.sources.reduce((total, source) => total + source.activeForRuntime(msg.runtimeId), 0),
             max: maxConcurrentFor(msg.capabilities as Record<string, unknown>),
-            workspace: existing?.ws === ws ? existing.workspace : this.workspaceProbe === null ? true : null,
+            mode: existing?.ws === ws ? existing.mode : this.workspaceProbe === null ? "shared" : null,
+            transports: advertisedTransports(msg.capabilities as Record<string, unknown>),
             protocol,
           });
           if (protocol < WORKER_PROTOCOL_VERSION && existing?.protocol !== protocol) {
@@ -447,16 +496,21 @@ export class WorkerHub {
         if (msg.type === "workspace.probe") {
           const entry = this.sockets.get(runtimeId);
           if (!entry || entry.ws !== ws) return;
-          const shared = this.workspaceProbe === null || msg.installId === this.workspaceProbe.id;
-          if (shared !== entry.workspace) {
+          const mode = this.modeFor(entry, msg.installId);
+          if (mode !== entry.mode) {
+            const where = this.workspaceProbe?.path;
             console.log(
-              shared
+              mode === "shared"
                 ? `[api] runtime ${runtimeId} shares this data directory; it can take leases`
-                : `[api] runtime ${runtimeId} cannot see this data directory (${this.workspaceProbe?.path}); it stays connected but receives no leases`,
+                : mode === "git"
+                  ? `[api] runtime ${runtimeId} cannot see this data directory (${where}); it takes leases over git`
+                  : `[api] runtime ${runtimeId} cannot see this data directory (${where}) and ${
+                      this.gitTransport ? "does not support the git workspace transport" : "this control plane cannot serve git"
+                    }; it stays connected but receives no leases`,
             );
           }
-          entry.workspace = shared;
-          if (shared) this.wake();
+          entry.mode = mode;
+          if (mode !== "none") this.wake();
           return;
         }
 
@@ -662,7 +716,8 @@ export class WorkerHub {
    */
   private async dispatch(): Promise<boolean> {
     const open = [...this.sockets.values()].filter(
-      (entry) => entry.ws.readyState === WebSocket.OPEN && entry.workspace === true && entry.active < entry.max,
+      (entry) =>
+        entry.ws.readyState === WebSocket.OPEN && (entry.mode === "shared" || entry.mode === "git") && entry.active < entry.max,
     );
     if (open.length === 0) return false;
 
@@ -678,16 +733,28 @@ export class WorkerHub {
       progress = false;
       for (const slot of slots) {
         if (slot.drained || slot.entry.active >= slot.entry.max) continue;
-        const claim = await claimFairly(this.sources, this.cursor, slot.entry.runtimeId, slot.adapters, (source, err) => {
-          console.warn(`[api] could not lease a ${source.surface} turn: ${err instanceof Error ? err.message : String(err)}`);
-        });
+        const transport: WorkspaceTransport = slot.entry.mode === "git" ? "git" : "shared";
+        const claim = await claimFairly(
+          this.sources,
+          this.cursor,
+          slot.entry.runtimeId,
+          slot.adapters,
+          (source, err) => {
+            console.warn(`[api] could not lease a ${source.surface} turn: ${err instanceof Error ? err.message : String(err)}`);
+          },
+          { transport },
+        );
         if (!claim) {
           slot.drained = true;
           continue;
         }
         this.cursor = claim.cursor;
         slot.entry.active += 1;
-        this.send(slot.entry.ws, claim.lease);
+        // Scratch turns need nothing from the control plane's disk; the
+        // marker tells the worker to use its own directory and reach tool
+        // endpoints at the address it connected to.
+        const lease = transport === "git" ? { ...claim.lease, workspace: { ...claim.lease.workspace, transport } } : claim.lease;
+        this.send(slot.entry.ws, lease);
         if (claim.lease.chat) this.chatChanged({ surface: claim.lease.chat.surface, id: claim.lease.workstreamId });
         granted = true;
         progress = true;

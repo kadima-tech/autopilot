@@ -1,4 +1,4 @@
-import type { ChatRef, ChatSurface, ControlToWorker } from "@autopilot/contracts";
+import type { ChatRef, ChatSurface, ControlToWorker, WorkspaceTransport } from "@autopilot/contracts";
 
 export type LeaseGrant = Extract<ControlToWorker, { type: "lease" }>;
 
@@ -19,6 +19,13 @@ export interface LeaseCompleteMessage extends LeaseFence {
   error?: string;
   /** v2 `chat.output` contents, or the v1 design `artifact`. */
   output?: unknown;
+  /** Git transport: the commit the worker pushed. */
+  headSha?: string;
+}
+
+/** How the claiming runtime reaches the workspace; the hub decides it per runtime. */
+export interface ClaimOptions {
+  transport: WorkspaceTransport;
 }
 
 export interface EndedTurn {
@@ -39,7 +46,7 @@ export interface TurnSource {
   /** Surfaces whose lease messages this source handles. */
   readonly handles: readonly ChatSurface[];
   /** Lease the oldest queued turn this runtime can run, or null. */
-  claimNext(runtimeId: string, adapters: string[]): Promise<LeaseGrant | null>;
+  claimNext(runtimeId: string, adapters: string[], options?: ClaimOptions): Promise<LeaseGrant | null>;
   onHeartbeat(runtimeId: string, msg: LeaseFence): Promise<void>;
   onEvent(runtimeId: string, msg: LeaseEventMessage): Promise<void>;
   /** Returns the chat the turn belonged to. */
@@ -71,13 +78,14 @@ export async function claimFairly(
   runtimeId: string,
   adapters: string[],
   onError: (source: TurnSource, err: unknown) => void = () => {},
+  options: ClaimOptions = { transport: "shared" },
 ): Promise<{ lease: LeaseGrant; source: TurnSource; cursor: number } | null> {
   for (let offset = 0; offset < sources.length; offset += 1) {
     const index = (cursor + offset) % sources.length;
     const source = sources[index]!;
     let lease: LeaseGrant | null = null;
     try {
-      lease = await source.claimNext(runtimeId, adapters);
+      lease = await source.claimNext(runtimeId, adapters, options);
     } catch (err) {
       onError(source, err);
     }

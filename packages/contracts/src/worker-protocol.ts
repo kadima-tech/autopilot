@@ -36,6 +36,33 @@ export interface LeaseChat {
   activity: "full" | "intent-only" | "progress-only";
 }
 
+/**
+ * How a runtime reaches a lease's workspace.
+ *
+ * shared: it sees the control plane's data directory at the same path (proved
+ *   by the install-id probe) and works in the path the lease names.
+ * git: it works in its own data directory, fetching the workstream from the
+ *   control plane's smart-HTTP endpoint and pushing the result back.
+ */
+export type WorkspaceTransport = "shared" | "git";
+
+/** Where a `git` transport worker fetches a workstream from and pushes it to. */
+export interface LeaseGit {
+  /** The control plane's git endpoint for the repository, as a path (`/api/git/<repoId>.git`) resolved against the worker's control URL. */
+  url: string;
+  repoId: string;
+  /** The workstream branch; the worktree checks it out locally. */
+  branch: string;
+  /** The branch tip when the lease was granted; the worktree starts here. */
+  headSha: string;
+  /** Mirror ref holding the latest base, fetched as `refs/remotes/origin/<baseBranch>`; null when the mirror has none. */
+  baseRef: string | null;
+  /** The only ref this lease may push. */
+  pushRef: string;
+  /** Bearer token for the endpoint, valid while the lease is. */
+  token: string;
+}
+
 /** Run-scoped tool endpoints as v1 leases carry them (`AgentToolAccess`). */
 export interface LeaseToolUrls {
   openChangeUrl?: string | null;
