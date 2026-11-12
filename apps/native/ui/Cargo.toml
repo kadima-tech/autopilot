@@ -15,7 +15,7 @@ gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
 
 # Versions match what gpui 0.2.2 already links, so these add no new crates.
 [target.'cfg(target_os = "macos")'.dependencies]
-core-graphics = "0.24"
+core-graphics = { version = "0.24", features = ["highsierra"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 objc = "0.2"
 raw-window-handle = "0.6"

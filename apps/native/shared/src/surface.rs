@@ -255,6 +255,8 @@ pub enum TestInput {
     Text { text: String },
     /// Space-separated keystrokes in GPUI syntax, e.g. `enter` or `cmd-enter`.
     Keys { keys: String },
+    /// A scroll-wheel turn at window points; positive `dy` scrolls the content down.
+    Scroll { x: f32, y: f32, dy: f32 },
 }
 
 pub const TEST_INPUT_ENV: &str = "AUTOPILOT_NATIVE_TEST_INPUT";
