@@ -79,6 +79,36 @@ pub fn now_seconds() -> i64 {
         .unwrap_or(0)
 }
 
+/// The chat's duration buckets between two ISO-8601 timestamps. Empty when
+/// either side is unreadable or the span is not positive.
+pub fn format_duration(from: &str, to: &str) -> String {
+    let (Some(start), Some(end)) = (parse_iso_seconds(from), parse_iso_seconds(to)) else {
+        return String::new();
+    };
+    format_elapsed(start, end)
+}
+
+/// The chat's duration buckets for a span that is still running. Clients tick
+/// this once a second while an activity burst is live.
+pub fn format_elapsed(start: i64, end: i64) -> String {
+    if end <= start {
+        return String::new();
+    }
+    let seconds = (end - start).max(1);
+    if seconds < 60 {
+        return format!("{seconds}s");
+    }
+    let (minutes, rest) = (seconds / 60, seconds % 60);
+    if minutes < 60 {
+        return if rest > 0 {
+            format!("{minutes}m {rest}s")
+        } else {
+            format!("{minutes}m")
+        };
+    }
+    format!("{}h {}m", minutes / 60, minutes % 60)
+}
+
 /// Same buckets as the web `relativeTime`.
 pub fn relative_time(iso: &str, now: i64) -> String {
     let Some(then) = parse_iso_seconds(iso) else {
@@ -413,6 +443,27 @@ mod tests {
             clock(iso),
             clock_at_offset(base, local_offset_seconds(base))
         );
+    }
+
+    #[test]
+    fn durations_use_the_contract_buckets_and_advance_with_now() {
+        let at = |s: &str| format!("2026-01-01T00:{s}Z");
+        assert_eq!(format_duration(&at("00:00"), &at("00:00")), "");
+        assert_eq!(format_duration(&at("00:00"), &at("00:42")), "42s");
+        assert_eq!(format_duration(&at("00:00"), &at("03:00")), "3m");
+        assert_eq!(format_duration(&at("00:00"), &at("03:05")), "3m 5s");
+        assert_eq!(
+            format_duration("2026-01-01T00:00:00Z", "2026-01-01T02:07:00Z"),
+            "2h 7m"
+        );
+
+        // A live tick measures from the stored start to each new "now"; it
+        // never goes backwards when the next event is late.
+        assert_eq!(format_elapsed(0, 5), "5s");
+        assert_eq!(format_elapsed(0, 65), "1m 5s");
+        assert_eq!(format_elapsed(0, 3600), "1h 0m");
+        assert_eq!(format_elapsed(10, 10), "");
+        assert_eq!(format_elapsed(10, 9), "");
     }
 
     #[test]

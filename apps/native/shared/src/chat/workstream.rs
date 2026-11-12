@@ -297,7 +297,7 @@ mod tests {
         assert_eq!(activity.summary, "5 actions · 1 file · 1 test, 1 failed");
         assert_eq!(activity.label, activity.summary);
         assert_eq!(activity.latest, "unit failed");
-        assert_eq!(activity.duration, "5s");
+        assert_eq!(activity.duration, "6s");
         assert_eq!(activity.entries.len(), 6);
         assert_eq!(
             entries[7].widget.as_ref().unwrap().data["hasAnswer"],

@@ -6,6 +6,7 @@ import {
   chatEntriesFromDesignEvents,
   chatEntriesFromPlanning,
   chatEntriesFromWorkstreamEvents,
+  formatElapsed,
   type ChatEntry,
 } from "./chat";
 import type { DesignReviewView, DesignVersionView } from "./design-review";
@@ -15,7 +16,9 @@ import type { NoteRefinementSession, PlanningAction, PlanningBreakout, PlanningE
 /*
  * The expected grouping in this fixture was produced by running DetailPane's
  * own condenseActivity/firstTaskPromptSeq/runsWithAgentAnswer/summarizeActivity
- * (copied verbatim from apps/web at cdd0ca1) over the same events.
+ * (copied verbatim from apps/web at cdd0ca1) over the same events. Activity
+ * durations now also include the in-turn event that ended a burst, so a run
+ * that idled before completing reports the real span.
  */
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/workstream-events.json", import.meta.url), "utf8")) as {
   events: StoredEvent[];
@@ -51,6 +54,32 @@ function detailPaneShape(entries: ChatEntry[]) {
 test("the workstream projector groups exactly like DetailPane", () => {
   assert.deepEqual(detailPaneShape(chatEntriesFromWorkstreamEvents(fixture.events)), fixture.expected.idle);
   assert.deepEqual(detailPaneShape(chatEntriesFromWorkstreamEvents(fixture.events, { live: true })), fixture.expected.live);
+});
+
+test("a finished burst measures to the in-turn event that ended it", () => {
+  const at = (second: number) => new Date(Date.UTC(2026, 10, 11, 10, 0, second)).toISOString();
+  const row = (seq: number, type: string, turnId: string | null, second: number, payload: Record<string, unknown>): StoredEvent => ({
+    seq, workstreamId: "ws_1", runId: turnId, type, payload, actorId: "agent", createdAt: at(second),
+  });
+  const rows = [
+    row(1, "tool.call", "run_1", 0, { name: "bash" }),
+    row(2, "run.progress", "run_1", 5, {}),
+    row(3, "agent.message", "run_1", 30, { text: "done" }),
+    // A later prompt does not stretch the next run's burst.
+    row(4, "tool.call", "run_2", 40, { name: "edit" }),
+    row(5, "user.message", null, 400, { text: "again" }),
+  ];
+  const bursts = chatEntriesFromWorkstreamEvents(rows).flatMap((entry) => (entry.activity ? [entry.activity] : []));
+  assert.equal(bursts[0]?.duration, "30s");
+  assert.equal(bursts[1]?.duration, "");
+});
+
+test("a live duration advances with every now and never below one second", () => {
+  const at = new Date(Date.UTC(2026, 10, 11, 10, 0, 0)).toISOString();
+  assert.equal(formatElapsed(at, Date.parse(at)), "");
+  assert.equal(formatElapsed(at, Date.parse(at) + 500), "1s");
+  assert.equal(formatElapsed(at, Date.parse(at) + 65_000), "1m 5s");
+  assert.equal(formatElapsed(at, Date.parse(at) + 3_600_000), "1h 0m");
 });
 
 test("workstream events classify into user, agent, system and widget entries", () => {

@@ -6,10 +6,11 @@
 //! anything without a widget gets the fallback, so an unknown kind still
 //! shows up instead of vanishing.
 
+use crate::clock::ActivityClock;
 use crate::write::WriteState;
 use autopilot_shared::chat::{ChatEntry, ChatEntryKind, ChatRole};
 use autopilot_ui::markdown::LinkHandler;
-use gpui::{AnyElement, App, Window};
+use gpui::{AnyElement, App, Entity, Window};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -65,6 +66,9 @@ pub struct WidgetCx<'a> {
     /// Rendering in the pinned area above the composer, where actionable
     /// items take their full card; the transcript keeps a one-line record.
     pub pinned: bool,
+    /// Live elapsed-time rows, one per activity entry, owned by the chat view
+    /// so a tick repaints only that row.
+    pub clocks: &'a HashMap<String, Entity<ActivityClock>>,
 }
 
 impl WidgetCx<'_> {

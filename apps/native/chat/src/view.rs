@@ -1,6 +1,7 @@
 //! `ChatView`: one chat on screen, composed of the timeline, the pinned
 //! items, the composer and a widget registry, over any [`ChatSource`].
 
+use crate::clock::ActivityClock;
 use crate::composer::{Composer, STOP_KEY};
 use crate::keymap::{Phase, Rules};
 use crate::registry::{ChatActions, WidgetCx, WidgetRegistry};
@@ -14,7 +15,7 @@ use gpui::{
     div, prelude::*, px, App, Context, Entity, FocusHandle, Focusable, ScrollHandle, SharedString,
     Task, WeakEntity, Window,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// The composer grows to this many rows before it scrolls.
@@ -50,6 +51,9 @@ pub struct ChatView<S: ChatSource> {
     filtered_scroll: ScrollHandle,
     shown: usize,
     transcript: Transcript,
+    /// One ticking elapsed-time row per activity entry. A tick repaints the
+    /// clock entity only; the transcript is not rebuilt.
+    clocks: HashMap<String, Entity<ActivityClock>>,
 }
 
 impl<S: ChatSource> ChatView<S> {
@@ -85,6 +89,7 @@ impl<S: ChatSource> ChatView<S> {
             filtered_scroll: ScrollHandle::new(),
             shown: 0,
             transcript: Transcript::Full,
+            clocks: HashMap::new(),
         };
         view.source_changed(cx);
         view
@@ -125,7 +130,44 @@ impl<S: ChatSource> ChatView<S> {
             self.scroll.scroll_to_bottom();
         }
         self.shown = count;
+        self.sync_clocks(cx);
         cx.notify();
+    }
+
+    /// Keep one clock per activity entry, following its start, live state and
+    /// finished text. Runs when the source changes, not once a second.
+    fn sync_clocks(&mut self, cx: &mut Context<Self>) {
+        let activities: Vec<(String, String, bool, String)> = self
+            .source
+            .read(cx)
+            .view()
+            .entries
+            .iter()
+            .filter_map(|entry| {
+                entry.activity.as_ref().map(|activity| {
+                    (
+                        entry.key.clone(),
+                        entry.created_at.clone(),
+                        activity.live,
+                        activity.duration.clone(),
+                    )
+                })
+            })
+            .filter(|(_, _, live, finished)| *live || !finished.is_empty())
+            .collect();
+        self.clocks
+            .retain(|key, _| activities.iter().any(|(activity, ..)| activity == key));
+        for (key, started_at, live, finished) in activities {
+            let clock = match self.clocks.get(&key) {
+                Some(clock) => clock.clone(),
+                None => {
+                    let clock = cx.new(|cx| ActivityClock::new(&started_at, live, &finished, cx));
+                    self.clocks.insert(key.clone(), clock.clone());
+                    clock
+                }
+            };
+            clock.update(cx, |clock, cx| clock.sync(&started_at, live, &finished, cx));
+        }
     }
 
     fn rules(&self, cx: &App) -> Rules {
@@ -303,6 +345,7 @@ impl<S: ChatSource> Render for ChatView<S> {
             actions: &actions,
             nested: false,
             pinned: false,
+            clocks: &self.clocks,
         };
         let timeline = if keep.is_some() && model.entries.is_empty() && !model.loading {
             div()
