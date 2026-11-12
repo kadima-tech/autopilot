@@ -47,6 +47,7 @@ pub struct Button {
     disabled: bool,
     pending: bool,
     explains_when_disabled: bool,
+    full_width: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -60,6 +61,7 @@ impl Button {
             disabled: false,
             pending: false,
             explains_when_disabled: false,
+            full_width: false,
             on_click: None,
         }
     }
@@ -98,6 +100,12 @@ impl Button {
     /// action is unavailable (the web's explanatory banner).
     pub fn explains_when_disabled(mut self) -> Self {
         self.explains_when_disabled = true;
+        self
+    }
+
+    /// Fill the row with the label centred (`.sidebar-new-task`).
+    pub fn full_width(mut self) -> Self {
+        self.full_width = true;
         self
     }
 
@@ -141,6 +149,7 @@ impl RenderOnce for Button {
                     .hover(move |el| el.bg(color(colors.hover_bg)))
                     .active(move |el| el.bg(color(colors.pressed_bg)))
             })
+            .when(self.full_width, |el| el.w_full().flex().justify_center())
             .when(!enabled, |el| el.opacity(0.55))
             .when_some(self.on_click.filter(|_| clickable), |el, handler| {
                 el.on_click(move |event, window, cx| handler(event, window, cx))

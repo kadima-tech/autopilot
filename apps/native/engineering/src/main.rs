@@ -12,6 +12,7 @@ mod chat_source;
 mod control;
 mod design;
 mod desktop;
+mod palette;
 mod planning;
 mod projects;
 mod screen;
@@ -139,6 +140,7 @@ fn main() {
         autopilot_ui::init(cx);
         cx.bind_keys(autopilot_ui::list::bindings("Engineering && !TextInput"));
         cx.bind_keys(projects::reorder::bindings());
+        cx.bind_keys(view::search_bindings());
         cx.bind_keys([
             KeyBinding::new("1", ShowActivity, list),
             KeyBinding::new("2", ShowChanges, list),
@@ -171,7 +173,12 @@ fn main() {
             },
             Menu {
                 name: "File".into(),
-                items: vec![MenuItem::action("Import Projects…", ImportProjects)],
+                items: vec![
+                    MenuItem::action("New Task", view::NewTask),
+                    MenuItem::action("Search…", view::OpenSearch),
+                    MenuItem::separator(),
+                    MenuItem::action("Import Projects…", ImportProjects),
+                ],
             },
             Menu {
                 name: "View".into(),

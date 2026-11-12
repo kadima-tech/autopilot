@@ -94,7 +94,7 @@ impl EngineeringView {
         cx.notify();
     }
 
-    fn set_scope(&mut self, scope: ProjectScope, cx: &mut Context<Self>) {
+    pub(super) fn set_scope(&mut self, scope: ProjectScope, cx: &mut Context<Self>) {
         self.scope = scope;
         self.row_cursor = None;
         self.sync_screens(cx);
@@ -119,8 +119,13 @@ impl EngineeringView {
         }
         self.sync_workers(cx);
         if let Some(design) = &self.design {
-            design.update(cx, |screen, cx| screen.set_project(project, cx));
+            let projects = self.project_order.clone();
+            design.update(cx, |screen, cx| {
+                screen.set_projects(projects);
+                screen.set_project(project, cx)
+            });
         }
+        self.sync_overlays(cx);
         if let (Some(screen), true) = (&self.portfolio, self.loaded) {
             let data = (
                 self.project_order.clone(),
@@ -386,7 +391,14 @@ impl EngineeringView {
 
         let (harnesses, instances, sign_in) = harness_rows(&self.harnesses);
         let (toggle, select) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let (search, new_task) = (cx.entity().downgrade(), cx.entity().downgrade());
         Sidebar {
+            on_search: Rc::new(move |window, cx| {
+                let _ = search.update(cx, |this, cx| this.open_palette(window, cx));
+            }),
+            on_new_task: Rc::new(move |window, cx| {
+                let _ = new_task.update(cx, |this, cx| this.open_new_task(window, cx));
+            }),
             groups: models,
             runtimes: self.runtimes.clone(),
             runtimes_open: self.group_open(RUNTIMES),

@@ -8,27 +8,34 @@
 //! HTML previews, full screen and the gallery stay in the web.
 
 mod canvas;
+mod new_design;
 mod widgets;
 
 use crate::screen::{self, header, list_column, list_note, ScreenEvent};
-use crate::shell::sidebar::{Row, RowGroup};
+use crate::shell::sidebar::{tools, Row, RowGroup};
 use autopilot_chat::{
     chat_view, ApiChatSource, ChatBackend, ChatIntent, ChatView, Extras, Outcome, SendRequest,
     Transcript, WidgetRegistry,
 };
+use autopilot_shared::api::Project;
 use autopilot_shared::api::{ApiClient, ApiResult};
 use autopilot_shared::chat::{ChatRef, ChatSurface, ChatView as ChatPage, ComposerSpec};
 use autopilot_shared::design::{
-    design_composer, design_groups, design_tasks, message_payload, next_step, pick_command,
-    row_meta, row_tone, stage_label, step_command, DesignGroup, DesignOption, DesignReview,
-    DesignTab, ProjectTask, OPEN_IN_WEB, OPEN_OPTIONS,
+    design_composer, design_groups, design_tasks, empty_note, message_payload, next_step,
+    pick_command, row_meta, row_tone, stage_label, step_command, DesignGroup, DesignOption,
+    DesignReview, DesignTab, ProjectTask, OPEN_IN_WEB, OPEN_OPTIONS,
 };
+use autopilot_shared::present::palette::{NEW_DESIGN, SEARCH_PLACEHOLDER};
 use autopilot_shared::present::Tone;
+use autopilot_shared::projects::new_design::{EMPTY_ACTION, EMPTY_BODY, EMPTY_TITLE};
 use autopilot_shared::stream::StreamMessage;
 use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::prelude::*;
+use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Banner, DotTone, EmptyNote, Pill, Tabs, Tag};
+use autopilot_ui::{Button, SearchField, TextInput};
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, Subscription, Window};
+use new_design::{NewDesignDialog, NewDesignEvent};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -155,6 +162,11 @@ pub struct DesignScreen {
     /// The option a Choose is in flight for.
     picking: Option<String>,
     pick_error: Option<String>,
+    projects: Vec<Project>,
+    query: Entity<TextInput>,
+    query_text: String,
+    new_design: Option<(Entity<NewDesignDialog>, Subscription)>,
+    _query: Subscription,
 }
 
 impl EventEmitter<ScreenEvent> for DesignScreen {}
@@ -167,6 +179,15 @@ impl DesignScreen {
         tab: DesignTab,
         cx: &mut Context<Self>,
     ) -> Self {
+        let query = cx.new(|cx| TextInput::new(SEARCH_PLACEHOLDER, cx).bare());
+        let typed = cx.observe(&query, |this: &mut Self, query, cx| {
+            let text = query.read(cx).text().to_owned();
+            if text != this.query_text {
+                this.query_text = text;
+                this.sync_selection(cx);
+            }
+            cx.notify();
+        });
         let mut screen = Self {
             client,
             links,
@@ -183,6 +204,11 @@ impl DesignScreen {
             tab,
             picking: None,
             pick_error: None,
+            projects: Vec::new(),
+            query,
+            query_text: String::new(),
+            new_design: None,
+            _query: typed,
         };
         screen.load(cx);
         screen
@@ -194,6 +220,48 @@ impl DesignScreen {
 
     pub fn tab(&self) -> DesignTab {
         self.tab
+    }
+
+    pub fn set_projects(&mut self, projects: Vec<Project>) {
+        self.projects = projects;
+    }
+
+    /// New design, starting on the project tab's project (⌘N here).
+    pub fn show_new_design(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.new_design.is_some() {
+            return;
+        }
+        let (client, projects) = (self.client.clone(), self.projects.clone());
+        let scope = self.project.clone();
+        let dialog =
+            cx.new(|cx| NewDesignDialog::new(client, projects, scope.as_deref(), window, cx));
+        let subscription = cx.subscribe(&dialog, |this, _, event: &NewDesignEvent, cx| {
+            match event {
+                NewDesignEvent::Close => this.new_design = None,
+                NewDesignEvent::Created {
+                    project,
+                    tasks,
+                    design,
+                } => {
+                    this.new_design = None;
+                    if !tasks.is_empty() {
+                        this.tasks = tasks.clone();
+                        this.loaded = true;
+                    }
+                    if design.is_some() {
+                        this.selected = design.clone();
+                    }
+                    this.project = Some(project.clone());
+                    this.sync_selection(cx);
+                    cx.emit(ScreenEvent::PickProject(project.clone()));
+                    cx.emit(ScreenEvent::Changed);
+                    this.load(cx);
+                }
+            }
+            cx.notify();
+        });
+        self.new_design = Some((dialog, subscription));
+        cx.notify();
     }
 
     pub fn set_project(&mut self, project: Option<String>, cx: &mut Context<Self>) {
@@ -245,7 +313,7 @@ impl DesignScreen {
     }
 
     fn visible(&self) -> Vec<&ProjectTask> {
-        design_tasks(&self.tasks, self.project.as_deref(), "")
+        design_tasks(&self.tasks, self.project.as_deref(), &self.query_text)
     }
 
     /// Keep the selection on a visible ticket (the first, as the web does)
@@ -396,12 +464,10 @@ impl DesignScreen {
     fn render_list(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let visible = self.visible();
         let groups = design_groups(&visible);
-        let mut out = vec![list_note(match (&self.error, self.loaded) {
-            (Some(error), _) => format!("Could not load designs: {error}"),
-            (None, false) => "Loading designs…".to_owned(),
-            (None, true) if visible.is_empty() => "No designs in this view yet.".to_owned(),
-            (None, true) => "Design tickets".to_owned(),
-        })];
+        let mut out = Vec::new();
+        if let Some(error) = &self.error {
+            out.push(list_note(format!("Could not load designs: {error}")));
+        }
         for (ix, (group, tasks)) in groups.into_iter().enumerate() {
             let ids: Vec<String> = tasks.iter().map(|task| task.id.clone()).collect();
             let rows: Vec<Row> = tasks
@@ -455,7 +521,54 @@ impl DesignScreen {
                 ),
             );
         }
+        if let Some(note) = empty_note(self.loaded, &self.query_text, visible.is_empty()) {
+            out.push(EmptyNote::new(note).compact().into_any_element());
+        }
         out
+    }
+
+    fn render_tools(&self, cx: &mut Context<Self>) -> AnyElement {
+        tools(
+            SearchField::new("design-search").field(self.query.clone()),
+            Button::new("design-new", format!("+ {NEW_DESIGN}")).on_click(cx.listener(
+                |this, _: &gpui::ClickEvent, window, cx| this.show_new_design(window, cx),
+            )),
+        )
+    }
+
+    /// The web's empty studio: what Design is for, and Create a design.
+    fn render_empty(&self, cx: &mut Context<Self>) -> AnyElement {
+        let base = theme().base;
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(10.))
+            .px(px(40.))
+            .child(
+                div()
+                    .text_size(px(20.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(EMPTY_TITLE),
+            )
+            .child(
+                div()
+                    .max_w(px(460.))
+                    .text_center()
+                    .text_size(text::control())
+                    .text_color(color(base.dim))
+                    .child(EMPTY_BODY),
+            )
+            .child(
+                Button::new("design-empty-new", EMPTY_ACTION)
+                    .primary()
+                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                        this.show_new_design(window, cx)
+                    })),
+            )
+            .into_any_element()
     }
 
     fn render_detail(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -464,12 +577,10 @@ impl DesignScreen {
             .as_ref()
             .and_then(|id| self.tasks.iter().find(|task| task.id == *id));
         let Some(task) = task else {
-            return EmptyNote::new(if self.loaded {
-                "Give the idea room to take shape. Create a design in the web workbench."
-            } else {
-                "Loading designs…"
-            })
-            .into_any_element();
+            if self.loaded {
+                return self.render_empty(cx);
+            }
+            return EmptyNote::new("Loading designs…").into_any_element();
         };
         let (status, label) = match task
             .design
@@ -550,7 +661,8 @@ impl Render for DesignScreen {
             .min_h_0()
             .min_w_0()
             .flex()
-            .child(list_column(self.render_list(cx)))
+            .child(list_column(self.render_tools(cx), self.render_list(cx)))
             .child(self.render_detail(cx))
+            .children(self.new_design.as_ref().map(|(dialog, _)| dialog.clone()))
     }
 }

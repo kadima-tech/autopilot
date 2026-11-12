@@ -7,6 +7,7 @@
 use crate::api::{StoredEvent, Workstream};
 
 mod machines;
+pub mod palette;
 mod projects;
 mod sidebar;
 

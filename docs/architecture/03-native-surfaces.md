@@ -108,12 +108,12 @@ data and decides what to show; it does not style primitives itself.
 | `design` | `/api/project-tasks` and `/api/design/reviews/:id` (versions with their artifacts, options, grounding, current state, gates, pinned spec); the design list's grouping and row wording (`design_tasks`, `design_groups`, `row_meta`, ports of `DesignWorkspace`); the planning board's columns and card wording (`board_columns`, `source_label`, `progress_label`, `stats_label`, ports of `ProjectTaskBoard`); `DesignTab`; `visual_options` (a port of the canvas's `visualOptions`), `pick_command` (`design.design.pick`), `reference_draft`, the grounding tag and warning; the review's `next_step` and its `/api/commands` call (`step_command`), `message_payload` and `design_composer` |
 | `api` | Typed, lenient client for `/api/chat/:surface/:id` (`chat_view`, entries already projected by the server), `/api/snapshot` (projects, workstreams, runtimes), `/api/workstreams[/:id]`, `/api/workstreams/:id/events`, `/api/workstreams/:id/diff`, `/api/runs/:id/diff`, `/api/runtimes`, `/api/harnesses` (with imported profiles) and `/api/providers`. `Project` carries the full `ProjectView` (stage, description, repositories with remote and default branch, counts, configuration, integrations, activity). Types mirror `packages/contracts`, but only the rendered fields. Malformed rows are dropped, not fatal |
 | `stream` | The `/api/stream` SSE feed the web store uses: replay from cursor, `snapshot` / `workstream` / `event` messages and the `planning`, `design` and `chat` refetch hints, reconnect with backoff from the last seq |
-| `projects` | The Projects screen's rules: `Stage` (order, labels, hints), the portfolio summary, search haystack, stage filter and grouping (`Portfolio`, `filter_portfolio`, `stage_groups`, `card_activity`, ports of `ProjectsOverview.tsx`); the project page's tabs, rows and integration pills (`DetailTab`, `project_tasks`, `project_workstreams`, `linear_status`, `github_status`); `harness`: `projectHarnessPolicy`, `normalizeHarnessModel`, `modelSupport`, the instance cards and the draft/toggle/save rules of `ProjectDetail.tsx`; `form`: the dialog's validation and `project.create` / `project.update` / `project.addRepository` / `removeRepository` / `assignRepository` payloads and the `project.reorder` order (`step` for ⌥←/→, `drop_on` for a dragged card, a port of `ProjectTabs.dropOn`); `mcp`: the Agents tab's clients, grants and call rows, scope toggling, the web panel's sentences and the `/api/mcp/*` requests (`McpAccessPanel.tsx`); `conductor`: the Conductor catalog, default / Active only / Select all selections, search and organisation grouping, and the `project.importConductor` / `project.syncConductor` payloads and result sentences (`ImportProjectsDialog.tsx`); `integrations`: the Linear and GitHub Issues form drafts and their `project.integration.save` / `sync` / `delete` payloads, `projectTaskDelivery` (`task_delivery`), the sync and last-synced lines and the GitHub account wording; `github`: the OAuth device flow (`DeviceFlow`, `OAuthPoll`, the `Reconnect` state machine with the web's messages, `poll_delay` of at least 5 s), the repository list and its search, and the `/api/integrations/github/oauth/status` and `/api/projects/:id/integrations/github/{repositories,oauth/start,oauth/:flowId/poll}` calls; `new_task`: the New task dialog's defaults, per project+harness model and account memory, harness options, model picker options and status lines, `usageSummary` and the `task.create` payload (`NewTaskDialog.tsx`) |
+| `projects` | The Projects screen's rules: `Stage` (order, labels, hints), the portfolio summary, search haystack, stage filter and grouping (`Portfolio`, `filter_portfolio`, `stage_groups`, `card_activity`, ports of `ProjectsOverview.tsx`); the project page's tabs, rows and integration pills (`DetailTab`, `project_tasks`, `project_workstreams`, `linear_status`, `github_status`); `harness`: `projectHarnessPolicy`, `normalizeHarnessModel`, `modelSupport`, the instance cards and the draft/toggle/save rules of `ProjectDetail.tsx`; `form`: the dialog's validation and `project.create` / `project.update` / `project.addRepository` / `removeRepository` / `assignRepository` payloads and the `project.reorder` order (`step` for ⌥←/→, `drop_on` for a dragged card, a port of `ProjectTabs.dropOn`); `mcp`: the Agents tab's clients, grants and call rows, scope toggling, the web panel's sentences and the `/api/mcp/*` requests (`McpAccessPanel.tsx`); `conductor`: the Conductor catalog, default / Active only / Select all selections, search and organisation grouping, and the `project.importConductor` / `project.syncConductor` payloads and result sentences (`ImportProjectsDialog.tsx`); `integrations`: the Linear and GitHub Issues form drafts and their `project.integration.save` / `sync` / `delete` payloads, `projectTaskDelivery` (`task_delivery`), the sync and last-synced lines and the GitHub account wording; `github`: the OAuth device flow (`DeviceFlow`, `OAuthPoll`, the `Reconnect` state machine with the web's messages, `poll_delay` of at least 5 s), the repository list and its search, and the `/api/integrations/github/oauth/status` and `/api/projects/:id/integrations/github/{repositories,oauth/start,oauth/:flowId/poll}` calls; `new_task`: the New task dialog's defaults, per project+harness model and account memory, harness options, model picker options and status lines, `usageSummary` and the `task.create` payload (`NewTaskDialog.tsx`); `new_design`: the New design dialog's wording, starting project, screens list, the `projectTask.create` payload with Needs design and finding the design ticket it made (`created_design`, `NewDesignDialog.tsx`) |
 | `attention` | What needs attention across non-archived workstreams (keyed by workstream and dedupe key, urgent first), the `Tracker` that treats the first update as a baseline and reports only additions, and the badge, summary and notification wording (a port of the Tauri shell's `attention.rs`) |
 | `attachments` | Image attachments before a command is sent: `MAX_ATTACHMENT*`, the accepted types, the web's refusal sentences (`useAttachments`), `formatSize` and the `{name, mimeType, data}` base64 payload |
 | `surface` | `Screen`, `Route` and its web deep link, the `--state` file (`ViewState`), and the `--control` line protocol |
 | `theme` | The `:root` tokens and `.pill.<status>` colours. A test parses `apps/web/src/styles.css` and fails on drift |
-| `present` | Status labels, relative and local time, unified-diff parsing, the sidebar's status groups and row subtitles (`sidebar_groups`, `SidebarRow::sub`, ports of `Sidebar.tsx`), the project-tab filter (`filter_projects`, `project_filter`, `ProjectScope`, ports of `store.ts`) and the Runtimes / Harnesses rows (`harness_rows`, `login_command`, `runtime_detail`, `runtimes_online`) |
+| `present` | Status labels, relative and local time, unified-diff parsing, the sidebar's status groups and row subtitles (`sidebar_groups`, `SidebarRow::sub`, ports of `Sidebar.tsx`), the project-tab filter (`filter_projects`, `project_filter`, `ProjectScope`, ports of `store.ts`), the Runtimes / Harnesses rows (`harness_rows`, `login_command`, `runtime_detail`, `runtimes_online`) and `palette`: the command palette's items, filter (trimmed, case-insensitive substring, twelve rows) and active row (`palette_items`, `filter_palette`, `step_active`, a port of `CommandPalette.tsx`) |
 | `markdown` | Agent Markdown as a block/span tree for native layout |
 | `actions` | Which write action a workstream offers (`workspaceAction`) and the `/api/commands` payloads |
 
@@ -255,6 +255,19 @@ for a remote workbench origin) is described in `apps/tauri/README.md`.
     the state file remembers the screen,
     each project's open conversation, the design ticket, and the open
     project page and its tab.
+  - Sidebar head: the web's search box and "+ New task". The search box
+    (and ⌘K, which toggles it, and File → Search…) opens the command
+    palette (`palette.rs`): New task, All Work, Projects overview, every
+    project and every workstream, filtered as the web filters them; a
+    workstream switches to Engineering on its project tab and selects it, a
+    project sets the project tab (and opens its page on Projects). The web's
+    "Capture a note" action is left out until quick capture is native.
+    "+ New task", ⌘N and File → New Task open the native New task dialog
+    (`projects/new_task.rs`, hosted by `view/search.rs`) on the project tab's
+    project; a created task re-reads the snapshot and selects the new
+    workstream. ⌘N opens it on Engineering and Projects, opens New design on
+    Design, and does nothing on Planning (the web opens the board's ticket
+    dialog there).
   - Sidebar: the web's status groups from `sidebar_groups` (labels, counts,
     default open state, empty notes, one Needs Action row per attention item,
     Archived loaded the first time it opens), then Runtimes and Harnesses.
@@ -309,7 +322,7 @@ for a remote workbench origin) is described in `apps/tauri/README.md`.
 Still on the web side (reached with **Open in web**, ⌘O): fork ("Continue in
 new workstream"), image attachments, the terminal, the Plan and Details tabs,
 the project filter menu (organisations, active only, search), project
-reordering, new task, the command palette, and the harness detail panel.
+reordering, and the harness detail panel.
 
 ## What the native Planning and Design screens do today
 
@@ -348,7 +361,14 @@ reordering, new task, the command palette, and the harness detail panel.
     pending and the server's refusal in an error banner under the header.
 - **Design**: the design tickets of the selected project tab, grouped and
   worded as the web's design studio (the list stays: it is the only way to
-  pick a design, as the web's design sidebar is), and the selected ticket's
+  pick a design, as the web's design sidebar is) under the web's search
+  field (ticket and feature title, `design_tasks`; "No matching designs.")
+  and "+ New design". New design (`design/new_design.rs`; ⌘N here, and the
+  empty screen's "Create a design") posts `projectTask.create` with
+  `needsDesign: true` and `designMode: "html-prototype"` (and
+  `designContext` when a route or screens are given), re-reads the board,
+  sets the project tab to its project and opens the new design ticket, as
+  the web does. The selected ticket's
   review in one tab strip: Conversation (the chat with the pinned next
   step), History (versions and gate decisions; a row opens Options, Brief or
   Spec), and the web canvas rail's Options, Brief, Current state and Spec.
@@ -371,7 +391,7 @@ reordering, new task, the command palette, and the harness detail panel.
   default model), refinement "Approve selected", Follow PM and the task focus
   panel, board edits (moves, new task, spawn, ignore), note editing and
   refinement; for design, rendered HTML previews, full screen, the gallery and
-  earlier option sets, new design, start a design ticket that has no review,
+  earlier option sets, start a design ticket that has no review,
   ticket status and editing. A conversation's draft is not kept when switching
   conversations.
 

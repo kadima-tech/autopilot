@@ -52,6 +52,8 @@ pub struct ProjectTask {
     pub updated_at: String,
     #[serde(deserialize_with = "de::opt_string")]
     pub design_for_task_title: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub design_for_task_id: Option<String>,
     #[serde(deserialize_with = "de::opt")]
     pub design: Option<DesignTicket>,
     #[serde(deserialize_with = "float")]
@@ -373,6 +375,16 @@ pub fn design_tasks<'a>(
             .then_with(|| b.updated_at.cmp(&a.updated_at))
     });
     list
+}
+
+/// The list's empty sentence (`DesignWorkspace`), `None` while it has rows.
+pub fn empty_note(loaded: bool, query: &str, empty: bool) -> Option<&'static str> {
+    match (loaded, empty) {
+        (false, _) => Some("Loading designs…"),
+        (true, false) => None,
+        (true, true) if query.trim().is_empty() => Some("No designs in this view yet."),
+        (true, true) => Some("No matching designs."),
+    }
 }
 
 /// The non-empty groups, in the web's order.
@@ -1195,6 +1207,22 @@ mod tests {
         );
         assert_eq!(design_tasks(&tasks, None, "").len(), 7);
         assert_eq!(design_tasks(&tasks, None, "GATE").len(), 1);
+        assert_eq!(empty_note(false, "", true), Some("Loading designs…"));
+        assert_eq!(
+            empty_note(true, "  ", true),
+            Some("No designs in this view yet.")
+        );
+        assert_eq!(empty_note(true, "zzz", true), Some("No matching designs."));
+        assert_eq!(empty_note(true, "gate", false), None);
+    }
+
+    #[test]
+    fn search_matches_the_feature_title_too() {
+        let mut ticket = task("d", "backlog", None, "");
+        ticket.design_for_task_title = Some("Checkout flow".to_owned());
+        let tasks = vec![ticket];
+        assert_eq!(design_tasks(&tasks, None, " checkout ").len(), 1);
+        assert_eq!(design_tasks(&tasks, None, "invoice").len(), 0);
     }
 
     #[test]

@@ -48,13 +48,15 @@ pub fn fetch<V: 'static, T: Send + 'static>(
     .detach();
 }
 
-/// The screen's list column, the sidebar's width and surface.
-pub fn list_column(children: Vec<AnyElement>) -> impl IntoElement {
+/// The screen's list column, the sidebar's width and surface: a fixed head
+/// (search and create) over the scrolling list.
+pub fn list_column(head: AnyElement, children: Vec<AnyElement>) -> impl IntoElement {
     Panel::new()
         .w(px(320.))
         .flex_none()
         .h_full()
         .border_r_1()
+        .child(head)
         .child(
             div()
                 .id("screen-list")

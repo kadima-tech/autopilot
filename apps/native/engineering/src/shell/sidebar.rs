@@ -4,10 +4,12 @@
 
 use super::nav::{HARNESSES, RUNTIMES};
 use autopilot_shared::api::Runtime;
+use autopilot_shared::present::palette::{NEW_TASK, SEARCH_PLACEHOLDER};
 use autopilot_shared::present::{runtime_detail, GroupKey, HarnessRow};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{
-    mono, Collapsible, Count, CountTone, DotTone, EmptyNote, Panel, SelectableList, StatusDot, Tag,
+    mono, Button, Collapsible, Count, CountTone, DotTone, EmptyNote, Panel, SearchField,
+    SelectableList, StatusDot, Tag,
 };
 use gpui::{div, prelude::*, px, AnyElement, App, SharedString, Window};
 use std::rc::Rc;
@@ -34,6 +36,7 @@ pub struct Group {
 
 type OnToggle = Rc<dyn Fn(&str, bool, &mut Window, &mut App)>;
 type OnSelect = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
 
 #[derive(IntoElement)]
 pub struct Sidebar {
@@ -47,6 +50,27 @@ pub struct Sidebar {
     pub on_toggle: OnToggle,
     /// Called with the row's index among all navigable rows.
     pub on_select: OnSelect,
+    /// The search box opens the command palette, as on the web.
+    pub on_search: OnPress,
+    pub on_new_task: OnPress,
+}
+
+/// The search box and the primary create button above a sidebar's groups
+/// (`.search`, `.sidebar-new-task`).
+pub fn tools(search: SearchField, create: Button) -> AnyElement {
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .pt(px(12.))
+        .child(search)
+        .child(
+            div()
+                .mx(px(12.))
+                .mb(px(10.))
+                .child(create.primary().full_width()),
+        )
+        .into_any_element()
 }
 
 /// One collapsible section of selectable rows, the shape every screen's
@@ -351,12 +375,22 @@ impl RenderOnce for Sidebar {
             harnesses_open,
             on_toggle,
             on_select,
+            on_search,
+            on_new_task,
         } = self;
         Panel::new()
             .w(px(320.))
             .flex_none()
             .h_full()
             .border_r_1()
+            .child(tools(
+                SearchField::new("sidebar-search")
+                    .placeholder(SEARCH_PLACEHOLDER)
+                    .keycap("⌘K")
+                    .on_click(move |_, window, cx| on_search(window, cx)),
+                Button::new("sidebar-new-task", format!("+ {NEW_TASK}"))
+                    .on_click(move |_, window, cx| on_new_task(window, cx)),
+            ))
             .child(
                 div()
                     .id("sidebar-scroll")

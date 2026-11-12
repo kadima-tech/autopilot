@@ -11,6 +11,7 @@ pub mod github;
 pub mod harness;
 pub mod integrations;
 pub mod mcp;
+pub mod new_design;
 pub mod new_task;
 
 use crate::api::{Project, Repository, Workstream};

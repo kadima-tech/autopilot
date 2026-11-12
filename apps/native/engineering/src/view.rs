@@ -6,6 +6,9 @@
 //! calls; their effect arrives through the stream, never optimistically.
 
 mod chrome;
+mod search;
+
+pub use search::{bindings as search_bindings, NewTask, OpenSearch};
 
 use crate::chat_source::WorkstreamChatSource;
 use crate::control::{self, ControlInput};
@@ -172,6 +175,7 @@ pub struct EngineeringView {
     /// What the state file said, for screens not opened yet.
     saved: ViewState,
     attention: attention::Tracker,
+    overlays: search::Overlays,
     _screens: Vec<Subscription>,
 }
 
@@ -271,6 +275,7 @@ impl EngineeringView {
             portfolio: None,
             saved,
             attention: attention::Tracker::default(),
+            overlays: search::Overlays::default(),
             _screens: Vec::new(),
         };
         let screen = options
@@ -1167,6 +1172,8 @@ impl Render for EngineeringView {
             .on_action(cx.listener(Self::show_projects))
             .on_action(cx.listener(Self::show_design))
             .on_action(cx.listener(Self::import_projects))
+            .on_action(cx.listener(Self::new_task_action))
+            .on_action(cx.listener(Self::open_search))
             .size_full()
             .flex()
             .flex_col()
@@ -1190,6 +1197,7 @@ impl Render for EngineeringView {
                 },
             )
             .child(self.render_status_bar())
+            .children(self.render_overlays())
     }
 }
 

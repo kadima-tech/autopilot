@@ -94,6 +94,7 @@ pub struct TextInput {
     scroll_y: Pixels,
     area: Option<area::AreaLayout>,
     secret: bool,
+    bare: bool,
 }
 
 impl EventEmitter<InputEvent> for TextInput {}
@@ -117,6 +118,7 @@ impl TextInput {
             scroll_y: px(0.),
             area: None,
             secret: false,
+            bare: false,
         }
     }
 
@@ -125,6 +127,13 @@ impl TextInput {
     pub fn multiline(mut self, max_rows: usize) -> Self {
         self.multiline = true;
         self.max_rows = max_rows.max(1);
+        self
+    }
+
+    /// No border, fill or padding: the field sits inside a box that draws
+    /// them (the sidebar search, the command palette).
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
         self
     }
 
@@ -791,18 +800,20 @@ impl Render for TextInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .px(px(10.))
-            .py(px(7.))
-            .rounded(theme().radius())
-            .border_1()
-            .border_color(color(if focused {
-                theme().base.accent_dim
-            } else {
-                theme().base.line
-            }))
-            .bg(color(theme().base.panel_2))
+            .when(!self.bare, |el| {
+                el.px(px(10.))
+                    .py(px(7.))
+                    .rounded(theme().radius())
+                    .border_1()
+                    .border_color(color(if focused {
+                        theme().base.accent_dim
+                    } else {
+                        theme().base.line
+                    }))
+                    .bg(color(theme().base.panel_2))
+                    .text_size(px(13.))
+            })
             .line_height(px(18.))
-            .text_size(px(13.))
             .map(|el| {
                 if self.multiline {
                     el.child(area::AreaElement { input: cx.entity() })

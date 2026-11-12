@@ -14,10 +14,10 @@ mod dialog;
 mod harnesses;
 mod import;
 mod integrations;
-mod new_task;
-mod routing;
+pub(crate) mod new_task;
 mod overview;
 pub mod reorder;
+mod routing;
 
 use crate::screen::{self, ScreenEvent};
 use autopilot_shared::api::{ApiClient, Harness, Project, Provider, Workstream};
@@ -224,7 +224,7 @@ impl ProjectsScreen {
         self.projects.iter().find(|p| p.id == id)
     }
 
-    fn open_project(&mut self, id: String, cx: &mut Context<Self>) {
+    pub fn open_project(&mut self, id: String, cx: &mut Context<Self>) {
         self.open = Some(id);
         self.tab = DetailTab::Overview;
         self.reorder = WriteStatus::default();
@@ -233,7 +233,7 @@ impl ProjectsScreen {
         cx.notify();
     }
 
-    fn close_project(&mut self, cx: &mut Context<Self>) {
+    pub fn close_project(&mut self, cx: &mut Context<Self>) {
         self.open = None;
         cx.emit(ScreenEvent::Changed);
         cx.notify();
