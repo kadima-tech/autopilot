@@ -31,6 +31,8 @@ import { bugReportOptionsFromEnv } from "./domain/bug-report";
 import { github } from "./domain/providers/github";
 import { assertSafeBind, loadAuthConfig, registerAuth } from "./domain/auth";
 import { ensureInstallId } from "./domain/install-id";
+import { GitHttpBackend } from "./domain/git-http";
+import { registerGitRoutes } from "./git-routes";
 import { registerWebApp } from "./domain/web-static";
 
 // `env-bootstrap` runs before the other imports, so OAuth/provider values from
@@ -96,7 +98,9 @@ async function main() {
   const design = new DesignAgentService(db, store, DATA_DIR);
   commands.attachDesignExecution(design.execution);
   const hub = new WorkerHub(db, store, commands, repos, apiBaseUrl, planning, design);
-  hub.configureAccess(auth, await ensureInstallId(DATA_DIR));
+  const gitBackend = await GitHttpBackend.create(DATA_DIR, (token, repoId) => hub.authorizeGit(token, repoId));
+  if (!gitBackend) console.warn("[api] git http-backend not found; runtimes that cannot see this data directory get no leases");
+  hub.configureAccess(auth, await ensureInstallId(DATA_DIR), { gitTransport: gitBackend !== null });
   commands.attachHub(hub);
   const chat = createChatEngine({ db, store, commands, planning, design, runtime: hub });
 
@@ -168,6 +172,7 @@ async function main() {
   registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, noteCaptures });
   registerPlanningRoutes(app, planning, chat);
   registerChatRoutes(app, { engine: chat });
+  if (gitBackend) registerGitRoutes(app, gitBackend);
   // External agents authenticate with a per-client token and act only through
   // the same project/ticket, note and delegation paths exposed to the PM.
   registerMcpRoutes(app, db, new McpService(db, store, planning));

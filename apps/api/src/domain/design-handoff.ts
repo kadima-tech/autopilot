@@ -277,6 +277,7 @@ export async function prepareDesignHandoff(
   db: Db,
   projectTaskId: string | null | undefined,
   worktree: string | null | undefined,
+  options: { includeBody?: boolean } = {},
 ): Promise<DesignHandoffReference | null> {
   if (!projectTaskId) return null;
   const design = await resolvePinnedDesign(db, projectTaskId);
@@ -296,6 +297,7 @@ export async function prepareDesignHandoff(
     mode: design.mode,
     format: design.format,
     path: file,
+    ...(options.includeBody ? { relativePath: path.relative(path.resolve(worktree), file), body: design.body } : {}),
   };
 }
 
@@ -310,7 +312,8 @@ export async function buildWorkerKickoffTask<T extends { objective: string }>(
   projectTaskId: string | null | undefined,
   worktree: string | null | undefined,
   task: T,
+  options: { includeBody?: boolean } = {},
 ): Promise<T & { design?: DesignHandoffReference }> {
-  const design = await prepareDesignHandoff(db, projectTaskId, worktree);
+  const design = await prepareDesignHandoff(db, projectTaskId, worktree, options);
   return design ? { ...task, design } : task;
 }

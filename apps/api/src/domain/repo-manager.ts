@@ -162,6 +162,10 @@ export class RepoManager {
     });
   }
 
+  async deleteRef(repoPath: string, ref: string): Promise<void> {
+    await git(["-C", repoPath, "update-ref", "-d", ref]).catch(() => undefined);
+  }
+
   async revParse(repoPath: string, ref: string): Promise<string> {
     return git(["-C", repoPath, "rev-parse", `${ref}^{commit}`]);
   }
