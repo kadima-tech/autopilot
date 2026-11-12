@@ -143,6 +143,7 @@ impl RenderOnce for Dialog {
                 .justify_center()
                 .items_start()
                 .pt(viewport.height * 0.1)
+                .child(crate::web_preview::cover())
                 .child(modal),
         )
     }

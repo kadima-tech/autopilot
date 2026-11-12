@@ -153,6 +153,7 @@ impl RenderOnce for Select {
                         .border_1()
                         .border_color(color(base.line))
                         .bg(color(base.panel))
+                        .child(crate::web_preview::cover())
                         .children(items),
                 ),
             )

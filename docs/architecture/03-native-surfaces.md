@@ -94,7 +94,7 @@ migration step.
 | `autopilot-shared` | `shared/` | no | API client, SSE stream, routing, theme tokens, pure presentation |
 | `autopilot-ui` | `ui/` | yes | The component library every native screen builds from |
 | `autopilot-chat` | `chat/` | yes | The one chat module: timeline, composer, widget registry, over a pluggable source |
-| `autopilot-engineering` | `engineering/` | yes | The app binary: entry point and menus (`main.rs`), the test control channel (`control.rs`), the app shell (`shell/`, `view/chrome.rs`), the engineering screen (`view.rs`) and its chat source and widgets (`chat_source.rs`, `widgets.rs`), the Planning and Design screens (`planning/` with its tabs in `planning/tabs.rs`, `design/` with the canvas tabs in `design/canvas.rs`, sharing `screen.rs` and `cards.rs`), and the Projects screen (`projects/`) |
+| `autopilot-engineering` | `engineering/` | yes | The app binary: entry point and menus (`main.rs`), the test control channel (`control.rs`), the app shell (`shell/`, `view/chrome.rs`), the engineering screen (`view.rs`) and its chat source and widgets (`chat_source.rs`, `widgets.rs`), the Planning and Design screens (`planning/` with its tabs in `planning/tabs.rs`, `design/` with the canvas tabs in `design/canvas.rs` and the live previews, gallery and full-screen viewer in `design/preview.rs`, sharing `screen.rs` and `cards.rs`), and the Projects screen (`projects/`) |
 
 Dependencies point one way: `engineering → chat → ui → shared`. A screen holds
 data and decides what to show; it does not style primitives itself.
@@ -105,7 +105,7 @@ data and decides what to show; it does not style primitives itself.
 |---|---|
 | `chat` | The unified chat model, mirrored from `packages/contracts/src/chat.ts` with its field names: `ChatSpec`, `ComposerSpec`, `ChatEntry`, `ChatActivity`, `ChatView`, `WidgetKind` (unknown kinds kept as `Other`). Plus the projection core and `workstream_entries`, a port of `chatEntriesFromWorkstreamEvents`, and `workstream_composer` (the web's `WORKSTREAM_COMPOSER`) |
 | `planning` | `/api/projects/:id/planning` (conversations, breakouts, autonomy, plan), `/api/planning/conversations/:id` (events and actions for History), `/api/projects/:id/notes`, creating a PM conversation, and the web's planning writes (`messages` with a request key and optional harness, `stop`, `actions/:id`, `refinements/:id/decisions`, `breakouts`, `PUT …/planning/settings` via `autonomy_settings`); the web's planning/breakout composer specs; `PlanningTab`; the active-work filter (`active_work`); the card targets (`PlanningTarget`), `open_decisions`, card wording (`action_title`, `apply_label`, `outcome_title`) and `history_entry` (a port of `planningHistoryEntry`) |
-| `design` | `/api/project-tasks` and `/api/design/reviews/:id` (versions with their artifacts, options, grounding, current state, gates, pinned spec); the design list's grouping and row wording (`design_tasks`, `design_groups`, `row_meta`, ports of `DesignWorkspace`); the planning board's columns and card wording (`board_columns`, `source_label`, `progress_label`, `stats_label`, ports of `ProjectTaskBoard`); `DesignTab`; `visual_options` (a port of the canvas's `visualOptions`), `pick_command` (`design.design.pick`), `reference_draft`, the grounding tag and warning; the review's `next_step` and its `/api/commands` call (`step_command`), `message_payload` and `design_composer` |
+| `design` | `/api/project-tasks` and `/api/design/reviews/:id` (versions with their artifacts, options, grounding, current state, gates, pinned spec); the design list's grouping and row wording (`design_tasks`, `design_groups`, `row_meta`, ports of `DesignWorkspace`); the planning board's columns and card wording (`board_columns`, `source_label`, `progress_label`, `stats_label`, ports of `ProjectTaskBoard`); `DesignTab`; `visual_options` (a port of the canvas's `visualOptions`), `pick_command` (`design.design.pick`), `reference_draft`, the grounding tag and warning; the review's `next_step` and its `/api/commands` call (`step_command`), `message_payload` and `design_composer`; `design::preview`: the viewer's `Proposal` (a port of `DesignProposal` with `from_option` / `from_version` and the format labels and hints), `preview_document` (the web's content security policy in front of the agent's HTML), the preview navigation policy, image artifact sources (`design_image` reads `/api/attachments/…` with the token) and gallery stepping |
 | `api` | Typed, lenient client for `/api/chat/:surface/:id` (`chat_view`, entries already projected by the server), `/api/snapshot` (projects, workstreams, runtimes), `/api/workstreams[/:id]`, `/api/workstreams/:id/events`, `/api/workstreams/:id/diff`, `/api/runs/:id/diff`, `/api/runtimes`, `/api/harnesses` (with imported profiles) and `/api/providers`. `Project` carries the full `ProjectView` (stage, description, repositories with remote and default branch, counts, configuration, integrations, activity). Types mirror `packages/contracts`, but only the rendered fields. Malformed rows are dropped, not fatal |
 | `stream` | The `/api/stream` SSE feed the web store uses: replay from cursor, `snapshot` / `workstream` / `event` messages and the `planning`, `design` and `chat` refetch hints, reconnect with backoff from the last seq |
 | `projects` | The Projects screen's rules: `Stage` (order, labels, hints), the portfolio summary, search haystack, stage filter and grouping (`Portfolio`, `filter_portfolio`, `stage_groups`, `card_activity`, ports of `ProjectsOverview.tsx`); the project page's tabs, rows and integration pills (`DetailTab`, `project_tasks`, `project_workstreams`, `linear_status`, `github_status`); `harness`: `projectHarnessPolicy`, `normalizeHarnessModel`, `modelSupport`, the instance cards and the draft/toggle/save rules of `ProjectDetail.tsx`; `form`: the dialog's validation and `project.create` / `project.update` / `project.addRepository` / `removeRepository` / `assignRepository` payloads and the `project.reorder` order (`step` for ⌥←/→, `drop_on` for a dragged card, a port of `ProjectTabs.dropOn`); `mcp`: the Agents tab's clients, grants and call rows, scope toggling, the web panel's sentences and the `/api/mcp/*` requests (`McpAccessPanel.tsx`); `conductor`: the Conductor catalog, default / Active only / Select all selections, search and organisation grouping, and the `project.importConductor` / `project.syncConductor` payloads and result sentences (`ImportProjectsDialog.tsx`); `integrations`: the Linear and GitHub Issues form drafts and their `project.integration.save` / `sync` / `delete` payloads, `projectTaskDelivery` (`task_delivery`), the sync and last-synced lines and the GitHub account wording; `github`: the OAuth device flow (`DeviceFlow`, `OAuthPoll`, the `Reconnect` state machine with the web's messages, `poll_delay` of at least 5 s), the repository list and its search, and the `/api/integrations/github/oauth/status` and `/api/projects/:id/integrations/github/{repositories,oauth/start,oauth/:flowId/poll}` calls; `new_task`: the New task dialog's defaults, per project+harness model and account memory, harness options, model picker options and status lines, `usageSummary` and the `task.create` payload (`NewTaskDialog.tsx`); `new_design`: the New design dialog's wording, starting project, screens list, the `projectTask.create` payload with Needs design and finding the design ticket it made (`created_design`, `NewDesignDialog.tsx`) |
@@ -373,13 +373,18 @@ reordering, and the harness detail panel.
   step), History (versions and gate decisions; a row opens Options, Brief or
   Spec), and the web canvas rail's Options, Brief, Current state and Spec.
   The canvas tabs read the review record the chat's backend already loads
-  on each refresh. Options shows the newest set's cards: a placeholder where
-  the web renders the HTML preview, Reference (starts "About Name (id): " in
-  the composer and switches to Conversation), Choose (`design.design.pick`,
-  pending "Choosing…", refusals inline; the review is reread either way and
-  a successful pick switches to Spec), and Full screen / Open gallery, which
-  hand off to web. Brief and Spec render Markdown (an HTML spec is a
-  placeholder with Full screen in web); Current state renders the grounding
+  on each refresh. Options shows the newest set's cards: the option's HTML
+  rendered live (see "HTML previews" below), Reference (starts "About Name
+  (id): " in the composer and switches to Conversation), Choose
+  (`design.design.pick`, pending "Choosing…", refusals inline; the review is
+  reread either way and a successful pick switches to Spec), and Full
+  screen. "Open gallery" shows the set's cards at gallery size over the
+  window (Full screen, Reference in chat, Choose this design); Full screen
+  opens the web's proposal viewer (format tag, name, summary, Previous /
+  Next across the set, image zoom, annotations, Escape or ✕ to close, view
+  only). Brief and Spec render Markdown; an HTML spec renders live, with Full
+  screen; an image spec shows its image (read through the API with the
+  token) in the viewer with zoom. Current state renders the grounding
   evidence; the provisional-grounding banner sits over the four canvas tabs
   with "Review current state". A blocked review shows `lastError` where a
   failed turn's error goes.
@@ -390,8 +395,8 @@ reordering, and the harness detail panel.
   autonomy policy, per-turn model choice (native picks a harness and sends its
   default model), refinement "Approve selected", Follow PM and the task focus
   panel, board edits (moves, new task, spawn, ignore), note editing and
-  refinement; for design, rendered HTML previews, full screen, the gallery and
-  earlier option sets, start a design ticket that has no review,
+  refinement; for design, earlier option sets (the native gallery and
+  canvas show the newest set), grounding screenshots, start a design ticket that has no review,
   ticket status and editing. A conversation's draft is not kept when switching
   conversations.
 
@@ -557,9 +562,42 @@ on, and capture, a stale frame.
 4. Promote write actions by POSTing the existing `/api/commands`. No new
    server API is needed for parity.
 
-Next: board edits. Design's rendered HTML/image previews stay
-in the web workbench (full screen, gallery); the native Options tab picks a design
-without them.
+Next: board edits.
+
+### HTML previews (Design)
+
+GPUI cannot render HTML, so the Design screen hosts the system WebKit:
+`autopilot_ui::web_preview` places a `WKWebView` (through the
+`objc2-web-kit` bindings to macOS's own WebKit framework; not Tauri, wry or
+tao, which `cargo tree -p autopilot-engineering` must not list) as a child
+NSView of the window's content view, above GPUI's own view. The element
+lays out like any GPUI element; each frame it records its painted bounds and
+content mask, and at the start of the next frame the native view is moved
+there (window points, flipped to AppKit's bottom-left origin) inside a
+clipping container, so a preview scrolled half out of its tab is cut, not
+squeezed. The native view lives in the element's state, which GPUI drops
+the first frame the element is not drawn, so switching tab or screen,
+closing an overlay or the window removes it.
+
+- **Overlays.** A native view always draws above GPUI. Overlays mark
+  themselves with `web_preview::cover()` (the dialog, a select's menu, the
+  design gallery and viewer); a preview painted before the last cover hides
+  until it goes, while previews painted inside the overlay (the viewer's
+  prototype) show.
+- **Sandbox parity with the web's `<iframe sandbox="allow-scripts" srcdoc>`.**
+  The HTML is loaded with `loadHTMLString:baseURL:nil` (an opaque
+  `about:blank` document) behind the web's content security policy (inline
+  scripts and styles, `data:` images and fonts, no network, no forms), in a
+  non-persistent website data store, with windows blocked. The navigation
+  delegate allows only `about:` loads; a link the reviewer clicks opens in
+  the default browser, anything else is cancelled.
+- **Keyboard.** Escape inside a prototype is handed back to GPUI (the web
+  relays it with `postMessage`), so the viewer closes from either side;
+  when a preview disappears with focus inside, focus returns to GPUI.
+- **Capture.** The control channel's `capture` uses `CGWindowListCreateImage`
+  on the window, which includes the WebKit views.
+- **Off macOS** `web_preview::SUPPORTED` is false: cards show the well, and
+  Full screen and Open gallery hand off to the web.
 
 ## Development
 

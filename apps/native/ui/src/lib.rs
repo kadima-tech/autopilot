@@ -13,7 +13,7 @@
 //!   [`SelectableList`], [`TextInput`], [`Select`], [`Checkbox`], [`Chip`].
 //! - Display: [`Pill`], [`Tag`], [`Count`], [`Keycap`], [`StatusDot`],
 //!   [`StageBadge`], [`mono`], [`Banner`], [`EmptyNote`], [`Panel`],
-//!   [`markdown`].
+//!   [`markdown`], and [`web_preview`] (live HTML, on macOS).
 //! - Layout: [`Dialog`] (a modal over the window) and [`Field`].
 //! - [`harness`]: window capture and synthetic input for end-to-end checks.
 //!
@@ -39,6 +39,7 @@ pub mod select;
 pub mod status_dot;
 pub mod text_input;
 pub mod theme;
+pub mod web_preview;
 
 pub use badge::{mono, Count, CountTone, Keycap, Mono, Pill, Tag};
 pub use banner::{Banner, BannerKind};
@@ -56,6 +57,7 @@ pub use select::Select;
 pub use status_dot::{DotTone, StatusDot};
 pub use text_input::{InputEvent, TextInput};
 pub use theme::{color, theme, Theme};
+pub use web_preview::{web_preview, WebPreview};
 
 pub mod prelude {
     pub use crate::choice::ChoiceBuilder;

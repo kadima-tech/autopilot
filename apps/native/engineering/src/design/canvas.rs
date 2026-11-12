@@ -2,36 +2,20 @@
 //! canvas rail (Options, Brief, Current state, Spec), read from the review
 //! record the chat's backend loads.
 
+use super::preview::CARD_PREVIEW_HEIGHT;
 use super::DesignScreen;
 use crate::cards::{self, card, hint, row, title};
-use crate::screen::{section_head, tab_body, ScreenEvent};
+use crate::screen::{section_head, tab_body};
 use autopilot_shared::design::{
-    choose_label, preview_note, stage_label, visual_options, DesignReview, DesignTab, DesignVersion,
+    choose_label, stage_label, visual_options, DesignReview, DesignTab, DesignVersion,
 };
 use autopilot_shared::present::{now_seconds, relative_time};
 use autopilot_ui::theme::{color, text, theme, MONO_FONT};
-use autopilot_ui::{markdown, Banner, Button, EmptyNote, Panel, Pill, Surface, Tag};
+use autopilot_ui::{markdown, Banner, Button, EmptyNote, Pill, Tag};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Div, SharedString};
 
 fn note(text_: impl Into<SharedString>) -> AnyElement {
     EmptyNote::new(text_).into_any_element()
-}
-
-/// A placeholder where the web renders HTML in a sandboxed frame.
-fn preview_well(label: &str) -> Div {
-    let base = theme().base;
-    div().child(
-        Panel::new()
-            .surface(Surface::Well)
-            .h(px(140.))
-            .border_1()
-            .rounded(theme().radius())
-            .items_center()
-            .justify_center()
-            .text_size(text::small())
-            .text_color(color(base.faint))
-            .child(label.to_owned()),
-    )
 }
 
 fn list(label: &str, items: &[String], empty: &str) -> Div {
@@ -47,7 +31,7 @@ fn list(label: &str, items: &[String], empty: &str) -> Div {
 }
 
 impl DesignScreen {
-    fn markdown(&self, body: &str, id: &str) -> Div {
+    pub(super) fn markdown(&self, body: &str, id: &str) -> Div {
         div()
             .flex()
             .flex_col()
@@ -55,16 +39,6 @@ impl DesignScreen {
             .line_height(px(19.))
             .text_size(text::body())
             .children(markdown::render(body, id, &self.links))
-    }
-
-    fn web_button(
-        &self,
-        id: impl Into<gpui::ElementId>,
-        label: &'static str,
-        cx: &mut Context<Self>,
-    ) -> Button {
-        Button::new(id, label)
-            .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ScreenEvent::OpenInWeb)))
     }
 
     pub(super) fn render_history(
@@ -209,8 +183,9 @@ impl DesignScreen {
                 "Picking pins the spec · no worker starts"
             }))
             .child(
-                self.web_button("design-gallery", "Open gallery", cx)
-                    .disabled(options.is_empty()),
+                Button::new("design-gallery", "Open gallery")
+                    .disabled(options.is_empty())
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_gallery(cx))),
             );
 
         let mut body = tab_body("design-canvas");
@@ -303,12 +278,12 @@ impl DesignScreen {
             .map(|(ix, option)| {
                 let is_chosen = chosen == Some(option.id.as_str());
                 let pending = self.picking.as_deref() == Some(option.id.as_str());
-                let (pick, reference) = (option.clone(), option.clone());
+                let (pick, reference, all) = (option.clone(), option.clone(), options.clone());
                 card()
                     .flex_none()
                     .flex_basis(px(300.))
                     .when(is_chosen, |el| el.border_color(color(theme().base.accent)))
-                    .child(preview_well(preview_note(option)))
+                    .child(self.option_preview(option, CARD_PREVIEW_HEIGHT, "option"))
                     .child(title(option.name.clone()))
                     .child(cards::dim(option.summary.clone()))
                     .child(
@@ -321,9 +296,9 @@ impl DesignScreen {
                                     .child(format!("{}", ix + 1)),
                             )
                             .child(div().flex_1())
-                            .child(self.web_button(
+                            .child(self.full_screen_button(
                                 SharedString::from(format!("option-full-{}", option.id)),
-                                "Full screen",
+                                move |this, cx| this.open_option(&all, ix, cx),
                                 cx,
                             ))
                             .child(
@@ -395,10 +370,17 @@ impl DesignScreen {
                     .child(title(artifact.title.clone()))
                     .child(hint(meta))
                     .child(div().flex_1())
-                    .child(self.web_button("spec-full", "Full screen", cx)),
+                    .child({
+                        let version = spec.clone();
+                        self.full_screen_button(
+                            "spec-full",
+                            move |this, cx| this.open_version(&version, cx),
+                            cx,
+                        )
+                    }),
             )
             .child(if artifact.format == "html" {
-                preview_well("HTML prototype · open full screen in web").into_any_element()
+                self.spec_preview(spec)
             } else {
                 self.markdown(&artifact.body, &format!("design-spec-{}", spec.id))
                     .into_any_element()

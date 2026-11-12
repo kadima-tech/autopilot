@@ -4,11 +4,13 @@
 //! version and gate History, and the web canvas rail's Options, Brief,
 //! Current state and Spec. Replies are `design.message.send`, choosing an
 //! option `design.design.pick`; the review's next step (start discovery,
-//! approve the brief or the spec) is pinned above the composer. Rendered
-//! HTML previews, full screen and the gallery stay in the web.
+//! approve the brief or the spec) is pinned above the composer. HTML
+//! options and specs render live (`preview`), with the gallery and the
+//! full-screen viewer over the screen.
 
 mod canvas;
 mod new_design;
+mod preview;
 mod widgets;
 
 use crate::screen::{self, header, list_column, list_note, ScreenEvent};
@@ -34,9 +36,12 @@ use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Banner, DotTone, EmptyNote, Pill, Tabs, Tag};
 use autopilot_ui::{Button, SearchField, TextInput};
-use gpui::{div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, Subscription, Window};
+use gpui::{
+    div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, FocusHandle, Subscription,
+    Window,
+};
 use new_design::{NewDesignDialog, NewDesignEvent};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -167,6 +172,14 @@ pub struct DesignScreen {
     query_text: String,
     new_design: Option<(Entity<NewDesignDialog>, Subscription)>,
     _query: Subscription,
+    viewer: Option<preview::Viewer>,
+    gallery: bool,
+    overlay_focus: FocusHandle,
+    focus_overlay: bool,
+    /// What had focus before an overlay took it.
+    return_focus: Option<FocusHandle>,
+    /// Image artifacts by URL, read once.
+    images: HashMap<String, preview::Picture>,
 }
 
 impl EventEmitter<ScreenEvent> for DesignScreen {}
@@ -188,6 +201,8 @@ impl DesignScreen {
             }
             cx.notify();
         });
+        static KEYS: std::sync::Once = std::sync::Once::new();
+        KEYS.call_once(|| preview::bind_keys(cx));
         let mut screen = Self {
             client,
             links,
@@ -209,6 +224,12 @@ impl DesignScreen {
             query_text: String::new(),
             new_design: None,
             _query: typed,
+            viewer: None,
+            gallery: false,
+            overlay_focus: cx.focus_handle(),
+            focus_overlay: false,
+            return_focus: None,
+            images: HashMap::new(),
         };
         screen.load(cx);
         screen
@@ -378,6 +399,8 @@ impl DesignScreen {
         let chat = chat_view(source, self.registry.clone(), self.links.clone(), cx);
         self.picking = None;
         self.pick_error = None;
+        self.viewer = None;
+        self.gallery = false;
         self.open = Some(OpenReview {
             id: review_id,
             chat,
@@ -655,7 +678,9 @@ impl DesignScreen {
 }
 
 impl Render for DesignScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let review = self.open.as_ref().and_then(|open| open.review.clone());
+        let overlays = self.render_overlays(review.as_ref(), window, cx);
         div()
             .flex_1()
             .min_h_0()
@@ -664,5 +689,6 @@ impl Render for DesignScreen {
             .child(list_column(self.render_tools(cx), self.render_list(cx)))
             .child(self.render_detail(cx))
             .children(self.new_design.as_ref().map(|(dialog, _)| dialog.clone()))
+            .children(overlays)
     }
 }

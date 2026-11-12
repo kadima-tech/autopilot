@@ -5,7 +5,7 @@
 //! The transcript is `/api/chat/design/:reviewId`, already projected by the
 //! server.
 
-use crate::api::{encode, ApiClient, ApiResult};
+use crate::api::{encode, ApiClient, ApiError, ApiResult};
 use crate::chat::{
     ChatEntry, ChatEntryKind, ChatRole, ChatWidgetData, ComposerPlaceholder, ComposerSpec,
     WidgetKind,
@@ -14,6 +14,8 @@ use crate::de;
 use crate::present::Tone;
 use serde::Deserialize;
 use serde_json::{json, Value};
+
+pub mod preview;
 
 /// The model sentinel a concrete harness choice carries (`HARNESS_DEFAULT_MODEL`).
 pub const HARNESS_DEFAULT_MODEL: &str = "default";
@@ -500,7 +502,7 @@ pub struct DesignOption {
     pub name: String,
     #[serde(deserialize_with = "de::string")]
     pub summary: String,
-    /// A self-contained HTML preview; rendered only by the web canvas.
+    /// A self-contained HTML preview.
     #[serde(deserialize_with = "de::opt_string")]
     pub html: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
@@ -542,6 +544,8 @@ pub struct DesignImage {
     pub available: bool,
     #[serde(deserialize_with = "de::string")]
     pub alt: String,
+    #[serde(deserialize_with = "de::string")]
+    pub prompt: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -961,15 +965,15 @@ pub fn visual_options(version: &DesignVersion) -> Vec<DesignOption> {
     }]
 }
 
-/// What an option's preview area holds natively: the web renders the HTML
-/// in a sandboxed frame, which GPUI cannot.
+/// What an option's preview area says where no live HTML preview can show
+/// (written directions, and HTML off macOS).
 pub fn preview_note(option: &DesignOption) -> &'static str {
     if option
         .html
         .as_deref()
         .is_some_and(|html| !html.trim().is_empty())
     {
-        "HTML preview · open full screen in web"
+        "HTML preview · open it in web"
     } else if option
         .body
         .as_deref()
@@ -1147,6 +1151,35 @@ impl ApiClient {
         }
         self.get_json::<Body>(&format!("/api/design/reviews/{}", encode(id)))
             .map(|body| body.review)
+    }
+
+    /// An image artifact's bytes, capped at 32 MB.
+    pub fn design_image(&self, source: &preview::ImageSource) -> ApiResult<Vec<u8>> {
+        use std::io::Read;
+        let agent = ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_secs(30))
+            .build();
+        let request = match source {
+            preview::ImageSource::Api(path) => self.request_on(&agent, "GET", path),
+            preview::ImageSource::Remote(url) => agent.get(url),
+        };
+        let response = request.call().map_err(|error| match error {
+            ureq::Error::Status(401, _) => ApiError::Unauthorized {
+                token_sent: self.has_token(),
+            },
+            ureq::Error::Status(status, _) => ApiError::Status {
+                status,
+                message: "The image could not be loaded.".to_owned(),
+            },
+            other => ApiError::Unreachable(other.to_string()),
+        })?;
+        let mut bytes = Vec::new();
+        response
+            .into_reader()
+            .take(32 * 1024 * 1024)
+            .read_to_end(&mut bytes)
+            .map_err(|error| ApiError::Decode(error.to_string()))?;
+        Ok(bytes)
     }
 }
 
@@ -1456,10 +1489,7 @@ mod tests {
             options.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(),
             ["a", "b", "c"]
         );
-        assert_eq!(
-            preview_note(&options[0]),
-            "HTML preview · open full screen in web"
-        );
+        assert_eq!(preview_note(&options[0]), "HTML preview · open it in web");
         assert_eq!(preview_note(&options[1]), "Written direction · no visual");
         assert_eq!(preview_note(&options[2]), "No visual");
         assert!(review.can_pick());

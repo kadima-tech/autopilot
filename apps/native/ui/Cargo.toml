@@ -19,6 +19,12 @@ core-graphics = { version = "0.24", features = ["highsierra"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 objc = "0.2"
 raw-window-handle = "0.6"
+# Design previews host the system WebKit (WKWebView), not Tauri or wry.
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSObject", "NSString", "NSURL", "NSURLRequest"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "NSGraphics", "NSResponder", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKFrameInfo", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKPreferences", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
 
 # objc 0.2's msg_send! expands to a cfg on a `cargo-clippy` feature.
 [lints.rust]
