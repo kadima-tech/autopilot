@@ -25,9 +25,11 @@ import { useDesignChat } from "../chat/sources/useDesignChat";
 import { CanvasOption } from "../chat/widgets/CanvasOption";
 import { DesignOptionCard } from "../chat/widgets/DesignOptionCard";
 import type { WidgetCtx, WidgetRegistry, WidgetTarget } from "../chat/widgets/registry";
+import { withoutBannerError } from "../chat/widgets/DesignGate";
 import { designWidgets } from "../chat/widgets/sets";
 import { useDesignAgentChoice } from "./DesignAgentChoice";
 import { DesignGroundingPanel } from "./DesignGroundingPanel";
+import { ErrorText } from "./ErrorText";
 import { Markdown } from "./Markdown";
 import { PaneResizer } from "./PaneResizer";
 import {
@@ -305,13 +307,15 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
       onChanged?.();
     },
   });
+  const bannerError = error ? null : review?.lastError ?? null;
   const chatSource = useMemo(() => ({
     ...chat,
+    view: { ...chat.view, entries: withoutBannerError(chat.view.entries, bannerError) },
     send: async (...args: Parameters<typeof chat.send>): Promise<ComposerSendResult> => {
       setBusy(true); setError(null);
       try { return await chat.send(...args); } finally { setBusy(false); }
     },
-  }), [chat]);
+  }), [chat, bannerError]);
 
   const pick = async (option: DesignVisualOption) => {
     setBusy(true); setError(null);
@@ -420,7 +424,7 @@ export function DesignReview({ reviewId, revision, onChanged, initialReview, tic
       </header>
 
       {error || review.lastError ? <div className="banner design-studio-banner" role="alert">
-        <span>{error ?? review.lastError}</span>
+        <ErrorText className="grow" text={error ?? review.lastError ?? ""} />
         {review.lastError && !active ? <button className="btn tiny" disabled={busy || designModelBlocked} onClick={() => void retryDiscovery()}>Try again with this model</button> : null}
       </div> : null}
 

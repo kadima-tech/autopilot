@@ -220,6 +220,95 @@ update by pushing a new image and redeploying.
    sign in with the API token, and confirm the runtime `pi-worker` is online.
    The API log should say `runtime rt_pi shares this data directory`.
 
+## Move an existing install to the cluster
+
+`db:export-to-postgres` copies the Mac's embedded database into the cluster's
+Postgres and packs the files the cluster API still reads from disk. Do this
+before the stack's API has run against the new database, or pass
+`--force-empty-target` to replace whatever it created.
+
+What it does:
+
+- Refuses to run while an API holds the data directory (`autopilot.lock`), and
+  reads a private copy of `pgdata`, so the install is never written.
+- Boots the target with the normal schema and migrations, refuses a target that
+  already holds rows, then copies every table in foreign-key order in **one
+  transaction**. An interrupted or failed export rolls back to an empty target;
+  run it again. Primary keys, jsonb, timestamps (to the microsecond) and
+  `events.seq` are kept; every sequence continues after both the highest copied
+  value and the source sequence.
+- Checks each table's row count and fingerprint against the source before
+  committing, and again after the path rewrite.
+- Rewrites paths under the Mac's data directory to the target's (`/data`):
+  `repos.mirror_path`, `repos.remote_url` (the demo project's seed),
+  `runs.worktree_path`, `worktrees.path`, the `worktree` of `run.leased` events,
+  and any other text column whose whole value sits under the data directory.
+  Mentions in agent transcripts are reported and left as written.
+- Flags paths outside the data directory that will not exist on the Pi:
+  `repos.source_path` (your checkouts; the cluster seeds mirrors from
+  `remote_url`), `harness_profiles.source_path` (Mac harness config dirs:
+  re-create those profiles on the cluster) and `workstreams.external_path`
+  (Conductor workspaces, display only).
+- Skips the `*_legacy` tables. They are rollback archives whose rows were
+  merged into `events` and `chat_turns` at upgrade, and nothing reads them.
+- Writes a tarball with `attachments/`, `repos/` (without each mirror's
+  `worktrees/` bookkeeping) and `seed/`, with mirror configs that named the old
+  path rewritten. It leaves out `pgdata`, `worktrees/` (recreated from the
+  mirrors' branches on the next turn), the `design/`, `planning/` and
+  `breakouts/` scratch space, the desktop caches, and `install-id`: the cluster
+  API keeps its own id, which is what its runtimes check.
+
+Steps:
+
+1. **Stop the app** (quit the desktop app, stop `pnpm dev`). Wait for running
+   turns to finish first: uncommitted worktree changes do not move, and the
+   dry run lists any worktree that has them.
+2. **Back up** `cp -Rp .data/pgdata .data/pgdata.pre-cluster`.
+3. **Prepare the target.** Create the role and database (step 2 of *Deploy*).
+   The shared Postgres is only on the `shared` overlay network. Reach it from
+   the Mac through a relay on the manager, bound to the manager's loopback, and
+   an SSH tunnel:
+   ```sh
+   ssh <manager> docker run --rm -d --name autopilot-pg-relay --network shared \
+     -p 127.0.0.1:55432:5432 alpine/socat tcp-listen:5432,fork,reuseaddr tcp-connect:db:5432
+   ssh -N -L 55432:127.0.0.1:55432 <manager>     # leave running during the export
+   ```
+   This needs `shared` to be attachable; if it is not, publish a port for the
+   duration instead (`docker service update --publish-add 55432:5432 postgres_db`,
+   and `--publish-rm 55432` afterwards). Stop the relay when done
+   (`ssh <manager> docker stop autopilot-pg-relay`). Below, `$TARGET` is
+   `postgres://autopilot:<db password>@127.0.0.1:55432/autopilot`.
+4. **Dry run** and read the report (tables and counts, rewrites, flagged paths,
+   file set, target emptiness):
+   ```sh
+   pnpm --filter @autopilot/api db:export-to-postgres --dry-run --to "$TARGET"
+   ```
+   `--from` defaults to `DATA_DIR`, else `<repo>/.data`. If the report warns
+   that `repos.mirror_path` is outside the data directory, the install was moved
+   once; pass the old location with `--source-prefix`.
+5. **Export:**
+   ```sh
+   pnpm --filter @autopilot/api db:export-to-postgres --to "$TARGET" --files-out ~/autopilot-data.tgz
+   ```
+6. **Load the files** into the `autopilot_data` volume on the node labelled
+   `autopilot=true` (the volume is local to that node, which need not be
+   manager-01). With the stack not yet deployed, or its API and worker scaled to
+   0:
+   ```sh
+   scp ~/autopilot-data.tgz <autopilot node>:/tmp/
+   ssh <autopilot node>
+   docker volume create autopilot_autopilot_data   # no-op if the stack created it
+   docker run --rm -v autopilot_autopilot_data:/data -v /tmp/autopilot-data.tgz:/in.tgz:ro alpine \
+     sh -c 'tar xzf /in.tgz -C /data && chown -R 1000:1000 /data/attachments /data/repos /data/seed'
+   ```
+   The images run as `node` (uid 1000).
+7. **Deploy** the stack (or scale the services back to 1).
+8. **Verify:** the API logs `reconciled N workstream projection(s)` with the
+   Mac's workstream count, `/api/snapshot` lists the same projects and
+   workstreams, an attachment and a run diff open in the workbench, and
+   `select max(seq) from events` matches the export report. Keep the Mac's
+   `pgdata` backup until you have used the cluster for a while.
+
 ## Connect from a Mac
 
 | Goal | Command |
@@ -254,6 +343,7 @@ update by pushing a new image and redeploying.
   on the labelled node.
 - **Rotate a token:** change it in Portainer and redeploy. A new API token signs
   out every browser; a new worker token must also be given to every worker.
+- **Move a Mac install here:** see *Move an existing install to the cluster*.
 - **Idle connections:** Cloudflare drops idle streams after about 100 s. The
   workbench's event stream and a remote worker reconnect on their own and
   resume from their cursor.
