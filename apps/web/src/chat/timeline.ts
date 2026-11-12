@@ -1,4 +1,4 @@
-import type { StoredEvent } from "@autopilot/contracts";
+import type { ChatEntry, StoredEvent } from "@autopilot/contracts";
 
 /*
  * Small presentation helpers for chat timelines. Grouping and ordering live in
@@ -32,4 +32,10 @@ export function taskPromptText(payload: Record<string, any>): string {
 
 export function countLabel(count: number): string {
   return `${count} action${count === 1 ? "" : "s"}`;
+}
+
+/** What a row costs to render, roughly: the text it turns into Markdown or a card body. */
+export function entryTextWeight(entry: ChatEntry): number {
+  const body = (entry.widget?.data as { body?: unknown } | undefined)?.body;
+  return (entry.text?.length ?? 0) + (typeof body === "string" ? body.length : 0);
 }

@@ -77,6 +77,7 @@ Overlays dim the app with `rgba(5, 6, 8, 0.62)` and a 2px backdrop blur.
 - **Popover** (`.update-panel`): anchored above its status-bar trigger,
   right-aligned, 340px.
 - **Banner** (`.banner`): inline error (red tint) or `.neutral` notice. The outcome of a detail pane's primary action (error or confirmation) sits in the fixed header (`.detail-head-banner`), never in the scrolling body where it can land off-screen.
+- **Long errors** (`components/ErrorText.tsx`, `.error-text-block`): an error shows its first line (clipped at 280 characters); anything after it sits behind an underlined "Show details" toggle in an 11px mono `--bg` well capped at 240px that scrolls. The design banner and the transcript error note use it. An error already in a surface's banner is not repeated in its transcript: the failed run's note keeps only "The … run failed."
 - **Counts and chips**: pill counts (`.count`, `.count.attention`),
   outlined amber pill for stalls (`.stall-chip`), keycap (`.kbd`).
 - **Status bar** (`.statusbar`): 11px `--faint` text. Left: connection dot
@@ -141,6 +142,11 @@ Overlays dim the app with `rgba(5, 6, 8, 0.62)` and a 2px backdrop blur.
   calls, progress) is the same `.activity-group` line on every surface. The
   earlier-page control is the `.timeline-older` button everywhere ("Load
   earlier activity" on a workstream, "Earlier messages" in a conversation).
+  A transcript mounts only its newest rows: at most 600, and fewer once their
+  text passes 60,000 characters (never fewer than 6). Rows already loaded
+  above that window come back first, one chunk at a time ("Show N earlier",
+  or scrolling to the top, which keeps the reader's place); only then is an
+  older page fetched, and it is revealed in chunks the same way.
   Every transcript follows the newest row only while the reader is within 48px
   of the bottom; sending in a PM or breakout chat jumps back to the newest row.
   Another tab of the surface (Changes, Decisions, History…) replaces the

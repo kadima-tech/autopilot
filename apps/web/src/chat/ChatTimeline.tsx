@@ -14,6 +14,8 @@ export interface ChatTimelineProps {
   emptyState?: ReactNode;
   /** Loaded entries older than the window. */
   hiddenCount: number;
+  /** How many of them the next reveal shows; defaults to one step. */
+  revealCount?: number;
   hasOlder: boolean;
   loadingOlder: boolean;
   onRevealEarlier: () => void;
@@ -41,6 +43,7 @@ export function ChatTimeline({
   entries,
   emptyState,
   hiddenCount,
+  revealCount = Math.min(ACTIVITY_WINDOW_STEP, hiddenCount),
   hasOlder,
   loadingOlder,
   onRevealEarlier,
@@ -55,6 +58,7 @@ export function ChatTimeline({
       {(hiddenCount > 0 || hasOlder || loadingOlder) && (
         <EarlierButton
           hiddenCount={hiddenCount}
+          revealCount={revealCount}
           loadingOlder={loadingOlder}
           labels={OLDER_LABELS[surface === "workstream" ? "workstream" : "messages"]}
           onClick={onRevealEarlier}
@@ -82,11 +86,13 @@ export function ChatTimeline({
 
 function EarlierButton({
   hiddenCount,
+  revealCount,
   loadingOlder,
   labels,
   onClick,
 }: {
   hiddenCount: number;
+  revealCount: number;
   loadingOlder: boolean;
   labels: { load: string; loading: string; title: string };
   onClick: () => void;
@@ -99,7 +105,7 @@ function EarlierButton({
       title={hiddenCount > 0 ? "Render the next older part of this transcript" : labels.title}
     >
       {hiddenCount > 0
-        ? `Show ${Math.min(ACTIVITY_WINDOW_STEP, hiddenCount)} earlier`
+        ? `Show ${revealCount} earlier`
         : loadingOlder
           ? labels.loading
           : labels.load}
