@@ -8,8 +8,9 @@
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme, UI_FONT};
 use autopilot_ui::{
-    harness, markdown, mono, Banner, Button, Collapsible, Count, CountTone, DotTone, EmptyNote,
-    Keycap, Panel, Pill, Segmented, SelectableList, StatusDot, Surface, Tabs, Tag, TextInput,
+    harness, markdown, mono, Banner, Button, Checkbox, Chip, Collapsible, Count, CountTone,
+    DotTone, EmptyNote, Field, Keycap, Panel, Pill, Segmented, Select, SelectableList, StageBadge,
+    StatusDot, Surface, Tabs, Tag, TextInput,
 };
 use gpui::{
     div, prelude::*, px, size, AnyElement, App, Application, Bounds, Context, Entity, FocusHandle,
@@ -50,6 +51,9 @@ See [the docs](https://example.com/docs).";
 struct Gallery {
     tab: usize,
     segment: usize,
+    checked: bool,
+    chip: usize,
+    choice: Option<usize>,
     open: [bool; 2],
     selected: Option<usize>,
     list_focus: FocusHandle,
@@ -66,6 +70,9 @@ impl Gallery {
         Self {
             tab: 0,
             segment: 1,
+            checked: true,
+            chip: 0,
+            choice: None,
             open: [true, false],
             selected: Some(1),
             list_focus: cx.focus_handle(),
@@ -179,6 +186,60 @@ impl Render for Gallery {
                 .into_any_element(),
         ]);
 
+        let stages = ["concept", "active", "maintenance", "archived"];
+        let forms = section("Chips, stage badges and form controls").children([
+            row()
+                .children(stages.iter().map(|stage| StageBadge::new(*stage, *stage)))
+                .into_any_element(),
+            row()
+                .children(
+                    ["All", "Concept", "Active"]
+                        .iter()
+                        .enumerate()
+                        .map(|(ix, label)| {
+                            let mut chip = Chip::new(*label).count(ix + 1).active(self.chip == ix);
+                            if ix > 0 {
+                                chip = chip.dot(theme().stage(stages[ix - 1]).dot);
+                            }
+                            chip.on_click(
+                                ("chip", ix),
+                                cx.listener(move |this, _, _, cx| {
+                                    this.chip = ix;
+                                    cx.notify();
+                                }),
+                            )
+                        }),
+                )
+                .child(Chip::new("repositories").figure("12"))
+                .child(Chip::new("checkout-web").small())
+                .child(Chip::new("No repositories").small().quiet().dashed())
+                .into_any_element(),
+            row()
+                .child(
+                    Checkbox::new("check", "Only projects I'm actively working on")
+                        .checked(self.checked)
+                        .on_toggle(cx.listener(|this, on: &bool, _, cx| {
+                            this.checked = *on;
+                            cx.notify();
+                        })),
+                )
+                .child(Checkbox::new("check-off", "Disabled").disabled(true))
+                .into_any_element(),
+            Field::new(
+                "Stage",
+                Select::new("stage")
+                    .options(["Concept", "Planning", "Active"])
+                    .selected(self.choice)
+                    .placeholder("Choose a stage…")
+                    .on_select(cx.listener(|this, ix: &usize, _, cx| {
+                        this.choice = Some(*ix);
+                        cx.notify();
+                    })),
+            )
+            .hint("Stage describes the project itself.")
+            .into_any_element(),
+        ]);
+
         let notices = section("Banners and empty notes").children([
             Banner::error("The control plane refused the merge: the branch has conflicts.")
                 .into_any_element(),
@@ -273,6 +334,7 @@ impl Render for Gallery {
             .child(buttons)
             .child(labels)
             .child(choices)
+            .child(forms)
             .child(notices)
             .child(fields)
             .child(prose);

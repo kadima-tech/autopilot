@@ -10,9 +10,11 @@
 //! - [`theme`]: colours, radii and the type scale; the only place a colour
 //!   literal lives. Built on `autopilot_shared::theme`.
 //! - Controls: [`Button`], [`Tabs`], [`Segmented`], [`Collapsible`],
-//!   [`SelectableList`], [`TextInput`].
+//!   [`SelectableList`], [`TextInput`], [`Select`], [`Checkbox`], [`Chip`].
 //! - Display: [`Pill`], [`Tag`], [`Count`], [`Keycap`], [`StatusDot`],
-//!   [`mono`], [`Banner`], [`EmptyNote`], [`Panel`], [`markdown`].
+//!   [`StageBadge`], [`mono`], [`Banner`], [`EmptyNote`], [`Panel`],
+//!   [`markdown`].
+//! - Layout: [`Dialog`] (a modal over the window) and [`Field`].
 //! - [`harness`]: window capture and synthetic input for end-to-end checks.
 //!
 //! Call [`init`] once at startup to register key bindings, and
@@ -21,14 +23,18 @@
 pub mod badge;
 pub mod banner;
 pub mod button;
+pub mod chip;
 pub mod choice;
 pub mod collapsible;
+pub mod dialog;
 pub mod empty_note;
 pub mod events;
+pub mod form;
 pub mod harness;
 pub mod list;
 pub mod markdown;
 pub mod panel;
+pub mod select;
 pub mod status_dot;
 pub mod text_input;
 pub mod theme;
@@ -36,11 +42,15 @@ pub mod theme;
 pub use badge::{mono, Count, CountTone, Keycap, Mono, Pill, Tag};
 pub use banner::{Banner, BannerKind};
 pub use button::{pending_label, Button, ButtonVariant};
+pub use chip::{Chip, ChipSize, StageBadge};
 pub use choice::{ChoiceBuilder, Segmented, Tabs};
 pub use collapsible::Collapsible;
+pub use dialog::Dialog;
 pub use empty_note::EmptyNote;
+pub use form::{hint_text, section_title, Checkbox, Field};
 pub use list::SelectableList;
 pub use panel::{Panel, Surface};
+pub use select::Select;
 pub use status_dot::{DotTone, StatusDot};
 pub use text_input::{InputEvent, TextInput};
 pub use theme::{color, theme, Theme};
