@@ -586,6 +586,20 @@ export const EventPayloads = {
   }),
   "routing.decided": z.object({
     taskId: Id,
+    /**
+     * The model-specific reason: a Jev sentence, "requested model", the
+     * project policy's detail, or the fallback explanation. `reasons` keeps
+     * the harness-level and policy reasons too.
+     */
+    modelReason: z.string().default(""),
+    /** How the model was decided, for attribution in the timeline and UI. */
+    mode: z.enum(["explicit", "project", "policy", "inherited", "auto", "off", "fallback"]).optional(),
+    routedBy: z.enum(["explicit", "project", "jev", "off", "fallback", "default"]).optional(),
+    /** True when Jev could not supply a usable model and the default was used. */
+    fallback: z.boolean().default(false),
+    fallbackReason: z.string().nullable().default(null),
+    /** Jev's confidence in the chosen model, when it answered. */
+    confidence: z.number().min(0).max(1).nullable().default(null),
     adapter: z.string(),
     model: z.string(),
     policy: z.string(),
@@ -1293,6 +1307,17 @@ export const CommandPayloads = {
   "project.integration.delete": z.object({
     projectId: Id,
     integrationId: Id,
+  }),
+  /**
+   * Save this project's model-routing switch and/or its Jev credential.
+   *
+   * The Jev key is written to the project credential store and never
+   * returned. `null` (or an empty string) revokes it.
+   */
+  "project.routing.save": z.object({
+    projectId: Id,
+    autoRouteModels: z.boolean().optional(),
+    jevApiKey: z.string().max(512).nullable().optional(),
   }),
   /** Run one integration, or every enabled integration on the project. */
   "project.integration.sync": z.object({
@@ -2138,6 +2163,31 @@ export interface ProjectHarnessPolicy {
   defaultHarness: string | null;
   harnessAccounts: Record<string, string>;
   harnessModels: Record<string, string>;
+  /**
+   * Ask Jev to choose the model when the task has no explicit or saved model.
+   *
+   * Routing is the default for unset models. A project can opt out with
+   * `autoRouteModels: false`; its saved `harnessModels` choices are kept.
+   */
+  autoRouteModels: boolean;
+}
+
+/**
+ * How this project's model routing is configured, for the UI and the routing
+ * record. The Jev API key itself is never part of this view.
+ */
+export interface ProjectRoutingView {
+  autoRouteModels: boolean;
+  jev: {
+    configured: boolean;
+    source: "project" | "environment" | null;
+    /** The decision model requested from Jev. */
+    model: string;
+    /** Documented production endpoint, possibly overridden by JEV_API_URL. */
+    endpoint: string;
+    /** The router's hard budget; a slower Jev call falls back. */
+    timeoutMs: number;
+  };
 }
 
 function projectConfiguration(configuration: unknown): Record<string, unknown> {
@@ -2201,6 +2251,9 @@ export function projectHarnessPolicy(configuration: unknown): ProjectHarnessPoli
     defaultHarness: typeof rawDefault === "string" && rawDefault.trim() ? rawDefault.trim() : null,
     harnessAccounts: stringMap(rawAccounts),
     harnessModels: stringMap(rawModels),
+    // Routing is on unless the project explicitly turned it off. An absent
+    // key is not the same as "use the harness default", so the default is true.
+    autoRouteModels: config.autoRouteModels !== false && config.autoRoute !== false,
   };
 }
 
@@ -2281,6 +2334,11 @@ export interface ProjectView {
    * have a home that is not an arbitrary repository row.
    */
   configuration?: Record<string, unknown>;
+  /**
+   * Automatic model routing for this project: the switch and whether a Jev
+   * credential is available. The key itself never appears here.
+   */
+  routing?: ProjectRoutingView;
   /**
    * Tracker connections that belong to this project. They are project-scoped
    * because two projects commonly point at different Linear teams.

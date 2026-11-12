@@ -171,7 +171,36 @@ fn line(row: &ChatEventRow) -> String {
             )
         }
         "task.created" => format!("Task created · {} risk", t("risk")),
-        "routing.decided" => format!("Routed to {} / {}", t("adapter"), t("model")),
+        "routing.decided" => {
+            let reasons = row
+                .payload
+                .get("reasons")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .filter(|reason| !reason.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" · ")
+                })
+                .unwrap_or_default();
+            let mut reason = t("modelReason");
+            if reason.is_empty() {
+                reason = reasons;
+            }
+            let fallback = if matches!(row.payload.get("fallback"), Some(Value::Bool(true))) {
+                " · fallback"
+            } else {
+                ""
+            };
+            let reason = if reason.is_empty() {
+                String::new()
+            } else {
+                format!(" — {reason}")
+            };
+            format!("Routed to {} / {}{reason}{fallback}", t("adapter"), t("model"))
+        }
         "run.queued" => format!("Run queued (attempt {})", t("attempt")),
         "run.leased" => format!("Leased to {} · epoch {}", t("runtimeId"), t("epoch")),
         "run.started" => "Run started".to_owned(),

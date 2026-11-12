@@ -217,7 +217,12 @@ export async function listProjectIntegrationViews(
   driverFor: (provider: string) => ProjectIntegrationDriver | undefined,
 ): Promise<ProjectIntegrationView[]> {
   const rows = await loadProjectIntegrationRows(db, projectId);
-  return rows.map((row) => mapProjectIntegrationView(row, driverFor(String(row.provider))));
+  // A Jev credential is project-scoped like an integration but is not a
+  // tracker. It is read by the routing module and exposed only as
+  // `ProjectView.routing`, never as a connection in this list.
+  return rows
+    .filter((row) => String(row.provider) !== "jev")
+    .map((row) => mapProjectIntegrationView(row, driverFor(String(row.provider))));
 }
 
 export interface SaveIntegrationInput {

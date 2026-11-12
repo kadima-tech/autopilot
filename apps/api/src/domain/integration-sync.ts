@@ -42,12 +42,12 @@ export async function syncProjectIntegrations(
   const rows = options.integrationId
     ? await db.rows<Row>(
         `select id, provider from project_integrations
-          where id = $1 and project_id = $2`,
+          where id = $1 and project_id = $2 and provider <> 'jev'`,
         [options.integrationId, projectId],
       )
     : await db.rows<Row>(
         `select id, provider from project_integrations
-          where project_id = $1 and enabled = true
+          where project_id = $1 and enabled = true and provider <> 'jev'
           order by created_at asc`,
         [projectId],
       );

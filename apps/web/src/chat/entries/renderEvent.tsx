@@ -85,14 +85,23 @@ export function systemLine(type: string, p: Record<string, any>) {
           </span>
         </SystemNote>
       );
-    case "routing.decided":
+    case "routing.decided": {
+      const reason =
+        typeof p.modelReason === "string" && p.modelReason
+          ? p.modelReason
+          : Array.isArray(p.reasons)
+            ? p.reasons.filter((item): item is string => typeof item === "string" && Boolean(item)).join(" · ")
+            : "";
       return (
         <SystemNote>
           <span>
             Routed to <span className="mono">{p.adapter}</span> / <span className="mono">{p.model}</span>
+            {reason ? <span style={{ color: "var(--faint)" }}> — {reason}</span> : null}
+            {p.fallback === true ? <span style={{ color: "var(--warning, var(--faint))" }}> · fallback</span> : null}
           </span>
         </SystemNote>
       );
+    }
     case "run.queued":
       return (
         <SystemNote>

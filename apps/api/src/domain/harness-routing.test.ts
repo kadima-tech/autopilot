@@ -31,7 +31,7 @@ function serviceWithRuntimes(runtimes: unknown[]): CommandService {
   return new CommandService(db, {} as EventStore, {} as RepoManager, {} as AppUpdater);
 }
 
-function choose(
+async function choose(
   service: CommandService,
   requestedAdapter: string | undefined,
   policy: Partial<ProjectHarnessPolicy>,
@@ -44,13 +44,17 @@ function choose(
       policy?: ProjectHarnessPolicy,
     ): Promise<Route>;
   };
-  return privateService.chooseRouting(requestedAdapter, requestedModel, {
+  const resolved = await privateService.chooseRouting(requestedAdapter, requestedModel, {
     allowedHarnesses: null,
     defaultHarness: null,
     harnessAccounts: {},
     harnessModels: {},
+    autoRouteModels: true,
     ...policy,
   });
+  return "error" in resolved
+    ? resolved
+    : { adapter: resolved.adapter, model: resolved.model ?? "", reason: resolved.reason };
 }
 
 function runtimeWithModels(adapter: string, models: string[]) {
@@ -81,6 +85,7 @@ const unrestricted: ProjectHarnessPolicy = {
   defaultHarness: null,
   harnessAccounts: {},
   harnessModels: {},
+  autoRouteModels: true,
 };
 
 test("auto-routing only considers harnesses assigned to the project", async () => {

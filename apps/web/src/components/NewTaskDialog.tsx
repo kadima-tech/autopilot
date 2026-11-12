@@ -1,6 +1,5 @@
 import { useState } from "react";
 import {
-  HARNESS_DEFAULT_MODEL,
   emptyHarnessModelCatalog,
   projectHarnessAccount,
   projectHarnessModel,
@@ -113,10 +112,13 @@ export function NewTaskDialog({
   // Model selection is only meaningful for a concrete harness. `auto` routes
   // after this dialog closes, and scripted is the deterministic test double.
   const modelSelectionKey = `model:${profileKey}`;
+  // An unset model stays unset: routing asks Jev for one from the live list.
+  // Forcing the harness-default sentinel here would make automatic routing
+  // unreachable for a concrete harness.
   const projectModel =
     selectedHarness === AUTO || selectedHarness === "scripted"
       ? ""
-      : (projectHarnessModel(harnessPolicy, selectedHarness) ?? HARNESS_DEFAULT_MODEL);
+      : (projectHarnessModel(harnessPolicy, selectedHarness) ?? "");
   const selectedModel = modelSelections[modelSelectionKey] ?? projectModel;
   const modelCatalog =
     selectedHarness === AUTO || selectedHarness === "scripted"
@@ -291,11 +293,19 @@ export function NewTaskDialog({
                 value={selectedModel}
                 label="Model"
                 disabled={busy}
+                notSetLabel="Auto — let routing choose a model"
                 onChange={(next) =>
                   setModelSelections((previous) => ({ ...previous, [modelSelectionKey]: next }))
                 }
                 onRefresh={() => store.refreshHarnessModels(selectedHarness)}
               />
+              {!selectedModel ? (
+                <p className="hint">
+                  No model chosen. When the task starts, Jev picks one from this harness&apos;s live
+                  list; if Jev is unavailable, Autopilot records the fallback and uses the harness
+                  default.
+                </p>
+              ) : null}
             </div>
           )}
 

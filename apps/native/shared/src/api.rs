@@ -54,6 +54,9 @@ pub struct Project {
     /// Free-form project settings; the harness policy lives here.
     #[serde(deserialize_with = "de::object")]
     pub configuration: Map<String, Value>,
+    /// Automatic model routing and whether a Jev credential is available.
+    #[serde(deserialize_with = "de::opt")]
+    pub routing: Option<ProjectRouting>,
     #[serde(deserialize_with = "de::vec")]
     pub integrations: Vec<ProjectIntegration>,
     #[serde(deserialize_with = "de::number")]
@@ -85,6 +88,31 @@ impl Project {
             .iter()
             .find(|integration| integration.provider == provider)
     }
+}
+
+/// `ProjectView.routing`: the switch and the credential state, never the key.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProjectRouting {
+    #[serde(deserialize_with = "de::flag")]
+    pub auto_route_models: bool,
+    pub jev: JevRouting,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct JevRouting {
+    #[serde(deserialize_with = "de::flag")]
+    pub configured: bool,
+    /// `project`, `environment` or absent.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub source: Option<String>,
+    #[serde(deserialize_with = "de::string")]
+    pub model: String,
+    #[serde(deserialize_with = "de::string")]
+    pub endpoint: String,
+    #[serde(deserialize_with = "de::number")]
+    pub timeout_ms: i64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

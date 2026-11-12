@@ -4,15 +4,18 @@ import {
   createDesignGroundingCollector,
   type DesignGroundingCollector,
 } from "./design-grounding";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
+  HARNESS_DEFAULT_MODEL,
   MAX_PROJECT_NOTE_BODY,
   MAX_PROJECT_NOTE_TITLE,
   MAX_RUN_IMAGES,
   PlanningSettingsSchema,
   changeRequestNumber,
   changeRequestReadiness,
+  emptyHarnessModelCatalog,
   projectHarnessAccount,
   projectHarnessPolicy,
   refinementTicketObjective,
@@ -56,12 +59,20 @@ import {
   resolveHarness,
   resolveHarnessAccount,
   type HarnessRequest,
-  type HarnessResolutionResult,
+  type HarnessResolution,
 } from "./chat/harness-resolver";
 import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { resolvePolicyRoute } from "./routing";
 import type { ChatEngine } from "./chat/engine";
 import { newId } from "./ids";
+import {
+  chooseModelWithJev,
+  loadJevCredential,
+  projectRoutingView,
+  saveJevApiKey,
+  type JevDeps,
+} from "./jev-routing";
+import { validateModelChoice } from "./model-selection";
 import { decideIntegration } from "./integration";
 import {
   advanceProjectTaskForDelivery,
@@ -128,6 +139,45 @@ interface ProjectTaskStartOutcome {
   requiresApproval?: boolean;
 }
 
+export type ModelRoutingMode = "explicit" | "project" | "policy" | "inherited" | "auto" | "off" | "fallback";
+
+/**
+ * The prompt/task context follows one createTask call through its async
+ * chain. Main's routing call site does not pass a context argument, so the
+ * store lets Jev see the prompt without threading it through every signature.
+ */
+const routingContext = new AsyncLocalStorage<ModelRoutingContext>();
+export type ModelRoutingSource = "explicit" | "project" | "jev" | "off" | "fallback" | "default";
+
+/** Why a run got the model it did, for the task row, event and UI. */
+export interface ModelRoutingAttribution {
+  modelReason: string;
+  mode: ModelRoutingMode;
+  routedBy: ModelRoutingSource;
+  fallback: boolean;
+  fallbackReason: string | null;
+  confidence: number | null;
+  notice?: string;
+}
+
+export interface RoutingDecision extends ModelRoutingAttribution {
+  adapter: string;
+  model: string;
+  reason: string;
+}
+
+export type RoutingResult = RoutingDecision | { error: string };
+
+/** The prompt/task context a router may use; it never contains credentials. */
+export interface ModelRoutingContext {
+  projectId?: string;
+  harnessName?: string;
+  title?: string;
+  objective?: string;
+  prompt?: string;
+  risk?: string;
+}
+
 function workerCapMessage(active: number, maxWorkers: number): string {
   return (
     `Project worker limit reached (${active} of ${maxWorkers} active). ` +
@@ -187,6 +237,8 @@ export class CommandService {
 
   private hub: RuntimeSink | null = null;
   private designExecution: DesignStageExecution = {};
+  /** Transport/env overrides for the Jev client; tests inject a fake fetch. */
+  private routingDeps: JevDeps = {};
   /**
    * Worker starts are serialized per control plane.
    *
@@ -198,6 +250,9 @@ export class CommandService {
   private boardStartQueue: Promise<void> = Promise.resolve();
 
   attachDesignExecution(execution: DesignStageExecution) { this.designExecution = { ...this.designExecution, ...execution }; }
+
+  /** Inject a fake Jev transport/env in tests; production keeps the defaults. */
+  attachModelRouting(deps: JevDeps) { this.routingDeps = { ...deps }; }
 
   /**
    * The design execution carries both the queue and the current-product
@@ -481,6 +536,8 @@ export class CommandService {
         }
         case "project.integration.sync":
           return await this.syncProjectIntegrations(input.payload);
+        case "project.routing.save":
+          return await this.saveProjectRouting(input.payload);
         case "project.importConductor":
           return await this.importConductorProjects(input.payload);
         case "project.syncConductor":
@@ -841,23 +898,167 @@ export class CommandService {
       defaultHarness: null,
       harnessAccounts: {},
       harnessModels: {},
+      autoRouteModels: true,
     },
-  ): Promise<{ adapter: string; model: string; reason: string } | { error: string }> {
-    const resolved = await this.routeTurn({ adapter: requestedAdapter, model: requestedModel }, policy);
-    if ("error" in resolved) return resolved;
-    return { adapter: resolved.adapter, model: resolved.model ?? "", reason: resolved.reason };
+    context: ModelRoutingContext = {},
+  ): Promise<RoutingResult> {
+    const effective = context.projectId || context.prompt ? context : (routingContext.getStore() ?? context);
+    return this.routeTurn({ adapter: requestedAdapter, model: requestedModel }, policy, effective);
   }
 
-  private async routeTurn(request: HarnessRequest, policy: ProjectHarnessPolicy): Promise<HarnessResolutionResult> {
+  private async routeTurn(
+    request: HarnessRequest,
+    policy: ProjectHarnessPolicy,
+    context: ModelRoutingContext = {},
+  ): Promise<RoutingResult> {
     const runtimes = await this.db.rows<Row>(
       `select name, capabilities from runtimes where status = 'online' order by last_seen desc`,
     );
-    return resolveHarness(
+    const resolved = resolveHarness(
       withFallbackOrder(HARNESS_SPECS.workstream, await loadHarnessFallbackOrder(this.db)),
       policy,
       request,
       harnessAvailability(runtimes),
     );
+    if ("error" in resolved) return resolved;
+    return this.applyModelRouting(resolved, policy, context);
+  }
+
+  /**
+   * Automatic model routing happens after the harness is chosen, because the
+   * candidates are that harness's live models. Explicit, saved and inherited
+   * models are never replaced. When Jev cannot produce a usable model within
+   * its budget the run still starts, and the decision records the fallback.
+   */
+  private async applyModelRouting(
+    resolved: HarnessResolution,
+    policy: ProjectHarnessPolicy,
+    context: ModelRoutingContext,
+  ): Promise<RoutingDecision> {
+    const adapter = resolved.adapter;
+    const via = (attribution: ModelRoutingAttribution): RoutingDecision => ({
+      adapter,
+      model: resolved.model ?? "",
+      reason: resolved.reason,
+      ...attribution,
+    });
+
+    if (adapter === "scripted") {
+      return via({
+        modelReason: "the scripted adapter is deterministic and does not use a model",
+        mode: resolved.modelSource === "request" ? "explicit" : "off",
+        routedBy: resolved.modelSource === "request" ? "explicit" : "default",
+        fallback: false,
+        fallbackReason: null,
+        confidence: null,
+        notice: resolved.notice,
+      });
+    }
+
+    if (resolved.modelSource !== "default") {
+      const inherited = resolved.modelSource === "inherited";
+      return via({
+        modelReason:
+          resolved.modelSource === "request"
+            ? "requested model"
+            : inherited
+              ? "inherited from the previous turn"
+              : "model saved for this project",
+        mode:
+          resolved.modelSource === "request"
+            ? "explicit"
+            : inherited
+              ? "inherited"
+              : "project",
+        routedBy: resolved.modelSource === "request" ? "explicit" : "project",
+        fallback: false,
+        fallbackReason: null,
+        confidence: null,
+        notice: resolved.notice,
+      });
+    }
+
+    if (!policy.autoRouteModels) {
+      return via({
+        modelReason: "automatic model routing is off for this project; using the harness default",
+        mode: "off",
+        routedBy: "off",
+        fallback: false,
+        fallbackReason: null,
+        confidence: null,
+        notice: resolved.notice,
+      });
+    }
+
+    const catalog = resolved.catalog ?? emptyHarnessModelCatalog(
+      `No live model list has been reported for "${adapter}".`,
+    );
+    const credential = await loadJevCredential(
+      this.db,
+      context.projectId ?? "",
+      this.routingDeps.env ?? process.env,
+    );
+    const choice = await chooseModelWithJev(
+      {
+        credential,
+        adapter,
+        harnessName: context.harnessName ?? adapter,
+        title: context.title,
+        objective: context.objective,
+        prompt: context.prompt,
+        risk: context.risk,
+        models: catalog.models,
+        stale: catalog.stale,
+      },
+      this.routingDeps,
+    );
+
+    if (choice.ok) {
+      const validation = validateModelChoice(adapter, choice.model, catalog);
+      if (validation.ok && validation.choice) {
+        return {
+          adapter,
+          model: validation.choice.model,
+          reason: resolved.reason,
+          modelReason: choice.reason,
+          mode: "auto",
+          routedBy: "jev",
+          fallback: false,
+          fallbackReason: null,
+          confidence: choice.confidence,
+          notice: resolved.notice,
+        };
+      }
+      const fallbackReason = `Jev chose a model ${adapter} does not currently support; using the harness default.`;
+      return {
+        ...via({
+          modelReason: fallbackReason,
+          mode: "fallback",
+          routedBy: "fallback",
+          fallback: true,
+          fallbackReason,
+          confidence: null,
+          notice: resolved.notice,
+        }),
+        model: resolved.model ?? `${adapter}/${HARNESS_DEFAULT_MODEL}`,
+      };
+    }
+
+    // A fallback must still be a model the harness can run. `resolved.model`
+    // is the app's harness-default resolution (reported default, then first
+    // live model, then the explicit harness-default sentinel).
+    return {
+      ...via({
+        modelReason: choice.reason,
+        mode: "fallback",
+        routedBy: "fallback",
+        fallback: true,
+        fallbackReason: choice.reason,
+        confidence: null,
+        notice: resolved.notice,
+      }),
+      model: resolved.model ?? `${adapter}/${HARNESS_DEFAULT_MODEL}`,
+    };
   }
 
   /**
@@ -916,6 +1117,16 @@ export class CommandService {
 
     const project = await this.db.one<Row>(`select * from projects where id = $1`, [projectId]);
     if (!project) return { ok: false, error: "Unknown project" };
+
+    // The prompt follows this createTask call through its async chain so Jev
+    // can decide the model without changing main's routing call signature.
+    routingContext.enterWith({
+      projectId,
+      title,
+      objective,
+      prompt: objective || title,
+      risk: String(payload.risk ?? "low"),
+    });
 
     // Project-level harness assignment is enforced here, not only in the
     // composer: an API caller cannot route a task to a harness the project did
@@ -1039,6 +1250,24 @@ export class CommandService {
       });
     }
 
+    // Add Jev/automatic-routing attribution without replacing main's policy
+    // record: a policy run and an automatic run both explain themselves.
+    const routingAttribution = {
+      modelReason: policyRoute
+        ? (policyRoute.reasons.at(-1) ?? "the project routing policy selected this model")
+        : routing.modelReason,
+      mode: policyRoute ? ("policy" as const) : routing.mode,
+      routedBy: policyRoute ? ("project" as const) : routing.routedBy,
+      fallback: policyRoute ? false : routing.fallback,
+      fallbackReason: policyRoute ? null : routing.fallbackReason,
+      confidence: policyRoute ? null : routing.confidence,
+    };
+    Object.assign(routingRecord, routingAttribution, {
+      reasons: policyRoute
+        ? routingRecord.reasons
+        : [...routingRecord.reasons, routing.modelReason].filter(Boolean),
+    });
+
     await this.db.tx(async (tx) => {
       await tx.rows(
         `insert into workstreams
@@ -1112,6 +1341,14 @@ export class CommandService {
         type: "routing.decided",
         payload: {
           taskId,
+          // Jev/automatic-routing attribution, kept alongside the policy
+          // fields below so one record explains a run from either path.
+          modelReason: routingAttribution.modelReason,
+          mode: routingAttribution.mode,
+          routedBy: routingAttribution.routedBy,
+          fallback: routingAttribution.fallback,
+          fallbackReason: routingAttribution.fallbackReason,
+          confidence: routingAttribution.confidence,
           adapter,
           model,
           policy: routingRecord.policy,
@@ -1141,7 +1378,10 @@ export class CommandService {
         }),
       );
     } else {
-      events.push({ type: "run.queued", payload: { runId, taskId, attempt: 1, adapter, model } });
+      events.push({
+        type: "run.queued",
+        payload: { runId, taskId, attempt: 1, adapter, model: model ?? "" },
+      });
     }
 
     await this.store.append(workstreamId, events, actorId);
@@ -1504,6 +1744,10 @@ export class CommandService {
     // allows it; otherwise it is routed like a new task and says why.
     const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [ws.project_id]);
     const policy = projectHarnessPolicy(parseJson(project?.configuration));
+    // A follow-up is still work on the same risky branch: inherit the gate so a
+    // steering message cannot turn a high-risk task into an ungated run.
+    const risk = previousTask?.risk ?? "low";
+    const requiresApproval = continuationRequiresApproval(previousTask);
     const routing = await this.routeTurn(
       {
         previous: {
@@ -1512,9 +1756,17 @@ export class CommandService {
         },
       },
       policy,
+      {
+        projectId: String(ws.project_id),
+        title: text.slice(0, 200),
+        objective: text,
+        prompt: text,
+        risk: String(risk),
+      },
     );
     if ("error" in routing) return { ok: false, error: routing.error };
-    const { adapter, model } = routing;
+    const { adapter } = routing;
+    const model = routing.model || null;
     // A follow-up keeps the previous turn's account; a re-routed one takes the project's account for its new harness.
     const account = await checkHarnessAccess(
       HARNESS_SPECS.workstream,
@@ -1526,10 +1778,6 @@ export class CommandService {
     const sandboxError = account.sandboxRequested ? await this.sandboxUnavailable() : null;
     if (sandboxError) return { ok: false, error: sandboxError };
     const { profileId } = account;
-    // A follow-up is still work on the same risky branch: inherit the gate so a
-    // steering message cannot turn a high-risk task into an ungated run.
-    const risk = previousTask?.risk ?? "low";
-    const requiresApproval = continuationRequiresApproval(previousTask);
     const label = text || `${attachments.length} attached image${attachments.length === 1 ? "" : "s"}`;
     const title = label.length > 70 ? `${label.slice(0, 67)}…` : label;
 
@@ -1548,7 +1796,16 @@ export class CommandService {
             adapter,
             model,
             policy: "continuation",
-            reasons: routing.notice ? ["follow-up message", routing.notice] : ["follow-up message"],
+            reasons: [
+              "follow-up message",
+              ...(routing.notice ? [routing.notice] : []),
+              routing.modelReason,
+            ].filter(Boolean),
+            mode: routing.mode,
+            routedBy: routing.routedBy,
+            fallback: routing.fallback,
+            fallbackReason: routing.fallbackReason,
+            confidence: routing.confidence,
           }),
         ],
       );
@@ -1582,6 +1839,27 @@ export class CommandService {
       {
         type: "task.created",
         payload: { taskId, title, objective: text, risk, requiresApproval, attachments: [] },
+      },
+      {
+        type: "routing.decided",
+        payload: {
+          taskId,
+          adapter,
+          model: model ?? "",
+          policy: "continuation",
+          reasons: [
+            "follow-up message",
+            ...(routing.notice ? [routing.notice] : []),
+            routing.modelReason,
+          ].filter(Boolean),
+          overridden: routing.mode === "explicit",
+          modelReason: routing.modelReason,
+          mode: routing.mode,
+          routedBy: routing.routedBy,
+          fallback: routing.fallback,
+          fallbackReason: routing.fallbackReason,
+          confidence: routing.confidence,
+        },
       },
     ];
     if (routing.notice) events.push({ type: "run.progress", payload: { runId, message: routing.notice } });
@@ -3769,6 +4047,42 @@ export class CommandService {
     return {
       ok: true,
       result: { project: await loadProjectView(this.db, String(payload.projectId)) },
+    };
+  }
+
+  /**
+   * Update the project's automatic model-routing switch and/or its Jev key.
+   *
+   * The key is write-only: it goes to the project credential store and this
+   * response only says whether a credential is now available. A `null` or
+   * empty key revokes it without touching saved model choices.
+   */
+  private async saveProjectRouting(payload: CommandPayload<"project.routing.save">): Promise<CommandResult> {
+    const projectId = String(payload.projectId);
+    const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [projectId]);
+    if (!project) return { ok: false, error: "Unknown project" };
+
+    let configuration = parseJson(project.configuration) as Record<string, unknown>;
+    if (typeof configuration !== "object" || Array.isArray(configuration)) configuration = {};
+    if (payload.autoRouteModels !== undefined) {
+      configuration = { ...configuration, autoRouteModels: payload.autoRouteModels };
+      await this.db.rows(
+        `update projects set configuration = $2::jsonb, updated_at = now() where id = $1`,
+        [projectId, JSON.stringify(configuration)],
+      );
+    }
+
+    if (payload.jevApiKey !== undefined) {
+      const saved = await saveJevApiKey(this.db, projectId, payload.jevApiKey);
+      if (!saved.ok) return saved;
+    }
+
+    this.projectsChanged();
+    return {
+      ok: true,
+      result: {
+        routing: await projectRoutingView(this.db, projectId, configuration, this.routingDeps),
+      },
     };
   }
 

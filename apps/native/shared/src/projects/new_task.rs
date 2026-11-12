@@ -16,7 +16,7 @@ pub const AUTO: &str = "auto";
 pub const SCRIPTED: &str = "scripted";
 
 pub const TITLE_REQUIRED: &str = "A title is required.";
-pub const AUTO_HINT: &str = "Auto-routing chooses the harness when the task starts, so the model is chosen from that harness's live set at the same time.";
+pub const AUTO_HINT: &str = "Auto-routing chooses the harness when the task starts, then asks Jev to pick a model from that harness's live list. If Jev is unavailable, the harness default is used and the fallback is recorded.";
 pub const SCRIPTED_HINT: &str = "The scripted adapter is deterministic and does not use a model.";
 pub const NO_REPOSITORY: &str =
     "This project has no repository yet. Open its settings and add one before creating a task.";
@@ -264,12 +264,15 @@ impl TaskDraft {
             .flatten();
         let profile_key = format!("{}\u{0}{harness}", self.project_id);
         let concrete = harness != AUTO && harness != SCRIPTED;
+        // An unset project model stays unset so it can be routed (Jev first,
+        // then the harness default). Copying the default sentinel here would
+        // make every concrete-harness task bypass automatic routing.
         let project_model = if concrete {
             policy
                 .models
                 .get(&harness)
                 .and_then(|m| normalize_model(m, &harness))
-                .unwrap_or_else(|| HARNESS_DEFAULT_MODEL.to_owned())
+                .unwrap_or_default()
         } else {
             String::new()
         };
@@ -378,7 +381,7 @@ impl Resolved<'_> {
         if selected.is_empty() {
             options.push(ModelOption {
                 value: String::new(),
-                label: "No model chosen".to_owned(),
+                label: "Auto — let routing choose a model".to_owned(),
             });
         }
         if self.model_blocked().is_some() {
@@ -710,7 +713,7 @@ mod tests {
         let mut draft = TaskDraft::new(&projects, &fleet, Some("a"));
         draft.harness = "claude".into();
         let resolved = draft.resolve(&projects, &fleet);
-        assert_eq!(resolved.model, HARNESS_DEFAULT_MODEL);
+        assert_eq!(resolved.model, "", "an unset model stays unset for routing");
         assert_eq!(resolved.profile, "");
         draft.choose_model(&resolved, "opus");
         draft.choose_profile(&resolved.clone(), "work");
@@ -730,7 +733,7 @@ mod tests {
         let other = draft.resolve(&projects, &fleet);
         assert_eq!(
             (other.model.as_str(), other.profile.as_str()),
-            ("default", "")
+            ("", "")
         );
         assert!(other.needs_repository());
         assert!(other.repo.is_none());
@@ -829,8 +832,19 @@ mod tests {
             .unwrap();
         assert_eq!(payload["repoId"], "api");
         assert_eq!(payload["adapter"], "claude");
-        assert_eq!(payload["model"], "default");
+        assert!(
+            payload.get("model").is_none(),
+            "an unset model is omitted so routing can choose it"
+        );
         assert_eq!(payload["profileId"], "work");
+
+        // The explicit harness-default sentinel is a real choice and is sent.
+        draft.choose_model(&resolved, HARNESS_DEFAULT_MODEL);
+        let explicit_default = draft
+            .resolve(&projects, &fleet)
+            .payload("T", "", Risk::Low, &[])
+            .unwrap();
+        assert_eq!(explicit_default["model"], "default");
 
         draft.harness = SCRIPTED.into();
         let scripted = draft
