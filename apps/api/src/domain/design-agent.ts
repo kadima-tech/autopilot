@@ -1,7 +1,7 @@
 import path from "node:path";
-import { CHAT_AGENT_STREAM_TYPES, projectAllowsHarness, projectHarnessAccount, projectHarnessPolicy, type ChatStoredEvent, type ControlToWorker, type WorkerToControl, leaseChat } from "@autopilot/contracts";
+import { CHAT_AGENT_STREAM_TYPES, projectHarnessAccount, projectHarnessPolicy, type ChatStoredEvent, type ControlToWorker, type WorkerToControl, leaseChat } from "@autopilot/contracts";
 import type { Db } from "../db";
-import { resolveHarnessAccount } from "./chat/harness-resolver";
+import { checkHarnessAccess } from "./chat/harness-resolver";
 import { HARNESS_SPECS } from "./chat/specs";
 import { newId } from "./ids";
 import { ActiveTurns, DESIGN_TURN_COLUMNS, claimTurn, expiredTurns, fenceTurn, finishTurn, queuedTurns, runningTurns } from "./chat/turn-store";
@@ -56,10 +56,10 @@ export class DesignAgentService {
       try {
         const project = await this.db.one<Row>(`select configuration from projects where id=$1`, [job.project_id]);
         const policy = projectHarnessPolicy(object(project?.configuration));
-        if (!projectAllowsHarness(policy, job.harness)) throw new Error("This design harness is no longer allowed by the project.");
-        const account = await resolveHarnessAccount(
+        const account = await checkHarnessAccess(
           HARNESS_SPECS.design,
-          { adapter: job.harness, projectProfileId: projectHarnessAccount(policy, job.harness) },
+          policy,
+          { adapter: job.harness, profileId: projectHarnessAccount(policy, job.harness) },
           (id) => profilePayload(this.db, id),
         );
         if ("error" in account) throw new Error(account.error);
@@ -103,7 +103,7 @@ export class DesignAgentService {
         return;
       }
       const request = object(job.request) as DesignStageRequest;
-      const result = await runDesignStage(db, { reviewId: job.review_id, stage: job.stage, harness: job.harness, notes: job.notes }, {
+      const result = await runDesignStage(db, { reviewId: job.review_id, stage: job.stage, harness: job.harness, ...(request.model ? { model: request.model } : {}), notes: job.notes }, {
         artifact: msg.artifact ?? null, expectedVersion: request.expectedVersion,
       });
       if (!result.ok) {

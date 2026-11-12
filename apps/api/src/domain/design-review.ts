@@ -29,6 +29,7 @@ import {
   type DesignSkillPack,
   type DesignStage,
   type DesignVersionView,
+  projectHarnessAccount,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
@@ -51,7 +52,8 @@ import {
   setDesignTicketStatus,
 } from "./design-tickets";
 import { newId } from "./ids";
-import { harnessAvailability, resolveHarness } from "./chat/harness-resolver";
+import { checkHarnessAccess, harnessAvailability, resolveHarness } from "./chat/harness-resolver";
+import { profilePayload } from "./harness-profiles";
 import { DESIGN_TURN_COLUMNS } from "./chat/turn-store";
 import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { loadHarnessFallbackOrder } from "./app-settings";
@@ -139,7 +141,6 @@ async function runtimeHarnessState(db: Db): Promise<RuntimeHarnessState> {
         ? (String(harness.status) as "ready" | "missing" | "broken")
         : "missing";
       reported.set(adapter, { status, detail: String(harness.detail ?? "") });
-      if (status === "ready" && adapter !== "scripted") ready.add(adapter);
     }
   }
   return { ready, reported, catalogs: catalogsFromRuntimes(rows) };
@@ -164,10 +165,13 @@ export async function loadDesignCapabilities(db: Db, projectId: string): Promise
     const allowed = projectAllowsHarness(policy, adapter);
     const modes = isReady ? (DESIGN_ADAPTER_MODES[adapter] ?? []) : [];
     const needs = isReady ? (DESIGN_ADAPTER_NEEDS[adapter] ?? []) : [];
-    const status = isReady ? "ready" : reported?.status === "broken" ? "broken" : reported?.status === "ready" ? "ready" : "missing";
+    // Ready means an online runtime lists the adapter, as for every other chat surface.
+    const status = isReady ? "ready" : reported?.status === "broken" ? "broken" : "missing";
     let reason: string;
     if (!isReady && status === "broken") {
       reason = `Detected but unusable${reported?.detail ? `: ${reported.detail}` : ""}.`;
+    } else if (!isReady && reported?.status === "ready") {
+      reason = "Detected on a runtime, but no adapter drives it yet.";
     } else if (!isReady) {
       reason = "Not detected on an online runtime.";
     } else if (!allowed) {
@@ -1014,12 +1018,22 @@ export async function runDesignStage(
     harnessAvailability([]),
     () => qualified.map((harness) => ({ adapter: harness.adapter, name: harness.name, catalog: safeModelCatalog(harness.models) })),
   );
-  if ("error" in resolved) {
+  const block = async (error: string): Promise<DesignCommandResult> => {
     await db.rows(`update design_reviews set status = 'blocked', last_error = $2, updated_at = now() where id = $1`, [
       payload.reviewId,
-      resolved.error,
+      error,
     ]);
-    return { ok: false, error: resolved.error };
+    return { ok: false, error };
+  };
+  if ("error" in resolved) return block(resolved.error);
+  if (execution.artifact === undefined) {
+    const access = await checkHarnessAccess(
+      HARNESS_SPECS.design,
+      policy,
+      { adapter: resolved.adapter, profileId: projectHarnessAccount(policy, resolved.adapter) },
+      (profileId) => profilePayload(db, profileId),
+    );
+    if ("error" in access) return block(access.error);
   }
   const selectedModel = resolved.model;
 

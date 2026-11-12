@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { AgentToolAccess, ChatRef, EventInput } from "@autopilot/contracts";
-import { leaseChat, parseEvent } from "@autopilot/contracts";
+import { leaseChat, parseEvent, projectHarnessPolicy } from "@autopilot/contracts";
 import type { Db } from "../../../db";
 import { attachmentPayloads } from "../../attachments";
 import type { CommandService } from "../../commands";
@@ -11,6 +11,8 @@ import { StaleLeaseError } from "../../lease-fence";
 import { providerForRemote } from "../../providers";
 import type { RepoManager } from "../../repo-manager";
 import type { EventStore } from "../../store";
+import { checkHarnessAccess, OPENSHELL_UNAVAILABLE, openShellAvailable } from "../harness-resolver";
+import { HARNESS_SPECS } from "../specs";
 import type { EndedTurn, LeaseCompleteMessage, LeaseEventMessage, LeaseFence, LeaseGrant, TurnSource } from "../turn-source";
 
 type Row = Record<string, any>;
@@ -222,7 +224,30 @@ export class WorkstreamTurnSource implements TurnSource {
     return null;
   }
 
+  /**
+   * A queued run waited for a worker: its harness may have been unassigned or
+   * its account deleted since it was sent. Refuse it before touching the worktree.
+   */
+  private async assertStillRunnable(run: Row) {
+    const project = await this.db.one<Row>(
+      `select p.configuration from workstreams w join projects p on p.id = w.project_id where w.id = $1`,
+      [run.workstream_id],
+    );
+    const configuration = typeof project?.configuration === "string" ? JSON.parse(project.configuration) : project?.configuration;
+    const access = await checkHarnessAccess(
+      HARNESS_SPECS.workstream,
+      projectHarnessPolicy(configuration ?? {}),
+      { adapter: String(run.adapter), profileId: run.profile_id ? String(run.profile_id) : null },
+      (id) => profilePayload(this.db, id),
+    );
+    if ("error" in access) throw new Error(access.error);
+    if (access.sandboxRequested && !openShellAvailable(await this.db.rows<Row>(`select capabilities from runtimes where status = 'online'`))) {
+      throw new Error(OPENSHELL_UNAVAILABLE);
+    }
+  }
+
   private async grant(runtimeId: string, run: Row): Promise<LeaseGrant> {
+    await this.assertStillRunnable(run);
     const wsId = run.workstream_id;
     // Every run in a workstream works in that workstream's own worktree, on its
     // branch. Harnesses key their sessions by working directory — DSH refuses to

@@ -7,10 +7,11 @@ import { loadHarnessFallbackOrder, saveAppSettings } from "../app-settings";
 import type { AppUpdater } from "../app-update";
 import { CommandService } from "../commands";
 import { DesignAgentService } from "../design-agent";
-import { runDesignStage } from "../design-review";
+import { loadDesignCapabilities, runDesignStage } from "../design-review";
 import { PlanningService } from "../planning";
 import type { RepoManager } from "../repo-manager";
 import { EventStore } from "../store";
+import { WorkstreamTurnSource } from "./sources/workstream";
 import { DEFAULT_HARNESS_FALLBACK_ORDER } from "./specs";
 
 /**
@@ -222,8 +223,32 @@ test("workstream: model resolution", async () => {
     (await route([runtime], { harnessModels: { claude: "claude/nope" } })).error ?? "",
     /^The model saved for this project cannot be used: /,
   );
-  // Current behaviour: a requested model is only honoured with a requested adapter.
-  assert.equal((await route([runtime], {}, undefined, "claude/opus")).model, "claude/sonnet");
+  // A requested model without a requested harness applies to the resolved one
+  // (it used to be ignored, giving "claude/sonnet").
+  assert.equal((await route([runtime], {}, undefined, "claude/opus")).model, "claude/opus");
+  assert.equal((await route([runtime], { harnessModels: { claude: "claude/sonnet" } }, undefined, "claude/opus")).model, "claude/opus");
+  assert.match(
+    (await route([runtime], {}, undefined, "claude/nope")).error ?? "",
+    /^The requested model cannot be used: "nope" is not a model claude currently reports.*Choose a supported model in the harness settings\.$/,
+  );
+});
+
+test("every surface applies a requested model to the harness it resolves", async (t) => {
+  const runtime = caps(["claude"], { harnesses: [withCatalog("claude", ["sonnet", "opus"])] });
+  assert.deepEqual(await route([runtime], {}, undefined, "claude/opus"), {
+    adapter: "claude",
+    model: "claude/opus",
+    reason: "auto-routed to detected harness on runtime-1",
+  });
+  const planning = await planningFixture(t, {}, [runtime]);
+  assert.deepEqual(await planning.send({ model: "claude/opus" }), { adapter: "claude", model: "claude/opus" });
+  const design = await designFixture(t, {}, [runtime]);
+  assert.deepEqual(await design.enqueue({ model: "claude/opus" }), { harness: "claude", model: "claude/opus" });
+
+  // A model the resolved harness does not report fails in each surface's own wording.
+  assert.match((await route([runtime], {}, undefined, "claude/nope")).error ?? "", /^The requested model cannot be used: /);
+  assert.match((await planning.send({ model: "claude/nope" })).error ?? "", /^The chosen PM model cannot be used: /);
+  assert.match((await design.enqueue({ model: "claude/nope" })).error ?? "", /^"nope" is not a model claude currently reports/);
 });
 
 test("workstream: accounts and OpenShell on task creation", async (t) => {
@@ -318,7 +343,23 @@ test("workstream: follow-ups inherit the previous turn's harness", async (t) => 
   t.after(() => modelless.close());
   await seedProject(modelless, {}, [caps(["codex"])]);
   await seedWorkstream(modelless, null, { id: "c1", harness: "Codex", adapter: "codex" });
-  assert.deepEqual({ ...(await continueWorkstream(modelless)) }, { adapter: "codex", model: "codex/default" });
+  // No model is stored, so the harness uses its own default (it used to store "codex/default", which OpenCode rejects).
+  assert.deepEqual({ ...(await continueWorkstream(modelless)) }, { adapter: "codex", model: null });
+  await modelless.rows(`update runs set status = 'completed'`);
+  assert.deepEqual({ ...(await continueWorkstream(modelless)) }, { adapter: "codex", model: null });
+
+  // A legacy empty model is treated the same way.
+  const empty = await openMemoryDb();
+  t.after(() => empty.close());
+  await seedProject(empty, {}, [caps(["opencode"])]);
+  await seedWorkstream(empty, { adapter: "opencode", model: "" }, null);
+  assert.deepEqual({ ...(await continueWorkstream(empty)) }, { adapter: "opencode", model: null });
+  const source = new WorkstreamTurnSource(empty, new EventStore(empty), commandsFor(empty), {} as RepoManager, "http://127.0.0.1:0");
+  await empty.rows(`update workstreams set repo_id = null`);
+  const leased = await source.claimNext("rt_1", ["opencode"]);
+  assert.equal(leased?.model, "");
+  const routed = await empty.one<any>(`select routing from tasks where id <> 'task_0'`);
+  assert.equal(routed?.routing.model, null);
 });
 
 test("workstream: a follow-up re-checks the project's harness policy", async (t) => {
@@ -356,6 +397,66 @@ test("workstream: a follow-up re-checks the project's harness policy", async (t)
   await seedProject(allowed, { allowedHarnesses: ["claude"] }, [caps(["codex"])]);
   await seedWorkstream(allowed, { adapter: "claude", model: "claude/opus" }, null);
   assert.deepEqual({ ...(await continueWorkstream(allowed)) }, { adapter: "claude", model: "claude/opus" });
+});
+
+test("workstream: a follow-up re-checks the account it inherits at send", async (t) => {
+  const followUp = async (profileId: string, configuration: Record<string, unknown>, runtimeCaps: Caps[] = [caps(["claude"])]) => {
+    const db = await openMemoryDb();
+    t.after(() => db.close());
+    await seedProject(db, configuration, runtimeCaps);
+    await seedWorkstream(db, { adapter: "claude", model: "claude/opus" }, null);
+    await db.rows(`update runs set profile_id = $1`, [profileId]);
+    const service = commandsFor(db) as unknown as {
+      startContinuation(workstreamId: string, text: string, actorId: string): Promise<{ ok: boolean; result?: any; error?: string }>;
+    };
+    const result = await service.startContinuation("ws_1", "Keep going", "user");
+    if (!result.ok) return { error: result.error };
+    return { profile: (await db.one<any>(`select profile_id from runs where id = $1`, [result.result.runId]))?.profile_id };
+  };
+  assert.deepEqual(await followUp("prof_native", { harnessAccounts: { claude: "prof_native" } }), { profile: "prof_native" });
+  // Each of these used to queue a run that kept the stale account.
+  assert.deepEqual(await followUp("prof_gone", { harnessAccounts: { claude: "prof_gone" } }), {
+    error: `The account this project assigns to "claude" no longer exists. Choose another account in the project's Harnesses tab.`,
+  });
+  assert.deepEqual(await followUp("prof_codex", {}), { error: `Profile belongs to "codex" but this task routes to "claude"` });
+  assert.match((await followUp("prof_shell", {})).error ?? "", /^This profile requests an OpenShell sandbox, but no online runtime reports a usable OpenShell gateway\./);
+});
+
+test("workstream: a queued run re-checks policy, account and OpenShell at lease time", async (t) => {
+  const lease = async (profileId: string | null, after: Record<string, unknown> | null, removeProfile = false) => {
+    const db = await openMemoryDb();
+    t.after(() => db.close());
+    await seedProject(db, { harnessAccounts: { claude: "prof_native" } }, [caps(["claude"])]);
+    await db.rows(`insert into workstreams (id, project_id, title, branch) values ('ws_1','proj_1','Checkout','agent/checkout')`);
+    await db.rows(`insert into tasks (id, workstream_id, title) values ('task_1','ws_1','Task')`);
+    await db.rows(`insert into runs (id, task_id, workstream_id, adapter, model, profile_id, status) values ('run_1','task_1','ws_1','claude','claude/opus',$1,'queued')`, [profileId]);
+    if (after) await db.rows(`update projects set configuration = $1::jsonb where id = 'proj_1'`, [JSON.stringify(after)]);
+    if (removeProfile) await db.rows(`delete from harness_profiles where id = $1`, [profileId]);
+    const store = new EventStore(db);
+    const source = new WorkstreamTurnSource(db, store, commandsFor(db), {} as RepoManager, "http://127.0.0.1:0");
+    const leased = await source.claimNext("rt_1", ["claude"]);
+    if (leased) return { leased: leased.runId, profile: (leased.profile as { configDirEnv?: string } | null)?.configDirEnv ?? null };
+    const run = await db.one<any>(`select status, error from runs where id = 'run_1'`);
+    return { ...run };
+  };
+  assert.deepEqual(await lease("prof_native", null), { leased: "run_1", profile: "CLAUDE_CONFIG_DIR" });
+  assert.deepEqual(await lease(null, null), { leased: "run_1", profile: null });
+  // Each of these used to lease and run with the harness or account the project had dropped.
+  assert.deepEqual(await lease("prof_native", { allowedHarnesses: ["codex"] }), {
+    status: "failed",
+    error: `"claude" is no longer assigned to this project. Assign it in the project's Harnesses tab, or send a follow-up to run on an assigned harness.`,
+  });
+  assert.deepEqual(await lease("prof_native", null, true), {
+    status: "failed",
+    error: `The account this project assigns to "claude" no longer exists. Choose another account in the project's Harnesses tab.`,
+  });
+  assert.deepEqual(await lease("prof_shell", null), {
+    status: "failed",
+    error:
+      "This profile requests an OpenShell sandbox, but no online runtime reports a usable OpenShell gateway. " +
+      "Install it from the harness panel's OpenShell row (or run NVIDIA's installer and confirm " +
+      "`openshell status` succeeds), or turn the setting off.",
+  });
 });
 
 /* ------------------------------------------------------------------ */
@@ -450,26 +551,35 @@ test("planning: model resolution", async (t) => {
   assert.deepEqual(await fallback.send({ model: "claude/opus" }), { adapter: "claude", model: "claude/opus" });
 });
 
-test("planning: accounts are checked at lease time and OpenShell is refused", async (t) => {
-  const lease = async (configuration: Record<string, unknown>) => {
-    const f = await planningFixture(t, configuration, [caps(["claude"])]);
+test("planning: account, OpenShell and policy are checked at send and again at lease time", async (t) => {
+  const openShell =
+    "PM conversations currently require a native harness account; the selected account requires OpenShell. Choose a native account in the project's Harnesses settings.";
+  const account = "The project's PM harness account is missing or belongs to another harness. Update the project's Harnesses settings.";
+  // These used to queue the turn and only fail it at lease time.
+  assert.deepEqual(await (await planningFixture(t, { harnessAccounts: { claude: "prof_shell" } }, [caps(["claude"])])).send(), { error: openShell });
+  assert.deepEqual(await (await planningFixture(t, { harnessAccounts: { claude: "prof_codex" } }, [caps(["claude"])])).send(), { error: account });
+  assert.deepEqual(await (await planningFixture(t, { harnessAccounts: { claude: "prof_gone" } }, [caps(["claude"])])).send(), { error: account });
+
+  const lease = async (after: Record<string, unknown> | null) => {
+    const f = await planningFixture(t, { harnessAccounts: { claude: "prof_native" } }, [caps(["claude"])]);
     const sent = await f.send();
     assert.equal("error" in sent, false);
+    if (after) await f.db.rows(`update projects set configuration = $1::jsonb where id = 'proj_1'`, [JSON.stringify(after)]);
     try {
       const leased = await f.service.lease("rt_1", ["claude"]);
       return { profile: (leased?.profile as { sourcePath?: string } | null | undefined)?.sourcePath ?? null };
     } catch (err) {
-      return { error: err instanceof Error ? err.message : String(err) };
+      const turn = await f.db.one<any>(`select status, error from chat_turns where surface = 'planning'`);
+      return { error: err instanceof Error ? err.message : String(err), turn: { ...turn } };
     }
   };
-  assert.deepEqual(await lease({ harnessAccounts: { claude: "prof_native" } }), { profile: "/Users/me/.claude" });
-  assert.match(
-    (await lease({ harnessAccounts: { claude: "prof_shell" } })).error ?? "",
-    /PM conversations currently require a native harness account; the selected account requires OpenShell\. Choose a native account in the project's Harnesses settings\./,
-  );
-  assert.match(
-    (await lease({ harnessAccounts: { claude: "prof_codex" } })).error ?? "",
-    /The project's PM harness account is missing or belongs to another harness\. Update the project's Harnesses settings\./,
+  assert.deepEqual(await lease(null), { profile: "/Users/me/.claude" });
+  const failed = (error: string) => ({ error, turn: { status: "failed", error: `Error: ${error}` } });
+  assert.deepEqual(await lease({ harnessAccounts: { claude: "prof_shell" } }), failed(openShell));
+  assert.deepEqual(await lease({ harnessAccounts: { claude: "prof_codex" } }), failed(account));
+  assert.deepEqual(
+    await lease({ allowedHarnesses: ["codex"] }),
+    failed("The queued PM harness is no longer allowed by this project."),
   );
 });
 
@@ -546,32 +656,79 @@ test("design: qualified harnesses, project default and override", async (t) => {
   });
 });
 
+test("every surface needs an adapter on an online runtime to count a harness as ready", async (t) => {
+  // "claude" reports itself ready, but only "codex" has an adapter on the runtime.
+  const runtime = caps(["codex"], { harnesses: [{ id: "claude", adapter: "claude", status: "ready" }, { id: "codex", adapter: "codex", status: "ready" }] });
+  assert.equal((await route([runtime], {})).adapter, "codex");
+  assert.match((await route([runtime], {}, "claude")).error ?? "", /^"claude" is not installed on any online runtime/);
+  assert.equal((await (await planningFixture(t, {}, [runtime])).send()).adapter, "codex");
+  // Design used to qualify "claude" from its reported status alone and picked it first.
+  const design = await designFixture(t, {}, [runtime]);
+  assert.deepEqual(await design.enqueue(), { harness: "codex", model: null });
+  assert.deepEqual(await design.enqueue({ harness: "claude" }), {
+    error: `"claude" is not a qualified design harness; choose one of: codex`,
+  });
+  const claude = (await loadDesignCapabilities(design.db, "proj_1")).harnesses.find((harness) => harness.adapter === "claude");
+  assert.deepEqual(
+    { status: claude?.status, reason: claude?.reason },
+    { status: "missing", reason: "Detected on a runtime, but no adapter drives it yet." },
+  );
+});
+
 test("design: model resolution", async (t) => {
   const runtime = caps(["claude"], { harnesses: [withCatalog("claude", ["sonnet", "opus"])] });
   const f = await designFixture(t, { harnessModels: { claude: "claude/opus" } }, [runtime]);
   assert.deepEqual(await f.enqueue({ model: "claude/sonnet" }), { harness: "claude", model: "claude/sonnet" });
-  // Current behaviour: the project's saved model is not applied to design stages.
-  assert.deepEqual(await f.enqueue(), { harness: "claude", model: null });
+  // The project's saved model applies to design stages too (it used to send null).
+  assert.deepEqual(await f.enqueue(), { harness: "claude", model: "claude/opus" });
   assert.match((await f.enqueue({ model: "claude/nope" })).error ?? "", /^"nope" is not a model claude currently reports/);
+
+  // With nothing saved the harness still picks its own default.
+  const unsaved = await designFixture(t, {}, [runtime]);
+  assert.deepEqual(await unsaved.enqueue(), { harness: "claude", model: null });
+  const stale = await designFixture(t, { harnessModels: { claude: "claude/nope" } }, [runtime]);
+  assert.match(
+    (await stale.enqueue()).error ?? "",
+    /^The model saved for this project cannot be used for design: "nope" is not a model claude currently reports/,
+  );
 });
 
-test("design: accounts are checked at lease time and OpenShell is refused", async (t) => {
-  const lease = async (configuration: Record<string, unknown>) => {
-    const f = await designFixture(t, configuration, [caps(["claude"])]);
+test("every surface applies the project's saved model for the resolved harness", async (t) => {
+  const runtime = caps(["claude"], { harnesses: [withCatalog("claude", ["sonnet", "opus"])] });
+  const saved = { harnessModels: { claude: "claude/opus" } };
+  assert.equal((await route([runtime], saved)).model, "claude/opus");
+  assert.deepEqual(await (await planningFixture(t, saved, [runtime])).send(), { adapter: "claude", model: "claude/opus" });
+  assert.deepEqual(await (await designFixture(t, saved, [runtime])).enqueue(), { harness: "claude", model: "claude/opus" });
+});
+
+test("design: account, OpenShell and policy are checked at send and again at lease time", async (t) => {
+  const openShell = "Design stages require a native harness account. Choose a native account in project Harnesses settings.";
+  const account = "The project's design harness account is missing or belongs to another harness.";
+  // These used to queue the stage and only fail it at lease time.
+  for (const [profile, error] of [["prof_shell", openShell], ["prof_codex", account], ["prof_gone", account]]) {
+    const f = await designFixture(t, { harnessAccounts: { claude: profile } }, [caps(["claude"])]);
+    assert.deepEqual(await f.enqueue(), { error });
+    const review = await f.db.one<any>(`select status, last_error from design_reviews where id = $1`, [f.reviewId]);
+    assert.deepEqual({ ...review }, { status: "blocked", last_error: error });
+  }
+
+  const lease = async (after: Record<string, unknown> | null) => {
+    const f = await designFixture(t, { harnessAccounts: { claude: "prof_native" } }, [caps(["claude"])]);
     const agent = new DesignAgentService(f.db, new EventStore(f.db), "/tmp/autopilot-design-tests");
     const enqueued = await runDesignStage(f.db, { reviewId: f.reviewId, stage: "brief" }, agent.execution);
     assert.equal(enqueued.ok, true, enqueued.error);
+    if (after) await f.db.rows(`update projects set configuration = $1::jsonb where id = 'proj_1'`, [JSON.stringify(after)]);
     const leased = await agent.lease("rt_1", ["claude"]);
     if (leased) return { profile: (leased.profile as { sourcePath?: string } | null)?.sourcePath ?? null };
-    const job = await f.db.one<any>(`select error from chat_turns where surface = 'design' order by created_at desc limit 1`);
-    return { error: String(job?.error) };
+    const job = await f.db.one<any>(`select status, error from chat_turns where surface = 'design' order by created_at desc limit 1`);
+    return { ...job };
   };
-  assert.deepEqual(await lease({ harnessAccounts: { claude: "prof_native" } }), { profile: "/Users/me/.claude" });
-  assert.deepEqual(await lease({ harnessAccounts: { claude: "prof_shell" } }), {
-    error: "Design stages require a native harness account. Choose a native account in project Harnesses settings.",
-  });
-  assert.deepEqual(await lease({ harnessAccounts: { claude: "prof_codex" } }), {
-    error: "The project's design harness account is missing or belongs to another harness.",
+  assert.deepEqual(await lease(null), { profile: "/Users/me/.claude" });
+  assert.deepEqual(await lease({ harnessAccounts: { claude: "prof_shell" } }), { status: "failed", error: openShell });
+  assert.deepEqual(await lease({ harnessAccounts: { claude: "prof_codex" } }), { status: "failed", error: account });
+  assert.deepEqual(await lease({ allowedHarnesses: ["codex"] }), {
+    status: "failed",
+    error: "This design harness is no longer allowed by the project.",
   });
 });
 

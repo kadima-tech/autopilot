@@ -25,6 +25,8 @@ export interface HarnessMessages {
     policy: ProjectHarnessPolicy;
     context?: Record<string, string>;
   }): string;
+  /** A queued or inherited turn's harness that the project no longer allows. */
+  notAllowed(adapter: string): string;
   accountMissing(ctx: { adapter: string; explicit: boolean }): string;
   accountMismatch(ctx: { adapter: string; profileHarness: string; explicit: boolean }): string;
   openShellRefused: string;
@@ -42,9 +44,6 @@ export interface HarnessPolicySpec {
   scriptedFallback: boolean;
   /** A harness pinned in the surface's own settings is a hard requirement. */
   surfacePin: boolean;
-  /** A per-turn model is only honoured together with a per-turn harness. */
-  requestModelNeedsOverride: boolean;
-  applyProjectModel: boolean;
   /** Otherwise an unset model is left to the harness (null). */
   defaultModelWhenUnset: boolean;
   messages: HarnessMessages;
@@ -93,6 +92,8 @@ const workstreamMessages: HarnessMessages = {
         return `auto-routed to ${policy.allowedHarnesses === null ? "detected" : "allowed"} harness on ${candidate?.runtimeName}`;
     }
   },
+  notAllowed: (adapter) =>
+    `"${adapter}" is no longer assigned to this project. Assign it in the project's Harnesses tab, or send a follow-up to run on an assigned harness.`,
   accountMissing: ({ adapter, explicit }) =>
     explicit
       ? "Unknown harness profile"
@@ -119,6 +120,7 @@ const planningMessages: HarnessMessages = {
       : `The model saved for this project's PM harness is no longer supported: ${error}. Update it in Project manager settings.`,
   reason: ({ source, adapter }) => `${source}: ${adapter}`,
   inheritanceDropped: ({ previous, adapter }) => `"${previous}" is no longer allowed; using "${adapter}".`,
+  notAllowed: () => "The queued PM harness is no longer allowed by this project.",
   accountMissing: () => planningAccountError,
   accountMismatch: () => planningAccountError,
   openShellRefused:
@@ -136,7 +138,8 @@ const designMessages: HarnessMessages = {
   },
   surfaceUnavailable: (adapter) => `"${adapter}" is not a qualified design harness.`,
   noneAvailable: () => "No harness is qualified for this design review.",
-  modelInvalid: ({ error }) => error,
+  modelInvalid: ({ source, error }) =>
+    source === "saved" ? `The model saved for this project cannot be used for design: ${error}` : error,
   inheritanceDropped: ({ previous, adapter }) => `"${previous}" is no longer allowed; using "${adapter}".`,
   reason({ source, adapter, candidate, context }) {
     const name = candidate?.name ?? adapter;
@@ -145,6 +148,7 @@ const designMessages: HarnessMessages = {
     if (source === "project-default") return `Project default harness ${name} is qualified for ${mode}.`;
     return `Auto-selected ${name}: first qualified harness for ${mode}.`;
   },
+  notAllowed: () => "This design harness is no longer allowed by the project.",
   accountMissing: () => designAccountError,
   accountMismatch: () => designAccountError,
   openShellRefused: "Design stages require a native harness account. Choose a native account in project Harnesses settings.",
@@ -176,8 +180,6 @@ export const HARNESS_SPECS: Record<HarnessSurface, HarnessPolicySpec> = {
     inheritFromPreviousTurn: true,
     scriptedFallback: true,
     surfacePin: false,
-    requestModelNeedsOverride: true,
-    applyProjectModel: true,
     defaultModelWhenUnset: true,
     messages: workstreamMessages,
   },
@@ -189,8 +191,6 @@ export const HARNESS_SPECS: Record<HarnessSurface, HarnessPolicySpec> = {
     inheritFromPreviousTurn: false,
     scriptedFallback: false,
     surfacePin: true,
-    requestModelNeedsOverride: false,
-    applyProjectModel: true,
     defaultModelWhenUnset: true,
     messages: planningMessages,
   },
@@ -203,8 +203,6 @@ export const HARNESS_SPECS: Record<HarnessSurface, HarnessPolicySpec> = {
     inheritFromPreviousTurn: false,
     scriptedFallback: false,
     surfacePin: false,
-    requestModelNeedsOverride: false,
-    applyProjectModel: false,
     defaultModelWhenUnset: false,
     messages: designMessages,
   },
