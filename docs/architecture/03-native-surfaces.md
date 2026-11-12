@@ -77,7 +77,7 @@ migration step.
 | `autopilot-shared` | `shared/` | no | API client, SSE stream, routing, theme tokens, pure presentation. The Tauri shell depends on it too |
 | `autopilot-ui` | `ui/` | yes | The component library every native screen builds from |
 | `autopilot-chat` | `chat/` | yes | The one chat module: timeline, composer, widget registry, over a pluggable source |
-| `autopilot-engineering` | `engineering/` | yes | The surface binary: process/IPC (`main.rs`, `ipc.rs`), the app shell (`shell/`, `view/chrome.rs`), the engineering screen (`view.rs`) and its chat source and widgets (`chat_source.rs`, `widgets.rs`), and the Planning and Design screens (`planning/`, `design/`, sharing `screen.rs` and `cards.rs`) |
+| `autopilot-engineering` | `engineering/` | yes | The surface binary: process/IPC (`main.rs`, `ipc.rs`), the app shell (`shell/`, `view/chrome.rs`), the engineering screen (`view.rs`) and its chat source and widgets (`chat_source.rs`, `widgets.rs`), and the Planning and Design screens (`planning/` with its tabs in `planning/tabs.rs`, `design/` with the canvas tabs in `design/canvas.rs`, sharing `screen.rs` and `cards.rs`) |
 
 Dependencies point one way: `engineering → chat → ui → shared`. A screen holds
 data and decides what to show; it does not style primitives itself.
@@ -87,8 +87,8 @@ data and decides what to show; it does not style primitives itself.
 | Module | What it shares |
 |---|---|
 | `chat` | The unified chat model, mirrored from `packages/contracts/src/chat.ts` with its field names: `ChatSpec`, `ComposerSpec`, `ChatEntry`, `ChatActivity`, `ChatView`, `WidgetKind` (unknown kinds kept as `Other`). Plus the projection core and `workstream_entries`, a port of `chatEntriesFromWorkstreamEvents`, and `workstream_composer` (the web's `WORKSTREAM_COMPOSER`) |
-| `planning` | `/api/projects/:id/planning` (conversations, breakouts, autonomy), creating a PM conversation, and the web's planning writes (`messages` with a request key and optional harness, `stop`, `actions/:id`, `refinements/:id/decisions`); the web's planning/breakout composer specs; the card targets (`PlanningTarget`), `open_decisions` and card wording (`action_title`, `apply_label`, `outcome_title`) |
-| `design` | `/api/project-tasks` and `/api/design/reviews/:id`; the design list's grouping and row wording (`design_tasks`, `design_groups`, `row_meta`, ports of `DesignWorkspace`); the review's `next_step` and its `/api/commands` call (`step_command`), `message_payload` and `design_composer` |
+| `planning` | `/api/projects/:id/planning` (conversations, breakouts, autonomy, plan), `/api/planning/conversations/:id` (events and actions for History), `/api/projects/:id/notes`, creating a PM conversation, and the web's planning writes (`messages` with a request key and optional harness, `stop`, `actions/:id`, `refinements/:id/decisions`, `breakouts`, `PUT …/planning/settings` via `autonomy_settings`); the web's planning/breakout composer specs; `PlanningTab`; the active-work filter (`active_work`); the card targets (`PlanningTarget`), `open_decisions`, card wording (`action_title`, `apply_label`, `outcome_title`) and `history_entry` (a port of `planningHistoryEntry`) |
+| `design` | `/api/project-tasks` and `/api/design/reviews/:id` (versions with their artifacts, options, grounding, current state, gates, pinned spec); the design list's grouping and row wording (`design_tasks`, `design_groups`, `row_meta`, ports of `DesignWorkspace`); the planning board's columns and card wording (`board_columns`, `source_label`, `progress_label`, `stats_label`, ports of `ProjectTaskBoard`); `DesignTab`; `visual_options` (a port of the canvas's `visualOptions`), `pick_command` (`design.design.pick`), `reference_draft`, the grounding tag and warning; the review's `next_step` and its `/api/commands` call (`step_command`), `message_payload` and `design_composer` |
 | `api` | Typed, lenient client for `/api/chat/:surface/:id` (`chat_view`, entries already projected by the server), `/api/snapshot` (projects, workstreams, runtimes), `/api/workstreams[/:id]`, `/api/workstreams/:id/events`, `/api/workstreams/:id/diff`, `/api/runs/:id/diff`, `/api/runtimes`, `/api/harnesses` and `/api/providers`. Types mirror `packages/contracts`, but only the rendered fields. Malformed rows are dropped, not fatal |
 | `stream` | The `/api/stream` SSE feed the web store uses: replay from cursor, `snapshot` / `workstream` / `event` messages and the `planning`, `design` and `chat` refetch hints, reconnect with backoff from the last seq |
 | `surface` | `Screen`, `Implementation`, `Route`, `SurfaceConfig`, and the line protocol |
@@ -115,10 +115,10 @@ take every colour from `theme`. No colour literal lives outside `theme.rs`.
 | `button` | `Button` (plain / primary / danger; disabled; pending with `label…` or a custom pending label; `explains_when_disabled`), `pending_label` |
 | `badge` | `Pill` (status colours), `Tag`, `Count` (neutral / attention / warning), `Keycap`, `mono` |
 | `status_dot` | `StatusDot` (live / idle / warning / error / accent) |
-| `banner` | `Banner::error` / `Banner::neutral`, optional trailing action |
+| `banner` | `Banner::error` / `Banner::neutral` / `Banner::warning`, optional trailing action |
 | `empty_note` | `EmptyNote` (pane) and `.compact()` (inside a group) |
 | `panel` | `Panel`: a `Styled` + `ParentElement` flex column on `Surface::{Panel, Raised, Well}` |
-| `choice` | `Tabs` (underlined strip) and `Segmented`, sharing the `ChoiceBuilder` trait (`item`, `items`, `selected`, `on_select`) |
+| `choice` | `Tabs` (underlined strip) and `Segmented`, sharing the `ChoiceBuilder` trait (`item`, `items`, `count`, `selected`, `on_select`) |
 | `collapsible` | `Collapsible`: group head with chevron, label, count and trailing slot; body while open; `on_toggle` |
 | `list` | `SelectableList` (virtualised `uniform_list` with selection chrome, click and ↓/j ↑/k), the `SelectNext` / `SelectPrevious` actions, `bindings(context)` and the pure `step` |
 | `text_input` | `TextInput`, the field entity (IME, selection, clipboard; Enter / ⌘Enter emit `InputEvent::Submit`, never while an IME composition is open). `.multiline(rows)` wraps, grows to `rows`, then scrolls; Shift+Enter inserts a newline and ↑/↓ move between rows |
@@ -157,6 +157,11 @@ things; the chat owns everything else:
 - **A view.** `ChatView<S>` composes the timeline (local clocks, Load older,
   stick-to-bottom), the pinned items (attention cards, actionable only there)
   and the `Composer`, and tracks the one write in flight (`WriteState`).
+  `set_transcript(Transcript::{Full, Only{keep, empty}, Hidden})` lets a
+  surface tab filter the transcript (Planning's Decisions) or replace it
+  with its own body (History, Board, the design canvas tabs) while the same
+  composer, draft and pending write stay put; `set_draft` starts a reply
+  (the design canvas's Reference).
 
 The composer follows the web's `chat/keymap.ts` and `ChatComposer.tsx` (pure,
 unit-tested in `keymap.rs`): Enter sends, or queues behind a running turn when
@@ -191,7 +196,7 @@ composer's harness picker (`ChatSource::harness` / `pick_harness`).
 | Surface | Read | Send | Stop | Decide | Widgets |
 |---|---|---|---|---|---|
 | Planning / breakout (`engineering/src/planning`) | `/api/chat/{planning,breakout}/:id` | `POST /api/planning/conversations/:id/messages` `{text, requestId, adapter?, model:"default"?}` | `POST …/:id/stop` | `…/actions/:id` `{decision}`, `…/refinements/:id/decisions` `{decision, actionIds?}`; breakout cards open the breakout locally | `planning.action` (proposal / outcome), `planning.refinement`, `planning.breakout`, `planning.focus` |
-| Design (`engineering/src/design`) | `/api/chat/design/:reviewId` + the review record | `design.message.send` `{reviewId, text, harness?, model?}` | none (as the web) | the pinned next step: `design.stage.run` (start discovery), `design.gate.decide` g1/g3 approve; g2 and the options card hand off to the web canvas | `design.brief`, `design.stage`, `design.question`, `design.gate`, `design.options` (read-only summary), `error`, the pinned `design.next` |
+| Design (`engineering/src/design`) | `/api/chat/design/:reviewId` + the review record | `design.message.send` `{reviewId, text, harness?, model?}` | none (as the web) | the pinned next step: `design.stage.run` (start discovery), `design.gate.decide` g1/g3 approve; g2 and the options card switch to the Options tab locally | `design.brief`, `design.stage`, `design.question`, `design.gate`, `design.options` (summary with "Open the options"), `error`, the pinned `design.next` |
 
 Both registries start from engineering's agent-stream widgets (tool call,
 progress, files, commits, tests), so an activity group in a design turn
@@ -325,24 +330,64 @@ reordering, new task, the command palette, and the harness detail panel.
 ## What the native Planning and Design screens do today
 
 - **Planning**: under All Work, the web's project picker. With a project,
-  a list column (Conversations, Breakouts) and the selected conversation's
-  chat (see the chat module). The newest PM thread opens first, or the one
-  last open in that project. Breakout cards and "← PM thread" switch
-  conversations in place. With no conversation yet, "Start a PM conversation"
-  creates one. An MCP conversation is locked with the web's sentence.
-  Writes: send (refusals, such as "No supported PM harness is available…",
-  show under the composer and the draft stays), Stop, Apply / Dismiss a
-  proposal, Approve / Reject one refinement proposal or all of them.
+  there is no list column: one main panel with a header and the tabs
+  Conversation, Decisions, History, Breakouts, Notes, Board and Plan, and a
+  hideable right panel of active work. The newest PM thread opens first, or
+  the one last open in that project.
+  - Conversation is the chat (see the chat module); Decisions is the same
+    chat filtered to pending proposals and refinement sessions, with the
+    pending count on the tab; History reads `/api/planning/conversations/:id`
+    and renders `history_entry` lines (Earlier history / Back to latest);
+    Breakouts lists the PM threads (+ New conversation) and the project's
+    breakouts, and opens a new breakout from the PM thread (`POST
+    …/:id/breakouts`, then switches to it); Notes lists the project's open
+    notes (writing and refining stay in web); Board is the full project board
+    from `/api/project-tasks` in the web's six columns (moving cards, new
+    tasks and spawning stay in web); Plan is the project plan from the
+    overview. Every tab but Notes keeps the composer and its draft, as the
+    web's Chat body slot does.
+  - Breakout cards, the Breakouts tab and the header's "+ Breakout" switch
+    conversations in place; a breakout's header has "← PM thread". With no
+    conversation yet, "Start a PM conversation" creates one. An MCP
+    conversation is locked with the web's sentence.
+  - The header's autonomy **Segmented** saves the policy with the settings
+    dialog's `PUT` (every other saved field sent back unchanged).
+  - The right panel lists only the project's `running`, `in_progress`,
+    `ready_for_review` and `ready_to_merge` workstreams (from the snapshot and
+    live `workstream` messages), each with "Open Engineering", which switches
+    this window to Engineering with that workstream selected. "Hide context"
+    / "Show context" toggles it.
+  - Writes: send (refusals, such as "No supported PM harness is available…",
+    show under the composer and the draft stays), Stop, Apply / Dismiss a
+    proposal, Approve / Reject one refinement proposal or all of them, open a
+    breakout, set the autonomy policy. Screen-level writes show "…" while
+    pending and the server's refusal in an error banner under the header.
 - **Design**: the design tickets of the selected project tab, grouped and
-  worded as the web's design studio, and the selected ticket's review as a
-  chat with the pinned next step. A blocked review shows `lastError` where a
+  worded as the web's design studio (the list stays: it is the only way to
+  pick a design, as the web's design sidebar is), and the selected ticket's
+  review in one tab strip: Conversation (the chat with the pinned next
+  step), History (versions and gate decisions; a row opens Options, Brief or
+  Spec), and the web canvas rail's Options, Brief, Current state and Spec.
+  The canvas tabs read the review record the chat's backend already loads
+  on each refresh. Options shows the newest set's cards: a placeholder where
+  the web renders the HTML preview, Reference (starts "About Name (id): " in
+  the composer and switches to Conversation), Choose (`design.design.pick`,
+  pending "Choosing…", refusals inline; the review is reread either way and
+  a successful pick switches to Spec), and Full screen / Open gallery, which
+  hand off to web. Brief and Spec render Markdown (an HTML spec is a
+  placeholder with Full screen in web); Current state renders the grounding
+  evidence; the provisional-grounding banner sits over the four canvas tabs
+  with "Review current state". A blocked review shows `lastError` where a
   failed turn's error goes.
-- Still on the web side (**Open in web**): the planning context panel (plan,
-  board, workers, task focus), the Decisions / History / Notes tabs, new
-  breakout and Return findings, project planning settings, per-turn model
-  choice (native picks a harness and sends its default model), refinement
-  "Approve selected"; for design, the canvas (rendered previews, picking a
-  design, the gallery), new design, start a design ticket that has no review,
+- The selected tab of each screen and the hidden context panel are kept in
+  the `--state` file (`planningTab`, `designTab`, `planningContextHidden`).
+- Still on the web side (**Open in web**): Return findings, the PM history
+  popover's per-conversation titles, project planning settings beyond the
+  autonomy policy, per-turn model choice (native picks a harness and sends its
+  default model), refinement "Approve selected", Follow PM and the task focus
+  panel, board edits (moves, new task, spawn, ignore), note editing and
+  refinement; for design, rendered HTML previews, full screen, the gallery and
+  earlier option sets, new design, start a design ticket that has no review,
   ticket status and editing. A conversation's draft is not kept when switching
   conversations.
 
@@ -395,8 +440,9 @@ the variable, the surface ignores `test-input`.
 4. Promote write actions by POSTing the existing `/api/commands`. No new
    server API is needed for parity.
 
-Next: the planning board and context panel, then Projects. Design's canvas
-stays in the webview, because its rendered HTML/image proposals suit it.
+Next: board edits and Projects. Design's rendered HTML/image previews stay
+in the webview (full screen, gallery); the native Options tab picks a design
+without them.
 
 ## Development
 
