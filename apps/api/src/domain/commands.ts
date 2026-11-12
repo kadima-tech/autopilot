@@ -16,6 +16,7 @@ import {
   projectHarnessAccount,
   projectHarnessPolicy,
   refinementTicketObjective,
+  routingSampleFromTask,
   type AttachmentRef,
   type ChangeRequestStatus,
   type CommandInput,
@@ -58,6 +59,7 @@ import {
   type HarnessResolutionResult,
 } from "./chat/harness-resolver";
 import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
+import { resolvePolicyRoute } from "./routing";
 import type { ChatEngine } from "./chat/engine";
 import { newId } from "./ids";
 import { decideIntegration } from "./integration";
@@ -919,6 +921,24 @@ export class CommandService {
     // composer: an API caller cannot route a task to a harness the project did
     // not assign.
     const harnessPolicy = projectHarnessPolicy(parseJson(project.configuration));
+    const risk = payload.risk ?? "low";
+    // The client may ask for an approval on any risk, but cannot turn the
+    // high/critical gate off: that decision belongs to the platform.
+    const requiresApproval = requiresExecutionApproval(String(risk), payload.requiresApproval);
+
+    // A project-selected routing policy is resolved before any repository or
+    // row is touched. An explicit per-item harness/model wins; otherwise the
+    // policy replaces automatic routing for this new work only. A running
+    // workstream keeps the model it started with (continuations inherit it).
+    const explicitChoice = Boolean(payload.adapter || payload.model);
+    const policyRoute = explicitChoice
+      ? null
+      : await resolvePolicyRoute(
+          this.db,
+          projectId,
+          routingSampleFromTask(objective || title, { title, objective, risk: String(risk), projectId }),
+        );
+    if (policyRoute && "error" in policyRoute) return { ok: false, error: policyRoute.error };
 
     // Validate attachments before creating a worktree or a row: a bad image
     // must not leave a half-created task behind.
@@ -941,13 +961,36 @@ export class CommandService {
       ? githubIssueBranch(title, workstreamId, taskIssue)
       : `agent/${slugify(title)}-${workstreamId.slice(-5)}`;
     const baseBranch = repo?.default_branch ?? "main";
-    const risk = payload.risk ?? "low";
-    // The client may ask for an approval on any risk, but cannot turn the
-    // high/critical gate off: that decision belongs to the platform.
-    const requiresApproval = requiresExecutionApproval(String(risk), payload.requiresApproval);
-    const routing = await this.chooseRouting(payload.adapter, payload.model, harnessPolicy);
+    // Apply the selected policy through the same harness resolver automatic
+    // routing uses: this re-checks that the routed harness is online, still
+    // assigned to the project and still reports the model.
+    const routing = policyRoute
+      ? await this.chooseRouting(policyRoute.adapter, policyRoute.model, harnessPolicy)
+      : await this.chooseRouting(payload.adapter, payload.model, harnessPolicy);
     if ("error" in routing) return { ok: false, error: routing.error };
     const { adapter, model, reason } = routing;
+    const routingRecord = policyRoute
+      ? {
+          policy: "project-policy",
+          policyId: policyRoute.policyId,
+          policyName: policyRoute.policyName,
+          policyVersion: policyRoute.policyVersion,
+          nodePath: policyRoute.nodePath,
+          overridden: false,
+          reasons: [...(requiresApproval ? ["risk gate requires approval"] : []), ...policyRoute.reasons],
+        }
+      : {
+          policy: explicitChoice ? "explicit" : "default",
+          policyId: null,
+          policyName: null,
+          policyVersion: null,
+          nodePath: [] as string[],
+          overridden: explicitChoice,
+          reasons: [
+            ...(requiresApproval ? ["risk gate requires approval"] : []),
+            explicitChoice ? "explicit per-item harness/model choice" : reason,
+          ],
+        };
 
     // A profile is harness-specific: importing a Claude config and running it
     // through a different harness must fail here, not produce a confusing run.
@@ -1026,7 +1069,7 @@ export class CommandService {
           risk,
           "queued",
           requiresApproval,
-          JSON.stringify({ adapter, model, policy: "default", reasons: ["single-user default routing"] }),
+          JSON.stringify({ adapter, model, ...routingRecord }),
         ],
       );
       await tx.rows(
@@ -1071,12 +1114,17 @@ export class CommandService {
           taskId,
           adapter,
           model,
-          policy: "default",
-          reasons: [
-            ...(requiresApproval ? ["risk gate requires approval"] : []),
-            reason,
-          ],
-          overridden: false,
+          policy: routingRecord.policy,
+          reasons: routingRecord.reasons,
+          overridden: routingRecord.overridden,
+          ...(routingRecord.policyId
+            ? {
+                policyId: routingRecord.policyId,
+                policyName: routingRecord.policyName,
+                policyVersion: routingRecord.policyVersion,
+                nodePath: routingRecord.nodePath,
+              }
+            : {}),
         },
       },
     ];

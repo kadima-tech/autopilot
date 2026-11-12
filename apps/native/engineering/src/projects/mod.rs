@@ -15,6 +15,7 @@ mod harnesses;
 mod import;
 mod integrations;
 mod new_task;
+mod routing;
 mod overview;
 pub mod reorder;
 
@@ -106,6 +107,7 @@ pub struct ProjectsScreen {
     agents: Option<Entity<agents::AgentsPanel>>,
     import: Option<(Entity<import::ImportDialog>, Subscription)>,
     integrations: Option<(Entity<integrations::IntegrationsPanel>, Subscription)>,
+    routing: Option<(Entity<routing::RoutingPanel>, Subscription)>,
     new_task: Option<(Entity<NewTaskDialog>, Subscription)>,
     dragging: Option<String>,
     focus: FocusHandle,
@@ -144,6 +146,7 @@ impl ProjectsScreen {
             agents: None,
             import: None,
             integrations: None,
+            routing: None,
             new_task: None,
             dragging: None,
             focus: cx.focus_handle(),

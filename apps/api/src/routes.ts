@@ -21,6 +21,7 @@ import type { NoteCaptureService } from "./domain/note-capture";
 import { GithubOAuthService, parseGithubOAuthSettings } from "./domain/github-oauth";
 import { integrationDriver } from "./domain/integration-providers";
 import { listProjectIntegrationViews } from "./domain/project-integrations";
+import { registerRoutingRoutes } from "./routing-routes";
 import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
 import type { TerminalManager } from "./domain/terminals";
@@ -54,6 +55,7 @@ function sseWrite(reply: FastifyReply, payload: string) {
 
 export function registerRoutes(app: FastifyInstance, deps: Deps) {
   const { db, store, commands, repos, updates, changes, terminals, noteCaptures } = deps;
+  registerRoutingRoutes(app, db);
   const githubOAuth = new GithubOAuthService(db);
 
   app.get("/api/health", async () => ({ ok: true, now: new Date().toISOString() }));

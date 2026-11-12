@@ -290,6 +290,7 @@ impl ProjectsScreen {
                     }))
                     .into_any_element(),
             ),
+            DetailTab::Routing => self.routing_tab(project, cx),
             DetailTab::Repositories => self.repositories_tab(project, cx),
             DetailTab::Harnesses => self.harnesses_tab(project, window, cx),
             DetailTab::Integrations => self.integrations_tab(project, cx),

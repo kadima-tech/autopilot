@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export * from "./pr-skill";
+export * from "./routing";
 import {
   DesignGate,
   DesignHandoffReference,
@@ -590,6 +591,12 @@ export const EventPayloads = {
     policy: z.string(),
     reasons: z.array(z.string()).default([]),
     overridden: z.boolean().default(false),
+    // Present when a project routing policy chose the route. The path is the
+    // ordered node ids the dry run took, so a run can be explained later.
+    policyId: z.string().optional(),
+    policyName: z.string().optional(),
+    policyVersion: z.number().optional(),
+    nodePath: z.array(z.string()).optional(),
   }),
   "approval.requested": z.object({
     approvalId: Id,
