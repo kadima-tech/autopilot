@@ -517,3 +517,33 @@ test("a studio reply becomes the notes for a fresh set of designs", async (t) =>
   assert.equal(next.awaitingGate, "g2");
   assert.ok(next.conversation.some((entry: any) => entry.role === "user" && entry.body.includes("less dense")));
 });
+
+test("a harness artifact that fails validation blocks the review with a readable reason", async () => {
+  const db = await openMemoryDb();
+  await seed(db, { withTask: true });
+  const commands = service(db);
+  const reviewId = String(reviewOf(await start(commands)).id);
+
+  const objectives: string[] = [];
+  await runDesignStage(db, { reviewId, stage: "brief", harness: "claude" }, {
+    enqueue: async (request: { objective: string }) => void objectives.push(request.objective),
+  });
+  assert.match(objectives[0]!, /annotations: an array of \{ id, target, note \} objects/);
+  assert.match(objectives[0]!, /Do not write grounding or currentState/);
+
+  const failed = await runDesignStage(db, { reviewId, stage: "brief", harness: "claude" }, {
+    artifact: { kind: "brief", format: "markdown", title: "Brief", annotations: { spec: "x" } },
+  });
+  assert.equal(failed.ok, false);
+  assert.match(failed.error!, /^Design review stopped before producing output: The design agent's output didn't match the expected format: 2 problems, e\.g\. /);
+  assert.doesNotMatch(failed.error!, /"code"|invalid_type/);
+  const review = await loadDesignReviewView(db, reviewId);
+  assert.equal(review?.status, "blocked");
+  assert.match(review!.lastError!, /^The design agent's output didn't match/);
+  assert.match(review!.lastError!, /\n\n- body is missing\n- annotations should be a list, not an object$/);
+
+  const echoed = await runDesignStage(db, { reviewId, stage: "brief", harness: "claude" }, {
+    artifact: { kind: "brief", format: "markdown", title: "Brief", body: "Problem", grounding: { screens: [{ name: "Home" }] } },
+  });
+  assert.equal(echoed.ok, true, echoed.error);
+});

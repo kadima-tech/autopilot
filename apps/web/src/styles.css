@@ -3957,8 +3957,14 @@ a.pr-link:hover { text-decoration: underline; }
 .design-flow-stage[data-active] b { color: #0b0c0f; border-color: var(--accent); background: var(--accent); }
 .design-flow-stage-line { width: 14px; height: 1px; background: var(--line); }
 
-.design-studio-banner { display: flex; align-items: center; gap: 10px; flex: none; margin: 10px 20px 0; }
-.design-studio-banner span { flex: 1; overflow-wrap: anywhere; }
+.design-studio-banner { display: flex; align-items: flex-start; gap: 10px; flex: none; margin: 10px 20px 0; }
+.design-studio-banner > .error-text-block { flex: 1; min-width: 0; }
+
+/* A long error shows its first line; the rest sits behind "Show details" in a bounded well. */
+.error-text-block { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.error-text-toggle { padding: 0; border: 0; background: none; color: inherit; opacity: 0.75; font: inherit; font-size: 11px; text-decoration: underline; cursor: pointer; }
+.error-text-toggle:hover { opacity: 1; }
+.error-text-details { align-self: stretch; max-height: 240px; margin: 2px 0 0; padding: 8px 10px; overflow: auto; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--bg); color: var(--dim); font-family: var(--mono); font-size: 11px; line-height: 1.5; text-align: left; white-space: pre-wrap; }
 
 .design-transcript { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px 18px; }
 .design-user-message { margin: 0 0 18px 30px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
@@ -3977,6 +3983,7 @@ a.pr-link:hover { text-decoration: underline; }
 .design-system-note { display: flex; align-items: center; gap: 10px; margin: 0 0 16px; color: var(--faint); font-size: 10px; text-align: center; }
 .design-system-note::before, .design-system-note::after { content: ""; flex: 1; height: 1px; background: var(--line-soft); }
 .design-system-note-error { color: #f6a394; }
+.design-system-note-error > .error-text-block { flex: 0 1 auto; max-width: 80%; align-items: center; }
 .design-system-note-handoff { color: #8bd39a; }
 .design-next-action { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 16px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel-2); }
 .design-next-action p { margin: 0; flex: 1; min-width: 220px; font-size: 11.5px; line-height: 1.6; color: var(--dim); }
