@@ -4,7 +4,10 @@ import {
   changeRequestNumber,
   changeRequestReadiness,
   HARNESS_DEFAULT_MODEL,
+  harnessInstanceLabel,
+  harnessInstanceOptions,
   isChangeRequestDraft,
+  projectHarnessPolicy,
   type ChangeRequestStatus,
   type StoredEvent,
   type WorkstreamView,
@@ -23,10 +26,10 @@ import {
   workstreamMadeNoChanges,
 } from "../lib/change";
 import { catalogForAdapter, modelSupport } from "../lib/models";
-import { readyHarnesses } from "../lib/store";
 import { store, type UiState } from "../lib/store";
 import { workspaceAction } from "../lib/change";
 import { DiffView } from "./DiffView";
+import { usageSummary } from "./HarnessUsage";
 import { ModelPicker } from "./ModelPicker";
 import { TerminalPane } from "./TerminalPane";
 import * as I from "./icons";
@@ -68,7 +71,8 @@ export function DetailPane({
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [confirmFork, setConfirmFork] = useState(false);
   const [forkBusy, setForkBusy] = useState(false);
-  const [forkAdapter, setForkAdapter] = useState("");
+  /** "" is the last run's harness and account, "scripted", or an instance key. */
+  const [forkChoice, setForkChoice] = useState("");
   const [forkModel, setForkModel] = useState("");
   const workstreamId = workstream?.id ?? null;
   const hasChangeLink = Boolean(workstream?.prUrl || workstream?.prNumber != null);
@@ -165,6 +169,13 @@ export function DetailPane({
   // The fork dialog continues on a possibly different harness. The model
   // belongs to that harness, so validate it against the live catalog rather
   // than carrying an old provider's string across.
+  const forkProject = state.projects.find((project) => project.id === workstream.projectId);
+  const forkOptions = harnessInstanceOptions(state.harnesses, projectHarnessPolicy(forkProject?.configuration));
+  const forkInstance = forkOptions.find((option) => option.key === forkChoice) ?? null;
+  const forkAdapter = forkChoice === "scripted" ? "scripted" : (forkInstance?.adapter ?? "");
+  const sameInstance = forkOptions.find(
+    (option) => option.adapter === run?.adapter && option.profileId === (run?.profileId ?? null),
+  );
   const forkHarness = forkAdapter || sessionAdapter || "";
   const forkCatalog = catalogForAdapter(state, forkHarness);
   const forkModelState = forkModel && forkHarness ? modelSupport(forkHarness, forkModel, forkCatalog) : null;
@@ -189,7 +200,7 @@ export function DetailPane({
     const res = await postCommand("workstream.forkTranscript", {
       workstreamId: workstream.id,
       archiveSource: true,
-      ...(forkAdapter ? { adapter: forkAdapter } : {}),
+      ...(forkAdapter ? { adapter: forkAdapter, profileId: forkInstance?.profileId ?? "" } : {}),
       ...(chosenModel.trim() ? { model: chosenModel.trim() } : {}),
     });
     setForkBusy(false);
@@ -449,7 +460,7 @@ export function DetailPane({
               className="btn"
               title="Start a new workstream seeded with this workstream's transcript — use it when the harness session can no longer be resumed."
               onClick={() => {
-                setForkAdapter(String(sessionAdapter ?? ""));
+                setForkChoice("");
                 setForkModel(String(sessionModel ?? HARNESS_DEFAULT_MODEL));
                 setConfirmFork(true);
               }}
@@ -578,25 +589,37 @@ export function DetailPane({
               <div className="modal-body">
                 <p className="fork-note">
                   This workstream is closed and a new one opens with its transcript as the starting brief. Pick a
-                  different harness or model if that is what failed.
+                  different account, harness or model if that is what failed.
                 </p>
                 <label className="fork-field">
-                  <span>Harness</span>
+                  <span>Harness instance</span>
                   <select
-                    value={forkAdapter}
+                    value={forkChoice}
                     onChange={(e) => {
-                      setForkAdapter(e.target.value);
+                      setForkChoice(e.target.value);
                       // The model string belongs to the previous harness.
                       setForkModel(HARNESS_DEFAULT_MODEL);
                     }}
                   >
-                    <option value="">Same as this run{run?.adapter ? ` (${run.adapter})` : ""}</option>
-                    {readyHarnesses(state).map((harness) => (
-                      <option key={harness.id} value={harness.adapter}>
-                        {harness.name}
-                        {harness.version ? ` v${harness.version}` : ""}
-                      </option>
-                    ))}
+                    <option value="">
+                      Same as this run
+                      {sameInstance
+                        ? ` (${harnessInstanceLabel(sameInstance)})`
+                        : run?.adapter
+                          ? ` (${run.adapter})`
+                          : ""}
+                    </option>
+                    {forkOptions.map((option) => {
+                      const usage = usageSummary(option.usage);
+                      return (
+                        <option key={option.key} value={option.key}>
+                          {harnessInstanceLabel(option)}
+                          {option.version ? ` v${option.version}` : ""}
+                          {option.projectAccount ? " · project account" : ""}
+                          {usage ? ` — ${usage}` : ""}
+                        </option>
+                      );
+                    })}
                     <option value="scripted">Scripted (deterministic)</option>
                   </select>
                 </label>
@@ -639,7 +662,7 @@ export function DetailPane({
             <button
               className="btn tiny"
               onClick={() => {
-                setForkAdapter(String(sessionAdapter ?? ""));
+                setForkChoice("");
                 setForkModel(String(sessionModel ?? HARNESS_DEFAULT_MODEL));
                 setConfirmFork(true);
               }}

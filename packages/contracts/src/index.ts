@@ -973,6 +973,11 @@ export const CommandPayloads = {
     /** Continue on a different harness/model — often the point of starting over. */
     adapter: z.string().optional(),
     model: z.string().optional(),
+    /**
+     * The harness instance (imported config) to run on. Omitted keeps the last
+     * run's when the harness is unchanged; an empty string is the ambient
+     * config (or the project's assigned account).
+     */
     profileId: z.string().optional(),
   }),
   "workstream.message": z.object({
@@ -1529,6 +1534,8 @@ export interface RunView {
   status: RunStatus;
   adapter: string;
   model: string | null;
+  /** The harness instance (imported config) the run used; null is the ambient config. */
+  profileId: string | null;
   runtimeId: string | null;
   branch: string | null;
   worktreePath: string | null;
@@ -3406,6 +3413,7 @@ export * from "./design-review";
 export * from "./mcp";
 
 export * from "./bug-report";
+export * from "./harness-instances";
 
 export * from "./prompt-parts";
 export * from "./chat";

@@ -1641,7 +1641,9 @@ export class CommandService {
         risk: "low",
         adapter,
         model,
-        profileId: payload.profileId ?? lastRun?.profile_id ?? undefined,
+        // An account belongs to one harness, so the last run's only carries
+        // over when the harness does.
+        profileId: payload.profileId ?? (adapter === lastRun?.adapter ? lastRun?.profile_id : undefined) ?? undefined,
       },
       actorId,
     );
