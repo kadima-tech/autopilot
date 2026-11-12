@@ -79,8 +79,12 @@ pub fn load(app: &AppHandle) {
     let env = std::env::var(NATIVE_SCREENS_ENV).ok();
     let config = SurfaceConfig::resolve(env.as_deref(), saved.as_ref());
     eprintln!(
-        "[tauri] surfaces: engineering={}{}",
-        config.implementation(Screen::Engineering).as_str(),
+        "[tauri] surfaces: {}{}",
+        Screen::NATIVE_CAPABLE
+            .iter()
+            .map(|screen| format!("{screen}={}", config.implementation(*screen).as_str()))
+            .collect::<Vec<_>>()
+            .join(" "),
         if config.locked_by_env() {
             format!(" (from {NATIVE_SCREENS_ENV})")
         } else {
@@ -186,6 +190,7 @@ fn show_native(app: &AppHandle, route: &Route) -> Result<(), String> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
+    command.arg("--screen").arg(route.screen.as_str());
     if let Some(id) = &route.workstream_id {
         command.arg("--workstream").arg(id);
     }

@@ -4,8 +4,8 @@
 use crate::registry::WidgetCx;
 use crate::source::ChatViewModel;
 use autopilot_shared::present;
-use autopilot_ui::theme::{color, theme, MONO_FONT};
-use autopilot_ui::{Button, EmptyNote};
+use autopilot_ui::theme::{color, text, theme, MONO_FONT};
+use autopilot_ui::{Button, DotTone, EmptyNote, StatusDot};
 use gpui::{
     div, prelude::*, px, AnyElement, App, ClickEvent, Pixels, Point, ScrollHandle, Size, Window,
 };
@@ -64,6 +64,30 @@ pub fn render(
             row(
                 &present::clock(&entry.created_at),
                 ctx.render(entry, window, cx),
+            )
+        }))
+        .children(model.status.clone().map(|status| {
+            row(
+                "",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(text::control())
+                    .text_color(color(theme().base.dim))
+                    .child(StatusDot::new(DotTone::Live))
+                    .child(status)
+                    .into_any_element(),
+            )
+        }))
+        .children(model.turn_error.clone().map(|error| {
+            row(
+                "",
+                div()
+                    .text_size(text::control())
+                    .text_color(color(theme().base.red))
+                    .child(error)
+                    .into_any_element(),
             )
         }))
         .into_any_element()

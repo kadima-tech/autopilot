@@ -49,55 +49,89 @@ pub struct Sidebar {
     pub on_select: OnSelect,
 }
 
-impl Sidebar {
-    fn group(group: Group, first: bool, on_toggle: &OnToggle, on_select: &OnSelect) -> AnyElement {
-        let key = group.key;
-        let count = group.rows.len();
-        let toggle = on_toggle.clone();
+/// One collapsible section of selectable rows, the shape every screen's
+/// list takes (status groups, conversations, design reviews).
+pub struct RowGroup {
+    pub key: SharedString,
+    pub label: SharedString,
+    pub rows: Rc<Vec<Row>>,
+    pub open: bool,
+    pub first: bool,
+    pub attention: bool,
+    pub selected: Option<usize>,
+    pub empty: SharedString,
+}
+
+impl RowGroup {
+    pub fn render(
+        self,
+        on_toggle: impl Fn(bool, &mut Window, &mut App) + 'static,
+        on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        let count = self.rows.len();
         let mut head = Collapsible::new(
-            SharedString::from(format!("group-{}", key.key())),
-            key.label(),
+            SharedString::from(format!("group-{}", self.key)),
+            self.label,
         )
-        .open(group.open)
-        .on_toggle(move |open, window, cx| toggle(key.key(), *open, window, cx));
-        if first {
+        .open(self.open)
+        .on_toggle(move |open, window, cx| on_toggle(*open, window, cx));
+        if self.first {
             head = head.first();
         }
         if count > 0 {
-            head = head.count(count).count_tone(if key.is_attention() {
+            head = head.count(count).count_tone(if self.attention {
                 CountTone::Attention
             } else {
                 CountTone::Neutral
             });
         }
         let body: AnyElement = if count == 0 {
-            EmptyNote::new(if group.loading {
-                "Loading…"
-            } else {
-                key.empty_note()
-            })
-            .compact()
-            .into_any_element()
+            EmptyNote::new(self.empty).compact().into_any_element()
         } else {
-            let rows = group.rows.clone();
-            let (offset, select) = (group.offset, on_select.clone());
+            let rows = self.rows.clone();
             div()
                 .h(px(ROW_HEIGHT * count as f32))
                 .flex()
                 .flex_col()
                 .child(
                     SelectableList::new(
-                        SharedString::from(format!("rows-{}", key.key())),
+                        SharedString::from(format!("rows-{}", self.key)),
                         count,
                         move |ix, _, _| render_row(&rows[ix]),
                     )
                     .row_height(px(ROW_HEIGHT))
-                    .selected(group.selected)
-                    .on_select(move |ix, window, cx| select(offset + *ix, window, cx)),
+                    .selected(self.selected)
+                    .on_select(move |ix, window, cx| on_select(*ix, window, cx)),
                 )
                 .into_any_element()
         };
         head.child(body).into_any_element()
+    }
+}
+
+impl Sidebar {
+    fn group(group: Group, first: bool, on_toggle: &OnToggle, on_select: &OnSelect) -> AnyElement {
+        let key = group.key;
+        let (offset, toggle, select) = (group.offset, on_toggle.clone(), on_select.clone());
+        RowGroup {
+            key: key.key().into(),
+            label: key.label().into(),
+            rows: group.rows,
+            open: group.open,
+            first,
+            attention: key.is_attention(),
+            selected: group.selected,
+            empty: if group.loading {
+                "Loading…"
+            } else {
+                key.empty_note()
+            }
+            .into(),
+        }
+        .render(
+            move |open, window, cx| toggle(key.key(), open, window, cx),
+            move |ix, window, cx| select(offset + ix, window, cx),
+        )
     }
 
     fn runtimes(runtimes: &[Runtime], open: bool, on_toggle: &OnToggle) -> AnyElement {

@@ -1,6 +1,6 @@
 //! The top bar: project tabs (All Work + projects, which filter the
-//! sidebar) and the views toggle. Views without a native screen hand off to
-//! the web workbench.
+//! sidebar) and the views toggle, which marks the screen on show. Projects,
+//! the one view without a native screen, hands off to the web workbench.
 
 use super::nav::VIEWS;
 use autopilot_shared::surface::Screen;
@@ -19,6 +19,7 @@ pub struct TopBar {
     projects: Vec<SharedString>,
     /// 0 is All Work, then one per project.
     selected: usize,
+    screen: Screen,
     on_project: OnIndex,
     on_view: OnScreen,
 }
@@ -27,16 +28,23 @@ impl TopBar {
     pub fn new(
         projects: Vec<SharedString>,
         selected: usize,
+        screen: Screen,
         on_project: impl Fn(usize, &mut Window, &mut App) + 'static,
         on_view: impl Fn(Screen, &mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             projects,
             selected,
+            screen,
             on_project: Rc::new(on_project),
             on_view: Rc::new(on_view),
         }
     }
+}
+
+/// The views toggle's segment for `screen`.
+pub fn view_index(screen: Screen) -> usize {
+    VIEWS.iter().position(|(_, s)| *s == screen).unwrap_or(0)
 }
 
 impl RenderOnce for TopBar {
@@ -92,7 +100,7 @@ impl RenderOnce for TopBar {
                     .child(
                         Segmented::new("views")
                             .items(VIEWS.iter().map(|(label, _)| *label))
-                            .selected(0)
+                            .selected(view_index(self.screen))
                             .on_select(move |ix, window, cx| {
                                 if let Some((_, screen)) = VIEWS.get(*ix) {
                                     on_view(*screen, window, cx);
@@ -103,7 +111,7 @@ impl RenderOnce for TopBar {
                         div()
                             .text_size(text::small())
                             .text_color(color(base.faint))
-                            .child("others open in web ↗"),
+                            .child("Projects opens in web ↗"),
                     ),
             )
     }
