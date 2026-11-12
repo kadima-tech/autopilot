@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState, type MutableRefObject, type Rea
 import { ChatComposer, type ChatComposerProps, type ComposerSendOptions, type ComposerState } from "./ChatComposer";
 import { ChatTimeline } from "./ChatTimeline";
 import type { ChatClientSpec, ChatSource } from "./source";
+import { entryTextWeight } from "./timeline";
 import { useStickyScroll } from "./useStickyScroll";
 import { useTimelineWindow } from "./useTimelineWindow";
 import type { WidgetCtx, WidgetRegistry, WidgetTarget } from "./widgets/registry";
@@ -64,7 +65,7 @@ export function Chat({
   const { view } = source;
   const entries = view.entries;
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set<string>());
-  const timelineWindow = useTimelineWindow(entries, resetKey);
+  const timelineWindow = useTimelineWindow(entries, resetKey, entryTextWeight);
   const showingTranscript = body === undefined;
   const last = entries[entries.length - 1];
   const sticky = useStickyScroll({
@@ -72,6 +73,7 @@ export function Chat({
     resetKey,
     version: view.version,
     contentSize: `${entries.length}:${last?.key ?? ""}:${last?.activity?.entries.length ?? 0}:${last?.text?.length ?? 0}`,
+    head: timelineWindow.visible[0]?.key ?? null,
   });
 
   const sourceRef = useRef(source);
@@ -96,11 +98,10 @@ export function Chat({
     });
   }, []);
 
-  const { widen } = timelineWindow;
+  const { widen, showEarlier } = timelineWindow;
   const { anchorBeforePrepend, cancelAnchor } = sticky;
   const loadOlder = useCallback(() => {
-    // An explicit "load earlier" is a request to read that page, so the window
-    // widens by what arrived instead of hiding it behind the cap.
+    // The page lands outside the window; `widen` reveals its newest chunk.
     const pending = sourceRef.current.loadOlder(widen);
     if (!pending) return;
     anchorBeforePrepend();
@@ -109,13 +110,17 @@ export function Chat({
     });
   }, [widen, anchorBeforePrepend, cancelAnchor]);
 
+  // Rows already loaded but outside the window come first, so the reader
+  // keeps their place while older history is rendered in budgeted chunks.
   const revealEarlier = () => {
-    if (timelineWindow.hidden > 0) timelineWindow.showEarlier();
-    else loadOlder();
+    if (timelineWindow.hidden > 0) {
+      anchorBeforePrepend();
+      showEarlier();
+    } else loadOlder();
   };
 
   const onScroll = (event: UIEvent<HTMLDivElement>) => {
-    if (sticky.trackScroll(event)) loadOlder();
+    if (sticky.trackScroll(event)) revealEarlier();
   };
 
   const externalRef = scroll?.ref;
@@ -159,6 +164,7 @@ export function Chat({
               entries={timelineWindow.visible}
               emptyState={emptyState}
               hiddenCount={timelineWindow.hidden}
+              revealCount={timelineWindow.nextReveal}
               hasOlder={view.hasOlder}
               loadingOlder={view.loadingOlder}
               onRevealEarlier={revealEarlier}
