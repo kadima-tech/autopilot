@@ -697,6 +697,26 @@ create index if not exists design_gate_review_idx on design_gate_decisions (revi
 create unique index if not exists design_gate_approved_idx
   on design_gate_decisions (review_id, gate) where decision = 'approved';
 
+-- Model-routing policies authored in the native routing pane. A row is the
+-- whole graph (nodes and typed connections) plus the ordered project scope.
+-- The node-kind behaviour lives in @autopilot/contracts, not in this table.
+create table if not exists routing_policies (
+  id               text primary key,
+  project_id       text not null references projects(id) on delete cascade,
+  name             text not null,
+  description      text not null default '',
+  -- Optional harness-account (profile) scope; null means the project's fleet.
+  scope_account_id text references harness_profiles(id) on delete set null,
+  position         integer not null default 0,
+  version          integer not null default 1,
+  definition       jsonb not null default '{}'::jsonb,
+  archived_at      timestamptz,
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now()
+);
+create index if not exists routing_policies_project_idx
+  on routing_policies (project_id, position, created_at);
+
 -- Every leased chat turn that is not a workstream run: PM, breakout and design.
 -- Workstream turns stay in runs (sessions, attachments, worktrees and the
 -- projections key on them); chat_turns_all reads both. The lease columns are
@@ -1186,6 +1206,25 @@ export const MIGRATIONS: string[] = [
    )`,
   `create index if not exists planning_breakouts_project_idx on planning_breakouts (project_id, updated_at desc)`,
   `create index if not exists planning_breakouts_parent_idx on planning_breakouts (parent_conversation_id, updated_at desc)`,
+
+  // Routing policies arrived after the first planning board. The table is
+  // additive; project selection is stored in projects.configuration.routing,
+  // so no existing column changes.
+  `create table if not exists routing_policies (
+     id               text primary key,
+     project_id       text not null references projects(id) on delete cascade,
+     name             text not null,
+     description      text not null default '',
+     scope_account_id text references harness_profiles(id) on delete set null,
+     position         integer not null default 0,
+     version          integer not null default 1,
+     definition       jsonb not null default '{}'::jsonb,
+     archived_at      timestamptz,
+     created_at       timestamptz not null default now(),
+     updated_at       timestamptz not null default now()
+   )`,
+  `create index if not exists routing_policies_project_idx
+     on routing_policies (project_id, position, created_at)`,
 
   // The single chat store. Nullable columns without a default are a catalog
   // change only; the row backfill runs in migrateChatStore.

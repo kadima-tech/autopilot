@@ -33,6 +33,7 @@ pub mod markdown;
 pub mod planning;
 pub mod present;
 pub mod projects;
+pub mod routing;
 pub mod stream;
 pub mod surface;
 pub mod theme;
