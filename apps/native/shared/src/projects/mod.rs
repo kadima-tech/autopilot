@@ -234,6 +234,7 @@ pub enum DetailTab {
     #[default]
     Overview,
     Design,
+    Routing,
     Repositories,
     Harnesses,
     Integrations,
@@ -243,9 +244,10 @@ pub enum DetailTab {
 }
 
 impl DetailTab {
-    pub const ALL: [DetailTab; 8] = [
+    pub const ALL: [DetailTab; 9] = [
         DetailTab::Overview,
         DetailTab::Design,
+        DetailTab::Routing,
         DetailTab::Repositories,
         DetailTab::Harnesses,
         DetailTab::Integrations,
@@ -258,6 +260,7 @@ impl DetailTab {
         match self {
             DetailTab::Overview => "Overview",
             DetailTab::Design => "Design",
+            DetailTab::Routing => "Routing",
             DetailTab::Repositories => "Repositories",
             DetailTab::Harnesses => "Harnesses",
             DetailTab::Integrations => "Integrations",
@@ -271,6 +274,7 @@ impl DetailTab {
         match self {
             DetailTab::Overview => "overview",
             DetailTab::Design => "design",
+            DetailTab::Routing => "routing",
             DetailTab::Repositories => "repositories",
             DetailTab::Harnesses => "harnesses",
             DetailTab::Integrations => "integrations",
@@ -570,6 +574,7 @@ mod tests {
             [
                 "Overview",
                 "Design",
+                "Routing",
                 "Repositories",
                 "Harnesses",
                 "Integrations",

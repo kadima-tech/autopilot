@@ -52,6 +52,13 @@ impl ChatWidget for Activity {
         };
         let key = entry.key.clone();
         let toggle = ctx.actions.toggle.clone();
+        // The clock entity owns the once-a-second repaint; the row itself is
+        // rebuilt only when the chat changes.
+        let duration = ctx
+            .clocks
+            .get(&entry.key)
+            .cloned()
+            .map(|clock| clock.into_any_element());
         let head = div()
             .id(ElementId::Name(SharedString::from(format!(
                 "activity-{key}"
@@ -82,14 +89,7 @@ impl ChatWidget for Activity {
                     .child(activity.label.clone()),
             )
             .child(Count::new(activity.events.max(0) as usize))
-            .when(!activity.duration.is_empty(), |el| {
-                el.child(
-                    div()
-                        .flex_none()
-                        .text_color(color(base.faint))
-                        .child(activity.duration.clone()),
-                )
-            })
+            .children(duration)
             .on_click(move |_: &ClickEvent, window, cx| toggle(&key, window, cx));
 
         let nested = ctx.nested();

@@ -481,7 +481,7 @@
         "label": "9 actions · 1 file · 1 commit · 2 tests, 1 failed",
         "count": 9,
         "latest": "Committed abcdef1 · Add retries",
-        "duration": "1m 32s"
+        "duration": "1m 33s"
       },
       {
         "kind": "event",
@@ -542,7 +542,7 @@
         "label": "1 action",
         "count": 1,
         "latest": "Edit · 1 lines",
-        "duration": ""
+        "duration": "59m 50s"
       },
       {
         "kind": "event",
@@ -664,7 +664,7 @@
         "label": "9 actions · 1 file · 1 commit · 2 tests, 1 failed",
         "count": 9,
         "latest": "Committed abcdef1 · Add retries",
-        "duration": "1m 32s"
+        "duration": "1m 33s"
       },
       {
         "kind": "event",
@@ -725,7 +725,7 @@
         "label": "1 action",
         "count": 1,
         "latest": "Edit · 1 lines",
-        "duration": ""
+        "duration": "59m 50s"
       },
       {
         "kind": "event",

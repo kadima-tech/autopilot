@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export * from "./pr-skill";
+export * from "./routing";
 import {
   DesignGate,
   DesignHandoffReference,
@@ -585,24 +586,31 @@ export const EventPayloads = {
   }),
   "routing.decided": z.object({
     taskId: Id,
-    adapter: z.string(),
-    model: z.string(),
-    policy: z.string(),
-    reasons: z.array(z.string()).default([]),
-    overridden: z.boolean().default(false),
     /**
-     * The model-specific reason: a Jev sentence, "requested model", or the
-     * fallback explanation. `reasons` keeps the harness-level reason too.
+     * The model-specific reason: a Jev sentence, "requested model", the
+     * project policy's detail, or the fallback explanation. `reasons` keeps
+     * the harness-level and policy reasons too.
      */
     modelReason: z.string().default(""),
     /** How the model was decided, for attribution in the timeline and UI. */
-    mode: z.enum(["explicit", "project", "inherited", "auto", "off", "fallback"]).optional(),
+    mode: z.enum(["explicit", "project", "policy", "inherited", "auto", "off", "fallback"]).optional(),
     routedBy: z.enum(["explicit", "project", "jev", "off", "fallback", "default"]).optional(),
     /** True when Jev could not supply a usable model and the default was used. */
     fallback: z.boolean().default(false),
     fallbackReason: z.string().nullable().default(null),
     /** Jev's confidence in the chosen model, when it answered. */
     confidence: z.number().min(0).max(1).nullable().default(null),
+    adapter: z.string(),
+    model: z.string(),
+    policy: z.string(),
+    reasons: z.array(z.string()).default([]),
+    overridden: z.boolean().default(false),
+    // Present when a project routing policy chose the route. The path is the
+    // ordered node ids the dry run took, so a run can be explained later.
+    policyId: z.string().optional(),
+    policyName: z.string().optional(),
+    policyVersion: z.number().optional(),
+    nodePath: z.array(z.string()).optional(),
   }),
   "approval.requested": z.object({
     approvalId: Id,

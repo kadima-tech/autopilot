@@ -45,7 +45,9 @@ const ROWS: [&str; 8] = [
 ];
 
 const SAMPLE: &str = "Changed **3 files** on `agent/health`:\n\n\
-- added `GET /health`\n- a test in `test/health.test.js`\n\n\
+- added `GET /health`\n  - with a 200 response\n- a test in `test/health.test.js`\n\n\
+| File | Status |\n| --- | ---: |\n| `health.ts` | added |\n| `health.test.js` | changed |\n\n\
+```ts\nconst ok = true;\n```\n\n\
 See [the docs](https://example.com/docs).";
 
 struct Gallery {

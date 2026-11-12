@@ -108,6 +108,12 @@ export interface ChatActivity {
   latest: string;
   summary: string;
   live: boolean;
+  /**
+   * The burst's duration. While `live`, clients tick it from the entry's
+   * `createdAt` (its first action); once finished it is the stored span from
+   * that action to the event that ended the burst (a message, run status or
+   * the last action).
+   */
   duration: string;
   /** One entry per folded event, for the expanded view. */
   entries: ChatEntry[];
@@ -205,8 +211,8 @@ export function chatEntriesFromEvents<State>(
   let burst: ChatEventRow[] | null = null;
   let cursor = 0;
 
-  const closeBurst = (live: boolean) => {
-    if (burst) entries.push(activityEntry(burst, live, (row) => strategy.entries(row, state)));
+  const closeBurst = (live: boolean, endedBy?: ChatEventRow) => {
+    if (burst) entries.push(activityEntry(burst, live, endedBy, (row) => strategy.entries(row, state)));
     burst = null;
   };
 
@@ -220,7 +226,7 @@ export function chatEntriesFromEvents<State>(
       (burst ??= []).push(row);
       continue;
     }
-    closeBurst(false);
+    closeBurst(false, row);
     entries.push(...strategy.entries(row, state));
   }
   if (cursor < anchored.length) {
@@ -234,7 +240,30 @@ export function chatEntriesFromEvents<State>(
   return entries;
 }
 
-function activityEntry(rows: ChatEventRow[], live: boolean, project: (row: ChatEventRow) => ChatEntry[]): ChatEntry {
+/** An event in the burst's own turn ends it; an unrelated later row does not. */
+function endsBurst(first: ChatEventRow, row: ChatEventRow): boolean {
+  return first.turnId !== null && row.turnId === first.turnId;
+}
+
+/**
+ * The burst's end: the event that ended it, but never before the last action
+ * it folded. A late row with an older timestamp cannot shorten the duration.
+ */
+function burstEnd(first: ChatEventRow, last: ChatEventRow, endedBy?: ChatEventRow): string {
+  if (!endedBy || !endsBurst(first, endedBy)) return last.createdAt;
+  const lastMs = Date.parse(last.createdAt);
+  const endMs = Date.parse(endedBy.createdAt);
+  return Number.isFinite(lastMs) && Number.isFinite(endMs) && endMs > lastMs
+    ? endedBy.createdAt
+    : last.createdAt;
+}
+
+function activityEntry(
+  rows: ChatEventRow[],
+  live: boolean,
+  endedBy: ChatEventRow | undefined,
+  project: (row: ChatEventRow) => ChatEntry[],
+): ChatEntry {
   const first = rows[0]!;
   const last = rows[rows.length - 1]!;
   const latest = latestActivity(last);
@@ -253,7 +282,7 @@ function activityEntry(rows: ChatEventRow[], live: boolean, project: (row: ChatE
       latest,
       summary,
       live,
-      duration: formatDuration(first.createdAt, last.createdAt),
+      duration: formatDuration(first.createdAt, burstEnd(first, last, endedBy)),
       entries: rows.flatMap(project),
     },
   };
@@ -351,8 +380,18 @@ export function latestThinkingLine(text: string): string {
 }
 
 function formatDuration(from: string, to: string): string {
-  const start = new Date(from).getTime();
-  const end = new Date(to).getTime();
+  return formatSpan(new Date(from).getTime(), new Date(to).getTime());
+}
+
+/**
+ * The chat's duration buckets for a span that is still running: clients call
+ * this once a second with `Date.now()` while an activity burst is live.
+ */
+export function formatElapsed(from: string, nowMs: number): string {
+  return formatSpan(new Date(from).getTime(), nowMs);
+}
+
+function formatSpan(start: number, end: number): string {
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return "";
   const seconds = Math.max(1, Math.round((end - start) / 1000));
   if (seconds < 60) return `${seconds}s`;

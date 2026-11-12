@@ -45,7 +45,10 @@ function project(events: StoredEvent[], live: boolean) {
 for (const live of [false, true]) {
   for (const open of [false, true]) {
     const name = `workstream-timeline${live ? ".live" : ""}${open ? ".open" : ""}.html`;
-    test(`the workstream timeline renders main's markup (${name})`, () => {
+    test(`the workstream timeline renders main's markup (${name})`, (t) => {
+      // Freeze the live clock at the live burst's last event so its rendered
+      // span is deterministic; the ticking itself is tested separately.
+      t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-09T12:00:54.000Z") });
       const entries = project(PARITY_EVENTS, live);
       const expanded = new Set(entries.filter((entry) => entry.kind === "activity").map((entry) => entry.key));
       const html = renderToStaticMarkup(

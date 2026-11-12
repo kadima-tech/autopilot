@@ -7,6 +7,7 @@
 
 use crate::chat::{ChatSurface, ChatView};
 use crate::de;
+use crate::routing;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -1020,6 +1021,145 @@ impl ApiClient {
         }
         self.get_json::<Body>("/api/providers")
             .map(|body| body.providers)
+    }
+
+    /* -------------------------------------------------------------- */
+    /* Routing authoring                                              */
+    /* -------------------------------------------------------------- */
+
+    /// The registered node kinds; the canvas and the form render these, so a
+    /// kind registered on the server needs no native change.
+    pub fn routing_node_kinds(&self) -> ApiResult<Vec<routing::NodeKind>> {
+        #[derive(Deserialize, Default)]
+        #[serde(default, rename_all = "camelCase")]
+        struct Body {
+            #[serde(deserialize_with = "de::vec")]
+            node_kinds: Vec<routing::NodeKind>,
+        }
+        self.get_json::<Body>("/api/routing/node-kinds")
+            .map(|body| body.node_kinds)
+    }
+
+    /// The live model catalog, flattened for the model pickers.
+    pub fn routing_catalog_for(&self, project_id: &str) -> ApiResult<Vec<routing::CatalogEntry>> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Body {
+            #[serde(deserialize_with = "de::vec")]
+            catalog: Vec<routing::CatalogEntry>,
+        }
+        let path = format!("/api/routing/catalog?projectId={}", encode(project_id));
+        self.get_json::<Body>(&path).map(|body| body.catalog)
+    }
+
+    pub fn routing_policies(
+        &self,
+        project_id: &str,
+    ) -> ApiResult<(Vec<routing::Policy>, routing::Selection)> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Body {
+            #[serde(deserialize_with = "de::vec")]
+            policies: Vec<routing::Policy>,
+            #[serde(deserialize_with = "de::opt")]
+            selection: Option<routing::Selection>,
+        }
+        let path = format!("/api/routing/policies?projectId={}", encode(project_id));
+        self.get_json::<Body>(&path)
+            .map(|body| (body.policies, body.selection.unwrap_or_else(routing::Selection::automatic)))
+    }
+
+    pub fn routing_policy(&self, id: &str) -> ApiResult<routing::Policy> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Body {
+            #[serde(deserialize_with = "de::opt")]
+            policy: Option<routing::Policy>,
+        }
+        self.get_json::<Body>(&format!("/api/routing/policies/{}", encode(id)))?
+            .policy
+            .ok_or_else(|| ApiError::Decode("the policy response had no policy".to_owned()))
+    }
+
+    pub fn create_routing_policy(&self, project_id: &str, name: &str) -> ApiResult<routing::Policy> {
+        let body = serde_json::json!({ "projectId": project_id, "policy": { "name": name } });
+        let value = self.send_json("POST", "/api/routing/policies", body)?;
+        serde_json::from_value(
+            value
+                .get("policy")
+                .cloned()
+                .ok_or_else(|| ApiError::Decode("the create response had no policy".to_owned()))?,
+        )
+        .map_err(|error| ApiError::Decode(error.to_string()))
+    }
+
+    pub fn save_routing_policy(&self, policy: &routing::Policy) -> ApiResult<routing::Policy> {
+        let body = serde_json::json!({ "policy": routing::PolicyDraft::from(policy) });
+        let value = self.send_json(
+            "PUT",
+            &format!("/api/routing/policies/{}", encode(&policy.id)),
+            body,
+        )?;
+        serde_json::from_value(
+            value
+                .get("policy")
+                .cloned()
+                .ok_or_else(|| ApiError::Decode("the save response had no policy".to_owned()))?,
+        )
+        .map_err(|error| ApiError::Decode(error.to_string()))
+    }
+
+    pub fn delete_routing_policy(&self, id: &str) -> ApiResult<()> {
+        self.send_json(
+            "DELETE",
+            &format!("/api/routing/policies/{}", encode(id)),
+            serde_json::json!({}),
+        )
+        .map(|_| ())
+    }
+
+    pub fn validate_routing_policy(
+        &self,
+        project_id: &str,
+        policy: &routing::Policy,
+    ) -> ApiResult<routing::ValidationReport> {
+        let body = serde_json::json!({
+            "projectId": project_id,
+            "policy": routing::PolicyDraft::from(policy),
+        });
+        let value = self.send_json("POST", "/api/routing/policies/validate", body)?;
+        serde_json::from_value(value).map_err(|error| ApiError::Decode(error.to_string()))
+    }
+
+    pub fn dry_run_routing_policy(
+        &self,
+        project_id: &str,
+        policy: &routing::Policy,
+        sample: &routing::Sample,
+    ) -> ApiResult<routing::DryRunReport> {
+        let body = serde_json::json!({
+            "projectId": project_id,
+            "policy": routing::PolicyDraft::from(policy),
+            "sample": sample,
+        });
+        let value = self.send_json("POST", "/api/routing/policies/dry-run", body)?;
+        serde_json::from_value(value).map_err(|error| ApiError::Decode(error.to_string()))
+    }
+
+    pub fn save_routing_selection(
+        &self,
+        project_id: &str,
+        selection: &routing::Selection,
+    ) -> ApiResult<routing::Selection> {
+        let body = serde_json::json!({ "projectId": project_id, "selection": selection });
+        let value = self.send_json("PUT", "/api/routing/selection", body)?;
+        serde_json::from_value(
+            value
+                .get("selection")
+                .cloned()
+                .ok_or_else(|| ApiError::Decode("the selection response had no selection".to_owned()))?,
+        )
+        .map_err(|error| ApiError::Decode(error.to_string()))
     }
 }
 

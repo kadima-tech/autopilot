@@ -4,6 +4,7 @@ import {
   createDesignGroundingCollector,
   type DesignGroundingCollector,
 } from "./design-grounding";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
@@ -18,6 +19,7 @@ import {
   projectHarnessAccount,
   projectHarnessPolicy,
   refinementTicketObjective,
+  routingSampleFromTask,
   type AttachmentRef,
   type ChangeRequestStatus,
   type CommandInput,
@@ -60,6 +62,7 @@ import {
   type HarnessResolution,
 } from "./chat/harness-resolver";
 import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
+import { resolvePolicyRoute } from "./routing";
 import type { ChatEngine } from "./chat/engine";
 import { newId } from "./ids";
 import {
@@ -136,7 +139,14 @@ interface ProjectTaskStartOutcome {
   requiresApproval?: boolean;
 }
 
-export type ModelRoutingMode = "explicit" | "project" | "inherited" | "auto" | "off" | "fallback";
+export type ModelRoutingMode = "explicit" | "project" | "policy" | "inherited" | "auto" | "off" | "fallback";
+
+/**
+ * The prompt/task context follows one createTask call through its async
+ * chain. Main's routing call site does not pass a context argument, so the
+ * store lets Jev see the prompt without threading it through every signature.
+ */
+const routingContext = new AsyncLocalStorage<ModelRoutingContext>();
 export type ModelRoutingSource = "explicit" | "project" | "jev" | "off" | "fallback" | "default";
 
 /** Why a run got the model it did, for the task row, event and UI. */
@@ -152,8 +162,7 @@ export interface ModelRoutingAttribution {
 
 export interface RoutingDecision extends ModelRoutingAttribution {
   adapter: string;
-  /** Null is a valid inherited follow-up that leaves the model to the harness. */
-  model: string | null;
+  model: string;
   reason: string;
 }
 
@@ -893,7 +902,8 @@ export class CommandService {
     },
     context: ModelRoutingContext = {},
   ): Promise<RoutingResult> {
-    return this.routeTurn({ adapter: requestedAdapter, model: requestedModel }, policy, context);
+    const effective = context.projectId || context.prompt ? context : (routingContext.getStore() ?? context);
+    return this.routeTurn({ adapter: requestedAdapter, model: requestedModel }, policy, effective);
   }
 
   private async routeTurn(
@@ -928,7 +938,7 @@ export class CommandService {
     const adapter = resolved.adapter;
     const via = (attribution: ModelRoutingAttribution): RoutingDecision => ({
       adapter,
-      model: resolved.model,
+      model: resolved.model ?? "",
       reason: resolved.reason,
       ...attribution,
     });
@@ -1108,10 +1118,38 @@ export class CommandService {
     const project = await this.db.one<Row>(`select * from projects where id = $1`, [projectId]);
     if (!project) return { ok: false, error: "Unknown project" };
 
+    // The prompt follows this createTask call through its async chain so Jev
+    // can decide the model without changing main's routing call signature.
+    routingContext.enterWith({
+      projectId,
+      title,
+      objective,
+      prompt: objective || title,
+      risk: String(payload.risk ?? "low"),
+    });
+
     // Project-level harness assignment is enforced here, not only in the
     // composer: an API caller cannot route a task to a harness the project did
     // not assign.
     const harnessPolicy = projectHarnessPolicy(parseJson(project.configuration));
+    const risk = payload.risk ?? "low";
+    // The client may ask for an approval on any risk, but cannot turn the
+    // high/critical gate off: that decision belongs to the platform.
+    const requiresApproval = requiresExecutionApproval(String(risk), payload.requiresApproval);
+
+    // A project-selected routing policy is resolved before any repository or
+    // row is touched. An explicit per-item harness/model wins; otherwise the
+    // policy replaces automatic routing for this new work only. A running
+    // workstream keeps the model it started with (continuations inherit it).
+    const explicitChoice = Boolean(payload.adapter || payload.model);
+    const policyRoute = explicitChoice
+      ? null
+      : await resolvePolicyRoute(
+          this.db,
+          projectId,
+          routingSampleFromTask(objective || title, { title, objective, risk: String(risk), projectId }),
+        );
+    if (policyRoute && "error" in policyRoute) return { ok: false, error: policyRoute.error };
 
     // Validate attachments before creating a worktree or a row: a bad image
     // must not leave a half-created task behind.
@@ -1134,19 +1172,36 @@ export class CommandService {
       ? githubIssueBranch(title, workstreamId, taskIssue)
       : `agent/${slugify(title)}-${workstreamId.slice(-5)}`;
     const baseBranch = repo?.default_branch ?? "main";
-    const risk = payload.risk ?? "low";
-    // The client may ask for an approval on any risk, but cannot turn the
-    // high/critical gate off: that decision belongs to the platform.
-    const requiresApproval = requiresExecutionApproval(String(risk), payload.requiresApproval);
-    const routing = await this.chooseRouting(payload.adapter, payload.model, harnessPolicy, {
-      projectId,
-      title,
-      objective,
-      prompt: objective || title,
-      risk: String(risk),
-    });
+    // Apply the selected policy through the same harness resolver automatic
+    // routing uses: this re-checks that the routed harness is online, still
+    // assigned to the project and still reports the model.
+    const routing = policyRoute
+      ? await this.chooseRouting(policyRoute.adapter, policyRoute.model, harnessPolicy)
+      : await this.chooseRouting(payload.adapter, payload.model, harnessPolicy);
     if ("error" in routing) return { ok: false, error: routing.error };
     const { adapter, model, reason } = routing;
+    const routingRecord = policyRoute
+      ? {
+          policy: "project-policy",
+          policyId: policyRoute.policyId,
+          policyName: policyRoute.policyName,
+          policyVersion: policyRoute.policyVersion,
+          nodePath: policyRoute.nodePath,
+          overridden: false,
+          reasons: [...(requiresApproval ? ["risk gate requires approval"] : []), ...policyRoute.reasons],
+        }
+      : {
+          policy: explicitChoice ? "explicit" : "default",
+          policyId: null,
+          policyName: null,
+          policyVersion: null,
+          nodePath: [] as string[],
+          overridden: explicitChoice,
+          reasons: [
+            ...(requiresApproval ? ["risk gate requires approval"] : []),
+            explicitChoice ? "explicit per-item harness/model choice" : reason,
+          ],
+        };
 
     // A profile is harness-specific: importing a Claude config and running it
     // through a different harness must fail here, not produce a confusing run.
@@ -1195,6 +1250,24 @@ export class CommandService {
       });
     }
 
+    // Add Jev/automatic-routing attribution without replacing main's policy
+    // record: a policy run and an automatic run both explain themselves.
+    const routingAttribution = {
+      modelReason: policyRoute
+        ? (policyRoute.reasons.at(-1) ?? "the project routing policy selected this model")
+        : routing.modelReason,
+      mode: policyRoute ? ("policy" as const) : routing.mode,
+      routedBy: policyRoute ? ("project" as const) : routing.routedBy,
+      fallback: policyRoute ? false : routing.fallback,
+      fallbackReason: policyRoute ? null : routing.fallbackReason,
+      confidence: policyRoute ? null : routing.confidence,
+    };
+    Object.assign(routingRecord, routingAttribution, {
+      reasons: policyRoute
+        ? routingRecord.reasons
+        : [...routingRecord.reasons, routing.modelReason].filter(Boolean),
+    });
+
     await this.db.tx(async (tx) => {
       await tx.rows(
         `insert into workstreams
@@ -1225,17 +1298,7 @@ export class CommandService {
           risk,
           "queued",
           requiresApproval,
-          JSON.stringify({
-            adapter,
-            model,
-            policy: "default",
-            reasons: ["single-user default routing", reason, routing.modelReason].filter(Boolean),
-            mode: routing.mode,
-            routedBy: routing.routedBy,
-            fallback: routing.fallback,
-            fallbackReason: routing.fallbackReason,
-            confidence: routing.confidence,
-          }),
+          JSON.stringify({ adapter, model, ...routingRecord }),
         ],
       );
       await tx.rows(
@@ -1278,21 +1341,27 @@ export class CommandService {
         type: "routing.decided",
         payload: {
           taskId,
+          // Jev/automatic-routing attribution, kept alongside the policy
+          // fields below so one record explains a run from either path.
+          modelReason: routingAttribution.modelReason,
+          mode: routingAttribution.mode,
+          routedBy: routingAttribution.routedBy,
+          fallback: routingAttribution.fallback,
+          fallbackReason: routingAttribution.fallbackReason,
+          confidence: routingAttribution.confidence,
           adapter,
-          model: model ?? "",
-          policy: "default",
-          reasons: [
-            ...(requiresApproval ? ["risk gate requires approval"] : []),
-            reason,
-            routing.modelReason,
-          ].filter(Boolean),
-          overridden: routing.mode === "explicit",
-          modelReason: routing.modelReason,
-          mode: routing.mode,
-          routedBy: routing.routedBy,
-          fallback: routing.fallback,
-          fallbackReason: routing.fallbackReason,
-          confidence: routing.confidence,
+          model,
+          policy: routingRecord.policy,
+          reasons: routingRecord.reasons,
+          overridden: routingRecord.overridden,
+          ...(routingRecord.policyId
+            ? {
+                policyId: routingRecord.policyId,
+                policyName: routingRecord.policyName,
+                policyVersion: routingRecord.policyVersion,
+                nodePath: routingRecord.nodePath,
+              }
+            : {}),
         },
       },
     ];
@@ -1696,7 +1765,8 @@ export class CommandService {
       },
     );
     if ("error" in routing) return { ok: false, error: routing.error };
-    const { adapter, model } = routing;
+    const { adapter } = routing;
+    const model = routing.model || null;
     // A follow-up keeps the previous turn's account; a re-routed one takes the project's account for its new harness.
     const account = await checkHarnessAccess(
       HARNESS_SPECS.workstream,

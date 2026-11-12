@@ -42,6 +42,7 @@ insert into note_captures (id, body, project_id, project_note_id) values ('cap_1
 insert into project_note_transfers (id, note_id, from_project_id, to_project_id) values ('xfer_1', 'note_1', 'proj_2', 'proj_1');
 insert into project_note_tickets (id, project_id, note_id, task_id) values ('nt_1', 'proj_1', 'note_1', 'task_z');
 insert into project_integrations (id, project_id, provider) values ('int_1', 'proj_1', 'github');
+insert into routing_policies (id, project_id, name, definition) values ('rpol_1', 'proj_1', 'Default', '{}');
 insert into workstreams (id, project_id, project_task_id, repo_id, title, branch, external_path, imported_session) values
   ('ws_1', 'proj_1', 'task_z', 'repo_1', 'Build it', 'agent/build-it', null, null),
   ('ws_2', 'proj_1', null, 'repo_1', 'Imported', 'imported', '/Users/me/conductor/workspaces/app/astana', '{"cwd": "/Users/me/conductor/workspaces/app/astana"}');
