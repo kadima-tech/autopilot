@@ -1,5 +1,6 @@
 //! The portfolio: title and summary, stage filters, search, and the
-//! projects as cards grouped by stage (`ProjectsOverview.tsx`).
+//! projects as cards grouped by stage (`ProjectsOverview.tsx`); a card dragged
+//! onto another of its stage reorders them ([`super::reorder`]).
 
 use super::ProjectsScreen;
 use autopilot_shared::api::Project;
@@ -35,6 +36,9 @@ impl ProjectsScreen {
         let query = self.query.read(cx).text().to_owned();
         let filtered = filter_portfolio(&self.projects, &query, self.stage);
         let columns = card_columns(f32::from(window.viewport_size().width));
+        if !cx.has_active_drag() {
+            self.dragging = None;
+        }
 
         let head = div()
             .flex()
@@ -67,6 +71,10 @@ impl ProjectsScreen {
             )
             .child(div().flex_1())
             .child(div().w(px(280.)).child(self.query.clone()))
+            .child(
+                Button::new("projects-import", "Import from Conductor")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show_import(cx))),
+            )
             .child(
                 Button::new("projects-new", "+ New project")
                     .primary()
@@ -163,6 +171,7 @@ impl ProjectsScreen {
             .child(head)
             .child(figures)
             .child(div().flex().flex_wrap().gap(px(5.)).children(filters))
+            .children(self.reorder.banners())
             .child(body)
             .into_any_element()
     }
@@ -185,7 +194,7 @@ impl ProjectsScreen {
                 )
                 .child(label)
         };
-        div()
+        let card = div()
             .id(SharedString::from(format!("project-card-{}", project.id)))
             .min_w_0()
             .flex()
@@ -283,8 +292,8 @@ impl ProjectsScreen {
                     .child(card_activity(project, now))
                     .child(div().flex_1())
                     .child(div().text_color(color(base.dim)).child("Open ›")),
-            )
-            .into_any_element()
+            );
+        self.reorderable(card, project, cx).into_any_element()
     }
 }
 

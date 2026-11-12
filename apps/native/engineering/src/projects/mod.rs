@@ -8,15 +8,19 @@
 //! the host to re-read the snapshot, and nothing changes before the server
 //! answers.
 
+mod agents;
 mod detail;
 mod dialog;
 mod harnesses;
+mod import;
+mod integrations;
+mod new_task;
 mod overview;
+pub mod reorder;
 
 use crate::screen::{self, ScreenEvent};
 use autopilot_shared::api::{ApiClient, Harness, Project, Provider, Workstream};
 use autopilot_shared::design::ProjectTask;
-use autopilot_shared::projects::form;
 use autopilot_shared::projects::harness::HarnessDraft;
 use autopilot_shared::projects::{DetailTab, Stage};
 use autopilot_shared::stream::StreamMessage;
@@ -24,9 +28,10 @@ use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Banner, Count, TextInput};
 use dialog::{DialogEvent, ProjectDialog};
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, FontWeight, SharedString,
-    Subscription, Window,
+    div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, FocusHandle, FontWeight,
+    MouseButton, MouseDownEvent, SharedString, Subscription, Window,
 };
+use new_task::{NewTaskDialog, NewTaskEvent};
 use serde_json::Value;
 
 /// One write's progress: pending, then the server's refusal or a note.
@@ -99,6 +104,13 @@ pub struct ProjectsScreen {
     harness: HarnessEdit,
     reorder: WriteStatus,
     dialog: Option<(Entity<ProjectDialog>, Subscription)>,
+    agents: Option<Entity<agents::AgentsPanel>>,
+    import: Option<(Entity<import::ImportDialog>, Subscription)>,
+    integrations: Option<(Entity<integrations::IntegrationsPanel>, Subscription)>,
+    new_task: Option<(Entity<NewTaskDialog>, Subscription)>,
+    dragging: Option<String>,
+    focus: FocusHandle,
+    focus_requested: bool,
     _query: Subscription,
 }
 
@@ -132,6 +144,13 @@ impl ProjectsScreen {
             harness: HarnessEdit::default(),
             reorder: WriteStatus::default(),
             dialog: None,
+            agents: None,
+            import: None,
+            integrations: None,
+            new_task: None,
+            dragging: None,
+            focus: cx.focus_handle(),
+            focus_requested: false,
             _query: observe,
         };
         screen.load_tasks(cx);
@@ -159,6 +178,10 @@ impl ProjectsScreen {
         if let Some((dialog, _)) = &self.dialog {
             let projects = self.projects.clone();
             dialog.update(cx, |dialog, cx| dialog.set_projects(projects, cx));
+        }
+        if let Some((dialog, _)) = &self.new_task {
+            let (projects, harnesses) = (self.projects.clone(), self.harnesses.clone());
+            dialog.update(cx, |dialog, cx| dialog.set_data(projects, harnesses, cx));
         }
         cx.notify();
     }
@@ -199,6 +222,7 @@ impl ProjectsScreen {
         self.open = Some(id);
         self.tab = DetailTab::Overview;
         self.reorder = WriteStatus::default();
+        self.focus_requested = true;
         cx.emit(ScreenEvent::Changed);
         cx.notify();
     }
@@ -254,39 +278,51 @@ impl ProjectsScreen {
         cx.notify();
     }
 
-    /// Move the open project one tab left or right (`project.reorder`).
-    fn move_project(&mut self, id: String, direction: isize, cx: &mut Context<Self>) {
-        let ids: Vec<String> = self.projects.iter().map(|p| p.id.clone()).collect();
-        let Some(next) = form::step(&ids, &ids, &id, direction) else {
-            return;
-        };
-        self.reorder.start();
-        screen::fetch(
-            &self.client,
-            cx,
-            move |client| {
-                Ok(run_command(
-                    &client,
-                    "project.reorder",
-                    form::reorder_payload(&next),
-                    "Could not reorder the projects.",
-                ))
-            },
-            |this, result, cx| {
-                this.reorder.busy = false;
-                match result {
-                    Ok(Ok(_)) => cx.emit(ScreenEvent::Refresh),
-                    Ok(Err(error)) => this.reorder.error = Some(error),
-                    Err(error) => this.reorder.error = Some(error.message()),
-                }
-            },
+    /// New task, starting on `project`; a created task opens in Engineering.
+    fn show_new_task(&mut self, project: String, window: &mut Window, cx: &mut Context<Self>) {
+        let (client, projects, harnesses) = (
+            self.client.clone(),
+            self.projects.clone(),
+            self.harnesses.clone(),
         );
+        let dialog =
+            cx.new(|cx| NewTaskDialog::new(client, projects, harnesses, Some(project), window, cx));
+        let subscription = cx.subscribe(&dialog, |this, _, event: &NewTaskEvent, cx| match event {
+            NewTaskEvent::Close => {
+                this.new_task = None;
+                cx.notify();
+            }
+            NewTaskEvent::Refresh => cx.emit(ScreenEvent::Refresh),
+            NewTaskEvent::Created {
+                project,
+                workstream,
+            } => {
+                this.new_task = None;
+                cx.emit(ScreenEvent::Refresh);
+                if let Some(id) = workstream {
+                    this.go(
+                        autopilot_shared::surface::Screen::Engineering,
+                        Some(project.clone()),
+                        Some(id.clone()),
+                        cx,
+                    );
+                }
+                cx.notify();
+            }
+        });
+        self.new_task = Some((dialog, subscription));
         cx.notify();
     }
 }
 
 impl Render for ProjectsScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.open.is_none() || self.tab != DetailTab::Integrations {
+            self.integrations = None;
+        }
+        if std::mem::take(&mut self.focus_requested) {
+            window.focus(&self.focus);
+        }
         let page = match self.open.clone().and_then(|id| self.project(&id).cloned()) {
             _ if !self.loaded => div()
                 .p(px(18.))
@@ -296,6 +332,18 @@ impl Render for ProjectsScreen {
             None => self.render_overview(window, cx),
         };
         div()
+            .key_context(reorder::CONTEXT)
+            .track_focus(&self.focus)
+            .on_action(cx.listener(Self::move_earlier))
+            .on_action(cx.listener(Self::move_later))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    if !this.focus.contains_focused(window, cx) {
+                        window.focus(&this.focus);
+                    }
+                }),
+            )
             .flex_1()
             .min_h_0()
             .min_w_0()
@@ -313,6 +361,8 @@ impl Render for ProjectsScreen {
                     .child(div().flex_none().child(page)),
             )
             .children(self.dialog.as_ref().map(|(dialog, _)| dialog.clone()))
+            .children(self.import.as_ref().map(|(dialog, _)| dialog.clone()))
+            .children(self.new_task.as_ref().map(|(dialog, _)| dialog.clone()))
     }
 }
 

@@ -93,6 +93,7 @@ pub struct TextInput {
     max_rows: usize,
     scroll_y: Pixels,
     area: Option<area::AreaLayout>,
+    secret: bool,
 }
 
 impl EventEmitter<InputEvent> for TextInput {}
@@ -115,6 +116,7 @@ impl TextInput {
             max_rows: 1,
             scroll_y: px(0.),
             area: None,
+            secret: false,
         }
     }
 
@@ -123,6 +125,13 @@ impl TextInput {
     pub fn multiline(mut self, max_rows: usize) -> Self {
         self.multiline = true;
         self.max_rows = max_rows.max(1);
+        self
+    }
+
+    /// A password field: shows one `*` per byte, so layout offsets still map
+    /// onto the content, and refuses copy and cut.
+    pub fn secret(mut self) -> Self {
+        self.secret = true;
         self
     }
 
@@ -304,7 +313,7 @@ impl TextInput {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
+        if !self.selected_range.is_empty() && !self.secret {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
             ));
@@ -312,7 +321,7 @@ impl TextInput {
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
+        if !self.selected_range.is_empty() && !self.secret {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
             ));
@@ -413,6 +422,8 @@ impl TextInput {
     fn display_runs(&self, style: &TextStyle) -> (SharedString, Vec<TextRun>) {
         let (display_text, text_color) = if self.content.is_empty() {
             (self.placeholder.clone(), color(theme().base.faint).into())
+        } else if self.secret {
+            ("*".repeat(self.content.len()).into(), style.color)
         } else {
             (self.content.clone(), style.color)
         };

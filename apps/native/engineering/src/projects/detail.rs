@@ -1,20 +1,20 @@
 //! A project's page: the hero (stage, organisation, description, actions,
 //! metrics), the web's tabs, and every tab but Harnesses
 //! (`ProjectDetail.tsx`). Design opens the native Design screen on this
-//! project; Agents (MCP access) and New task hand off to the web.
+//! project; New task opens the native dialog.
 
 use super::{columns, empty, panel, prose, ProjectsScreen};
 use autopilot_shared::api::Project;
 use autopilot_shared::present::{now_seconds, relative_time, Tone};
 use autopilot_shared::projects::{
-    default_branches, description, github_status, last_activity, linear_status, project_tasks,
-    project_workstreams, repository_meta, repository_sub, source_label, spaced, task_tone,
-    workstream_tone, DetailTab, Stage,
+    default_branches, description, last_activity, project_tasks, project_workstreams,
+    repository_meta, repository_sub, source_label, spaced, task_tone, workstream_tone, DetailTab,
+    Stage,
 };
 use autopilot_shared::surface::Screen;
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{Button, DotTone, Pill, Segmented, StageBadge, StatusDot, Tag};
+use autopilot_ui::{Button, DotTone, Keycap, Segmented, StageBadge, StatusDot, Tag};
 use gpui::{
     div, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, SharedString, Window,
 };
@@ -132,7 +132,8 @@ impl ProjectsScreen {
                 .map_or(0, |tasks| project_tasks(tasks, &project.id).len() as i64)
         });
 
-        let (open_planning, open_engineering, settings) = (id.clone(), id.clone(), id.clone());
+        let (open_planning, open_engineering, settings, new_task) =
+            (id.clone(), id.clone(), id.clone(), id.clone());
         let actions = div()
             .flex()
             .flex_wrap()
@@ -165,10 +166,10 @@ impl ProjectsScreen {
                 )),
             )
             .child(
-                Button::new("project-new-task", "New task in web ↗")
-                    .disabled(!self.hosted)
-                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
-                        cx.emit(crate::screen::ScreenEvent::OpenInWeb)
+                Button::new("project-new-task", "+ New task")
+                    .primary()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.show_new_task(new_task.clone(), window, cx)
                     })),
             );
 
@@ -274,6 +275,9 @@ impl ProjectsScreen {
                 }
             }));
 
+        if self.tab != DetailTab::Agents {
+            self.agents = None;
+        }
         let body = match self.tab {
             DetailTab::Overview => self.overview_tab(project, cx),
             DetailTab::Design => handoff(
@@ -289,11 +293,7 @@ impl ProjectsScreen {
             DetailTab::Repositories => self.repositories_tab(project, cx),
             DetailTab::Harnesses => self.harnesses_tab(project, window, cx),
             DetailTab::Integrations => self.integrations_tab(project, cx),
-            DetailTab::Agents => handoff(
-                "Agent access",
-                "MCP access for outside agents (tokens and scopes) is managed in the web workbench.",
-                crate::screen::open_in_web(self.hosted, cx),
-            ),
+            DetailTab::Agents => self.agents_tab(project, cx),
             DetailTab::Rules => rules_tab(project),
             DetailTab::Skills => skills_tab(),
         };
@@ -379,7 +379,9 @@ impl ProjectsScreen {
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.move_project(right.clone(), 1, cx)
                             })),
-                    ),
+                    )
+                    .child(Keycap::new("⌥←"))
+                    .child(Keycap::new("⌥→")),
             )
             .children(self.reorder.banners());
 
@@ -521,185 +523,6 @@ impl ProjectsScreen {
             vec![panel("Ownership", None, Vec::new())
                 .child(prose("A repository belongs to exactly one project. Assigning an existing checkout moves its workstreams with it, which is how a plan that started as several imported projects becomes one container."))
                 .into_any_element()],
-        )
-        .into_any_element()
-    }
-
-    fn integrations_tab(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
-        let base = theme().base;
-        let web = |id: &'static str, cx: &mut Context<Self>| {
-            Button::new(id, "Manage in web ↗")
-                .disabled(!self.hosted)
-                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
-                    cx.emit(crate::screen::ScreenEvent::OpenInWeb)
-                }))
-                .into_any_element()
-        };
-        let facts = |rows: Vec<(&'static str, String)>| {
-            div().flex().flex_wrap().gap(px(14.)).children(
-                rows.into_iter()
-                    .map(|(label, value)| div().min_w(px(160.)).child(fact(label, value))),
-            )
-        };
-        let on_off = |on: bool| if on { "on" } else { "off" }.to_owned();
-
-        let (pill, label) = linear_status(project);
-        let mut linear = panel("Linear", None, vec![Pill::new(pill, label).into_any_element(), web("linear-web", cx)])
-            .child(prose("Two-way ticket sync: Linear issues appear on this project's board, and edits here push back. Moving a card to In Progress in our planner claims the ticket and starts an agent; a status change made in Linear updates the card but never starts one."));
-        if let Some(l) = project.integration("linear") {
-            linear = linear.child(facts(vec![
-                ("Team", l.config_text("teamId").unwrap_or("—").to_owned()),
-                (
-                    "Claim as",
-                    l.config_text("assigneeId")
-                        .unwrap_or("API token owner")
-                        .to_owned(),
-                ),
-                ("Import issues", on_off(l.config_on("importIssues"))),
-                ("Export tasks", on_off(l.config_on("exportTasks"))),
-                ("Start on In Progress", on_off(l.config_on("autoStart"))),
-            ]));
-            if let Some(message) = l
-                .status
-                .message
-                .clone()
-                .filter(|_| l.status.state == "error")
-            {
-                linear = linear.child(autopilot_ui::Banner::error(message));
-            }
-        }
-
-        let (pill, label) = github_status(project);
-        let mut github = panel("GitHub Issues", None, vec![Pill::new(pill, label).into_any_element(), web("github-web", cx)])
-            .child(prose("Two-way issue sync for one repository. Connecting and reconnecting use GitHub's OAuth device flow, which runs in the web workbench."));
-        if let Some(g) = project.integration("github") {
-            github = github.child(facts(vec![
-                (
-                    "Repository",
-                    g.config_text("repository").unwrap_or("—").to_owned(),
-                ),
-                (
-                    "Signed in as",
-                    g.config_text("oauthLogin")
-                        .map(|l| format!("@{l}"))
-                        .unwrap_or_else(|| "—".to_owned()),
-                ),
-                ("Import issues", on_off(g.config_on("importIssues"))),
-                ("Export tasks", on_off(g.config_on("exportTasks"))),
-                ("Start on In Progress", on_off(g.config_on("autoStart"))),
-            ]));
-            if g.auth.state == "needs_reauth" {
-                github = github.child(autopilot_ui::Banner::error(g.auth.message.clone().unwrap_or_else(|| {
-                    "The saved credential was rejected. Reconnect to resume issue sync and delivery.".to_owned()
-                })));
-            }
-        }
-
-        let mut forges = panel("Forge integrations", Some(self.providers.len()), Vec::new());
-        forges =
-            if self.providers.is_empty() {
-                forges.child(empty("No provider status has been read yet."))
-            } else {
-                forges.child(div().flex().flex_wrap().gap(px(8.)).children(
-                    self.providers.iter().map(|p| {
-                        div()
-                            .w(px(220.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.))
-                            .px(px(10.))
-                            .py(px(9.))
-                            .rounded(px(7.))
-                            .border_1()
-                            .border_color(color(if p.available {
-                                base.accent_dim
-                            } else {
-                                base.line_soft
-                            }))
-                            .bg(color(base.panel_2))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .text_size(text::control())
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(if p.label.is_empty() {
-                                        p.id.clone()
-                                    } else {
-                                        p.label.clone()
-                                    })
-                                    .child(Tag::new(if p.available {
-                                        "connected"
-                                    } else {
-                                        "unavailable"
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .text_color(color(base.dim))
-                                    .child(p.detail.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(10.))
-                                    .text_color(color(base.faint))
-                                    .child(format!(
-                                        "{} · {}",
-                                        if p.capabilities.push {
-                                            "push"
-                                        } else {
-                                            "no push"
-                                        },
-                                        if p.capabilities.change_requests {
-                                            "change requests"
-                                        } else {
-                                            "no change requests"
-                                        }
-                                    )),
-                            )
-                    }),
-                ))
-            };
-
-        let mut links = panel("Repository links", None, Vec::new());
-        links = if project.repositories.is_empty() {
-            links.child(prose(
-                "Add a repository before linking a forge integration.",
-            ))
-        } else {
-            links.child(div().flex().flex_col().gap(px(4.)).children(
-                project.repositories.iter().map(|repo| {
-                    div()
-                        .flex()
-                        .justify_between()
-                        .text_size(text::control())
-                        .child(repo.name.clone())
-                        .child(
-                            div()
-                                .text_color(color(if repo.has_remote {
-                                    base.green
-                                } else {
-                                    base.faint
-                                }))
-                                .child(if repo.has_remote {
-                                    repo.provider.clone()
-                                } else {
-                                    "local".to_owned()
-                                }),
-                        )
-                }),
-            ))
-        };
-
-        columns(
-            vec![
-                linear.into_any_element(),
-                github.into_any_element(),
-                forges.into_any_element(),
-            ],
-            vec![links.into_any_element()],
         )
         .into_any_element()
     }

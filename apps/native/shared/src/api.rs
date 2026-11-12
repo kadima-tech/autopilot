@@ -164,6 +164,9 @@ pub struct IntegrationStatus {
     pub state: String,
     #[serde(deserialize_with = "de::opt_string")]
     pub message: Option<String>,
+    /// Counts from the most recent successful pass (`imported`, `pushedToRemote`).
+    #[serde(deserialize_with = "de::opt")]
+    pub stats: Option<Map<String, Value>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -468,6 +471,8 @@ pub struct HarnessProfile {
     pub id: String,
     #[serde(deserialize_with = "de::string")]
     pub name: String,
+    #[serde(deserialize_with = "de::number")]
+    pub file_count: i64,
 }
 
 /// One account/config of a harness on one machine.
@@ -505,6 +510,30 @@ pub struct HarnessUsage {
     pub detail: Option<String>,
     #[serde(deserialize_with = "de::flag")]
     pub stale: bool,
+    #[serde(deserialize_with = "de::vec")]
+    pub windows: Vec<UsageWindow>,
+}
+
+/// One meter of a harness's usage (`HarnessUsageWindow`).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UsageWindow {
+    #[serde(deserialize_with = "de::string")]
+    pub key: String,
+    #[serde(deserialize_with = "de::string")]
+    pub label: String,
+    #[serde(deserialize_with = "de::opt")]
+    pub used_percent: Option<f64>,
+    #[serde(deserialize_with = "de::opt")]
+    pub window_seconds: Option<f64>,
+    #[serde(deserialize_with = "de::opt")]
+    pub remaining: Option<f64>,
+    #[serde(deserialize_with = "de::opt")]
+    pub limit: Option<f64>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub unit: Option<String>,
+    #[serde(deserialize_with = "de::flag")]
+    pub unlimited: bool,
 }
 
 impl HarnessUsage {
