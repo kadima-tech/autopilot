@@ -3,14 +3,17 @@
 //! hint. It knows nothing about which chat it is in.
 
 use crate::keymap::{Phase, Rules, SendMode};
+use crate::source::HarnessChoice;
 use crate::write::WriteState;
+use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{Button, TextInput};
+use autopilot_ui::{Button, Segmented, TextInput};
 use gpui::{div, prelude::*, px, App, ClickEvent, Entity, SharedString, Window};
 use std::rc::Rc;
 
 type Submit = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type Stop = Rc<dyn Fn(&mut Window, &mut App)>;
+type Pick = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 pub const STOP_KEY: &str = "stop";
 
@@ -25,6 +28,7 @@ pub struct Composer {
     error: Option<SharedString>,
     note: Option<SharedString>,
     locked: SharedString,
+    harness: Option<(HarnessChoice, Pick)>,
     on_submit: Submit,
     on_stop: Stop,
 }
@@ -51,6 +55,7 @@ impl Composer {
             error: write.error().map(|e| e.to_owned().into()),
             note: write.note().map(|n| n.to_owned().into()),
             locked: SharedString::default(),
+            harness: None,
             on_submit,
             on_stop,
         }
@@ -61,6 +66,39 @@ impl Composer {
         self.locked = text.into();
         self
     }
+
+    /// The harness the next turn runs on, picked above the field.
+    pub fn harness(
+        mut self,
+        choice: Option<HarnessChoice>,
+        on_pick: impl Fn(String, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.harness = choice.map(|choice| (choice, Rc::new(on_pick) as Pick));
+        self
+    }
+}
+
+fn harness_row(choice: HarnessChoice, on_pick: Pick, disabled: bool) -> impl IntoElement {
+    let base = theme().base;
+    let row = div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .text_size(text::small())
+        .text_color(color(base.faint))
+        .child("Harness");
+    if choice.options.is_empty() {
+        return row.child("Project default · no other harness is ready");
+    }
+    let picker = Segmented::new("chat-harness")
+        .items(choice.labels())
+        .selected(choice.selected_index());
+    let picker = if disabled {
+        picker
+    } else {
+        picker.on_select(move |ix, window, cx| on_pick(choice.adapter_at(*ix), window, cx))
+    };
+    row.child(picker)
 }
 
 impl RenderOnce for Composer {
@@ -131,6 +169,10 @@ impl RenderOnce for Composer {
             _ => None,
         };
         let hint = rules.hint();
+        let harness = self
+            .harness
+            .filter(|_| rules.phase != Phase::Locked)
+            .map(|(choice, pick)| harness_row(choice, pick, self.pending));
 
         div()
             .flex_none()
@@ -142,6 +184,7 @@ impl RenderOnce for Composer {
             .border_t_1()
             .border_color(color(base.line))
             .bg(color(base.panel))
+            .children(harness)
             .child(
                 div()
                     .flex()

@@ -29,6 +29,43 @@ pub struct ChatViewModel {
     pub error: Option<String>,
     /// Targets (approval ids, run ids) still waiting for a decision.
     pub open_decisions: HashSet<String>,
+    /// What the running turn is doing, under the transcript.
+    pub status: Option<String>,
+    /// Why the last turn failed, under the transcript.
+    pub turn_error: Option<String>,
+}
+
+/// The harnesses a chat's next turn may use, for the composer's picker.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HarnessChoice {
+    /// `(adapter, name)` of each ready harness.
+    pub options: Vec<(String, String)>,
+    /// The chosen adapter; empty means the surface's default.
+    pub selected: String,
+}
+
+impl HarnessChoice {
+    /// The picker's labels: the default first, then each harness.
+    pub fn labels(&self) -> Vec<String> {
+        std::iter::once("Project default".to_owned())
+            .chain(self.options.iter().map(|(_, name)| name.clone()))
+            .collect()
+    }
+
+    pub fn selected_index(&self) -> usize {
+        self.options
+            .iter()
+            .position(|(adapter, _)| *adapter == self.selected)
+            .map_or(0, |ix| ix + 1)
+    }
+
+    /// The adapter at picker index `ix`; `""` for the default.
+    pub fn adapter_at(&self, ix: usize) -> String {
+        ix.checked_sub(1)
+            .and_then(|ix| self.options.get(ix))
+            .map(|(adapter, _)| adapter.clone())
+            .unwrap_or_default()
+    }
 }
 
 impl ChatViewModel {
@@ -48,6 +85,14 @@ pub trait ChatSource: Sized + 'static {
 
     fn composer(&self) -> &ComposerSpec;
 
+    /// The harness picker's options, where the composer spec shows one.
+    fn harness(&self) -> Option<HarnessChoice> {
+        None
+    }
+
+    /// Use `adapter` (`""` for the default) for the next turn.
+    fn pick_harness(&mut self, _adapter: String, _cx: &mut Context<Self>) {}
+
     fn send(&mut self, text: String, mode: SendMode, cx: &mut Context<Self>) -> Task<Outcome>;
 
     /// Stop the running turn, where the spec has a Stop control.
@@ -60,4 +105,30 @@ pub trait ChatSource: Sized + 'static {
     fn decide(&mut self, target: &str, decision: &str, cx: &mut Context<Self>) -> Task<Outcome>;
 
     fn load_older(&mut self, cx: &mut Context<Self>);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_harness_picker_lists_the_default_first() {
+        let choice = HarnessChoice {
+            options: vec![
+                ("codex".into(), "Codex".into()),
+                ("claude".into(), "Claude Code".into()),
+            ],
+            selected: "claude".into(),
+        };
+        assert_eq!(choice.labels(), ["Project default", "Codex", "Claude Code"]);
+        assert_eq!(choice.selected_index(), 2);
+        assert_eq!(choice.adapter_at(1), "codex");
+        assert_eq!(choice.adapter_at(0), "");
+        assert_eq!(choice.adapter_at(9), "");
+        let gone = HarnessChoice {
+            selected: "opencode".into(),
+            ..choice
+        };
+        assert_eq!(gone.selected_index(), 0);
+    }
 }

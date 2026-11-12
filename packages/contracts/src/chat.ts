@@ -592,18 +592,27 @@ function planningEntries(row: ChatEventRow, { context, superseded }: PlanningSta
     }
     case "refinement.started": {
       const session = context.refinements.find((item) => item.id === p.sessionId);
-      return session ? [widgetEntry(row, "agent", "planning.refinement", { session })] : [];
+      return session ? [widgetEntry(row, "agent", "planning.refinement", refinementData(session, context.actions))] : [];
     }
     case "action.proposed":
       return context.actions
         .filter((action) => action.id === p.actionId && isLiveAction(action) && action.action.kind !== "refine_note")
         .map((action) => widgetEntry(row, "agent", "planning.action", { kind: "proposal", action }, `event-${row.seq}-${action.id}`));
-    default:
-      return [widgetEntry(row, "system", "planning.action", { kind: "outcome", actionId: str(p.actionId), payload: p })];
+    default: {
+      // The action names what the outcome changed; the event alone only has its id.
+      const action = context.actions.find((item) => item.id === p.actionId) ?? null;
+      return [widgetEntry(row, "system", "planning.action", { kind: "outcome", actionId: str(p.actionId), payload: p, action })];
+    }
   }
 }
 
-function refinementEntry(session: NoteRefinementSession): ChatEntry {
+/** A session with the full actions behind its proposals, for their outcome and criteria. */
+function refinementData(session: NoteRefinementSession, actions: PlanningAction[]) {
+  const ids = new Set(session.notes.flatMap((note) => note.proposals.map((proposal) => proposal.actionId)));
+  return { session, actions: actions.filter((action) => ids.has(action.id)) };
+}
+
+function refinementEntry(session: NoteRefinementSession, actions: PlanningAction[]): ChatEntry {
   return {
     key: `refinement-${session.id}`,
     seq: null,
@@ -611,7 +620,7 @@ function refinementEntry(session: NoteRefinementSession): ChatEntry {
     createdAt: session.createdAt,
     role: "agent",
     kind: "widget",
-    widget: { type: "planning.refinement", data: { session } },
+    widget: { type: "planning.refinement", data: refinementData(session, actions) },
   };
 }
 
@@ -630,7 +639,7 @@ export function planningProjection(context: PlanningProjectionContext): ChatProj
         ? [...context.refinements]
             .filter((session) => !started.has(session.id))
             .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id))
-            .map(refinementEntry)
+            .map((session) => refinementEntry(session, context.actions))
         : [],
     trailing: ({ proposed }) =>
       context.latestPage

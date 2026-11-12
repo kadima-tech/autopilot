@@ -178,3 +178,5 @@ export async function sendPlanningReply({
     inFlight.current = false;
   }
 }
+
+export const PLANNING_STATUS_LABELS: Record<string,string> = { backlog:"Backlog",planned:"Planned",in_progress:"In Progress",in_review:"In Review",done:"Done",cancelled:"Cancelled" };

@@ -1,0 +1,237 @@
+//! The design chat's widgets: the brief, stage outputs, questions, gate
+//! records, the options summary (the canvas stays in the web) and the
+//! review's next step.
+
+use crate::cards::{self, card, decide, hint, prose, row, speaker, title};
+use autopilot_chat::widgets::{tone_line, AttentionCard};
+use autopilot_chat::{ChatWidget, WidgetCx, WidgetRegistry};
+use autopilot_shared::chat::{ChatEntry, ChatWidgetData};
+use autopilot_shared::design::{stage_label, APPROVE, NEXT_STEP, OPEN_IN_WEB, START};
+use autopilot_shared::present::Tone;
+use autopilot_ui::theme::{color, text, theme};
+use autopilot_ui::Button;
+use gpui::{div, prelude::*, px, AnyElement, App, ClickEvent, SharedString, Window};
+use serde_json::Value;
+use std::rc::Rc;
+
+pub fn registry() -> Rc<WidgetRegistry> {
+    Rc::new(
+        crate::widgets::engineering()
+            .with(Brief)
+            .with(Stage { question: false })
+            .with(Stage { question: true })
+            .with(Gate)
+            .with(Options)
+            .with(Failure)
+            .with(Next),
+    )
+}
+
+fn data(entry: &ChatEntry) -> ChatWidgetData {
+    entry.widget.clone().unwrap_or_default()
+}
+
+fn md_id(entry: &ChatEntry) -> String {
+    format!("md-{}", entry.key)
+}
+
+/// `design.brief`: the user's brief, its first line with the rest on demand.
+struct Brief;
+
+impl ChatWidget for Brief {
+    fn kind(&self) -> &'static str {
+        "design.brief"
+    }
+
+    fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
+        let data = data(entry);
+        let body = data.text("body");
+        let lead = body
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .map(|line| line.trim_start_matches('#').trim().to_owned())
+            .unwrap_or_else(|| "Your brief".to_owned());
+        let expanded = ctx.is_expanded(&entry.key);
+        let toggle = ctx.actions.toggle.clone();
+        let key = entry.key.clone();
+        let base = theme().base;
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .px(px(12.))
+            .py(px(8.))
+            .rounded(theme().radius())
+            .bg(color(base.panel_2))
+            .border_1()
+            .border_color(color(base.line))
+            .child(speaker("YOU · BRIEF"))
+            .child(div().text_size(text::body()).child(lead))
+            .when(expanded, |el| el.child(prose(ctx, &body, &md_id(entry))))
+            .child(
+                div().flex().child(
+                    Button::new(
+                        SharedString::from(format!("brief-{}", entry.key)),
+                        if expanded {
+                            "Hide the brief"
+                        } else {
+                            "Read the full brief"
+                        },
+                    )
+                    .on_click(move |_: &ClickEvent, window, cx| toggle(&key, window, cx)),
+                ),
+            )
+            .into_any_element()
+    }
+}
+
+/// `design.stage` / `design.question`: the agent's summary of a stage.
+struct Stage {
+    question: bool,
+}
+
+impl ChatWidget for Stage {
+    fn kind(&self) -> &'static str {
+        if self.question {
+            "design.question"
+        } else {
+            "design.stage"
+        }
+    }
+
+    fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
+        let data = data(entry);
+        let stage = stage_label(&data.text("stage"));
+        let label = if stage.is_empty() {
+            "DESIGN AGENT".to_owned()
+        } else {
+            format!("DESIGN AGENT · {}", stage.to_uppercase())
+        };
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(speaker(label))
+            .child(prose(ctx, &data.text("body"), &md_id(entry)))
+            .when(self.question, |el| {
+                el.child(
+                    div()
+                        .text_size(text::small())
+                        .text_color(color(theme().base.amber))
+                        .child("Open questions for you"),
+                )
+            })
+            .into_any_element()
+    }
+}
+
+/// `design.gate`: a recorded gate decision or the hand-off.
+struct Gate;
+
+impl ChatWidget for Gate {
+    fn kind(&self) -> &'static str {
+        "design.gate"
+    }
+
+    fn render(&self, entry: &ChatEntry, _: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
+        let data = data(entry);
+        let body = data.text("body");
+        let tone = if data.text("kind") == "handoff" || body.contains("approved") {
+            Tone::Green
+        } else {
+            Tone::Normal
+        };
+        tone_line(tone).child(body).into_any_element()
+    }
+}
+
+/// `design.options`: the set's names and summaries. The previews are
+/// rendered HTML, so picking one happens on the web canvas.
+struct Options;
+
+impl ChatWidget for Options {
+    fn kind(&self) -> &'static str {
+        "design.options"
+    }
+
+    fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
+        let data = data(entry);
+        let options = data.data["options"].as_array().cloned().unwrap_or_default();
+        let field = |option: &Value, key: &str| {
+            option
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned()
+        };
+        card()
+            .child(
+                row()
+                    .child(title(format!(
+                        "{} design{}",
+                        options.len(),
+                        if options.len() == 1 { "" } else { "s" }
+                    )))
+                    .child(div().flex_1())
+                    .child(decide(ctx, "canvas", OPEN_IN_WEB, "Open the canvas in web")),
+            )
+            .children(options.iter().enumerate().map(|(ix, option)| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(title(format!("{}. {}", ix + 1, field(option, "name"))))
+                    .when(!field(option, "summary").is_empty(), |el| {
+                        el.child(cards::dim(field(option, "summary")))
+                    })
+            }))
+            .child(hint("Previews and picking a design are on the web canvas."))
+            .into_any_element()
+    }
+}
+
+/// `error`: a failed stage, as the web's alert line.
+struct Failure;
+
+impl ChatWidget for Failure {
+    fn kind(&self) -> &'static str {
+        "error"
+    }
+
+    fn render(&self, entry: &ChatEntry, _: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
+        tone_line(Tone::Red)
+            .child(data(entry).text("body"))
+            .into_any_element()
+    }
+}
+
+/// The review's next step, pinned above the composer.
+struct Next;
+
+impl ChatWidget for Next {
+    fn kind(&self) -> &'static str {
+        NEXT_STEP
+    }
+
+    fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
+        let data = data(entry);
+        let target = data.text("target");
+        let decision = match data.text("decision").as_str() {
+            START => START,
+            APPROVE => APPROVE,
+            _ => OPEN_IN_WEB,
+        };
+        let button = decide(ctx, &target, decision, &data.text("label"));
+        AttentionCard::new("next step", data.text("text"))
+            .action(if decision == OPEN_IN_WEB {
+                button
+            } else {
+                button.primary()
+            })
+            .into_any_element()
+    }
+}

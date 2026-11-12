@@ -13,17 +13,20 @@ use gpui::{div, prelude::*, AnyElement, App, ClickEvent, SharedString, Window};
 use std::rc::Rc;
 
 pub fn registry() -> Rc<WidgetRegistry> {
-    Rc::new(
-        builtins()
-            .with(DiffSummary::file_changed())
-            .with(ToolCall)
-            .with(RunProgress)
-            .with(GitCommit)
-            .with(TestResult)
-            .with(Image)
-            .with(Change)
-            .with(Attention),
-    )
+    Rc::new(engineering().with(Attention))
+}
+
+/// The built-ins plus the agent-stream widgets every surface's activity
+/// groups can contain (tool calls, progress, files, commits, tests).
+pub fn engineering() -> WidgetRegistry {
+    builtins()
+        .with(DiffSummary::file_changed())
+        .with(ToolCall)
+        .with(RunProgress)
+        .with(GitCommit)
+        .with(TestResult)
+        .with(Image)
+        .with(Change)
 }
 
 fn data(entry: &ChatEntry) -> ChatWidgetData {

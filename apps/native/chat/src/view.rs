@@ -242,6 +242,12 @@ impl<S: ChatSource> Render for ChatView<S> {
             .iter()
             .map(|entry| pinned_ctx.render(entry, window, cx))
             .collect();
+        let harness = self
+            .source
+            .read(cx)
+            .harness()
+            .filter(|_| self.source.read(cx).composer().harness_picker);
+        let picker = self.source.clone();
         let composer = Composer::new(
             self.input.clone(),
             rules,
@@ -250,7 +256,10 @@ impl<S: ChatSource> Render for ChatView<S> {
             on_submit,
             on_stop,
         )
-        .locked_text(placeholder);
+        .locked_text(placeholder)
+        .harness(harness, move |adapter, _, cx| {
+            picker.update(cx, |source, cx| source.pick_harness(adapter, cx));
+        });
 
         div()
             .flex_1()

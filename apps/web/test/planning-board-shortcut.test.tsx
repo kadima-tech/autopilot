@@ -133,6 +133,7 @@ test("the chat header opens the project board and returns to the same draft and 
       return response({ conversations: [conversation], settings, plan: null });
     }
     if (url === "/api/planning/conversations/conv_1") return response(detail);
+    if (url === "/api/chat/planning/conv_1?limit=1000") return response({ turn: null, entries: [], hasOlder: false });
     throw new Error(`unexpected fetch ${url}`);
   }) as typeof fetch;
   t.after(() => {
