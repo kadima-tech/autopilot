@@ -7,6 +7,7 @@
 
 mod capture;
 mod chrome;
+mod fork;
 mod report;
 mod search;
 
@@ -1034,6 +1035,7 @@ impl EngineeringView {
                 },
             )
             .children(self.render_action_status())
+            .children(self.render_stopped_banner(ws, cx))
             .child(
                 Tabs::new("detail-tabs")
                     .items(["Activity", "Changes", "Memory"])
@@ -1088,6 +1090,7 @@ impl EngineeringView {
                         this.run_command("archive", Command::archive(&id, !archived), cx)
                     })),
             )
+            .children(self.render_fork_button(ws, cx))
             .child(
                 Button::new("Open in web", "Open in web")
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_in_web(cx))),

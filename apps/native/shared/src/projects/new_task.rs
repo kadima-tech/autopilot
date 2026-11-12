@@ -375,41 +375,7 @@ impl Resolved<'_> {
 
     /// `ModelPicker` without "not set": the select's options in its order.
     pub fn model_options(&self) -> Vec<ModelOption> {
-        let adapter = self.harness.as_str();
-        let selected = normalize_model(&self.model, adapter).unwrap_or_default();
-        let mut options = Vec::new();
-        if selected.is_empty() {
-            options.push(ModelOption {
-                value: String::new(),
-                label: "Auto — let routing choose a model".to_owned(),
-            });
-        }
-        if self.model_blocked().is_some() {
-            options.push(ModelOption {
-                value: selected.clone(),
-                label: format!("{selected} (unsupported)"),
-            });
-        }
-        options.push(ModelOption {
-            value: HARNESS_DEFAULT_MODEL.to_owned(),
-            label: format!("Harness default — use the {adapter} configured model"),
-        });
-        for model in self.catalog().map_or(&[][..], |c| c.models.as_slice()) {
-            let base = if !model.label.is_empty() && model.label != model.id {
-                format!("{} ({})", model.label, model.id)
-            } else {
-                model.id.clone()
-            };
-            options.push(ModelOption {
-                value: model.id.clone(),
-                label: if model.default {
-                    format!("{base} — reported default")
-                } else {
-                    base
-                },
-            });
-        }
-        options
+        picker_options(&self.harness, self.catalog(), &self.model)
     }
 
     /// The select's current value.
@@ -419,61 +385,12 @@ impl Resolved<'_> {
 
     /// `ModelCatalogStatus`: the choice's problem, then the list's state.
     pub fn model_notes(&self) -> Vec<(NoteTone, String)> {
-        let adapter = self.harness.as_str();
-        let mut notes = Vec::new();
-        match self.model_support() {
-            Some(ModelSupport::Unsupported(message)) => notes.push((NoteTone::Error, message)),
-            Some(ModelSupport::Unknown(message)) => notes.push((NoteTone::Warn, message)),
-            _ => {}
-        }
-        let note = match self.catalog() {
-            None => {
-                let name = self.harness_view.map_or(adapter, |h| h.name.as_str());
-                (
-                    NoteTone::Error,
-                    format!(
-                        "Model list unavailable. {name} has not reported a live model list yet."
-                    ),
-                )
-            }
-            Some(c) if c.status != "ok" && c.models.is_empty() => (
-                NoteTone::Error,
-                format!(
-                    "Model list unavailable. {}",
-                    c.detail
-                        .clone()
-                        .unwrap_or_else(|| format!("{adapter} could not be queried."))
-                ),
-            ),
-            Some(c) if c.stale && !c.models.is_empty() => (
-                NoteTone::Warn,
-                format!("Showing the last known list for {adapter}; it may be stale."),
-            ),
-            Some(c) if c.status == "ok" => (
-                NoteTone::Dim,
-                format!("{} model{}", c.models.len(), super::plural(c.models.len())),
-            ),
-            Some(c) => (
-                NoteTone::Warn,
-                c.detail
-                    .clone()
-                    .unwrap_or_else(|| format!("{adapter} did not return a usable model list.")),
-            ),
-        };
-        notes.push(note);
-        notes
+        picker_notes(&self.harness, self.harness_view, &self.model)
     }
 
     /// "Retry" when the list is missing or stale, else "Refresh".
     pub fn refresh_label(&self) -> &'static str {
-        let retry = self.catalog().is_none_or(|c| {
-            (c.status != "ok" && c.models.is_empty()) || (c.stale && !c.models.is_empty())
-        });
-        if retry {
-            "Retry"
-        } else {
-            "Refresh"
-        }
+        picker_refresh_label(self.catalog())
     }
 
     /// The "Harness config" select: ambient first, then each imported account.
@@ -550,6 +467,112 @@ impl Resolved<'_> {
         }
         payload.insert("attachments".into(), attachments::payload(images));
         Ok(Value::Object(payload))
+    }
+}
+
+/// `ModelPicker` without "not set" for one adapter: the select's options in its order.
+pub fn picker_options(
+    adapter: &str,
+    catalog: Option<&ModelCatalog>,
+    model: &str,
+) -> Vec<ModelOption> {
+    let selected = normalize_model(model, adapter).unwrap_or_default();
+    let mut options = Vec::new();
+    if selected.is_empty() {
+        options.push(ModelOption {
+            value: String::new(),
+            label: "Auto — let routing choose a model".to_owned(),
+        });
+    }
+    if matches!(
+        model_support(adapter, model, catalog),
+        ModelSupport::Unsupported(_)
+    ) {
+        options.push(ModelOption {
+            value: selected.clone(),
+            label: format!("{selected} (unsupported)"),
+        });
+    }
+    options.push(ModelOption {
+        value: HARNESS_DEFAULT_MODEL.to_owned(),
+        label: format!("Harness default — use the {adapter} configured model"),
+    });
+    for model in catalog.map_or(&[][..], |c| c.models.as_slice()) {
+        let base = if !model.label.is_empty() && model.label != model.id {
+            format!("{} ({})", model.label, model.id)
+        } else {
+            model.id.clone()
+        };
+        options.push(ModelOption {
+            value: model.id.clone(),
+            label: if model.default {
+                format!("{base} — reported default")
+            } else {
+                base
+            },
+        });
+    }
+    options
+}
+
+/// `ModelCatalogStatus` for one adapter: the choice's problem, then the list's state.
+pub fn picker_notes(
+    adapter: &str,
+    harness: Option<&Harness>,
+    model: &str,
+) -> Vec<(NoteTone, String)> {
+    let catalog = harness.and_then(|h| h.models.as_ref());
+    let mut notes = Vec::new();
+    match model_support(adapter, model, catalog) {
+        ModelSupport::Unsupported(message) => notes.push((NoteTone::Error, message)),
+        ModelSupport::Unknown(message) => notes.push((NoteTone::Warn, message)),
+        _ => {}
+    }
+    let note = match catalog {
+        None => {
+            let name = harness.map_or(adapter, |h| h.name.as_str());
+            (
+                NoteTone::Error,
+                format!("Model list unavailable. {name} has not reported a live model list yet."),
+            )
+        }
+        Some(c) if c.status != "ok" && c.models.is_empty() => (
+            NoteTone::Error,
+            format!(
+                "Model list unavailable. {}",
+                c.detail
+                    .clone()
+                    .unwrap_or_else(|| format!("{adapter} could not be queried."))
+            ),
+        ),
+        Some(c) if c.stale && !c.models.is_empty() => (
+            NoteTone::Warn,
+            format!("Showing the last known list for {adapter}; it may be stale."),
+        ),
+        Some(c) if c.status == "ok" => (
+            NoteTone::Dim,
+            format!("{} model{}", c.models.len(), super::plural(c.models.len())),
+        ),
+        Some(c) => (
+            NoteTone::Warn,
+            c.detail
+                .clone()
+                .unwrap_or_else(|| format!("{adapter} did not return a usable model list.")),
+        ),
+    };
+    notes.push(note);
+    notes
+}
+
+/// "Retry" when the list is missing or stale, else "Refresh".
+pub fn picker_refresh_label(catalog: Option<&ModelCatalog>) -> &'static str {
+    let retry = catalog.is_none_or(|c| {
+        (c.status != "ok" && c.models.is_empty()) || (c.stale && !c.models.is_empty())
+    });
+    if retry {
+        "Retry"
+    } else {
+        "Refresh"
     }
 }
 

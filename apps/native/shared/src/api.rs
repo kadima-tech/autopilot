@@ -211,6 +211,9 @@ pub struct Run {
     pub adapter: String,
     #[serde(deserialize_with = "de::opt_string")]
     pub model: Option<String>,
+    /// `None` when the server does not send it; `Some(None)` is the ambient config.
+    #[serde(deserialize_with = "de::present_opt_string")]
+    pub profile_id: Option<Option<String>>,
     #[serde(deserialize_with = "de::opt_string")]
     pub summary: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
@@ -347,6 +350,8 @@ pub struct Stats {
 pub struct ImportedSession {
     #[serde(deserialize_with = "de::opt_string")]
     pub harness: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub adapter: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub model: Option<String>,
 }

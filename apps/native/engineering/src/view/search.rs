@@ -3,6 +3,7 @@
 //! the web's App keydown handler does.
 
 use super::EngineeringView;
+use crate::fork::ForkDialog;
 use crate::palette::{self, CommandPalette, PaletteEvent};
 use crate::projects::new_task::{NewTaskDialog, NewTaskEvent};
 use autopilot_shared::present::palette::PaletteTarget;
@@ -26,6 +27,7 @@ pub fn bindings() -> Vec<KeyBinding> {
 pub(super) struct Overlays {
     palette: Option<(Entity<CommandPalette>, Subscription)>,
     new_task: Option<(Entity<NewTaskDialog>, Subscription)>,
+    pub(super) fork: Option<(Entity<ForkDialog>, Subscription)>,
 }
 
 impl EngineeringView {
@@ -167,6 +169,10 @@ impl EngineeringView {
             let (projects, harnesses) = (self.project_order.clone(), self.harnesses.clone());
             dialog.update(cx, |dialog, cx| dialog.set_data(projects, harnesses, cx));
         }
+        if let Some((dialog, _)) = &self.overlays.fork {
+            let harnesses = self.harnesses.clone();
+            dialog.update(cx, |dialog, cx| dialog.set_harnesses(harnesses, cx));
+        }
     }
 
     pub(super) fn render_overlays(&self) -> Vec<AnyElement> {
@@ -180,6 +186,11 @@ impl EngineeringView {
             .new_task
             .as_ref()
             .map(|(d, _)| d.clone().into_any_element());
-        palette.into_iter().chain(dialog).collect()
+        let fork = self
+            .overlays
+            .fork
+            .as_ref()
+            .map(|(d, _)| d.clone().into_any_element());
+        palette.into_iter().chain(dialog).chain(fork).collect()
     }
 }
