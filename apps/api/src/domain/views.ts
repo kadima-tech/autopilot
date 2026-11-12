@@ -24,6 +24,7 @@ import { toIso } from "../db";
 import { organizationFromRemote } from "./conductor";
 import { integrationDriver } from "./integration-providers";
 import { listProjectIntegrationViews } from "./project-integrations";
+import { projectRoutingView } from "./jev-routing";
 
 type Row = Record<string, any>;
 
@@ -388,6 +389,7 @@ export async function listProjectViews(db: Db, projectIds: string[] = []): Promi
       const primaryProvider =
         primary?.provider ?? (await providerForRemote(r.remote_url ?? null, r.provider ?? null)).id;
       const externalSource = r.external_source ?? null;
+      const configuration = parseJson(r.configuration);
       const integrations = await listProjectIntegrationViews(db, String(r.id), integrationDriver);
       return {
         id: r.id,
@@ -409,7 +411,8 @@ export async function listProjectViews(db: Db, projectIds: string[] = []): Promi
         active: Number(r.open_workspace_count ?? 0) > 0 || Number(r.active_workstreams ?? 0) > 0,
         activeWorkstreams: Number(r.active_workstreams ?? 0),
         taskCount: tasksByProject.get(String(r.id)) ?? 0,
-        configuration: parseJson(r.configuration),
+        configuration,
+        routing: await projectRoutingView(db, String(r.id), configuration),
         integrations,
         openWorkspaces: Number(r.open_workspace_count ?? 0),
         totalWorkspaces: Number(r.workspace_count ?? 0),

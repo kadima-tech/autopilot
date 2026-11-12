@@ -88,17 +88,33 @@ export interface HarnessResolution {
   model: string | null;
   reason: string;
   source: HarnessSource;
+  /**
+   * Where the model came from. `default` is the only source a router may
+   * replace; an explicit request or a saved/project choice always wins.
+   */
+  modelSource: ModelSource;
+  /** The live catalog used to validate the choice, when one was available. */
+  catalog?: HarnessModelCatalog;
   /** Why a follow-up did not keep the previous turn's harness, for the transcript. */
   notice?: string;
 }
 
+export type ModelSource = "request" | "surface" | "saved" | "default" | "inherited";
+
 export type HarnessResolutionResult = HarnessResolution | { error: string };
 
-function savedModel(policy: ProjectHarnessPolicy, request: HarnessRequest, adapter: string) {
+function savedModel(
+  policy: ProjectHarnessPolicy,
+  request: HarnessRequest,
+  adapter: string,
+): { value: string; source: "surface" | "saved" } | null {
   const surface = request.surface;
   // A model saved for the surface belongs to the harness it was saved for.
-  if (surface?.model && (!surface.adapter || surface.adapter === adapter)) return surface.model;
-  return projectHarnessModel(policy, adapter) ?? undefined;
+  if (surface?.model && (!surface.adapter || surface.adapter === adapter)) {
+    return { value: surface.model, source: "surface" };
+  }
+  const saved = projectHarnessModel(policy, adapter);
+  return saved ? { value: saved, source: "saved" } : null;
 }
 
 /**
@@ -121,7 +137,13 @@ export function resolveHarness(
     if (projectAllowsHarness(policy, adapter)) {
       // No model leaves it to the harness; "<adapter>/default" is not a model OpenCode accepts.
       const model = request.previous.model || (adapter === "scripted" ? "scripted/deterministic" : null);
-      return { adapter, model, reason: messages.reason({ source: "inherited", adapter, policy }), source: "inherited" };
+      return {
+        adapter,
+        model,
+        reason: messages.reason({ source: "inherited", adapter, policy }),
+        source: "inherited",
+        modelSource: "inherited",
+      };
     }
     const fresh = resolveFresh(spec, policy, { ...request, previous: undefined }, availability, qualify);
     if ("error" in fresh) return fresh;
@@ -147,10 +169,11 @@ function resolveFresh(
 
   const pick = (candidate: HarnessCandidate, source: HarnessSource): HarnessResolutionResult => {
     const catalog = candidate.catalog ?? catalogForAdapter(availability.catalogs, candidate.adapter);
-    const requested = request.model;
+    const requested = request.model?.trim() ? request.model : undefined;
+    const saved = requested ? null : savedModel(policy, request, candidate.adapter);
     const validation = validateModelChoice(
       candidate.adapter,
-      requested ?? savedModel(policy, request, candidate.adapter) ?? "",
+      requested ?? saved?.value ?? "",
       catalog,
     );
     if (!validation.ok) {
@@ -163,6 +186,8 @@ function resolveFresh(
       model,
       reason: messages.reason({ source, adapter: candidate.adapter, candidate, policy, context: request.context }),
       source,
+      modelSource: requested ? "request" : (saved?.source ?? "default"),
+      catalog,
     };
   };
 
@@ -174,6 +199,7 @@ function resolveFresh(
         model: request.model ?? "scripted/deterministic",
         reason: messages.reason({ source: "scripted-override", adapter, policy }),
         source: "scripted-override",
+        modelSource: request.model ? "request" : "default",
       };
     }
     const candidate = find(adapter);
@@ -205,6 +231,7 @@ function resolveFresh(
       model: "scripted/deterministic",
       reason: messages.reason({ source: "scripted-fallback", adapter: "scripted", policy }),
       source: "scripted-fallback",
+      modelSource: "default",
     };
   }
   return { error: messages.noneAvailable(policy) };

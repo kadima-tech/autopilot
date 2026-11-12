@@ -12,12 +12,26 @@ pub const HARNESS_DEFAULT_MODEL: &str = "default";
 
 /// The policy stored in `project.configuration`. `allowed` is `None` until
 /// the project narrows the fleet; an explicit list, even empty, is enforced.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HarnessPolicy {
     pub allowed: Option<Vec<String>>,
     pub default_harness: Option<String>,
     pub accounts: BTreeMap<String, String>,
     pub models: BTreeMap<String, String>,
+    /// Routing is on unless the project explicitly turned it off.
+    pub auto_route_models: bool,
+}
+
+impl Default for HarnessPolicy {
+    fn default() -> Self {
+        Self {
+            allowed: None,
+            default_harness: None,
+            accounts: BTreeMap::new(),
+            models: BTreeMap::new(),
+            auto_route_models: true,
+        }
+    }
 }
 
 fn string_list(value: Option<&Value>) -> Option<Vec<String>> {
@@ -57,11 +71,16 @@ impl HarnessPolicy {
             .map(str::trim)
             .filter(|text| !text.is_empty())
             .map(str::to_owned);
+        let auto_route_models = match pick(&["autoRouteModels", "autoRoute"]).and_then(Value::as_bool) {
+            Some(value) => value,
+            None => true,
+        };
         Self {
             allowed: string_list(pick(&["allowedHarnesses", "harnesses", "allowedAdapters"])),
             default_harness,
             accounts: string_map(pick(&["harnessAccounts", "accounts"])),
             models: string_map(pick(&["harnessModels", "models"])),
+            auto_route_models,
         }
     }
 }
@@ -185,13 +204,26 @@ pub fn instance_options<'a>(ready: &[&'a Harness]) -> Vec<InstanceOption<'a>> {
 }
 
 /// The unsaved edit of a project's assignment.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HarnessDraft {
     pub allowed: Vec<String>,
     /// Empty is "Auto — first allowed harness".
     pub default_harness: String,
     pub accounts: BTreeMap<String, String>,
     pub models: BTreeMap<String, String>,
+    pub auto_route_models: bool,
+}
+
+impl Default for HarnessDraft {
+    fn default() -> Self {
+        Self {
+            allowed: Vec::new(),
+            default_harness: String::new(),
+            accounts: BTreeMap::new(),
+            models: BTreeMap::new(),
+            auto_route_models: true,
+        }
+    }
 }
 
 /// What the panel starts from: an unset policy allows every ready harness.
@@ -237,6 +269,7 @@ impl HarnessDraft {
             default_harness: policy.default_harness.clone().unwrap_or_default(),
             accounts: policy.accounts.clone(),
             models: policy.models.clone(),
+            auto_route_models: policy.auto_route_models,
         }
     }
 
@@ -310,6 +343,7 @@ impl HarnessDraft {
         let initial = sorted(&initial_allowed(policy, ready_adapters));
         initial != sorted(&self.allowed)
             || self.default_harness != policy.default_harness.clone().unwrap_or_default()
+            || self.auto_route_models != policy.auto_route_models
             || visible_entries(&self.accounts, &initial)
                 != visible_entries(&policy.accounts, &initial)
             || visible_entries(&self.models, &initial) != visible_entries(&policy.models, &initial)
@@ -532,11 +566,13 @@ pub fn save(
     next.insert("defaultHarness".into(), json!(default_harness));
     next.insert("harnessAccounts".into(), json!(accounts));
     next.insert("harnessModels".into(), json!(models));
+    next.insert("autoRouteModels".into(), json!(draft.auto_route_models));
     let saved = HarnessDraft {
         allowed,
         default_harness: default_harness.unwrap_or_default(),
         accounts,
         models,
+        auto_route_models: draft.auto_route_models,
     };
     (next, saved)
 }
@@ -792,6 +828,7 @@ mod tests {
             default_harness: "claude".into(),
             accounts: [("claude".to_owned(), "work".to_owned())].into(),
             models: BTreeMap::new(),
+            auto_route_models: true,
         };
         draft.enable_all(&["claude".into(), "codex".into()]);
         assert_eq!(draft.allowed, ["claude", "codex"]);

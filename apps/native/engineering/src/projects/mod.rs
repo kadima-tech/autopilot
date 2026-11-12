@@ -101,6 +101,9 @@ pub struct ProjectsScreen {
     open: Option<String>,
     tab: DetailTab,
     harness: HarnessEdit,
+    /// The project's Jev key is write-only; the field starts blank.
+    routing_key: Entity<TextInput>,
+    routing_status: WriteStatus,
     reorder: WriteStatus,
     dialog: Option<(Entity<ProjectDialog>, Subscription)>,
     agents: Option<Entity<agents::AgentsPanel>>,
@@ -124,6 +127,7 @@ impl ProjectsScreen {
     ) -> Self {
         let query = cx.new(|cx| TextInput::new("Find a project or repository…", cx));
         let observe = cx.observe(&query, |_, _, cx| cx.notify());
+        let routing_key = cx.new(|cx| TextInput::new("Jev API key", cx).secret());
         let mut screen = Self {
             client,
             projects: Vec::new(),
@@ -139,6 +143,8 @@ impl ProjectsScreen {
             open,
             tab: tab.unwrap_or_default(),
             harness: HarnessEdit::default(),
+            routing_key,
+            routing_status: WriteStatus::default(),
             reorder: WriteStatus::default(),
             dialog: None,
             agents: None,

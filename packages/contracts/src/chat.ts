@@ -428,8 +428,14 @@ function workstreamLine(row: ChatEventRow): string {
       return `Imported from ${str(p.source)} workspace ${str(p.workspaceName || p.workspaceId)} on ${str(p.branch)}${p.state ? ` · state: ${str(p.state)}` : ""}`;
     case "task.created":
       return `Task created · ${str(p.risk)} risk`;
-    case "routing.decided":
-      return `Routed to ${str(p.adapter)} / ${str(p.model)}`;
+    case "routing.decided": {
+      const reasons = Array.isArray(p.reasons)
+        ? p.reasons.map((reason) => str(reason)).filter(Boolean).join(" · ")
+        : "";
+      const reason = str(p.modelReason) || reasons;
+      const fallback = p.fallback === true ? " · fallback" : "";
+      return `Routed to ${str(p.adapter)} / ${str(p.model)}${reason ? ` — ${reason}` : ""}${fallback}`;
+    }
     case "run.queued":
       return `Run queued (attempt ${str(p.attempt)})`;
     case "run.leased":

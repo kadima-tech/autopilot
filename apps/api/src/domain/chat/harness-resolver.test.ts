@@ -53,6 +53,7 @@ const unrestricted: ProjectHarnessPolicy = {
   defaultHarness: null,
   harnessAccounts: {},
   harnessModels: {},
+  autoRouteModels: true,
 };
 
 function fakeRepos(): RepoManager {
@@ -119,9 +120,12 @@ async function route(
     rows: async (sql: string) => (sql.includes("from runtimes") ? rows : sql.includes("from app_settings") ? settings : []),
   } as unknown as Db;
   const service = new CommandService(db, {} as EventStore, {} as RepoManager, {} as AppUpdater) as unknown as {
-    chooseRouting(adapter?: string, model?: string, policy?: ProjectHarnessPolicy): Promise<Route>;
+    chooseRouting(adapter?: string, model?: string, policy?: ProjectHarnessPolicy): Promise<Route & { modelReason?: string; mode?: string; fallback?: boolean }>;
   };
-  return service.chooseRouting(adapter, model, { ...unrestricted, ...policy });
+  const resolved = await service.chooseRouting(adapter, model, { ...unrestricted, ...policy });
+  return "error" in resolved
+    ? resolved
+    : { adapter: resolved.adapter, model: resolved.model ?? "", reason: resolved.reason };
 }
 
 test("workstream: auto-routing, project default and fallback", async () => {
@@ -377,7 +381,11 @@ test("workstream: a follow-up re-checks the project's harness policy", async (t)
   assert.deepEqual({ ...run }, { adapter: "codex", model: "codex/default", profile_id: "prof_codex", task_id: result.result.taskId });
   const notice = `"claude" is no longer assigned to this project, so this follow-up runs on "codex" instead.`;
   const task = await db.one<any>(`select routing from tasks where id=$1`, [result.result.taskId]);
-  assert.deepEqual(task?.routing.reasons, ["follow-up message", notice]);
+  assert.deepEqual(task?.routing.reasons, [
+    "follow-up message",
+    notice,
+    "Jev is not configured for this project; using the harness default.",
+  ]);
   const progress = await db.rows<any>(`select payload from events where workstream_id='ws_1' and type='run.progress'`);
   assert.deepEqual(progress.map((event) => event.payload), [{ runId: result.result.runId, message: notice }]);
 
