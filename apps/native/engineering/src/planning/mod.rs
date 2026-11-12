@@ -528,6 +528,11 @@ impl PlanningScreen {
         self.set_tab(PlanningTab::Conversation, cx);
     }
 
+    /// The Notes tab, where a filed capture lands.
+    pub fn show_notes(&mut self, cx: &mut Context<Self>) {
+        self.set_tab(PlanningTab::Notes, cx);
+    }
+
     fn set_tab(&mut self, tab: PlanningTab, cx: &mut Context<Self>) {
         if tab != self.tab {
             self.tab = tab;

@@ -7,6 +7,7 @@
 //!
 //! A control plane that requires a token reads it from `AUTOPILOT_API_TOKEN`.
 
+mod capture;
 mod cards;
 mod chat_source;
 mod control;
@@ -141,6 +142,7 @@ fn main() {
         cx.bind_keys(autopilot_ui::list::bindings("Engineering && !TextInput"));
         cx.bind_keys(projects::reorder::bindings());
         cx.bind_keys(view::search_bindings());
+        cx.bind_keys(capture::bindings());
         cx.bind_keys([
             KeyBinding::new("1", ShowActivity, list),
             KeyBinding::new("2", ShowChanges, list),
@@ -177,6 +179,7 @@ fn main() {
                     MenuItem::action("New Task", view::NewTask),
                     MenuItem::action("Search…", view::OpenSearch),
                     MenuItem::separator(),
+                    MenuItem::action("Capture a Note…", capture::ToggleCapture),
                     MenuItem::action("Import Projects…", ImportProjects),
                 ],
             },
@@ -231,6 +234,9 @@ fn main() {
                     DesktopEvent::Show => {
                         let _ = window.update(cx, |_, window, _| window.activate_window());
                         cx.activate(true);
+                    }
+                    DesktopEvent::Capture => {
+                        let _ = window.update(cx, |view, window, cx| view.open_capture(window, cx));
                     }
                     DesktopEvent::Reveal(id) => {
                         let _ = window.update(cx, |view, window, cx| {

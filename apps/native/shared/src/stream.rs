@@ -6,6 +6,7 @@
 //! costs latency.
 
 use crate::api::{ApiClient, ApiError, Snapshot, StoredEvent, Workstream};
+use crate::capture::NoteCapture;
 use serde_json::Value;
 use std::io::{BufRead, BufReader};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,6 +31,10 @@ pub enum StreamMessage {
         surface: String,
         id: String,
     },
+    /// One global note capture changed (`{kind:"note-capture", capture}`).
+    NoteCapture(Box<NoteCapture>),
+    /// Note captures changed in bulk; re-read `/api/note-captures`.
+    NoteCaptures,
     /// A message kind a native view does not consume yet (board, notes…).
     Other(String),
 }
@@ -58,6 +63,10 @@ impl StreamMessage {
                 surface: text("surface")?,
                 id: text("id")?,
             },
+            "note-capture" => {
+                Self::NoteCapture(Box::new(NoteCapture::from_value(value.get("capture")?)?))
+            }
+            "note-captures" => Self::NoteCaptures,
             _ => Self::Other(kind),
         })
     }
@@ -284,6 +293,15 @@ mod tests {
             StreamMessage::parse(r#"{"kind":"board"}"#),
             Some(StreamMessage::Other(k)) if k == "board"
         ));
+        assert!(matches!(
+            StreamMessage::parse(r#"{"kind":"note-capture","capture":{"id":"c1","status":"filed"}}"#),
+            Some(StreamMessage::NoteCapture(c)) if c.id == "c1"
+        ));
+        assert!(matches!(
+            StreamMessage::parse(r#"{"kind":"note-captures"}"#),
+            Some(StreamMessage::NoteCaptures)
+        ));
+        assert!(StreamMessage::parse(r#"{"kind":"note-capture"}"#).is_none());
         // A hint missing its target is malformed, not a different kind.
         assert!(StreamMessage::parse(r#"{"kind":"planning"}"#).is_none());
         assert!(StreamMessage::parse("not json").is_none());

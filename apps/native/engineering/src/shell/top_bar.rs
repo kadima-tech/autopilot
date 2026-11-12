@@ -6,7 +6,7 @@ use autopilot_shared::surface::Screen;
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Segmented, Tabs};
-use gpui::{div, prelude::*, px, App, SharedString, Window};
+use gpui::{div, prelude::*, px, AnyElement, App, SharedString, Window};
 use std::rc::Rc;
 
 type OnIndex = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -21,6 +21,7 @@ pub struct TopBar {
     screen: Screen,
     on_project: OnIndex,
     on_view: OnScreen,
+    trailing: Vec<AnyElement>,
 }
 
 impl TopBar {
@@ -37,7 +38,14 @@ impl TopBar {
             screen,
             on_project: Rc::new(on_project),
             on_view: Rc::new(on_view),
+            trailing: Vec::new(),
         }
+    }
+
+    /// A control after the views toggle (the Capture button).
+    pub fn trailing(mut self, element: impl IntoElement) -> Self {
+        self.trailing.push(element.into_any_element());
+        self
     }
 }
 
@@ -105,7 +113,8 @@ impl RenderOnce for TopBar {
                                     on_view(*screen, window, cx);
                                 }
                             }),
-                    ),
+                    )
+                    .children(self.trailing),
             )
     }
 }

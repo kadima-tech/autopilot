@@ -13,6 +13,8 @@ use {autopilot_shared::attention::AttentionRecord, futures::channel::mpsc::Unbou
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DesktopEvent {
     Reveal(String),
+    /// The menu-bar item's "Capture a Note…": the quick capture, from anywhere.
+    Capture,
     Show,
     Quit,
 }
@@ -123,6 +125,11 @@ mod macos {
                 if let Some(id) = id {
                     send(DesktopEvent::Reveal(id));
                 }
+            }
+
+            #[unsafe(method(capture:))]
+            fn capture(&self, _sender: &NSMenuItem) {
+                send(DesktopEvent::Capture);
             }
 
             #[unsafe(method(show:))]
@@ -328,6 +335,7 @@ mod macos {
             menu.addItem(&more);
         }
         menu.addItem(&NSMenuItem::separatorItem(mtm));
+        menu.addItem(&row(mtm, "Capture a Note…", Some(sel!(capture:)), target));
         menu.addItem(&row(mtm, "Show Autopilot", Some(sel!(show:)), target));
         menu.addItem(&row(mtm, "Quit Autopilot", Some(sel!(quit:)), target));
         menu

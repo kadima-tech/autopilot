@@ -95,6 +95,7 @@ pub struct TextInput {
     area: Option<area::AreaLayout>,
     secret: bool,
     bare: bool,
+    max_len: Option<usize>,
 }
 
 impl EventEmitter<InputEvent> for TextInput {}
@@ -119,6 +120,7 @@ impl TextInput {
             area: None,
             secret: false,
             bare: false,
+            max_len: None,
         }
     }
 
@@ -134,6 +136,20 @@ impl TextInput {
     /// them (the sidebar search, the command palette).
     pub fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+
+    /// A multiline field that starts `rows` tall.
+    pub fn min_rows(mut self, rows: usize) -> Self {
+        self.min_rows = rows.max(1);
+        self.max_rows = self.max_rows.max(self.min_rows);
+        self
+    }
+
+    /// `maxLength`: at most `units` UTF-16 code units; typing or pasting past
+    /// it keeps what fits.
+    pub fn max_len(mut self, units: usize) -> Self {
+        self.max_len = Some(units);
         self
     }
 
@@ -543,6 +559,14 @@ impl EntityInputHandler for TextInput {
             .map(|range_utf16| self.range_from_utf16(range_utf16))
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
+        let new_text = match self.max_len {
+            Some(max) => {
+                let kept = self.content[..range.start].encode_utf16().count()
+                    + self.content[range.end..].encode_utf16().count();
+                fit_utf16(new_text, max.saturating_sub(kept))
+            }
+            None => new_text,
+        };
         self.content =
             (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
                 .into();
@@ -824,8 +848,34 @@ impl Render for TextInput {
     }
 }
 
+/// The longest prefix of `text` that is at most `units` UTF-16 code units.
+fn fit_utf16(text: &str, units: usize) -> &str {
+    let mut used = 0;
+    for (ix, ch) in text.char_indices() {
+        used += ch.len_utf16();
+        if used > units {
+            return &text[..ix];
+        }
+    }
+    text
+}
+
 impl Focusable for TextInput {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit_utf16;
+
+    #[test]
+    fn fit_counts_utf16_units_like_max_length() {
+        assert_eq!(fit_utf16("hello", 3), "hel");
+        assert_eq!(fit_utf16("hello", 9), "hello");
+        assert_eq!(fit_utf16("a😀b", 2), "a");
+        assert_eq!(fit_utf16("a😀b", 3), "a😀");
+        assert_eq!(fit_utf16("é", 0), "");
     }
 }

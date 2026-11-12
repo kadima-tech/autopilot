@@ -59,8 +59,9 @@ migration step.
   projects`). `AUTOPILOT_API_URL` (plus `AUTOPILOT_API_TOKEN`) points it at a
   remote control plane instead and starts nothing.
 - **A normal app.** The binary has a Dock icon, ⌘-Tab entry and its own menu
-  bar (Autopilot → Quit, File → Import Projects… (⌘I: the Projects screen's
-  Conductor import, from any screen), View → Engineering / Planning /
+  bar (Autopilot → Quit, File → Capture a Note… (⌘⇧M, see Capture below) and
+  Import Projects… (⌘I: the Projects screen's Conductor import, from any
+  screen), View → Engineering / Planning /
   Projects / Design / Open in Web, Window → Close). Closing the last window
   quits.
 - **Attention outside the window** (`engineering/src/desktop.rs`, rules in
@@ -68,8 +69,9 @@ migration step.
   whenever the stream delivers a snapshot or a workstream; there is no extra
   polling. The Dock badge shows the count (99+ above 99). A menu-bar item shows
   the same count next to the template icon, and its menu lists up to 12 items
-  (urgent first, marked ●; a row opens its workstream), then Show Autopilot and
-  Quit. A notification is posted only for items that are new since the last
+  (urgent first, marked ●; a row opens its workstream), then Capture a Note…
+  (brings the window forward with the quick capture open, which is how a note
+  is captured from anywhere on the Mac), Show Autopilot and Quit. A notification is posted only for items that are new since the last
   update and only while the app is in the background; the first update is a
   baseline, so launching never replays the backlog. Several new items become one
   notification, and clicking it opens the first item's workstream.
@@ -94,7 +96,7 @@ migration step.
 | `autopilot-shared` | `shared/` | no | API client, SSE stream, routing, theme tokens, pure presentation |
 | `autopilot-ui` | `ui/` | yes | The component library every native screen builds from |
 | `autopilot-chat` | `chat/` | yes | The one chat module: timeline, composer, widget registry, over a pluggable source |
-| `autopilot-engineering` | `engineering/` | yes | The app binary: entry point and menus (`main.rs`), the test control channel (`control.rs`), the app shell (`shell/`, `view/chrome.rs`), the engineering screen (`view.rs`) and its chat source and widgets (`chat_source.rs`, `widgets.rs`), the Planning and Design screens (`planning/` with its tabs in `planning/tabs.rs`, `design/` with the canvas tabs in `design/canvas.rs` and the live previews, gallery and full-screen viewer in `design/preview.rs`, sharing `screen.rs` and `cards.rs`), and the Projects screen (`projects/`) |
+| `autopilot-engineering` | `engineering/` | yes | The app binary: entry point and menus (`main.rs`), the test control channel (`control.rs`), the app shell (`shell/`, `view/chrome.rs`), the engineering screen (`view.rs`) and its chat source and widgets (`chat_source.rs`, `widgets.rs`), the Planning and Design screens (`planning/` with its tabs in `planning/tabs.rs`, `design/` with the canvas tabs in `design/canvas.rs` and the live previews, gallery and full-screen viewer in `design/preview.rs`, sharing `screen.rs` and `cards.rs`), the Projects screen (`projects/`), and global note capture (`capture.rs`) |
 
 Dependencies point one way: `engineering → chat → ui → shared`. A screen holds
 data and decides what to show; it does not style primitives itself.
@@ -107,9 +109,10 @@ data and decides what to show; it does not style primitives itself.
 | `planning` | `/api/projects/:id/planning` (conversations, breakouts, autonomy, plan), `/api/planning/conversations/:id` (events and actions for History), `/api/projects/:id/notes`, creating a PM conversation, and the web's planning writes (`messages` with a request key and optional harness, `stop`, `actions/:id`, `refinements/:id/decisions`, `breakouts`, `PUT …/planning/settings` via `autonomy_settings`); the web's planning/breakout composer specs; `PlanningTab`; the active-work filter (`active_work`); the card targets (`PlanningTarget`), `open_decisions`, card wording (`action_title`, `apply_label`, `outcome_title`) and `history_entry` (a port of `planningHistoryEntry`) |
 | `design` | `/api/project-tasks` and `/api/design/reviews/:id` (versions with their artifacts, options, grounding, current state, gates, pinned spec); the design list's grouping and row wording (`design_tasks`, `design_groups`, `row_meta`, ports of `DesignWorkspace`); the planning board's columns and card wording (`board_columns`, `source_label`, `progress_label`, `stats_label`, ports of `ProjectTaskBoard`); `DesignTab`; `visual_options` (a port of the canvas's `visualOptions`), `pick_command` (`design.design.pick`), `reference_draft`, the grounding tag and warning; the review's `next_step` and its `/api/commands` call (`step_command`), `message_payload` and `design_composer`; `design::preview`: the viewer's `Proposal` (a port of `DesignProposal` with `from_option` / `from_version` and the format labels and hints), `preview_document` (the web's content security policy in front of the agent's HTML), the preview navigation policy, image artifact sources (`design_image` reads `/api/attachments/…` with the token) and gallery stepping |
 | `api` | Typed, lenient client for `/api/chat/:surface/:id` (`chat_view`, entries already projected by the server), `/api/snapshot` (projects, workstreams, runtimes), `/api/workstreams[/:id]`, `/api/workstreams/:id/events`, `/api/workstreams/:id/diff`, `/api/runs/:id/diff`, `/api/runtimes`, `/api/harnesses` (with imported profiles) and `/api/providers`. `Project` carries the full `ProjectView` (stage, description, repositories with remote and default branch, counts, configuration, integrations, activity). Types mirror `packages/contracts`, but only the rendered fields. Malformed rows are dropped, not fatal |
-| `stream` | The `/api/stream` SSE feed the web store uses: replay from cursor, `snapshot` / `workstream` / `event` messages and the `planning`, `design` and `chat` refetch hints, reconnect with backoff from the last seq |
+| `stream` | The `/api/stream` SSE feed the web store uses: replay from cursor, `snapshot` / `workstream` / `event` messages, `note-capture` (one capture) and `note-captures` (re-read the list), and the `planning`, `design` and `chat` refetch hints, reconnect with backoff from the last seq |
 | `projects` | The Projects screen's rules: `Stage` (order, labels, hints), the portfolio summary, search haystack, stage filter and grouping (`Portfolio`, `filter_portfolio`, `stage_groups`, `card_activity`, ports of `ProjectsOverview.tsx`); the project page's tabs, rows and integration pills (`DetailTab`, `project_tasks`, `project_workstreams`, `linear_status`, `github_status`); `harness`: `projectHarnessPolicy`, `normalizeHarnessModel`, `modelSupport`, the instance cards and the draft/toggle/save rules of `ProjectDetail.tsx`; `form`: the dialog's validation and `project.create` / `project.update` / `project.addRepository` / `removeRepository` / `assignRepository` payloads and the `project.reorder` order (`step` for ⌥←/→, `drop_on` for a dragged card, a port of `ProjectTabs.dropOn`); `mcp`: the Agents tab's clients, grants and call rows, scope toggling, the web panel's sentences and the `/api/mcp/*` requests (`McpAccessPanel.tsx`); `conductor`: the Conductor catalog, default / Active only / Select all selections, search and organisation grouping, and the `project.importConductor` / `project.syncConductor` payloads and result sentences (`ImportProjectsDialog.tsx`); `integrations`: the Linear and GitHub Issues form drafts and their `project.integration.save` / `sync` / `delete` payloads, `projectTaskDelivery` (`task_delivery`), the sync and last-synced lines and the GitHub account wording; `github`: the OAuth device flow (`DeviceFlow`, `OAuthPoll`, the `Reconnect` state machine with the web's messages, `poll_delay` of at least 5 s), the repository list and its search, and the `/api/integrations/github/oauth/status` and `/api/projects/:id/integrations/github/{repositories,oauth/start,oauth/:flowId/poll}` calls; `new_task`: the New task dialog's defaults, per project+harness model and account memory, harness options, model picker options and status lines, `usageSummary` and the `task.create` payload (`NewTaskDialog.tsx`); `new_design`: the New design dialog's wording, starting project, screens list, the `projectTask.create` payload with Needs design and finding the design ticket it made (`created_design`, `NewDesignDialog.tsx`) |
 | `attention` | What needs attention across non-archived workstreams (keyed by workstream and dedupe key, urgent first), the `Tracker` that treats the first update as a baseline and reports only additions, and the badge, summary and notification wording (a port of the Tauri shell's `attention.rs`) |
+| `capture` | A rough note from anywhere: `NoteCaptureView` (status, routing, candidates), `GET /api/note-captures`, the `note.capture` / `note.capture.resolve` / `note.capture.retry` / `note.capture.ack` payloads, `MAX_BODY`, `upsert` (newest 30), and the web's wording from `lib/noteCapture.ts` (`destination`, `notice`, `prompt`, `routing_label`, `unresolved`) |
 | `attachments` | Image attachments before a command is sent: `MAX_ATTACHMENT*`, the accepted types, the web's refusal sentences (`useAttachments`), `formatSize` and the `{name, mimeType, data}` base64 payload |
 | `surface` | `Screen`, `Route` and its web deep link, the `--state` file (`ViewState`), and the `--control` line protocol |
 | `theme` | The `:root` tokens and `.pill.<status>` colours. A test parses `apps/web/src/styles.css` and fails on drift |
@@ -131,7 +134,7 @@ take every colour from `theme`. No colour literal lives outside `theme.rs`.
 | Module | What it provides |
 |---|---|
 | `theme` | `theme()`: the shared tokens plus the state tints and component colours `styles.css` spells per rule (error, attention, button variants, code, diff); `text::*` type scale; `Theme::pill`, `Theme::tone` |
-| `button` | `Button` (plain / primary / danger; disabled; pending with `label…` or a custom pending label; `explains_when_disabled`), `pending_label` |
+| `button` | `Button` (plain / primary / danger; disabled; pending with `label…` or a custom pending label; `explains_when_disabled`; a `trailing` element such as a `Count`), `pending_label` |
 | `badge` | `Pill` (status colours), `Tag`, `Count` (neutral / attention / warning), `Keycap`, `mono` |
 | `status_dot` | `StatusDot` (live / idle / warning / error / accent) |
 | `banner` | `Banner::error` / `Banner::neutral` / `Banner::warning`, optional trailing action |
@@ -140,12 +143,12 @@ take every colour from `theme`. No colour literal lives outside `theme.rs`.
 | `choice` | `Tabs` (underlined strip) and `Segmented`, sharing the `ChoiceBuilder` trait (`item`, `items`, `count`, `selected`, `on_select`) |
 | `collapsible` | `Collapsible`: group head with chevron, label, count and trailing slot; body while open; `on_toggle` |
 | `list` | `SelectableList` (virtualised `uniform_list` with selection chrome, click and ↓/j ↑/k), the `SelectNext` / `SelectPrevious` actions, `bindings(context)` and the pure `step` |
-| `text_input` | `TextInput`, the field entity (IME, selection, clipboard; Enter / ⌘Enter emit `InputEvent::Submit`, never while an IME composition is open). `.multiline(rows)` wraps, grows to `rows`, then scrolls; Shift+Enter inserts a newline and ↑/↓ move between rows. `.secret()` masks the content (one `*` per byte, so offsets stay aligned) and refuses copy and cut |
+| `text_input` | `TextInput`, the field entity (IME, selection, clipboard; Enter / ⌘Enter emit `InputEvent::Submit`, never while an IME composition is open). `.multiline(rows)` wraps, grows to `rows`, then scrolls; Shift+Enter inserts a newline and ↑/↓ move between rows. `.min_rows(n)` starts it taller, `.max_len(n)` caps it at n UTF-16 units like `maxLength`. `.secret()` masks the content (one `*` per byte, so offsets stay aligned) and refuses copy and cut |
 | `markdown` | `markdown::render(text, id, &LinkHandler)`; the host decides what a link click does |
 | `chip` | `Chip` (stage filters, summary figures, repository chips; dot, figure, count, active, dashed) and `StageBadge` (a project stage in `Theme::stage` colours) |
 | `select` | `Select`: a dropdown whose chosen value is controlled and whose open state lives in the element |
 | `form` | `Field` (label, control, hint), `Checkbox`, `hint_text`, `section_title` |
-| `dialog` | `Dialog`: a modal over the window (title and close, scrolling body, footer). Not deferred, because GPUI cannot nest deferred draws and a `Select` inside defers its menu; render it last in the screen |
+| `dialog` | `Dialog`: a modal over the window (title and close, scrolling body, footer; `.wide()` or `.width(px)`). Not deferred, because GPUI cannot nest deferred draws and a `Select` inside defers its menu; render it last in the screen |
 | `harness` | Window capture to PNG and replay of `test-input` messages, for any native window |
 
 `autopilot_ui::init(cx)` registers the field and list key bindings. A screen
@@ -318,6 +321,20 @@ for a remote workbench origin) is described in `apps/tauri/README.md`.
   a refusal shows the server's `error` inline, and success shows the web's
   confirmation sentence. Nothing changes optimistically: the new state
   arrives over `/api/stream`.
+
+- **Capture** (`engineering/src/capture.rs`, glue in `view/capture.rs`;
+  ports of `CaptureWorkspace`, `CapturePrompt`, `CaptureResolve` and
+  `CaptureNotice`). ⌘⇧M (toggle), File → Capture a Note…, the menu-bar
+  item and the top bar's Capture button (with the count of notes awaiting a
+  project) open the quick capture on any screen: one field, Return posts
+  `note.capture` (Shift+Return adds a line, `#project` is the server's to
+  route), Escape closes. The list is read from `/api/note-captures` when the
+  stream connects and when a capture dialog opens, then kept current by the
+  `note-capture` / `note-captures` messages. Captures that need a project or
+  failed keep a persistent prompt that opens the resolve dialog (suggested
+  projects, a project select, File note, Retry); a capture the stream reports
+  filed shows a 12 s toast whose "Open note" switches to that project's
+  Planning → Notes, and whose ✕ sends `note.capture.ack`.
 
 Still on the web side (reached with **Open in web**, ⌘O): fork ("Continue in
 new workstream"), image attachments, the terminal, the Plan and Details tabs,

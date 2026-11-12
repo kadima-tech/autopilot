@@ -39,6 +39,12 @@ impl Dialog {
         self
     }
 
+    /// A width other than `.modal`'s 620 or `.wide`'s 760.
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
     /// The close button. Without a handler (a write in flight) it is inert.
     pub fn on_close(
         mut self,

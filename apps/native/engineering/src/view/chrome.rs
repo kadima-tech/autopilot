@@ -342,6 +342,7 @@ impl EngineeringView {
                 let _ = view.update(cx, |this, cx| this.navigate(screen, cx));
             },
         )
+        .trailing(self.capture_trigger(cx))
     }
 
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> Sidebar {

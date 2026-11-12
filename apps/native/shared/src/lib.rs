@@ -7,6 +7,8 @@
 //!   since the last update, and the Dock badge and notification wording.
 //! - [`api`]: typed, lenient client for the Autopilot control-plane HTTP API.
 //! - [`attachments`]: image attachments' limits, wording and payload.
+//! - [`capture`]: a rough note from anywhere: the `note.capture*` commands
+//!   and the prompt, toast and resolve wording.
 //! - [`chat`]: the unified chat model (`ChatSpec`, `ChatEntry`, `WidgetKind`)
 //!   mirrored from `packages/contracts/src/chat.ts`, and the workstream
 //!   projection.
@@ -26,6 +28,7 @@ pub mod actions;
 pub mod api;
 pub mod attachments;
 pub mod attention;
+pub mod capture;
 pub mod chat;
 mod de;
 pub mod design;

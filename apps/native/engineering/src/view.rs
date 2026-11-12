@@ -5,11 +5,13 @@
 //! on the UI thread through `WeakEntity::update`. Writes are `/api/commands`
 //! calls; their effect arrives through the stream, never optimistically.
 
+mod capture;
 mod chrome;
 mod search;
 
 pub use search::{bindings as search_bindings, NewTask, OpenSearch};
 
+use crate::capture::CaptureCenter;
 use crate::chat_source::WorkstreamChatSource;
 use crate::control::{self, ControlInput};
 use crate::design::DesignScreen;
@@ -176,6 +178,7 @@ pub struct EngineeringView {
     saved: ViewState,
     attention: attention::Tracker,
     overlays: search::Overlays,
+    capture: Entity<CaptureCenter>,
     _screens: Vec<Subscription>,
 }
 
@@ -230,8 +233,14 @@ impl EngineeringView {
             .show_changes
             .unwrap_or(saved.tab.as_deref() == Some("changes"));
 
+        let client = ApiClient::new(options.api).with_token(options.token);
+        let capture = {
+            let (client, focus) = (client.clone(), focus.clone());
+            cx.new(|cx| CaptureCenter::new(client, focus, window, cx))
+        };
+        let capture_events = cx.subscribe(&capture, Self::on_capture_event);
         let mut view = Self {
-            client: ApiClient::new(options.api).with_token(options.token),
+            client,
             web: options.web,
             links: link_handler(),
             test_input: options.control && std::env::var(TEST_INPUT_ENV).as_deref() == Ok("1"),
@@ -276,7 +285,8 @@ impl EngineeringView {
             saved,
             attention: attention::Tracker::default(),
             overlays: search::Overlays::default(),
-            _screens: Vec::new(),
+            capture,
+            _screens: vec![capture_events],
         };
         let screen = options
             .screen
@@ -539,6 +549,7 @@ impl EngineeringView {
         self.sort();
         self.sync_attention();
         self.sync_screens(cx);
+        self.sync_capture_projects(cx);
         if let Some(ws) = self.selected_workstream().cloned() {
             self.forward_workstream(ws, cx);
         }
@@ -759,7 +770,10 @@ impl EngineeringView {
         cx: &mut Context<Self>,
     ) -> bool {
         match message {
-            Inbound::Live(LiveUpdate::Connected) => self.connection = Connection::Live,
+            Inbound::Live(LiveUpdate::Connected) => {
+                self.connection = Connection::Live;
+                self.capture.update(cx, |capture, cx| capture.refresh(cx));
+            }
             Inbound::Live(LiveUpdate::Disconnected(error)) => {
                 self.connection = Connection::Reconnecting(error)
             }
@@ -777,6 +791,8 @@ impl EngineeringView {
                         StreamMessage::Other(kind) if kind == "runtime" => self.load_machines(cx),
                         _ => {}
                     }
+                    self.capture
+                        .update(cx, |capture, cx| capture.on_stream(&message, cx));
                     if let Some(screen) = &self.portfolio {
                         screen.update(cx, |screen, cx| screen.on_stream(&message, cx));
                     }
@@ -1174,6 +1190,7 @@ impl Render for EngineeringView {
             .on_action(cx.listener(Self::import_projects))
             .on_action(cx.listener(Self::new_task_action))
             .on_action(cx.listener(Self::open_search))
+            .on_action(cx.listener(Self::toggle_capture))
             .size_full()
             .flex()
             .flex_col()
@@ -1198,6 +1215,7 @@ impl Render for EngineeringView {
             )
             .child(self.render_status_bar())
             .children(self.render_overlays())
+            .child(self.capture.clone())
     }
 }
 

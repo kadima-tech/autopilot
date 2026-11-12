@@ -2,7 +2,9 @@
 
 use crate::events::ClickHandler;
 use crate::theme::{color, text, theme, ButtonColors};
-use gpui::{div, prelude::*, px, App, ClickEvent, ElementId, FontWeight, SharedString, Window};
+use gpui::{
+    div, prelude::*, px, AnyElement, App, ClickEvent, ElementId, FontWeight, SharedString, Window,
+};
 use std::rc::Rc;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -49,6 +51,7 @@ pub struct Button {
     explains_when_disabled: bool,
     full_width: bool,
     on_click: Option<ClickHandler>,
+    trailing: Option<AnyElement>,
 }
 
 impl Button {
@@ -63,6 +66,7 @@ impl Button {
             explains_when_disabled: false,
             full_width: false,
             on_click: None,
+            trailing: None,
         }
     }
 
@@ -106,6 +110,12 @@ impl Button {
     /// Fill the row with the label centred (`.sidebar-new-task`).
     pub fn full_width(mut self) -> Self {
         self.full_width = true;
+        self
+    }
+
+    /// An element after the label, such as a `Count`.
+    pub fn trailing(mut self, element: impl IntoElement) -> Self {
+        self.trailing = Some(element.into_any_element());
         self
     }
 
@@ -155,6 +165,9 @@ impl RenderOnce for Button {
                 el.on_click(move |event, window, cx| handler(event, window, cx))
             })
             .child(label)
+            .when_some(self.trailing, |el, trailing| {
+                el.flex().items_center().gap(px(6.)).child(trailing)
+            })
     }
 }
 
