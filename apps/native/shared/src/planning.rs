@@ -5,6 +5,7 @@
 //! The transcript itself is `/api/chat/{planning|breakout}/:id`, already
 //! projected by the server; nothing here projects events.
 
+use crate::api::Workstream;
 use crate::api::{encode, ApiClient, ApiResult};
 use crate::chat::{ChatEntry, ChatSurface, ComposerPlaceholder, ComposerSpec, WidgetKind};
 use crate::de;
@@ -97,17 +98,377 @@ pub struct PlanningOverview {
     #[serde(deserialize_with = "de::vec")]
     pub breakouts: Vec<PlanningBreakout>,
     pub settings: Value,
+    #[serde(deserialize_with = "de::opt")]
+    pub plan: Option<PlanningPlan>,
+}
+
+/// The project's current plan (`PlanningPlan`), kept up to date by the PM.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlanningPlan {
+    #[serde(deserialize_with = "de::string")]
+    pub body: String,
+    #[serde(deserialize_with = "de::number")]
+    pub revision: i64,
+    #[serde(deserialize_with = "de::string")]
+    pub updated_at: String,
 }
 
 impl PlanningOverview {
     /// The web's autonomy wording for the header.
     pub fn autonomy_label(&self) -> &'static str {
-        match self.settings.get("autonomy").and_then(Value::as_str) {
-            Some("board") => "Manage board",
-            Some("delegate") => "Delegate within limits",
-            Some("review") => "Review changes",
-            _ => "Project settings",
+        self.autonomy()
+            .and_then(|value| AUTONOMY.iter().find(|(key, _)| *key == value))
+            .map_or("Project settings", |(_, label)| label)
+    }
+
+    pub fn autonomy(&self) -> Option<&str> {
+        self.settings.get("autonomy").and_then(Value::as_str)
+    }
+}
+
+/// The autonomy policies in the web's order, with its `policyLabels`.
+pub const AUTONOMY: [(&str, &str); 3] = [
+    ("review", "Review changes"),
+    ("board", "Manage board"),
+    ("delegate", "Delegate within limits"),
+];
+
+/// The settings `PUT` the web's settings dialog sends, with only the autonomy
+/// changed; every other saved field goes back as it was.
+pub fn autonomy_settings(settings: &Value, autonomy: &str) -> Value {
+    let mut next = match settings {
+        Value::Object(map) => Value::Object(map.clone()),
+        _ => json!({ "maxWorkers": 2 }),
+    };
+    next["autonomy"] = json!(autonomy);
+    next
+}
+
+/// The Planning screen's tabs: the web's five, then the full board (the
+/// web's "Full board" overlay) and the plan (its context panel's Plan tab).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PlanningTab {
+    #[default]
+    Conversation,
+    Decisions,
+    History,
+    Breakouts,
+    Notes,
+    Board,
+    Plan,
+}
+
+impl PlanningTab {
+    pub const ALL: [PlanningTab; 7] = [
+        PlanningTab::Conversation,
+        PlanningTab::Decisions,
+        PlanningTab::History,
+        PlanningTab::Breakouts,
+        PlanningTab::Notes,
+        PlanningTab::Board,
+        PlanningTab::Plan,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PlanningTab::Conversation => "Conversation",
+            PlanningTab::Decisions => "Decisions",
+            PlanningTab::History => "History",
+            PlanningTab::Breakouts => "Breakouts",
+            PlanningTab::Notes => "Notes",
+            PlanningTab::Board => "Board",
+            PlanningTab::Plan => "Plan",
         }
+    }
+
+    /// The value kept in the `--state` file (the web's `planningTab`).
+    pub fn key(self) -> &'static str {
+        match self {
+            PlanningTab::Conversation => "conversation",
+            PlanningTab::Decisions => "decisions",
+            PlanningTab::History => "history",
+            PlanningTab::Breakouts => "breakouts",
+            PlanningTab::Notes => "notes",
+            PlanningTab::Board => "board",
+            PlanningTab::Plan => "plan",
+        }
+    }
+
+    pub fn parse(key: Option<&str>) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|tab| Some(tab.key()) == key)
+            .unwrap_or_default()
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|tab| *tab == self).unwrap_or(0)
+    }
+
+    /// Whether the conversation's composer stays under this tab. Notes
+    /// replaces the chat, as on the web; every other tab keeps the draft.
+    pub fn keeps_composer(self) -> bool {
+        self != PlanningTab::Notes
+    }
+}
+
+/// The workstream statuses the right-hand panel lists: work an agent is on
+/// now, or work waiting for a review or a merge.
+pub const ACTIVE_WORK: [&str; 4] = [
+    "running",
+    "in_progress",
+    "ready_for_review",
+    "ready_to_merge",
+];
+
+/// The project's active work for the right-hand panel: running and
+/// in-progress work first, then work ready for review or merge, each group
+/// in the order given.
+pub fn active_work<'a>(workstreams: &'a [Workstream], project_id: &str) -> Vec<&'a Workstream> {
+    let mut list: Vec<&Workstream> = workstreams
+        .iter()
+        .filter(|ws| {
+            !ws.archived && ws.project_id == project_id && ACTIVE_WORK.contains(&ws.status.as_str())
+        })
+        .collect();
+    list.sort_by_key(|ws| !matches!(ws.status.as_str(), "running" | "in_progress"));
+    list
+}
+
+/// One `PlanningEvent` of a conversation, for the History tab.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlanningEvent {
+    #[serde(deserialize_with = "de::number")]
+    pub seq: i64,
+    #[serde(rename = "type", deserialize_with = "de::string")]
+    pub event_type: String,
+    pub payload: Value,
+    #[serde(deserialize_with = "de::string")]
+    pub created_at: String,
+}
+
+/// A proposed project change (`PlanningAction`); `action` is its input.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlanningAction {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    pub action: Value,
+    #[serde(deserialize_with = "de::string")]
+    pub reason: String,
+    #[serde(deserialize_with = "de::string")]
+    pub status: String,
+}
+
+/// `GET /api/planning/conversations/:id`, the fields the History tab reads.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlanningDetail {
+    #[serde(deserialize_with = "de::vec")]
+    pub events: Vec<PlanningEvent>,
+    #[serde(deserialize_with = "de::flag")]
+    pub has_more_events: bool,
+    #[serde(deserialize_with = "de::vec")]
+    pub actions: Vec<PlanningAction>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryEntry {
+    pub title: String,
+    pub description: String,
+}
+
+/// A port of the web's `planningHistoryEntry`: the History tab's line for an
+/// event, or `None` for events it leaves out. `tasks` are `(id, title)`.
+pub fn history_entry(
+    event: &PlanningEvent,
+    actions: &[PlanningAction],
+    tasks: &[(String, String)],
+) -> Option<HistoryEntry> {
+    let payload = &event.payload;
+    let action_id = text(payload, "actionId");
+    let recorded = actions
+        .iter()
+        .find(|a| !action_id.is_empty() && a.id == action_id);
+    let (input, reason) = match recorded {
+        Some(action) => (Some(&action.action), action.reason.clone()),
+        None => match payload.get("action") {
+            Some(input) if input.is_object() => (Some(input), text(payload, "reason")),
+            _ => (None, String::new()),
+        },
+    };
+    let operation = match input {
+        Some(input) => {
+            let target = match (text(input, "title"), text(input, "taskId")) {
+                (title, _) if !title.is_empty() => title,
+                (_, task) if !task.is_empty() => tasks
+                    .iter()
+                    .find(|(id, _)| *id == task)
+                    .map(|(_, title)| title.clone())
+                    .unwrap_or(task),
+                _ => "task".to_owned(),
+            };
+            match text(input, "kind").as_str() {
+                "create_task" => format!("Create task: {target}"),
+                "update_task" if text(input, "status") == "cancelled" => {
+                    format!("Cancel task: {target}")
+                }
+                "update_task" => format!("Update task: {target}"),
+                "delegate" => format!("Start worker for {target}"),
+                "refine_note" if text(input, "intent") == "update" => {
+                    format!("Update ticket from note: {target}")
+                }
+                "refine_note" => format!("Create ticket from note: {target}"),
+                _ => "Project change".to_owned(),
+            }
+        }
+        None => "Project change".to_owned(),
+    };
+    let or = |key: &str, fallback: &str| match text(payload, key) {
+        value if value.is_empty() => fallback.to_owned(),
+        value => value,
+    };
+    let entry = |title: String, description: String| Some(HistoryEntry { title, description });
+    match event.event_type.as_str() {
+        "action.proposed" => entry(format!("Proposed · {operation}"), or("reason", &reason)),
+        "action.superseded" => entry(format!("Superseded · {operation}"), or("message", &reason)),
+        "action.result" => entry(
+            format!(
+                "{} · {operation}",
+                if payload.get("ok") == Some(&Value::Bool(true)) {
+                    "Applied"
+                } else {
+                    "Could not apply"
+                }
+            ),
+            or("error", &reason),
+        ),
+        "action.dismissed" => entry(format!("Dismissed · {operation}"), reason),
+        "refinement.started" => entry(
+            "Started a note refinement session".to_owned(),
+            or(
+                "reason",
+                "Read scoped note context before proposing tickets.",
+            ),
+        ),
+        "refinement.note_dismissed" => entry(
+            "Dismissed a note from refinement".to_owned(),
+            or(
+                "reason",
+                "No ticket was created; the note remains recoverable.",
+            ),
+        ),
+        "refinement.proposal_rejected" => entry(
+            "Rejected a refinement proposal".to_owned(),
+            "The note was left untouched and no ticket was created.".to_owned(),
+        ),
+        "refinement.decided" => entry(
+            format!(
+                "{} refinement proposals",
+                if text(payload, "decision") == "approve" {
+                    "Approved"
+                } else {
+                    "Rejected"
+                }
+            ),
+            format!(
+                "{} applied, {} could not be applied.",
+                or("applied", "0"),
+                or("failed", "0")
+            ),
+        ),
+        "plan.updated" => entry(
+            "Updated the project plan".to_owned(),
+            text(payload, "summary"),
+        ),
+        "breakout.opened" => entry(
+            format!("Opened breakout: {}", or("title", "focused problem")),
+            text(payload, "problem"),
+        ),
+        "breakout.returned" => entry(
+            format!("Returned breakout findings: {}", or("title", "breakout")),
+            text(payload, "summary"),
+        ),
+        "breakout.linked" => entry(
+            "Linked to a PM thread".to_owned(),
+            or("parentConversationTitle", "Breakout"),
+        ),
+        "panel.focus" => entry("Highlighted context".to_owned(), text(payload, "reason")),
+        "turn.status" => entry(
+            match text(payload, "status").as_str() {
+                "queued" => "Waiting for a PM runtime",
+                "running" => "Reviewing your request",
+                "completed" => "Finished responding",
+                "cancelled" => "Stopped at your request",
+                "failed" => "Could not finish responding",
+                _ => "PM status changed",
+            }
+            .to_owned(),
+            text(payload, "error"),
+        ),
+        "agent.progress" => {
+            let message = text(payload, "message").trim().to_owned();
+            let noise = ["bash", "shell", "working", "agent progress", "tool"];
+            if message.is_empty() || noise.contains(&message.to_lowercase().as_str()) {
+                None
+            } else {
+                entry(message, String::new())
+            }
+        }
+        _ => None,
+    }
+}
+
+/// A project note (`ProjectNoteSummary`), the fields the Notes tab lists.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProjectNote {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub title: String,
+    #[serde(deserialize_with = "de::string")]
+    pub excerpt: String,
+    /// `raw`, `shaping`, `promoted`, `archived` or `dismissed`.
+    #[serde(deserialize_with = "de::string")]
+    pub status: String,
+    #[serde(deserialize_with = "de::vec")]
+    pub produced_tickets: Vec<NoteTicket>,
+    #[serde(deserialize_with = "de::string")]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NoteTicket {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub title: String,
+    #[serde(deserialize_with = "de::string")]
+    pub status: String,
+}
+
+impl ProjectNote {
+    /// The list title: the note's title, else its first excerpt line.
+    pub fn heading(&self) -> String {
+        match self.title.trim() {
+            "" => self
+                .excerpt
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .unwrap_or("Untitled note")
+                .to_owned(),
+            title => title.to_owned(),
+        }
+    }
+
+    /// Archived and dismissed notes stay out of the web's count and list.
+    pub fn is_open(&self) -> bool {
+        !matches!(self.status.as_str(), "archived" | "dismissed")
     }
 }
 
@@ -371,6 +732,67 @@ pub fn message_body(text: &str, request_id: &str, adapter: Option<&str>) -> Valu
 }
 
 impl ApiClient {
+    /// One page of a conversation's events and its actions; `before` pages
+    /// back from a seq (the web's "Earlier history").
+    pub fn planning_detail(
+        &self,
+        conversation_id: &str,
+        before: Option<i64>,
+    ) -> ApiResult<PlanningDetail> {
+        let mut path = conversation_path(conversation_id);
+        if let Some(before) = before {
+            path.push_str(&format!("?before={before}"));
+        }
+        self.get_json(&path)
+    }
+
+    /// `PUT /api/projects/:id/planning/settings`, as the settings dialog saves.
+    pub fn planning_settings(&self, project_id: &str, settings: Value) -> ApiResult<Value> {
+        self.send_json(
+            "PUT",
+            &format!("/api/projects/{}/planning/settings", encode(project_id)),
+            settings,
+        )
+    }
+
+    /// Open a breakout from a PM thread (`POST …/:id/breakouts`).
+    pub fn planning_breakout(
+        &self,
+        conversation_id: &str,
+        title: &str,
+        problem: &str,
+    ) -> ApiResult<PlanningBreakout> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Body {
+            breakout: PlanningBreakout,
+        }
+        let value = self.send_json(
+            "POST",
+            &format!("{}/breakouts", conversation_path(conversation_id)),
+            json!({ "title": title, "problem": problem }),
+        )?;
+        serde_json::from_value::<Body>(value)
+            .map(|body| body.breakout)
+            .map_err(|error| crate::api::ApiError::Decode(error.to_string()))
+    }
+
+    /// Every note in the project, archived and dismissed included, as the
+    /// web's Notes list reads them.
+    pub fn project_notes(&self, project_id: &str) -> ApiResult<Vec<ProjectNote>> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Body {
+            #[serde(deserialize_with = "de::vec")]
+            notes: Vec<ProjectNote>,
+        }
+        self.get_json::<Body>(&format!(
+            "/api/projects/{}/notes?includeArchived=1&includeDismissed=1",
+            encode(project_id)
+        ))
+        .map(|body| body.notes)
+    }
+
     pub fn planning(&self, project_id: &str) -> ApiResult<PlanningOverview> {
         self.get_json(&format!("/api/projects/{}/planning", encode(project_id)))
     }
@@ -589,6 +1011,154 @@ mod tests {
             ),
             "Dismissed · Cancel task: t"
         );
+    }
+
+    #[test]
+    fn tabs_round_trip_through_the_state_file_and_default_to_the_conversation() {
+        for tab in PlanningTab::ALL {
+            assert_eq!(PlanningTab::parse(Some(tab.key())), tab);
+            assert_eq!(PlanningTab::ALL[tab.index()], tab);
+        }
+        assert_eq!(PlanningTab::parse(None), PlanningTab::Conversation);
+        assert_eq!(PlanningTab::parse(Some("bogus")), PlanningTab::Conversation);
+        let labels: Vec<_> = PlanningTab::ALL.iter().map(|t| t.label()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Conversation",
+                "Decisions",
+                "History",
+                "Breakouts",
+                "Notes",
+                "Board",
+                "Plan"
+            ]
+        );
+        assert!(!PlanningTab::Notes.keeps_composer());
+        assert!(PlanningTab::Board.keeps_composer() && PlanningTab::Plan.keeps_composer());
+    }
+
+    #[test]
+    fn active_work_is_running_or_awaiting_review_in_the_project() {
+        let ws = |id: &str, project: &str, status: &str, archived: bool| Workstream {
+            id: id.into(),
+            project_id: project.into(),
+            status: status.into(),
+            archived,
+            ..Default::default()
+        };
+        let list = vec![
+            ws("review", "p1", "ready_for_review", false),
+            ws("queued", "p1", "queued", false),
+            ws("run", "p1", "running", false),
+            ws("merge", "p1", "ready_to_merge", false),
+            ws("needs", "p1", "needs_action", false),
+            ws("done", "p1", "done", false),
+            ws("other", "p2", "running", false),
+            ws("gone", "p1", "running", true),
+            ws("prog", "p1", "in_progress", false),
+        ];
+        let ids: Vec<_> = active_work(&list, "p1")
+            .iter()
+            .map(|w| w.id.as_str())
+            .collect();
+        assert_eq!(ids, ["run", "prog", "review", "merge"]);
+    }
+
+    #[test]
+    fn autonomy_changes_only_the_policy() {
+        let saved = json!({ "autonomy": "review", "maxWorkers": 3, "adapter": "codex" });
+        assert_eq!(
+            autonomy_settings(&saved, "delegate"),
+            json!({ "autonomy": "delegate", "maxWorkers": 3, "adapter": "codex" })
+        );
+        assert_eq!(
+            autonomy_settings(&Value::Null, "board"),
+            json!({ "autonomy": "board", "maxWorkers": 2 })
+        );
+        let overview = PlanningOverview {
+            settings: json!({ "autonomy": "board" }),
+            ..Default::default()
+        };
+        assert_eq!(overview.autonomy_label(), "Manage board");
+        assert_eq!(
+            PlanningOverview::default().autonomy_label(),
+            "Project settings"
+        );
+    }
+
+    #[test]
+    fn history_lines_follow_the_web() {
+        let event = |kind: &str, payload: Value| PlanningEvent {
+            seq: 1,
+            event_type: kind.into(),
+            payload,
+            created_at: String::new(),
+        };
+        let actions = vec![PlanningAction {
+            id: "a1".into(),
+            action: json!({ "kind": "update_task", "taskId": "t1", "status": "cancelled" }),
+            reason: "Out of scope".into(),
+            status: "applied".into(),
+        }];
+        let tasks = vec![("t1".to_owned(), "Ship search".to_owned())];
+        let line = |kind: &str, payload: Value| {
+            history_entry(&event(kind, payload), &actions, &tasks).map(|e| (e.title, e.description))
+        };
+        assert_eq!(
+            line("action.result", json!({ "actionId": "a1", "ok": true })),
+            Some((
+                "Applied · Cancel task: Ship search".into(),
+                "Out of scope".into()
+            ))
+        );
+        assert_eq!(
+            line(
+                "action.proposed",
+                json!({ "action": { "kind": "create_task", "title": "X" }, "reason": "Needed" })
+            ),
+            Some(("Proposed · Create task: X".into(), "Needed".into()))
+        );
+        assert_eq!(
+            line(
+                "turn.status",
+                json!({ "status": "failed", "error": "boom" })
+            ),
+            Some(("Could not finish responding".into(), "boom".into()))
+        );
+        assert_eq!(line("agent.progress", json!({ "message": "Bash" })), None);
+        assert_eq!(
+            line("agent.progress", json!({ "message": "Reading the board" })),
+            Some(("Reading the board".into(), String::new()))
+        );
+        assert_eq!(line("user.message", json!({})), None);
+        assert_eq!(
+            line(
+                "refinement.decided",
+                json!({ "decision": "approve", "applied": 2 })
+            ),
+            Some((
+                "Approved refinement proposals".into(),
+                "2 applied, 0 could not be applied.".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn notes_fall_back_to_their_first_line() {
+        let note = ProjectNote {
+            excerpt: "\n  First idea\nmore".into(),
+            status: "raw".into(),
+            ..Default::default()
+        };
+        assert_eq!(note.heading(), "First idea");
+        assert!(note.is_open());
+        assert!(!ProjectNote {
+            status: "dismissed".into(),
+            ..note.clone()
+        }
+        .is_open());
+        assert_eq!(ProjectNote::default().heading(), "Untitled note");
     }
 
     #[test]

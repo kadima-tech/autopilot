@@ -32,8 +32,9 @@ pub struct DesignTicket {
     pub status: String,
 }
 
-/// A project task, the fields the design list reads (`ProjectTaskSummary`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+/// A project task (`ProjectTaskSummary`), the fields the design list and the
+/// planning board read.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectTask {
     #[serde(deserialize_with = "de::string")]
@@ -53,6 +54,148 @@ pub struct ProjectTask {
     pub design_for_task_title: Option<String>,
     #[serde(deserialize_with = "de::opt")]
     pub design: Option<DesignTicket>,
+    #[serde(deserialize_with = "float")]
+    pub sort_order: f64,
+    #[serde(deserialize_with = "de::string")]
+    pub created_at: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub external_source: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub external_identifier: Option<String>,
+    #[serde(deserialize_with = "de::opt_number")]
+    pub external_number: Option<i64>,
+    #[serde(deserialize_with = "de::opt")]
+    pub delivery: Option<TaskDelivery>,
+    #[serde(deserialize_with = "de::opt")]
+    pub assignee: Option<TaskAssignee>,
+    pub progress: TaskProgress,
+    pub stats: TaskStats,
+    #[serde(deserialize_with = "de::vec")]
+    pub workstreams: Vec<TaskWorkstream>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskDelivery {
+    /// `platform` when the Autopilot board is the source of truth.
+    #[serde(deserialize_with = "de::string")]
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskAssignee {
+    #[serde(deserialize_with = "de::string")]
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskProgress {
+    #[serde(deserialize_with = "de::number")]
+    pub total: i64,
+    #[serde(deserialize_with = "de::number")]
+    pub needs_action: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskStats {
+    #[serde(deserialize_with = "de::number")]
+    pub files_changed: i64,
+    #[serde(deserialize_with = "de::number")]
+    pub additions: i64,
+    #[serde(deserialize_with = "de::number")]
+    pub deletions: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskWorkstream {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub status: String,
+}
+
+fn float<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
+    Ok(Value::deserialize(deserializer)?.as_f64().unwrap_or(0.))
+}
+
+/// The planning board's columns, as the web's `COLUMNS` names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoardColumn {
+    pub status: &'static str,
+    pub label: &'static str,
+    pub empty: &'static str,
+}
+
+pub const BOARD_COLUMNS: [BoardColumn; 6] = [
+    BoardColumn {
+        status: "backlog",
+        label: "Backlog",
+        empty: "Ideas and unplanned work",
+    },
+    BoardColumn {
+        status: "planned",
+        label: "Planned",
+        empty: "Ready to be picked up",
+    },
+    BoardColumn {
+        status: "in_progress",
+        label: "In Progress",
+        empty: "Agents are working on it",
+    },
+    BoardColumn {
+        status: "in_review",
+        label: "In Review",
+        empty: "Work waiting on a human",
+    },
+    BoardColumn {
+        status: "done",
+        label: "Done",
+        empty: "Shipped or merged",
+    },
+    BoardColumn {
+        status: "cancelled",
+        label: "Cancelled",
+        empty: "Work no longer needed",
+    },
+];
+
+/// Every board column with the project's tasks in it, ordered as the web
+/// orders a column (`sortOrder`, then creation time). Tasks with a status
+/// the board has no column for are left out, as on the web.
+pub fn board_columns<'a>(
+    tasks: &'a [ProjectTask],
+    project_id: &str,
+) -> Vec<(BoardColumn, Vec<&'a ProjectTask>)> {
+    BOARD_COLUMNS
+        .iter()
+        .map(|column| {
+            let mut list: Vec<&ProjectTask> = tasks
+                .iter()
+                .filter(|task| task.project_id == project_id && task.status == column.status)
+                .collect();
+            list.sort_by(|a, b| {
+                a.sort_order
+                    .total_cmp(&b.sort_order)
+                    .then_with(|| a.created_at.cmp(&b.created_at))
+            });
+            (*column, list)
+        })
+        .collect()
+}
+
+/// The web's `statusTone` for a workstream chip on a board card.
+pub fn workstream_tone(status: &str) -> Tone {
+    match status {
+        "done" | "running" => Tone::Green,
+        "needs_action" | "failed" => Tone::Red,
+        "ready_for_review" | "ready_to_merge" => Tone::Accent,
+        "in_progress" | "queued" => Tone::Amber,
+        _ => Tone::Faint,
+    }
 }
 
 impl ProjectTask {
@@ -66,6 +209,76 @@ impl ProjectTask {
 
     fn awaiting(&self) -> Option<&str> {
         self.design.as_ref()?.awaiting_gate.as_deref()
+    }
+
+    /// The card's source tag (`sourceLabel`, or `Platform`).
+    pub fn source_label(&self) -> String {
+        let platform = self
+            .delivery
+            .as_ref()
+            .is_none_or(|delivery| delivery.source == "platform");
+        let Some(source) = self.external_source.as_deref().filter(|_| !platform) else {
+            return "Platform".to_owned();
+        };
+        let provider = match source {
+            "linear" => "Linear",
+            "github" => "GitHub",
+            other => other,
+        };
+        let ticket = self
+            .external_identifier
+            .clone()
+            .or_else(|| self.external_number.map(|n| format!("#{n}")));
+        match ticket {
+            Some(ticket) => format!("{provider} · {ticket}"),
+            None => provider.to_owned(),
+        }
+    }
+
+    /// The card's progress line: the design loop state for a design ticket
+    /// (`designLabel`), merged sub-tasks for a feature.
+    pub fn progress_label(&self) -> String {
+        if self.kind == "design" {
+            return match &self.design {
+                None => "Design · not started".to_owned(),
+                Some(design) => match &design.awaiting_gate {
+                    Some(gate) => format!(
+                        "Design · {} · {} pending",
+                        design.stage,
+                        gate.to_uppercase()
+                    ),
+                    None => format!("Design · {}", design.stage),
+                },
+            };
+        }
+        if self.progress.total > 0 {
+            let done = self
+                .workstreams
+                .iter()
+                .filter(|ws| ws.status == "done")
+                .count();
+            format!("{done}/{} sub-tasks", self.progress.total)
+        } else {
+            "not started".to_owned()
+        }
+    }
+
+    /// The card's foot (`board-card-stats`).
+    pub fn stats_label(&self) -> String {
+        let stats = &self.stats;
+        if stats.files_changed > 0 {
+            format!(
+                "{} file{} +{} −{}",
+                stats.files_changed,
+                if stats.files_changed == 1 { "" } else { "s" },
+                stats.additions,
+                stats.deletions
+            )
+        } else if self.progress.needs_action > 0 {
+            format!("{} need action", self.progress.needs_action)
+        } else {
+            "No changes yet".to_owned()
+        }
     }
 }
 
@@ -232,6 +445,291 @@ pub struct DesignVersion {
     pub version: i64,
     #[serde(deserialize_with = "de::string")]
     pub created_at: String,
+    /// `draft` or `approved`.
+    #[serde(deserialize_with = "de::string")]
+    pub status: String,
+    #[serde(deserialize_with = "de::string")]
+    pub harness: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub approved_at: Option<String>,
+    pub artifact: DesignArtifact,
+}
+
+/// `DesignArtifact`, the fields the canvas tabs render.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DesignArtifact {
+    /// `markdown` or `html`.
+    #[serde(deserialize_with = "de::string")]
+    pub format: String,
+    #[serde(deserialize_with = "de::string")]
+    pub title: String,
+    #[serde(deserialize_with = "de::string")]
+    pub body: String,
+    #[serde(deserialize_with = "de::vec")]
+    pub options: Vec<DesignOption>,
+    #[serde(deserialize_with = "de::vec")]
+    pub directions: Vec<DesignDirection>,
+    #[serde(deserialize_with = "de::vec")]
+    pub annotations: Vec<DesignAnnotation>,
+    #[serde(deserialize_with = "de::opt")]
+    pub image: Option<DesignImage>,
+    #[serde(deserialize_with = "de::opt")]
+    pub current_state: Option<DesignCurrentState>,
+}
+
+/// One visual design option (`DesignVisualOption`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DesignOption {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub name: String,
+    #[serde(deserialize_with = "de::string")]
+    pub summary: String,
+    /// A self-contained HTML preview; rendered only by the web canvas.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub html: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub body: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DesignDirection {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub name: String,
+    #[serde(deserialize_with = "de::string")]
+    pub summary: String,
+    #[serde(deserialize_with = "de::vec")]
+    pub tradeoffs: Vec<String>,
+    #[serde(deserialize_with = "de::string")]
+    pub best_for: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DesignAnnotation {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub target: String,
+    #[serde(deserialize_with = "de::string")]
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DesignImage {
+    #[serde(deserialize_with = "de::opt_string")]
+    pub url: Option<String>,
+    #[serde(deserialize_with = "de::flag")]
+    pub available: bool,
+    #[serde(deserialize_with = "de::string")]
+    pub alt: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GroundingProvenance {
+    pub repository: GroundingRepository,
+    #[serde(rename = "ref", deserialize_with = "de::string")]
+    pub git_ref: String,
+    #[serde(deserialize_with = "de::string")]
+    pub short_commit: String,
+    #[serde(deserialize_with = "de::string")]
+    pub captured_at: String,
+    pub commit_matches_runtime: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GroundingRepository {
+    #[serde(deserialize_with = "de::string")]
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GroundingScreen {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub name: String,
+    #[serde(deserialize_with = "de::string")]
+    pub route: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub url: Option<String>,
+    #[serde(deserialize_with = "de::flag")]
+    pub captured: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GroundingMissing {
+    #[serde(deserialize_with = "de::string")]
+    pub kind: String,
+    #[serde(deserialize_with = "de::string")]
+    pub detail: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub route: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GroundingPattern {
+    #[serde(deserialize_with = "de::string")]
+    pub name: String,
+    #[serde(deserialize_with = "de::string")]
+    pub why_existing_insufficient: String,
+}
+
+/// `DesignGrounding`: the current-product evidence attached to a pass.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DesignGrounding {
+    #[serde(deserialize_with = "de::opt")]
+    pub provenance: Option<GroundingProvenance>,
+    #[serde(deserialize_with = "de::vec")]
+    pub screens: Vec<GroundingScreen>,
+    #[serde(deserialize_with = "de::vec")]
+    pub missing: Vec<GroundingMissing>,
+    #[serde(deserialize_with = "de::flag")]
+    pub provisional: bool,
+    #[serde(deserialize_with = "de::vec")]
+    pub components: Vec<serde_json::Map<String, Value>>,
+    #[serde(deserialize_with = "de::vec")]
+    pub tokens: Vec<serde_json::Map<String, Value>>,
+    #[serde(deserialize_with = "de::vec")]
+    pub conventions: Vec<serde_json::Map<String, Value>>,
+}
+
+/// `DesignCurrentState`, a pass's account of the product it starts from.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DesignCurrentState {
+    #[serde(deserialize_with = "de::opt")]
+    pub provenance: Option<GroundingProvenance>,
+    #[serde(deserialize_with = "de::vec")]
+    pub screenshots: Vec<GroundingScreen>,
+    #[serde(deserialize_with = "de::vec")]
+    pub reuse: Vec<String>,
+    #[serde(deserialize_with = "de::vec")]
+    pub change: Vec<String>,
+    #[serde(deserialize_with = "de::vec")]
+    pub add: Vec<String>,
+    #[serde(deserialize_with = "de::vec")]
+    pub new_patterns: Vec<GroundingPattern>,
+    #[serde(deserialize_with = "de::vec")]
+    pub missing: Vec<GroundingMissing>,
+    pub provisional: Option<bool>,
+}
+
+/// What the Current state tab shows: the pass's own account where there is
+/// one, else the grounding pack, merged as the web's `DesignGroundingPanel`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CurrentStateView {
+    pub provenance: Option<GroundingProvenance>,
+    pub screenshots: Vec<GroundingScreen>,
+    pub missing: Vec<GroundingMissing>,
+    pub reuse: Vec<String>,
+    pub change: Vec<String>,
+    pub add: Vec<String>,
+    pub new_patterns: Vec<GroundingPattern>,
+    pub provisional: bool,
+    /// `(components, tokens, conventions)` in the pack's inventory.
+    pub inventory: Option<(usize, usize, usize)>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DesignGateDecision {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub gate: String,
+    #[serde(deserialize_with = "de::string")]
+    pub decision: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub direction_id: Option<String>,
+    #[serde(deserialize_with = "de::string")]
+    pub note: String,
+    #[serde(deserialize_with = "de::string")]
+    pub created_at: String,
+}
+
+/// The Design screen's tabs: the web's Conversation and History, then the
+/// canvas rail's Options, Brief, Current state and Spec in one strip.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DesignTab {
+    #[default]
+    Conversation,
+    History,
+    Options,
+    Brief,
+    CurrentState,
+    Spec,
+}
+
+impl DesignTab {
+    pub const ALL: [DesignTab; 6] = [
+        DesignTab::Conversation,
+        DesignTab::History,
+        DesignTab::Options,
+        DesignTab::Brief,
+        DesignTab::CurrentState,
+        DesignTab::Spec,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            DesignTab::Conversation => "Conversation",
+            DesignTab::History => "History",
+            DesignTab::Options => "Options",
+            DesignTab::Brief => "Brief",
+            DesignTab::CurrentState => "Current state",
+            DesignTab::Spec => "Spec",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            DesignTab::Conversation => "conversation",
+            DesignTab::History => "history",
+            DesignTab::Options => "options",
+            DesignTab::Brief => "brief",
+            DesignTab::CurrentState => "current",
+            DesignTab::Spec => "spec",
+        }
+    }
+
+    pub fn parse(key: Option<&str>) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|tab| Some(tab.key()) == key)
+            .unwrap_or_default()
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|tab| *tab == self).unwrap_or(0)
+    }
+
+    /// The tabs that were the web's canvas rail, under its grounding banner.
+    pub fn is_canvas(self) -> bool {
+        !matches!(self, DesignTab::Conversation | DesignTab::History)
+    }
+
+    /// Where a History row opens, as the web's history row does.
+    pub fn for_stage(stage: &str) -> Self {
+        match stage {
+            "directions" => DesignTab::Options,
+            "spec" => DesignTab::Spec,
+            _ => DesignTab::Brief,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -274,6 +772,16 @@ pub struct DesignReview {
     pub versions: Vec<DesignVersion>,
     #[serde(deserialize_with = "de::vec")]
     pub executions: Vec<DesignExecution>,
+    #[serde(deserialize_with = "de::string")]
+    pub brief: String,
+    #[serde(deserialize_with = "de::opt")]
+    pub grounding: Option<DesignGrounding>,
+    #[serde(deserialize_with = "de::vec")]
+    pub gates: Vec<DesignGateDecision>,
+    #[serde(deserialize_with = "de::opt")]
+    pub pinned_spec: Option<DesignVersion>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub chosen_direction_id: Option<String>,
 }
 
 impl DesignReview {
@@ -287,6 +795,107 @@ impl DesignReview {
             .find(|job| matches!(job.status.as_str(), "queued" | "running"))
     }
 
+    /// The options set the canvas shows: the newest directions version.
+    pub fn directions(&self) -> Option<&DesignVersion> {
+        self.latest("directions")
+    }
+
+    /// The pinned spec, else the newest draft.
+    pub fn shown_spec(&self) -> Option<&DesignVersion> {
+        self.pinned_spec.as_ref().or_else(|| self.latest("spec"))
+    }
+
+    /// Whether an option of the current set can still be chosen (`canPick`,
+    /// before the screen's own pending write).
+    pub fn can_pick(&self) -> bool {
+        self.directions().is_some()
+            && self.chosen_direction_id.is_none()
+            && !self.handed_off()
+            && self.active().is_none()
+    }
+
+    /// The Current state tab's content.
+    pub fn current_state(&self) -> CurrentStateView {
+        let from_versions = self
+            .shown_spec()
+            .and_then(|v| v.artifact.current_state.clone())
+            .or_else(|| {
+                self.directions()
+                    .and_then(|v| v.artifact.current_state.clone())
+            })
+            .or_else(|| {
+                self.versions
+                    .iter()
+                    .rev()
+                    .find_map(|v| v.artifact.current_state.clone())
+            });
+        let pack = self.grounding.as_ref();
+        let state = from_versions.as_ref();
+        CurrentStateView {
+            provenance: state
+                .and_then(|s| s.provenance.clone())
+                .or_else(|| pack.and_then(|p| p.provenance.clone())),
+            screenshots: match state {
+                Some(state) => state.screenshots.clone(),
+                None => pack
+                    .map(|p| p.screens.iter().filter(|s| s.captured).cloned().collect())
+                    .unwrap_or_default(),
+            },
+            missing: match state {
+                Some(state) => state.missing.clone(),
+                None => pack.map(|p| p.missing.clone()).unwrap_or_default(),
+            },
+            reuse: state.map(|s| s.reuse.clone()).unwrap_or_default(),
+            change: state.map(|s| s.change.clone()).unwrap_or_default(),
+            add: state.map(|s| s.add.clone()).unwrap_or_default(),
+            new_patterns: state.map(|s| s.new_patterns.clone()).unwrap_or_default(),
+            provisional: state
+                .and_then(|s| s.provisional)
+                .or_else(|| pack.map(|p| p.provisional))
+                .unwrap_or(true),
+            inventory: pack.map(|p| (p.components.len(), p.tokens.len(), p.conventions.len())),
+        }
+    }
+
+    /// The canvas's grounding tag (`Grounded · abc1234`, `Provisional`,
+    /// `No grounding`) and whether it is a warning.
+    pub fn grounding_tag(&self) -> (String, bool) {
+        match &self.grounding {
+            Some(pack) => {
+                let word = if pack.provisional {
+                    "Provisional"
+                } else {
+                    "Grounded"
+                };
+                let label = match &pack.provenance {
+                    Some(p) if !p.short_commit.is_empty() => format!("{word} · {}", p.short_commit),
+                    _ => word.to_owned(),
+                };
+                (label, pack.provisional)
+            }
+            None => ("No grounding".to_owned(), true),
+        }
+    }
+
+    /// The web's canvas warning, shown while grounding is missing or
+    /// provisional.
+    pub fn grounding_warning(&self) -> Option<String> {
+        match &self.grounding {
+            Some(pack) if !pack.provisional => None,
+            Some(pack) => {
+                let n = pack.missing.len();
+                Some(format!(
+                    "Grounding is provisional — {n} current-product item{} missing.",
+                    if n == 1 { "" } else { "s" }
+                ))
+            }
+            None => Some(
+                "This pass has no current-product grounding. The proposal is provisional."
+                    .to_owned(),
+            ),
+        }
+    }
+
     /// The newest version of `stage`.
     pub fn latest(&self, stage: &str) -> Option<&DesignVersion> {
         self.versions
@@ -298,6 +907,88 @@ impl DesignReview {
                     .then_with(|| a.created_at.cmp(&b.created_at))
             })
     }
+}
+
+/// A port of the canvas's `visualOptions`: a set's options, else its
+/// directions as text options, else the version itself as one option.
+pub fn visual_options(version: &DesignVersion) -> Vec<DesignOption> {
+    let artifact = &version.artifact;
+    if !artifact.options.is_empty() {
+        return artifact.options.clone();
+    }
+    if !artifact.directions.is_empty() {
+        return artifact
+            .directions
+            .iter()
+            .map(|direction| {
+                let mut body = vec![
+                    format!("## {}", direction.name),
+                    String::new(),
+                    direction.summary.clone(),
+                    String::new(),
+                ];
+                body.extend(direction.tradeoffs.iter().map(|t| format!("- {t}")));
+                body.push(String::new());
+                body.push(format!("**Best for:** {}", direction.best_for));
+                DesignOption {
+                    id: direction.id.clone(),
+                    name: direction.name.clone(),
+                    summary: direction.summary.clone(),
+                    html: None,
+                    body: Some(body.join("\n")),
+                }
+            })
+            .collect();
+    }
+    vec![DesignOption {
+        id: version.id.clone(),
+        name: artifact.title.clone(),
+        summary: "This is the latest reviewed output.".to_owned(),
+        html: None,
+        body: Some(artifact.body.clone()),
+    }]
+}
+
+/// What an option's preview area holds natively: the web renders the HTML
+/// in a sandboxed frame, which GPUI cannot.
+pub fn preview_note(option: &DesignOption) -> &'static str {
+    if option
+        .html
+        .as_deref()
+        .is_some_and(|html| !html.trim().is_empty())
+    {
+        "HTML preview · open full screen in web"
+    } else if option
+        .body
+        .as_deref()
+        .is_some_and(|body| !body.trim().is_empty())
+    {
+        "Written direction · no visual"
+    } else {
+        "No visual"
+    }
+}
+
+/// The Choose button's wording (`CanvasOption`).
+pub fn choose_label(chosen: bool, handed_off: bool) -> &'static str {
+    match (handed_off, chosen) {
+        (true, true) | (false, true) => "Chosen",
+        (true, false) => "Not chosen",
+        (false, false) => "Choose",
+    }
+}
+
+/// `design.design.pick`, as the web's `useDesignChat.decide` sends it.
+pub fn pick_command(review_id: &str, option: &DesignOption) -> (&'static str, Value) {
+    (
+        "design.design.pick",
+        json!({ "reviewId": review_id, "optionId": option.id, "note": format!("Picked {}.", option.name) }),
+    )
+}
+
+/// The composer draft Reference starts (`referenceInChat`).
+pub fn reference_draft(option: &DesignOption) -> String {
+    format!("About {} ({}): ", option.name, option.id)
 }
 
 /// The web's `DESIGN_COMPOSER`: a harness picker, no queue, interrupt or stop.
@@ -322,6 +1013,8 @@ pub const NEXT_STEP: &str = "design.next";
 pub const START: &str = "start";
 pub const APPROVE: &str = "approve";
 pub const OPEN_IN_WEB: &str = "open-in-web";
+/// Switch the screen to its Options tab.
+pub const OPEN_OPTIONS: &str = "open-options";
 
 /// What the user can do next, as the web's `design-next-action` blocks say
 /// it. `target` is what `ChatSource::decide` receives.
@@ -354,9 +1047,9 @@ pub fn next_step(review: &DesignReview) -> Option<NextStep> {
         }),
         "g2" => Some(NextStep {
             text: "The four designs are ready in the canvas. Pick one to pin the spec, or describe what should change to redraw the set.",
-            label: "Open the options in web".to_owned(),
+            label: "Open the options".to_owned(),
             target: "canvas".to_owned(),
-            decision: OPEN_IN_WEB,
+            decision: OPEN_OPTIONS,
         }),
         "g3" => review.latest("spec").map(|spec| NextStep {
             text: "This design is ready to hand off with the pinned spec.",
@@ -464,6 +1157,7 @@ mod tests {
                 awaiting_gate: gate.map(str::to_owned),
                 status: "in_progress".into(),
             }),
+            ..Default::default()
         }
     }
 
@@ -530,18 +1224,21 @@ mod tests {
                     stage: "brief".into(),
                     version: 1,
                     created_at: "1".into(),
+                    ..Default::default()
                 },
                 DesignVersion {
                     id: "b2".into(),
                     stage: "brief".into(),
                     version: 2,
                     created_at: "2".into(),
+                    ..Default::default()
                 },
                 DesignVersion {
                     id: "s1".into(),
                     stage: "spec".into(),
                     version: 3,
                     created_at: "3".into(),
+                    ..Default::default()
                 },
             ],
             ..Default::default()
@@ -558,7 +1255,7 @@ mod tests {
         assert_eq!(payload["gate"], "g1");
         assert_eq!(
             next_step(&review(Some("g2"))).unwrap().decision,
-            OPEN_IN_WEB
+            OPEN_OPTIONS
         );
         assert_eq!(
             next_step(&review(Some("g3"))).unwrap().label,
@@ -610,5 +1307,207 @@ mod tests {
         assert_eq!(review.versions.len(), 1);
         assert_eq!(review.active().map(|e| e.id.as_str()), Some("e"));
         assert_eq!(review.next_stage.as_deref(), Some("critique"));
+    }
+
+    #[test]
+    fn the_board_groups_a_project_into_the_web_columns_in_order() {
+        let tasks: Vec<ProjectTask> = serde_json::from_value(json!([
+            { "id": "b2", "projectId": "p1", "status": "backlog", "sortOrder": 2, "createdAt": "1" },
+            { "id": "b1", "projectId": "p1", "status": "backlog", "sortOrder": 1.5, "createdAt": "9" },
+            { "id": "b0", "projectId": "p1", "status": "backlog", "sortOrder": 2, "createdAt": "0" },
+            { "id": "r", "projectId": "p1", "status": "in_review", "sortOrder": null },
+            { "id": "x", "projectId": "p2", "status": "backlog" },
+            { "id": "odd", "projectId": "p1", "status": "someday" }
+        ]))
+        .unwrap();
+        let columns = board_columns(&tasks, "p1");
+        let labels: Vec<_> = columns.iter().map(|(c, _)| c.label).collect();
+        assert_eq!(
+            labels,
+            [
+                "Backlog",
+                "Planned",
+                "In Progress",
+                "In Review",
+                "Done",
+                "Cancelled"
+            ]
+        );
+        let ids = |ix: usize| {
+            columns[ix]
+                .1
+                .iter()
+                .map(|t| t.id.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(0), ["b1", "b0", "b2"]);
+        assert_eq!(ids(3), ["r"]);
+        assert!(ids(1).is_empty());
+        assert_eq!(columns.iter().map(|(_, t)| t.len()).sum::<usize>(), 4);
+    }
+
+    #[test]
+    fn board_cards_say_what_the_web_says() {
+        let mut card: ProjectTask = serde_json::from_value(json!({
+            "id": "t", "kind": "feature", "externalSource": "linear", "externalIdentifier": "KAD-7",
+            "delivery": { "source": "linear" },
+            "progress": { "total": 3, "needsAction": 1 },
+            "workstreams": [{ "id": "w1", "status": "done" }, { "id": "w2", "status": "running" }],
+            "stats": { "filesChanged": 0 }
+        }))
+        .unwrap();
+        assert_eq!(card.source_label(), "Linear · KAD-7");
+        assert_eq!(card.progress_label(), "1/3 sub-tasks");
+        assert_eq!(card.stats_label(), "1 need action");
+        card.stats.files_changed = 2;
+        card.stats.additions = 5;
+        assert_eq!(card.stats_label(), "2 files +5 −0");
+        card.delivery = Some(TaskDelivery {
+            source: "platform".into(),
+        });
+        assert_eq!(card.source_label(), "Platform");
+        card.kind = "design".into();
+        assert_eq!(card.progress_label(), "Design · not started");
+        card.design = Some(DesignTicket {
+            stage: "directions".into(),
+            awaiting_gate: Some("g2".into()),
+            ..Default::default()
+        });
+        assert_eq!(card.progress_label(), "Design · directions · G2 pending");
+        assert_eq!(workstream_tone("ready_to_merge"), Tone::Accent);
+        assert_eq!(workstream_tone("queued"), Tone::Amber);
+    }
+
+    #[test]
+    fn design_tabs_round_trip_and_split_canvas_from_conversation() {
+        for tab in DesignTab::ALL {
+            assert_eq!(DesignTab::parse(Some(tab.key())), tab);
+            assert_eq!(DesignTab::ALL[tab.index()], tab);
+        }
+        assert_eq!(DesignTab::parse(None), DesignTab::Conversation);
+        let canvas: Vec<_> = DesignTab::ALL
+            .iter()
+            .filter(|t| t.is_canvas())
+            .map(|t| t.label())
+            .collect();
+        assert_eq!(canvas, ["Options", "Brief", "Current state", "Spec"]);
+        assert_eq!(DesignTab::for_stage("directions"), DesignTab::Options);
+        assert_eq!(DesignTab::for_stage("spec"), DesignTab::Spec);
+        assert_eq!(DesignTab::for_stage("critique"), DesignTab::Brief);
+    }
+
+    fn set(version: i64, artifact: Value) -> DesignVersion {
+        DesignVersion {
+            id: format!("d{version}"),
+            stage: "directions".into(),
+            version,
+            artifact: serde_json::from_value(artifact).unwrap(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn options_come_from_the_newest_set_and_fall_back_like_the_canvas() {
+        let mut review = review(None);
+        review.versions.push(set(
+            1,
+            json!({ "options": [{ "id": "o1", "name": "Old", "summary": "s" }] }),
+        ));
+        review.versions.push(set(
+            2,
+            json!({ "title": "Set", "options": [
+                { "id": "a", "name": "Alpha", "summary": "One", "html": "<p>x</p>" },
+                { "id": "b", "name": "Beta", "summary": "Two", "body": "words" },
+                { "id": "c", "name": "Gamma", "summary": "Three" }
+            ] }),
+        ));
+        let shown = review.directions().unwrap();
+        assert_eq!(shown.version, 2);
+        let options = visual_options(shown);
+        assert_eq!(
+            options.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(),
+            ["a", "b", "c"]
+        );
+        assert_eq!(
+            preview_note(&options[0]),
+            "HTML preview · open full screen in web"
+        );
+        assert_eq!(preview_note(&options[1]), "Written direction · no visual");
+        assert_eq!(preview_note(&options[2]), "No visual");
+        assert!(review.can_pick());
+        let (kind, payload) = pick_command("r1", &options[0]);
+        assert_eq!(kind, "design.design.pick");
+        assert_eq!(
+            payload,
+            json!({ "reviewId": "r1", "optionId": "a", "note": "Picked Alpha." })
+        );
+        assert_eq!(reference_draft(&options[1]), "About Beta (b): ");
+        assert_eq!(choose_label(false, false), "Choose");
+        assert_eq!(choose_label(true, false), "Chosen");
+        assert_eq!(choose_label(false, true), "Not chosen");
+
+        review.chosen_direction_id = Some("a".into());
+        assert!(!review.can_pick());
+
+        let directions = set(
+            3,
+            json!({ "directions": [{ "id": "d", "name": "Dense", "summary": "S", "tradeoffs": ["t1"], "bestFor": "pros" }] }),
+        );
+        let fallback = visual_options(&directions);
+        assert_eq!(fallback[0].name, "Dense");
+        assert_eq!(
+            fallback[0].body.as_deref(),
+            Some("## Dense\n\nS\n\n- t1\n\n**Best for:** pros")
+        );
+        let plain = set(4, json!({ "title": "Only", "body": "text" }));
+        assert_eq!(
+            visual_options(&plain)[0].summary,
+            "This is the latest reviewed output."
+        );
+    }
+
+    #[test]
+    fn grounding_is_provisional_until_a_pack_says_otherwise() {
+        let mut review = review(None);
+        assert_eq!(review.grounding_tag(), ("No grounding".to_owned(), true));
+        assert!(review
+            .grounding_warning()
+            .unwrap()
+            .contains("no current-product grounding"));
+        assert!(review.current_state().provisional);
+        review.grounding = Some(
+            serde_json::from_value(json!({
+                "provisional": true,
+                "provenance": { "repository": { "name": "app" }, "ref": "main", "shortCommit": "abc1234", "capturedAt": "now" },
+                "screens": [{ "id": "s", "name": "Home", "route": "/", "captured": true }, { "id": "t", "name": "Gone", "captured": false }],
+                "missing": [{ "kind": "screen", "detail": "Settings" }, { "kind": "token", "detail": "x" }],
+                "components": [{ "name": "Button", "path": "b.tsx" }]
+            }))
+            .unwrap(),
+        );
+        assert_eq!(
+            review.grounding_tag(),
+            ("Provisional · abc1234".to_owned(), true)
+        );
+        assert_eq!(
+            review.grounding_warning().as_deref(),
+            Some("Grounding is provisional — 2 current-product items missing.")
+        );
+        let state = review.current_state();
+        assert_eq!(state.screenshots.len(), 1);
+        assert_eq!(state.inventory, Some((1, 0, 0)));
+        assert_eq!(state.provenance.unwrap().git_ref, "main");
+
+        review.versions.push(set(
+            5,
+            json!({ "currentState": { "screenshots": [], "reuse": ["Button"], "provisional": false } }),
+        ));
+        let state = review.current_state();
+        assert_eq!(state.reuse, ["Button"]);
+        assert!(!state.provisional);
+        assert!(state.screenshots.is_empty());
+        assert_eq!(state.provenance.unwrap().short_commit, "abc1234");
+        review.grounding.as_mut().unwrap().provisional = false;
+        assert_eq!(review.grounding_warning(), None);
     }
 }
