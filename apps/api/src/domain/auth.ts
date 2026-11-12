@@ -76,7 +76,7 @@ function bearer(header: unknown): string | null {
 
 /**
  * Routes that stay reachable without the operator token. The agent tool,
- * planning tool and MCP endpoints carry their own scoped bearer tokens, and
+ * planning tool, MCP and git (lease token) endpoints carry their own scoped bearer tokens, and
  * everything outside /api is the static workbench bundle, which holds no data.
  */
 export function isPublicRoute(method: string, url: string): boolean {
@@ -87,6 +87,7 @@ export function isPublicRoute(method: string, url: string): boolean {
   if (pathname === "/api/agent/tools" || pathname.startsWith("/api/agent/tools/")) return true;
   if (pathname === "/api/planning/tools" && method === "POST") return true;
   if (pathname === "/api/mcp") return true;
+  if (pathname.startsWith("/api/git/")) return true;
   return false;
 }
 
