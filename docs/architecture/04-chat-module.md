@@ -369,6 +369,56 @@ existing cards moved (not rewritten), and
 `sources/use{Workstream,Planning,Design}Chat.ts` returning a `ChatSource`
 `{ view, send, stop, decide, loadOlder }`.
 
+### `<Chat>` and sources (W4–W6, built)
+
+```ts
+interface ChatSource {
+  view: { entries; turn; hasOlder; loading; loadingOlder; error; version };
+  send(text, { interrupt, attachments, adapter?, model? }): Promise<ComposerSendResult>;
+  stop?(): Promise<ComposerSendResult | void>;
+  decide(targetId, decision, ids?): unknown;
+  loadOlder(onPage?): Promise<boolean> | null;   // null: nothing to load
+}
+<Chat source spec={{ surface, composer }} widgets resetKey
+      header? footer? aside? emptyState? body? scroll? composer busy? onOpen? pinOnSend? />
+```
+
+- `spec` is the part of `ChatSpec` the client renders (`surface`,
+  `composer`; `chat/spec.ts` `*_CHAT`). When C7 adds `spec` to the view the
+  constants go.
+- Chat owns the render window (`useTimelineWindow`), sticky scroll and the
+  expanded activity bursts (keyed by the entry key, `activity:<turn>:<seq>`, as
+  before). `body` replaces the transcript for a surface's other tabs while
+  Chat stays mounted, so the draft, loaded pages and expanded bursts survive
+  tab switches. The row renderer is picked by `spec.surface`
+  (`entries/EntryRow.tsx` `PRESENTATIONS`); widgets go through the registry.
+- Rows are memoised on their entry. `stableEntries.ts` keeps the previous
+  object for every unchanged entry between projections, so a streamed event
+  re-renders only the new row or the live burst it joined
+  (`apps/web/test/chat.test.tsx` counts widget renders).
+- The sources are the only code that knows a surface's endpoints; switching
+  to `chat.send/stop/decide` (C7) changes them alone.
+
+| Source | Reads | Live | Sends |
+|---|---|---|---|
+| `useWorkstreamChat` | newest `/api/workstreams/:id/events` page + the live `eventLog`, projected client-side by `chatEntriesFromWorkstreamEvents` (system lines keep their payload for the rich line) | `kind: "event"` | `workstream.message`; decide → `approval.resolve` |
+| `usePlanningChat` | `GET /api/chat/planning\|breakout/:id` (server projection, 1000 rows a page) | refetch on `kind: "chat"` for the chat (150ms coalesced) and on the planning hint | messages endpoint with request key; `/stop`; action and refinement decisions |
+| `useDesignChat` | `GET /api/chat/design/:id`; until it lands, `chatEntriesFromDesign(review)` | refetch on `kind: "chat"` and on every review change | `design.message.send`; decide → `design.design.pick` |
+
+Decisions taken here:
+
+- The actionable approval card stays a header above every workstream tab, as
+  on main, rather than a pinned timeline widget: it must show on Changes and
+  Terminal too. The timeline keeps the `approval` record line.
+- Planning paging prepends older pages (the "Earlier messages" button and
+  scrolling up) instead of replacing the transcript with an older page and a
+  "Back to latest" bar. The History tab keeps its own page cursor.
+- Contracts (additive): a planning outcome entry carries `action`, and a
+  refinement entry `actions` (the session's proposals), so the cards render
+  from entry data. Task titles come from the surface (`planningWidgetsFor`).
+- Known: in a design review with a stored stream, a reviewer's message is
+  placed at its stage version's time, which is after that run's agent stream.
+
 ## Native (`apps/native`)
 
 - `autopilot-shared` (no GPUI): `chat.rs` serde mirrors of the contract;

@@ -1,8 +1,8 @@
 # Native surfaces: hosting GPUI views beside the Tauri webview
 
-Status: first cut. The engineering view (workstream list + detail) has a
-read-only native implementation in GPUI. It is off by default; web stays the
-default for every screen.
+Status: Engineering, Planning and Design have native implementations in
+GPUI, in one window. They are off by default; web stays the default for every
+screen, and Projects is web only.
 
 ## The constraint
 
@@ -77,7 +77,7 @@ migration step.
 | `autopilot-shared` | `shared/` | no | API client, SSE stream, routing, theme tokens, pure presentation. The Tauri shell depends on it too |
 | `autopilot-ui` | `ui/` | yes | The component library every native screen builds from |
 | `autopilot-chat` | `chat/` | yes | The one chat module: timeline, composer, widget registry, over a pluggable source |
-| `autopilot-engineering` | `engineering/` | yes | The surface binary: process/IPC (`main.rs`, `ipc.rs`), the app shell (`shell/`, `view/chrome.rs`), the engineering screen (`view.rs`) and its chat source and widgets (`chat_source.rs`, `widgets.rs`) |
+| `autopilot-engineering` | `engineering/` | yes | The surface binary: process/IPC (`main.rs`, `ipc.rs`), the app shell (`shell/`, `view/chrome.rs`), the engineering screen (`view.rs`) and its chat source and widgets (`chat_source.rs`, `widgets.rs`), and the Planning and Design screens (`planning/`, `design/`, sharing `screen.rs` and `cards.rs`) |
 
 Dependencies point one way: `engineering → chat → ui → shared`. A screen holds
 data and decides what to show; it does not style primitives itself.
@@ -87,7 +87,9 @@ data and decides what to show; it does not style primitives itself.
 | Module | What it shares |
 |---|---|
 | `chat` | The unified chat model, mirrored from `packages/contracts/src/chat.ts` with its field names: `ChatSpec`, `ComposerSpec`, `ChatEntry`, `ChatActivity`, `ChatView`, `WidgetKind` (unknown kinds kept as `Other`). Plus the projection core and `workstream_entries`, a port of `chatEntriesFromWorkstreamEvents`, and `workstream_composer` (the web's `WORKSTREAM_COMPOSER`) |
-| `api` | Typed, lenient client for `/api/snapshot` (projects, workstreams, runtimes), `/api/workstreams[/:id]`, `/api/workstreams/:id/events`, `/api/workstreams/:id/diff`, `/api/runs/:id/diff`, `/api/runtimes`, `/api/harnesses` and `/api/providers`. Types mirror `packages/contracts`, but only the rendered fields. Malformed rows are dropped, not fatal |
+| `planning` | `/api/projects/:id/planning` (conversations, breakouts, autonomy), creating a PM conversation, and the web's planning writes (`messages` with a request key and optional harness, `stop`, `actions/:id`, `refinements/:id/decisions`); the web's planning/breakout composer specs; the card targets (`PlanningTarget`), `open_decisions` and card wording (`action_title`, `apply_label`, `outcome_title`) |
+| `design` | `/api/project-tasks` and `/api/design/reviews/:id`; the design list's grouping and row wording (`design_tasks`, `design_groups`, `row_meta`, ports of `DesignWorkspace`); the review's `next_step` and its `/api/commands` call (`step_command`), `message_payload` and `design_composer` |
+| `api` | Typed, lenient client for `/api/chat/:surface/:id` (`chat_view`, entries already projected by the server), `/api/snapshot` (projects, workstreams, runtimes), `/api/workstreams[/:id]`, `/api/workstreams/:id/events`, `/api/workstreams/:id/diff`, `/api/runs/:id/diff`, `/api/runtimes`, `/api/harnesses` and `/api/providers`. Types mirror `packages/contracts`, but only the rendered fields. Malformed rows are dropped, not fatal |
 | `stream` | The `/api/stream` SSE feed the web store uses: replay from cursor, `snapshot` / `workstream` / `event` messages and the `planning`, `design` and `chat` refetch hints, reconnect with backoff from the last seq |
 | `surface` | `Screen`, `Implementation`, `Route`, `SurfaceConfig`, and the line protocol |
 | `theme` | The `:root` tokens and `.pill.<status>` colours. A test parses `apps/web/src/styles.css` and fails on drift |
@@ -169,15 +171,39 @@ the transcript is `workstream_entries` over `/api/workstreams/:id/events` plus
 live `event` messages, the workstream's open attention items are pinned
 (approval → approval widget, the rest → engineering's attention widget with
 Retry or Answer), and `send` / `decide` are `workstream.message`,
-`approval.resolve` and `task.retry`. Planning and design can plug in the same
-way over `/api/chat` once it lands.
+`approval.resolve` and `task.retry`.
+
+Planning and design use the generic `ApiChatSource` (`chat/src/api_source.rs`).
+It reads `/api/chat/:surface/:id` (200 per page) and shows the entries as the
+server projected them, so there is no Rust projector for these surfaces. A
+surface supplies a `ChatBackend`: its `ChatRef` and composer spec, `extras`
+(locked, pinned entries, open decisions, a status line, a blocking error, read
+beside each page), `send` / `stop` / `decide`, which stream messages mean the
+chat `changed`, and which decisions are `local` (emitted as a `ChatIntent` for
+the screen instead of sent). The source refetches the newest page when the
+backend says a message concerns it (`kind:"chat"` rows `{seq, surface, id,
+event}` and the `planning` / `design` hints), collapses bursts into one more
+fetch, polls every 4 s while a turn runs (as the web does), keeps older pages
+in front without repeats, reuses one request key per draft until the server
+accepts it or the harness changes, and loads `/api/harnesses` for the
+composer's harness picker (`ChatSource::harness` / `pick_harness`).
+
+| Surface | Read | Send | Stop | Decide | Widgets |
+|---|---|---|---|---|---|
+| Planning / breakout (`engineering/src/planning`) | `/api/chat/{planning,breakout}/:id` | `POST /api/planning/conversations/:id/messages` `{text, requestId, adapter?, model:"default"?}` | `POST …/:id/stop` | `…/actions/:id` `{decision}`, `…/refinements/:id/decisions` `{decision, actionIds?}`; breakout cards open the breakout locally | `planning.action` (proposal / outcome), `planning.refinement`, `planning.breakout`, `planning.focus` |
+| Design (`engineering/src/design`) | `/api/chat/design/:reviewId` + the review record | `design.message.send` `{reviewId, text, harness?, model?}` | none (as the web) | the pinned next step: `design.stage.run` (start discovery), `design.gate.decide` g1/g3 approve; g2 and the options card hand off to the web canvas | `design.brief`, `design.stage`, `design.question`, `design.gate`, `design.options` (read-only summary), `error`, the pinned `design.next` |
+
+Both registries start from engineering's agent-stream widgets (tool call,
+progress, files, commits, tests), so an activity group in a design turn
+expands the same way.
 
 ### Choosing the implementation
 
-- `AUTOPILOT_NATIVE_SCREENS=engineering` (comma list; `none` forces web).
-  The environment wins over the saved preference and locks the menu toggle.
-- View → **Native Engineering View (Preview)** toggles and persists
-  `surfaces.json` in the app config dir
+- `AUTOPILOT_NATIVE_SCREENS=engineering,planning,design` (comma list; `none`
+  forces web; `projects` is ignored, it has no native screen). The
+  environment wins over the saved preference and locks the menu toggle.
+- View → **Native Views (Preview)** toggles every native-capable screen
+  together and persists `surfaces.json` in the app config dir
   (`~/Library/Application Support/tech.kadima.autopilot/` on macOS).
 - `AUTOPILOT_NATIVE_BIN` points at a specific binary. Otherwise the shell looks
   next to its own executable, then `apps/native/target/{release,debug}`.
@@ -230,12 +256,15 @@ these methods, so a browser or Electron session is unaffected.
   `shell/status_bar.rs`; their data and actions in `view/chrome.rs`):
   - Top bar: project tabs (All Work, then projects in the web's order) that
     filter the sidebar through `project_filter` / `ProjectScope`; the views
-    toggle (Engineering · Design · Planning · Projects). Engineering is this
-    window. Any other view sends `navigate {route: {screen}}` to the shell,
-    which opens it in the web workbench (those screens are not
-    native-capable), and the status bar says "Planning opened in the web
-    workbench". ⌘2 / ⌘3 do the same, matching the shell's View menu (⌘1 is
-    Engineering). Standalone, the note says the view needs the desktop app.
+    toggle (Engineering · Design · Planning · Projects), which marks the
+    screen on show. Engineering, Design and Planning switch inside this
+    window (⌘1, ⌘2 for Planning, matching the shell's View menu). Projects
+    (⌘3) sends `navigate {route: {screen}}` to the shell, which opens it in
+    the web workbench, and the status bar says "Projects opened in the web
+    workbench". Standalone, the note says the view needs the desktop app.
+    The shell's `show {route}` switches to the route's screen, the shell
+    starts the surface with `--screen`, and the state file remembers the
+    screen, each project's open conversation and the design ticket.
   - Sidebar: the web's status groups from `sidebar_groups` (labels, counts,
     default open state, empty notes, one Needs Action row per attention item,
     Archived loaded the first time it opens), then Runtimes and Harnesses.
@@ -293,6 +322,30 @@ new workstream"), image attachments, the terminal, the Plan and Details tabs,
 the project filter menu (organisations, active only, search), project
 reordering, new task, the command palette, and the harness detail panel.
 
+## What the native Planning and Design screens do today
+
+- **Planning**: under All Work, the web's project picker. With a project,
+  a list column (Conversations, Breakouts) and the selected conversation's
+  chat (see the chat module). The newest PM thread opens first, or the one
+  last open in that project. Breakout cards and "← PM thread" switch
+  conversations in place. With no conversation yet, "Start a PM conversation"
+  creates one. An MCP conversation is locked with the web's sentence.
+  Writes: send (refusals, such as "No supported PM harness is available…",
+  show under the composer and the draft stays), Stop, Apply / Dismiss a
+  proposal, Approve / Reject one refinement proposal or all of them.
+- **Design**: the design tickets of the selected project tab, grouped and
+  worded as the web's design studio, and the selected ticket's review as a
+  chat with the pinned next step. A blocked review shows `lastError` where a
+  failed turn's error goes.
+- Still on the web side (**Open in web**): the planning context panel (plan,
+  board, workers, task focus), the Decisions / History / Notes tabs, new
+  breakout and Return findings, project planning settings, per-turn model
+  choice (native picks a harness and sends its default model), refinement
+  "Approve selected"; for design, the canvas (rendered previews, picking a
+  design, the gallery), new design, start a design ticket that has no review,
+  ticket status and editing. A conversation's draft is not kept when switching
+  conversations.
+
 ### End-to-end checks
 
 A hosted surface started with `AUTOPILOT_NATIVE_TEST_INPUT=1` accepts
@@ -330,10 +383,10 @@ the variable, the surface ignores `test-input`.
 
 ## Migration path for other screens
 
-1. Add the screen to `Screen::NATIVE_CAPABLE` and give it a GPUI view. The
-   preferred shape is the same `autopilot-engineering` process growing into a
-   general `autopilot-native` surface host with one window per screen, rather
-   than one binary per screen.
+1. Add the screen to `Screen::NATIVE_CAPABLE` and give it a GPUI view. Planning
+   and Design are entities hosted by the same window (`EngineeringView`
+   switches on `screen`, keeps the shell, and forwards stream messages to
+   them), which is the shape the next screen should take.
 2. Add any endpoints it reads to `autopilot_shared::api`, and pure
    formatting to `present`, with tests.
 3. Hand off what is not implemented yet with
@@ -342,11 +395,8 @@ the variable, the surface ignores `test-input`.
 4. Promote write actions by POSTing the existing `/api/commands`. No new
    server API is needed for parity.
 
-Suggested order: finish engineering write actions (approve/answer, retry,
-merge, archive) because they are thin `/api/commands` calls. Then Planning
-(board), which is a heavy list UI where native rendering helps most. Then
-Projects. Design comes last, because its rendered HTML/image proposals suit
-the webview.
+Next: the planning board and context panel, then Projects. Design's canvas
+stays in the webview, because its rendered HTML/image proposals suit it.
 
 ## Development
 
@@ -355,7 +405,7 @@ pnpm native:build          # cargo build apps/native (debug)
 pnpm native:test           # autopilot-shared unit tests
 pnpm native:clippy
 cargo run -p autopilot-ui --example gallery   # in apps/native: every UI component
-pnpm native:run -- --api http://127.0.0.1:3001 [--workstream ws_…] [--tab changes]
+pnpm native:run -- --api http://127.0.0.1:3001 [--screen planning|design] [--workstream ws_…] [--tab changes]
 pnpm app:native            # build + run the desktop app with native engineering
 
 # Against a remote or token-protected control plane: the same commands, with

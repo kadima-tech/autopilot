@@ -6,6 +6,8 @@
 //! - [`chat`]: the unified chat model (`ChatSpec`, `ChatEntry`, `WidgetKind`)
 //!   mirrored from `packages/contracts/src/chat.ts`, and the workstream
 //!   projection.
+//! - [`planning`] / [`design`]: the reads and writes of the Planning and
+//!   Design chats beside `/api/chat`, and their list and card wording.
 //! - [`stream`]: the `/api/stream` SSE feed the web workbench also uses.
 //! - [`surface`]: which implementation (web or native) serves each screen, and
 //!   the line protocol the shell and a native surface process speak.
@@ -18,7 +20,9 @@ pub mod actions;
 pub mod api;
 pub mod chat;
 mod de;
+pub mod design;
 pub mod markdown;
+pub mod planning;
 pub mod present;
 pub mod stream;
 pub mod surface;

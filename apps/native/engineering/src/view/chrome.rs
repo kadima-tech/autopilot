@@ -1,8 +1,11 @@
 //! The engineering screen's shell: what the top bar, sidebar and status bar
 //! show, and what their controls do. Rendering lives in `crate::shell`.
 
-use super::{EngineeringView, ShowEngineering, ShowPlanning, ShowProjects};
+use super::{EngineeringView, ShowDesign, ShowEngineering, ShowPlanning, ShowProjects};
+use crate::design::DesignScreen;
 use crate::ipc;
+use crate::planning::PlanningScreen;
+use crate::screen::ScreenEvent;
 use crate::shell::nav::{self, RowRef, HARNESSES, RUNTIMES};
 use crate::shell::sidebar::{Group, Row};
 use crate::shell::{Sidebar, StatusBar, TopBar};
@@ -11,10 +14,10 @@ use autopilot_shared::present::{
     self, harness_rows, project_filter, runtimes_online, sidebar_groups, GroupKey, ProjectFilters,
     ProjectScope, SidebarGroup,
 };
-use autopilot_shared::surface::{Route, Screen, SurfaceToShell};
+use autopilot_shared::surface::{Implementation, Route, Screen, SurfaceToShell};
 use autopilot_ui::list;
 use autopilot_ui::DotTone;
-use gpui::{Context, SharedString, Window};
+use gpui::{AppContext, Context, Entity, SharedString, Window};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -54,6 +57,9 @@ impl EngineeringView {
     }
 
     pub(super) fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if self.screen != Screen::Engineering {
+            return;
+        }
         let rows = self.navigable_rows();
         let current = nav::current_row(&rows, self.row_cursor, self.selected.as_deref());
         if let Some(next) = list::step(current, delta, rows.len()) {
@@ -79,15 +85,81 @@ impl EngineeringView {
         if key == GroupKey::Archived.key() && open && self.archived.is_none() {
             self.load_archived(cx);
         }
-        self.save_state();
+        self.save_state(cx);
         cx.notify();
     }
 
     fn set_scope(&mut self, scope: ProjectScope, cx: &mut Context<Self>) {
         self.scope = scope;
         self.row_cursor = None;
-        self.save_state();
+        self.sync_screens(cx);
+        self.save_state(cx);
         cx.notify();
+    }
+
+    /// Give the open screens the projects and the selected project tab.
+    pub(super) fn sync_screens(&mut self, cx: &mut Context<Self>) {
+        let project = self.scope.project_id().map(str::to_owned);
+        if let Some(planning) = &self.planning {
+            let projects = present::filter_projects(
+                &self.project_order,
+                &ProjectFilters::default(),
+                &self.workstreams,
+            )
+            .iter()
+            .map(|p| (p.id.clone(), p.name.clone()))
+            .collect();
+            let project = project.clone();
+            planning.update(cx, |screen, cx| screen.set_projects(projects, project, cx));
+        }
+        if let Some(design) = &self.design {
+            design.update(cx, |screen, cx| screen.set_project(project, cx));
+        }
+    }
+
+    /// Show a native screen in this window, creating it the first time.
+    pub(super) fn show_screen(&mut self, screen: Screen, cx: &mut Context<Self>) {
+        match screen {
+            Screen::Planning if self.planning.is_none() => {
+                let (client, links, hosted) =
+                    (self.client.clone(), self.links.clone(), self.hosted);
+                let remembered = self.saved.planning_conversations.clone();
+                let entity = cx.new(|_| PlanningScreen::new(client, links, hosted, remembered));
+                self._screens
+                    .push(cx.subscribe(&entity, Self::on_screen_event));
+                self.planning = Some(entity);
+            }
+            Screen::Design if self.design.is_none() => {
+                let (client, links, hosted) =
+                    (self.client.clone(), self.links.clone(), self.hosted);
+                let selected = self.saved.design_task_id.clone();
+                let entity = cx.new(|cx| DesignScreen::new(client, links, hosted, selected, cx));
+                self._screens
+                    .push(cx.subscribe(&entity, Self::on_screen_event));
+                self.design = Some(entity);
+            }
+            _ => {}
+        }
+        self.screen = screen;
+        self.note = None;
+        self.sync_screens(cx);
+        self.save_state(cx);
+        cx.notify();
+    }
+
+    fn on_screen_event<E>(&mut self, _: Entity<E>, event: &ScreenEvent, cx: &mut Context<Self>) {
+        match event {
+            ScreenEvent::PickProject(id) => self.set_scope(ProjectScope::Project(id.clone()), cx),
+            ScreenEvent::OpenInWeb => {
+                if self.hosted {
+                    ipc::send(&SurfaceToShell::Navigate {
+                        route: Route::screen(self.screen),
+                        implementation: Some(Implementation::Web),
+                    });
+                }
+            }
+            ScreenEvent::Changed => self.save_state(cx),
+        }
     }
 
     pub(super) fn load_archived(&mut self, cx: &mut Context<Self>) {
@@ -126,10 +198,13 @@ impl EngineeringView {
         .detach();
     }
 
-    /// Engineering is this window; every other view is the web workbench's,
-    /// reached through the shell's router.
+    /// Native screens (Engineering, Planning, Design) switch in this window;
+    /// Projects is the web workbench's, reached through the shell's router.
     pub(super) fn navigate(&mut self, screen: Screen, cx: &mut Context<Self>) {
-        if screen == Screen::Engineering {
+        if screen.has_native() {
+            if screen != self.screen {
+                self.show_screen(screen, cx);
+            }
             return;
         }
         let label = nav::VIEWS
@@ -178,6 +253,10 @@ impl EngineeringView {
         self.navigate(Screen::Projects, cx);
     }
 
+    pub(super) fn show_design(&mut self, _: &ShowDesign, _: &mut Window, cx: &mut Context<Self>) {
+        self.navigate(Screen::Design, cx);
+    }
+
     pub(super) fn render_top_bar(&self, cx: &mut Context<Self>) -> TopBar {
         let visible = present::filter_projects(
             &self.project_order,
@@ -198,6 +277,7 @@ impl EngineeringView {
         TopBar::new(
             names,
             selected,
+            self.screen,
             move |ix, _, cx| {
                 let scope = match ix.checked_sub(1).and_then(|ix| ids.get(ix)) {
                     Some(id) => ProjectScope::Project(id.clone()),

@@ -6,12 +6,15 @@
 //!
 //! - [`ChatView`]: timeline + pinned items + composer over a source.
 //! - [`ChatSource`] / [`ChatViewModel`]: the plug-in point for data and writes.
+//! - [`ApiChatSource`]: a source over `/api/chat` and the stream; a surface
+//!   supplies its writes and pinned items as a [`ChatBackend`].
 //! - [`WidgetRegistry`] / [`ChatWidget`]: entry rendering by kind, with a
 //!   fallback.
 //! - [`keymap`]: Enter sends, ⇧Enter newline, ⌘Enter sends now; the composer
 //!   rules shared with the web.
 //! - [`write`]: one write at a time, outcome inline, never optimistic.
 
+pub mod api_source;
 pub mod composer;
 pub mod keymap;
 pub mod registry;
@@ -21,8 +24,9 @@ pub mod view;
 pub mod widgets;
 pub mod write;
 
+pub use api_source::{ApiChatSource, ChatBackend, ChatIntent, Extras, SendRequest};
 pub use keymap::{Phase, Rules, SendMode};
 pub use registry::{entry_kind, kinds, ChatActions, ChatWidget, WidgetCx, WidgetRegistry};
-pub use source::{ChatSource, ChatViewModel};
+pub use source::{ChatSource, ChatViewModel, HarnessChoice};
 pub use view::{chat_view, ChatView};
 pub use write::{decide_key, Outcome, WriteState};

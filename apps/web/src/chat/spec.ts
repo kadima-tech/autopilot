@@ -1,17 +1,8 @@
-/**
- * Local mirror of the contracts `ComposerSpec` (design §1). Field names match
- * so the contracts import can replace this file once ChatSpec lands.
- */
-export type ComposerPhase = "idle" | "running" | "locked";
+import type { ComposerSpec } from "@autopilot/contracts";
+import type { ChatClientSpec } from "./source";
 
-export interface ComposerSpec {
-  attachments: boolean;
-  queueWhileRunning: boolean;
-  interrupt: boolean;
-  stop: boolean;
-  harnessPicker: boolean;
-  placeholder: Record<ComposerPhase, string>;
-}
+export type { ComposerSpec };
+export type ComposerPhase = keyof ComposerSpec["placeholder"];
 
 export const WORKSTREAM_COMPOSER: ComposerSpec = {
   attachments: true,
@@ -60,3 +51,8 @@ export const DESIGN_COMPOSER: ComposerSpec = {
     locked: "This design is handed off. Start a new design to keep iterating.",
   },
 };
+
+export const WORKSTREAM_CHAT: ChatClientSpec = { surface: "workstream", composer: WORKSTREAM_COMPOSER };
+export const PLANNING_CHAT: ChatClientSpec = { surface: "planning", composer: PLANNING_COMPOSER };
+export const BREAKOUT_CHAT: ChatClientSpec = { surface: "breakout", composer: BREAKOUT_COMPOSER };
+export const DESIGN_CHAT: ChatClientSpec = { surface: "design", composer: DESIGN_COMPOSER };

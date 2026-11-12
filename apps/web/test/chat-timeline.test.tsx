@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { JSDOM } from "jsdom";
-import type { StoredEvent } from "@autopilot/contracts";
+import type { ChatEntry, StoredEvent } from "@autopilot/contracts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost" });
 const globals = globalThis as Record<string, unknown>;
@@ -15,20 +15,14 @@ globals.IS_REACT_ACT_ENVIRONMENT = true;
 const { createElement, act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { renderToStaticMarkup } = await import("react-dom/server");
-const {
-  activityCount,
-  condenseActivity,
-  firstTaskPromptSeq,
-  formatDuration,
-  groupTimeline,
-  summarizeActivity,
-  taskPromptText,
-} = await import("../src/chat/timeline");
+const { chatEntriesFromWorkstreamEvents } = await import("@autopilot/contracts");
+const { firstTaskPromptSeq, taskPromptText } = await import("../src/chat/timeline");
 const { anchoredScrollTop, isPinnedToBottom, reachedTop, useStickyScroll } = await import(
   "../src/chat/useStickyScroll"
 );
 const { ChatTimeline } = await import("../src/chat/ChatTimeline");
-const { latestActivity } = await import("../src/chat/entries/ActivityGroup");
+const { engineeringWidgets } = await import("../src/chat/widgets/sets");
+const { INERT_WIDGET_CTX } = await import("../src/chat/widgets/registry");
 
 function event(
   seq: number,
@@ -48,88 +42,53 @@ function event(
   };
 }
 
-test("groupTimeline folds consecutive thinking of one run and splits across runs", () => {
-  const items = groupTimeline([
-    event(1, "agent.thinking", { text: "a" }),
-    event(2, "agent.thinking", { text: "b" }),
-    event(3, "agent.thinking", { text: "c" }, { runId: "run_2" }),
-    event(4, "agent.message", { text: "done" }),
-    event(5, "agent.thinking", { text: "d" }, { runId: "run_2" }),
+const activities = (entries: ChatEntry[]) => entries.flatMap((entry) => (entry.activity ? [entry.activity] : []));
+
+test("the projection folds work into bursts that messages end", () => {
+  const entries = chatEntriesFromWorkstreamEvents([
+    event(1, "user.message", { text: "go" }),
+    event(2, "tool.call", { name: "ls" }),
+    event(3, "file.changed", { path: "a.ts" }),
+    event(4, "agent.message", { text: "halfway" }),
+    event(5, "git.commit", { sha: "abcdef1234", subject: "x" }),
   ]);
 
   assert.deepEqual(
-    items.map((item) => (item.kind === "thinking" ? item.events.map((e) => e.seq) : item.event.seq)),
-    [[1, 2], [3], 4, [5]],
-  );
-});
-
-test("condenseActivity folds work into bursts that messages end", () => {
-  const items = condenseActivity(
-    [
-      event(1, "user.message", { text: "go" }),
-      event(2, "tool.call", { name: "ls" }),
-      event(3, "file.changed", { path: "a.ts" }),
-      event(4, "agent.message", { text: "halfway" }),
-      event(5, "git.commit", { sha: "abcdef1234", subject: "x" }),
-    ],
-    false,
-  );
-
-  assert.deepEqual(
-    items.map((item) => (item.kind === "group" ? `group:${item.events.length}` : item.event.type)),
+    entries.map((entry) => (entry.activity ? `group:${entry.activity.entries.length}` : entry.eventType)),
     ["user.message", "group:2", "agent.message", "group:1"],
   );
-  const groups = items.filter((item) => item.kind === "group");
-  assert.equal(groups[0]?.kind === "group" && groups[0].id, "activity:run_1:2");
-  assert.ok(groups.every((group) => group.kind === "group" && !group.live));
+  assert.equal(entries[1]?.key, "activity:run_1:2", "a burst is keyed by its first event");
+  assert.ok(activities(entries).every((activity) => !activity.live));
 });
 
 test("only the trailing burst is live while the run streams", () => {
-  const items = condenseActivity(
-    [event(1, "tool.call"), event(2, "agent.message", { text: "x" }), event(3, "tool.call")],
-    true,
-  );
-  const live = items.flatMap((item) => (item.kind === "group" ? [item.live] : []));
+  const live = activities(
+    chatEntriesFromWorkstreamEvents([event(1, "tool.call"), event(2, "agent.message", { text: "x" }), event(3, "tool.call")], {
+      live: true,
+    }),
+  ).map((activity) => activity.live);
   assert.deepEqual(live, [false, true]);
 
-  const endedByMessage = condenseActivity([event(1, "tool.call"), event(2, "agent.message")], true);
-  assert.equal(endedByMessage[0]?.kind === "group" && endedByMessage[0].live, false);
+  const endedByMessage = activities(chatEntriesFromWorkstreamEvents([event(1, "tool.call"), event(2, "agent.message")], { live: true }));
+  assert.equal(endedByMessage[0]?.live, false);
 });
 
-test("activity counting treats a thinking stream as one action and dedupes files", () => {
-  const events = [
-    event(1, "agent.thinking", { text: "a" }),
-    event(2, "agent.thinking", { text: "b" }),
-    event(3, "file.changed", { path: "a.ts" }),
-    event(4, "file.changed", { path: "a.ts" }),
-    event(5, "git.commit", { sha: "abc", subject: "s" }),
-    event(6, "test.result", { name: "unit", status: "passed" }),
-    event(7, "test.result", { name: "e2e", status: "failed" }),
-  ];
-
-  assert.equal(activityCount(events), 6);
-  assert.equal(summarizeActivity(events), "6 actions · 1 file · 1 commit · 2 tests, 1 failed");
-  assert.equal(summarizeActivity([event(1, "tool.call")]), "1 action");
-  assert.equal(
-    summarizeActivity([event(1, "test.result", { status: "passed" })]),
-    "1 action · 1 test passed",
+test("a burst counts a thinking stream once, dedupes files and names its latest action", () => {
+  const [burst] = activities(
+    chatEntriesFromWorkstreamEvents([
+      event(1, "agent.thinking", { text: "a" }),
+      event(2, "agent.thinking", { text: "b" }),
+      event(3, "file.changed", { path: "a.ts" }),
+      event(4, "file.changed", { path: "a.ts" }),
+      event(5, "git.commit", { sha: "abc", subject: "s" }),
+      event(6, "test.result", { name: "unit", status: "passed" }),
+      event(7, "tool.call", { name: "rg", output: "a\nb", ok: false }),
+    ]),
   );
-});
-
-test("latestActivity names the thing happening now", () => {
-  assert.equal(latestActivity(event(1, "tool.call", { name: "rg", output: "a\nb", ok: false })), "Failed rg · 2 lines");
-  assert.equal(latestActivity(event(1, "git.commit", { sha: "abcdef1234", subject: "Fix" })), "Committed abcdef1 · Fix");
-  assert.equal(latestActivity(event(1, "file.changed", { path: "a.ts", additions: 2 })), "a.ts +2 −0");
-  assert.equal(latestActivity(event(1, "run.progress", {})), "Working");
-});
-
-test("formatDuration is compact and empty for zero or invalid spans", () => {
-  assert.equal(formatDuration("2026-11-08T15:00:00Z", "2026-11-08T15:00:00Z"), "");
-  assert.equal(formatDuration("nope", "2026-11-08T15:00:00Z"), "");
-  assert.equal(formatDuration("2026-11-08T15:00:00Z", "2026-11-08T15:00:42Z"), "42s");
-  assert.equal(formatDuration("2026-11-08T15:00:00Z", "2026-11-08T15:02:00Z"), "2m");
-  assert.equal(formatDuration("2026-11-08T15:00:00Z", "2026-11-08T15:02:05Z"), "2m 5s");
-  assert.equal(formatDuration("2026-11-08T15:00:00Z", "2026-11-08T16:03:00Z"), "1h 3m");
+  assert.equal(burst?.events, 6);
+  assert.equal(burst?.summary, "6 actions · 1 file · 1 commit · 1 test passed");
+  assert.equal(burst?.latest, "Failed rg · 2 lines");
+  assert.equal(burst?.duration, "6s");
 });
 
 test("the opening task is the prompt unless a user message came first", () => {
@@ -203,24 +162,22 @@ test("useStickyScroll follows new rows only while pinned and restores an anchor 
 });
 
 test("ChatTimeline renders the earlier button, prompt and groups from props alone", () => {
-  const timeline = condenseActivity(
-    [
-      event(1, "task.created", { objective: "Ship the timeline", title: "T", risk: "low" }),
-      event(2, "tool.call", { name: "ls", ok: true }),
-    ],
-    false,
-  );
+  const entries = chatEntriesFromWorkstreamEvents([
+    event(1, "task.created", { objective: "Ship the timeline", title: "T", risk: "low" }),
+    event(2, "tool.call", { name: "ls", ok: true }),
+  ]);
   const props = {
-    items: timeline,
-    empty: false,
+    surface: "workstream" as const,
+    entries,
+    emptyState: createElement("div", { className: "hint" }, "Waiting for the first event…"),
     hiddenCount: 0,
     hasOlder: true,
     loadingOlder: false,
     onRevealEarlier: () => {},
-    promptSeq: 1,
-    answeredRuns: new Set<string>(),
-    expandedGroups: new Set<string>(),
-    onToggleGroup: () => {},
+    expanded: new Set<string>(),
+    onToggle: () => {},
+    registry: engineeringWidgets,
+    ctx: INERT_WIDGET_CTX,
   };
 
   const html = renderToStaticMarkup(createElement(ChatTimeline, props));
@@ -231,12 +188,12 @@ test("ChatTimeline renders the earlier button, prompt and groups from props alon
   assert.equal(html.includes("activity-rows"), false, "a finished burst starts collapsed");
 
   const expanded = renderToStaticMarkup(
-    createElement(ChatTimeline, { ...props, hiddenCount: 450, expandedGroups: new Set(["activity:run_1:2"]) }),
+    createElement(ChatTimeline, { ...props, hiddenCount: 450, expanded: new Set(["activity:run_1:2"]) }),
   );
   assert.match(expanded, /Show 300 earlier/);
   assert.match(expanded, /activity-rows/);
 
-  const empty = renderToStaticMarkup(createElement(ChatTimeline, { ...props, items: [], empty: true, hasOlder: false }));
+  const empty = renderToStaticMarkup(createElement(ChatTimeline, { ...props, entries: [], hasOlder: false }));
   assert.match(empty, /Waiting for the first event/);
   assert.equal(empty.includes("timeline-older"), false);
 });

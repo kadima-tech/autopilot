@@ -20,6 +20,7 @@ const { createRoot } = await import("react-dom/client");
 const { renderToStaticMarkup } = await import("react-dom/server");
 const { PlanningWorkspace, RefinementSessionCard } = await import("../src/components/PlanningWorkspace");
 const { store } = await import("../src/lib/store");
+const { chatEntriesFromPlanning } = await import("@autopilot/contracts");
 
 const action = (id: string, noteId: string, title: string): PlanningAction => ({
   id,
@@ -272,6 +273,10 @@ test("a refinement session stays at its place in the conversation history", asyn
       return response({ conversations: [conversation], settings, plan: null });
     }
     if (url === "/api/planning/conversations/conversation") return response(detail);
+    // The server projects the same stored events (GET /api/chat).
+    if (url === "/api/chat/planning/conversation?limit=1000") {
+      return response({ ref: { surface: "planning", id: "conversation" }, turn: null, entries: chatEntriesFromPlanning(detail.events, detail), hasOlder: false });
+    }
     throw new Error(`unexpected fetch ${url}`);
   }) as typeof fetch;
   t.after(() => {
