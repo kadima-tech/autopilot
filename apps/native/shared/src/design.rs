@@ -53,6 +53,18 @@ pub struct ProjectTask {
     pub design_for_task_title: Option<String>,
     #[serde(deserialize_with = "de::opt")]
     pub design: Option<DesignTicket>,
+    #[serde(deserialize_with = "de::number")]
+    pub sort_order: i64,
+    #[serde(deserialize_with = "de::string")]
+    pub created_at: String,
+    pub progress: TaskProgress,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskProgress {
+    #[serde(deserialize_with = "de::number")]
+    pub needs_action: i64,
 }
 
 impl ProjectTask {
@@ -464,6 +476,7 @@ mod tests {
                 awaiting_gate: gate.map(str::to_owned),
                 status: "in_progress".into(),
             }),
+            ..Default::default()
         }
     }
 

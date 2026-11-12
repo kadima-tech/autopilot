@@ -8,6 +8,8 @@
 //!   projection.
 //! - [`planning`] / [`design`]: the reads and writes of the Planning and
 //!   Design chats beside `/api/chat`, and their list and card wording.
+//! - [`projects`]: the Projects screen's portfolio grouping and filters, the
+//!   project page, the harness policy, and the project dialog's payloads.
 //! - [`stream`]: the `/api/stream` SSE feed the web workbench also uses.
 //! - [`surface`]: which implementation (web or native) serves each screen, and
 //!   the line protocol the shell and a native surface process speak.
@@ -24,6 +26,7 @@ pub mod design;
 pub mod markdown;
 pub mod planning;
 pub mod present;
+pub mod projects;
 pub mod stream;
 pub mod surface;
 pub mod theme;

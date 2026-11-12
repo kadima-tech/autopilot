@@ -36,12 +36,53 @@ pub struct Project {
     pub active: bool,
     #[serde(deserialize_with = "de::vec")]
     pub repositories: Vec<Repository>,
+    /// `concept`, `planning`, `active`, `maintenance`, `paused`, `archived`.
+    #[serde(deserialize_with = "de::string")]
+    pub stage: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub description: Option<String>,
+    #[serde(deserialize_with = "de::opt_number")]
+    pub repository_count: Option<i64>,
+    /// `conductor` when imported; `None` when created in Autopilot.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub source: Option<String>,
+    #[serde(deserialize_with = "de::number")]
+    pub active_workstreams: i64,
+    #[serde(deserialize_with = "de::opt_number")]
+    pub task_count: Option<i64>,
+    /// Free-form project settings; the harness policy lives here.
+    #[serde(deserialize_with = "de::object")]
+    pub configuration: Map<String, Value>,
+    #[serde(deserialize_with = "de::vec")]
+    pub integrations: Vec<ProjectIntegration>,
+    #[serde(deserialize_with = "de::number")]
+    pub open_workspaces: i64,
+    #[serde(deserialize_with = "de::number")]
+    pub total_workspaces: i64,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub last_active_at: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub created_at: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub updated_at: Option<String>,
 }
 
 impl Project {
     /// The organisation as the web shows and filters it.
     pub fn organization_label(&self) -> &str {
         self.organization.as_deref().unwrap_or("Local")
+    }
+
+    /// The server's count, else the repositories it sent.
+    pub fn repository_total(&self) -> i64 {
+        self.repository_count
+            .unwrap_or(self.repositories.len() as i64)
+    }
+
+    pub fn integration(&self, provider: &str) -> Option<&ProjectIntegration> {
+        self.integrations
+            .iter()
+            .find(|integration| integration.provider == provider)
     }
 }
 
@@ -52,6 +93,77 @@ pub struct Repository {
     pub id: String,
     #[serde(deserialize_with = "de::string")]
     pub name: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub remote_url: Option<String>,
+    #[serde(deserialize_with = "de::flag")]
+    pub has_remote: bool,
+    /// `github`, `gitlab` or `local`.
+    #[serde(deserialize_with = "de::string")]
+    pub provider: String,
+    #[serde(deserialize_with = "de::string")]
+    pub default_branch: String,
+    #[serde(deserialize_with = "de::number")]
+    pub workstream_count: i64,
+    #[serde(deserialize_with = "de::number")]
+    pub active_workstreams: i64,
+}
+
+/// A tracker connection on a project (`ProjectIntegrationView`).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProjectIntegration {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    /// `linear` or `github`.
+    #[serde(deserialize_with = "de::string")]
+    pub provider: String,
+    #[serde(deserialize_with = "de::string")]
+    pub name: String,
+    #[serde(deserialize_with = "de::flag")]
+    pub enabled: bool,
+    #[serde(deserialize_with = "de::flag")]
+    pub configured: bool,
+    #[serde(deserialize_with = "de::object")]
+    pub config: Map<String, Value>,
+    pub auth: IntegrationAuth,
+    pub status: IntegrationStatus,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub last_synced_at: Option<String>,
+}
+
+impl ProjectIntegration {
+    pub fn config_text(&self, key: &str) -> Option<&str> {
+        self.config
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    }
+
+    /// A config toggle the web treats as on unless it is explicitly `false`.
+    pub fn config_on(&self, key: &str) -> bool {
+        self.config.get(key) != Some(&Value::Bool(false))
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct IntegrationAuth {
+    /// `connected`, `needs_reauth` or `disconnected`.
+    #[serde(deserialize_with = "de::string")]
+    pub state: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct IntegrationStatus {
+    /// `idle`, `ok`, `error` or `syncing`.
+    #[serde(deserialize_with = "de::string")]
+    pub state: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub message: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -132,6 +244,8 @@ pub struct ChangeRequest {
 pub struct ProviderCapabilities {
     #[serde(deserialize_with = "de::flag")]
     pub change_requests: bool,
+    #[serde(deserialize_with = "de::flag")]
+    pub push: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -139,6 +253,10 @@ pub struct ProviderCapabilities {
 pub struct Provider {
     #[serde(deserialize_with = "de::string")]
     pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub label: String,
+    #[serde(deserialize_with = "de::string")]
+    pub detail: String,
     #[serde(deserialize_with = "de::flag")]
     pub available: bool,
     pub capabilities: ProviderCapabilities,
@@ -334,10 +452,22 @@ pub struct Harness {
     pub others: Vec<String>,
     #[serde(deserialize_with = "de::vec")]
     pub instances: Vec<HarnessInstance>,
+    #[serde(deserialize_with = "de::vec")]
+    pub profiles: Vec<HarnessProfile>,
     /// `None` when the runtime predates model discovery; the web treats that
     /// as unavailable, never as an empty list.
     #[serde(deserialize_with = "de::opt")]
     pub models: Option<ModelCatalog>,
+}
+
+/// An imported harness configuration (`HarnessProfile`).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HarnessProfile {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub name: String,
 }
 
 /// One account/config of a harness on one machine.

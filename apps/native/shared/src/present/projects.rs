@@ -176,6 +176,7 @@ mod tests {
         api.repositories = vec![Repository {
             id: "r".into(),
             name: "billing-service".into(),
+            ..Default::default()
         }];
         vec![
             api,
