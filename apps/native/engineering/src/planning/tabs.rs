@@ -148,7 +148,7 @@ impl PlanningScreen {
             })
             .flatten();
         if let Some(parent) = parent {
-            body = body.child(div().child(
+            body = body.child(div().flex().child(
                 Button::new("breakouts-back", "Back to PM thread").on_click(cx.listener(
                     move |this, _: &ClickEvent, _, cx| this.open_conversation(parent.clone(), cx),
                 )),
@@ -159,7 +159,7 @@ impl PlanningScreen {
         {
             let pending = self.busy == Some(Busy::Breakout);
             body = body.child(
-                card()
+                card().flex_none()
                     .child(title("New breakout"))
                     .child(hint(
                         "A breakout is a second conversation inside this project. It has its own agent with narrower tools, and it links back to this PM thread.",
@@ -172,7 +172,7 @@ impl PlanningScreen {
                         "One breakout per problem. Findings return as notes, a summary or pending ticket proposals; nothing is created or started automatically.",
                     ))
                     .child(
-                        div().child(
+                        div().flex().child(
                             Button::new("breakout-open", "Open breakout")
                                 .primary()
                                 .pending(pending)
@@ -306,6 +306,7 @@ impl PlanningScreen {
         })
         .children(open.into_iter().map(|n| {
             card()
+                .flex_none()
                 .child(
                     row()
                         .child(title(n.heading()))
@@ -417,6 +418,8 @@ impl PlanningScreen {
         div()
             .flex_1()
             .min_h_0()
+            .w_full()
+            .min_w_0()
             .flex()
             .flex_col()
             .child(head)
@@ -425,6 +428,8 @@ impl PlanningScreen {
                     .id("planning-board-columns")
                     .flex_1()
                     .min_h_0()
+                    .w_full()
+                    .min_w_0()
                     .overflow_x_scroll()
                     .flex()
                     .gap(px(8.))
@@ -452,6 +457,7 @@ impl PlanningScreen {
         });
         let more = task.workstreams.len().saturating_sub(3);
         card()
+            .flex_none()
             .bg(color(base.panel_2))
             .child(title(task.title.clone()))
             .child(
@@ -524,7 +530,7 @@ impl PlanningScreen {
             })
             .when(self.chat.is_some(), |el| {
                 el.child(
-                    div().pt(px(4.)).child(
+                    div().flex().pt(px(4.)).child(
                         Button::new("plan-discuss", "Discuss in Conversation").on_click(
                             cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.set_tab(PlanningTab::Conversation, cx)
@@ -552,7 +558,7 @@ impl PlanningScreen {
                 let id = ws.id.clone();
                 card()
                     .flex_none()
-                    .child(div().child(Pill::new(
+                    .child(div().flex().child(Pill::new(
                         ws.status.clone(),
                         status_label(&ws.status).to_owned(),
                     )))
@@ -564,7 +570,7 @@ impl PlanningScreen {
                             .child(attention.title.clone())
                     }))
                     .child(
-                        div().child(
+                        div().flex().child(
                             Button::new(
                                 SharedString::from(format!("open-eng-{id}")),
                                 "Open Engineering ›",

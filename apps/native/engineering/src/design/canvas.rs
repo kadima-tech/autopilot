@@ -132,6 +132,7 @@ impl DesignScreen {
             el.child(div().pt(px(6.)).child(section_head("Gate decisions", None)))
                 .children(review.gates.iter().map(|gate| {
                     card()
+                        .flex_none()
                         .child(
                             row()
                                 .child(title(format!(
@@ -306,7 +307,7 @@ impl DesignScreen {
                 let (pick, reference) = (option.clone(), option.clone());
                 card()
                     .flex_none()
-                    .w(px(300.))
+                    .flex_basis(px(300.))
                     .when(is_chosen, |el| el.border_color(color(theme().base.accent)))
                     .child(preview_well(preview_note(option)))
                     .child(title(option.name.clone()))

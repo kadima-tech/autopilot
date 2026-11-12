@@ -928,6 +928,7 @@ impl Render for PlanningScreen {
             div()
                 .flex_1()
                 .min_h_0()
+                .min_w_0()
                 .flex()
                 .child(self.render_main(cx))
                 .when(!self.context_hidden, |el| {

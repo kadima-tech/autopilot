@@ -372,11 +372,12 @@ impl DesignScreen {
             move |client| Ok(command(&client, kind, payload)),
             move |this, result: ApiResult<Outcome>, cx| {
                 this.picking = None;
+                // A refusal can still follow a recorded pick (the spec stage
+                // could not start), so reread the review either way.
+                source.update(cx, |source, cx| source.refresh(cx));
+                this.load(cx);
                 match result {
-                    Ok(Ok(_)) => {
-                        source.update(cx, |source, cx| source.refresh(cx));
-                        this.set_tab(DesignTab::Spec, cx);
-                    }
+                    Ok(Ok(_)) => this.set_tab(DesignTab::Spec, cx),
                     Ok(Err(error)) => this.pick_error = Some(error),
                     Err(error) => this.pick_error = Some(error.message()),
                 }
