@@ -1,12 +1,13 @@
 //! `.overlay` + `.modal`: a dialog over the window, with a title and close
 //! button, a scrolling body and a footer of actions. It blocks the window
-//! beneath it; the caller decides when it shows and what closing does.
+//! beneath it; the caller renders it as the last child of its screen and
+//! decides when it shows and what closing does.
 
 use crate::events::ClickHandler;
 use crate::theme::{color, text, theme, translucent};
 use gpui::{
-    anchored, deferred, div, point, prelude::*, px, AnyElement, App, ClickEvent, ElementId,
-    FontWeight, SharedString, Window,
+    anchored, div, point, prelude::*, px, AnyElement, App, ClickEvent, ElementId, FontWeight,
+    SharedString, Window,
 };
 use std::rc::Rc;
 
@@ -106,7 +107,7 @@ impl RenderOnce for Dialog {
             .child(
                 div()
                     .id(child_id("body"))
-                    .flex_1()
+                    .flex_shrink()
                     .min_h_0()
                     .overflow_y_scroll()
                     .p(px(16.))
@@ -129,20 +130,20 @@ impl RenderOnce for Dialog {
                         .children(self.footer),
                 )
             });
-        deferred(
-            anchored().position(point(px(0.), px(0.))).child(
-                div()
-                    .id(self.id)
-                    .occlude()
-                    .w(viewport.width)
-                    .h(viewport.height)
-                    .bg(translucent(theme.backdrop))
-                    .flex()
-                    .justify_center()
-                    .pt(viewport.height * 0.1)
-                    .child(modal),
-            ),
+        // Not deferred: GPUI cannot nest deferred draws, and a Select inside
+        // the dialog defers its menu. Render the dialog last in its screen.
+        anchored().position(point(px(0.), px(0.))).child(
+            div()
+                .id(self.id)
+                .occlude()
+                .w(viewport.width)
+                .h(viewport.height)
+                .bg(translucent(theme.backdrop))
+                .flex()
+                .justify_center()
+                .items_start()
+                .pt(viewport.height * 0.1)
+                .child(modal),
         )
-        .with_priority(1)
     }
 }

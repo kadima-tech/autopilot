@@ -117,7 +117,7 @@ impl EngineeringView {
         if let Some(design) = &self.design {
             design.update(cx, |screen, cx| screen.set_project(project, cx));
         }
-        if let Some(screen) = &self.portfolio {
+        if let (Some(screen), true) = (&self.portfolio, self.loaded) {
             let data = (
                 self.project_order.clone(),
                 self.workstreams.clone(),

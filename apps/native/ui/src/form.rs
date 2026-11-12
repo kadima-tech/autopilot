@@ -35,7 +35,6 @@ impl RenderOnce for Field {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let base = theme().base;
         div()
-            .flex_1()
             .min_w_0()
             .flex()
             .flex_col()

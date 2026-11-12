@@ -75,8 +75,12 @@ impl RepoInputs {
                 div()
                     .flex()
                     .gap(px(12.))
-                    .child(Field::new("Name", self.name.clone()))
-                    .child(Field::new("Default branch", self.branch.clone())),
+                    .child(div().flex_1().child(Field::new("Name", self.name.clone())))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(Field::new("Default branch", self.branch.clone())),
+                    ),
             )
             .child(Field::new(
                 "Remote URL or local checkout",

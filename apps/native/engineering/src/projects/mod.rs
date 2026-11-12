@@ -87,6 +87,8 @@ pub struct ProjectsScreen {
     workstreams: Vec<Workstream>,
     harnesses: Vec<Harness>,
     providers: Vec<Provider>,
+    /// The host has sent a snapshot; until then nothing is "empty".
+    loaded: bool,
     tasks: Option<Vec<ProjectTask>>,
     tasks_loading: bool,
     tasks_error: Option<String>,
@@ -119,6 +121,7 @@ impl ProjectsScreen {
             workstreams: Vec::new(),
             harnesses: Vec::new(),
             providers: Vec::new(),
+            loaded: false,
             tasks: None,
             tasks_loading: false,
             tasks_error: None,
@@ -148,6 +151,7 @@ impl ProjectsScreen {
         providers: Vec<Provider>,
         cx: &mut Context<Self>,
     ) {
+        self.loaded = true;
         self.projects = projects;
         self.workstreams = workstreams;
         self.harnesses = harnesses;
@@ -284,17 +288,30 @@ impl ProjectsScreen {
 impl Render for ProjectsScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = match self.open.clone().and_then(|id| self.project(&id).cloned()) {
+            _ if !self.loaded => div()
+                .p(px(18.))
+                .child(empty("Loading projects…"))
+                .into_any_element(),
             Some(project) => self.render_detail(&project, window, cx),
             None => self.render_overview(window, cx),
         };
         div()
-            .id("projects-screen")
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .overflow_y_scroll()
-            .bg(color(theme().base.bg))
-            .child(page)
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("projects-screen")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .bg(color(theme().base.bg))
+                    .child(div().flex_none().child(page)),
+            )
             .children(self.dialog.as_ref().map(|(dialog, _)| dialog.clone()))
     }
 }
