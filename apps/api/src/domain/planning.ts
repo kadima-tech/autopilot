@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
-import { CHAT_AGENT_STREAM_TYPES, chatEntriesFromEvents, planningProjection, BreakoutOpenSchema, BreakoutReturnSchema, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, projectAllowsHarness, withDesignDecision, wrapPlanningContext, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type PlanningBreakout, type ChatRef, type ChatStoredEvent, type ControlToWorker, type NoteRefinementSession, type WorkerToControl, leaseChat } from "@autopilot/contracts";
+import { CHAT_AGENT_STREAM_TYPES, chatEntriesFromEvents, planningProjection, BreakoutOpenSchema, BreakoutReturnSchema, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, withDesignDecision, wrapPlanningContext, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type PlanningBreakout, type ChatRef, type ChatStoredEvent, type ControlToWorker, type NoteRefinementSession, type WorkerToControl, leaseChat } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { CommandService } from "./commands";
@@ -9,7 +9,7 @@ import type { EventStore } from "./store";
 import { newId } from "./ids";
 import { ActiveTurns, claimTurn, expiredTurns, fenceTurn, finishTurn, queuedTurns, runningTurns } from "./chat/turn-store";
 import { profilePayload } from "./harness-profiles";
-import { harnessAvailability, resolveHarness, resolveHarnessAccount } from "./chat/harness-resolver";
+import { checkHarnessAccess, harnessAvailability, resolveHarness } from "./chat/harness-resolver";
 import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { loadHarnessFallbackOrder } from "./app-settings";
 import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
@@ -652,6 +652,8 @@ export class PlanningService {
     );
     if ("error" in resolved) throw new Error(resolved.error);
     const { adapter } = resolved;
+    const access = await checkHarnessAccess(HARNESS_SPECS.planning, policy, { adapter, profileId: projectHarnessAccount(policy, adapter) }, (profileId) => profilePayload(this.db, profileId));
+    if ("error" in access) throw new Error(access.error);
     const model = resolved.model ?? "";
     const turnId = newId("pturn");
     let queuedId = turnId;
@@ -696,8 +698,7 @@ export class PlanningService {
         const c = await this.conversation(t.conversation_id);
         const projectRow=await this.db.one<Row>(`select configuration from projects where id=$1`,[c.project_id]);
         const policy=projectHarnessPolicy(object(projectRow?.configuration));
-        if(!projectAllowsHarness(policy,t.adapter))throw new Error("The queued PM harness is no longer allowed by this project.");
-        const account=await resolveHarnessAccount(HARNESS_SPECS.planning,{adapter:t.adapter,projectProfileId:projectHarnessAccount(policy,t.adapter)},id=>profilePayload(this.db,id));
+        const account=await checkHarnessAccess(HARNESS_SPECS.planning,policy,{adapter:t.adapter,profileId:projectHarnessAccount(policy,t.adapter)},id=>profilePayload(this.db,id));
         if("error" in account)throw new Error(account.error);
         const {profile}=account;
         const snapshot = await this.context(c.project_id);

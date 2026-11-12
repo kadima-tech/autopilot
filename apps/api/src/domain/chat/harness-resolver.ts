@@ -1,4 +1,4 @@
-import { projectAllowsHarness, projectHarnessModel, type HarnessModelCatalog, type ProjectHarnessPolicy } from "@autopilot/contracts";
+import { projectAllowsHarness, projectHarnessAccount, projectHarnessModel, type HarnessModelCatalog, type ProjectHarnessPolicy } from "@autopilot/contracts";
 import { catalogForAdapter, catalogsFromRuntimes, defaultModelFor, validateModelChoice } from "../model-selection";
 import type { HarnessPolicySpec } from "./specs";
 
@@ -239,4 +239,39 @@ export async function resolveHarnessAccount<P extends HarnessProfileLike>(
   const sandboxRequested = profile.settings?.openshell === true || String(profile.settings?.openshell ?? "") === "true";
   if (sandboxRequested && !spec.allowOpenShell) return { error: spec.messages.openShellRefused };
   return { profileId, profile, sandboxRequested };
+}
+
+/**
+ * Whether a turn may run on `adapter` with `profileId`: the project still
+ * allows the harness and the account still exists, belongs to it and suits the
+ * surface. Used at send and again at lease time, since either can change
+ * while a turn waits in the queue.
+ */
+export async function checkHarnessAccess<P extends HarnessProfileLike>(
+  spec: HarnessPolicySpec,
+  policy: ProjectHarnessPolicy,
+  input: { adapter: string; profileId: string | null },
+  load: (profileId: string) => Promise<P | null>,
+): Promise<HarnessAccountResult<P>> {
+  if (!projectAllowsHarness(policy, input.adapter)) return { error: spec.messages.notAllowed(input.adapter) };
+  const projectProfileId = projectHarnessAccount(policy, input.adapter);
+  const explicit = input.profileId !== null && input.profileId !== projectProfileId;
+  return resolveHarnessAccount(
+    spec,
+    { adapter: input.adapter, explicitProfileId: explicit ? input.profileId : null, projectProfileId: explicit ? null : input.profileId },
+    load,
+  );
+}
+
+export const OPENSHELL_UNAVAILABLE =
+  "This profile requests an OpenShell sandbox, but no online runtime reports a usable OpenShell gateway. " +
+  "Install it from the harness panel's OpenShell row (or run NVIDIA's installer and confirm " +
+  "`openshell status` succeeds), or turn the setting off.";
+
+/** OpenShell is a machine capability, not a harness: some online runtime must report a ready gateway. */
+export function openShellAvailable(runtimes: RuntimeRow[]): boolean {
+  return runtimes.some((runtime) => {
+    const caps = (typeof runtime.capabilities === "string" ? JSON.parse(runtime.capabilities) : runtime.capabilities) ?? {};
+    return caps.sandbox?.status === "ready";
+  });
 }

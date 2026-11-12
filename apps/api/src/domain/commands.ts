@@ -48,7 +48,10 @@ import { approvalGatesRun, continuationRequiresApproval, requiresExecutionApprov
 import { resolveChangeRequest, type ChangeRequestSource } from "./change-request";
 import { createProfile, deleteProfile, importProfile, listProfiles, profilePayload, updateSettings } from "./harness-profiles";
 import {
+  checkHarnessAccess,
   harnessAvailability,
+  OPENSHELL_UNAVAILABLE,
+  openShellAvailable,
   resolveHarness,
   resolveHarnessAccount,
   type HarnessRequest,
@@ -861,18 +864,8 @@ export class CommandService {
    * worker with "gateway unavailable".
    */
   private async sandboxUnavailable(): Promise<string | null> {
-    const runtimes = await this.db.rows<Row>(
-      `select capabilities from runtimes where status = 'online'`,
-    );
-    const hasSandbox = runtimes.some((runtime) => {
-      const caps = (typeof runtime.capabilities === "string" ? JSON.parse(runtime.capabilities) : runtime.capabilities) ?? {};
-      return caps.sandbox?.status === "ready";
-    });
-    return hasSandbox
-      ? null
-      : "This profile requests an OpenShell sandbox, but no online runtime reports a usable OpenShell gateway. " +
-          "Install it from the harness panel's OpenShell row (or run NVIDIA's installer and confirm " +
-          "`openshell status` succeeds), or turn the setting off.";
+    const runtimes = await this.db.rows<Row>(`select capabilities from runtimes where status = 'online'`);
+    return openShellAvailable(runtimes) ? null : OPENSHELL_UNAVAILABLE;
   }
 
   private async createTask(payload: CommandPayloadInput<"task.create">, actorId: string): Promise<CommandResult> {
@@ -1475,18 +1468,17 @@ export class CommandService {
     if ("error" in routing) return { ok: false, error: routing.error };
     const { adapter } = routing;
     const model = routing.model ?? "";
-    let profileId: string | null = previous?.profile_id ?? null;
-    if (routing.notice) {
-      const account = await resolveHarnessAccount(
-        HARNESS_SPECS.workstream,
-        { adapter, projectProfileId: projectHarnessAccount(policy, adapter) },
-        (id) => profilePayload(this.db, id),
-      );
-      if ("error" in account) return { ok: false, error: account.error };
-      const sandboxError = account.sandboxRequested ? await this.sandboxUnavailable() : null;
-      if (sandboxError) return { ok: false, error: sandboxError };
-      profileId = account.profileId;
-    }
+    // A follow-up keeps the previous turn's account; a re-routed one takes the project's account for its new harness.
+    const account = await checkHarnessAccess(
+      HARNESS_SPECS.workstream,
+      policy,
+      { adapter, profileId: routing.notice ? projectHarnessAccount(policy, adapter) : (previous?.profile_id ?? null) },
+      (id) => profilePayload(this.db, id),
+    );
+    if ("error" in account) return { ok: false, error: account.error };
+    const sandboxError = account.sandboxRequested ? await this.sandboxUnavailable() : null;
+    if (sandboxError) return { ok: false, error: sandboxError };
+    const { profileId } = account;
     // A follow-up is still work on the same risky branch: inherit the gate so a
     // steering message cannot turn a high-risk task into an ungated run.
     const risk = previousTask?.risk ?? "low";

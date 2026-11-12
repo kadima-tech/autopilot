@@ -25,6 +25,8 @@ export interface HarnessMessages {
     policy: ProjectHarnessPolicy;
     context?: Record<string, string>;
   }): string;
+  /** A queued or inherited turn's harness that the project no longer allows. */
+  notAllowed(adapter: string): string;
   accountMissing(ctx: { adapter: string; explicit: boolean }): string;
   accountMismatch(ctx: { adapter: string; profileHarness: string; explicit: boolean }): string;
   openShellRefused: string;
@@ -90,6 +92,8 @@ const workstreamMessages: HarnessMessages = {
         return `auto-routed to ${policy.allowedHarnesses === null ? "detected" : "allowed"} harness on ${candidate?.runtimeName}`;
     }
   },
+  notAllowed: (adapter) =>
+    `"${adapter}" is no longer assigned to this project. Assign it in the project's Harnesses tab, or send a follow-up to run on an assigned harness.`,
   accountMissing: ({ adapter, explicit }) =>
     explicit
       ? "Unknown harness profile"
@@ -116,6 +120,7 @@ const planningMessages: HarnessMessages = {
       : `The model saved for this project's PM harness is no longer supported: ${error}. Update it in Project manager settings.`,
   reason: ({ source, adapter }) => `${source}: ${adapter}`,
   inheritanceDropped: ({ previous, adapter }) => `"${previous}" is no longer allowed; using "${adapter}".`,
+  notAllowed: () => "The queued PM harness is no longer allowed by this project.",
   accountMissing: () => planningAccountError,
   accountMismatch: () => planningAccountError,
   openShellRefused:
@@ -143,6 +148,7 @@ const designMessages: HarnessMessages = {
     if (source === "project-default") return `Project default harness ${name} is qualified for ${mode}.`;
     return `Auto-selected ${name}: first qualified harness for ${mode}.`;
   },
+  notAllowed: () => "This design harness is no longer allowed by the project.",
   accountMissing: () => designAccountError,
   accountMismatch: () => designAccountError,
   openShellRefused: "Design stages require a native harness account. Choose a native account in project Harnesses settings.",
