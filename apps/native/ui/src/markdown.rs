@@ -6,10 +6,10 @@
 //! surface asks the shell, a standalone one asks the platform.
 
 use crate::theme::{color, theme, MONO_FONT};
-use autopilot_shared::markdown::{self, Block, Span};
+use autopilot_shared::markdown::{self, Alignment, Block, Span};
 use gpui::{
     div, prelude::*, px, AnyElement, App, FontStyle, FontWeight, HighlightStyle, InteractiveText,
-    SharedString, StrikethroughStyle, StyledText, UnderlineStyle, Window,
+    SharedString, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, Window,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -117,12 +117,117 @@ fn render_block(block: &Block, id: &str, on_link: &LinkHandler, counter: &mut us
                     )
             }))
             .into_any_element(),
+        Block::Table {
+            alignments,
+            header,
+            rows,
+        } => table(alignments, header, rows, id, on_link, counter),
         Block::Rule => div()
             .h(px(1.))
             .my(px(4.))
             .bg(color(theme().base.line))
             .into_any_element(),
     }
+}
+
+/// A Markdown table as a quiet grid: bordered cells, a `--panel` header and
+/// equal-width columns so long text wraps instead of pushing the row offscreen.
+fn table(
+    alignments: &[Alignment],
+    header: &[Vec<Span>],
+    rows: &[Vec<Vec<Span>>],
+    id: &str,
+    on_link: &LinkHandler,
+    counter: &mut usize,
+) -> AnyElement {
+    let columns = alignments.len().max(header.len());
+    let mut children: Vec<AnyElement> = Vec::with_capacity(rows.len() + 1);
+    children.push(table_row(
+        TableRow {
+            cells: header,
+            alignments,
+            columns,
+            header: true,
+            last_row: rows.is_empty(),
+        },
+        id,
+        on_link,
+        counter,
+    ));
+    for (index, row) in rows.iter().enumerate() {
+        children.push(table_row(
+            TableRow {
+                cells: row,
+                alignments,
+                columns,
+                header: false,
+                last_row: index + 1 == rows.len(),
+            },
+            id,
+            on_link,
+            counter,
+        ));
+    }
+    div()
+        .my(px(7.))
+        .w_full()
+        .flex()
+        .flex_col()
+        .rounded(theme().radius())
+        .border_1()
+        .border_color(color(theme().base.line))
+        .overflow_hidden()
+        .children(children)
+        .into_any_element()
+}
+
+struct TableRow<'a> {
+    cells: &'a [Vec<Span>],
+    alignments: &'a [Alignment],
+    columns: usize,
+    header: bool,
+    last_row: bool,
+}
+
+fn table_row(
+    row: TableRow<'_>,
+    id: &str,
+    on_link: &LinkHandler,
+    counter: &mut usize,
+) -> AnyElement {
+    let last_column = row.columns.saturating_sub(1);
+    div()
+        .w_full()
+        .flex()
+        .children((0..row.columns).map(|column| {
+            let spans = row.cells.get(column).map(Vec::as_slice).unwrap_or(&[]);
+            let align = row.alignments.get(column).copied().unwrap_or_default();
+            div()
+                .flex_1()
+                .min_w_0()
+                .px(px(8.))
+                .py(px(4.))
+                .text_size(px(12.))
+                .line_height(px(17.))
+                .text_align(match align {
+                    Alignment::Center => TextAlign::Center,
+                    Alignment::Right => TextAlign::Right,
+                    Alignment::Left => TextAlign::Left,
+                })
+                .when(column < last_column, |el| {
+                    el.border_r_1().border_color(color(theme().base.line))
+                })
+                .when(!row.last_row, |el| {
+                    el.border_b_1().border_color(color(theme().base.line))
+                })
+                .when(row.header, |el| {
+                    el.bg(color(theme().base.panel))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(theme().base.text))
+                })
+                .child(rich(spans, id, on_link, counter))
+        }))
+        .into_any_element()
 }
 
 fn rich(spans: &[Span], id: &str, on_link: &LinkHandler, counter: &mut usize) -> AnyElement {
