@@ -1,6 +1,14 @@
 import { mkdir, lstat, readFile } from "node:fs/promises";
 import path from "node:path";
-import { capEventPayload, chatForLease, leaseMessageHeader, type ControlToWorker, type LeaseMessageKind } from "@autopilot/contracts";
+import {
+  capEventPayload,
+  chatForLease,
+  leaseMessageHeader,
+  type ControlToWorker,
+  type LeaseMessageKind,
+  type ReportedRunUsage,
+} from "@autopilot/contracts";
+import { mergeReportedUsage, reportableUsage } from "./usage-events";
 import { composeRunPrompt } from "./adapters/prompt";
 import type { Adapter, AdapterContext } from "./adapters/types";
 import {
@@ -45,6 +53,12 @@ export async function runChatLease(lease: Lease, controller: AbortController, de
   const chat = chatForLease(lease);
   const header = (kind: LeaseMessageKind) => leaseMessageHeader(kind, chat.surface, deps.protocol());
   const transport = workspace?.transport ?? "shared";
+  const startedAt = Date.now();
+  let reported: ReportedRunUsage = {};
+  const reportUsage = (usage: ReportedRunUsage) => {
+    reported = mergeReportedUsage(reported, usage);
+  };
+  const usage = () => reportableUsage(reported, Date.now() - startedAt);
 
   const heartbeat = setInterval(() => {
     deps.send({ ...header("heartbeat"), runId, leaseId, epoch });
@@ -122,6 +136,7 @@ export async function runChatLease(lease: Lease, controller: AbortController, de
       model,
       task: adapterTask,
       emit,
+      reportUsage,
       signal: controller.signal,
       log: deps.log,
     });
@@ -137,7 +152,17 @@ export async function runChatLease(lease: Lease, controller: AbortController, de
       output = deps.protocol() >= 2 ? { output: parsed } : { artifact: parsed };
     }
     const head = await pushed();
-    deps.send({ ...header("complete"), runId, leaseId, epoch, status: "completed", summary: result.summary, ...output, ...head });
+    deps.send({
+      ...header("complete"),
+      runId,
+      leaseId,
+      epoch,
+      status: "completed",
+      summary: result.summary,
+      ...output,
+      ...head,
+      usage: usage(),
+    });
     deps.log(`completed ${runId}`);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -156,6 +181,7 @@ export async function runChatLease(lease: Lease, controller: AbortController, de
       status: aborted ? "cancelled" : "failed",
       error: message,
       ...head,
+      usage: usage(),
     });
     deps.log(`failed ${runId}: ${message}`);
   } finally {

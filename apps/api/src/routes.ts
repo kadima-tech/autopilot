@@ -15,6 +15,7 @@ import {
   loadDesignReviewView,
 } from "./domain/design-review";
 import { listProjectNoteViews } from "./domain/project-notes";
+import { loadUsageReport } from "./domain/usage";
 import { getProjectNoteViewWithTransfers } from "./domain/note-transfer";
 import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
 import type { NoteCaptureService } from "./domain/note-capture";
@@ -453,6 +454,44 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   // Harnesses are detected on each runtime and overlaid onto the platform's
   // catalogue, so "not installed" is a first-class state rather than a 404.
   app.get("/api/harnesses", async () => ({ harnesses: await listHarnessViews(db) }));
+
+  /**
+   * Recorded run consumption for the status bar and its detail view.
+   *
+   * `projectId` scopes the report to one project. `since` is an epoch
+   * millisecond boundary (the app session); `period` is the coarser choice the
+   * detail view offers. A report with no matching runs is empty, not zeroed.
+   */
+  app.get(
+    "/api/usage",
+    async (
+      req: FastifyRequest<{
+        Querystring: { projectId?: string; since?: string; period?: string };
+      }>,
+      reply,
+    ) => {
+      const projectId = req.query.projectId?.trim() || undefined;
+      if (projectId) {
+        const project = await db.one<Row>(`select id from projects where id = $1`, [projectId]);
+        if (!project) return reply.code(404).send({ error: "unknown project" });
+      }
+      const now = Date.now();
+      const requestedSince = Number(req.query.since);
+      const since =
+        Number.isFinite(requestedSince) && requestedSince > 0 ? new Date(requestedSince) : undefined;
+      const period = req.query.period?.trim();
+      // `since` wins: it is the app's own session boundary. A period is only a
+      // convenience for the detail view's rolling windows.
+      const window =
+        since ??
+        (period === "week"
+          ? new Date(now - 7 * 24 * 60 * 60 * 1000)
+          : period === "month"
+            ? new Date(now - 30 * 24 * 60 * 60 * 1000)
+            : undefined);
+      return { usage: await loadUsageReport(db, { projectId, since: window }) };
+    },
+  );
 
   // Where changes can go: GitHub, GitLab, or the local mirror. Absence of
   // credentials is reported, not hidden, so the UI can explain itself.

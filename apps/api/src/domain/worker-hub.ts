@@ -9,6 +9,7 @@ import type {
   ControlToWorker,
   DetectedSandbox,
   HarnessModelCatalog,
+  ReportedRunUsage,
   WorkerToControl,
   WorkspaceTransport,
 } from "@autopilot/contracts";
@@ -45,6 +46,8 @@ interface LeaseWireMessage {
   /** v1 `design.complete` artifact. */
   artifact?: unknown;
   headSha?: string;
+  /** What the harness reported it consumed. */
+  usage?: ReportedRunUsage;
 }
 
 /**

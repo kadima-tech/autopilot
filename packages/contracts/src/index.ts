@@ -1526,6 +1526,116 @@ export interface AttentionItem {
   createdAt: string;
 }
 
+/**
+ * What one run consumed, as the harness or the platform measured it.
+ *
+ * Every number is nullable on its own: a harness may report tokens but not a
+ * price, or nothing at all. Null means "not measured", never zero — the UI must
+ * label it rather than render a fabricated total.
+ */
+export interface RunUsage {
+  inputTokens: number | null;
+  outputTokens: number | null;
+  costUsd: number | null;
+  durationMs: number | null;
+  /** `harness` reported the numbers, `platform` only measured the duration. */
+  source: "harness" | "platform" | "unavailable";
+  /** Which numbers are missing and why, when the harness said. */
+  detail: string | null;
+  recordedAt: string | null;
+}
+
+/** The partial reading a worker sends with a completed lease. */
+export interface ReportedRunUsage {
+  inputTokens?: number | null;
+  outputTokens?: number | null;
+  costUsd?: number | null;
+  durationMs?: number | null;
+  detail?: string | null;
+}
+
+export type UsagePeriod = "session" | "week" | "month" | "all";
+
+/**
+ * A sum over a set of runs. A null sum means no run in the set reported that
+ * value; an empty set is null too, not zero.
+ */
+export interface UsageTotals {
+  inputTokens: number | null;
+  outputTokens: number | null;
+  costUsd: number | null;
+  durationMs: number | null;
+  runs: number;
+  /** Runs with at least one harness-reported token/cost value. */
+  measuredRuns: number;
+  /** Runs that recorded no token or cost value at all. */
+  unavailableRuns: number;
+}
+
+/** One run in a usage report, attributed to its project and task. */
+export interface UsageRunRow {
+  runId: string;
+  taskId: string;
+  workstreamId: string;
+  title: string;
+  harness: string;
+  model: string | null;
+  status: RunStatus;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  costUsd: number | null;
+  durationMs: number | null;
+  source: RunUsage["source"];
+  detail: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+/** Usage aggregated for one task (all its runs in the period). */
+export interface UsageTaskRow {
+  taskId: string;
+  workstreamId: string;
+  title: string;
+  harness: string;
+  model: string | null;
+  runs: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  costUsd: number | null;
+  durationMs: number | null;
+  unavailableRuns: number;
+  lastRunAt: string | null;
+}
+
+/** Usage aggregated for one harness/model pair. */
+export interface UsageHarnessRow {
+  harness: string;
+  model: string | null;
+  runs: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  costUsd: number | null;
+  durationMs: number | null;
+  unavailableRuns: number;
+}
+
+/**
+ * The recorded consumption for one project (or all projects when `projectId`
+ * is null) over a period. It is read from persisted runs, so it survives a
+ * restart and never depends on the client having observed the run.
+ */
+export interface UsageReport {
+  projectId: string | null;
+  since: string | null;
+  until: string;
+  totals: UsageTotals;
+  runs: UsageRunRow[];
+  byTask: UsageTaskRow[];
+  byHarness: UsageHarnessRow[];
+  /** Newest recorded reading in the report; null when nothing was recorded. */
+  updatedAt: string | null;
+}
+
 export interface RunView {
   id: string;
   taskId: string;
@@ -1544,6 +1654,8 @@ export interface RunView {
   startedAt: string | null;
   finishedAt: string | null;
   createdAt: string;
+  /** Null for a run recorded before usage tracking existed. */
+  usage: RunUsage | null;
 }
 
 /**
@@ -3260,6 +3372,8 @@ export type WorkerLeaseMessageV2 =
       output?: unknown;
       /** Git transport: the commit pushed to `git.pushRef`, or the lease's `headSha` when nothing changed. */
       headSha?: string;
+      /** What the harness reported it consumed; absent when the protocol predates tracking. */
+      usage?: ReportedRunUsage;
     };
 
 export type WorkerToControl =
@@ -3306,6 +3420,8 @@ export type WorkerToControl =
       summary?: string;
       error?: string;
       headSha?: string;
+      /** What the harness reported it consumed; absent when the protocol predates tracking. */
+      usage?: ReportedRunUsage;
     };
 
 export type ControlToWorker =

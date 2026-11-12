@@ -219,6 +219,31 @@ pub struct Run {
     pub started_at: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub finished_at: Option<String>,
+    /// `None` for a run recorded before usage tracking; a recorded run says
+    /// which numbers are missing rather than inventing them.
+    #[serde(deserialize_with = "de::opt")]
+    pub usage: Option<RunUsage>,
+}
+
+/// What one run consumed, as the harness or the platform measured it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunUsage {
+    #[serde(deserialize_with = "de::opt")]
+    pub input_tokens: Option<f64>,
+    #[serde(deserialize_with = "de::opt")]
+    pub output_tokens: Option<f64>,
+    #[serde(deserialize_with = "de::opt")]
+    pub cost_usd: Option<f64>,
+    #[serde(deserialize_with = "de::opt")]
+    pub duration_ms: Option<f64>,
+    /// `harness`, `platform` or `unavailable`.
+    #[serde(deserialize_with = "de::string")]
+    pub source: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub detail: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub recorded_at: Option<String>,
 }
 
 impl Run {
@@ -413,6 +438,135 @@ pub struct Snapshot {
     pub now: String,
 }
 
+/// A sum over runs; a null field means no run in the set reported it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UsageTotals {
+    #[serde(deserialize_with = "de::opt")]
+    pub input_tokens: Option<f64>,
+    #[serde(deserialize_with = "de::opt")]
+    pub output_tokens: Option<f64>,
+    #[serde(deserialize_with = "de::opt")]
+    pub cost_usd: Option<f64>,
+    #[serde(deserialize_with = "de::opt")]
+    pub duration_ms: Option<f64>,
+    #[serde(deserialize_with = "de::number")]
+    pub runs: i64,
+    #[serde(deserialize_with = "de::number")]
+    pub measured_runs: i64,
+    #[serde(deserialize_with = "de::number")]
+    pub unavailable_runs: i64,
+}
+
+/// One recorded run in the usage report.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UsageRunRow {
+    #[serde(deserialize_with = "de::string")]
+    pub run_id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub task_id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub workstream_id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub title: String,
+    #[serde(deserialize_with = "de::string")]
+    pub harness: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub model: Option<String>,
+    #[serde(deserialize_with = "de::string")]
+    pub status: String,
+    #[serde(deserialize_with = "de::opt")]
+    pub input_tokens: Option<f64>,
+    #[serde(deserialize_with = "de::opt")]
+    pub output_tokens: Option<f64>,
+    #[serde(deserialize_with = "de::opt")]
+    pub cost_usd: Option<f64>,
+    #[serde(deserialize_with = "de::opt")]
+    pub duration_ms: Option<f64>,
+    #[serde(deserialize_with = "de::string")]
+    pub source: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub detail: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub started_at: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub finished_at: Option<String>,
+}
+
+/// Usage summed for one task.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UsageTaskRow {
+    #[serde(deserialize_with = "de::string")]
+    pub task_id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub workstream_id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub title: String,
+    #[serde(deserialize_with = "de::string")]
+    pub harness: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub model: Option<String>,
+    #[serde(deserialize_with = "de::number")]
+    pub runs: i64,
+    #[serde(deserialize_with = "de::opt")]
+    pub input_tokens: Option<f64>,
+    #[serde(deserialize_with = "de::opt")]
+    pub output_tokens: Option<f64>,
+    #[serde(deserialize_with = "de::opt")]
+    pub cost_usd: Option<f64>,
+    #[serde(deserialize_with = "de::opt")]
+    pub duration_ms: Option<f64>,
+    #[serde(deserialize_with = "de::number")]
+    pub unavailable_runs: i64,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub last_run_at: Option<String>,
+}
+
+/// Usage summed for one harness/model pair.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UsageHarnessRow {
+    #[serde(deserialize_with = "de::string")]
+    pub harness: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub model: Option<String>,
+    #[serde(deserialize_with = "de::number")]
+    pub runs: i64,
+    #[serde(deserialize_with = "de::opt")]
+    pub input_tokens: Option<f64>,
+    #[serde(deserialize_with = "de::opt")]
+    pub output_tokens: Option<f64>,
+    #[serde(deserialize_with = "de::opt")]
+    pub cost_usd: Option<f64>,
+    #[serde(deserialize_with = "de::opt")]
+    pub duration_ms: Option<f64>,
+    #[serde(deserialize_with = "de::number")]
+    pub unavailable_runs: i64,
+}
+
+/// Recorded consumption for one project (or all projects) over a period.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UsageReport {
+    #[serde(deserialize_with = "de::opt_string")]
+    pub project_id: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub since: Option<String>,
+    #[serde(deserialize_with = "de::string")]
+    pub until: String,
+    pub totals: UsageTotals,
+    #[serde(deserialize_with = "de::vec")]
+    pub runs: Vec<UsageRunRow>,
+    #[serde(deserialize_with = "de::vec")]
+    pub by_task: Vec<UsageTaskRow>,
+    #[serde(deserialize_with = "de::vec")]
+    pub by_harness: Vec<UsageHarnessRow>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub updated_at: Option<String>,
+}
+
 /// A worker machine (`RuntimeView`).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -541,6 +695,8 @@ pub struct HarnessUsage {
     pub detail: Option<String>,
     #[serde(deserialize_with = "de::flag")]
     pub stale: bool,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub fetched_at: Option<String>,
     #[serde(deserialize_with = "de::vec")]
     pub windows: Vec<UsageWindow>,
 }
@@ -555,6 +711,8 @@ pub struct UsageWindow {
     pub label: String,
     #[serde(deserialize_with = "de::opt")]
     pub used_percent: Option<f64>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub resets_at: Option<String>,
     #[serde(deserialize_with = "de::opt")]
     pub window_seconds: Option<f64>,
     #[serde(deserialize_with = "de::opt")]
@@ -1022,6 +1180,34 @@ impl ApiClient {
             .map(|body| body.harnesses)
     }
 
+    /// Recorded run consumption, scoped to a project and/or a time boundary.
+    ///
+    /// `since_ms` is the app session's start; `period` is the detail view's
+    /// rolling window (`week`, `month`, `all`). The server treats `since` as
+    /// authoritative and never invents a zero for a run without usage.
+    pub fn usage(
+        &self,
+        project_id: Option<&str>,
+        since_ms: Option<i64>,
+        period: &str,
+    ) -> ApiResult<UsageReport> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Body {
+            #[serde(deserialize_with = "de::opt")]
+            usage: Option<UsageReport>,
+        }
+        let mut query = vec![format!("period={}", encode(period))];
+        if let Some(project_id) = project_id.filter(|id| !id.is_empty()) {
+            query.push(format!("projectId={}", encode(project_id)));
+        }
+        if let Some(since_ms) = since_ms.filter(|ms| *ms > 0) {
+            query.push(format!("since={since_ms}"));
+        }
+        self.get_json::<Body>(&format!("/api/usage?{}", query.join("&")))
+            .map(|body| body.usage.unwrap_or_default())
+    }
+
     pub fn providers(&self) -> ApiResult<Vec<Provider>> {
         #[derive(Deserialize, Default)]
         #[serde(default)]
@@ -1311,6 +1497,53 @@ mod tests {
         assert_eq!(ws.stats.deletions, 2);
         assert_eq!(ws.model_label().as_deref(), Some("anthropic"));
         assert!(ws.run_active());
+    }
+
+    #[test]
+    fn usage_reports_keep_missing_numbers_null() {
+        let report: UsageReport = serde_json::from_value(json!({
+            "projectId": "p1",
+            "since": "2026-01-01T00:00:00.000Z",
+            "until": "2026-01-01T12:00:00.000Z",
+            "totals": {
+                "inputTokens": 1200, "outputTokens": null, "costUsd": null,
+                "durationMs": 64000, "runs": 2, "measuredRuns": 1, "unavailableRuns": 1
+            },
+            "runs": [{
+                "runId": "r1", "taskId": "t1", "workstreamId": "w1", "title": "Fix",
+                "harness": "claude", "model": null, "status": "completed",
+                "inputTokens": 1200, "outputTokens": null, "costUsd": null,
+                "durationMs": 64000, "source": "harness", "detail": "no cost",
+                "startedAt": "2026-01-01T10:00:00.000Z", "finishedAt": null
+            }],
+            "byTask": [], "byHarness": [], "updatedAt": null
+        }))
+        .expect("usage report");
+        assert_eq!(report.totals.input_tokens, Some(1200.0));
+        assert_eq!(report.totals.output_tokens, None);
+        assert_eq!(report.totals.cost_usd, None);
+        assert_eq!(report.runs[0].output_tokens, None);
+        assert_eq!(report.runs[0].detail.as_deref(), Some("no cost"));
+
+        let run: Workstream = serde_json::from_value(json!({
+            "id": "w1",
+            "latestRun": {
+                "id": "r1", "adapter": "claude", "status": "completed",
+                "usage": { "inputTokens": 10, "outputTokens": 4, "costUsd": 0.25,
+                           "durationMs": 1000, "source": "harness", "detail": null,
+                           "recordedAt": "2026-01-01T10:00:00.000Z" }
+            }
+        }))
+        .expect("workstream");
+        let usage = run.latest_run.expect("run").usage.expect("usage");
+        assert_eq!((usage.input_tokens, usage.output_tokens), (Some(10.0), Some(4.0)));
+        assert_eq!(usage.cost_usd, Some(0.25));
+
+        let legacy: Workstream = serde_json::from_value(json!({
+            "id": "w2", "latestRun": { "id": "r2", "adapter": "claude", "status": "completed" }
+        }))
+        .expect("legacy");
+        assert!(legacy.latest_run.expect("run").usage.is_none());
     }
 
     #[test]
