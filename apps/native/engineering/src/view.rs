@@ -11,6 +11,7 @@ use crate::chat_source::WorkstreamChatSource;
 use crate::design::DesignScreen;
 use crate::ipc::{self, ShellInput};
 use crate::planning::PlanningScreen;
+use crate::projects::ProjectsScreen;
 use crate::shell::Connection;
 use crate::widgets;
 use autopilot_chat::{chat_view, ChatView, WidgetRegistry};
@@ -160,10 +161,10 @@ pub struct EngineeringView {
     diff_scroll: UniformListScrollHandle,
     inbound: UnboundedSender<Inbound>,
     stream: Option<LiveStream>,
-    /// The screen the window shows; Projects is always the web's.
     screen: Screen,
     planning: Option<Entity<PlanningScreen>>,
     design: Option<Entity<DesignScreen>>,
+    portfolio: Option<Entity<ProjectsScreen>>,
     /// What the state file said, for screens not opened yet.
     saved: ViewState,
     _screens: Vec<Subscription>,
@@ -262,6 +263,7 @@ impl EngineeringView {
             screen: Screen::Engineering,
             planning: None,
             design: None,
+            portfolio: None,
             saved,
             _screens: Vec::new(),
         };
@@ -282,6 +284,10 @@ impl EngineeringView {
         view
     }
 
+    pub fn screen(&self) -> Screen {
+        self.screen
+    }
+
     /* ---------------------------------------------------------------- */
     /* Writes                                                            */
     /* ---------------------------------------------------------------- */
@@ -295,6 +301,7 @@ impl EngineeringView {
             |this, result, cx| {
                 if let Ok(providers) = result {
                     this.providers = providers;
+                    this.sync_screens(cx);
                     this.load_change(cx);
                 }
             },
@@ -629,6 +636,17 @@ impl EngineeringView {
                 Some(design) => design.read(cx).selected().map(str::to_owned),
                 None => self.saved.design_task_id.clone(),
             },
+            project_detail_id: match &self.portfolio {
+                Some(screen) => screen.read(cx).opened().map(|(id, _)| id.to_owned()),
+                None => self.saved.project_detail_id.clone(),
+            },
+            project_tab: match &self.portfolio {
+                Some(screen) => screen
+                    .read(cx)
+                    .opened()
+                    .map(|(_, tab)| tab.key().to_owned()),
+                None => self.saved.project_tab.clone(),
+            },
             planning_tab: match &self.planning {
                 Some(planning) => Some(planning.read(cx).tab().key().to_owned()),
                 None => self.saved.planning_tab.clone(),
@@ -722,6 +740,14 @@ impl EngineeringView {
                 }
                 StreamMessage::Event(event) => self.apply_event(*event, cx),
                 message => {
+                    match &message {
+                        StreamMessage::Other(kind) if kind == "projects" => self.load_snapshot(cx),
+                        StreamMessage::Other(kind) if kind == "runtime" => self.load_machines(cx),
+                        _ => {}
+                    }
+                    if let Some(screen) = &self.portfolio {
+                        screen.update(cx, |screen, cx| screen.on_stream(&message, cx));
+                    }
                     if let Some(planning) = &self.planning {
                         planning.update(cx, |screen, cx| screen.on_stream(&message, cx));
                     }
@@ -1140,17 +1166,20 @@ impl Render for EngineeringView {
             .font_family(UI_FONT)
             .text_size(px(13.))
             .child(self.render_top_bar(cx))
-            .child(match (self.screen, &self.planning, &self.design) {
-                (Screen::Planning, Some(planning), _) => planning.clone().into_any_element(),
-                (Screen::Design, _, Some(design)) => design.clone().into_any_element(),
-                _ => div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .child(self.render_sidebar(cx))
-                    .child(self.render_detail(cx))
-                    .into_any_element(),
-            })
+            .child(
+                match (self.screen, &self.planning, &self.design, &self.portfolio) {
+                    (Screen::Planning, Some(planning), _, _) => planning.clone().into_any_element(),
+                    (Screen::Design, _, Some(design), _) => design.clone().into_any_element(),
+                    (Screen::Projects, _, _, Some(screen)) => screen.clone().into_any_element(),
+                    _ => div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .child(self.render_sidebar(cx))
+                        .child(self.render_detail(cx))
+                        .into_any_element(),
+                },
+            )
             .child(self.render_status_bar())
     }
 }

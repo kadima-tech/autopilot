@@ -5,6 +5,7 @@ use super::{EngineeringView, ShowDesign, ShowEngineering, ShowPlanning, ShowProj
 use crate::design::DesignScreen;
 use crate::ipc;
 use crate::planning::PlanningScreen;
+use crate::projects::ProjectsScreen;
 use crate::screen::ScreenEvent;
 use crate::shell::nav::{self, RowRef, HARNESSES, RUNTIMES};
 use crate::shell::sidebar::{Group, Row};
@@ -16,6 +17,7 @@ use autopilot_shared::present::{
     self, harness_rows, project_filter, runtimes_online, sidebar_groups, GroupKey, ProjectFilters,
     ProjectScope, SidebarGroup,
 };
+use autopilot_shared::projects::DetailTab;
 use autopilot_shared::surface::{Implementation, Route, Screen, SurfaceToShell};
 use autopilot_ui::list;
 use autopilot_ui::DotTone;
@@ -118,6 +120,18 @@ impl EngineeringView {
         if let Some(design) = &self.design {
             design.update(cx, |screen, cx| screen.set_project(project, cx));
         }
+        if let (Some(screen), true) = (&self.portfolio, self.loaded) {
+            let data = (
+                self.project_order.clone(),
+                self.workstreams.clone(),
+                self.harnesses.clone(),
+                self.providers.clone(),
+            );
+            screen.update(cx, |screen, cx| {
+                let (projects, workstreams, harnesses, providers) = data;
+                screen.set_data(projects, workstreams, harnesses, providers, cx)
+            });
+        }
     }
 
     /// Give Planning the workstreams for its active-work panel.
@@ -155,6 +169,15 @@ impl EngineeringView {
                     .push(cx.subscribe(&entity, Self::on_screen_event));
                 self.design = Some(entity);
             }
+            Screen::Projects if self.portfolio.is_none() => {
+                let (client, hosted) = (self.client.clone(), self.hosted);
+                let open = self.saved.project_detail_id.clone();
+                let tab = self.saved.project_tab.as_deref().and_then(DetailTab::parse);
+                let entity = cx.new(|cx| ProjectsScreen::new(client, hosted, open, tab, cx));
+                self._screens
+                    .push(cx.subscribe(&entity, Self::on_screen_event));
+                self.portfolio = Some(entity);
+            }
             _ => {}
         }
         self.screen = screen;
@@ -176,6 +199,24 @@ impl EngineeringView {
                 }
             }
             ScreenEvent::Changed => self.save_state(cx),
+            ScreenEvent::Refresh => {
+                self.load_snapshot(cx);
+                self.load_machines(cx);
+                self.load_providers(cx);
+            }
+            ScreenEvent::Open {
+                screen,
+                project,
+                workstream,
+            } => {
+                if let Some(id) = project {
+                    self.set_scope(ProjectScope::Project(id.clone()), cx);
+                }
+                self.navigate(*screen, cx);
+                if let Some(id) = workstream {
+                    self.select(id.clone(), cx);
+                }
+            }
             ScreenEvent::OpenWorkstream(id) => {
                 self.show_screen(Screen::Engineering, cx);
                 self.select(id.clone(), cx);
@@ -201,17 +242,22 @@ impl EngineeringView {
         );
     }
 
-    pub(super) fn poll_machines(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn load_machines(&mut self, cx: &mut Context<Self>) {
         self.fetch(
             cx,
             |client| Ok((client.runtimes()?, client.harnesses()?)),
-            |this, result, _| {
+            |this, result, cx| {
                 if let Ok((runtimes, harnesses)) = result {
                     this.runtimes = runtimes;
                     this.harnesses = harnesses;
+                    this.sync_screens(cx);
                 }
             },
         );
+    }
+
+    pub(super) fn poll_machines(&mut self, cx: &mut Context<Self>) {
+        self.load_machines(cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(MACHINES_POLL).await;
             let _ = this.update(cx, |this, cx| this.poll_machines(cx));
@@ -219,8 +265,8 @@ impl EngineeringView {
         .detach();
     }
 
-    /// Native screens (Engineering, Planning, Design) switch in this window;
-    /// Projects is the web workbench's, reached through the shell's router.
+    /// Native screens switch in this window; any other is the web
+    /// workbench's, reached through the shell's router.
     pub(super) fn navigate(&mut self, screen: Screen, cx: &mut Context<Self>) {
         if screen.has_native() {
             if screen != self.screen {

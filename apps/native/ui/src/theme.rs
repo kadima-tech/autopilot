@@ -8,7 +8,7 @@
 
 use autopilot_shared::present::Tone;
 use autopilot_shared::theme::{self as tokens, PillColors, Tokens, DARK};
-use gpui::{px, rgb, Pixels, Rgba};
+use gpui::{px, rgb, rgba, Pixels, Rgba};
 
 pub use autopilot_shared::theme::{MONO_FONT, UI_FONT};
 
@@ -46,6 +46,14 @@ pub struct DiffColors {
     pub hunk_bg: u32,
 }
 
+/// `.stage-badge.<stage>` and `.stage-badge-dot.<stage>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StageColors {
+    pub fg: u32,
+    pub dot: u32,
+    pub border: u32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Theme {
     pub base: Tokens,
@@ -64,6 +72,10 @@ pub struct Theme {
     pub button_danger: ButtonColors,
     pub code: CodeColors,
     pub diff: DiffColors,
+    /// `.project-stage-filter:hover` and `.project-card:hover` borders.
+    pub hover_border: u32,
+    /// `.overlay`: the backdrop behind a dialog, as RGBA (see [`translucent`]).
+    pub backdrop: u32,
 }
 
 pub const DARK_THEME: Theme = Theme {
@@ -121,6 +133,8 @@ pub const DARK_THEME: Theme = Theme {
         remove_fg: 0xf2b8ae,
         hunk_bg: 0x141a26,
     },
+    hover_border: 0x3a404b,
+    backdrop: 0x0506089e,
 };
 
 /// The active theme. There is one (dark), as on the web.
@@ -133,6 +147,11 @@ pub fn color(hex: u32) -> Rgba {
     rgb(hex)
 }
 
+/// A colour with alpha, `0xRRGGBBAA`.
+pub fn translucent(hex: u32) -> Rgba {
+    rgba(hex)
+}
+
 impl Theme {
     pub fn radius(&self) -> Pixels {
         px(self.base.radius_px)
@@ -141,6 +160,21 @@ impl Theme {
     /// `.pill.<status>` colours.
     pub fn pill(&self, status: &str) -> PillColors {
         tokens::pill(status, &self.base)
+    }
+
+    /// A project stage's badge colours; an unknown stage gets the neutral badge.
+    pub fn stage(&self, stage: &str) -> StageColors {
+        let b = self.base;
+        let (fg, dot, border) = match stage {
+            "concept" => (0xb9a7f6, 0x8f7ac9, 0x3b3350),
+            "planning" => (0x9db3e8, 0x6f8ec9, 0x2f3d55),
+            "active" => (0x7fcf8c, b.green, 0x26452d),
+            "maintenance" => (0xe5b865, b.amber, 0x4a3b1d),
+            "paused" => (0xa1a7af, 0x7c838d, b.line),
+            "archived" => (b.faint, 0x4d535c, 0x2b2e33),
+            _ => (b.dim, b.faint, b.line),
+        };
+        StageColors { fg, dot, border }
     }
 
     /// The text colour of a `present::Tone`.

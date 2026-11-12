@@ -1,6 +1,5 @@
 //! The top bar: project tabs (All Work + projects, which filter the
-//! sidebar) and the views toggle, which marks the screen on show. Projects,
-//! the one view without a native screen, hands off to the web workbench.
+//! sidebar) and the views toggle, which marks the screen on show.
 
 use super::nav::VIEWS;
 use autopilot_shared::surface::Screen;
@@ -106,12 +105,6 @@ impl RenderOnce for TopBar {
                                     on_view(*screen, window, cx);
                                 }
                             }),
-                    )
-                    .child(
-                        div()
-                            .text_size(text::small())
-                            .text_color(color(base.faint))
-                            .child("Projects opens in web ↗"),
                     ),
             )
     }

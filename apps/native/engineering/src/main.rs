@@ -14,6 +14,7 @@ mod chat_source;
 mod design;
 mod ipc;
 mod planning;
+mod projects;
 mod screen;
 mod shell;
 mod view;
@@ -35,7 +36,7 @@ use view::{
 gpui::actions!(app, [Quit, CloseWindow]);
 
 const USAGE: &str =
-    "usage: autopilot-engineering [--api URL] [--screen engineering|planning|design] \
+    "usage: autopilot-engineering [--api URL] [--screen engineering|planning|design|projects] \
 [--workstream ID] [--ipc] [--tab activity|changes] [--state PATH] \
 [--capture PATH [--capture-delay-ms N] [--exit-after-capture]]";
 
@@ -125,8 +126,6 @@ fn main() {
         }
     };
     let hosted = options.hosted;
-    let first_screen = options.screen.unwrap_or(Screen::Engineering);
-
     Application::new().run(move |cx: &mut App| {
         // Plain keys navigate only while the composer is not focused.
         let list = Some("Engineering && !TextInput");
@@ -184,16 +183,21 @@ fn main() {
             },
             |window, cx| cx.new(|cx| EngineeringView::new(options, window, cx)),
         );
-        if let Err(error) = window {
-            eprintln!("[native] could not open the engineering window: {error}");
-            cx.quit();
-            return;
-        }
+        let window = match window {
+            Ok(window) => window,
+            Err(error) => {
+                eprintln!("[native] could not open the engineering window: {error}");
+                cx.quit();
+                return;
+            }
+        };
         cx.activate(true);
         if hosted {
-            ipc::send(&SurfaceToShell::Ready {
-                screen: first_screen,
-            });
+            // The view may have restored another screen from its state file.
+            let screen = window
+                .read_with(cx, |view, _| view.screen())
+                .unwrap_or(Screen::Engineering);
+            ipc::send(&SurfaceToShell::Ready { screen });
         }
     });
 }

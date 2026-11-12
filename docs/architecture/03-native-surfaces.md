@@ -1,8 +1,8 @@
 # Native surfaces: hosting GPUI views beside the Tauri webview
 
-Status: Engineering, Planning and Design have native implementations in
-GPUI, in one window. They are off by default; web stays the default for every
-screen, and Projects is web only.
+Status: Engineering, Planning, Design and Projects have native
+implementations in GPUI, in one window. They are off by default; web stays the
+default for every screen.
 
 ## The constraint
 
@@ -77,7 +77,7 @@ migration step.
 | `autopilot-shared` | `shared/` | no | API client, SSE stream, routing, theme tokens, pure presentation. The Tauri shell depends on it too |
 | `autopilot-ui` | `ui/` | yes | The component library every native screen builds from |
 | `autopilot-chat` | `chat/` | yes | The one chat module: timeline, composer, widget registry, over a pluggable source |
-| `autopilot-engineering` | `engineering/` | yes | The surface binary: process/IPC (`main.rs`, `ipc.rs`), the app shell (`shell/`, `view/chrome.rs`), the engineering screen (`view.rs`) and its chat source and widgets (`chat_source.rs`, `widgets.rs`), and the Planning and Design screens (`planning/` with its tabs in `planning/tabs.rs`, `design/` with the canvas tabs in `design/canvas.rs`, sharing `screen.rs` and `cards.rs`) |
+| `autopilot-engineering` | `engineering/` | yes | The surface binary: process/IPC (`main.rs`, `ipc.rs`), the app shell (`shell/`, `view/chrome.rs`), the engineering screen (`view.rs`) and its chat source and widgets (`chat_source.rs`, `widgets.rs`), the Planning and Design screens (`planning/` with its tabs in `planning/tabs.rs`, `design/` with the canvas tabs in `design/canvas.rs`, sharing `screen.rs` and `cards.rs`), and the Projects screen (`projects/`) |
 
 Dependencies point one way: `engineering → chat → ui → shared`. A screen holds
 data and decides what to show; it does not style primitives itself.
@@ -89,8 +89,9 @@ data and decides what to show; it does not style primitives itself.
 | `chat` | The unified chat model, mirrored from `packages/contracts/src/chat.ts` with its field names: `ChatSpec`, `ComposerSpec`, `ChatEntry`, `ChatActivity`, `ChatView`, `WidgetKind` (unknown kinds kept as `Other`). Plus the projection core and `workstream_entries`, a port of `chatEntriesFromWorkstreamEvents`, and `workstream_composer` (the web's `WORKSTREAM_COMPOSER`) |
 | `planning` | `/api/projects/:id/planning` (conversations, breakouts, autonomy, plan), `/api/planning/conversations/:id` (events and actions for History), `/api/projects/:id/notes`, creating a PM conversation, and the web's planning writes (`messages` with a request key and optional harness, `stop`, `actions/:id`, `refinements/:id/decisions`, `breakouts`, `PUT …/planning/settings` via `autonomy_settings`); the web's planning/breakout composer specs; `PlanningTab`; the active-work filter (`active_work`); the card targets (`PlanningTarget`), `open_decisions`, card wording (`action_title`, `apply_label`, `outcome_title`) and `history_entry` (a port of `planningHistoryEntry`) |
 | `design` | `/api/project-tasks` and `/api/design/reviews/:id` (versions with their artifacts, options, grounding, current state, gates, pinned spec); the design list's grouping and row wording (`design_tasks`, `design_groups`, `row_meta`, ports of `DesignWorkspace`); the planning board's columns and card wording (`board_columns`, `source_label`, `progress_label`, `stats_label`, ports of `ProjectTaskBoard`); `DesignTab`; `visual_options` (a port of the canvas's `visualOptions`), `pick_command` (`design.design.pick`), `reference_draft`, the grounding tag and warning; the review's `next_step` and its `/api/commands` call (`step_command`), `message_payload` and `design_composer` |
-| `api` | Typed, lenient client for `/api/chat/:surface/:id` (`chat_view`, entries already projected by the server), `/api/snapshot` (projects, workstreams, runtimes), `/api/workstreams[/:id]`, `/api/workstreams/:id/events`, `/api/workstreams/:id/diff`, `/api/runs/:id/diff`, `/api/runtimes`, `/api/harnesses` and `/api/providers`. Types mirror `packages/contracts`, but only the rendered fields. Malformed rows are dropped, not fatal |
+| `api` | Typed, lenient client for `/api/chat/:surface/:id` (`chat_view`, entries already projected by the server), `/api/snapshot` (projects, workstreams, runtimes), `/api/workstreams[/:id]`, `/api/workstreams/:id/events`, `/api/workstreams/:id/diff`, `/api/runs/:id/diff`, `/api/runtimes`, `/api/harnesses` (with imported profiles) and `/api/providers`. `Project` carries the full `ProjectView` (stage, description, repositories with remote and default branch, counts, configuration, integrations, activity). Types mirror `packages/contracts`, but only the rendered fields. Malformed rows are dropped, not fatal |
 | `stream` | The `/api/stream` SSE feed the web store uses: replay from cursor, `snapshot` / `workstream` / `event` messages and the `planning`, `design` and `chat` refetch hints, reconnect with backoff from the last seq |
+| `projects` | The Projects screen's rules: `Stage` (order, labels, hints), the portfolio summary, search haystack, stage filter and grouping (`Portfolio`, `filter_portfolio`, `stage_groups`, `card_activity`, ports of `ProjectsOverview.tsx`); the project page's tabs, rows and integration pills (`DetailTab`, `project_tasks`, `project_workstreams`, `linear_status`, `github_status`); `harness`: `projectHarnessPolicy`, `normalizeHarnessModel`, `modelSupport`, the instance cards and the draft/toggle/save rules of `ProjectDetail.tsx`; `form`: the dialog's validation and `project.create` / `project.update` / `project.addRepository` / `removeRepository` / `assignRepository` payloads and the `project.reorder` order |
 | `surface` | `Screen`, `Implementation`, `Route`, `SurfaceConfig`, and the line protocol |
 | `theme` | The `:root` tokens and `.pill.<status>` colours. A test parses `apps/web/src/styles.css` and fails on drift |
 | `present` | Status labels, relative and local time, unified-diff parsing, the sidebar's status groups and row subtitles (`sidebar_groups`, `SidebarRow::sub`, ports of `Sidebar.tsx`), the project-tab filter (`filter_projects`, `project_filter`, `ProjectScope`, ports of `store.ts`) and the Runtimes / Harnesses rows (`harness_rows`, `login_command`, `runtime_detail`, `runtimes_online`) |
@@ -123,6 +124,10 @@ take every colour from `theme`. No colour literal lives outside `theme.rs`.
 | `list` | `SelectableList` (virtualised `uniform_list` with selection chrome, click and ↓/j ↑/k), the `SelectNext` / `SelectPrevious` actions, `bindings(context)` and the pure `step` |
 | `text_input` | `TextInput`, the field entity (IME, selection, clipboard; Enter / ⌘Enter emit `InputEvent::Submit`, never while an IME composition is open). `.multiline(rows)` wraps, grows to `rows`, then scrolls; Shift+Enter inserts a newline and ↑/↓ move between rows |
 | `markdown` | `markdown::render(text, id, &LinkHandler)`; the host decides what a link click does |
+| `chip` | `Chip` (stage filters, summary figures, repository chips; dot, figure, count, active, dashed) and `StageBadge` (a project stage in `Theme::stage` colours) |
+| `select` | `Select`: a dropdown whose chosen value is controlled and whose open state lives in the element |
+| `form` | `Field` (label, control, hint), `Checkbox`, `hint_text`, `section_title` |
+| `dialog` | `Dialog`: a modal over the window (title and close, scrolling body, footer). Not deferred, because GPUI cannot nest deferred draws and a `Select` inside defers its menu; render it last in the screen |
 | `harness` | Window capture to PNG and replay of `test-input` messages, for any native window |
 
 `autopilot_ui::init(cx)` registers the field and list key bindings. A screen
@@ -204,8 +209,8 @@ expands the same way.
 
 ### Choosing the implementation
 
-- `AUTOPILOT_NATIVE_SCREENS=engineering,planning,design` (comma list; `none`
-  forces web; `projects` is ignored, it has no native screen). The
+- `AUTOPILOT_NATIVE_SCREENS=engineering,planning,design,projects` (comma
+  list; `none` forces web). The
   environment wins over the saved preference and locks the menu toggle.
 - View → **Native Views (Preview)** toggles every native-capable screen
   together and persists `surfaces.json` in the app config dir
@@ -262,14 +267,13 @@ these methods, so a browser or Electron session is unaffected.
   - Top bar: project tabs (All Work, then projects in the web's order) that
     filter the sidebar through `project_filter` / `ProjectScope`; the views
     toggle (Engineering · Design · Planning · Projects), which marks the
-    screen on show. Engineering, Design and Planning switch inside this
-    window (⌘1, ⌘2 for Planning, matching the shell's View menu). Projects
-    (⌘3) sends `navigate {route: {screen}}` to the shell, which opens it in
-    the web workbench, and the status bar says "Projects opened in the web
-    workbench". Standalone, the note says the view needs the desktop app.
-    The shell's `show {route}` switches to the route's screen, the shell
-    starts the surface with `--screen`, and the state file remembers the
-    screen, each project's open conversation and the design ticket.
+    screen on show. Every view switches inside this window (⌘1
+    Engineering, ⌘2 Planning, ⌘3 Projects, matching the shell's View menu,
+    whose Projects item now goes through the surface router too). The
+    shell's `show {route}` switches to the route's screen, the shell starts
+    the surface with `--screen`, and the state file remembers the screen,
+    each project's open conversation, the design ticket, and the open
+    project page and its tab.
   - Sidebar: the web's status groups from `sidebar_groups` (labels, counts,
     default open state, empty notes, one Needs Action row per attention item,
     Archived loaded the first time it opens), then Runtimes and Harnesses.
@@ -391,16 +395,72 @@ reordering, new task, the command palette, and the harness detail panel.
   ticket status and editing. A conversation's draft is not kept when switching
   conversations.
 
+## What the native Projects screen does today
+
+`engineering/src/projects` (`ProjectsScreen`, hosted like Planning and
+Design). The host passes the snapshot's projects and workstreams, the
+harnesses and the providers (`set_data`), re-reads them after a write
+(`ScreenEvent::Refresh`) and on the stream's `projects` / `runtime` hints; the
+screen loads `/api/project-tasks` itself.
+
+- **Portfolio** (`ProjectsOverview`): the title line and summary chips, search
+  over name, slug, description, organisation and repository names, the stage
+  filter chips with counts, the projects grouped by stage with the web's
+  hints, and cards with stage badge, organisation, description, repository
+  chips, metrics and activity. Empty and no-match states with New project /
+  Clear filters. Like the web, the portfolio lists every project; the top
+  bar's project tabs are not a filter here.
+- **Project page** (`ProjectDetail`): the hero (stage, organisation, imported
+  tag, description, metrics) and the web's eight tabs:
+  - Overview: About (stage, source, workspaces, configuration keys, and the
+    tab order with Earlier / Later, which posts `project.reorder` with the
+    full order as the web's Alt+←/→ does), planning tasks, recent
+    workstreams. Rows open the Planning or Engineering screen on the project
+    (a workstream row selects it).
+  - Repositories: name, remote and base branch, provider and workstream
+    counts; Manage repositories opens the dialog.
+  - Harnesses: the instance cards, Enable all / Clear, default harness, a
+    model per assigned harness (the live list, "Harness default", "Not
+    set", and an unsupported saved model kept and flagged, never
+    substituted), Refresh list (`harness.models.refresh`), stale-account and
+    unsupported-model banners, and Save (`project.update {projectId,
+    configuration}` with the canonical keys, legacy aliases removed, offline
+    harnesses and their accounts kept).
+  - Integrations: read-only Linear and GitHub Issues status (the web's pills
+    and configuration facts), forge providers and repository links.
+  - Rules and Skills: the web's static panels.
+  - Design opens the native Design screen on the project.
+- **Project dialog** (`ProjectDialog`): create (name, description, stage,
+  optional first repository → `project.create`, then the new project opens)
+  and settings (`project.update`; repositories: Remove →
+  `project.removeRepository`, disabled while it has workstreams; Assign an
+  existing repository → `project.assignRepository` with the web's result
+  sentence; Add repository → `project.addRepository`).
+- Every write is pending until the server answers, shows the server's
+  refusal inline, and changes nothing before the refreshed snapshot.
+
+Still on the web side: New task (the hero's "New task in web ↗"), the Agents
+tab (MCP access tokens), editing Linear / GitHub connections and GitHub's
+OAuth device flow ("Manage in web ↗"), Import from Conductor (the shell's
+⌘I menu item opens the web dialog), drag-reordering and the top bar's
+project filter menu (organisations, active only, search), and opening a
+planning task's detail (rows open the Planning screen).
+
 ### End-to-end checks
 
 A hosted surface started with `AUTOPILOT_NATIVE_TEST_INPUT=1` accepts
-`test-input` messages (`click {x, y}` in window points, `text`, `keys`) on
-stdin, and `capture {path}` writes a PNG of the window. Clicks are real
-NSEvents sent to the content view from a main-thread task, and keys go
+`test-input` messages (`click {x, y}` in window points, `scroll {x, y, dy}`,
+`text`, `keys`) on stdin, and `capture {path}` writes a PNG of the window.
+Clicks and scrolls are real NSEvents sent to the content view from a
+main-thread task (a scroll is a mouse move then a pixel scroll-wheel event;
+sent inside a GPUI update it is dropped), and keys go
 through GPUI's keystroke dispatch, so a check exercises the same hit-testing,
 focus and IME paths as a user. Events posted from outside the process
 (`CGEventPostToPid`) did not reliably reach an accessory GPUI window. Without
-the variable, the surface ignores `test-input`.
+the variable, the surface ignores `test-input`. A window that receives
+test input floats above other apps' windows: macOS stops drawing an occluded
+window, and an accessory app cannot always take focus, so a check would act
+on, and capture, a stale frame.
 
 ## Trade-offs
 
@@ -440,7 +500,7 @@ the variable, the surface ignores `test-input`.
 4. Promote write actions by POSTing the existing `/api/commands`. No new
    server API is needed for parity.
 
-Next: board edits and Projects. Design's rendered HTML/image previews stay
+Next: board edits. Design's rendered HTML/image previews stay
 in the webview (full screen, gallery); the native Options tab picks a design
 without them.
 

@@ -1,0 +1,396 @@
+//! The Projects screen: the portfolio grouped by stage (`ProjectsOverview`)
+//! and a project's page with its tabs (`ProjectDetail`), the harness
+//! assignment it saves, and the create / settings dialog (`ProjectDialog`).
+//!
+//! The host window owns the snapshot (projects, workstreams, harnesses,
+//! providers) and passes it in; this screen loads only the planning tasks.
+//! Every write is the web's `/api/commands` call; on success the screen asks
+//! the host to re-read the snapshot, and nothing changes before the server
+//! answers.
+
+mod detail;
+mod dialog;
+mod harnesses;
+mod overview;
+
+use crate::screen::{self, ScreenEvent};
+use autopilot_shared::api::{ApiClient, Harness, Project, Provider, Workstream};
+use autopilot_shared::design::ProjectTask;
+use autopilot_shared::projects::form;
+use autopilot_shared::projects::harness::HarnessDraft;
+use autopilot_shared::projects::{DetailTab, Stage};
+use autopilot_shared::stream::StreamMessage;
+use autopilot_ui::theme::{color, text, theme};
+use autopilot_ui::{Banner, Count, TextInput};
+use dialog::{DialogEvent, ProjectDialog};
+use gpui::{
+    div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, FontWeight, SharedString,
+    Subscription, Window,
+};
+use serde_json::Value;
+
+/// One write's progress: pending, then the server's refusal or a note.
+#[derive(Debug, Clone, Default)]
+pub struct WriteStatus {
+    pub busy: bool,
+    pub error: Option<String>,
+    pub note: Option<String>,
+}
+
+impl WriteStatus {
+    fn start(&mut self) {
+        *self = WriteStatus {
+            busy: true,
+            ..Default::default()
+        };
+    }
+
+    pub fn banners(&self) -> Vec<AnyElement> {
+        let mut out = Vec::new();
+        if let Some(note) = &self.note {
+            out.push(Banner::neutral(note.clone()).into_any_element());
+        }
+        if let Some(error) = &self.error {
+            out.push(Banner::error(error.clone()).into_any_element());
+        }
+        out
+    }
+}
+
+/// `POST /api/commands`: the result on success, the server's wording otherwise.
+pub fn run_command(
+    client: &ApiClient,
+    kind: &str,
+    payload: Value,
+    fallback: &str,
+) -> Result<Option<Value>, String> {
+    match client.command(kind, payload) {
+        Ok(response) if response.ok => Ok(response.result),
+        Ok(response) => Err(response.error.unwrap_or_else(|| fallback.to_owned())),
+        Err(error) => Err(error.message()),
+    }
+}
+
+/// The harness tab's edit of one project's assignment.
+#[derive(Default)]
+struct HarnessEdit {
+    project_id: String,
+    draft: Option<HarnessDraft>,
+    status: WriteStatus,
+    refreshing: Option<String>,
+}
+
+pub struct ProjectsScreen {
+    client: ApiClient,
+    hosted: bool,
+    projects: Vec<Project>,
+    workstreams: Vec<Workstream>,
+    harnesses: Vec<Harness>,
+    providers: Vec<Provider>,
+    /// The host has sent a snapshot; until then nothing is "empty".
+    loaded: bool,
+    tasks: Option<Vec<ProjectTask>>,
+    tasks_loading: bool,
+    tasks_error: Option<String>,
+    query: Entity<TextInput>,
+    stage: Option<Stage>,
+    open: Option<String>,
+    tab: DetailTab,
+    harness: HarnessEdit,
+    reorder: WriteStatus,
+    dialog: Option<(Entity<ProjectDialog>, Subscription)>,
+    _query: Subscription,
+}
+
+impl EventEmitter<ScreenEvent> for ProjectsScreen {}
+
+impl ProjectsScreen {
+    pub fn new(
+        client: ApiClient,
+        hosted: bool,
+        open: Option<String>,
+        tab: Option<DetailTab>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let query = cx.new(|cx| TextInput::new("Find a project or repository…", cx));
+        let observe = cx.observe(&query, |_, _, cx| cx.notify());
+        let mut screen = Self {
+            client,
+            hosted,
+            projects: Vec::new(),
+            workstreams: Vec::new(),
+            harnesses: Vec::new(),
+            providers: Vec::new(),
+            loaded: false,
+            tasks: None,
+            tasks_loading: false,
+            tasks_error: None,
+            query,
+            stage: None,
+            open,
+            tab: tab.unwrap_or_default(),
+            harness: HarnessEdit::default(),
+            reorder: WriteStatus::default(),
+            dialog: None,
+            _query: observe,
+        };
+        screen.load_tasks(cx);
+        screen
+    }
+
+    /// The open project page, for the host's state file.
+    pub fn opened(&self) -> Option<(&str, DetailTab)> {
+        self.open.as_deref().map(|id| (id, self.tab))
+    }
+
+    pub fn set_data(
+        &mut self,
+        projects: Vec<Project>,
+        workstreams: Vec<Workstream>,
+        harnesses: Vec<Harness>,
+        providers: Vec<Provider>,
+        cx: &mut Context<Self>,
+    ) {
+        self.loaded = true;
+        self.projects = projects;
+        self.workstreams = workstreams;
+        self.harnesses = harnesses;
+        self.providers = providers;
+        if let Some((dialog, _)) = &self.dialog {
+            let projects = self.projects.clone();
+            dialog.update(cx, |dialog, cx| dialog.set_projects(projects, cx));
+        }
+        cx.notify();
+    }
+
+    pub fn on_stream(&mut self, message: &StreamMessage, cx: &mut Context<Self>) {
+        if matches!(message, StreamMessage::Other(kind) if kind == "board" || kind == "projects") {
+            self.load_tasks(cx);
+        }
+    }
+
+    fn load_tasks(&mut self, cx: &mut Context<Self>) {
+        if self.tasks_loading {
+            return;
+        }
+        self.tasks_loading = true;
+        screen::fetch(
+            &self.client,
+            cx,
+            |client| client.project_tasks(),
+            |this, result, _| {
+                this.tasks_loading = false;
+                match result {
+                    Ok(tasks) => {
+                        this.tasks = Some(tasks);
+                        this.tasks_error = None;
+                    }
+                    Err(error) => this.tasks_error = Some(error.message()),
+                }
+            },
+        );
+    }
+
+    fn project(&self, id: &str) -> Option<&Project> {
+        self.projects.iter().find(|p| p.id == id)
+    }
+
+    fn open_project(&mut self, id: String, cx: &mut Context<Self>) {
+        self.open = Some(id);
+        self.tab = DetailTab::Overview;
+        self.reorder = WriteStatus::default();
+        cx.emit(ScreenEvent::Changed);
+        cx.notify();
+    }
+
+    fn close_project(&mut self, cx: &mut Context<Self>) {
+        self.open = None;
+        cx.emit(ScreenEvent::Changed);
+        cx.notify();
+    }
+
+    fn set_tab(&mut self, tab: DetailTab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        cx.emit(ScreenEvent::Changed);
+        cx.notify();
+    }
+
+    fn go(
+        &mut self,
+        screen: autopilot_shared::surface::Screen,
+        project: Option<String>,
+        workstream: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.emit(ScreenEvent::Open {
+            screen,
+            project,
+            workstream,
+        });
+    }
+
+    /// The project dialog: `None` creates, `Some(id)` manages that project.
+    fn show_dialog(
+        &mut self,
+        managing: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (client, projects) = (self.client.clone(), self.projects.clone());
+        let dialog = cx.new(|cx| ProjectDialog::new(client, projects, managing, window, cx));
+        let subscription = cx.subscribe(&dialog, |this, _, event: &DialogEvent, cx| match event {
+            DialogEvent::Close => {
+                this.dialog = None;
+                cx.notify();
+            }
+            DialogEvent::Changed => cx.emit(ScreenEvent::Refresh),
+            DialogEvent::Created(id) => {
+                this.dialog = None;
+                cx.emit(ScreenEvent::Refresh);
+                this.open_project(id.clone(), cx);
+            }
+        });
+        self.dialog = Some((dialog, subscription));
+        cx.notify();
+    }
+
+    /// Move the open project one tab left or right (`project.reorder`).
+    fn move_project(&mut self, id: String, direction: isize, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self.projects.iter().map(|p| p.id.clone()).collect();
+        let Some(next) = form::step(&ids, &ids, &id, direction) else {
+            return;
+        };
+        self.reorder.start();
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| {
+                Ok(run_command(
+                    &client,
+                    "project.reorder",
+                    form::reorder_payload(&next),
+                    "Could not reorder the projects.",
+                ))
+            },
+            |this, result, cx| {
+                this.reorder.busy = false;
+                match result {
+                    Ok(Ok(_)) => cx.emit(ScreenEvent::Refresh),
+                    Ok(Err(error)) => this.reorder.error = Some(error),
+                    Err(error) => this.reorder.error = Some(error.message()),
+                }
+            },
+        );
+        cx.notify();
+    }
+}
+
+impl Render for ProjectsScreen {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = match self.open.clone().and_then(|id| self.project(&id).cloned()) {
+            _ if !self.loaded => div()
+                .p(px(18.))
+                .child(empty("Loading projects…"))
+                .into_any_element(),
+            Some(project) => self.render_detail(&project, window, cx),
+            None => self.render_overview(window, cx),
+        };
+        div()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("projects-screen")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .bg(color(theme().base.bg))
+                    .child(div().flex_none().child(page)),
+            )
+            .children(self.dialog.as_ref().map(|(dialog, _)| dialog.clone()))
+    }
+}
+
+/* -------------------------------------------------------------------- */
+/* Shared layout                                                         */
+/* -------------------------------------------------------------------- */
+
+/// `.project-detail-panel`: a titled section of the project page.
+pub fn panel(
+    title: impl Into<SharedString>,
+    count: Option<usize>,
+    trailing: Vec<AnyElement>,
+) -> gpui::Div {
+    let base = theme().base;
+    div()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .px(px(13.))
+        .py(px(12.))
+        .rounded(px(9.))
+        .border_1()
+        .border_color(color(base.line_soft))
+        .bg(color(base.panel))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .min_h(px(22.))
+                .text_size(text::control())
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color(base.dim))
+                .child(title.into())
+                .children(count.map(Count::new))
+                .child(div().flex_1())
+                .children(trailing),
+        )
+}
+
+/// `.project-detail-empty`: a dashed note inside a panel.
+pub fn empty(text_: impl Into<SharedString>) -> gpui::Div {
+    let base = theme().base;
+    div()
+        .p(px(12.))
+        .rounded(px(7.))
+        .border_1()
+        .border_dashed()
+        .border_color(color(base.line_soft))
+        .text_size(text::control())
+        .line_height(px(18.))
+        .text_color(color(base.faint))
+        .child(text_.into())
+}
+
+/// Body copy in a note panel.
+pub fn prose(text_: impl Into<SharedString>) -> gpui::Div {
+    div()
+        .text_size(text::control())
+        .line_height(px(18.))
+        .text_color(color(theme().base.dim))
+        .child(text_.into())
+}
+
+/// `.project-detail-columns`: a wide panel row, then two columns.
+pub fn columns(wide: Vec<AnyElement>, pair: Vec<AnyElement>) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .children(wide)
+        .when(!pair.is_empty(), |el| {
+            el.child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .children(pair.into_iter().map(|p| div().flex_1().min_w_0().child(p))),
+            )
+        })
+}
