@@ -316,7 +316,8 @@ pub fn project_tasks<'a>(tasks: &'a [ProjectTask], project_id: &str) -> Vec<&'a 
         .collect();
     rows.sort_by(|a, b| {
         a.sort_order
-            .cmp(&b.sort_order)
+            .partial_cmp(&b.sort_order)
+            .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| a.created_at.cmp(&b.created_at))
     });
     rows
@@ -603,10 +604,10 @@ mod tests {
             .collect();
         assert_eq!(ids, ["c", "a"]);
 
-        let task = |id: &str, order: i64, created: &str| ProjectTask {
+        let task = |id: &str, order: i32, created: &str| ProjectTask {
             id: id.into(),
             project_id: "p".into(),
-            sort_order: order,
+            sort_order: order.into(),
             created_at: created.into(),
             ..Default::default()
         };
