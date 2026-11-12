@@ -17,27 +17,23 @@ use std::rc::Rc;
 /// Opens an http(s) link the user clicked. Only openable links reach it.
 pub type LinkHandler = Rc<dyn Fn(&str, &mut App)>;
 
-/// Text past this many characters is cut, like the web's long-message guard.
-pub const MAX_CHARS: usize = 6000;
-
 /// The blocks of `text`, for a flex column the caller styles. `id` keeps the
 /// element ids of clickable text unique across messages.
+///
+/// Messages are laid out in full: a transcript the native app shows is the
+/// complete transcript, not a preview that points at the web for the rest.
 pub fn render(text: &str, id: &str, on_link: &LinkHandler) -> Vec<AnyElement> {
-    let text = clipped(text, MAX_CHARS);
     let mut counter = 0;
-    markdown::parse(&text)
+    document(text)
         .iter()
         .map(|block| render_block(block, id, on_link, &mut counter))
         .collect()
 }
 
-fn clipped(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_owned();
-    }
-    let mut cut: String = text.chars().take(max).collect();
-    cut.push_str("\n\n*… (open in web for the full message)*");
-    cut
+/// The blocks a message is built from. Kept as its own step so the transcript
+/// rule — no character cap, no truncation marker — is covered by a test.
+fn document(text: &str) -> Vec<Block> {
+    markdown::parse(text)
 }
 
 fn render_block(block: &Block, id: &str, on_link: &LinkHandler, counter: &mut usize) -> AnyElement {
@@ -283,4 +279,60 @@ fn rich(spans: &[Span], id: &str, on_link: &LinkHandler, counter: &mut usize) ->
             }
         })
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Concatenated text of every block, so a test can assert what the
+    /// transcript lays out.
+    fn text(blocks: &[Block]) -> String {
+        fn walk(block: &Block, out: &mut String) {
+            match block {
+                Block::Heading { spans, .. } | Block::Paragraph(spans) => {
+                    out.push_str(&markdown::plain(spans));
+                }
+                Block::Code { text, .. } => out.push_str(text),
+                Block::Quote(blocks) => {
+                    for block in blocks {
+                        walk(block, out);
+                    }
+                }
+                Block::List { items, .. } => {
+                    for item in items {
+                        for block in item {
+                            walk(block, out);
+                        }
+                    }
+                }
+                Block::Table { header, rows, .. } => {
+                    for cell in header {
+                        out.push_str(&markdown::plain(cell));
+                    }
+                    for row in rows {
+                        for cell in row {
+                            out.push_str(&markdown::plain(cell));
+                        }
+                    }
+                }
+                Block::Rule => {}
+            }
+        }
+        let mut out = String::new();
+        for block in blocks {
+            walk(block, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn a_long_message_lays_out_in_full() {
+        // Longer than the 6,000-character preview the transcript used to cut
+        // at, with a tail that must survive to the last block.
+        let body = format!("{}\n\nfinal line", "a".repeat(12_000));
+        let shown = text(&document(&body));
+        assert!(shown.ends_with("final line"));
+        assert!(!shown.contains("full message"));
+    }
 }
