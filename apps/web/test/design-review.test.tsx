@@ -251,6 +251,33 @@ test("Design shows the editor conversation beside a persistent four-design canva
   }
 });
 
+test("a failed run's long error is collapsed in the banner and not repeated in the conversation", () => {
+  const before = store.getSnapshot();
+  try {
+    store.set({ designTab: "conversation" });
+    const details = Array.from({ length: 30 }, (_, index) => `- options[${index}].annotations should be a list, not an object`).join("\n");
+    const lastError = `Design review stopped before producing output: The design agent's output didn't match the expected format: 30 problems, e.g. options[0].annotations should be a list, not an object.\n\n${details}`;
+    const review = reviewFixture();
+    review.status = "blocked";
+    review.awaitingGate = null;
+    review.lastError = lastError;
+    review.conversation = [{
+      id: "error-turn_1", role: "system", kind: "error",
+      body: `The Directions run failed. ${lastError}`,
+      stage: "directions", versionId: null, createdAt: "2026-11-09T09:30:00Z",
+    }];
+    const html = renderToStaticMarkup(createElement(DesignReview, { reviewId: "review", initialReview: review }));
+    assert.equal((html.match(/30 problems/g) ?? []).length, 1, "the summary is shown once, in the banner");
+    assert.match(html, /role="alert"[^>]*><span class="error-text-block grow"><span class="error-text-headline">Design review stopped before producing output: The design agent&#x27;s output didn&#x27;t match/);
+    assert.match(html, /aria-expanded="false"[^>]*>Show details<\/button>/);
+    assert.doesNotMatch(html, /options\[29\]/, "the per-problem lines stay collapsed");
+    assert.match(html, />Try again with this model<\/button>/);
+    assert.match(html, /design-system-note-error[^>]*><span class="error-text-block"><span class="error-text-headline">The Directions run failed\.<\/span><\/span>/);
+  } finally {
+    store.set(before);
+  }
+});
+
 test("a legacy HTML spec row is summarized instead of dumping markup into the conversation", () => {
   const before = store.getSnapshot();
   try {

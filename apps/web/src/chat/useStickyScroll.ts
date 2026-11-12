@@ -44,21 +44,26 @@ export function useStickyScroll({
   resetKey,
   version,
   contentSize,
+  head = null,
 }: {
   active: boolean;
   resetKey: unknown;
   version: number;
   /** Any value that changes when rows are added or the newest row grows. */
   contentSize: unknown;
+  /** The oldest rendered row; revealing earlier rows changes it without a new page. */
+  head?: string | null;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
   const scrollToBottomRef = useRef(true);
-  const anchorRef = useRef<(ScrollAnchor & { node: HTMLDivElement; version: number }) | null>(null);
+  const anchorRef = useRef<(ScrollAnchor & { node: HTMLDivElement; version: number; head: string | null }) | null>(null);
+  const headRef = useRef(head);
+  headRef.current = head;
 
   const anchorBeforePrepend = useCallback(() => {
     const node = scrollRef.current;
-    if (node) anchorRef.current = { node, height: node.scrollHeight, top: node.scrollTop, version };
+    if (node) anchorRef.current = { node, height: node.scrollHeight, top: node.scrollTop, version, head: headRef.current };
   }, [version]);
 
   const cancelAnchor = useCallback(() => {
@@ -76,7 +81,7 @@ export function useStickyScroll({
     const node = scrollRef.current;
     if (!node || !active) return;
     const anchor = anchorRef.current;
-    if (anchor && anchor.node === node && anchor.version !== version) {
+    if (anchor && anchor.node === node && (anchor.version !== version || anchor.head !== head)) {
       node.scrollTop = anchoredScrollTop(anchor, node.scrollHeight);
       anchorRef.current = null;
       return;
@@ -85,7 +90,7 @@ export function useStickyScroll({
       node.scrollTop = node.scrollHeight;
       scrollToBottomRef.current = false;
     }
-  }, [version, contentSize, active, resetKey]);
+  }, [version, contentSize, active, resetKey, head]);
 
   /** Records whether the reader is pinned; true means older rows should load. */
   const trackScroll = (event: UIEvent<HTMLDivElement>): boolean => {

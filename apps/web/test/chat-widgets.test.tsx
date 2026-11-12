@@ -259,7 +259,7 @@ test("design widgets render from projected design entries alone", () => {
     /DESIGN AGENT · DIRECTIONS.*Two designs.*Open the design canvas/,
     /design-canvas-grid.*Calm design preview.*Choose<\/button>.*design-canvas-philosophy.*Choose<\/button>/,
     /design-system-note design-system-note-handoff" role="status"><span>G2 approved — o1\./,
-    /design-system-note design-system-note-error" role="alert"><span>The harness failed\./,
+    /design-system-note design-system-note-error" role="alert"><span class="error-text-block"><span class="error-text-headline">The harness failed\./,
   ];
   assert.equal(rendered.length, expected.length);
   rendered.forEach((markup, index) => assert.match(markup, expected[index]!, markup));
