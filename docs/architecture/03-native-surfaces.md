@@ -260,7 +260,7 @@ for a remote workbench origin) is described in `apps/tauri/README.md`.
     project page and its tab.
   - Sidebar head: the web's search box and "+ New task". The search box
     (and ⌘K, which toggles it, and File → Search…) opens the command
-    palette (`palette.rs`): New task, All Work, Projects overview, every
+    palette (`palette.rs`): New task, Capture a note, All Work, Projects overview, every
     project and every workstream, filtered as the web filters them; a
     workstream switches to Engineering on its project tab and selects it, a
     project sets the project tab (and opens its page on Projects). The web's

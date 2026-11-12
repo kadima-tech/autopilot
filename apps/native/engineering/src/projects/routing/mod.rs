@@ -78,12 +78,21 @@ pub struct RoutingPanel {
 impl EventEmitter<RoutingEvent> for RoutingPanel {}
 
 impl RoutingPanel {
-    pub fn new(client: ApiClient, project_id: String, project_name: String, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        client: ApiClient,
+        project_id: String,
+        project_name: String,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let policy_name = cx.new(|cx| TextInput::new("Policy name", cx));
-        let scope_account = cx.new(|cx| TextInput::new("Optional harness account (profile id)", cx));
+        let scope_account =
+            cx.new(|cx| TextInput::new("Optional harness account (profile id)", cx));
         let new_name = cx.new(|cx| TextInput::new("New policy name", cx));
         let sample_prompt = cx.new(|cx| {
-            let mut input = TextInput::new("Sample prompt, e.g. Refactor the checkout state machine", cx);
+            let mut input = TextInput::new(
+                "Sample prompt, e.g. Refactor the checkout state machine",
+                cx,
+            );
             input.set_text("Refactor the checkout state machine", cx);
             input
         });
@@ -190,8 +199,10 @@ impl RoutingPanel {
         self.connect_from = None;
         self.connect_target = None;
         self.connect_to = None;
-        self.policy_name.update(cx, |input, cx| input.set_text(name, cx));
-        self.scope_account.update(cx, |input, cx| input.set_text(account, cx));
+        self.policy_name
+            .update(cx, |input, cx| input.set_text(name, cx));
+        self.scope_account
+            .update(cx, |input, cx| input.set_text(account, cx));
     }
 
     fn kind(&self, id: &str) -> Option<&NodeKind> {
@@ -207,7 +218,13 @@ impl RoutingPanel {
         self.dry_run = None;
     }
 
-    fn set_config(&mut self, node_id: &str, key: &str, value: serde_json::Value, cx: &mut Context<Self>) {
+    fn set_config(
+        &mut self,
+        node_id: &str,
+        key: &str,
+        value: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(policy) = self.draft.as_mut() {
             if let Some(node) = policy.node_mut(node_id) {
                 if value.is_null() {
@@ -275,7 +292,8 @@ impl RoutingPanel {
                 .map(|node| node.id.clone()),
             self.input_id(self.connect_to),
         ) else {
-            self.status.error = Some("Choose an output, a target and an input to connect.".to_owned());
+            self.status.error =
+                Some("Choose an output, a target and an input to connect.".to_owned());
             cx.notify();
             return;
         };
@@ -338,7 +356,10 @@ impl RoutingPanel {
                             *row = saved.clone();
                         }
                         this.draft = Some(saved);
-                        this.status.note = Some("Policy saved. New work uses it; running work keeps its model.".to_owned());
+                        this.status.note = Some(
+                            "Policy saved. New work uses it; running work keeps its model."
+                                .to_owned(),
+                        );
                         this.reset_reports();
                     }
                     Ok(Err(error)) => this.status.error = Some(error.message()),
@@ -370,7 +391,10 @@ impl RoutingPanel {
                         this.policies.push(policy.clone());
                         this.new_name.update(cx, |input, cx| input.clear(cx));
                         this.adopt(policy, cx);
-                        this.status.note = Some("Policy created. Connect a model target or fallback, then save.".to_owned());
+                        this.status.note = Some(
+                            "Policy created. Connect a model target or fallback, then save."
+                                .to_owned(),
+                        );
                     }
                     Ok(Err(error)) => this.status.error = Some(error.message()),
                     Err(error) => this.status.error = Some(error.message()),
@@ -475,7 +499,8 @@ impl RoutingPanel {
                             warnings: report.warnings.clone(),
                         });
                         this.dry_run = Some(report);
-                        this.status.note = Some("Dry run finished; the path below is the whole route.".to_owned());
+                        this.status.note =
+                            Some("Dry run finished; the path below is the whole route.".to_owned());
                     }
                     Ok(Err(error)) => this.status.error = Some(error.message()),
                     Err(error) => this.status.error = Some(error.message()),
@@ -645,10 +670,11 @@ impl RoutingPanel {
                 }
             })
             .collect();
-        let selected = self
-            .draft
-            .as_ref()
-            .and_then(|draft| self.policies.iter().position(|policy| policy.id == draft.id));
+        let selected = self.draft.as_ref().and_then(|draft| {
+            self.policies
+                .iter()
+                .position(|policy| policy.id == draft.id)
+        });
         let busy = self.status.busy;
         let mode = if self.mode == EditMode::Canvas { 0 } else { 1 };
         let policy_select = Select::new("routing-policy-select")
@@ -665,7 +691,11 @@ impl RoutingPanel {
             .items(["Canvas", "Ordered form"])
             .selected(mode)
             .on_select(cx.listener(|this, ix: &usize, _, cx| {
-                this.mode = if *ix == 0 { EditMode::Canvas } else { EditMode::Form };
+                this.mode = if *ix == 0 {
+                    EditMode::Canvas
+                } else {
+                    EditMode::Form
+                };
                 cx.notify();
             }));
         let draft = self.draft.is_some();
@@ -768,11 +798,16 @@ impl RoutingPanel {
                     .items(["Automatic", "Specific policy"])
                     .selected(mode)
                     .on_select(cx.listener(|this, ix: &usize, _, cx| {
-                        this.selection.mode = if *ix == 0 { "automatic".to_owned() } else { "policy".to_owned() };
+                        this.selection.mode = if *ix == 0 {
+                            "automatic".to_owned()
+                        } else {
+                            "policy".to_owned()
+                        };
                         if this.selection.mode == "automatic" {
                             this.selection.policy_id = None;
                         } else if this.selection.policy_id.is_none() {
-                            this.selection.policy_id = this.policies.first().map(|policy| policy.id.clone());
+                            this.selection.policy_id =
+                                this.policies.first().map(|policy| policy.id.clone());
                         }
                         cx.notify();
                     })),
@@ -880,7 +915,9 @@ impl RoutingPanel {
                             .text_color(color(base.text))
                             .child(chosen),
                     )
-                    .when(report.unverified, |el| el.child(hint_text("unverified: no live list"))),
+                    .when(report.unverified, |el| {
+                        el.child(hint_text("unverified: no live list"))
+                    }),
             );
             if !report.ok {
                 for error in &report.errors {
@@ -903,7 +940,15 @@ impl RoutingPanel {
                         .border_1()
                         .border_color(color(base.line_soft))
                         .bg(color(base.panel_2))
-                        .child(hint_text(format!("#{}", report.path.iter().position(|candidate| candidate.node_id == step.node_id).unwrap_or(0) + 1)))
+                        .child(hint_text(format!(
+                            "#{}",
+                            report
+                                .path
+                                .iter()
+                                .position(|candidate| candidate.node_id == step.node_id)
+                                .unwrap_or(0)
+                                + 1
+                        )))
                         .child(
                             div()
                                 .text_size(text::control())
@@ -911,7 +956,12 @@ impl RoutingPanel {
                                 .child(step.label.clone()),
                         )
                         .child(hint_text(format!("→ {outcome}")))
-                        .child(div().flex_1().min_w_0().child(hint_text(step.detail.clone()))),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(hint_text(step.detail.clone())),
+                        ),
                 );
             }
             let skipped: Vec<String> = report
@@ -921,7 +971,10 @@ impl RoutingPanel {
                 .map(|node| node.label.clone())
                 .collect();
             if !skipped.is_empty() {
-                section = section.child(hint_text(format!("Not on this path: {}", skipped.join(", "))));
+                section = section.child(hint_text(format!(
+                    "Not on this path: {}",
+                    skipped.join(", ")
+                )));
             }
         }
         section.into_any_element()

@@ -14,6 +14,7 @@ pub const PALETTE_LIMIT: usize = 12;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaletteTarget {
     NewTask,
+    CaptureNote,
     AllWork,
     ProjectsOverview,
     Project(String),
@@ -29,8 +30,7 @@ pub struct PaletteItem {
     pub target: PaletteTarget,
 }
 
-/// Every item the palette can offer, in the web's order. The web's "Capture
-/// a note" action is left out until the native app has quick capture.
+/// Every item the palette can offer, in the web's order.
 pub fn palette_items(projects: &[Project], workstreams: &[Workstream]) -> Vec<PaletteItem> {
     let item = |id: String, label: &str, kind, target| PaletteItem {
         id,
@@ -44,6 +44,12 @@ pub fn palette_items(projects: &[Project], workstreams: &[Workstream]) -> Vec<Pa
             NEW_TASK,
             "Action",
             PaletteTarget::NewTask,
+        ),
+        item(
+            "capture-note".into(),
+            "Capture a note",
+            "Action",
+            PaletteTarget::CaptureNote,
         ),
         item(
             "all-work".into(),
@@ -132,6 +138,7 @@ mod tests {
             rows,
             [
                 ("New task", "Action"),
+                ("Capture a note", "Action"),
                 ("All Work", "Project"),
                 ("Projects overview", "View"),
                 ("Autopilot", "Project"),
@@ -139,7 +146,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            items[4].target,
+            items[5].target,
             PaletteTarget::Workstream {
                 id: "w1".into(),
                 project_id: "p1".into()

@@ -93,6 +93,7 @@ impl EngineeringView {
     fn run_palette(&mut self, target: PaletteTarget, window: &mut Window, cx: &mut Context<Self>) {
         match target {
             PaletteTarget::NewTask => self.open_new_task(window, cx),
+            PaletteTarget::CaptureNote => self.open_capture(window, cx),
             PaletteTarget::AllWork => {
                 self.set_scope(ProjectScope::All, cx);
                 self.navigate(Screen::Engineering, cx);

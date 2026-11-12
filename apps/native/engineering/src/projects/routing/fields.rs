@@ -90,7 +90,8 @@ pub(super) fn write_text_field(node: &mut Node, field: &ConfigField, raw: &str) 
                     return;
                 }
             }
-            node.config.insert(field.key.clone(), Value::String(raw.to_owned()));
+            node.config
+                .insert(field.key.clone(), Value::String(raw.to_owned()));
         }
         "models" => {
             // The single-model field is a picker; only write its stored value if
@@ -100,14 +101,19 @@ pub(super) fn write_text_field(node: &mut Node, field: &ConfigField, raw: &str) 
             if raw.is_empty() {
                 node.config.remove(&field.key);
             } else {
-                node.config.insert(field.key.clone(), Value::String(raw.to_owned()));
+                node.config
+                    .insert(field.key.clone(), Value::String(raw.to_owned()));
             }
         }
     }
 }
 
 impl RoutingPanel {
-    pub(super) fn render_config_fields(&mut self, node: &Node, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn render_config_fields(
+        &mut self,
+        node: &Node,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let Some(kind) = self.kind(&node.kind).cloned() else {
             return div();
         };
@@ -118,7 +124,12 @@ impl RoutingPanel {
         body
     }
 
-    fn config_control(&mut self, node: &Node, field: &ConfigField, cx: &mut Context<Self>) -> gpui::Div {
+    fn config_control(
+        &mut self,
+        node: &Node,
+        field: &ConfigField,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let node_id = node.id.clone();
         let key = field.key.clone();
         let field = field.clone();
@@ -140,8 +151,16 @@ impl RoutingPanel {
                     .into_any_element()
             }
             "select" => {
-                let values: Vec<String> = field.options.iter().map(|option| option.value.clone()).collect();
-                let labels: Vec<String> = field.options.iter().map(|option| option.label.clone()).collect();
+                let values: Vec<String> = field
+                    .options
+                    .iter()
+                    .map(|option| option.value.clone())
+                    .collect();
+                let labels: Vec<String> = field
+                    .options
+                    .iter()
+                    .map(|option| option.label.clone())
+                    .collect();
                 let selected = values.iter().position(|value| *value == current);
                 let (id, key) = (node_id.clone(), key.clone());
                 Select::new(SharedString::from(format!("routing-select-{}-{}", id, key)))
@@ -172,11 +191,19 @@ impl RoutingPanel {
                 for (ix, option) in field.options.iter().enumerate() {
                     let checked = chosen.iter().any(|value| value == &option.value);
                     let (id, key, value) = (node_id.clone(), key.clone(), option.value.clone());
-                    let options = field.options.iter().map(|option| option.value.clone()).collect::<Vec<_>>();
+                    let options = field
+                        .options
+                        .iter()
+                        .map(|option| option.value.clone())
+                        .collect::<Vec<_>>();
                     rows = rows.child(
-                        Checkbox::new((SharedString::from(format!("routing-multi-{}", id)), ix), option.label.clone())
-                            .checked(checked)
-                            .on_toggle(cx.listener(move |this, on: &bool, _, cx| {
+                        Checkbox::new(
+                            (SharedString::from(format!("routing-multi-{}", id)), ix),
+                            option.label.clone(),
+                        )
+                        .checked(checked)
+                        .on_toggle(cx.listener(
+                            move |this, on: &bool, _, cx| {
                                 let mut next = this.config_list(&id, &key);
                                 if *on {
                                     if !next.contains(&value) {
@@ -191,7 +218,8 @@ impl RoutingPanel {
                                     .map(|option| Value::String(option.clone()))
                                     .collect();
                                 this.set_config(&id, &key, Value::Array(ordered), cx);
-                            })),
+                            },
+                        )),
                     );
                 }
                 rows.into_any_element()
@@ -203,7 +231,10 @@ impl RoutingPanel {
             "models" => {
                 let mut options = model_options(&self.catalog, None);
                 if !current.is_empty() && !options.iter().any(|(value, _)| value == &current) {
-                    options.insert(0, (current.clone(), format!("{current} (not in live catalog)")));
+                    options.insert(
+                        0,
+                        (current.clone(), format!("{current} (not in live catalog)")),
+                    );
                 }
                 let values: Vec<String> = options.iter().map(|(value, _)| value.clone()).collect();
                 let labels: Vec<String> = options.into_iter().map(|(_, label)| label).collect();

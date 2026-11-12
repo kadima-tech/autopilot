@@ -93,7 +93,10 @@ fn summary(node: &Node, kind: Option<&NodeKind>) -> String {
                 .and_then(|value| value.as_array())
                 .map(|values| values.len())
                 .unwrap_or(0);
-            format!("{eligible} eligible model{}", if eligible == 1 { "" } else { "s" })
+            format!(
+                "{eligible} eligible model{}",
+                if eligible == 1 { "" } else { "s" }
+            )
         }
         "model.fallback" => node
             .config
@@ -131,13 +134,18 @@ impl RoutingPanel {
     fn edge_geometry(policy: &Policy, kinds: &[NodeKind]) -> Vec<(f64, f64, f64, f64, String)> {
         let mut out = Vec::new();
         for edge in &policy.edges {
-            let (Some(from), Some(to)) = (policy.node(&edge.from_node), policy.node(&edge.to_node)) else {
+            let (Some(from), Some(to)) = (policy.node(&edge.from_node), policy.node(&edge.to_node))
+            else {
                 continue;
             };
             let from_kind = kinds.iter().find(|kind| kind.id == from.kind);
             let to_kind = kinds.iter().find(|kind| kind.id == to.kind);
             let from_index = from_kind
-                .and_then(|kind| kind.outputs.iter().position(|port| port.id == edge.from_port))
+                .and_then(|kind| {
+                    kind.outputs
+                        .iter()
+                        .position(|port| port.id == edge.from_port)
+                })
                 .unwrap_or(0);
             let to_index = to_kind
                 .and_then(|kind| kind.inputs.iter().position(|port| port.id == edge.to_port))
@@ -145,9 +153,11 @@ impl RoutingPanel {
             let from_count = from_kind.map(|kind| kind.outputs.len().max(1)).unwrap_or(1);
             let to_count = to_kind.map(|kind| kind.inputs.len().max(1)).unwrap_or(1);
             let x1 = from.position.x + NODE_W;
-            let y1 = from.position.y + node_height(from) * ((from_index + 1) as f64) / ((from_count + 1) as f64);
+            let y1 = from.position.y
+                + node_height(from) * ((from_index + 1) as f64) / ((from_count + 1) as f64);
             let x2 = to.position.x;
-            let y2 = to.position.y + node_height(to) * ((to_index + 1) as f64) / ((to_count + 1) as f64);
+            let y2 =
+                to.position.y + node_height(to) * ((to_index + 1) as f64) / ((to_count + 1) as f64);
             let label = from_kind
                 .and_then(|kind| kind.outputs.iter().find(|port| port.id == edge.from_port))
                 .map(|port| port.label.clone())
@@ -178,7 +188,9 @@ impl RoutingPanel {
             })
             .collect();
 
-        let pan_hint = hint_text("Drag a step to move it · click to inspect · keyboard controls in the inspector.");
+        let pan_hint = hint_text(
+            "Drag a step to move it · click to inspect · keyboard controls in the inspector.",
+        );
 
         /* Toolbar ------------------------------------------------------ */
         let kind_labels: Vec<String> = kinds.iter().map(|kind| kind.label.clone()).collect();
@@ -192,51 +204,46 @@ impl RoutingPanel {
                     this.add_node(kind, cx);
                 }
             }));
-        let toolbar = div()
-            .flex()
-            .items_center()
-            .flex_wrap()
-            .gap(px(5.))
-            .child(div().w(px(170.)).child(kind_select))
-            .child(
-                Button::new("routing-zoom-out", "−")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+        let toolbar =
+            div()
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap(px(5.))
+                .child(div().w(px(170.)).child(kind_select))
+                .child(Button::new("routing-zoom-out", "−").on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
                         let zoom = this.zoom - 0.1;
                         this.zoom_to(zoom, cx)
-                    })),
-            )
-            .child(hint_text(format!("{}%", (zoom * 100.0).round() as i32)))
-            .child(
-                Button::new("routing-zoom-in", "+")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    },
+                )))
+                .child(hint_text(format!("{}%", (zoom * 100.0).round() as i32)))
+                .child(Button::new("routing-zoom-in", "+").on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
                         let zoom = this.zoom + 0.1;
                         this.zoom_to(zoom, cx)
-                    })),
-            )
-            .child(
-                Button::new("routing-fit", "Fit")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.fit(cx))),
-            )
-            .child(div().w(px(1.)).h(px(18.)).bg(color(base.line_soft)))
-            .child(hint_text("Pan"))
-            .child(
-                Button::new("routing-pan-left", "←")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.pan_by(60.0, 0.0, cx))),
-            )
-            .child(
-                Button::new("routing-pan-up", "↑")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.pan_by(0.0, 60.0, cx))),
-            )
-            .child(
-                Button::new("routing-pan-down", "↓")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.pan_by(0.0, -60.0, cx))),
-            )
-            .child(
-                Button::new("routing-pan-right", "→")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.pan_by(-60.0, 0.0, cx))),
-            )
-            .child(div().flex_1())
-            .child(pan_hint);
+                    },
+                )))
+                .child(
+                    Button::new("routing-fit", "Fit")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.fit(cx))),
+                )
+                .child(div().w(px(1.)).h(px(18.)).bg(color(base.line_soft)))
+                .child(hint_text("Pan"))
+                .child(Button::new("routing-pan-left", "←").on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.pan_by(60.0, 0.0, cx)),
+                ))
+                .child(Button::new("routing-pan-up", "↑").on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.pan_by(0.0, 60.0, cx)),
+                ))
+                .child(Button::new("routing-pan-down", "↓").on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.pan_by(0.0, -60.0, cx)),
+                ))
+                .child(Button::new("routing-pan-right", "→").on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.pan_by(-60.0, 0.0, cx)),
+                ))
+                .child(div().flex_1())
+                .child(pan_hint);
 
         /* Edges -------------------------------------------------------- */
         let paint_edges = edges.clone();
@@ -337,63 +344,74 @@ impl RoutingPanel {
             let width = NODE_W * zoom;
             let height = node_height(node) * zoom;
             let label = node.label.clone();
-            let kind_label = kind.map(|kind| kind.label.clone()).unwrap_or_else(|| node.kind.clone());
+            let kind_label = kind
+                .map(|kind| kind.label.clone())
+                .unwrap_or_else(|| node.kind.clone());
             let summary = summary(node, kind);
             let id = node.id.clone();
             let drag_id = id.clone();
             let offset_x = NODE_W / 2.0;
             let offset_y = 24.0;
-            let mut card = div()
-                .id(SharedString::from(format!("routing-node-{}", id)))
-                .absolute()
-                .left(px(left as f32))
-                .top(px(top as f32))
-                .w(px(width as f32))
-                .min_h(px(height as f32))
-                .flex()
-                .flex_col()
-                .gap(px((3.0 * zoom) as f32))
-                .px(px((9.0 * zoom) as f32))
-                .py(px((8.0 * zoom) as f32))
-                .rounded(px((8.0 * zoom) as f32))
-                .border_1()
-                .border_color(color(if is_selected { base.accent } else { base.line }))
-                .bg(color(if is_selected { base.panel_3 } else { base.panel_2 }))
-                .cursor_move()
-                .hover(move |el| el.border_color(color(base.accent_dim)))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.select_node(id.clone(), cx)
-                }))
-                .on_drag(
-                    NodeDrag {
-                        node_id: drag_id,
-                        offset_x,
-                        offset_y,
-                    },
-                    |drag, _, _, cx| cx.new(|_| drag.clone()),
-                )
-                .child(
-                    div()
-                        .text_size(px((12.0 * zoom) as f32))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color(base.text))
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .text_size(px((9.5 * zoom) as f32))
-                        .text_color(color(base.faint))
-                        .child(kind_label.to_uppercase()),
-                )
-                .child(
-                    div()
-                        .text_size(px((10.5 * zoom) as f32))
-                        .line_height(px((14.0 * zoom) as f32))
-                        .text_color(color(base.dim))
-                        .child(summary),
-                );
+            let mut card =
+                div()
+                    .id(SharedString::from(format!("routing-node-{}", id)))
+                    .absolute()
+                    .left(px(left as f32))
+                    .top(px(top as f32))
+                    .w(px(width as f32))
+                    .min_h(px(height as f32))
+                    .flex()
+                    .flex_col()
+                    .gap(px((3.0 * zoom) as f32))
+                    .px(px((9.0 * zoom) as f32))
+                    .py(px((8.0 * zoom) as f32))
+                    .rounded(px((8.0 * zoom) as f32))
+                    .border_1()
+                    .border_color(color(if is_selected { base.accent } else { base.line }))
+                    .bg(color(if is_selected {
+                        base.panel_3
+                    } else {
+                        base.panel_2
+                    }))
+                    .cursor_move()
+                    .hover(move |el| el.border_color(color(base.accent_dim)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.select_node(id.clone(), cx)
+                    }))
+                    .on_drag(
+                        NodeDrag {
+                            node_id: drag_id,
+                            offset_x,
+                            offset_y,
+                        },
+                        |drag, _, _, cx| cx.new(|_| drag.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px((12.0 * zoom) as f32))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color(base.text))
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .text_size(px((9.5 * zoom) as f32))
+                            .text_color(color(base.faint))
+                            .child(kind_label.to_uppercase()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px((10.5 * zoom) as f32))
+                            .line_height(px((14.0 * zoom) as f32))
+                            .text_color(color(base.dim))
+                            .child(summary),
+                    );
             if let Some(kind) = kind {
-                let mut ports = div().flex().flex_col().gap(px((1.0 * zoom) as f32)).pt(px((2.0 * zoom) as f32));
+                let mut ports = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px((1.0 * zoom) as f32))
+                    .pt(px((2.0 * zoom) as f32));
                 for port in &kind.outputs {
                     ports = ports.child(
                         div()

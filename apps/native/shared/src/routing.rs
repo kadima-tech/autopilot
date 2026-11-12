@@ -547,23 +547,28 @@ impl CatalogEntry {
 }
 
 /// Qualified `adapter/model` values with a readable label, for a model picker.
-pub fn model_options(catalog: &[CatalogEntry], allowed: Option<&[String]>) -> Vec<(String, String)> {
+pub fn model_options(
+    catalog: &[CatalogEntry],
+    allowed: Option<&[String]>,
+) -> Vec<(String, String)> {
     let mut options = Vec::new();
     for entry in catalog {
         if !entry.usable() {
             continue;
         }
         if let Some(allowed) = allowed {
-            if entry.adapter != "scripted" && !allowed.iter().any(|adapter| adapter == &entry.adapter) {
+            if entry.adapter != "scripted"
+                && !allowed.iter().any(|adapter| adapter == &entry.adapter)
+            {
                 continue;
             }
         }
         for model in &entry.models {
-            let label = model
-                .label
-                .clone()
-                .unwrap_or_else(|| model.id.clone());
-            options.push((format!("{}/{}", entry.adapter, model.id), format!("{} · {}", entry.adapter, label)));
+            let label = model.label.clone().unwrap_or_else(|| model.id.clone());
+            options.push((
+                format!("{}/{}", entry.adapter, model.id),
+                format!("{} · {}", entry.adapter, label),
+            ));
         }
     }
     options
@@ -680,7 +685,9 @@ mod tests {
         let mut policy = Policy::default();
         let input = policy.add_node(&kinds[0]);
         let condition = policy.add_node(&kinds[1]);
-        policy.connect(&kinds, &input, "next", &condition, "in").unwrap();
+        policy
+            .connect(&kinds, &input, "next", &condition, "in")
+            .unwrap();
         policy
     }
 
@@ -701,7 +708,14 @@ mod tests {
         policy.remove_node(&target);
         assert!(policy.node(&target).is_none());
         assert!(policy.edges.iter().all(|edge| edge.to_node != target));
-        assert_eq!(policy.edges.iter().filter(|edge| edge.from_node == condition).count(), 1);
+        assert_eq!(
+            policy
+                .edges
+                .iter()
+                .filter(|edge| edge.from_node == condition)
+                .count(),
+            1
+        );
         let _ = edge;
     }
 
@@ -716,11 +730,16 @@ mod tests {
         let mismatch = policy.connect(&kinds, &condition, "no-match", &target, "in");
         assert!(mismatch.is_err());
         let ok = policy.connect(&kinds, "input.context", "next", &target, "in");
-        assert!(ok.is_err(), "the input's single output is already connected");
+        assert!(
+            ok.is_err(),
+            "the input's single output is already connected"
+        );
         policy
             .connect(&kinds, &condition, "match", &selector, "in")
             .unwrap();
-        let dup = policy.connect(&kinds, &selector, "selected", &target, "in").unwrap();
+        let dup = policy
+            .connect(&kinds, &selector, "selected", &target, "in")
+            .unwrap();
         let again = policy.connect(&kinds, &condition, "match", &input, "next");
         assert!(again.is_err(), "{dup}");
     }
@@ -735,7 +754,14 @@ mod tests {
             .iter()
             .map(|node| node.id.clone())
             .collect();
-        assert_eq!(order, vec![policy.nodes[0].id.clone(), policy.nodes[1].id.clone(), orphan]);
+        assert_eq!(
+            order,
+            vec![
+                policy.nodes[0].id.clone(),
+                policy.nodes[1].id.clone(),
+                orphan
+            ]
+        );
     }
 
     #[test]

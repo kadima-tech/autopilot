@@ -1065,8 +1065,12 @@ impl ApiClient {
             selection: Option<routing::Selection>,
         }
         let path = format!("/api/routing/policies?projectId={}", encode(project_id));
-        self.get_json::<Body>(&path)
-            .map(|body| (body.policies, body.selection.unwrap_or_else(routing::Selection::automatic)))
+        self.get_json::<Body>(&path).map(|body| {
+            (
+                body.policies,
+                body.selection.unwrap_or_else(routing::Selection::automatic),
+            )
+        })
     }
 
     pub fn routing_policy(&self, id: &str) -> ApiResult<routing::Policy> {
@@ -1081,7 +1085,11 @@ impl ApiClient {
             .ok_or_else(|| ApiError::Decode("the policy response had no policy".to_owned()))
     }
 
-    pub fn create_routing_policy(&self, project_id: &str, name: &str) -> ApiResult<routing::Policy> {
+    pub fn create_routing_policy(
+        &self,
+        project_id: &str,
+        name: &str,
+    ) -> ApiResult<routing::Policy> {
         let body = serde_json::json!({ "projectId": project_id, "policy": { "name": name } });
         let value = self.send_json("POST", "/api/routing/policies", body)?;
         serde_json::from_value(
@@ -1153,12 +1161,9 @@ impl ApiClient {
     ) -> ApiResult<routing::Selection> {
         let body = serde_json::json!({ "projectId": project_id, "selection": selection });
         let value = self.send_json("PUT", "/api/routing/selection", body)?;
-        serde_json::from_value(
-            value
-                .get("selection")
-                .cloned()
-                .ok_or_else(|| ApiError::Decode("the selection response had no selection".to_owned()))?,
-        )
+        serde_json::from_value(value.get("selection").cloned().ok_or_else(|| {
+            ApiError::Decode("the selection response had no selection".to_owned())
+        })?)
         .map_err(|error| ApiError::Decode(error.to_string()))
     }
 }

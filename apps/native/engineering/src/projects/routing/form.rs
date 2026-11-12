@@ -48,10 +48,13 @@ impl RoutingPanel {
                         .map(|kind| kind.label.clone())
                         .unwrap_or_else(|| node.kind.clone());
                     body = body.child(
-                        Button::new(SharedString::from(format!("routing-pick-{}", id)), format!("{} · {}", node.label, kind))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.select_node(id.clone(), cx)
-                            })),
+                        Button::new(
+                            SharedString::from(format!("routing-pick-{}", id)),
+                            format!("{} · {}", node.label, kind),
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| this.select_node(id.clone(), cx),
+                        )),
                     );
                 }
             }
@@ -121,14 +124,16 @@ impl RoutingPanel {
                             (SharedString::from("routing-apply-label"), 0usize),
                             "Apply label",
                         )
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            let label = this
-                                .inputs
-                                .get(&format!("{}:__label", label_id))
-                                .map(|input| input.read(cx).text().to_owned())
-                                .unwrap_or_default();
-                            this.set_node_label(&label_id, label, cx);
-                        })),
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| {
+                                let label = this
+                                    .inputs
+                                    .get(&format!("{}:__label", label_id))
+                                    .map(|input| input.read(cx).text().to_owned())
+                                    .unwrap_or_default();
+                                this.set_node_label(&label_id, label, cx);
+                            },
+                        )),
                     ),
             )
             .child(configs)
@@ -143,10 +148,12 @@ impl RoutingPanel {
                             "Apply config",
                         )
                         .primary()
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.apply_node_config(&apply_id, cx);
-                            cx.notify();
-                        })),
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| {
+                                this.apply_node_config(&apply_id, cx);
+                                cx.notify();
+                            },
+                        )),
                     )
                     .child(hint_text("Writes the fields into this step of the draft.")),
             )
@@ -169,10 +176,11 @@ impl RoutingPanel {
                             })),
                     )
                     .child(
-                        Button::new((SharedString::from("routing-move-up"), 0usize), "↑")
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        Button::new((SharedString::from("routing-move-up"), 0usize), "↑").on_click(
+                            cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.move_step(&up_id, 0.0, -30.0, cx)
-                            })),
+                            }),
+                        ),
                     )
                     .child(
                         Button::new((SharedString::from("routing-move-down"), 0usize), "↓")
@@ -182,20 +190,27 @@ impl RoutingPanel {
                     )
                     .child(div().flex_1())
                     .child(
-                        Button::new((SharedString::from("routing-remove-node"), 0usize), "Remove step")
-                            .danger()
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        Button::new(
+                            (SharedString::from("routing-remove-node"), 0usize),
+                            "Remove step",
+                        )
+                        .danger()
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| {
                                 if let Some(policy) = this.draft.as_mut() {
                                     policy.remove_node(&remove_id);
                                 }
                                 this.selected_node = None;
                                 this.reset_reports();
                                 cx.notify();
-                            })),
+                            },
+                        )),
                     ),
             );
         if self.connect_target.is_some() {
-            card = card.child(hint_text("Connection controls are below the policy connections."));
+            card = card.child(hint_text(
+                "Connection controls are below the policy connections.",
+            ));
         }
         card.into_any_element()
     }
@@ -219,8 +234,12 @@ impl RoutingPanel {
             any = true;
             let from = policy.node(&edge.from_node);
             let to = policy.node(&edge.to_node);
-            let from_label = from.map(|node| node.label.clone()).unwrap_or_else(|| edge.from_node.clone());
-            let to_label = to.map(|node| node.label.clone()).unwrap_or_else(|| edge.to_node.clone());
+            let from_label = from
+                .map(|node| node.label.clone())
+                .unwrap_or_else(|| edge.from_node.clone());
+            let to_label = to
+                .map(|node| node.label.clone())
+                .unwrap_or_else(|| edge.to_node.clone());
             let from_port = from
                 .and_then(|node| self.kind(&node.kind))
                 .and_then(|kind| kind.outputs.iter().find(|port| port.id == edge.from_port))
@@ -294,10 +313,19 @@ impl RoutingPanel {
             return div().into_any_element();
         };
         if from_kind.outputs.is_empty() {
-            return hint_text("This step is a final model choice and has no outputs.").into_any_element();
+            return hint_text("This step is a final model choice and has no outputs.")
+                .into_any_element();
         }
-        let port_labels: Vec<String> = from_kind.outputs.iter().map(|port| port.label.clone()).collect();
-        let port_ids: Vec<String> = from_kind.outputs.iter().map(|port| port.id.clone()).collect();
+        let port_labels: Vec<String> = from_kind
+            .outputs
+            .iter()
+            .map(|port| port.label.clone())
+            .collect();
+        let port_ids: Vec<String> = from_kind
+            .outputs
+            .iter()
+            .map(|port| port.id.clone())
+            .collect();
         let target_nodes: Vec<(usize, String)> = policy
             .nodes
             .iter()
@@ -305,7 +333,10 @@ impl RoutingPanel {
             .filter(|(_, node)| node.id != from.id)
             .map(|(ix, node)| (ix, format!("{} · {}", node.label, node.kind)))
             .collect();
-        let target_labels: Vec<String> = target_nodes.iter().map(|(_, label)| label.clone()).collect();
+        let target_labels: Vec<String> = target_nodes
+            .iter()
+            .map(|(_, label)| label.clone())
+            .collect();
         let target_indices: Vec<usize> = target_nodes.iter().map(|(ix, _)| *ix).collect();
         let target_selected = self
             .connect_target
@@ -317,49 +348,59 @@ impl RoutingPanel {
             .map(|kind| kind.inputs.iter().map(|port| port.label.clone()).collect())
             .unwrap_or_default();
         let input_selected = self.connect_to;
-        let can_connect = self.connect_from.is_some() && self.connect_target.is_some() && self.connect_to.is_some();
+        let can_connect = self.connect_from.is_some()
+            && self.connect_target.is_some()
+            && self.connect_to.is_some();
         let mut row = div()
             .flex()
             .flex_col()
             .gap(px(4.))
-            .child(hint_text("Connect an output to another step's typed input."))
+            .child(hint_text(
+                "Connect an output to another step's typed input.",
+            ))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(4.))
-                    .child(div().w(px(110.)).child(
-                        Select::new("routing-connect-output")
-                            .options(port_labels)
-                            .selected(self.connect_from)
-                            .placeholder("Output")
-                            .on_select(cx.listener(|this, ix: &usize, _, cx| {
-                                this.connect_from = Some(*ix);
-                                cx.notify();
-                            })),
-                    ))
-                    .child(div().flex_1().min_w(px(120.)).child(
-                        Select::new("routing-connect-target")
-                            .options(target_labels)
-                            .selected(target_selected)
-                            .placeholder("Target step")
-                            .on_select(cx.listener(move |this, ix: &usize, _, cx| {
-                                this.connect_target = target_indices.get(*ix).copied();
-                                this.connect_to = None;
-                                cx.notify();
-                            })),
-                    ))
-                    .child(div().w(px(110.)).child(
-                        Select::new("routing-connect-input")
-                            .options(inputs)
-                            .selected(input_selected)
-                            .placeholder("Input")
-                            .disabled(self.connect_target.is_none())
-                            .on_select(cx.listener(|this, ix: &usize, _, cx| {
-                                this.connect_to = Some(*ix);
-                                cx.notify();
-                            })),
-                    ))
+                    .child(
+                        div().w(px(110.)).child(
+                            Select::new("routing-connect-output")
+                                .options(port_labels)
+                                .selected(self.connect_from)
+                                .placeholder("Output")
+                                .on_select(cx.listener(|this, ix: &usize, _, cx| {
+                                    this.connect_from = Some(*ix);
+                                    cx.notify();
+                                })),
+                        ),
+                    )
+                    .child(
+                        div().flex_1().min_w(px(120.)).child(
+                            Select::new("routing-connect-target")
+                                .options(target_labels)
+                                .selected(target_selected)
+                                .placeholder("Target step")
+                                .on_select(cx.listener(move |this, ix: &usize, _, cx| {
+                                    this.connect_target = target_indices.get(*ix).copied();
+                                    this.connect_to = None;
+                                    cx.notify();
+                                })),
+                        ),
+                    )
+                    .child(
+                        div().w(px(110.)).child(
+                            Select::new("routing-connect-input")
+                                .options(inputs)
+                                .selected(input_selected)
+                                .placeholder("Input")
+                                .disabled(self.connect_target.is_none())
+                                .on_select(cx.listener(|this, ix: &usize, _, cx| {
+                                    this.connect_to = Some(*ix);
+                                    cx.notify();
+                                })),
+                        ),
+                    )
                     .child(
                         Button::new("routing-connect", "Connect")
                             .primary()
@@ -403,7 +444,9 @@ impl RoutingPanel {
                         })),
                 ),
             )
-            .child(hint_text("Steps are ordered from Context / input; reorder is for reading and editing."));
+            .child(hint_text(
+                "Steps are ordered from Context / input; reorder is for reading and editing.",
+            ));
 
         let mut cards = div().flex().flex_col().gap(px(8.));
         let count = ordered.len();
@@ -438,7 +481,11 @@ impl RoutingPanel {
                     .py(px(8.))
                     .rounded(px(7.))
                     .border_1()
-                    .border_color(color(if selected { base.accent_dim } else { base.line_soft }))
+                    .border_color(color(if selected {
+                        base.accent_dim
+                    } else {
+                        base.line_soft
+                    }))
                     .bg(color(base.panel_2))
                     .child(
                         div()
@@ -477,15 +524,20 @@ impl RoutingPanel {
                                     })),
                             )
                             .child(
-                                Button::new((SharedString::from("routing-form-remove"), ix), "Remove")
-                                    .danger()
-                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                Button::new(
+                                    (SharedString::from("routing-form-remove"), ix),
+                                    "Remove",
+                                )
+                                .danger()
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _, cx| {
                                         if let Some(policy) = this.draft.as_mut() {
                                             policy.remove_node(&remove_id);
                                         }
                                         this.reset_reports();
                                         cx.notify();
-                                    })),
+                                    },
+                                )),
                             ),
                     )
                     .child(
@@ -495,30 +547,45 @@ impl RoutingPanel {
                             .gap(px(5.))
                             .child(div().flex_1().min_w_0().child(label_input))
                             .child(
-                                Button::new((SharedString::from("routing-form-apply-label"), ix), "Apply label")
-                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                Button::new(
+                                    (SharedString::from("routing-form-apply-label"), ix),
+                                    "Apply label",
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _, cx| {
                                         let label = this
                                             .inputs
                                             .get(&format!("{}:__label", label_id))
                                             .map(|input| input.read(cx).text().to_owned())
                                             .unwrap_or_default();
                                         this.set_node_label(&label_id, label, cx);
-                                    })),
+                                    },
+                                )),
                             )
                             .child(
-                                Button::new((SharedString::from("routing-form-connect-from"), ix), "Connect from this step")
-                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                Button::new(
+                                    (SharedString::from("routing-form-connect-from"), ix),
+                                    "Connect from this step",
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _, cx| {
                                         this.select_node(select_id.clone(), cx)
-                                    })),
+                                    },
+                                )),
                             ),
                     )
                     .child(configs)
                     .child(
-                        Button::new((SharedString::from("routing-form-apply-config"), ix), "Apply config")
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        Button::new(
+                            (SharedString::from("routing-form-apply-config"), ix),
+                            "Apply config",
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| {
                                 this.apply_node_config(&apply_id, cx);
                                 cx.notify();
-                            })),
+                            },
+                        )),
                     ),
             );
         }
