@@ -745,6 +745,8 @@ function designBody(entry: DesignConversationEntry): string {
 function designStreamEntries(row: ChatEventRow): ChatEntry[] {
   const p = row.payload;
   switch (row.type) {
+    case "user.message":
+      return [textEntry(row, "user", str(p.text))];
     case "agent.message":
       return [textEntry(row, "agent", str(p.text))];
     case "agent.thinking":
@@ -766,10 +768,16 @@ function designStreamEntries(row: ChatEventRow): ChatEntry[] {
 export function chatEntriesFromDesignEvents(
   review: DesignReviewView,
   rows: ChatEventRow[],
-  options: ChatProjectionOptions & { latestPage?: boolean } = {},
+  options: ChatProjectionOptions & { latestPage?: boolean; storedUserTurns?: ReadonlySet<string> } = {},
 ): ChatEntry[] {
   // Record entries belong to the newest page only, or every older page would repeat them.
-  const record = options.latestPage === false ? [] : chatEntriesFromDesign(review);
+  // A user message the store already holds is omitted from the derived record:
+  // its event is the single transcript row, at the time it was sent.
+  const record = options.latestPage === false
+    ? []
+    : chatEntriesFromDesign(review).filter(
+        (entry) => entry.role !== "user" || !entry.turnId || !options.storedUserTurns?.has(entry.turnId),
+      );
   if (rows.length === 0) return record;
   const stream = chatEntriesFromEvents(
     { activityTypes: new Set(["agent.thinking", "tool.call", "run.progress"]), prepare: () => null, entries: designStreamEntries },
@@ -796,7 +804,7 @@ export function chatEntriesFromDesign(review: DesignReviewView): ChatEntry[] {
   const conversation = review.conversation?.length ? review.conversation : derivedDesignConversation(review);
   const entries: ChatEntry[] = [];
   for (const item of conversation) {
-    const entry: ChatEntry = { key: item.id, seq: null, turnId: null, createdAt: item.createdAt, role: item.role, kind: "widget" };
+    const entry: ChatEntry = { key: item.id, seq: null, turnId: item.turnId ?? null, createdAt: item.createdAt, role: item.role, kind: "widget" };
     const meta = { stage: item.stage, versionId: item.versionId };
     switch (item.kind) {
       case "brief":

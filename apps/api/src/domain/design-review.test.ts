@@ -4,10 +4,14 @@ import { DESIGN_MODE_DEFINITIONS, DESIGN_SKILL_PACKS } from "@autopilot/contract
 import type { AppUpdater } from "./app-update";
 import type { Db } from "../db";
 import { CommandService } from "./commands";
+import { DesignChatHandler } from "./chat/handlers/design";
+import { DesignAgentService } from "./design-agent";
 import { loadDesignReviewView, listDesignReviewSummaries, runDesignStage } from "./design-review";
 import type { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
 import { openMemoryDb } from "../db/testing";
+
+type Row = Record<string, any>;
 
 function fakeRepos(): RepoManager {
   return {
@@ -516,6 +520,71 @@ test("a studio reply becomes the notes for a fresh set of designs", async (t) =>
   assert.equal(next.stageVersions.directions.at(-1).artifact.options?.length, 4);
   assert.equal(next.awaitingGate, "g2");
   assert.ok(next.conversation.some((entry: any) => entry.role === "user" && entry.body.includes("less dense")));
+});
+
+test("a studio message is stored with its turn and rendered once before the response", async (t) => {
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
+  await seed(db, { withTask: true });
+  const store = new EventStore(db);
+  const commands = new CommandService(db, store, fakeRepos(), {} as AppUpdater);
+
+  const review = reviewOf(await start(commands));
+  const brief = versionOf(await run(commands, review.id, "brief"));
+  reviewOf(await gate(commands, review.id, "g1", brief.id));
+  versionOf(await run(commands, review.id, "critique"));
+  versionOf(await run(commands, review.id, "directions"));
+
+  // Production attaches the queue; the next reply is a real turn rather than a
+  // synchronous template run.
+  const agent = new DesignAgentService(db, store, "/tmp/autopilot-test");
+  commands.attachDesignExecution(agent.execution);
+  const text = "Make the second option less dense and keep the ticket context.";
+  const sent = await commands.execute({
+    type: "design.message.send",
+    payload: { reviewId: review.id, text },
+  } as any);
+  assert.equal(sent.ok, true, sent.error);
+
+  const turns = await db.rows<Row>(`select id, created_at, data from chat_turns where review_id = $1`, [review.id]);
+  assert.equal(turns.length, 1, "one message queues one design turn");
+  const turn = turns[0]!;
+  const message = await db.one<Row>(
+    `select seq, turn_id, payload, created_at from events
+      where chat_surface = 'design' and chat_id = $1 and type = 'user.message'`,
+    [review.id],
+  );
+  assert.ok(message, "the message is in the shared event store");
+  assert.equal(message.turn_id, turn.id);
+  assert.equal((message.payload as Record<string, unknown>).text, text);
+
+  const reviewView = await loadDesignReviewView(db, review.id);
+  const note = reviewView?.conversation?.find((entry) => entry.role === "user" && entry.body === text);
+  assert.ok(note, "the review record exposes the message for the fallback transcript");
+  assert.equal(note.turnId, turn.id);
+  assert.ok(
+    Math.abs(Date.parse(note.createdAt) - Date.parse(String(message.created_at))) < 1000,
+    "the note carries the send time",
+  );
+
+  // A late response row is after the message, and the derived note does not
+  // show a second copy of it beside the stored event.
+  await store.appendChat({ surface: "design", id: review.id }, turn.id, "agent.message", { text: "Reworked the options." });
+  const handler = new DesignChatHandler(db, store, commands, () => null, agent);
+  const projected = await handler.project({ surface: "design", id: review.id }, { limit: 200, turn: null });
+  assert.equal(projected.entries.filter((entry) => entry.text === text).length, 1);
+  assert.ok(
+    projected.entries.findIndex((entry) => entry.text === text) <
+      projected.entries.findIndex((entry) => entry.text === "Reworked the options."),
+  );
+
+  const refused = await commands.execute({
+    type: "design.message.send",
+    payload: { reviewId: review.id, text: "A second message while the first turn is still running." },
+  } as any);
+  assert.equal(refused.ok, false, "a busy review reports the failed send");
+  assert.equal((await db.one<Row>(`select count(*)::int as n from events where chat_surface = 'design' and chat_id = $1 and type = 'user.message'`, [review.id]))?.n, 1);
+  assert.equal((await db.one<Row>(`select count(*)::int as n from chat_turns where review_id = $1`, [review.id]))?.n, 1);
 });
 
 test("a harness artifact that fails validation blocks the review with a readable reason", async () => {

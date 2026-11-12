@@ -437,8 +437,9 @@ Decisions taken here:
 - Contracts (additive): a planning outcome entry carries `action`, and a
   refinement entry `actions` (the session's proposals), so the cards render
   from entry data. Task titles come from the surface (`planningWidgetsFor`).
-- Known: in a design review with a stored stream, a reviewer's message is
-  placed at its stage version's time, which is after that run's agent stream.
+- A design reply is stored as a `user.message` event with its turn, so it
+  renders once at the point it was sent. Reviews recorded before that still
+  derive the note from their turn (or their version when no turn exists).
 
 ## Native (`apps/native`)
 

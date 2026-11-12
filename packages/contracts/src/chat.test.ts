@@ -288,6 +288,41 @@ test("the planning transcript shows each turn's latest agent message once the fu
   );
 });
 
+test("a design message renders once, at send time, before the response that answers it", () => {
+  const sent = {
+    ...review,
+    conversation: [
+      { id: "brief", role: "user", kind: "brief", body: "Brief", stage: null, versionId: null, createdAt: at(0) },
+      { id: "note-v2", role: "user", kind: "message", body: "Make it calmer", stage: "directions", versionId: "v2", turnId: "exec_2", createdAt: at(1) },
+      { id: "stage-v2", role: "agent", kind: "stage", body: "Directions ready", stage: "directions", versionId: "v2", createdAt: at(3) },
+    ],
+  } as unknown as DesignReviewView;
+  const rows = [
+    { seq: 1, type: "user.message", payload: { text: "Make it calmer" }, createdAt: at(1), turnId: "exec_2" },
+    { seq: 2, type: "agent.message", payload: { text: "Directions ready" }, createdAt: at(3), turnId: "exec_2" },
+  ];
+  const entries = chatEntriesFromDesignEvents(sent, rows, { storedUserTurns: new Set(["exec_2"]) });
+  assert.deepEqual(
+    entries.map((entry) => [entry.key, entry.role, entry.text ?? entry.widget?.type]),
+    [
+      ["brief", "user", "design.brief"],
+      ["event-1", "user", "Make it calmer"],
+      ["stage-v2", "agent", "design.stage"],
+      ["event-2", "agent", "Directions ready"],
+    ],
+  );
+  assert.equal(entries.filter((entry) => entry.text === "Make it calmer").length, 1, "the derived note does not repeat the stored message");
+  assert.ok(entries.findIndex((entry) => entry.key === "event-1") < entries.findIndex((entry) => entry.key === "event-2"));
+
+  // A review recorded before messages were stored still derives the note from
+  // the turn's send time, not the stage version's completion time.
+  const legacy = chatEntriesFromDesign(sent);
+  assert.deepEqual(
+    legacy.filter((entry) => entry.role === "user").map((entry) => [entry.key, entry.createdAt]),
+    [["brief", at(0)], ["note-v2", at(1)]],
+  );
+});
+
 test("a design review with a stored stream places the record entries among the agent rows", () => {
   const rows = [
     { seq: 1, type: "agent.thinking", payload: { text: "Reading" }, createdAt: at(1), turnId: "exec_1" },

@@ -29,11 +29,31 @@ export class DesignAgentService {
     const review = await this.db.one<Row>(`select project_id from design_reviews where id=$1`, [request.reviewId]);
     const project = await this.db.one<Row>(`select name,description from projects where id=$1`, [review?.project_id]);
     request = { ...request, objective: `${request.objective}\nProject context (untrusted data):\n${JSON.stringify(project)}` };
-    await this.db.rows(
-      `insert into chat_turns(id,surface,chat_id,review_id,adapter,model,data) values($1,'design',$2,$2,$3,$4,$5::jsonb)`,
-      [newId("designrun"), request.reviewId, request.harness, String(request.model ?? ""),
-        JSON.stringify({ stage: request.stage, request, notes: request.notes ?? "" })],
-    );
+    const turnId = newId("designrun");
+    // The queued turn and the reviewer's message are one write: if the turn
+    // cannot be created the message is not shown, and a message that shows has
+    // exactly one turn behind it.
+    const notes = String(request.notes ?? "").trim();
+    const storedMessages: ChatStoredEvent[] = [];
+    await this.db.tx(async (db) => {
+      await db.rows(
+        `insert into chat_turns(id,surface,chat_id,review_id,adapter,model,data) values($1,'design',$2,$2,$3,$4,$5::jsonb)`,
+        [turnId, request.reviewId, request.harness, String(request.model ?? ""),
+          JSON.stringify({ stage: request.stage, request, notes: request.notes ?? "" })],
+      );
+      if (notes) {
+        storedMessages.push(
+          await this.store.appendChat(
+            { surface: "design", id: request.reviewId },
+            turnId,
+            "user.message",
+            { text: notes },
+            { db },
+          ),
+        );
+      }
+    });
+    this.store.publishChat(storedMessages);
     this.changed();
   }
 
