@@ -151,45 +151,14 @@ function renderBlocks(
       continue;
     }
 
-    const listMatch = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line);
-    if (listMatch) {
-      const ordered = /^\d/.test(listMatch[2] ?? "");
-      const baseIndent = (listMatch[1] ?? "").length;
-      const items: Array<{ indent: number; text: string }> = [];
-      while (i < lines.length) {
-        const current = lines[i] ?? "";
-        const item = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(current);
-        if (item) {
-          items.push({ indent: (item[1] ?? "").length, text: item[3] ?? "" });
-          i += 1;
-          continue;
-        }
-        // Wrapped continuation lines belong to the previous item.
-        if (items.length > 0 && /^\s{2,}\S/.test(current)) {
-          const last = items[items.length - 1]!;
-          last.text += `\n${current.trim()}`;
-          i += 1;
-          continue;
-        }
-        break;
+    const list = parseListItem(line);
+    if (list) {
+      const rendered = renderList(lines, i, list.indent, `list-${key}`, renderMention);
+      if (rendered) {
+        push(rendered.node);
+        i = rendered.next;
+        continue;
       }
-
-      const children = items.map((item, index) => (
-        <li
-          key={`li-${index}`}
-          style={{ marginLeft: Math.max(0, item.indent - baseIndent) * 10 }}
-        >
-          {renderInline(item.text, `li-${key}-${index}`, 0, renderMention)}
-        </li>
-      ));
-      push(
-        ordered ? (
-          <ol className="md-list">{children}</ol>
-        ) : (
-          <ul className="md-list">{children}</ul>
-        ),
-      );
-      continue;
     }
 
     if (line.includes("|") && i + 1 < lines.length && isTableDelimiter(lines[i + 1] ?? "")) {
@@ -240,9 +209,95 @@ function renderBlocks(
   return out;
 }
 
+interface ParsedListItem {
+  indent: number;
+  ordered: boolean;
+  start: number;
+  text: string;
+}
+
+function parseListItem(line: string): ParsedListItem | null {
+  const match = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line);
+  if (!match) return null;
+  const marker = match[2] ?? "";
+  const number = Number.parseInt(marker, 10);
+  return {
+    indent: (match[1] ?? "").length,
+    ordered: /^\d/.test(marker),
+    start: Number.isFinite(number) ? number : 1,
+    text: match[3] ?? "",
+  };
+}
+
+/**
+ * One list level, with deeper items kept as real nested `<ol>`/`<ul>` children
+ * of the item they belong to. Mixing marker styles at one indent starts a new
+ * list, the way CommonMark closes and reopens the list.
+ */
+function renderList(
+  lines: string[],
+  startIndex: number,
+  indent: number,
+  prefix: string,
+  renderMention?: (mention: AttachmentMention) => ReactNode,
+): { node: ReactNode; next: number } | null {
+  const first = parseListItem(lines[startIndex] ?? "");
+  if (!first || first.indent !== indent) return null;
+  const ordered = first.ordered;
+  const items: ReactNode[] = [];
+  let index = 0;
+  let i = startIndex;
+
+  while (i < lines.length) {
+    const item = parseListItem(lines[i] ?? "");
+    if (!item || item.indent !== indent || item.ordered !== ordered) break;
+    let text = item.text;
+    i += 1;
+    const nested: ReactNode[] = [];
+    while (i < lines.length) {
+      const current = lines[i] ?? "";
+      if (isBlank(current)) break;
+      const child = parseListItem(current);
+      if (child && child.indent > indent) {
+        const rendered = renderList(lines, i, child.indent, `${prefix}-nested-${index}`, renderMention);
+        if (rendered) {
+          nested.push(<Fragment key={`nested-${index}`}>{rendered.node}</Fragment>);
+          i = rendered.next;
+          continue;
+        }
+      }
+      if (child) break;
+      // A wrapped continuation line belongs to this item.
+      if (/^\s{2,}\S/.test(current)) {
+        text += `\n${current.trim()}`;
+        i += 1;
+        continue;
+      }
+      break;
+    }
+    items.push(
+      <li key={`li-${index}`} style={{ marginLeft: 0 }}>
+        {renderInline(text, `${prefix}-li-${index}`, 0, renderMention)}
+        {nested}
+      </li>,
+    );
+    index += 1;
+  }
+
+  if (items.length === 0) return null;
+  const node = ordered ? (
+    <ol className="md-list" start={first.start !== 1 ? first.start : undefined}>
+      {items}
+    </ol>
+  ) : (
+    <ul className="md-list">{items}</ul>
+  );
+  return { node, next: i };
+}
+
 function isTableDelimiter(line: string): boolean {
   if (!line.includes("|")) return false;
-  return /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line);
+  return /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(line);
 }
 
 function splitTableRow(line: string): string[] {

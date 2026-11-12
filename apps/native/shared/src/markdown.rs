@@ -1,8 +1,10 @@
 //! Agent Markdown as a small block tree a native view can lay out: headings,
-//! paragraphs, lists, quotes, fenced code and rules, with bold / italic /
-//! strikethrough / inline code / link spans. Raw HTML is kept as text.
+//! paragraphs, lists, quotes, fenced code, tables and rules, with bold /
+//! italic / strikethrough / inline code / link spans. Raw HTML is kept as text.
 
-use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{
+    Alignment as CmarkAlignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
+};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Span {
@@ -24,6 +26,25 @@ impl Span {
     }
 }
 
+/// A table column's alignment, from the delimiter row.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Alignment {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+impl From<CmarkAlignment> for Alignment {
+    fn from(alignment: CmarkAlignment) -> Self {
+        match alignment {
+            CmarkAlignment::Center => Self::Center,
+            CmarkAlignment::Right => Self::Right,
+            CmarkAlignment::None | CmarkAlignment::Left => Self::Left,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Block {
     Heading {
@@ -40,7 +61,22 @@ pub enum Block {
         start: Option<u64>,
         items: Vec<Vec<Block>>,
     },
+    Table {
+        alignments: Vec<Alignment>,
+        header: Vec<Vec<Span>>,
+        rows: Vec<Vec<Vec<Span>>>,
+    },
     Rule,
+}
+
+#[derive(Default)]
+struct TableState {
+    alignments: Vec<Alignment>,
+    header: Vec<Vec<Span>>,
+    rows: Vec<Vec<Vec<Span>>>,
+    /// The cells of the row being parsed.
+    cells: Vec<Vec<Span>>,
+    in_head: bool,
 }
 
 /// Plain text of a run of spans, e.g. for tests and accessibility.
@@ -81,6 +117,7 @@ struct Builder {
     stack: Vec<Container>,
     inline: Option<(Option<u8>, Vec<Span>)>,
     code: Option<(Option<String>, String)>,
+    table: Option<TableState>,
     style: Style,
 }
 
@@ -92,19 +129,28 @@ impl Builder {
     }
 
     fn flush(&mut self) {
-        if let Some((heading, mut spans)) = self.inline.take() {
-            if let Some(last) = spans.last_mut() {
-                let trimmed = last.text.trim_end().len();
-                last.text.truncate(trimmed);
-            }
-            spans.retain(|span| !span.text.is_empty());
-            if spans.is_empty() {
-                return;
-            }
-            self.push_block(match heading {
-                Some(level) => Block::Heading { level, spans },
-                None => Block::Paragraph(spans),
-            });
+        let Some((heading, spans)) = self.inline.take() else {
+            return;
+        };
+        let spans = trim_spans(spans);
+        if spans.is_empty() {
+            return;
+        }
+        self.push_block(match heading {
+            Some(level) => Block::Heading { level, spans },
+            None => Block::Paragraph(spans),
+        });
+    }
+
+    /// End a table cell: keep its inline spans, even when the cell is empty,
+    /// so columns stay aligned across rows.
+    fn finish_cell(&mut self) {
+        let spans = match self.inline.take() {
+            Some((_, spans)) => trim_spans(spans),
+            None => Vec::new(),
+        };
+        if let Some(table) = self.table.as_mut() {
+            table.cells.push(spans);
         }
     }
 
@@ -129,14 +175,25 @@ impl Builder {
     }
 }
 
+fn trim_spans(mut spans: Vec<Span>) -> Vec<Span> {
+    if let Some(last) = spans.last_mut() {
+        let trimmed = last.text.trim_end().len();
+        last.text.truncate(trimmed);
+    }
+    spans.retain(|span| !span.text.is_empty());
+    spans
+}
+
 pub fn parse(markdown: &str) -> Vec<Block> {
     let mut b = Builder {
         stack: vec![Container::Root(Vec::new())],
         inline: None,
         code: None,
+        table: None,
         style: Style::default(),
     };
-    let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let options =
+        Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
     for event in Parser::new_ext(markdown, options) {
         match event {
             Event::Start(Tag::Paragraph) => {
@@ -183,6 +240,56 @@ pub fn parse(markdown: &str) -> Vec<Block> {
                 b.flush();
                 if let Some(Container::Quote(blocks)) = b.stack.pop() {
                     b.push_block(Block::Quote(blocks));
+                }
+            }
+            Event::Start(Tag::Table(alignments)) => {
+                b.flush();
+                b.table = Some(TableState {
+                    alignments: alignments.into_iter().map(Alignment::from).collect(),
+                    ..TableState::default()
+                });
+            }
+            Event::Start(Tag::TableHead) => {
+                b.flush();
+                if let Some(table) = b.table.as_mut() {
+                    table.in_head = true;
+                    table.cells.clear();
+                }
+            }
+            Event::End(TagEnd::TableHead) => {
+                b.flush();
+                if let Some(table) = b.table.as_mut() {
+                    table.header = std::mem::take(&mut table.cells);
+                    table.in_head = false;
+                }
+            }
+            Event::Start(Tag::TableRow) => {
+                b.flush();
+                if let Some(table) = b.table.as_mut() {
+                    table.cells.clear();
+                }
+            }
+            Event::End(TagEnd::TableRow) => {
+                b.flush();
+                if let Some(table) = b.table.as_mut() {
+                    if !table.in_head {
+                        table.rows.push(std::mem::take(&mut table.cells));
+                    }
+                }
+            }
+            Event::Start(Tag::TableCell) => {
+                b.flush();
+                b.inline = Some((None, Vec::new()));
+            }
+            Event::End(TagEnd::TableCell) => b.finish_cell(),
+            Event::End(TagEnd::Table) => {
+                b.flush();
+                if let Some(table) = b.table.take() {
+                    b.push_block(Block::Table {
+                        alignments: table.alignments,
+                        header: table.header,
+                        rows: table.rows,
+                    });
                 }
             }
             Event::Start(Tag::List(start)) => {
@@ -325,6 +432,103 @@ mod tests {
         assert!(blocks
             .iter()
             .any(|b| matches!(b, Block::Paragraph(s) if plain(s).contains("raw"))));
+    }
+
+    #[test]
+    fn tables_keep_alignment_header_and_inline_styles() {
+        let blocks = parse(
+            "| Left | Center | Right |\n| :--- | :---: | ---: |\n| **a** | `b` | [c](https://x.dev) |\n| d | e | f |",
+        );
+        assert_eq!(blocks.len(), 1);
+        let Block::Table {
+            alignments,
+            header,
+            rows,
+        } = &blocks[0]
+        else {
+            panic!("{blocks:?}")
+        };
+        assert_eq!(
+            alignments,
+            &[Alignment::Left, Alignment::Center, Alignment::Right]
+        );
+        assert_eq!(header.len(), 3);
+        assert_eq!(plain(&header[0]), "Left");
+        assert_eq!(plain(&header[2]), "Right");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(plain(&rows[0][0]), "a");
+        assert!(rows[0][0][0].bold);
+        assert!(rows[0][1][0].code);
+        assert_eq!(rows[0][2][0].link.as_deref(), Some("https://x.dev"));
+        assert_eq!(plain(&rows[1][2]), "f");
+    }
+
+    #[test]
+    fn a_table_inside_a_quote_is_still_a_table() {
+        let blocks = parse("> | A | B |\n> | --- | --- |\n> | 1 | 2 |");
+        let Block::Quote(inner) = &blocks[0] else {
+            panic!("{blocks:?}")
+        };
+        assert!(matches!(&inner[0], Block::Table { rows, .. } if rows.len() == 1));
+    }
+
+    #[test]
+    fn malformed_tables_and_unknown_syntax_stay_readable_text() {
+        let blocks = parse("| a | b |\n| c | d |\n\n:::unknown:::");
+        assert_eq!(blocks.len(), 2);
+        let Block::Paragraph(spans) = &blocks[0] else {
+            panic!("{blocks:?}")
+        };
+        assert!(plain(spans).contains("| a | b |"));
+        assert!(plain(spans).contains("| c | d |"));
+        let Block::Paragraph(spans) = &blocks[1] else {
+            panic!("{blocks:?}")
+        };
+        assert_eq!(plain(spans), ":::unknown:::");
+    }
+
+    #[test]
+    fn an_unclosed_fence_keeps_its_contents_as_code() {
+        let blocks = parse("Before\n\n```ts\nconst x = 1;\n\nstill code?");
+        let Block::Paragraph(spans) = &blocks[0] else {
+            panic!("{blocks:?}")
+        };
+        assert_eq!(plain(spans), "Before");
+        let Block::Code { lang, text } = &blocks[1] else {
+            panic!("{blocks:?}")
+        };
+        assert_eq!(lang.as_deref(), Some("ts"));
+        assert!(text.contains("const x = 1;"));
+        assert!(text.contains("still code?"));
+    }
+
+    #[test]
+    fn raw_html_is_text_and_unsafe_links_stay_inert() {
+        let blocks = parse(
+            "<script>alert(1)</script>\n\n[bad](javascript:alert(1)) [file](file:///etc/passwd) [ok](https://x.dev)",
+        );
+        let Block::Paragraph(spans) = &blocks[0] else {
+            panic!("{blocks:?}")
+        };
+        assert_eq!(plain(spans), "<script>alert(1)</script>");
+        let Block::Paragraph(spans) = &blocks[1] else {
+            panic!("{blocks:?}")
+        };
+        let links: Vec<_> = spans
+            .iter()
+            .filter_map(|span| span.link.as_deref())
+            .collect();
+        assert_eq!(
+            links,
+            ["javascript:alert(1)", "file:///etc/passwd", "https://x.dev"]
+        );
+        assert_eq!(
+            links
+                .into_iter()
+                .filter(|url| is_openable(url))
+                .collect::<Vec<_>>(),
+            ["https://x.dev"]
+        );
     }
 
     #[test]

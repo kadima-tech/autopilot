@@ -144,6 +144,10 @@ pub fn summary_line(markdown: &str) -> String {
                 Block::Heading { spans, .. } | Block::Paragraph(spans) => out.push(plain(spans)),
                 Block::Quote(inner) => collect(inner, out),
                 Block::List { items, .. } => items.iter().for_each(|item| collect(item, out)),
+                Block::Table { header, rows, .. } => {
+                    out.extend(header.iter().map(|cell| plain(cell)));
+                    out.extend(rows.iter().flatten().map(|cell| plain(cell)));
+                }
                 Block::Code { .. } | Block::Rule => {}
             }
         }
@@ -418,8 +422,10 @@ mod tests {
     #[test]
     fn summary_line_flattens_markdown() {
         assert_eq!(
-            summary_line("Add a helper.\n\n## Acceptance\n\n- trims **padded**\n\n```js\nx()\n```\n\nSee [docs](https://x)."),
-            "Add a helper. · Acceptance · trims padded · See docs."
+            summary_line(
+                "Add a helper.\n\n## Acceptance\n\n- trims **padded**\n\n```js\nx()\n```\n\nSee [docs](https://x).\n\n| Item | State |\n| --- | --- |\n| helper | ready |"
+            ),
+            "Add a helper. · Acceptance · trims padded · See docs. · Item · State · helper · ready"
         );
     }
 

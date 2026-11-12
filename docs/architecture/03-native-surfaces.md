@@ -273,8 +273,8 @@ for a remote workbench origin) is described in `apps/tauri/README.md`.
     the web). Prompts and agent messages render as Markdown
     (`autopilot_shared::markdown` on pulldown-cmark, laid out by
     `autopilot_ui::markdown`): headings, nested and ordered lists, quotes,
-    fenced code, rules, task boxes, and bold, italic, strikethrough, inline
-    code and links. Only http(s) links are clickable, and the platform
+    fenced code, rules, task boxes, tables, and bold, italic, strikethrough,
+    inline code and links. Only http(s) links are clickable, and the platform
     opens them in the browser. Times are local (`localtime_r`'s offset at each instant, so
     DST is right), like the web. The header shows the objective flattened
     to one plain line.
