@@ -1,4 +1,5 @@
 import os from "node:os";
+import path from "node:path";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import WebSocket from "ws";
@@ -15,6 +16,7 @@ import { attachModelCatalogs } from "./model-catalog";
 import { detectOpenShell, sandboxSignature } from "./openshell";
 import { installOpenShell } from "./openshell-install";
 import { runChatLease, type Lease } from "./chat-runner";
+import { controlBaseFromUrl, type GitTransportConfig } from "./git-workspace";
 import { attachUsage, detectInstances, instanceSignature } from "./usage";
 import { WORKER_PROTOCOL_VERSION } from "@autopilot/contracts";
 import type { DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessInstance, HarnessModelCatalog } from "@autopilot/contracts";
@@ -27,6 +29,14 @@ const TOKEN = process.env.RUNTIME_TOKEN_FILE
 const NAME = process.env.RUNTIME_NAME ?? `runtime-${os.hostname()}`;
 const HEARTBEAT_MS = 5000;
 const MAX_CONCURRENT = Math.floor(Number(process.env.AUTOPILOT_MAX_CONCURRENT_RUNS ?? 0)) || 0;
+/** Clones and scratch directories for leases on a control plane whose disk this runtime cannot see. */
+const WORKER_DATA_DIR = path.resolve(
+  process.env.AUTOPILOT_WORKER_DATA_DIR?.trim() ||
+    (process.env.DATA_DIR?.trim()
+      ? path.join(process.env.DATA_DIR, "runtimes", RUNTIME_ID)
+      : path.join(os.homedir(), ".autopilot", "runtimes", RUNTIME_ID)),
+);
+const gitTransport: GitTransportConfig = { dataDir: WORKER_DATA_DIR, controlBase: controlBaseFromUrl(CONTROL_URL) };
 
 const adapters: Record<string, Adapter> = {
   scripted: runScripted,
@@ -66,7 +76,14 @@ async function handleLease(lease: Lease) {
   const controller = new AbortController();
   active.set(lease.runId, controller);
   try {
-    await runChatLease(lease, controller, { adapters, send, log, protocol: () => controlProtocol, heartbeatMs: HEARTBEAT_MS });
+    await runChatLease(lease, controller, {
+      adapters,
+      send,
+      log,
+      protocol: () => controlProtocol,
+      heartbeatMs: HEARTBEAT_MS,
+      git: gitTransport,
+    });
   } finally {
     active.delete(lease.runId);
   }
@@ -174,6 +191,7 @@ function hello(
       models: ["scripted/deterministic", process.env.OPENCODE_MODEL ?? "opencode/big-pickle"],
       cwdWorktrees: true,
       protocol: WORKER_PROTOCOL_VERSION,
+      workspaces: ["shared", "git"],
       ...(MAX_CONCURRENT > 0 ? { maxConcurrent: MAX_CONCURRENT } : {}),
       harnesses,
       configCandidates,
@@ -223,7 +241,7 @@ async function answerWorkspaceProbe(probePath: string) {
   if (shared !== reportedSharedWorkspace) {
     reportedSharedWorkspace = shared;
     if (!shared) {
-      log(`control plane data directory (${probePath}) is not visible here; this runtime will not receive leases`);
+      log(`control plane data directory (${probePath}) is not visible here; leases will run over git in ${WORKER_DATA_DIR}`);
     }
   }
 }
