@@ -22,7 +22,8 @@ pub fn registry() -> Rc<WidgetRegistry> {
             .with(Action)
             .with(Refinement)
             .with(Breakout)
-            .with(Focus),
+            .with(Focus)
+            .with(Memory),
     )
 }
 
@@ -331,6 +332,80 @@ pub fn breakout_card(
                 parent
             }
         )))
+}
+
+/// `planning.memory`: the versioned notice for a memory the PM stored, or a
+/// correction to one. The statement is inline and the correction action opens
+/// the plain Memory page at that memory.
+struct Memory;
+
+impl ChatWidget for Memory {
+    fn kind(&self) -> &'static str {
+        "planning.memory"
+    }
+
+    fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
+        let data = data(entry);
+        let memory = &data.data["memory"];
+        let kind = text(&data.data, "kind");
+        let status = text(memory, "status");
+        let correction = matches!(kind.as_str(), "created" | "corrected");
+        let target = PlanningTarget::Memory {
+            memory_id: text(memory, "id"),
+        }
+        .key();
+        card()
+            .child(
+                row()
+                    .child(Tag::new(if kind == "corrected" {
+                        "Memory corrected"
+                    } else {
+                        "Memory created"
+                    }))
+                    .child(Pill::new(
+                        if status.is_empty() { "active".to_owned() } else { status.clone() },
+                        if status == "superseded" {
+                            "Superseded"
+                        } else if status == "retired" {
+                            "Retired"
+                        } else {
+                            "Active"
+                        },
+                    ))
+                    .child(div().flex_1())
+                    .child(hint(text(memory, "citation"))),
+            )
+            .when(!text(memory, "title").is_empty(), |el| {
+                el.child(title(text(memory, "title")))
+            })
+            .child(cards::dim(text(memory, "statement")))
+            .when(!text(&data.data, "previousStatement").is_empty(), |el| {
+                el.child(hint(format!(
+                    "Previous statement: {}",
+                    text(&data.data, "previousStatement")
+                )))
+            })
+            .when(!text(&data.data, "reason").is_empty(), |el| {
+                el.child(hint(format!("Reason: {}", text(&data.data, "reason"))))
+            })
+            .when(!text(memory, "supersedesId").is_empty(), |el| {
+                el.child(hint(format!(
+                    "Supersedes {}; the earlier claim is kept as history.",
+                    text(memory, "supersedesId")
+                )))
+            })
+            .when(correction && status == "active", |el| {
+                el.child(hint(
+                    "Memory is project-scoped and attributable. Correcting it creates a new version; nothing is deleted.",
+                ))
+                .child(
+                    div().flex().child(
+                        decide(ctx, &target, OPEN, "Correct in Memory").into_any_element(),
+                    ),
+                )
+            })
+            .into_any_element()
+    }
 }
 
 /// `planning.focus`: the PM pointed at context the web shows beside the chat.

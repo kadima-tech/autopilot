@@ -22,6 +22,7 @@ import { claimFairly, type EndedTurn, type LeaseCompleteMessage, type LeaseGrant
 import type { CommandService } from "./commands";
 import { StaleLeaseError } from "./lease-fence";
 import { mergeModelCatalogWithLastKnown } from "./model-selection";
+import type { MemoryService } from "./memory";
 import type { GitGrant } from "./git-http";
 import type { RepoManager } from "./repo-manager";
 import type { EventStore, StreamMessage } from "./store";
@@ -185,8 +186,9 @@ export class WorkerHub {
     private apiBaseUrl = process.env.AUTOPILOT_API_URL ?? "http://127.0.0.1:3001",
     planning?: PlanningService,
     design?: DesignAgentService,
+    memory?: MemoryService,
   ) {
-    this.workstream = new WorkstreamTurnSource(db, store, commands, repos, apiBaseUrl);
+    this.workstream = new WorkstreamTurnSource(db, store, commands, repos, apiBaseUrl, memory);
     this.sources = [
       this.workstream,
       ...(planning ? [new PlanningTurnSource(db, planning)] : []),

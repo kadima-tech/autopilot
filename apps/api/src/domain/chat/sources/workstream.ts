@@ -11,6 +11,7 @@ import { StaleLeaseError } from "../../lease-fence";
 import { providerForRemote } from "../../providers";
 import type { GitGrant } from "../../git-http";
 import { baseRefFor, type RepoManager } from "../../repo-manager";
+import type { MemoryService } from "../../memory";
 import type { EventStore } from "../../store";
 import { checkHarnessAccess, OPENSHELL_UNAVAILABLE, openShellAvailable } from "../harness-resolver";
 import { HARNESS_SPECS } from "../specs";
@@ -54,6 +55,7 @@ export class WorkstreamTurnSource implements TurnSource {
     private commands: CommandService,
     private repos: RepoManager,
     private apiBaseUrl: string,
+    private memory?: MemoryService,
   ) {}
 
   get activeCount() { return this.leases.size; }
@@ -400,6 +402,7 @@ export class WorkstreamTurnSource implements TurnSource {
     const tools: AgentToolAccess = {
       openChangeUrl,
       imageUrl: `${this.apiBaseUrl}/api/agent/tools/attach-image`,
+      memoryUrl: `${this.apiBaseUrl}/api/agent/tools/memory-candidate`,
       token: toolToken,
     };
 
@@ -450,6 +453,21 @@ export class WorkstreamTurnSource implements TurnSource {
       },
       { includeBody: Boolean(gitLease) },
     );
+    // The memory snapshot is taken once, before the harness starts. A retry
+    // reusing this run gets the same starting note, not a later correction.
+    if (this.memory && project?.project_id) {
+      const query = `${run.task_title}\n${run.task_objective ?? ""}`.slice(0, 400);
+      const selected = await this.memory.selectForTask(String(project.project_id), query, "worker");
+      const snapshot = await this.memory.getOrCreateInjection({
+        projectId: String(project.project_id),
+        subjectKind: "worker_run",
+        subjectId: String(run.id),
+        surface: "workstream",
+        query,
+        selection: selected.selection,
+      });
+      task.objective = [task.objective, "", snapshot.note].filter(Boolean).join("\n");
+    }
 
     const epochRow = await this.db.one<Row>(`select coalesce(max(epoch),0)::int as e from leases where run_id = $1`, [run.id]);
     const epoch = Number(epochRow?.e ?? 0) + 1;

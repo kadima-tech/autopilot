@@ -18,7 +18,7 @@ export function composeRunPrompt(chat: Pick<LeaseChat, "promptParts" | "toolGran
   const granted = (id: string) => chat.toolGrants.find((grant) => grant.id === id)?.url ?? null;
   return composePrompt(chat.promptParts, {
     task: input.task,
-    tools: { openChangeUrl: granted("pr.open"), imageUrl: granted("image.add") },
+    tools: { openChangeUrl: granted("pr.open"), imageUrl: granted("image.add"), memoryUrl: granted("memory.propose") },
     workspace: {
       worktree: input.worktree as string,
       branch: input.branch as string,

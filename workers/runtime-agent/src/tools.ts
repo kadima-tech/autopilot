@@ -19,6 +19,7 @@ const run = promisify(execFile);
  *
  *   autopilot pr open …               — pr.open: describe the pull request the platform will open
  *   autopilot image add …             — image.add: publish a screenshot so the user can see the change
+ *   autopilot memory propose …        — memory.propose: surface a candidate learning for PM assessment
  *   autopilot planning <tool> …       — planning.<tool>: PM and breakout project tools
  *
  * The executable lives in the run's git dir, not the worktree: it must not be
@@ -33,6 +34,7 @@ const TOOL_SCRIPT = String.raw`#!/usr/bin/env node
  *   autopilot pr open --title "..." --body-file notes.md
  *   autopilot image add <file> [--caption "..."]
  *   autopilot screenshot <file> [--caption "..."]
+ *   autopilot memory propose --input JSON | --input-file FILE
  */
 const fs = require("node:fs");
 const path = require("node:path");
@@ -187,6 +189,22 @@ function openPullRequest(argv, url) {
   });
 }
 
+function memoryPropose(argv, url) {
+  if (argv[0] !== "propose") usage("memory supports propose");
+  const args = argv.slice(1);
+  let input = {};
+  if (args.length) {
+    if (args.length !== 2 || !["--input", "--input-file"].includes(args[0])) usage("use --input JSON or --input-file FILE");
+    try { input = JSON.parse(args[0] === "--input-file" ? fs.readFileSync(args[1], "utf8") : args[1]); }
+    catch { usage("invalid JSON input"); }
+  }
+  post(url, input, data => {
+    const result = data.result || {};
+    console.log(result.message || "Candidate learning recorded. No memory was written.");
+    if (result.candidateId) console.log(result.candidateId);
+  });
+}
+
 function planningTool(argv, url) {
   const tool = argv.shift();
   let input = {};
@@ -204,6 +222,15 @@ const VERBS = [
   { words: ["open_pull_request"], grant: () => "pr.open", run: openPullRequest },
   { words: ["image", "add"], grant: () => "image.add", run: publishImage },
   { words: ["screenshot"], grant: () => "image.add", run: publishImage },
+  {
+    words: ["memory"],
+    grant: (args) => {
+      if (args[0] !== "propose") usage("memory supports propose");
+      return "memory.propose";
+    },
+    refusal: () => "memory propose is not available on this run",
+    run: memoryPropose,
+  },
   {
     words: ["planning"],
     grant: (args) => {
@@ -262,6 +289,7 @@ export async function agentToolEnv(ctx: AdapterContext): Promise<Record<string, 
     PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}`,
     AUTOPILOT_TOOL_URL: grants["pr.open"] ?? "",
     AUTOPILOT_IMAGE_URL: grants["image.add"] ?? "",
+    AUTOPILOT_MEMORY_URL: grants["memory.propose"] ?? "",
     AUTOPILOT_TOOL_TOKEN: ctx.tools.token,
   };
 }

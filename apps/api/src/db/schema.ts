@@ -717,6 +717,153 @@ create table if not exists routing_policies (
 create index if not exists routing_policies_project_idx
   on routing_policies (project_id, position, created_at);
 
+-- Durable project memory. This is deliberately not a transcript store: a row
+-- is one concise claim written by the PM at the end of a session, with its
+-- assessment provenance. search_vector is maintained on every write so
+-- retrieval never depends on a model call or a background worker.
+create table if not exists memories (
+  id                     text primary key,
+  project_id             text not null references projects(id) on delete cascade,
+  title                  text not null default '',
+  statement              text not null,
+  tags                   jsonb not null default '[]'::jsonb,
+  importance             integer not null default 3,
+  status                 text not null default 'active',
+  revision               integer not null default 1,
+  supersedes_id          text references memories(id) on delete set null,
+  superseded_by_id       text references memories(id) on delete set null,
+  source_session_surface text,
+  source_session_id      text,
+  source_ref             text,
+  author_kind            text not null default 'pm',
+  author_id              text not null default 'pm',
+  assessed_by            text not null default 'pm',
+  assessed_at            timestamptz not null default now(),
+  created_at             timestamptz not null default now(),
+  updated_at             timestamptz not null default now(),
+  retired_at             timestamptz,
+  retired_by             text,
+  search_vector          tsvector,
+  check (statement <> ''),
+  check (status in ('active','superseded','retired')),
+  check (importance between 1 and 5)
+);
+create index if not exists memories_project_status_idx
+  on memories (project_id, status, updated_at desc);
+create index if not exists memories_supersedes_idx on memories (supersedes_id);
+create index if not exists memories_search_idx on memories using gin (search_vector);
+
+-- Append-only statement history. A correction or retirement adds a version;
+-- the memory row points at the current one. Nothing here is updated.
+create table if not exists memory_versions (
+  id                text primary key,
+  memory_id         text not null references memories(id) on delete cascade,
+  project_id        text not null references projects(id) on delete cascade,
+  revision          integer not null,
+  title             text not null default '',
+  statement         text not null,
+  tags              jsonb not null default '[]'::jsonb,
+  importance        integer not null default 3,
+  status            text not null default 'active',
+  correction_reason text not null default '',
+  corrected_by      text not null default 'local-user',
+  created_at        timestamptz not null default now(),
+  unique (memory_id, revision),
+  check (status in ('active','superseded','retired'))
+);
+create index if not exists memory_versions_memory_idx
+  on memory_versions (memory_id, revision desc);
+
+-- Sharing is an explicit, auditable action. Retrieval checks this table (not
+-- a prompt rule) and only the owning project may share or correct a memory.
+create table if not exists memory_shares (
+  id              text primary key,
+  memory_id       text not null references memories(id) on delete cascade,
+  from_project_id text not null references projects(id) on delete cascade,
+  to_project_id   text not null references projects(id) on delete cascade,
+  shared_by       text not null default 'local-user',
+  created_at      timestamptz not null default now(),
+  unique (memory_id, to_project_id),
+  check (from_project_id <> to_project_id)
+);
+create index if not exists memory_shares_to_idx
+  on memory_shares (to_project_id, created_at desc);
+
+-- A working agent's candidate learning. This is an inbox, not memory: only a
+-- PM assessment can promote one into memories.
+create table if not exists memory_candidates (
+  id            text primary key,
+  project_id    text not null references projects(id) on delete cascade,
+  session_kind  text not null,
+  session_id    text not null,
+  task_id       text references project_tasks(id) on delete set null,
+  run_id        text,
+  author_kind   text not null default 'worker',
+  author_id     text not null,
+  statement     text not null,
+  evidence      text not null default '',
+  tags          jsonb not null default '[]'::jsonb,
+  status        text not null default 'pending',
+  content_hash  text not null,
+  memory_id     text references memories(id) on delete set null,
+  assessed_by   text,
+  assessed_at   timestamptz,
+  created_at    timestamptz not null default now(),
+  unique (session_kind, session_id, content_hash),
+  check (status in ('pending','accepted','rejected')),
+  check (statement <> '')
+);
+create index if not exists memory_candidates_project_idx
+  on memory_candidates (project_id, status, created_at desc);
+
+-- One assessment per session. The unique key makes "write once per session"
+-- a database rule even if a PM retries the tool call after a dropped reply.
+create table if not exists memory_assessments (
+  id              text primary key,
+  project_id      text not null references projects(id) on delete cascade,
+  session_surface text not null default 'pm',
+  session_id      text not null,
+  assessed_by     text not null,
+  assessed_at     timestamptz not null default now(),
+  summary         text not null default '',
+  decisions       jsonb not null default '[]'::jsonb,
+  created_at      timestamptz not null default now(),
+  unique (project_id, session_surface, session_id)
+);
+create index if not exists memory_assessments_project_idx
+  on memory_assessments (project_id, assessed_at desc);
+
+-- The exact cited set a PM turn or worker run started with. Immutable: a later
+-- correction changes memories, never this snapshot. One per subject.
+create table if not exists memory_injections (
+  id             text primary key,
+  project_id     text not null references projects(id) on delete cascade,
+  subject_kind   text not null default 'worker_run',
+  subject_id     text not null,
+  surface        text not null default '',
+  query          text not null default '',
+  memory_ids     jsonb not null default '[]'::jsonb,
+  snapshot       jsonb not null default '{}'::jsonb,
+  token_estimate integer not null default 0,
+  created_at     timestamptz not null default now(),
+  unique (subject_kind, subject_id),
+  check (subject_kind in ('pm_turn','worker_run'))
+);
+create index if not exists memory_injections_project_idx
+  on memory_injections (project_id, created_at desc);
+
+-- Honest index state for the UI. search_vector is written synchronously, so
+-- building normally means a rebuild is in flight; unavailable stays until
+-- a retry succeeds.
+create table if not exists memory_index_state (
+  project_id text primary key references projects(id) on delete cascade,
+  status     text not null default 'ready',
+  indexed_at timestamptz,
+  error      text,
+  updated_at timestamptz not null default now(),
+  check (status in ('ready','building','unavailable'))
+);
+
 -- Every leased chat turn that is not a workstream run: PM, breakout and design.
 -- Workstream turns stay in runs (sessions, attachments, worktrees and the
 -- projections key on them); chat_turns_all reads both. The lease columns are
@@ -1232,6 +1379,117 @@ export const MIGRATIONS: string[] = [
   `alter table events add column if not exists chat_id text`,
   `alter table events add column if not exists turn_id text`,
 
+  // Durable project memory. Additive: fresh databases get the same tables from
+  // SCHEMA; existing installs get them here. No existing row is rewritten.
+  `create table if not exists memories (
+     id text primary key,
+     project_id text not null references projects(id) on delete cascade,
+     title text not null default '',
+     statement text not null,
+     tags jsonb not null default '[]'::jsonb,
+     importance integer not null default 3,
+     status text not null default 'active',
+     revision integer not null default 1,
+     supersedes_id text references memories(id) on delete set null,
+     superseded_by_id text references memories(id) on delete set null,
+     source_session_surface text,
+     source_session_id text,
+     source_ref text,
+     author_kind text not null default 'pm',
+     author_id text not null default 'pm',
+     assessed_by text not null default 'pm',
+     assessed_at timestamptz not null default now(),
+     created_at timestamptz not null default now(),
+     updated_at timestamptz not null default now(),
+     retired_at timestamptz,
+     retired_by text,
+     search_vector tsvector,
+     check (statement <> ''),
+     check (status in ('active','superseded','retired')),
+     check (importance between 1 and 5)
+   )`,
+  `create table if not exists memory_versions (
+     id text primary key,
+     memory_id text not null references memories(id) on delete cascade,
+     project_id text not null references projects(id) on delete cascade,
+     revision integer not null,
+     title text not null default '',
+     statement text not null,
+     tags jsonb not null default '[]'::jsonb,
+     importance integer not null default 3,
+     status text not null default 'active',
+     correction_reason text not null default '',
+     corrected_by text not null default 'local-user',
+     created_at timestamptz not null default now(),
+     unique (memory_id, revision),
+     check (status in ('active','superseded','retired'))
+   )`,
+  `create table if not exists memory_shares (
+     id text primary key,
+     memory_id text not null references memories(id) on delete cascade,
+     from_project_id text not null references projects(id) on delete cascade,
+     to_project_id text not null references projects(id) on delete cascade,
+     shared_by text not null default 'local-user',
+     created_at timestamptz not null default now(),
+     unique (memory_id, to_project_id),
+     check (from_project_id <> to_project_id)
+   )`,
+  `create table if not exists memory_candidates (
+     id text primary key,
+     project_id text not null references projects(id) on delete cascade,
+     session_kind text not null,
+     session_id text not null,
+     task_id text references project_tasks(id) on delete set null,
+     run_id text,
+     author_kind text not null default 'worker',
+     author_id text not null,
+     statement text not null,
+     evidence text not null default '',
+     tags jsonb not null default '[]'::jsonb,
+     status text not null default 'pending',
+     content_hash text not null,
+     memory_id text references memories(id) on delete set null,
+     assessed_by text,
+     assessed_at timestamptz,
+     created_at timestamptz not null default now(),
+     unique (session_kind, session_id, content_hash),
+     check (status in ('pending','accepted','rejected')),
+     check (statement <> '')
+   )`,
+  `create table if not exists memory_assessments (
+     id text primary key,
+     project_id text not null references projects(id) on delete cascade,
+     session_surface text not null default 'pm',
+     session_id text not null,
+     assessed_by text not null,
+     assessed_at timestamptz not null default now(),
+     summary text not null default '',
+     decisions jsonb not null default '[]'::jsonb,
+     created_at timestamptz not null default now(),
+     unique (project_id, session_surface, session_id)
+   )`,
+  `create table if not exists memory_injections (
+     id text primary key,
+     project_id text not null references projects(id) on delete cascade,
+     subject_kind text not null default 'worker_run',
+     subject_id text not null,
+     surface text not null default '',
+     query text not null default '',
+     memory_ids jsonb not null default '[]'::jsonb,
+     snapshot jsonb not null default '{}'::jsonb,
+     token_estimate integer not null default 0,
+     created_at timestamptz not null default now(),
+     unique (subject_kind, subject_id),
+     check (subject_kind in ('pm_turn','worker_run'))
+   )`,
+  `create table if not exists memory_index_state (
+     project_id text primary key references projects(id) on delete cascade,
+     status text not null default 'ready',
+     indexed_at timestamptz,
+     error text,
+     updated_at timestamptz not null default now(),
+     check (status in ('ready','building','unavailable'))
+   )`,
   // Every turn of every chat, for readers that do not care which surface
   // stored it. Workstream turns are runs; their lease is fenced in memory.
   `create or replace view chat_turns_all as

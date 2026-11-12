@@ -83,6 +83,19 @@ insert into chat_turns (id, surface, chat_id, conversation_id, review_id, adapte
   ('bturn_1', 'breakout', 'pconv_2', 'pconv_2', null, 'claude', 'completed', '{}'),
   ('designrun_1', 'design', 'dreview_1', null, 'dreview_1', 'claude', 'completed', '{"stage": "spec"}');
 insert into chat_requests (surface, chat_id, request_key, status, result) values ('planning', 'pconv_1', 'req_1', 'done', '{"turnId": "pturn_1"}');
+insert into memories (id, project_id, title, statement, tags, author_id, assessed_by, source_session_surface, source_session_id) values
+  ('mem_1', 'proj_1', 'Retry policy', 'Retry transient failures with backoff.', '["retry"]', 'pm', 'claude', 'pm', 'pturn_1');
+insert into memory_versions (id, memory_id, project_id, revision, title, statement) values
+  ('memver_1', 'mem_1', 'proj_1', 1, 'Retry policy', 'Retry transient failures with backoff.');
+insert into memory_shares (id, memory_id, from_project_id, to_project_id) values
+  ('memshare_1', 'mem_1', 'proj_1', 'proj_2');
+insert into memory_candidates (id, project_id, session_kind, session_id, task_id, run_id, author_id, statement, content_hash) values
+  ('memcand_1', 'proj_1', 'worker_run', 'run_1', 'task_z', 'run_1', 'claude', 'Prefer bounded retry loops.', 'hash_1');
+insert into memory_assessments (id, project_id, session_id, assessed_by, summary) values
+  ('memassess_1', 'proj_1', 'pturn_1', 'claude', 'Retry lesson');
+insert into memory_injections (id, project_id, subject_kind, subject_id, surface, query, memory_ids, snapshot) values
+  ('meminj_1', 'proj_1', 'worker_run', 'run_1', 'workstream', 'retry', '["mem_1"]', '{"selection": {"memoryIds": ["mem_1"]}}');
+insert into memory_index_state (project_id, status, indexed_at) values ('proj_1', 'ready', now());
 insert into events (workstream_id, run_id, type, payload, created_at, chat_surface, chat_id, turn_id) values
   ('ws_1', null, 'workstream.created', '{"title": "Build it"}', '2026-11-11 10:00:00.000001+00', 'workstream', 'ws_1', null),
   ('ws_1', 'run_1', 'run.leased', '{"runId": "run_1", "worktree": "${FROM}/worktrees/ws_1/home", "epoch": 3}', now(), 'workstream', 'ws_1', 'run_1'),
@@ -149,7 +162,7 @@ test("export copies every table with identical values, resets sequences and rewr
       dryRun.flagged.map((f) => `${f.table}.${f.column}`).sort(),
       ["harness_profiles.source_path", "repos.mirror_path", "repos.source_path", "workstreams.external_path"],
     );
-    assert.equal(dryRun.deferredForeignKeys.map((fk) => fk.table).join(), "project_tasks");
+    assert.equal(dryRun.deferredForeignKeys.map((fk) => fk.table).join(), "memories,memories,project_tasks");
     assert.deepEqual(await targetContents(target), [], "a dry run writes nothing to the target");
 
     const result = await runExport(source, target, prefixes, { ...quiet, batchRows: 2 });
