@@ -11,7 +11,7 @@ import {
 } from "./design-review";
 import { DESIGN_DECISION_MAX_REASON, DesignDecisionSchema } from "./planning";
 import type { ChatSurface } from "./chat";
-import type { LeaseChat } from "./worker-protocol";
+import type { LeaseChat, LeaseGit, WorkspaceTransport } from "./worker-protocol";
 
 export const Id = z.string().min(1);
 export const Risk = z.enum(["low", "medium", "high", "critical"]);
@@ -3164,6 +3164,8 @@ export type WorkerHello = {
     instances?: HarnessInstance[];
     /** Worker protocol version (`WORKER_PROTOCOL_VERSION`); absent means 1. */
     protocol?: number;
+    /** Workspace transports this runtime can run leases with; absent means `["shared"]`. */
+    workspaces?: WorkspaceTransport[];
   };
 };
 
@@ -3182,6 +3184,8 @@ export type WorkerLeaseMessageV2 =
       error?: string;
       /** Parsed contents of the lease's declared `chat.output` file. */
       output?: unknown;
+      /** Git transport: the commit pushed to `git.pushRef`, or the lease's `headSha` when nothing changed. */
+      headSha?: string;
     };
 
 export type WorkerToControl =
@@ -3227,6 +3231,7 @@ export type WorkerToControl =
       status: "completed" | "failed" | "cancelled";
       summary?: string;
       error?: string;
+      headSha?: string;
     };
 
 export type ControlToWorker =
@@ -3306,8 +3311,13 @@ export type ControlToWorker =
         /** Harness-specific settings resolved for this run. */
         settings: Record<string, unknown>;
       } | null;
+      /** Sent only with `workspace.transport: "git"`. */
+      git?: LeaseGit;
       workspace: {
+        /** The control plane's path. A `git` transport worker works in its own data directory instead. */
         path: string;
+        /** Absent means `shared`. */
+        transport?: WorkspaceTransport;
         /** The run branch this worktree is on. */
         branch: string;
         /** The workstream branch this run branch was forked from. */

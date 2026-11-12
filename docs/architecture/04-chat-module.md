@@ -311,6 +311,27 @@ with `planning_events_legacy`.
   to a v2 hub, `artifact` to a v1 hub) and send `complete`. Nothing in it or
   in the adapters branches on the surface: `AdapterContext` carries
   `workspaceKind` and `prompt { system, task, combined }`.
+- **Workspace transport** (additive, any protocol version). The worker sends
+  `capabilities.workspaces: ["shared", "git"]`; absent means `["shared"]`.
+  After the install-id probe the hub sets each socket's mode: `shared` when
+  the ids match, `git` when they do not and the runtime supports it and the
+  API serves `git http-backend`, otherwise none (no leases, as before). The
+  mode goes to `claimNext(runtimeId, adapters, { transport })`, and the hub
+  marks every lease to a git runtime `workspace.transport: "git"`. A
+  workstream lease also gets `git: LeaseGit { url, repoId, branch, headSha,
+  baseRef, pushRef, token }` (a pinned design travels inline as `body` and
+  `relativePath`). The chat runner then works in the worker's data
+  directory: `worktrees/<workstream>/home` from a per-repository bare cache
+  for git-worktree turns, `scratch/<surface>/<chat>/<turn>` for scratch
+  turns, with tool URLs rebased onto the address it connected to. Before
+  `complete` it pushes HEAD to `pushRef` and sends `headSha` (an interrupted
+  turn commits its partial work first). `WorkstreamTurnSource.onComplete`
+  fences, drops the lease (its token stops working), checks the pushed ref
+  equals `headSha` and fast-forwards the branch in the API's worktree before
+  `completeRun`; a mismatch fails the run with nothing integrated. A plain
+  cancel discards pushed work, a steering interrupt keeps it, matching a
+  shared worktree. Covered by `apps/api/src/domain/git-transport.test.ts`
+  and `workers/runtime-agent/src/git-workspace.test.ts`.
 - The tool shim is table-driven: each verb and alias names one grant and the
   lease's `toolGrants` give its URL. A verb without a grant is refused locally
   ("not available on this run"). Breakouts are granted context, focus, action

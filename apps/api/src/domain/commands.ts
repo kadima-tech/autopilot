@@ -4500,6 +4500,11 @@ export class CommandService {
     };
   }
 
+  /** A steering interrupt cancelled this run; its partial work is kept. */
+  isInterrupted(runId: string): boolean {
+    return this.interrupted.has(runId);
+  }
+
   /** Called by the worker hub when a lease finishes. */
   async completeRun(
     runId: string,
