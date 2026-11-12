@@ -177,7 +177,7 @@ Overlays dim the app with `rgba(5, 6, 8, 0.62)` and a 2px backdrop blur.
 
 ## Native surfaces
 
-Native (GPUI) screens mirror these tokens through `apps/native/shared/src/theme.rs`; a test fails if they drift from `styles.css`. The native app is its own macOS app (Dock icon; Autopilot, View and Window menus) with a transparent titlebar (traffic lights inset 14px) and does not animate yet. When a native screen lacks an interaction, its copy names where it lives ("inspect in web"), and **Open in web** opens the browser on the same screen and workstream.
+Native (GPUI) screens mirror these tokens through `apps/native/shared/src/theme.rs`; a test fails if they drift from `styles.css`. The native app is its own macOS app (Dock icon with the attention count as its badge; Autopilot, View and Window menus; a menu-bar item with the template icon, the count beside it, and a menu of what needs attention, urgent rows marked ●, then Show Autopilot and Quit) with a transparent titlebar (traffic lights inset 14px) and does not animate yet. When a native screen lacks an interaction, its copy names where it lives ("inspect in web"), and **Open in web** opens the browser on the same screen and workstream.
 
 The native engineering window has the web workbench's shell (`apps/native/engineering/src/shell`):
 

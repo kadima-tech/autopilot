@@ -1,11 +1,14 @@
 // Start the native app: attach to a running local stack (or start one with
 // scripts/dev.mjs), build the GPUI binary, and run it against that stack.
+// On macOS the binary runs from a development app bundle, because
+// notifications are only delivered to a process with a bundle identifier.
 // Nothing here touches the Tauri shell.
 //
 //   pnpm native [-- --screen projects --workstream ws_…]
 //   pnpm native --release
 //   AUTOPILOT_API_URL=https://autopilot.example AUTOPILOT_API_TOKEN=… pnpm native
 import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -74,7 +77,42 @@ function build() {
   if (release) cargo.push("--release");
   const result = spawnSync("cargo", cargo, { cwd: root, stdio: "inherit" });
   if (result.status !== 0) throw new Error("cargo build failed");
-  return path.join(root, "apps/native/target", release ? "release" : "debug", "autopilot-engineering");
+  const binary = path.join(root, "apps/native/target", release ? "release" : "debug", "autopilot-engineering");
+  return process.platform === "darwin" ? bundle(binary) : binary;
+}
+
+const INFO_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>tech.kadima.autopilot.native</string>
+  <key>CFBundleName</key><string>Autopilot</string>
+  <key>CFBundleDisplayName</key><string>Autopilot</string>
+  <key>CFBundleExecutable</key><string>autopilot-engineering</string>
+  <key>CFBundleIconFile</key><string>icon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+`;
+
+/** Wrap the binary in target/<profile>/Autopilot.app and return the bundled executable. */
+function bundle(binary) {
+  const app = path.join(path.dirname(binary), "Autopilot.app");
+  const macos = path.join(app, "Contents/MacOS");
+  const resources = path.join(app, "Contents/Resources");
+  fs.mkdirSync(macos, { recursive: true });
+  fs.mkdirSync(resources, { recursive: true });
+  fs.writeFileSync(path.join(app, "Contents/Info.plist"), INFO_PLIST);
+  fs.copyFileSync(path.join(root, "apps/native/engineering/assets/icon.icns"), path.join(resources, "icon.icns"));
+  const executable = path.join(macos, "autopilot-engineering");
+  fs.copyFileSync(binary, executable);
+  const signed = spawnSync("codesign", ["--force", "--sign", "-", app], { stdio: "inherit" });
+  if (signed.status !== 0) throw new Error("could not sign the development bundle");
+  return executable;
 }
 
 try {

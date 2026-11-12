@@ -1,7 +1,10 @@
-//! Code shared by the Tauri shell and the native (GPUI) views.
+//! The native app's (GPUI) models and logic, kept free of GPUI so it is
+//! testable without a window.
 //!
 //! - [`actions`]: which write actions a workstream offers and their
 //!   `/api/commands` payloads (a port of the web's `workspaceAction`).
+//! - [`attention`]: what needs attention across workstreams, what is new
+//!   since the last update, and the Dock badge and notification wording.
 //! - [`api`]: typed, lenient client for the Autopilot control-plane HTTP API.
 //! - [`attachments`]: image attachments' limits, wording and payload.
 //! - [`chat`]: the unified chat model (`ChatSpec`, `ChatEntry`, `WidgetKind`)
@@ -12,8 +15,8 @@
 //! - [`projects`]: the Projects screen's portfolio grouping and filters, the
 //!   project page, the harness policy, and the project dialog's payloads.
 //! - [`stream`]: the `/api/stream` SSE feed the web workbench also uses.
-//! - [`surface`]: which implementation (web or native) serves each screen, and
-//!   the line protocol the shell and a native surface process speak.
+//! - [`surface`]: screens, routes, the window's state file and the
+//!   `--control` line protocol.
 //! - [`theme`]: the workbench colour tokens, checked against `apps/web`.
 //! - [`present`]: pure presentation helpers (labels, timeline rows, diff
 //!   parsing, sidebar groups, project filtering) so native views stay thin
@@ -22,6 +25,7 @@
 pub mod actions;
 pub mod api;
 pub mod attachments;
+pub mod attention;
 pub mod chat;
 mod de;
 pub mod design;

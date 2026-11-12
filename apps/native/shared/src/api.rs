@@ -207,6 +207,8 @@ pub struct Attention {
     #[serde(deserialize_with = "de::string")]
     pub id: String,
     #[serde(deserialize_with = "de::string")]
+    pub dedupe_key: String,
+    #[serde(deserialize_with = "de::string")]
     pub kind: String,
     #[serde(deserialize_with = "de::string")]
     pub severity: String,

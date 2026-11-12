@@ -10,6 +10,7 @@ mod chrome;
 use crate::chat_source::WorkstreamChatSource;
 use crate::control::{self, ControlInput};
 use crate::design::DesignScreen;
+use crate::desktop;
 use crate::planning::PlanningScreen;
 use crate::projects::ProjectsScreen;
 use crate::shell::Connection;
@@ -20,6 +21,7 @@ use autopilot_shared::api::{
     ApiClient, ApiResult, ChangeRequest, Diff, Harness, Project, Provider, Runtime, Snapshot,
     StoredEvent, Workstream,
 };
+use autopilot_shared::attention;
 use autopilot_shared::present::{self, parse_patch, DiffLineKind, ParsedDiff, ProjectScope};
 use autopilot_shared::stream::{self, LiveStream, LiveUpdate, StreamMessage};
 use autopilot_shared::surface::{Control, Route, Screen, ViewState, TEST_INPUT_ENV};
@@ -168,6 +170,7 @@ pub struct EngineeringView {
     portfolio: Option<Entity<ProjectsScreen>>,
     /// What the state file said, for screens not opened yet.
     saved: ViewState,
+    attention: attention::Tracker,
     _screens: Vec<Subscription>,
 }
 
@@ -266,6 +269,7 @@ impl EngineeringView {
             design: None,
             portfolio: None,
             saved,
+            attention: attention::Tracker::default(),
             _screens: Vec::new(),
         };
         let screen = options
@@ -286,6 +290,26 @@ impl EngineeringView {
 
     pub fn screen(&self) -> Screen {
         self.screen
+    }
+
+    /// Bring the window forward on `route`, selecting its workstream.
+    pub fn show_route(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_screen(route.screen, cx);
+        if let Some(id) = route.workstream_id {
+            if self.loaded {
+                self.select(id, cx);
+            } else {
+                self.pending_selection = Some(id);
+            }
+        }
+        window.activate_window();
+        cx.activate(true);
+        cx.notify();
+    }
+
+    fn sync_attention(&mut self) {
+        let change = self.attention.update(attention::collect(&self.workstreams));
+        desktop::apply(&change);
     }
 
     /* ---------------------------------------------------------------- */
@@ -507,6 +531,7 @@ impl EngineeringView {
             .collect();
         self.workstreams = snapshot.workstreams;
         self.sort();
+        self.sync_attention();
         self.sync_screens(cx);
         if let Some(ws) = self.selected_workstream().cloned() {
             self.forward_workstream(ws, cx);
@@ -736,6 +761,7 @@ impl EngineeringView {
                 StreamMessage::Snapshot(snapshot) => self.apply_snapshot(*snapshot, cx),
                 StreamMessage::Workstream(workstream) => {
                     self.upsert(*workstream, cx);
+                    self.sync_attention();
                     self.sync_workers(cx);
                 }
                 StreamMessage::Event(event) => self.apply_event(*event, cx),
@@ -758,16 +784,7 @@ impl EngineeringView {
                 }
             },
             Inbound::Control(ControlInput::Message(Control::Show { route })) => {
-                self.show_screen(route.screen, cx);
-                if let Some(id) = route.workstream_id {
-                    if self.loaded {
-                        self.select(id, cx);
-                    } else {
-                        self.pending_selection = Some(id);
-                    }
-                }
-                window.activate_window();
-                cx.activate(true);
+                self.show_route(route, window, cx)
             }
             Inbound::Control(ControlInput::Message(Control::Hide)) => window.minimize_window(),
             Inbound::Control(ControlInput::Message(Control::TestInput { input })) => {

@@ -38,8 +38,9 @@ migration step.
 ```
  Tauri app (pnpm app)                    Native app (pnpm native)
  apps/tauri: menus · tray ·              apps/native: autopilot-engineering
- notifications · backend supervisor      GPUI window, Dock icon, own menus
- WKWebView (apps/web)                    scripts/native.mjs starts the stack
+ notifications · backend supervisor      GPUI window, menus, Dock badge,
+ WKWebView (apps/web)                    menu-bar item, notifications
+                                         scripts/native.mjs starts the stack
         │ HTTP + SSE /api                        │ HTTP + SSE /api
         └──────────────► Fastify API (apps/api) ◄┘
 ```
@@ -50,13 +51,28 @@ migration step.
 - **`pnpm native`** (`scripts/native.mjs`) builds `autopilot-engineering`,
   attaches to a healthy local stack on `PORT`/`WEB_PORT` (3001/5180) or
   starts one with `scripts/dev.mjs` (and stops it when the window closes),
-  then runs the binary with `--api` and `--web`. `--release` builds the
+  then runs the binary with `--api` and `--web`. On macOS it first wraps the
+  binary in `target/<profile>/Autopilot.app` (bundle id
+  `tech.kadima.autopilot.native`, ad-hoc signed), because macOS delivers
+  notifications only to a process with a bundle identifier. `--release` builds the
   release binary; other arguments pass through (`pnpm native -- --screen
   projects`). `AUTOPILOT_API_URL` (plus `AUTOPILOT_API_TOKEN`) points it at a
   remote control plane instead and starts nothing.
 - **A normal app.** The binary has a Dock icon, ⌘-Tab entry and its own menu
   bar (Autopilot → Quit, View → Engineering / Planning / Projects / Design /
   Open in Web, Window → Close). Closing the last window quits.
+- **Attention outside the window** (`engineering/src/desktop.rs`, rules in
+  `autopilot_shared::attention`). The view recomputes what needs attention
+  whenever the stream delivers a snapshot or a workstream; there is no extra
+  polling. The Dock badge shows the count (99+ above 99). A menu-bar item shows
+  the same count next to the template icon, and its menu lists up to 12 items
+  (urgent first, marked ●; a row opens its workstream), then Show Autopilot and
+  Quit. A notification is posted only for items that are new since the last
+  update and only while the app is in the background; the first update is a
+  baseline, so launching never replays the backlog. Several new items become one
+  notification, and clicking it opens the first item's workstream.
+  `AUTOPILOT_NO_NOTIFICATIONS=1` keeps the badge and menu-bar item only. A bare
+  binary (not in a bundle) skips notifications and logs why.
 - **Open in web** opens the browser on the web workbench (`--web`, else
   `AUTOPILOT_WEB_URL`, else 5180 for the local API or the API's own origin
   for a remote one) with a deep link, `?screen=<screen>&workstream=<id>`
@@ -91,6 +107,7 @@ data and decides what to show; it does not style primitives itself.
 | `api` | Typed, lenient client for `/api/chat/:surface/:id` (`chat_view`, entries already projected by the server), `/api/snapshot` (projects, workstreams, runtimes), `/api/workstreams[/:id]`, `/api/workstreams/:id/events`, `/api/workstreams/:id/diff`, `/api/runs/:id/diff`, `/api/runtimes`, `/api/harnesses` (with imported profiles) and `/api/providers`. `Project` carries the full `ProjectView` (stage, description, repositories with remote and default branch, counts, configuration, integrations, activity). Types mirror `packages/contracts`, but only the rendered fields. Malformed rows are dropped, not fatal |
 | `stream` | The `/api/stream` SSE feed the web store uses: replay from cursor, `snapshot` / `workstream` / `event` messages and the `planning`, `design` and `chat` refetch hints, reconnect with backoff from the last seq |
 | `projects` | The Projects screen's rules: `Stage` (order, labels, hints), the portfolio summary, search haystack, stage filter and grouping (`Portfolio`, `filter_portfolio`, `stage_groups`, `card_activity`, ports of `ProjectsOverview.tsx`); the project page's tabs, rows and integration pills (`DetailTab`, `project_tasks`, `project_workstreams`, `linear_status`, `github_status`); `harness`: `projectHarnessPolicy`, `normalizeHarnessModel`, `modelSupport`, the instance cards and the draft/toggle/save rules of `ProjectDetail.tsx`; `form`: the dialog's validation and `project.create` / `project.update` / `project.addRepository` / `removeRepository` / `assignRepository` payloads and the `project.reorder` order (`step` for ⌥←/→, `drop_on` for a dragged card, a port of `ProjectTabs.dropOn`); `mcp`: the Agents tab's clients, grants and call rows, scope toggling, the web panel's sentences and the `/api/mcp/*` requests (`McpAccessPanel.tsx`); `conductor`: the Conductor catalog, default / Active only / Select all selections, search and organisation grouping, and the `project.importConductor` / `project.syncConductor` payloads and result sentences (`ImportProjectsDialog.tsx`); `integrations`: the Linear and GitHub Issues form drafts and their `project.integration.save` / `sync` / `delete` payloads, `projectTaskDelivery` (`task_delivery`), the sync and last-synced lines and the GitHub account wording; `github`: the OAuth device flow (`DeviceFlow`, `OAuthPoll`, the `Reconnect` state machine with the web's messages, `poll_delay` of at least 5 s), the repository list and its search, and the `/api/integrations/github/oauth/status` and `/api/projects/:id/integrations/github/{repositories,oauth/start,oauth/:flowId/poll}` calls; `new_task`: the New task dialog's defaults, per project+harness model and account memory, harness options, model picker options and status lines, `usageSummary` and the `task.create` payload (`NewTaskDialog.tsx`) |
+| `attention` | What needs attention across non-archived workstreams (keyed by workstream and dedupe key, urgent first), the `Tracker` that treats the first update as a baseline and reports only additions, and the badge, summary and notification wording (a port of the Tauri shell's `attention.rs`) |
 | `attachments` | Image attachments before a command is sent: `MAX_ATTACHMENT*`, the accepted types, the web's refusal sentences (`useAttachments`), `formatSize` and the `{name, mimeType, data}` base64 payload |
 | `surface` | `Screen`, `Route` and its web deep link, the `--state` file (`ViewState`), and the `--control` line protocol |
 | `theme` | The `:root` tokens and `.pill.<status>` colours. A test parses `apps/web/src/styles.css` and fails on drift |
@@ -488,9 +505,10 @@ on, and capture, a stale frame.
 ## Trade-offs
 
 - **Two apps.** We avoid forking GPUI or tao, and neither app's build pulls
-  in the other's UI stack. The cost: two Dock icons while both run, and the
-  native app has no tray, badge or notifications yet (the Tauri app keeps
-  those). Each reads the API itself, the same contract the web uses.
+  in the other's UI stack. The cost: two Dock icons (and two badges and
+  menu-bar items) while both run. Each reads the API itself, the same
+  contract the web uses. The native app has no global show/hide shortcut,
+  and closing its window quits instead of parking it.
 - **Build cost.** GPUI pulls about 700 crates. Cold debug build of
   `apps/native`: about 4.5 min on a 14-core M-series machine (207 s of
   dependencies on the first attempt, plus about 57 s), then about 10 s
@@ -553,9 +571,10 @@ explicit route (`--screen`, `--workstream`) wins over it.
 
 ## Packaging (planned; not built yet)
 
-The native app would ship as its own bundle (`Autopilot Native.app`), not
-inside the Tauri bundle: a release build of `autopilot-engineering`, an
-`Info.plist` and icon, signed with the hardened runtime and notarised.
+The native app would ship as its own bundle, not inside the Tauri bundle. The
+development bundle `scripts/native.mjs` builds (Info.plist, icon, ad-hoc
+signature) is the starting point; a release also needs a real version and a
+Developer ID signature with the hardened runtime, and notarisation.
 Release builds should switch GPUI from `runtime_shaders` to precompiled
 Metal shaders (that needs Xcode's Metal toolchain on the build machine), so
 the first window does not pay for shader compilation. It needs no

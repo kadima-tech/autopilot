@@ -105,7 +105,8 @@ Rust implementation built with [GPUI](https://gpui.rs). It is a separate app
 that shares nothing with the Tauri shell at build time: `pnpm native` builds
 it, attaches to (or starts) the local stack and opens it. Its **Open in web**
 opens the browser on the same screen and workstream for anything it does not
-do yet. Run `pnpm app` alongside it to compare with the web workbench. See
+do yet. It has its own Dock badge, menu-bar item and notifications for what
+needs attention. Run `pnpm app` alongside it to compare with the web workbench. See
 [docs/architecture/03-native-surfaces.md](docs/architecture/03-native-surfaces.md).
 
 Tauri checks and builds:

@@ -11,6 +11,7 @@ mod cards;
 mod chat_source;
 mod control;
 mod design;
+mod desktop;
 mod planning;
 mod projects;
 mod screen;
@@ -19,7 +20,9 @@ mod view;
 mod widgets;
 
 use autopilot_shared::api::API_TOKEN_ENV;
-use autopilot_shared::surface::{ControlEvent, Screen};
+use autopilot_shared::surface::{ControlEvent, Route, Screen};
+use desktop::DesktopEvent;
+use futures::StreamExt;
 use gpui::{
     point, px, size, App, AppContext, Application, Bounds, KeyBinding, Menu, MenuItem,
     TitlebarOptions, WindowBounds, WindowOptions,
@@ -206,6 +209,30 @@ fn main() {
             }
         };
         cx.activate(true);
+
+        let (events, mut received) = futures::channel::mpsc::unbounded();
+        desktop::init(events);
+        cx.spawn(async move |cx| {
+            while let Some(event) = received.next().await {
+                let result = cx.update(|cx| match event {
+                    DesktopEvent::Quit => cx.quit(),
+                    DesktopEvent::Show => {
+                        let _ = window.update(cx, |_, window, _| window.activate_window());
+                        cx.activate(true);
+                    }
+                    DesktopEvent::Reveal(id) => {
+                        let _ = window.update(cx, |view, window, cx| {
+                            view.show_route(Route::workstream(id), window, cx)
+                        });
+                    }
+                });
+                if result.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
         if control {
             // The view may have restored another screen from its state file.
             let screen = window
