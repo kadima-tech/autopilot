@@ -9,19 +9,21 @@ mod capture;
 mod chrome;
 mod report;
 mod search;
+mod switcher;
 
 pub use search::{bindings as search_bindings, NewTask, OpenSearch};
+pub use switcher::bindings as switcher_bindings;
 
 use crate::bug_report::BugReporter;
 use crate::capture::CaptureCenter;
 use crate::cards::hint;
-use crate::screen;
 use crate::chat_source::WorkstreamChatSource;
 use crate::control::{self, ControlInput};
 use crate::design::DesignScreen;
 use crate::desktop;
 use crate::planning::PlanningScreen;
 use crate::projects::ProjectsScreen;
+use crate::screen;
 use crate::screen::section_head;
 use crate::shell::Connection;
 use crate::widgets;
@@ -33,7 +35,9 @@ use autopilot_shared::api::{
 };
 use autopilot_shared::attention;
 use autopilot_shared::memory::WorkerMemoryContext;
-use autopilot_shared::present::{self, parse_patch, DiffLineKind, ParsedDiff, ProjectScope};
+use autopilot_shared::present::{
+    self, parse_patch, CloseGuard, DiffLineKind, OpenProjects, ParsedDiff, ProjectScope,
+};
 use autopilot_shared::stream::{self, LiveStream, LiveUpdate, StreamMessage};
 use autopilot_shared::surface::{Control, Route, Screen, ViewState, TEST_INPUT_ENV};
 use autopilot_ui::list::{SelectNext, SelectPrevious};
@@ -52,6 +56,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
+use switcher::{ProjectSwitcher, SwitcherEvent};
 
 actions!(
     engineering,
@@ -143,6 +148,13 @@ impl Detail {
     }
 }
 
+/// A tab close held back by running or unknown work until the user confirms.
+struct PendingClose {
+    project_id: String,
+    project_name: String,
+    guard: CloseGuard,
+}
+
 enum Inbound {
     Live(LiveUpdate),
     Control(ControlInput),
@@ -158,6 +170,10 @@ pub struct EngineeringView {
     projects: HashMap<String, Project>,
     /// Projects in the web's tab order.
     project_order: Vec<Project>,
+    /// The projects whose tabs are open, in the user's explicit order.
+    open: OpenProjects,
+    /// A tab close waiting on the running-work guard.
+    pending_close: Option<PendingClose>,
     runtimes: Vec<Runtime>,
     harnesses: Vec<Harness>,
     /// The archive, loaded the first time its group opens.
@@ -193,6 +209,7 @@ pub struct EngineeringView {
     saved: ViewState,
     attention: attention::Tracker,
     overlays: search::Overlays,
+    switcher: Entity<ProjectSwitcher>,
     capture: Entity<CaptureCenter>,
     bug_report: Entity<BugReporter>,
     _screens: Vec<Subscription>,
@@ -264,6 +281,27 @@ impl EngineeringView {
             let (client, focus) = (client.clone(), focus.clone());
             cx.new(|cx| BugReporter::new(client, focus, window, cx))
         };
+        // The open set is new state, so a state file from before it has none.
+        // The selected project was a visible tab then, so keep it open rather
+        // than dropping the user's current context on upgrade.
+        let mut open = OpenProjects::from_ids(saved.open_projects.clone());
+        if open.is_empty() {
+            if let Some(id) = &saved.project_id {
+                open.open(id.clone());
+            }
+        }
+        let switcher = cx.new(|cx| {
+            ProjectSwitcher::new(Vec::new(), open.ids().to_vec(), focus.clone(), window, cx)
+        });
+        let switcher_events = cx.subscribe_in(
+            &switcher,
+            window,
+            |this, _, event: &SwitcherEvent, window, cx| {
+                let SwitcherEvent::Open(id) = event;
+                this.set_scope(ProjectScope::Project(id.clone()), cx);
+                window.focus(&this.focus);
+            },
+        );
         let mut view = Self {
             client,
             web: options.web,
@@ -273,6 +311,8 @@ impl EngineeringView {
             workstreams: Vec::new(),
             projects: HashMap::new(),
             project_order: Vec::new(),
+            open,
+            pending_close: None,
             runtimes: Vec::new(),
             harnesses: Vec::new(),
             archived: None,
@@ -306,9 +346,10 @@ impl EngineeringView {
             saved,
             attention: attention::Tracker::default(),
             overlays: search::Overlays::default(),
+            switcher,
             capture,
             bug_report,
-            _screens: vec![capture_events],
+            _screens: vec![capture_events, switcher_events],
         };
         let screen = options
             .screen
@@ -567,6 +608,21 @@ impl EngineeringView {
             .into_iter()
             .map(|project| (project.id.clone(), project))
             .collect();
+        // A project removed from the catalog loses its tab; the selected tab
+        // falls back to All Work. A project selected from an older state file
+        // opens here so the scope always has a tab.
+        let mut changed = self.open.retain_known(&self.project_order);
+        if let Some(id) = self.scope.project_id().map(str::to_owned) {
+            if self.projects.contains_key(&id) {
+                changed |= self.open.open(id);
+            } else {
+                self.scope = ProjectScope::All;
+                changed = true;
+            }
+        }
+        if changed {
+            self.save_state(cx);
+        }
         self.workstreams = snapshot.workstreams;
         self.sort();
         self.sync_attention();
@@ -692,6 +748,7 @@ impl EngineeringView {
     fn current_state(&self, cx: &App) -> ViewState {
         ViewState {
             project_id: self.scope.project_id().map(str::to_owned),
+            open_projects: self.open.ids().to_vec(),
             groups: self.groups.clone(),
             workstream_id: self.selected.clone(),
             tab: Some(
@@ -1330,7 +1387,7 @@ impl EngineeringView {
 }
 
 impl Render for EngineeringView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .key_context("Engineering")
             .track_focus(&self.focus)
@@ -1355,7 +1412,7 @@ impl Render for EngineeringView {
             .text_color(color(theme().base.text))
             .font_family(UI_FONT)
             .text_size(px(13.))
-            .child(self.render_top_bar(cx))
+            .child(self.render_top_bar(window, cx))
             .child(
                 match (self.screen, &self.planning, &self.design, &self.portfolio) {
                     (Screen::Planning, Some(planning), _, _) => planning.clone().into_any_element(),
@@ -1374,6 +1431,7 @@ impl Render for EngineeringView {
             .children(self.render_overlays())
             .child(self.capture.clone())
             .child(self.bug_report.clone())
+            .children(self.render_close_guard(cx))
     }
 }
 

@@ -163,6 +163,7 @@ fn main() {
             cx.bind_keys(autopilot_ui::list::bindings("Engineering && !TextInput"));
             cx.bind_keys(projects::reorder::bindings());
             cx.bind_keys(view::search_bindings());
+            cx.bind_keys(view::switcher_bindings());
             cx.bind_keys(capture::bindings());
             cx.bind_keys(bug_report::bindings());
             cx.bind_keys([

@@ -117,7 +117,7 @@ data and decides what to show; it does not style primitives itself.
 | `attachments` | Image attachments before a command is sent: `MAX_ATTACHMENT*`, the accepted types, the web's refusal sentences (`useAttachments`), `formatSize` and the `{name, mimeType, data}` base64 payload |
 | `surface` | `Screen`, `Route` and its web deep link, the `--state` file (`ViewState`), and the `--control` line protocol |
 | `theme` | The `:root` tokens and `.pill.<status>` colours. A test parses `apps/web/src/styles.css` and fails on drift |
-| `present` | Status labels, relative and local time, unified-diff parsing, the sidebar's status groups and row subtitles (`sidebar_groups`, `SidebarRow::sub`, ports of `Sidebar.tsx`), the project-tab filter (`filter_projects`, `project_filter`, `ProjectScope`, ports of `store.ts`), the Runtimes / Harnesses rows (`harness_rows`, `login_command`, `runtime_detail`, `runtimes_online`) and `palette`: the command palette's items, filter (trimmed, case-insensitive substring, twelve rows) and active row (`palette_items`, `filter_palette`, `step_active`, a port of `CommandPalette.tsx`) |
+| `present` | Status labels, relative and local time, unified-diff parsing, the sidebar's status groups and row subtitles (`sidebar_groups`, `SidebarRow::sub`, ports of `Sidebar.tsx`), the project-tab filter (`filter_projects`, `project_filter`, `ProjectScope`, ports of `store.ts`), the explicit open-project set (`OpenProjects`, persisted tab order, switcher rows and search), the close guard (`close_guard`, `CloseGuard`) and overflow split (`tab_layout`), the Runtimes / Harnesses rows (`harness_rows`, `login_command`, `runtime_detail`, `runtimes_online`) and `palette`: the command palette's items, filter (trimmed, case-insensitive substring, twelve rows) and active row (`palette_items`, `filter_palette`, `step_active`, a port of `CommandPalette.tsx`) |
 | `markdown` | Agent Markdown as a block/span tree for native layout |
 | `actions` | Which write action a workstream offers (`workspaceAction`) and the `/api/commands` payloads |
 
@@ -250,15 +250,24 @@ for a remote workbench origin) is described in `apps/tauri/README.md`.
 
 - **Shell**, mirroring the web workbench (`shell/top_bar.rs`, `shell/sidebar.rs`,
   `shell/status_bar.rs`; their data and actions in `view/chrome.rs`):
-  - Top bar: project tabs (All Work, then projects in the web's order) that
-    filter the sidebar through `project_filter` / `ProjectScope`; the views
+  - Top bar: All Work plus the projects the user explicitly opened, in the
+    persisted open order. The strip is not the catalog: a project appears
+    only after it is opened from the switcher (or another explicit project
+    navigation), each tab has a close control, and the close only edits
+    workspace state. Running or unknown work is guarded by a warning, and
+    projects beyond the strip's width move behind a predictable `+N`
+    overflow menu rather than being clipped. The anchored, searchable
+    project switcher beside the tabs lists every catalog project and marks
+    the open ones; with no open projects the strip shows a direct open
+    action. The selected project still filters the sidebar through
+    `project_filter` / `ProjectScope`; the views
     toggle (Engineering · Design · Planning · Projects), which marks the
     screen on show. Every view switches inside this window (⌘1
     Engineering, ⌘2 Planning, ⌘3 Projects, and the View menu). A
     `--screen` argument or a control `show {route}` opens that screen, and
     the state file remembers the screen,
-    each project's open conversation, the design ticket, and the open
-    project page and its tab.
+    each project's open conversation, the design ticket, the open project
+    tabs and their order, and the open project page and its tab.
   - Sidebar head: the web's search box and "+ New task". The search box
     (and ⌘K, which toggles it, and File → Search…) opens the command
     palette (`palette.rs`): New task, Capture a note, All Work, Projects overview, every
@@ -287,8 +296,10 @@ for a remote workbench origin) is described in `apps/tauri/README.md`.
     link for the screen, and its recent errors are the last 20 failed API
     calls (404s excluded). `AUTOPILOT_BUG_REPORT_DRY_RUN=1` on the API files
     nothing and returns the issue body.
-  - The selected project tab and the sections the user opened or closed are
-    kept in the `--state` file with the workstream and tab.
+  - The selected project tab, the open project tabs and their order, and the
+    sections the user opened or closed are kept in the per-user `--state`
+    file with the workstream and tab. Opening and closing tabs is navigation
+    only: no project, sync, permission or worker state changes.
 - Detail: title, status, branch, harness/model, diffstat, tests, PR number,
   objective, attention items, and two tabs:
   - **Activity**: the workstream's chat (see the chat module above): the
@@ -554,9 +565,9 @@ screen loads `/api/project-tasks` itself.
 - Every write is pending until the server answers, shows the server's
   refusal inline, and changes nothing before the refreshed snapshot.
 
-Still on the web side: the top bar's
-project filter menu (organisations, active only, search), and opening a
-planning task's detail (rows open the Planning screen).
+The web workbench keeps its project filter menu (organisations, active only,
+search); native tabs are explicit open membership instead. Still on the web
+side: opening a planning task's detail (rows open the Planning screen).
 
 ### End-to-end checks
 
