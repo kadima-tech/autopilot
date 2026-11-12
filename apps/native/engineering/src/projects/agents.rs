@@ -488,8 +488,34 @@ impl Render for AgentsPanel {
 }
 
 impl ProjectsScreen {
-    /// The Agents tab, kept while this project's tab stays open.
+    /// The Agents tab: shared tools above the external MCP clients. Both are
+    /// kept while this project's tab stays open.
     pub(super) fn agents_tab(&mut self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
+        let current = self
+            .tools
+            .as_ref()
+            .filter(|panel| panel.read(cx).project_id() == project.id)
+            .cloned();
+        let tools = current.unwrap_or_else(|| {
+            let client = self.client.clone();
+            let panel = cx.new(|cx| {
+                crate::projects::tools::ToolsPanel::new(
+                    client,
+                    project.id.clone(),
+                    project.name.clone(),
+                    cx,
+                )
+            });
+            self.tools = Some(panel.clone());
+            panel
+        });
+        if tools.read(cx).project_id() == project.id {
+            // The project name is only shown in the grant dialog; keep it fresh
+            // when the snapshot renames the project.
+            let name = project.name.clone();
+            tools.update(cx, |panel, _| panel.set_project_name(name));
+        }
+
         let current = self
             .agents
             .as_ref()
@@ -505,6 +531,14 @@ impl ProjectsScreen {
             let name = project.name.clone();
             panel.update(cx, |panel, _| panel.project_name = name);
         }
-        panel.into_any_element()
+        let dialogs = tools.read(cx).dialogs();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(tools.into_any_element())
+            .child(panel.into_any_element())
+            .child(dialogs)
+            .into_any_element()
     }
 }

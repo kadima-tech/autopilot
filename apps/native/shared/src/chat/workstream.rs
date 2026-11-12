@@ -199,7 +199,11 @@ fn line(row: &ChatEventRow) -> String {
             } else {
                 format!(" — {reason}")
             };
-            format!("Routed to {} / {}{reason}{fallback}", t("adapter"), t("model"))
+            format!(
+                "Routed to {} / {}{reason}{fallback}",
+                t("adapter"),
+                t("model")
+            )
         }
         "run.queued" => format!("Run queued (attempt {})", t("attempt")),
         "run.leased" => format!("Leased to {} · epoch {}", t("runtimeId"), t("epoch")),

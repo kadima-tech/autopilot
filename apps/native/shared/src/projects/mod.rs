@@ -13,6 +13,7 @@ pub mod integrations;
 pub mod mcp;
 pub mod new_design;
 pub mod new_task;
+pub mod tools;
 
 use crate::api::{Project, Repository, Workstream};
 use crate::design::ProjectTask;
