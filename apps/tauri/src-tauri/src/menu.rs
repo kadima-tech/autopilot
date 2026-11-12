@@ -356,7 +356,9 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
         "show-planning" => {
             crate::surfaces::navigate(app, Route::screen(Screen::Planning), None);
         }
-        "show-projects" => bridge::send_command(app, "show-projects"),
+        "show-projects" => {
+            crate::surfaces::navigate(app, Route::screen(Screen::Projects), None);
+        }
         "show-attention" => {
             shell::show_window(app);
             bridge::send_command(app, "attention");
