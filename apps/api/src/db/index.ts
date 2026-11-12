@@ -200,9 +200,10 @@ async function openPglite(dataDir: string): Promise<Db> {
   return db;
 }
 
-async function openPg(url: string): Promise<Db> {
+/** A Db over a Postgres URL, without booting the schema. */
+export function connectPg(url: string): Db {
   const pool = new pg.Pool({ connectionString: url, max: 10 });
-  const db = attachHelpers({
+  return attachHelpers({
     rows: async <T>(sql: string, params: unknown[] = []) => {
       const res = await pool.query(sql, params as any[]);
       return res.rows as T[];
@@ -237,7 +238,10 @@ async function openPg(url: string): Promise<Db> {
       await pool.end();
     },
   });
+}
 
+async function openPg(url: string): Promise<Db> {
+  const db = connectPg(url);
   await bootDatabase(db);
   return db;
 }
