@@ -629,6 +629,18 @@ impl EngineeringView {
                 Some(design) => design.read(cx).selected().map(str::to_owned),
                 None => self.saved.design_task_id.clone(),
             },
+            planning_tab: match &self.planning {
+                Some(planning) => Some(planning.read(cx).tab().key().to_owned()),
+                None => self.saved.planning_tab.clone(),
+            },
+            design_tab: match &self.design {
+                Some(design) => Some(design.read(cx).tab().key().to_owned()),
+                None => self.saved.design_tab.clone(),
+            },
+            planning_context_hidden: match &self.planning {
+                Some(planning) => planning.read(cx).context_hidden(),
+                None => self.saved.planning_context_hidden,
+            },
         };
         if let Err(error) = state.save(path) {
             eprintln!("[native] could not save {}: {error}", path.display());
@@ -704,7 +716,10 @@ impl EngineeringView {
             }
             Inbound::Live(LiveUpdate::Message(message)) => match message {
                 StreamMessage::Snapshot(snapshot) => self.apply_snapshot(*snapshot, cx),
-                StreamMessage::Workstream(workstream) => self.upsert(*workstream, cx),
+                StreamMessage::Workstream(workstream) => {
+                    self.upsert(*workstream, cx);
+                    self.sync_workers(cx);
+                }
                 StreamMessage::Event(event) => self.apply_event(*event, cx),
                 message => {
                     if let Some(planning) = &self.planning {

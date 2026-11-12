@@ -12,6 +12,8 @@ pub enum ScreenEvent {
     PickProject(String),
     /// Hand the current screen to the web workbench.
     OpenInWeb,
+    /// Show this workstream on the Engineering screen.
+    OpenWorkstream(String),
     /// The selection changed; the host saves its state.
     Changed,
 }
@@ -113,6 +115,44 @@ pub fn open_in_web<V: gpui::EventEmitter<ScreenEvent>>(
         .disabled(!hosted)
         .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ScreenEvent::OpenInWeb)))
         .into_any_element()
+}
+
+/// A tab's scrolling body between the header and the composer.
+pub fn tab_body(id: &'static str) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .px(px(20.))
+        .py(px(14.))
+}
+
+/// A section title with an optional count and hint, as the web's
+/// `task-page-panel-head`.
+pub fn section_head(label: impl Into<SharedString>, hint: Option<&str>) -> Div {
+    let base = theme().base;
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color(base.text))
+                .child(label.into()),
+        )
+        .when_some(hint, |el, hint| {
+            el.child(
+                div()
+                    .text_size(text::small())
+                    .text_color(color(base.faint))
+                    .child(hint.to_owned()),
+            )
+        })
 }
 
 /// A short list header inside the list column ("Conversations").
