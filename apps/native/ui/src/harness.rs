@@ -136,6 +136,56 @@ fn type_keys(input: TestInput, window: &mut Window, cx: &mut App) {
 
 #[cfg(target_os = "macos")]
 pub fn capture_window(window: &gpui::Window, path: &Path) -> Result<(), String> {
+    let image = window_image(window)?;
+    image
+        .save(path)
+        .map_err(|error| format!("could not write {}: {error}", path.display()))
+}
+
+/// The window as PNG bytes, scaled down until it fits in `max_bytes` (a
+/// Retina window can exceed an upload limit).
+#[cfg(target_os = "macos")]
+pub fn capture_window_png(window: &gpui::Window, max_bytes: usize) -> Result<Vec<u8>, String> {
+    let mut image = window_image(window)?;
+    let mut png = encode_png(&image)?;
+    for _ in 0..4 {
+        if png.len() <= max_bytes {
+            break;
+        }
+        let (width, height) = image.dimensions();
+        image = image::imageops::resize(
+            &image,
+            ((width as f32 * 0.7) as u32).max(1),
+            ((height as f32 * 0.7) as u32).max(1),
+            image::imageops::FilterType::Triangle,
+        );
+        png = encode_png(&image)?;
+    }
+    if png.len() > max_bytes {
+        return Err("the screenshot is too large to attach".to_owned());
+    }
+    Ok(png)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn capture_window_png(_window: &gpui::Window, _max_bytes: usize) -> Result<Vec<u8>, String> {
+    Err("window capture is only implemented on macOS".to_owned())
+}
+
+#[cfg(target_os = "macos")]
+fn encode_png(image: &image::RgbaImage) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    image
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .map_err(|error| format!("could not encode the screenshot: {error}"))?;
+    Ok(bytes)
+}
+
+#[cfg(target_os = "macos")]
+fn window_image(window: &gpui::Window) -> Result<image::RgbaImage, String> {
     use core_graphics::geometry::{CGPoint, CGRect, CGSize};
     use core_graphics::window::{
         create_image, kCGWindowImageBestResolution, kCGWindowImageBoundsIgnoreFraming,
@@ -190,14 +240,8 @@ pub fn capture_window(window: &gpui::Window, path: &Path) -> Result<(), String> 
             rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
         }
     }
-    image::save_buffer(
-        path,
-        &rgba,
-        width as u32,
-        height as u32,
-        image::ExtendedColorType::Rgba8,
-    )
-    .map_err(|error| format!("could not write {}: {error}", path.display()))
+    image::RgbaImage::from_raw(width as u32, height as u32, rgba)
+        .ok_or_else(|| "the window image had the wrong size".to_owned())
 }
 
 #[cfg(not(target_os = "macos"))]

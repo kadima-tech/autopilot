@@ -104,6 +104,12 @@ test("an empty description, no screenshot and no errors still read cleanly", () 
   assert.match(body, /_None recorded in this session\._/);
 });
 
+test("a report from the native app names its shell", () => {
+  const base = context();
+  const body = buildBugReportBody({ description: "x", context: { ...base, app: { ...base.app, shell: "native" } } });
+  assert.match(body, /Native app \(GPUI\) \(darwin\)/);
+});
+
 test("the body stays under GitHub's limit when the context is huge", () => {
   const errors = Array.from({ length: 20 }, (_, i) => ({
     at: "2026-11-11T09:59:00.000Z",

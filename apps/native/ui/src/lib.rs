@@ -31,6 +31,8 @@ pub mod empty_note;
 pub mod events;
 pub mod form;
 pub mod harness;
+mod tooltip;
+pub use tooltip::tooltip;
 pub mod list;
 pub mod markdown;
 pub mod panel;

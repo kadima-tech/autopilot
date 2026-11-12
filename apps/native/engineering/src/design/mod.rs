@@ -239,6 +239,11 @@ impl DesignScreen {
         self.selected.as_deref()
     }
 
+    pub fn selected_task(&self) -> Option<&ProjectTask> {
+        let id = self.selected.as_deref()?;
+        self.tasks.iter().find(|task| task.id == id)
+    }
+
     pub fn tab(&self) -> DesignTab {
         self.tab
     }

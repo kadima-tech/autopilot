@@ -80,6 +80,7 @@ const SHELL_LABEL: Record<BugReportContext["app"]["shell"], string> = {
   tauri: "Tauri desktop app",
   electron: "Electron desktop app",
   browser: "Browser",
+  native: "Native app (GPUI)",
 };
 
 export function buildBugReportBody(input: {

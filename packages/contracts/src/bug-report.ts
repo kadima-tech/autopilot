@@ -34,7 +34,7 @@ export const bugReportContextSchema = z.object({
     commit: z.string().max(64),
     branch: z.string().max(300),
     startedAt: z.string().max(40),
-    shell: z.enum(["tauri", "electron", "browser"]),
+    shell: z.enum(["tauri", "electron", "browser", "native"]),
     desktopPlatform: z.string().max(40).nullable(),
   }),
   runtime: z.object({

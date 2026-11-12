@@ -5,6 +5,8 @@
 //!   `/api/commands` payloads (a port of the web's `workspaceAction`).
 //! - [`attention`]: what needs attention across workstreams, what is new
 //!   since the last update, and the Dock badge and notification wording.
+//! - [`bug_report`]: the bug report's context, wording and
+//!   `POST /api/bug-reports`, and the recent errors it attaches.
 //! - [`api`]: typed, lenient client for the Autopilot control-plane HTTP API.
 //! - [`attachments`]: image attachments' limits, wording and payload.
 //! - [`capture`]: a rough note from anywhere: the `note.capture*` commands
@@ -28,6 +30,7 @@ pub mod actions;
 pub mod api;
 pub mod attachments;
 pub mod attention;
+pub mod bug_report;
 pub mod capture;
 pub mod chat;
 mod de;
