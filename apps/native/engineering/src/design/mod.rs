@@ -1,35 +1,48 @@
 //! The Design screen: design tickets grouped as the web's design studio
-//! groups them, and the selected review as the shared chat over
-//! `/api/chat/design/:id`. Replies are `design.message.send`; the review's
-//! next step (start discovery, approve the brief or the spec) is pinned
-//! above the composer. The canvas (rendered previews, picking a design)
-//! stays in the web.
+//! groups them (the design picker), and the selected review in one tab
+//! strip: the shared chat over `/api/chat/design/:id` (Conversation), the
+//! version and gate History, and the web canvas rail's Options, Brief,
+//! Current state and Spec. Replies are `design.message.send`, choosing an
+//! option `design.design.pick`; the review's next step (start discovery,
+//! approve the brief or the spec) is pinned above the composer. Rendered
+//! HTML previews, full screen and the gallery stay in the web.
 
+mod canvas;
 mod widgets;
 
 use crate::screen::{self, header, list_column, list_note, ScreenEvent};
 use crate::shell::sidebar::{Row, RowGroup};
 use autopilot_chat::{
     chat_view, ApiChatSource, ChatBackend, ChatIntent, ChatView, Extras, Outcome, SendRequest,
-    WidgetRegistry,
+    Transcript, WidgetRegistry,
 };
 use autopilot_shared::api::{ApiClient, ApiResult};
 use autopilot_shared::chat::{ChatRef, ChatSurface, ChatView as ChatPage, ComposerSpec};
 use autopilot_shared::design::{
-    design_composer, design_groups, design_tasks, message_payload, next_step, row_meta, row_tone,
-    stage_label, step_command, DesignGroup, ProjectTask, OPEN_IN_WEB,
+    design_composer, design_groups, design_tasks, message_payload, next_step, pick_command,
+    row_meta, row_tone, stage_label, step_command, DesignGroup, DesignOption, DesignReview,
+    DesignTab, ProjectTask, OPEN_IN_WEB, OPEN_OPTIONS,
 };
 use autopilot_shared::present::Tone;
 use autopilot_shared::stream::StreamMessage;
 use autopilot_ui::markdown::LinkHandler;
-use autopilot_ui::{DotTone, EmptyNote, Pill, Tag};
-use gpui::{div, prelude::*, AnyElement, Context, Entity, EventEmitter, Subscription, Window};
+use autopilot_ui::prelude::*;
+use autopilot_ui::{Banner, DotTone, EmptyNote, Pill, Tabs, Tag};
+use gpui::{div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, Subscription, Window};
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 pub struct DesignBackend {
     review_id: String,
+    /// The review record each refresh read, for the screen's tabs.
+    latest: Mutex<Option<DesignReview>>,
+}
+
+impl DesignBackend {
+    fn latest(&self) -> Option<DesignReview> {
+        self.latest.lock().ok().and_then(|review| review.clone())
+    }
 }
 
 fn command(client: &ApiClient, kind: &str, payload: serde_json::Value) -> Outcome {
@@ -72,13 +85,17 @@ impl ChatBackend for DesignBackend {
             };
             format!("Design agent · {stage} · {doing}")
         });
-        Ok(Extras {
+        let extras = Extras {
             locked: review.handed_off(),
             open_decisions: step.iter().map(|step| step.target.clone()).collect(),
             pinned: step.iter().map(|step| step.entry()).collect(),
             status,
             error: review.last_error.clone().filter(|e| !e.trim().is_empty()),
-        })
+        };
+        if let Ok(mut latest) = self.latest.lock() {
+            *latest = Some(review);
+        }
+        Ok(extras)
     }
 
     fn send(&self, client: &ApiClient, request: &SendRequest) -> Outcome {
@@ -107,11 +124,19 @@ impl ChatBackend for DesignBackend {
     }
 
     fn local(&self, _: &str, decision: &str) -> bool {
-        decision == OPEN_IN_WEB
+        decision == OPEN_IN_WEB || decision == OPEN_OPTIONS
     }
 }
 
 type Chat = Entity<ChatView<ApiChatSource>>;
+
+struct OpenReview {
+    id: String,
+    chat: Chat,
+    backend: Arc<DesignBackend>,
+    review: Option<DesignReview>,
+    _subscriptions: [Subscription; 2],
+}
 
 pub struct DesignScreen {
     client: ApiClient,
@@ -125,9 +150,12 @@ pub struct DesignScreen {
     error: Option<String>,
     project: Option<String>,
     selected: Option<String>,
-    chat: Option<(String, Chat)>,
+    open: Option<OpenReview>,
     groups: BTreeMap<&'static str, bool>,
-    _intents: Option<Subscription>,
+    tab: DesignTab,
+    /// The option a Choose is in flight for.
+    picking: Option<String>,
+    pick_error: Option<String>,
 }
 
 impl EventEmitter<ScreenEvent> for DesignScreen {}
@@ -138,6 +166,7 @@ impl DesignScreen {
         links: LinkHandler,
         hosted: bool,
         selected: Option<String>,
+        tab: DesignTab,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut screen = Self {
@@ -152,9 +181,11 @@ impl DesignScreen {
             error: None,
             project: None,
             selected,
-            chat: None,
+            open: None,
             groups: BTreeMap::new(),
-            _intents: None,
+            tab,
+            picking: None,
+            pick_error: None,
         };
         screen.load(cx);
         screen
@@ -162,6 +193,10 @@ impl DesignScreen {
 
     pub fn selected(&self) -> Option<&str> {
         self.selected.as_deref()
+    }
+
+    pub fn tab(&self) -> DesignTab {
+        self.tab
     }
 
     pub fn set_project(&mut self, project: Option<String>, cx: &mut Context<Self>) {
@@ -173,8 +208,8 @@ impl DesignScreen {
     }
 
     pub fn on_stream(&mut self, message: &StreamMessage, cx: &mut Context<Self>) {
-        if let Some((_, chat)) = &self.chat {
-            let source = chat.read(cx).source().clone();
+        if let Some(open) = &self.open {
+            let source = open.chat.read(cx).source().clone();
             source.update(cx, |source, cx| source.on_stream(message, cx));
         }
         let board =
@@ -238,14 +273,11 @@ impl DesignScreen {
         let changed = selected != self.selected;
         self.selected = selected;
         match review {
-            Some(review) if self.chat.as_ref().map(|(id, _)| id) != Some(&review) => {
+            Some(review) if self.open.as_ref().map(|open| &open.id) != Some(&review) => {
                 self.open_review(review, cx)
             }
             Some(_) => {}
-            None => {
-                self.chat = None;
-                self._intents = None;
-            }
+            None => self.open = None,
         }
         if changed {
             cx.emit(ScreenEvent::Changed);
@@ -255,16 +287,40 @@ impl DesignScreen {
     fn open_review(&mut self, review_id: String, cx: &mut Context<Self>) {
         let backend = Arc::new(DesignBackend {
             review_id: review_id.clone(),
+            latest: Mutex::new(None),
         });
         let client = self.client.clone();
-        let source = cx.new(|cx| ApiChatSource::new(client, backend, cx));
-        self._intents = Some(cx.subscribe(&source, |_, _, intent: &ChatIntent, cx| {
-            if intent.decision == OPEN_IN_WEB {
-                cx.emit(ScreenEvent::OpenInWeb);
+        let chat_backend: Arc<dyn ChatBackend> = backend.clone();
+        let source = cx.new(|cx| ApiChatSource::new(client, chat_backend, cx));
+        let intents = cx.subscribe(&source, |this, _, intent: &ChatIntent, cx| {
+            match intent.decision.as_str() {
+                OPEN_IN_WEB => cx.emit(ScreenEvent::OpenInWeb),
+                OPEN_OPTIONS => this.set_tab(DesignTab::Options, cx),
+                _ => {}
             }
-        }));
+        });
+        let watched = review_id.clone();
+        let reads = cx.observe(&source, move |this, _, cx| {
+            if let Some(open) = this.open.as_mut().filter(|open| open.id == watched) {
+                if let Some(review) = open.backend.latest() {
+                    if open.review.as_ref() != Some(&review) {
+                        open.review = Some(review);
+                        cx.notify();
+                    }
+                }
+            }
+        });
         let chat = chat_view(source, self.registry.clone(), self.links.clone(), cx);
-        self.chat = Some((review_id, chat));
+        self.picking = None;
+        self.pick_error = None;
+        self.open = Some(OpenReview {
+            id: review_id,
+            chat,
+            backend,
+            review: None,
+            _subscriptions: [intents, reads],
+        });
+        self.sync_transcript(cx);
     }
 
     fn select(&mut self, id: String, cx: &mut Context<Self>) {
@@ -272,6 +328,71 @@ impl DesignScreen {
         self.sync_selection(cx);
         cx.emit(ScreenEvent::Changed);
         cx.notify();
+    }
+
+    fn set_tab(&mut self, tab: DesignTab, cx: &mut Context<Self>) {
+        if tab != self.tab {
+            self.tab = tab;
+            self.sync_transcript(cx);
+            cx.emit(ScreenEvent::Changed);
+        }
+        cx.notify();
+    }
+
+    fn sync_transcript(&self, cx: &mut Context<Self>) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let transcript = if self.tab == DesignTab::Conversation {
+            Transcript::Full
+        } else {
+            Transcript::Hidden
+        };
+        open.chat
+            .update(cx, |chat, cx| chat.set_transcript(transcript, cx));
+    }
+
+    /// Choose an option (`design.design.pick`). The chosen state arrives
+    /// with the review's next read; a refusal shows the server's words.
+    fn pick(&mut self, option: DesignOption, cx: &mut Context<Self>) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        if self.picking.is_some() {
+            return;
+        }
+        let (kind, payload) = pick_command(&open.id, &option);
+        let source = open.chat.read(cx).source().clone();
+        self.picking = Some(option.id.clone());
+        self.pick_error = None;
+        cx.notify();
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| Ok(command(&client, kind, payload)),
+            move |this, result: ApiResult<Outcome>, cx| {
+                this.picking = None;
+                match result {
+                    Ok(Ok(_)) => {
+                        source.update(cx, |source, cx| source.refresh(cx));
+                        this.set_tab(DesignTab::Spec, cx);
+                    }
+                    Ok(Err(error)) => this.pick_error = Some(error),
+                    Err(error) => this.pick_error = Some(error.message()),
+                }
+            },
+        );
+    }
+
+    /// Start a reply about `option` in the composer, as the web's Reference.
+    fn reference(&mut self, option: &DesignOption, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let draft = autopilot_shared::design::reference_draft(option);
+        open.chat
+            .update(cx, |chat, cx| chat.set_draft(draft, window, cx));
+        self.set_tab(DesignTab::Conversation, cx);
     }
 
     fn render_list(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -372,12 +493,36 @@ impl DesignScreen {
             .when_some(task.design_for_task_title.clone(), |el, title| {
                 el.child(format!("For “{title}”"))
             });
-        let body = match &self.chat {
-            Some((_, chat)) => chat.clone().into_any_element(),
-            None => EmptyNote::new(
-                "No design review is attached yet. Start the design in the web workbench.",
-            )
-            .into_any_element(),
+        let Some(open) = &self.open else {
+            return div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .flex_col()
+                .child(header(
+                    task.design_title().to_owned(),
+                    sub,
+                    vec![screen::open_in_web(self.hosted, cx)],
+                    None,
+                ))
+                .child(EmptyNote::new(
+                    "No design review is attached yet. Start the design in the web workbench.",
+                ))
+                .into_any_element();
+        };
+        let tabs = Tabs::new("design-tabs")
+            .items(DesignTab::ALL.iter().map(|tab| tab.label()))
+            .selected(self.tab.index())
+            .on_select(cx.listener(|this, ix: &usize, _, cx| {
+                if let Some(tab) = DesignTab::ALL.get(*ix) {
+                    this.set_tab(*tab, cx);
+                }
+            }));
+        let body: Option<AnyElement> = match self.tab {
+            DesignTab::Conversation => None,
+            DesignTab::History => Some(self.render_history(open.review.as_ref(), cx)),
+            tab => Some(self.render_canvas(tab, open.review.as_ref(), cx)),
         };
         div()
             .flex_1()
@@ -389,9 +534,13 @@ impl DesignScreen {
                 task.design_title().to_owned(),
                 sub,
                 vec![screen::open_in_web(self.hosted, cx)],
-                None,
+                Some(div().mb(px(-12.)).child(tabs).into_any_element()),
             ))
-            .child(body)
+            .when_some(self.pick_error.clone(), |el, error| {
+                el.child(div().px(px(20.)).pt(px(8.)).child(Banner::error(error)))
+            })
+            .children(body)
+            .child(open.chat.clone())
             .into_any_element()
     }
 }

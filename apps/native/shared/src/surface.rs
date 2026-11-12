@@ -294,6 +294,11 @@ pub struct ViewState {
     /// The PM or breakout conversation last open, per project id.
     pub planning_conversations: std::collections::BTreeMap<String, String>,
     pub design_task_id: Option<String>,
+    /// The Planning and Design screens' selected tabs, by key.
+    pub planning_tab: Option<String>,
+    pub design_tab: Option<String>,
+    /// The Planning screen's active-work panel was hidden.
+    pub planning_context_hidden: bool,
 }
 
 impl ViewState {
@@ -428,6 +433,9 @@ mod tests {
                 .into_iter()
                 .collect(),
             design_task_id: Some("task_1".into()),
+            planning_tab: Some("board".into()),
+            design_tab: Some("options".into()),
+            planning_context_hidden: true,
         };
         state.save(&path).expect("save");
         assert_eq!(ViewState::load(&path), state);

@@ -254,57 +254,83 @@ impl ChatWidget for Breakout {
             status => status == "returned",
         };
         let conversation = pick("conversationId");
-        let summary = pick("summary");
-        let parent = pick("parentConversationTitle");
-        card()
-            .child(
-                row()
-                    .child(Tag::new("Breakout"))
-                    .child(title(match pick("title") {
-                        t if t.is_empty() => "Breakout".to_owned(),
-                        t => t,
-                    }))
-                    .child(Pill::new(
-                        if returned { "done" } else { "running" },
-                        if returned { "Returned to PM" } else { "Open" },
-                    ))
-                    .child(div().flex_1())
-                    .when(!conversation.is_empty(), |el| {
-                        el.child(decide(
-                            ctx,
-                            &PlanningTarget::Breakout {
-                                conversation_id: conversation.clone(),
-                            }
-                            .key(),
-                            OPEN,
-                            "Open breakout",
-                        ))
-                    }),
-            )
-            .when(!pick("problem").is_empty(), |el| {
-                el.child(cards::dim(pick("problem")))
-            })
-            .child(if returned {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(title("Returned findings"))
-                    .when(!summary.is_empty(), |el| el.child(cards::dim(summary)))
-                    .child(hint("Nothing was created or started by returning."))
-            } else {
-                hint("Focused conversation still open. Findings have not returned to this PM thread yet.")
-            })
-            .child(hint(format!(
-                "Linked from {}",
-                if parent.is_empty() {
-                    "the PM thread"
-                } else {
-                    &parent
+        let open = (!conversation.is_empty()).then(|| {
+            decide(
+                ctx,
+                &PlanningTarget::Breakout {
+                    conversation_id: conversation.clone(),
                 }
-            )))
+                .key(),
+                OPEN,
+                "Open breakout",
+            )
             .into_any_element()
+        });
+        breakout_card(
+            &pick("title"),
+            &pick("problem"),
+            returned,
+            &pick("summary"),
+            &pick("parentConversationTitle"),
+            open,
+        )
+        .into_any_element()
     }
+}
+
+/// A breakout as the transcript and the Breakouts tab show it; `open` is the
+/// control that switches to it.
+pub fn breakout_card(
+    title_: &str,
+    problem: &str,
+    returned: bool,
+    summary: &str,
+    parent: &str,
+    open: Option<AnyElement>,
+) -> gpui::Div {
+    card()
+        .child(
+            row()
+                .child(Tag::new("Breakout"))
+                .child(title(if title_.is_empty() {
+                    "Breakout"
+                } else {
+                    title_
+                }
+                .to_owned()))
+                .child(Pill::new(
+                    if returned { "done" } else { "running" },
+                    if returned { "Returned to PM" } else { "Open" },
+                ))
+                .child(div().flex_1())
+                .children(open),
+        )
+        .when(!problem.is_empty(), |el| {
+            el.child(cards::dim(problem.to_owned()))
+        })
+        .child(if returned {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(title("Returned findings"))
+                .when(!summary.is_empty(), |el| {
+                    el.child(cards::dim(summary.to_owned()))
+                })
+                .child(hint("Nothing was created or started by returning."))
+        } else {
+            hint(
+                "Focused conversation still open. Findings have not returned to this PM thread yet.",
+            )
+        })
+        .child(hint(format!(
+            "Linked from {}",
+            if parent.is_empty() {
+                "the PM thread"
+            } else {
+                parent
+            }
+        )))
 }
 
 /// `planning.focus`: the PM pointed at context the web shows beside the chat.
@@ -327,7 +353,13 @@ impl ChatWidget for Focus {
                     reason
                 }
             ))
-            .child(detail("context panel in web"))
+            .child(detail(match text(&data.data["focus"], "panel").as_str() {
+                "plan" => "Plan tab",
+                "board" => "Board tab",
+                "workers" => "active work panel",
+                "decision" => "Decisions tab",
+                _ => "task detail in web",
+            }))
             .into_any_element()
     }
 }
