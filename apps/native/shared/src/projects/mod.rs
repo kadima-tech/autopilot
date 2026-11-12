@@ -1,10 +1,17 @@
 //! The Projects screen's rules, ported from the web so both read the same:
 //! the portfolio (`ProjectsOverview.tsx`), the project page
 //! (`ProjectDetail.tsx`), the harness policy it saves ([`harness`]), and the
-//! create/edit dialog and tab order ([`form`]).
+//! create/edit dialog and tab order ([`form`]), the Integrations tab's
+//! tracker connections ([`integrations`], [`github`]), and the New task
+//! dialog ([`new_task`]).
 
+pub mod conductor;
 pub mod form;
+pub mod github;
 pub mod harness;
+pub mod integrations;
+pub mod mcp;
+pub mod new_task;
 
 use crate::api::{Project, Repository, Workstream};
 use crate::design::ProjectTask;

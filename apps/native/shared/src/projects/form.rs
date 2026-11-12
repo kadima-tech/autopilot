@@ -215,6 +215,14 @@ pub fn step(all: &[String], visible: &[String], id: &str, direction: isize) -> O
     reorder(all, id, Some(target), direction > 0)
 }
 
+/// `ProjectTabs.dropOn`: `source` takes `target`'s place, landing after it
+/// when it was dragged forward.
+pub fn drop_on(ids: &[String], source: &str, target: &str) -> Option<Vec<String>> {
+    let from = ids.iter().position(|id| id == source)?;
+    let to = ids.iter().position(|id| id == target)?;
+    reorder(ids, source, Some(target), from < to)
+}
+
 pub fn reorder_payload(ids: &[String]) -> Value {
     json!({ "projectIds": ids })
 }
@@ -351,6 +359,10 @@ mod tests {
         assert_eq!(step(&ids, &visible, "c", 1).unwrap(), ["a", "b", "d", "c"]);
         assert_eq!(step(&ids, &visible, "a", -1), None);
         assert_eq!(step(&ids, &visible, "d", 1), None);
+        assert_eq!(drop_on(&ids, "a", "c").unwrap(), ["b", "c", "a", "d"]);
+        assert_eq!(drop_on(&ids, "d", "b").unwrap(), ["a", "d", "b", "c"]);
+        assert_eq!(drop_on(&ids, "b", "b"), None);
+        assert_eq!(drop_on(&ids, "b", "x"), None);
         assert_eq!(
             reorder_payload(&ids[..2]),
             json!({ "projectIds": ["a", "b"] })

@@ -91,7 +91,8 @@ data and decides what to show; it does not style primitives itself.
 | `design` | `/api/project-tasks` and `/api/design/reviews/:id` (versions with their artifacts, options, grounding, current state, gates, pinned spec); the design list's grouping and row wording (`design_tasks`, `design_groups`, `row_meta`, ports of `DesignWorkspace`); the planning board's columns and card wording (`board_columns`, `source_label`, `progress_label`, `stats_label`, ports of `ProjectTaskBoard`); `DesignTab`; `visual_options` (a port of the canvas's `visualOptions`), `pick_command` (`design.design.pick`), `reference_draft`, the grounding tag and warning; the review's `next_step` and its `/api/commands` call (`step_command`), `message_payload` and `design_composer` |
 | `api` | Typed, lenient client for `/api/chat/:surface/:id` (`chat_view`, entries already projected by the server), `/api/snapshot` (projects, workstreams, runtimes), `/api/workstreams[/:id]`, `/api/workstreams/:id/events`, `/api/workstreams/:id/diff`, `/api/runs/:id/diff`, `/api/runtimes`, `/api/harnesses` (with imported profiles) and `/api/providers`. `Project` carries the full `ProjectView` (stage, description, repositories with remote and default branch, counts, configuration, integrations, activity). Types mirror `packages/contracts`, but only the rendered fields. Malformed rows are dropped, not fatal |
 | `stream` | The `/api/stream` SSE feed the web store uses: replay from cursor, `snapshot` / `workstream` / `event` messages and the `planning`, `design` and `chat` refetch hints, reconnect with backoff from the last seq |
-| `projects` | The Projects screen's rules: `Stage` (order, labels, hints), the portfolio summary, search haystack, stage filter and grouping (`Portfolio`, `filter_portfolio`, `stage_groups`, `card_activity`, ports of `ProjectsOverview.tsx`); the project page's tabs, rows and integration pills (`DetailTab`, `project_tasks`, `project_workstreams`, `linear_status`, `github_status`); `harness`: `projectHarnessPolicy`, `normalizeHarnessModel`, `modelSupport`, the instance cards and the draft/toggle/save rules of `ProjectDetail.tsx`; `form`: the dialog's validation and `project.create` / `project.update` / `project.addRepository` / `removeRepository` / `assignRepository` payloads and the `project.reorder` order |
+| `projects` | The Projects screen's rules: `Stage` (order, labels, hints), the portfolio summary, search haystack, stage filter and grouping (`Portfolio`, `filter_portfolio`, `stage_groups`, `card_activity`, ports of `ProjectsOverview.tsx`); the project page's tabs, rows and integration pills (`DetailTab`, `project_tasks`, `project_workstreams`, `linear_status`, `github_status`); `harness`: `projectHarnessPolicy`, `normalizeHarnessModel`, `modelSupport`, the instance cards and the draft/toggle/save rules of `ProjectDetail.tsx`; `form`: the dialog's validation and `project.create` / `project.update` / `project.addRepository` / `removeRepository` / `assignRepository` payloads and the `project.reorder` order (`step` for ⌥←/→, `drop_on` for a dragged card, a port of `ProjectTabs.dropOn`); `mcp`: the Agents tab's clients, grants and call rows, scope toggling, the web panel's sentences and the `/api/mcp/*` requests (`McpAccessPanel.tsx`); `conductor`: the Conductor catalog, default / Active only / Select all selections, search and organisation grouping, and the `project.importConductor` / `project.syncConductor` payloads and result sentences (`ImportProjectsDialog.tsx`); `integrations`: the Linear and GitHub Issues form drafts and their `project.integration.save` / `sync` / `delete` payloads, `projectTaskDelivery` (`task_delivery`), the sync and last-synced lines and the GitHub account wording; `github`: the OAuth device flow (`DeviceFlow`, `OAuthPoll`, the `Reconnect` state machine with the web's messages, `poll_delay` of at least 5 s), the repository list and its search, and the `/api/integrations/github/oauth/status` and `/api/projects/:id/integrations/github/{repositories,oauth/start,oauth/:flowId/poll}` calls; `new_task`: the New task dialog's defaults, per project+harness model and account memory, harness options, model picker options and status lines, `usageSummary` and the `task.create` payload (`NewTaskDialog.tsx`) |
+| `attachments` | Image attachments before a command is sent: `MAX_ATTACHMENT*`, the accepted types, the web's refusal sentences (`useAttachments`), `formatSize` and the `{name, mimeType, data}` base64 payload |
 | `surface` | `Screen`, `Implementation`, `Route`, `SurfaceConfig`, and the line protocol |
 | `theme` | The `:root` tokens and `.pill.<status>` colours. A test parses `apps/web/src/styles.css` and fails on drift |
 | `present` | Status labels, relative and local time, unified-diff parsing, the sidebar's status groups and row subtitles (`sidebar_groups`, `SidebarRow::sub`, ports of `Sidebar.tsx`), the project-tab filter (`filter_projects`, `project_filter`, `ProjectScope`, ports of `store.ts`) and the Runtimes / Harnesses rows (`harness_rows`, `login_command`, `runtime_detail`, `runtimes_online`) |
@@ -122,7 +123,7 @@ take every colour from `theme`. No colour literal lives outside `theme.rs`.
 | `choice` | `Tabs` (underlined strip) and `Segmented`, sharing the `ChoiceBuilder` trait (`item`, `items`, `count`, `selected`, `on_select`) |
 | `collapsible` | `Collapsible`: group head with chevron, label, count and trailing slot; body while open; `on_toggle` |
 | `list` | `SelectableList` (virtualised `uniform_list` with selection chrome, click and ↓/j ↑/k), the `SelectNext` / `SelectPrevious` actions, `bindings(context)` and the pure `step` |
-| `text_input` | `TextInput`, the field entity (IME, selection, clipboard; Enter / ⌘Enter emit `InputEvent::Submit`, never while an IME composition is open). `.multiline(rows)` wraps, grows to `rows`, then scrolls; Shift+Enter inserts a newline and ↑/↓ move between rows |
+| `text_input` | `TextInput`, the field entity (IME, selection, clipboard; Enter / ⌘Enter emit `InputEvent::Submit`, never while an IME composition is open). `.multiline(rows)` wraps, grows to `rows`, then scrolls; Shift+Enter inserts a newline and ↑/↓ move between rows. `.secret()` masks the content (one `*` per byte, so offsets stay aligned) and refuses copy and cut |
 | `markdown` | `markdown::render(text, id, &LinkHandler)`; the host decides what a link click does |
 | `chip` | `Chip` (stage filters, summary figures, repository chips; dot, figure, count, active, dashed) and `StageBadge` (a project stage in `Theme::stage` colours) |
 | `select` | `Select`: a dropdown whose chosen value is controlled and whose open state lives in the element |
@@ -408,13 +409,23 @@ screen loads `/api/project-tasks` itself.
   filter chips with counts, the projects grouped by stage with the web's
   hints, and cards with stage badge, organisation, description, repository
   chips, metrics and activity. Empty and no-match states with New project /
-  Clear filters. Like the web, the portfolio lists every project; the top
-  bar's project tabs are not a filter here.
+  Clear filters. Cards reorder by drag (`on_drag` / `drag_over` /
+  `can_drop` / `on_drop`): a card dropped on another card of the same stage
+  takes its place in the global order, after it when dragged forward (the
+  web's `dropOn`), and posts `project.reorder`. Cards only accept a drop from
+  their own stage group, because the order inside a group is the global order
+  filtered by stage; a cross-stage drop would move nothing visible. Nothing
+  moves until the refreshed snapshot; a refusal shows under the filters.
+  Like the web, the portfolio lists every project; the top bar's project tabs are not a filter here. "Import from Conductor" in the header opens the import
+  dialog.
 - **Project page** (`ProjectDetail`): the hero (stage, organisation, imported
   tag, description, metrics) and the web's eight tabs:
   - Overview: About (stage, source, workspaces, configuration keys, and the
-    tab order with Earlier / Later, which posts `project.reorder` with the
-    full order as the web's Alt+←/→ does), planning tasks, recent
+    tab order with Earlier / Later, and ⌥← / ⌥→ anywhere on the page while
+    no field is focused, which post `project.reorder` with the full order as
+    the web's Alt+←/→ does; the screen keeps a focus handle in a
+    `ProjectsScreen` key context, focused when a project opens or the page is
+    clicked), planning tasks, recent
     workstreams. Rows open the Planning or Engineering screen on the project
     (a workstream row selects it).
   - Repositories: name, remote and base branch, provider and workstream
@@ -426,23 +437,76 @@ screen loads `/api/project-tasks` itself.
     unsupported-model banners, and Save (`project.update {projectId,
     configuration}` with the canonical keys, legacy aliases removed, offline
     harnesses and their accounts kept).
-  - Integrations: read-only Linear and GitHub Issues status (the web's pills
-    and configuration facts), forge providers and repository links.
+  - Integrations (`projects/integrations.rs`, an `IntegrationsPanel` entity
+    per open project): the web's Linear panel (team UUID, claim-as user, a
+    masked API key that keeps the saved one when blank, the three sync
+    toggles, Connect / Save connection → `project.integration.save`, Sync
+    now → `project.integration.sync` with the per-issue error count, Remove
+    connection → `project.integration.delete` after an inline confirmation
+    in place of `window.confirm`), and the GitHub Issues panel: the
+    repository picker (`GET …/github/repositories`, searched locally, opened
+    by itself once a token exists and no repository is linked; choosing one
+    saves it at once), claim-as login, excluded labels, toggles, Save / Sync
+    / Remove, the needs-reauthorization banner, and the device flow (`POST
+    …/oauth/start` with the current settings, the verification page opened
+    through the shell's `open-external` or the platform, the user code with
+    Copy code, Cancel, then `POST …/oauth/:flowId/poll` at once and every
+    `max(5, intervalSeconds)` s until complete, denied, expired or
+    unreachable). The poll is a task the panel holds, so leaving the tab or
+    the project drops it. The connect button is disabled with the web's
+    hint when `GET /api/integrations/github/oauth/status` says no client id
+    is configured. Then forge providers and repository links.
+  - Agents (`agents.rs`, `McpAccessPanel`): external MCP clients with the
+    count granted to this project, a card per live client (granted / no
+    access, token prefix and last use, the four scope checkboxes → `PUT
+    /api/mcp/clients/:id/grants/:projectId`, Grant to this project / Revoke
+    project access → `DELETE` of the grant, Rotate token, Revoke client),
+    Create client (`POST /api/mcp/clients` granting every scope; Enter
+    submits), the recent call log (`/api/mcp/calls?projectId=…&limit=12`)
+    and revoked clients. A new or rotated token is shown once in a box with
+    Copy (the system clipboard) and Done; it lives only in the panel's
+    memory and is gone when the tab or project changes.
   - Rules and Skills: the web's static panels.
   - Design opens the native Design screen on the project.
+- **New task** (`NewTaskDialog`, the hero's "+ New task"): the web's dialog
+  and wording — Title, Objective with images, Risk, Harness (Auto, the ready
+  harnesses the project allows, Scripted), the model picker for a concrete
+  harness (live list, "Harness default", an unsupported choice kept and
+  blocking Create, the catalogue line and Refresh / Retry), the allowed-harness
+  hint, Harness config (ambient or an imported account with its usage and file
+  count), Project (when there are several) and Repository (a select, the one
+  repository with remote and base, or the "no repository yet" banner that
+  disables Create). It starts on the open project and its default harness,
+  model and account, and remembers a model or account per project+harness.
+  Images come from "Attach image" (`prompt_for_paths`), files dropped on the
+  objective (`ExternalPaths`, accent border while hovering) or a pasted image
+  (⌘V with an image on the clipboard), with the web's limits and sentences and
+  a thumbnail strip with ×. ⌘Enter creates; Enter in the objective is a
+  newline. `task.create` is pending until the server answers; on success the
+  dialog closes, the snapshot is re-read and Engineering opens on the new
+  workstream (the web stays on Projects and only preselects it).
 - **Project dialog** (`ProjectDialog`): create (name, description, stage,
   optional first repository → `project.create`, then the new project opens)
   and settings (`project.update`; repositories: Remove →
   `project.removeRepository`, disabled while it has workstreams; Assign an
   existing repository → `project.assignRepository` with the web's result
   sentence; Add repository → `project.addRepository`).
+- **Import from Conductor** (`import.rs`, `ImportProjectsDialog`): reads
+  `GET /api/import/conductor`, then either the unavailable detail with the
+  `CONDUCTOR_DB_PATH` hint, or the repository and open/imported counts, the
+  database path, search, Active only / Select all / None, and the
+  repositories grouped by organisation (checkbox, hidden / imported tags,
+  workspace line, the reason a row cannot be imported, last activity).
+  New, available, visible repositories start ticked. Import N projects →
+  `project.importConductor {externalIds, includeHidden: false}`, then the
+  snapshot is re-read and the first imported project becomes the project
+  tab; Re-sync N → `project.syncConductor` with the web's totals sentence;
+  Refresh re-reads the catalog.
 - Every write is pending until the server answers, shows the server's
   refusal inline, and changes nothing before the refreshed snapshot.
 
-Still on the web side: New task (the hero's "New task in web ↗"), the Agents
-tab (MCP access tokens), editing Linear / GitHub connections and GitHub's
-OAuth device flow ("Manage in web ↗"), Import from Conductor (the shell's
-⌘I menu item opens the web dialog), drag-reordering and the top bar's
+Still on the web side: the shell's ⌘I menu item (it still opens the web's
+import dialog; the native one is the portfolio's button), the top bar's
 project filter menu (organisations, active only, search), and opening a
 planning task's detail (rows open the Planning screen).
 
@@ -450,7 +514,7 @@ planning task's detail (rows open the Planning screen).
 
 A hosted surface started with `AUTOPILOT_NATIVE_TEST_INPUT=1` accepts
 `test-input` messages (`click {x, y}` in window points, `scroll {x, y, dy}`,
-`text`, `keys`) on stdin, and `capture {path}` writes a PNG of the window.
+`drag {x, y, to_x, to_y}` (press, eight held moves, release), `text`, `keys`) on stdin, and `capture {path}` writes a PNG of the window.
 Clicks and scrolls are real NSEvents sent to the content view from a
 main-thread task (a scroll is a mouse move then a pixel scroll-wheel event;
 sent inside a GPUI update it is dropped), and keys go

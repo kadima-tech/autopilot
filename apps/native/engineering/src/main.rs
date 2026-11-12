@@ -131,6 +131,7 @@ fn main() {
         let list = Some("Engineering && !TextInput");
         autopilot_ui::init(cx);
         cx.bind_keys(autopilot_ui::list::bindings("Engineering && !TextInput"));
+        cx.bind_keys(projects::reorder::bindings());
         cx.bind_keys([
             KeyBinding::new("1", ShowActivity, list),
             KeyBinding::new("2", ShowChanges, list),

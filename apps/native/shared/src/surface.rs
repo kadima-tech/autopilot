@@ -257,6 +257,13 @@ pub enum TestInput {
     Keys { keys: String },
     /// A scroll-wheel turn at window points; positive `dy` scrolls the content down.
     Scroll { x: f32, y: f32, dy: f32 },
+    /// Press at (`x`, `y`), move with the button held to (`to_x`, `to_y`), release.
+    Drag {
+        x: f32,
+        y: f32,
+        to_x: f32,
+        to_y: f32,
+    },
 }
 
 pub const TEST_INPUT_ENV: &str = "AUTOPILOT_NATIVE_TEST_INPUT";
@@ -422,6 +429,19 @@ mod tests {
             ),
             Some(ShellToSurface::TestInput {
                 input: TestInput::Click { x: 10.0, y: 20.5 }
+            })
+        );
+        assert_eq!(
+            decode::<ShellToSurface>(
+                r#"@autopilot {"type":"test-input","input":{"kind":"drag","x":1,"y":2,"to_x":3,"to_y":4}}"#
+            ),
+            Some(ShellToSurface::TestInput {
+                input: TestInput::Drag {
+                    x: 1.0,
+                    y: 2.0,
+                    to_x: 3.0,
+                    to_y: 4.0
+                }
             })
         );
         assert_eq!(decode::<SurfaceToShell>("[gpui] some log line"), None);

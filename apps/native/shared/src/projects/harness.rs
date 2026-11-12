@@ -583,6 +583,7 @@ mod tests {
                 .map(|p| HarnessProfile {
                     id: (*p).into(),
                     name: (*p).into(),
+                    ..Default::default()
                 })
                 .collect(),
             models: Some(ModelCatalog {

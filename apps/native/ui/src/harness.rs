@@ -78,6 +78,33 @@ pub fn dispatch<V: 'static>(input: TestInput, window: &mut Window, cx: &mut Cont
         }
         return;
     }
+    if let TestInput::Drag { x, y, to_x, to_y } = input {
+        match content_view(window) {
+            Ok(view) => cx
+                .spawn(async move |_, cx| {
+                    let timer = |cx: &mut gpui::AsyncApp| {
+                        cx.background_executor().timer(Duration::from_millis(60))
+                    };
+                    let (x, y, to_x, to_y) = (x as f64, y as f64, to_x as f64, to_y as f64);
+                    let mut outcome = mouse(view, x, y, MousePhase::Down);
+                    for step in 1..=8 {
+                        timer(cx).await;
+                        let t = step as f64 / 8.;
+                        let (px, py) = (x + (to_x - x) * t, y + (to_y - y) * t);
+                        outcome = outcome.and_then(|()| mouse(view, px, py, MousePhase::Drag));
+                    }
+                    timer(cx).await;
+                    if let Err(error) =
+                        outcome.and_then(|()| mouse(view, to_x, to_y, MousePhase::Up))
+                    {
+                        eprintln!("[native] test drag failed: {error}");
+                    }
+                })
+                .detach(),
+            Err(error) => eprintln!("[native] test drag failed: {error}"),
+        }
+        return;
+    }
     window.defer(cx, move |window, cx| type_keys(input, window, cx));
 }
 
@@ -103,7 +130,7 @@ fn type_keys(input: TestInput, window: &mut Window, cx: &mut App) {
                 }
             }
         }
-        TestInput::Click { .. } | TestInput::Scroll { .. } => {}
+        TestInput::Click { .. } | TestInput::Scroll { .. } | TestInput::Drag { .. } => {}
     }
 }
 
@@ -203,6 +230,8 @@ pub enum MousePhase {
     Up,
     /// Move there only (hover), so a following scroll hits that element.
     Move,
+    /// Move there with the left button held.
+    Drag,
 }
 
 /// Half of a left click at window coordinates (points, top-left origin),
@@ -233,6 +262,8 @@ pub fn mouse(view: usize, x: f64, y: f64, phase: MousePhase) -> Result<(), Strin
             MousePhase::Down => &[(5, sel!(mouseMoved:)), (1, sel!(mouseDown:))],
             MousePhase::Up => &[(2, sel!(mouseUp:))],
             MousePhase::Move => &[(5, sel!(mouseMoved:))],
+            // NSEventTypeLeftMouseDragged.
+            MousePhase::Drag => &[(6, sel!(mouseDragged:))],
         };
         for &(kind, selector) in events {
             let event: *mut Object = msg_send![class,

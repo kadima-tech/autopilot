@@ -3,6 +3,7 @@
 //! - [`actions`]: which write actions a workstream offers and their
 //!   `/api/commands` payloads (a port of the web's `workspaceAction`).
 //! - [`api`]: typed, lenient client for the Autopilot control-plane HTTP API.
+//! - [`attachments`]: image attachments' limits, wording and payload.
 //! - [`chat`]: the unified chat model (`ChatSpec`, `ChatEntry`, `WidgetKind`)
 //!   mirrored from `packages/contracts/src/chat.ts`, and the workstream
 //!   projection.
@@ -20,6 +21,7 @@
 
 pub mod actions;
 pub mod api;
+pub mod attachments;
 pub mod chat;
 mod de;
 pub mod design;
