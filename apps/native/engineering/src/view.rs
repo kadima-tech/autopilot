@@ -52,7 +52,8 @@ actions!(
         ShowEngineering,
         ShowPlanning,
         ShowProjects,
-        ShowDesign
+        ShowDesign,
+        ImportProjects
     ]
 );
 
@@ -1165,6 +1166,7 @@ impl Render for EngineeringView {
             .on_action(cx.listener(Self::show_planning))
             .on_action(cx.listener(Self::show_projects))
             .on_action(cx.listener(Self::show_design))
+            .on_action(cx.listener(Self::import_projects))
             .size_full()
             .flex()
             .flex_col()

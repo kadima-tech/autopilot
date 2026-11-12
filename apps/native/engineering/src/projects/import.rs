@@ -405,7 +405,7 @@ impl Render for ImportDialog {
 }
 
 impl ProjectsScreen {
-    pub(super) fn show_import(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn show_import(&mut self, cx: &mut Context<Self>) {
         let dialog = cx.new(|cx| ImportDialog::new(self.client.clone(), cx));
         let subscription = cx.subscribe(&dialog, |this, _, event: &ImportEvent, cx| match event {
             ImportEvent::Close => {

@@ -30,8 +30,8 @@ use gpui::{
 use std::path::PathBuf;
 use std::time::Duration;
 use view::{
-    EngineeringView, FocusList, OpenInWeb, Options, ShowActivity, ShowChanges, ShowDesign,
-    ShowEngineering, ShowPlanning, ShowProjects,
+    EngineeringView, FocusList, ImportProjects, OpenInWeb, Options, ShowActivity, ShowChanges,
+    ShowDesign, ShowEngineering, ShowPlanning, ShowProjects,
 };
 
 gpui::actions!(app, [Quit, CloseWindow]);
@@ -147,6 +147,7 @@ fn main() {
             KeyBinding::new("cmd-1", ShowEngineering, Some("Engineering")),
             KeyBinding::new("cmd-2", ShowPlanning, Some("Engineering")),
             KeyBinding::new("cmd-3", ShowProjects, Some("Engineering")),
+            KeyBinding::new("cmd-i", ImportProjects, Some("Engineering")),
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("cmd-w", CloseWindow, None),
         ]);
@@ -167,6 +168,10 @@ fn main() {
             Menu {
                 name: "Autopilot".into(),
                 items: vec![MenuItem::action("Quit Autopilot", Quit)],
+            },
+            Menu {
+                name: "File".into(),
+                items: vec![MenuItem::action("Import Projects…", ImportProjects)],
             },
             Menu {
                 name: "View".into(),

@@ -1,7 +1,9 @@
 //! The engineering screen's shell: what the top bar, sidebar and status bar
 //! show, and what their controls do. Rendering lives in `crate::shell`.
 
-use super::{EngineeringView, ShowDesign, ShowEngineering, ShowPlanning, ShowProjects};
+use super::{
+    EngineeringView, ImportProjects, ShowDesign, ShowEngineering, ShowPlanning, ShowProjects,
+};
 use crate::design::DesignScreen;
 use crate::planning::PlanningScreen;
 use crate::projects::ProjectsScreen;
@@ -288,6 +290,19 @@ impl EngineeringView {
 
     pub(super) fn show_design(&mut self, _: &ShowDesign, _: &mut Window, cx: &mut Context<Self>) {
         self.navigate(Screen::Design, cx);
+    }
+
+    /// The Projects screen's "Import from Conductor" dialog, from any screen.
+    pub(super) fn import_projects(
+        &mut self,
+        _: &ImportProjects,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigate(Screen::Projects, cx);
+        if let Some(portfolio) = &self.portfolio {
+            portfolio.update(cx, |screen, cx| screen.show_import(cx));
+        }
     }
 
     pub(super) fn render_top_bar(&self, cx: &mut Context<Self>) -> TopBar {

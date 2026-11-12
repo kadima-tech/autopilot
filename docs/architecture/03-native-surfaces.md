@@ -59,8 +59,10 @@ migration step.
   projects`). `AUTOPILOT_API_URL` (plus `AUTOPILOT_API_TOKEN`) points it at a
   remote control plane instead and starts nothing.
 - **A normal app.** The binary has a Dock icon, ⌘-Tab entry and its own menu
-  bar (Autopilot → Quit, View → Engineering / Planning / Projects / Design /
-  Open in Web, Window → Close). Closing the last window quits.
+  bar (Autopilot → Quit, File → Import Projects… (⌘I: the Projects screen's
+  Conductor import, from any screen), View → Engineering / Planning /
+  Projects / Design / Open in Web, Window → Close). Closing the last window
+  quits.
 - **Attention outside the window** (`engineering/src/desktop.rs`, rules in
   `autopilot_shared::attention`). The view recomputes what needs attention
   whenever the stream delivers a snapshot or a workstream; there is no extra
