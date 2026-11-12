@@ -7,17 +7,35 @@ use crate::registry::{ChatActions, WidgetCx, WidgetRegistry};
 use crate::source::ChatSource;
 use crate::timeline;
 use crate::write::{decide_key, Outcome, WriteState};
+use autopilot_shared::chat::ChatEntry;
 use autopilot_ui::markdown::LinkHandler;
-use autopilot_ui::{InputEvent, TextInput};
+use autopilot_ui::{EmptyNote, InputEvent, TextInput};
 use gpui::{
-    div, prelude::*, px, App, Context, Entity, FocusHandle, Focusable, ScrollHandle, Task,
-    WeakEntity, Window,
+    div, prelude::*, px, App, Context, Entity, FocusHandle, Focusable, ScrollHandle, SharedString,
+    Task, WeakEntity, Window,
 };
 use std::collections::HashSet;
 use std::rc::Rc;
 
 /// The composer grows to this many rows before it scrolls.
 const COMPOSER_ROWS: usize = 8;
+
+/// What a chat shows above its composer. A surface tab that is not the
+/// conversation (Decisions, History, a board…) keeps the same chat, so the
+/// draft and the write in flight stay put while the tab changes.
+#[derive(Clone, Default)]
+pub enum Transcript {
+    /// The whole transcript and the pinned items.
+    #[default]
+    Full,
+    /// Only the entries `keep` accepts, with `empty` when none do.
+    Only {
+        keep: Rc<dyn Fn(&ChatEntry) -> bool>,
+        empty: SharedString,
+    },
+    /// Just the composer; the surface renders the tab above it.
+    Hidden,
+}
 
 pub struct ChatView<S: ChatSource> {
     source: Entity<S>,
@@ -29,7 +47,9 @@ pub struct ChatView<S: ChatSource> {
     /// The question the composer is answering, from a pinned item.
     answering: Option<String>,
     scroll: ScrollHandle,
+    filtered_scroll: ScrollHandle,
     shown: usize,
+    transcript: Transcript,
 }
 
 impl<S: ChatSource> ChatView<S> {
@@ -62,7 +82,9 @@ impl<S: ChatSource> ChatView<S> {
             expanded: HashSet::new(),
             answering: None,
             scroll: ScrollHandle::new(),
+            filtered_scroll: ScrollHandle::new(),
             shown: 0,
+            transcript: Transcript::Full,
         };
         view.source_changed(cx);
         view
@@ -74,6 +96,19 @@ impl<S: ChatSource> ChatView<S> {
 
     pub fn focus_composer(&self, window: &mut Window, cx: &App) {
         window.focus(&self.input.focus_handle(cx));
+    }
+
+    pub fn set_transcript(&mut self, transcript: Transcript, cx: &mut Context<Self>) {
+        self.transcript = transcript;
+        cx.notify();
+    }
+
+    /// Start the draft with `text` (a reference to a design option) and
+    /// focus the composer, as the web's "Reference" does.
+    pub fn set_draft(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| input.set_text(text, cx));
+        self.focus_composer(window, cx);
+        cx.notify();
     }
 
     /// Point the composer at `question` and focus it.
@@ -224,24 +259,6 @@ impl<S: ChatSource> Render for ChatView<S> {
             let _ = older_to.update(cx, |_, cx| source.update(cx, |s, cx| s.load_older(cx)));
         });
 
-        let model = self.source.read(cx).view().clone();
-        let ctx = WidgetCx {
-            registry: &self.registry,
-            links: &self.links,
-            write: &self.write,
-            open_decisions: &model.open_decisions,
-            expanded: &self.expanded,
-            actions: &actions,
-            nested: false,
-            pinned: false,
-        };
-        let timeline = timeline::render(&model, &ctx, &self.scroll, load_older, window, cx);
-        let pinned_ctx = ctx.pinned();
-        let pinned: Vec<_> = model
-            .pinned
-            .iter()
-            .map(|entry| pinned_ctx.render(entry, window, cx))
-            .collect();
         let harness = self
             .source
             .read(cx)
@@ -260,6 +277,48 @@ impl<S: ChatSource> Render for ChatView<S> {
         .harness(harness, move |adapter, _, cx| {
             picker.update(cx, |source, cx| source.pick_harness(adapter, cx));
         });
+        let (keep, empty) = match &self.transcript {
+            Transcript::Hidden => return div().flex_none().flex().flex_col().child(composer),
+            Transcript::Full => (None, SharedString::default()),
+            Transcript::Only { keep, empty } => (Some(keep.clone()), empty.clone()),
+        };
+
+        let mut model = self.source.read(cx).view().clone();
+        let scroll = match &keep {
+            Some(keep) => {
+                model.entries.retain(|entry| keep(entry));
+                model.pinned.clear();
+                model.status = None;
+                model.turn_error = None;
+                &self.filtered_scroll
+            }
+            None => &self.scroll,
+        };
+        let ctx = WidgetCx {
+            registry: &self.registry,
+            links: &self.links,
+            write: &self.write,
+            open_decisions: &model.open_decisions,
+            expanded: &self.expanded,
+            actions: &actions,
+            nested: false,
+            pinned: false,
+        };
+        let timeline = if keep.is_some() && model.entries.is_empty() && !model.loading {
+            div()
+                .flex_1()
+                .min_h_0()
+                .child(EmptyNote::new(empty))
+                .into_any_element()
+        } else {
+            timeline::render(&model, &ctx, scroll, load_older, window, cx)
+        };
+        let pinned_ctx = ctx.pinned();
+        let pinned: Vec<_> = model
+            .pinned
+            .iter()
+            .map(|entry| pinned_ctx.render(entry, window, cx))
+            .collect();
 
         div()
             .flex_1()
