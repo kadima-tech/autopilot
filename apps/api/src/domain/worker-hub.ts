@@ -3,18 +3,17 @@ import type { Server } from "node:http";
 import { randomUUID } from "node:crypto";
 import type { PlanningService } from "./planning";
 import { WebSocket, WebSocketServer } from "ws";
-import type { AgentToolAccess, ControlToWorker, DetectedSandbox, EventInput, HarnessModelCatalog, WorkerToControl } from "@autopilot/contracts";
-import { WORKER_PROTOCOL_VERSION, leaseChat, parseEvent, readLeaseMessage } from "@autopilot/contracts";
+import type { ChatRef, ChatSurface, ControlToWorker, DetectedSandbox, HarnessModelCatalog, WorkerToControl } from "@autopilot/contracts";
+import { WORKER_PROTOCOL_VERSION, readLeaseMessage } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { type AuthConfig, workerAuthorized } from "./auth";
+import { DesignTurnSource } from "./chat/sources/design";
+import { PlanningTurnSource } from "./chat/sources/planning";
+import { WORKSTREAM_LEASE_TTL_MS, WorkstreamTurnSource } from "./chat/sources/workstream";
+import { claimFairly, type EndedTurn, type LeaseCompleteMessage, type LeaseGrant, type TurnSource } from "./chat/turn-source";
 import type { CommandService } from "./commands";
-import { buildWorkerKickoffTask } from "./design-handoff";
-import { attachmentPayloads } from "./attachments";
-import { newId } from "./ids";
 import { StaleLeaseError } from "./lease-fence";
-import { profilePayload } from "./harness-profiles";
 import { mergeModelCatalogWithLastKnown } from "./model-selection";
-import { providerForRemote } from "./providers";
 import type { RepoManager } from "./repo-manager";
 import type { EventStore, StreamMessage } from "./store";
 
@@ -81,15 +80,6 @@ function preserveLastKnownCatalogs(previous: unknown, next: unknown): Record<str
   return { ...incoming, harnesses };
 }
 
-interface Lease {
-  leaseId: string;
-  runId: string;
-  runtimeId: string;
-  workstreamId: string;
-  epoch: number;
-  expiresAt: number;
-}
-
 interface SandboxInstallWaiter {
   runtimeId: string;
   resolve: (result: { ok: boolean; detail: string }) => void;
@@ -122,7 +112,6 @@ function maxConcurrentFor(runtimeCapabilities: Record<string, unknown> | null | 
   if (Number.isFinite(configured) && configured > 0) return Math.floor(configured);
   return 4;
 }
-const LEASE_TTL_MS = 60000;
 
 /**
  * C3 — the worker protocol.
@@ -136,8 +125,10 @@ export class WorkerHub {
   private sockets = new Map<string, { runtimeId: string; ws: WebSocket; active: number; max: number; workspace: boolean | null; protocol: number }>();
   private auth: AuthConfig = { apiToken: null, workerToken: null };
   private workspaceProbe: { path: string; id: string } | null = null;
-  private leases = new Map<string, Lease>();
-  private inFlight = new Set<string>();
+  private readonly workstream: WorkstreamTurnSource;
+  private readonly sources: TurnSource[];
+  /** Where the next fair claim starts; see claimFairly. */
+  private cursor = 0;
   private sandboxInstalls = new Map<string, SandboxInstallWaiter>();
   private modelRefreshes = new Map<string, ModelRefreshWaiter>();
   private timer: NodeJS.Timeout | null = null;
@@ -162,9 +153,34 @@ export class WorkerHub {
     private repos: RepoManager,
     /** Base URL a worker on this machine can reach the control plane on. */
     private apiBaseUrl = process.env.AUTOPILOT_API_URL ?? "http://127.0.0.1:3001",
-    private planning?: PlanningService,
-    private design?: DesignAgentService,
-  ) {}
+    planning?: PlanningService,
+    design?: DesignAgentService,
+  ) {
+    this.workstream = new WorkstreamTurnSource(db, store, commands, repos, apiBaseUrl);
+    this.sources = [
+      this.workstream,
+      ...(planning ? [new PlanningTurnSource(db, planning)] : []),
+      ...(design ? [new DesignTurnSource(db, design)] : []),
+    ];
+  }
+
+  private sourceFor(surface: ChatSurface): TurnSource | undefined {
+    return this.sources.find((source) => source.handles.includes(surface));
+  }
+
+  /** End every turn the previous process left running, on every surface. */
+  async recover(reason = "the platform restarted while this run was in flight"): Promise<Record<string, number>> {
+    const recovered: Record<string, number> = {};
+    for (const source of this.sources) {
+      recovered[source.surface] = source === this.workstream ? await this.workstream.recover(reason) : await source.recover();
+    }
+    return recovered;
+  }
+
+  /** Let a workstream run's lease lapse on the next pass (tests). */
+  expireLeaseNow(runId: string) {
+    this.workstream.expireNow(runId);
+  }
 
   /**
    * Without a probe every runtime is assumed to share this filesystem, which is
@@ -222,6 +238,10 @@ export class WorkerHub {
   }
 
   cancelPlanningRun(runId: string, runtimeId: string | null) {
+    this.releaseCancelled(runId, runtimeId);
+  }
+
+  private releaseCancelled(runId: string, runtimeId: string | null) {
     if (runtimeId) {
       const entry = this.sockets.get(runtimeId);
       if (entry) { this.send(entry.ws, { type: "cancel", runId }); entry.active = Math.max(0, entry.active - 1); }
@@ -230,12 +250,27 @@ export class WorkerHub {
   }
 
   cancelRun(runId: string) {
-    const lease = this.leases.get(runId);
-    if (!lease) return;
-    const entry = this.sockets.get(lease.runtimeId);
+    const runtimeId = this.workstream.holder(runId);
+    if (!runtimeId) return;
+    const entry = this.sockets.get(runtimeId);
     if (entry && entry.ws.readyState === WebSocket.OPEN) {
       this.send(entry.ws, { type: "cancel", runId });
     }
+  }
+
+  /**
+   * Stop one turn through its source and tell the worker holding it. Planning
+   * and design free the slot now; a workstream run frees it when the worker
+   * reports the cancellation.
+   */
+  async cancelTurn(surface: ChatSurface, turnId: string) {
+    const source = this.sourceFor(surface);
+    if (!source) return null;
+    const ended = await source.cancel(turnId);
+    if (!ended) return null;
+    if (ended.released) this.releaseCancelled(turnId, ended.runtimeId);
+    else this.cancelRun(turnId);
+    return ended;
   }
 
   /**
@@ -381,7 +416,7 @@ export class WorkerHub {
           this.sockets.set(msg.runtimeId, {
             runtimeId: msg.runtimeId,
             ws,
-            active: existing?.active ?? (this.planning?.activeForRuntime(msg.runtimeId) ?? 0) + (this.design?.activeForRuntime(msg.runtimeId) ?? 0),
+            active: existing?.active ?? this.sources.reduce((total, source) => total + source.activeForRuntime(msg.runtimeId), 0),
             max: maxConcurrentFor(msg.capabilities as Record<string, unknown>),
             workspace: existing?.ws === ws ? existing.workspace : this.workspaceProbe === null ? true : null,
             protocol,
@@ -397,31 +432,10 @@ export class WorkerHub {
             ...(this.workspaceProbe ? { workspaceProbe: this.workspaceProbe.path } : {}),
           });
 
-          // Re-adopt runs this runtime is still executing. A reconnect can arrive
-          // after the socket blipped while the adapters kept working; without
-          // this, their next event would be rejected as a stale lease and the
-          // work would be thrown away.
-          const inFlight = await this.db.rows<Row>(
-            `select l.id as lease_id, l.run_id, l.epoch, r.workstream_id
-               from leases l
-               join runs r on r.id = l.run_id
-              where l.runtime_id = $1 and l.status = 'active' and l.expires_at > now()
-                and r.status in ('leased','running')`,
-            [msg.runtimeId],
-          );
-          for (const row of inFlight) {
-            if (this.leases.has(String(row.run_id))) continue;
-            this.leases.set(String(row.run_id), {
-              leaseId: String(row.lease_id),
-              runId: String(row.run_id),
-              runtimeId: msg.runtimeId,
-              workstreamId: String(row.workstream_id),
-              epoch: Number(row.epoch),
-              expiresAt: Date.now() + LEASE_TTL_MS,
-            });
-          }
-          if (inFlight.length > 0) {
-            console.warn(`[api] worker ${msg.runtimeId} re-adopted ${inFlight.length} in-flight run(s)`);
+          let adopted = 0;
+          for (const source of this.sources) adopted += (await source.adopt?.(msg.runtimeId)) ?? 0;
+          if (adopted > 0) {
+            console.warn(`[api] worker ${msg.runtimeId} re-adopted ${adopted} in-flight run(s)`);
           }
 
           this.store.bus.emit("message", { kind: "runtime" });
@@ -508,10 +522,10 @@ export class WorkerHub {
       // worker is usually still running its adapters. Keep the leases and let the
       // TTL decide — a reconnect re-adopts them (see the hello handler), and only
       // a worker that stays away long enough loses its runs.
-      const owned = [...this.leases.values()].filter((lease) => lease.runtimeId === runtimeId);
-      if (owned.length > 0) {
+      const owned = this.workstream.activeForRuntime(runtimeId);
+      if (owned > 0) {
         console.warn(
-          `[api] worker ${runtimeId} disconnected with ${owned.length} run(s) in flight; keeping leases for ${Math.round(LEASE_TTL_MS / 1000)}s`,
+          `[api] worker ${runtimeId} disconnected with ${owned} run(s) in flight; keeping leases for ${Math.round(WORKSTREAM_LEASE_TTL_MS / 1000)}s`,
         );
       }
       this.store.bus.emit("message", { kind: "runtime" });
@@ -533,80 +547,33 @@ export class WorkerHub {
     { kind, surface }: NonNullable<ReturnType<typeof readLeaseMessage>>,
     msg: LeaseWireMessage,
   ) {
-    const stale = () => this.send(ws, { type: "error", message: `stale lease epoch for run ${msg.runId}` });
-    if (!surface) {
+    const source = surface ? this.sourceFor(surface) : undefined;
+    if (!surface || !source) {
       this.send(ws, { type: "error", message: `unknown chat surface ${String(msg.surface)} for run ${msg.runId}` });
       return;
     }
-
-    if (surface === "workstream") {
-      const lease = this.leases.get(msg.runId);
-      if (!lease || lease.leaseId !== msg.leaseId || lease.epoch !== msg.epoch || lease.runtimeId !== runtimeId) {
-        stale();
-        return;
-      }
-      // A streaming run is alive even if its heartbeat timer is late; renew on
-      // any traffic so a busy worker is not declared dead mid-run.
-      lease.expiresAt = Date.now() + LEASE_TTL_MS;
-      if (kind === "heartbeat") {
-        await this.db.rows(`update leases set expires_at = now() + interval '60 seconds' where id = $1`, [lease.leaseId]);
-        await this.db.rows(`update runtimes set last_seen = now() where id = $1`, [runtimeId]);
-        return;
-      }
-      if (kind === "event") {
-        const reported = msg.event!;
-        const payload = { runId: msg.runId, ...(reported.payload as Record<string, unknown>) };
-        const event = parseEvent({ type: reported.type, payload });
-        // The lease already carries the workstream; no per-event run lookup.
-        await this.store.append(lease.workstreamId, [event as EventInput], "worker");
-        if (reported.type === "session.started") {
-          const session = reported.payload as { sessionId?: string; resumable?: boolean };
-          // Persisted here, not derived: it is harness state, and the next run
-          // on this workstream needs it before it starts.
-          await this.db.rows(
-            `insert into sessions (id, run_id, harness_session_id, resumable) values ($1,$2,$3,$4)`,
-            [newId("sess"), msg.runId, String(session.sessionId ?? ""), session.resumable !== false],
-          );
-        }
-        return;
-      }
-      this.leases.delete(msg.runId);
-      await this.db.rows(`update leases set status = 'completed' where id = $1`, [lease.leaseId]);
-      const entry = this.sockets.get(runtimeId);
-      if (entry) entry.active = Math.max(0, entry.active - 1);
-      await this.commands.completeRun(msg.runId, msg.status!, msg.summary ?? "", msg.error);
-      this.store.bus.emit("message", { kind: "runtime" });
-      this.wake();
-      return;
-    }
-
-    let finished: boolean;
+    const { type: _type, surface: _surface, output, artifact, event, ...fields } = msg;
+    let ended: ChatRef | null = null;
     try {
-      if (surface === "design") {
-        if (!this.design) throw new Error("Design runtime is not registered");
-        const { surface: _surface, output, ...rest } = msg;
-        finished = await this.design.handle(runtimeId, {
-          ...rest,
-          type: `design.${kind}`,
-          ...(kind === "complete" ? { artifact: output ?? msg.artifact } : {}),
-        } as Parameters<DesignAgentService["handle"]>[1]);
-      } else {
-        if (!this.planning) throw new Error("PM runtime is not registered");
-        const { surface: _surface, output: _output, ...rest } = msg;
-        finished = await this.planning.handle(runtimeId, { ...rest, type: `planning.${kind}` } as Parameters<PlanningService["handle"]>[1]);
-      }
+      if (kind === "heartbeat") await source.onHeartbeat(runtimeId, { runId: fields.runId, leaseId: fields.leaseId, epoch: fields.epoch });
+      else if (kind === "event") await source.onEvent(runtimeId, { runId: fields.runId, leaseId: fields.leaseId, epoch: fields.epoch, event: event! });
+      else ended = await source.onComplete(runtimeId, { ...fields, output: output ?? artifact } as LeaseCompleteMessage);
     } catch (err) {
       if (err instanceof StaleLeaseError) {
-        stale();
+        this.send(ws, { type: "error", message: `stale lease epoch for run ${msg.runId}` });
         return;
       }
       throw err;
     }
-    if (finished) {
-      const entry = this.sockets.get(runtimeId);
-      if (entry) entry.active = Math.max(0, entry.active - 1);
-      this.wake();
-    }
+    if (kind !== "complete") return;
+    const entry = this.sockets.get(runtimeId);
+    if (entry) entry.active = Math.max(0, entry.active - 1);
+    if (ended) this.chatChanged(ended);
+    this.wake();
+  }
+
+  private chatChanged(ref: ChatRef) {
+    this.store.bus.emit("message", { kind: "chat", surface: ref.surface, id: ref.id } satisfies StreamMessage);
   }
 
   /** Replace just the reported sandbox capability, preserving the rest. */
@@ -649,11 +616,19 @@ export class WorkerHub {
     }
     this.ticking = true;
     try {
-      if (this.leases.size > 0) await this.expireLeases();
-      for (const runtimeId of [...(await this.planning?.expire() ?? []), ...(await this.design?.expire() ?? [])]) {
-        const entry = this.sockets.get(runtimeId);
-        if (entry) entry.active = Math.max(0, entry.active - 1);
-        this.dispatchPending = true;
+      for (const source of this.sources) {
+        let ended: EndedTurn[] = [];
+        try {
+          ended = await source.expire();
+        } catch (err) {
+          console.warn(`[api] expiring ${source.surface} turns failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        for (const turn of ended) {
+          const entry = this.sockets.get(turn.runtimeId);
+          if (entry) entry.active = Math.max(0, entry.active - 1);
+          this.chatChanged(turn.ref);
+          this.dispatchPending = true;
+        }
       }
       if (this.dispatchPending) {
         this.dispatchPending = false;
@@ -668,63 +643,22 @@ export class WorkerHub {
       this.ticking = false;
     }
     if (this.stopped) return;
-    if (this.leases.size > 0 || this.planning?.activeCount || this.design?.activeCount) this.schedule(1000);
+    if (this.sources.some((source) => source.activeCount > 0)) this.schedule(1000);
     else if (this.dispatchPending) this.schedule(0);
   }
 
-  /**
-   * Fail runs that no live worker can still be executing.
-   *
-   * Leases are in-memory, so a platform restart forgets them while the database
-   * still says "leased"/"running" — and the event log, which is what the UI
-   * projects, has no terminal event. The result is agents that look busy but are
-   * not running. On boot and on disconnect, close those runs out honestly.
-   */
+  /** Close out workstream runs no live worker can still be executing (boot). */
   async reconcileOrphanRuns(reason: string): Promise<number> {
-    const stale = await this.db.rows<Row>(
-      `select r.id, r.workstream_id from runs r
-        where r.status in ('leased','running')`,
-    );
-    for (const run of stale) {
-      this.leases.delete(run.id);
-      await this.db.rows(`update runs set status='stalled', error=$2, finished_at=now() where id=$1`, [
-        run.id,
-        reason,
-      ]);
-      await this.db.rows(`update leases set status='expired' where run_id=$1 and status='active'`, [run.id]);
-      await this.store.append(
-        run.workstream_id,
-        [{ type: "run.stalled", payload: { runId: run.id, reason } }],
-        "system",
-      );
-    }
-    if (stale.length > 0) this.store.bus.emit("message", { kind: "runtime" });
-    return stale.length;
-  }
-
-  private async expireLeases() {
-    const now = Date.now();
-    for (const [runId, lease] of [...this.leases.entries()]) {
-      if (lease.expiresAt > now) continue;
-      this.leases.delete(runId);
-      const run = await this.db.one<Row>(`select * from runs where id = $1`, [runId]);
-      if (!run || run.status === "completed" || run.status === "failed" || run.status === "cancelled") continue;
-      await this.db.rows(`update leases set status = 'expired' where id = $1`, [lease.leaseId]);
-      await this.db.rows(`update runs set status = 'stalled' where id = $1`, [runId]);
-      const entry = this.sockets.get(lease.runtimeId);
-      if (entry) entry.active = Math.max(0, entry.active - 1);
-      // The worker may be freed now; let this same pass pick up the next run.
-      this.dispatchPending = true;
-      await this.store.append(run.workstream_id, [{ type: "run.stalled", payload: { runId, reason: "lease expired — worker stopped heartbeating" } }], "system");
-      this.store.bus.emit("message", { kind: "runtime" });
-    }
+    return this.workstream.recover(reason);
   }
 
   /**
-   * Fill every free slot on every open worker.
+   * Fill every free slot on every open worker: one grant per worker per round,
+   * so work spreads across runtimes, with sources taken round-robin
+   * (claimFairly) so no surface waits behind another.
    *
-   * Returns true when at least one run was granted, so the caller can drain in a
-   * loop until the queue or the fleet is empty.
+   * Returns true when at least one turn was granted, so the caller can drain in
+   * a loop until the queue or the fleet is empty.
    */
   private async dispatch(): Promise<boolean> {
     const open = [...this.sockets.values()].filter(
@@ -732,245 +666,33 @@ export class WorkerHub {
     );
     if (open.length === 0) return false;
 
-    // Resolve each worker's adapters once, not once per candidate run.
-    const slots: Array<{ entry: (typeof open)[number]; adapters: string[] }> = [];
+    // Resolve each worker's adapters once, not once per candidate turn.
+    const slots: Array<{ entry: (typeof open)[number]; adapters: string[]; drained: boolean }> = [];
     for (const entry of open) {
       const runtime = await this.db.one<Row>(`select capabilities from runtimes where id = $1`, [entry.runtimeId]);
-      slots.push({ entry, adapters: (runtime?.capabilities?.adapters as string[]) ?? [] });
+      slots.push({ entry, adapters: (runtime?.capabilities?.adapters as string[]) ?? [], drained: false });
     }
 
-    // PM turns use the same advertised runtime slots as engineering work.
-    let planningStarted = false;
-    for (const { entry, adapters } of slots) {
-      if (entry.active >= entry.max || !this.planning) continue;
-      const lease = await this.planning.lease(entry.runtimeId, adapters);
-      if (lease) { entry.active += 1; this.send(entry.ws, lease); planningStarted = true; }
-    }
-    for (const { entry, adapters } of slots) {
-      if (entry.active >= entry.max || !this.design) continue;
-      const lease = await this.design.lease(entry.runtimeId, adapters);
-      if (lease) { entry.active += 1; this.send(entry.ws, lease); planningStarted = true; }
-    }
-    const capacity = slots.reduce((total, slot) => total + (slot.entry.max - slot.entry.active), 0);
-    if (capacity <= 0) return planningStarted;
-
-    // One run per workstream: two runs on the same branch would race the
-    // fast-forward back into the workstream home, and the later one would review
-    // a tree the other is still writing.
-    const busyWorkstreams = new Set(
-      (await this.db.rows<Row>(`select distinct workstream_id from runs where status in ('leased','running')`)).map(
-        (row) => String(row.workstream_id),
-      ),
-    );
-
-    const candidates = await this.db.rows<Row>(
-      `select r.*, w.branch as ws_branch, w.base_branch as ws_base, w.id as ws_id,
-              w.project_task_id as ws_project_task_id, t.title as task_title,
-              t.objective as task_objective, t.risk as task_risk, t.routing as task_routing
-         from runs r
-         join workstreams w on w.id = r.workstream_id
-         join tasks t on t.id = r.task_id
-        where r.status = 'queued'
-        order by r.created_at asc
-        limit $1`,
-      [Math.max(capacity * 4, 20)],
-    );
-
-    let started = 0;
-    for (const run of candidates) {
-      if (started >= capacity) break;
-      if (this.inFlight.has(run.id) || this.leases.has(run.id)) continue;
-      if (busyWorkstreams.has(String(run.workstream_id))) continue;
-
-      const slot = slots.find(
-        (candidate) =>
-          candidate.entry.active < candidate.entry.max &&
-          (candidate.adapters.length === 0 || candidate.adapters.includes(run.adapter)),
-      );
-      if (!slot) continue;
-
-      this.inFlight.add(run.id);
-      slot.entry.active += 1;
-      busyWorkstreams.add(String(run.workstream_id));
-      started += 1;
-
-      await this.grant(slot.entry, run).catch(async (err) => {
-        slot.entry.active = Math.max(0, slot.entry.active - 1);
-        await this.db.rows(`update runs set status = 'failed', error = $2, finished_at = now() where id = $1`, [
-          run.id,
-          err instanceof Error ? err.message : String(err),
-        ]);
-        await this.store.append(
-          run.workstream_id,
-          [{ type: "run.failed", payload: { runId: run.id, error: `lease failed: ${err instanceof Error ? err.message : String(err)}` } }],
-          "system",
-        );
-      });
-      this.inFlight.delete(run.id);
-    }
-
-    return started > 0 || planningStarted;
-  }
-
-  private async grant(worker: { runtimeId: string; ws: WebSocket }, run: Row) {
-    const wsId = run.workstream_id;
-    const shortRun = run.id.slice(-8);
-
-    // Every run in a workstream works in that workstream's own worktree, on its
-    // branch. Harnesses key their sessions by working directory — DSH refuses to
-    // resume "a session recorded in <other path>" — so a per-run worktree makes
-    // continuation impossible. Runs on one workstream are already serialised, so
-    // there is nothing to isolate by directory; the branch remains the unit.
-    void shortRun;
-    const branch = run.ws_branch;
-
-    let worktreePath: string | null = null;
-    let baseSha: string | null = null;
-    let repoRow: Row | null = null;
-    const project = await this.db.one<Row>(`select * from workstreams where id = $1`, [wsId]);
-    if (project?.repo_id) {
-      const repo = await this.db.one<Row>(`select * from repos where id = $1`, [project.repo_id]);
-      if (repo) {
-        repoRow = repo;
-        const repoPath = repo.mirror_path;
-        baseSha = await this.repos.revParse(repoPath, run.ws_branch);
-        worktreePath = this.repos.homePath(wsId);
-        // Start each turn from the branch tip, not from whatever a failed or
-        // interrupted attempt left in the working copy.
-        await this.repos.resetTo(repoPath, worktreePath, run.ws_branch);
-        await this.db.rows(`insert into worktrees (id, workstream_id, run_id, path, branch, base_ref) values ($1,$2,$3,$4,$5,$6)`, [
-          newId("wt"),
-          wsId,
-          run.id,
-          worktreePath,
-          branch,
-          baseSha,
-        ]);
+    let granted = false;
+    for (let progress = true; progress; ) {
+      progress = false;
+      for (const slot of slots) {
+        if (slot.drained || slot.entry.active >= slot.entry.max) continue;
+        const claim = await claimFairly(this.sources, this.cursor, slot.entry.runtimeId, slot.adapters, (source, err) => {
+          console.warn(`[api] could not lease a ${source.surface} turn: ${err instanceof Error ? err.message : String(err)}`);
+        });
+        if (!claim) {
+          slot.drained = true;
+          continue;
+        }
+        this.cursor = claim.cursor;
+        slot.entry.active += 1;
+        this.send(slot.entry.ws, claim.lease);
+        if (claim.lease.chat) this.chatChanged({ surface: claim.lease.chat.surface, id: claim.lease.workstreamId });
+        granted = true;
+        progress = true;
       }
     }
-
-    // A run-scoped tool token authorises exactly this lease. The image tool is
-    // always available — a local repository can still produce a screenshot —
-    // while the PR tool is advertised only when there is a real review remote,
-    // so the prompt never promises an action the repository cannot support.
-    const toolToken = randomUUID();
-    let openChangeUrl: string | null = null;
-    if (repoRow?.remote_url) {
-      const provider = await providerForRemote(repoRow.remote_url, repoRow.provider ?? null);
-      if (provider.id !== "local") openChangeUrl = `${this.apiBaseUrl}/api/agent/tools/open-change`;
-    }
-    const tools: AgentToolAccess = {
-      openChangeUrl,
-      imageUrl: `${this.apiBaseUrl}/api/agent/tools/attach-image`,
-      token: toolToken,
-    };
-
-    // Resume only a session this workstream produced with the same adapter: a
-    // session from another harness or another branch would be worse than a cold
-    // start, because the agent would reason about a conversation that is not
-    // this work.
-    const resumable = await this.db.one<Row>(
-      `select s.harness_session_id as session_id
-         from sessions s
-         join runs r on r.id = s.run_id
-        where r.workstream_id = $1 and r.adapter = $2 and s.resumable = true
-        order by s.created_at desc
-        limit 1`,
-      [wsId, run.adapter],
-    );
-    const resumeSessionId: string | null = resumable?.session_id ?? null;
-
-    const profile = run.profile_id ? await profilePayload(this.db, run.profile_id) : null;
-
-    // Attachments are part of the work, not UI decoration: the worker needs the
-    // bytes to materialise them for the harness.
-    const attachmentRows = await this.db.rows<Row>(
-      `select id from attachments where task_id = $1 order by created_at asc`,
-      [run.task_id],
-    );
-    const attachments = (await attachmentPayloads(this.db, attachmentRows.map((row) => String(row.id)))).map((attachment) => ({
-      id: attachment.id,
-      name: attachment.name,
-      mimeType: attachment.mimeType,
-      size: Number(attachment.size),
-      data: attachment.data,
-    }));
-
-    // A ticket with an approved design carries a reference to the one pinned
-    // artifact, materialised in the worktree the harness already reads. A
-    // broken reference throws here, before a lease exists, so the run fails
-    // with that message instead of the worker guessing at a draft.
-    const task = await buildWorkerKickoffTask(
-      this.db,
-      run.ws_project_task_id ?? null,
-      worktreePath,
-      {
-        title: run.task_title,
-        objective: run.task_objective,
-        risk: run.task_risk,
-        attachments,
-      },
-    );
-
-    const epochRow = await this.db.one<Row>(`select coalesce(max(epoch),0)::int as e from leases where run_id = $1`, [run.id]);
-    const epoch = Number(epochRow?.e ?? 0) + 1;
-    const leaseId = newId("lease");
-
-    this.leases.set(run.id, {
-      leaseId,
-      runId: run.id,
-      runtimeId: worker.runtimeId,
-      workstreamId: wsId,
-      epoch,
-      expiresAt: Date.now() + LEASE_TTL_MS,
-    });
-
-    await this.db.rows(
-      `insert into leases (id, run_id, runtime_id, epoch, expires_at, tool_token) values ($1,$2,$3,$4, now() + interval '30 seconds', $5)`,
-      [leaseId, run.id, worker.runtimeId, epoch, toolToken],
-    );
-    await this.db.rows(
-      `update runs set status = 'leased', runtime_id = $2, branch = $3, worktree_path = $4, base_sha = $5, started_at = coalesce(started_at, now()) where id = $1`,
-      [run.id, worker.runtimeId, branch, worktreePath, baseSha],
-    );
-
-    await this.store.append(
-      wsId,
-      [{ type: "run.leased", payload: { runId: run.id, runtimeId: worker.runtimeId, epoch, branch, worktree: worktreePath ?? "" } }],
-      "system",
-    );
-
-    this.send(worker.ws, {
-      type: "lease",
-      leaseId,
-      epoch,
-      runId: run.id,
-      workstreamId: wsId,
-      adapter: run.adapter,
-      model: run.model ?? "",
-      task,
-      tools,
-      resumeSessionId,
-      chat: leaseChat("workstream", { conflictFix: run.mode === "conflict_fix", tools }),
-      // Conflict-resolution runs get one narrow Git exception in their prompt.
-      conflictFix: run.mode === "conflict_fix",
-      // Config travels with the lease, not the run row: the worker materialises
-      // it fresh for every attempt.
-      profile: profile
-        ? {
-            configDirEnv: profile.configDirEnv,
-            subdir: profile.subdir,
-            files: profile.files,
-            settings: profile.settings ?? {},
-          }
-        : null,
-      workspace: {
-        path: worktreePath ?? "",
-        branch,
-        baseRef: run.ws_branch,
-        baseBranch: run.ws_base ?? "main",
-        repoPath: worktreePath ? this.repos.mirrorPath(project!.repo_id) : "",
-      },
-    });
+    return granted;
   }
 }

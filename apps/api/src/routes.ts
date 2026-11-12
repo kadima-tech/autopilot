@@ -62,7 +62,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
 
   const countActiveRuns = async () => {
     const row = await db.one<Row>(
-      `select ((select count(*) from runs where status in ('queued','leased','running')) + (select count(*) from planning_turns where status in ('queued','running')) + (select count(*) from design_executions where status in ('queued','running')))::int as n`,
+      `select count(*)::int as n from chat_turns_all where status in ('queued','leased','running')`,
     );
     return Number(row?.n ?? 0);
   };
@@ -819,7 +819,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
         pending.push(msg);
         return;
       }
-      if (msg.kind === "event" || msg.kind === "chat") {
+      if (msg.kind === "event" || (msg.kind === "chat" && msg.event)) {
         cursor = Math.max(cursor, msg.seq);
         sendEvent(msg.seq, JSON.stringify(msg));
       } else {
@@ -872,7 +872,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     // Deliver messages that arrived during replay. Events at or before the
     // cursor were already replayed; other message kinds are idempotent hints.
     for (const msg of pending) {
-      if (msg.kind === "event" || msg.kind === "chat") {
+      if (msg.kind === "event" || (msg.kind === "chat" && msg.event)) {
         if (msg.seq <= cursor) continue;
         cursor = msg.seq;
         sendEvent(msg.seq, JSON.stringify(msg));

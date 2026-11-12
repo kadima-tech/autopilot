@@ -1,0 +1,87 @@
+import type { ChatRef, ChatSurface, ControlToWorker } from "@autopilot/contracts";
+
+export type LeaseGrant = Extract<ControlToWorker, { type: "lease" }>;
+
+/** The lease fields every worker write carries. */
+export interface LeaseFence {
+  runId: string;
+  leaseId: string;
+  epoch: number;
+}
+
+export interface LeaseEventMessage extends LeaseFence {
+  event: { type: string; payload: unknown };
+}
+
+export interface LeaseCompleteMessage extends LeaseFence {
+  status: "completed" | "failed" | "cancelled";
+  summary?: string;
+  error?: string;
+  /** v2 `chat.output` contents, or the v1 design `artifact`. */
+  output?: unknown;
+}
+
+export interface EndedTurn {
+  runtimeId: string;
+  ref: ChatRef;
+}
+
+/**
+ * One kind of leased turn, as the worker hub sees it.
+ *
+ * The hub owns sockets, capacity and fairness; a source owns its turn store,
+ * the fence and what a turn means for its feature. Every fenced-out write
+ * throws `StaleLeaseError`, whichever store backs the source.
+ */
+export interface TurnSource {
+  /** The source's name, also its fairness slot. */
+  readonly surface: "workstream" | "planning" | "design";
+  /** Surfaces whose lease messages this source handles. */
+  readonly handles: readonly ChatSurface[];
+  /** Lease the oldest queued turn this runtime can run, or null. */
+  claimNext(runtimeId: string, adapters: string[]): Promise<LeaseGrant | null>;
+  onHeartbeat(runtimeId: string, msg: LeaseFence): Promise<void>;
+  onEvent(runtimeId: string, msg: LeaseEventMessage): Promise<void>;
+  /** Returns the chat the turn belonged to. */
+  onComplete(runtimeId: string, msg: LeaseCompleteMessage): Promise<ChatRef | null>;
+  /** End turns whose lease ran out; returns the runtimes that freed a slot. */
+  expire(): Promise<EndedTurn[]>;
+  /** At boot: end turns no worker can still be running. Returns how many. */
+  recover(): Promise<number>;
+  /**
+   * Stop a turn on the control plane. `released` says whether its slot is free
+   * now; otherwise it frees when the worker reports completion.
+   */
+  cancel(turnId: string): Promise<{ runtimeId: string | null; released: boolean } | null>;
+  readonly activeCount: number;
+  activeForRuntime(runtimeId: string): number;
+  /** Take back turns a reconnecting runtime is still running. */
+  adopt?(runtimeId: string): Promise<number>;
+}
+
+/**
+ * Round-robin across sources from `cursor`: the first source that grants wins
+ * and the next pass starts after it. A source with a claimable turn is
+ * therefore granted within `sources.length` grants, however busy the others
+ * are. A source that throws is skipped for this pass.
+ */
+export async function claimFairly(
+  sources: readonly TurnSource[],
+  cursor: number,
+  runtimeId: string,
+  adapters: string[],
+  onError: (source: TurnSource, err: unknown) => void = () => {},
+): Promise<{ lease: LeaseGrant; source: TurnSource; cursor: number } | null> {
+  for (let offset = 0; offset < sources.length; offset += 1) {
+    const index = (cursor + offset) % sources.length;
+    const source = sources[index]!;
+    let lease: LeaseGrant | null = null;
+    try {
+      lease = await source.claimNext(runtimeId, adapters);
+    } catch (err) {
+      onError(source, err);
+    }
+    if (lease) return { lease, source, cursor: (index + 1) % sources.length };
+  }
+  return null;
+}

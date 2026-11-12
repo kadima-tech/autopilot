@@ -9,6 +9,7 @@ import {
 } from "../../db/chat-store-migration";
 import { openMemoryDb, wrapPglite } from "../../db/testing";
 import { EventStore, type StreamMessage } from "../store";
+import { LEGACY_PLANNING_TURNS } from "./legacy-schema.fixture";
 
 const quiet = { log: () => {} };
 
@@ -31,6 +32,7 @@ async function legacyDb(): Promise<Db> {
   const db = wrapPglite(client);
   await bootSchema(db);
   await db.exec(`
+    ${LEGACY_PLANNING_TURNS}
     ${LEGACY_PLANNING_EVENTS}
     insert into projects (id, name, slug) values ('p1', 'One', 'one');
     insert into workstreams (id, project_id, title, branch) values ('ws1', 'p1', 'Work', 'b1');

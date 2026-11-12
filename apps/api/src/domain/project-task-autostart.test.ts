@@ -410,7 +410,7 @@ test("external and editor status changes never start a worker", async (t) => {
   assert.equal(designUpdate.ok, true, designUpdate.error);
   assert.equal(designUpdate.result?.started, undefined);
   assert.equal(
-    Number((await f.db.one<Record<string, any>>(`select count(*)::int as n from design_executions`))?.n ?? 0),
+    Number((await f.db.one<Record<string, any>>(`select count(*)::int as n from chat_turns where surface = 'design'`))?.n ?? 0),
     0,
   );
 });

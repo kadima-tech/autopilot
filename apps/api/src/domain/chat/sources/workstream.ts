@@ -1,0 +1,383 @@
+import { randomUUID } from "node:crypto";
+import type { AgentToolAccess, ChatRef, EventInput } from "@autopilot/contracts";
+import { leaseChat, parseEvent } from "@autopilot/contracts";
+import type { Db } from "../../../db";
+import { attachmentPayloads } from "../../attachments";
+import type { CommandService } from "../../commands";
+import { buildWorkerKickoffTask } from "../../design-handoff";
+import { profilePayload } from "../../harness-profiles";
+import { newId } from "../../ids";
+import { StaleLeaseError } from "../../lease-fence";
+import { providerForRemote } from "../../providers";
+import type { RepoManager } from "../../repo-manager";
+import type { EventStore } from "../../store";
+import type { EndedTurn, LeaseCompleteMessage, LeaseEventMessage, LeaseFence, LeaseGrant, TurnSource } from "../turn-source";
+
+type Row = Record<string, any>;
+
+interface Lease {
+  leaseId: string;
+  runId: string;
+  runtimeId: string;
+  workstreamId: string;
+  epoch: number;
+  expiresAt: number;
+}
+
+export const WORKSTREAM_LEASE_TTL_MS = 60000;
+
+/**
+ * Workstream turns are runs. Their lease lives in memory (mirrored in the
+ * leases table) and is renewed by any traffic; the git, worktree and session
+ * lifecycle stays here and in CommandService.
+ */
+export class WorkstreamTurnSource implements TurnSource {
+  readonly surface = "workstream" as const;
+  readonly handles = ["workstream"] as const;
+  private leases = new Map<string, Lease>();
+  private inFlight = new Set<string>();
+
+  constructor(
+    private db: Db,
+    private store: EventStore,
+    private commands: CommandService,
+    private repos: RepoManager,
+    private apiBaseUrl: string,
+  ) {}
+
+  get activeCount() { return this.leases.size; }
+  activeForRuntime(runtimeId: string) { return [...this.leases.values()].filter((lease) => lease.runtimeId === runtimeId).length; }
+
+  /** The runtime holding a run's lease, if this process granted or adopted it. */
+  holder(runId: string): string | null {
+    return this.leases.get(runId)?.runtimeId ?? null;
+  }
+
+  private fence(runtimeId: string, msg: LeaseFence): Lease {
+    const lease = this.leases.get(msg.runId);
+    if (!lease || lease.leaseId !== msg.leaseId || lease.epoch !== msg.epoch || lease.runtimeId !== runtimeId) {
+      throw new StaleLeaseError(`stale lease epoch for run ${msg.runId}`);
+    }
+    // A streaming run is alive even if its heartbeat timer is late; renew on
+    // any traffic so a busy worker is not declared dead mid-run.
+    lease.expiresAt = Date.now() + WORKSTREAM_LEASE_TTL_MS;
+    return lease;
+  }
+
+  async onHeartbeat(runtimeId: string, msg: LeaseFence) {
+    const lease = this.fence(runtimeId, msg);
+    await this.db.rows(`update leases set expires_at = now() + interval '60 seconds' where id = $1`, [lease.leaseId]);
+    await this.db.rows(`update runtimes set last_seen = now() where id = $1`, [runtimeId]);
+  }
+
+  async onEvent(runtimeId: string, msg: LeaseEventMessage) {
+    const lease = this.fence(runtimeId, msg);
+    const reported = msg.event;
+    const payload = { runId: msg.runId, ...(reported.payload as Record<string, unknown>) };
+    const event = parseEvent({ type: reported.type, payload });
+    await this.store.append(lease.workstreamId, [event as EventInput], "worker");
+    if (reported.type === "session.started") {
+      const session = reported.payload as { sessionId?: string; resumable?: boolean };
+      // Persisted here, not derived: it is harness state, and the next run
+      // on this workstream needs it before it starts.
+      await this.db.rows(
+        `insert into sessions (id, run_id, harness_session_id, resumable) values ($1,$2,$3,$4)`,
+        [newId("sess"), msg.runId, String(session.sessionId ?? ""), session.resumable !== false],
+      );
+    }
+  }
+
+  async onComplete(runtimeId: string, msg: LeaseCompleteMessage): Promise<ChatRef> {
+    const lease = this.fence(runtimeId, msg);
+    this.leases.delete(msg.runId);
+    await this.db.rows(`update leases set status = 'completed' where id = $1`, [lease.leaseId]);
+    await this.commands.completeRun(msg.runId, msg.status, msg.summary ?? "", msg.error);
+    this.store.bus.emit("message", { kind: "runtime" });
+    return { surface: "workstream", id: lease.workstreamId };
+  }
+
+  async adopt(runtimeId: string): Promise<number> {
+    // A reconnect can arrive after the socket blipped while the adapters kept
+    // working; without this, their next event would be rejected as a stale
+    // lease and the work would be thrown away.
+    const inFlight = await this.db.rows<Row>(
+      `select l.id as lease_id, l.run_id, l.epoch, r.workstream_id
+         from leases l
+         join runs r on r.id = l.run_id
+        where l.runtime_id = $1 and l.status = 'active' and l.expires_at > now()
+          and r.status in ('leased','running')`,
+      [runtimeId],
+    );
+    for (const row of inFlight) {
+      if (this.leases.has(String(row.run_id))) continue;
+      this.leases.set(String(row.run_id), {
+        leaseId: String(row.lease_id),
+        runId: String(row.run_id),
+        runtimeId,
+        workstreamId: String(row.workstream_id),
+        epoch: Number(row.epoch),
+        expiresAt: Date.now() + WORKSTREAM_LEASE_TTL_MS,
+      });
+    }
+    return inFlight.length;
+  }
+
+  async cancel(turnId: string) {
+    const run = await this.db.one<Row>(
+      `update runs set status = 'cancelled', finished_at = now() where id = $1 and status not in ('completed','failed','cancelled') returning id`,
+      [turnId],
+    );
+    if (!run) return null;
+    return { runtimeId: this.holder(turnId), released: false };
+  }
+
+  /**
+   * Leases are in memory, so a platform restart forgets them while the
+   * database still says "leased"/"running" and the event log has no terminal
+   * event. Close those runs out as stalled.
+   */
+  async recover(reason = "the platform restarted while this run was in flight"): Promise<number> {
+    const stale = await this.db.rows<Row>(
+      `select r.id, r.workstream_id from runs r
+        where r.status in ('leased','running')`,
+    );
+    for (const run of stale) {
+      this.leases.delete(run.id);
+      await this.db.rows(`update runs set status='stalled', error=$2, finished_at=now() where id=$1`, [run.id, reason]);
+      await this.db.rows(`update leases set status='expired' where run_id=$1 and status='active'`, [run.id]);
+      await this.store.append(run.workstream_id, [{ type: "run.stalled", payload: { runId: run.id, reason } }], "system");
+    }
+    if (stale.length > 0) this.store.bus.emit("message", { kind: "runtime" });
+    return stale.length;
+  }
+
+  async expire(): Promise<EndedTurn[]> {
+    const ended: EndedTurn[] = [];
+    if (this.leases.size === 0) return ended;
+    const now = Date.now();
+    for (const [runId, lease] of [...this.leases.entries()]) {
+      if (lease.expiresAt > now) continue;
+      this.leases.delete(runId);
+      const run = await this.db.one<Row>(`select * from runs where id = $1`, [runId]);
+      if (!run || run.status === "completed" || run.status === "failed" || run.status === "cancelled") continue;
+      await this.db.rows(`update leases set status = 'expired' where id = $1`, [lease.leaseId]);
+      await this.db.rows(`update runs set status = 'stalled' where id = $1`, [runId]);
+      ended.push({ runtimeId: lease.runtimeId, ref: { surface: "workstream", id: String(run.workstream_id) } });
+      await this.store.append(run.workstream_id, [{ type: "run.stalled", payload: { runId, reason: "lease expired — worker stopped heartbeating" } }], "system");
+      this.store.bus.emit("message", { kind: "runtime" });
+    }
+    return ended;
+  }
+
+  /** Let a run's in-memory lease lapse on the next pass; for tests that cannot wait a minute. */
+  expireNow(runId: string) {
+    const lease = this.leases.get(runId);
+    if (lease) lease.expiresAt = 0;
+  }
+
+  async claimNext(runtimeId: string, adapters: string[]): Promise<LeaseGrant | null> {
+    // One run per workstream: two runs on the same branch would race the
+    // fast-forward back into the workstream home, and the later one would review
+    // a tree the other is still writing.
+    const candidates = await this.db.rows<Row>(
+      `select r.*, w.branch as ws_branch, w.base_branch as ws_base, w.id as ws_id,
+              w.project_task_id as ws_project_task_id, t.title as task_title,
+              t.objective as task_objective, t.risk as task_risk, t.routing as task_routing
+         from runs r
+         join workstreams w on w.id = r.workstream_id
+         join tasks t on t.id = r.task_id
+        where r.status = 'queued'
+        order by r.created_at asc
+        limit 50`,
+    );
+    if (candidates.length === 0) return null;
+    const busy = new Set(
+      (await this.db.rows<Row>(`select distinct workstream_id from runs where status in ('leased','running')`)).map(
+        (row) => String(row.workstream_id),
+      ),
+    );
+    for (const run of candidates) {
+      if (this.inFlight.has(run.id) || this.leases.has(run.id)) continue;
+      if (busy.has(String(run.workstream_id))) continue;
+      if (adapters.length > 0 && !adapters.includes(run.adapter)) continue;
+      busy.add(String(run.workstream_id));
+      this.inFlight.add(run.id);
+      try {
+        return await this.grant(runtimeId, run);
+      } catch (err) {
+        this.leases.delete(run.id);
+        await this.db.rows(`update runs set status = 'failed', error = $2, finished_at = now() where id = $1`, [
+          run.id,
+          err instanceof Error ? err.message : String(err),
+        ]);
+        await this.store.append(
+          run.workstream_id,
+          [{ type: "run.failed", payload: { runId: run.id, error: `lease failed: ${err instanceof Error ? err.message : String(err)}` } }],
+          "system",
+        );
+      } finally {
+        this.inFlight.delete(run.id);
+      }
+    }
+    return null;
+  }
+
+  private async grant(runtimeId: string, run: Row): Promise<LeaseGrant> {
+    const wsId = run.workstream_id;
+    // Every run in a workstream works in that workstream's own worktree, on its
+    // branch. Harnesses key their sessions by working directory — DSH refuses to
+    // resume "a session recorded in <other path>" — so a per-run worktree makes
+    // continuation impossible. Runs on one workstream are already serialised, so
+    // there is nothing to isolate by directory; the branch remains the unit.
+    const branch = run.ws_branch;
+
+    let worktreePath: string | null = null;
+    let baseSha: string | null = null;
+    let repoRow: Row | null = null;
+    const project = await this.db.one<Row>(`select * from workstreams where id = $1`, [wsId]);
+    if (project?.repo_id) {
+      const repo = await this.db.one<Row>(`select * from repos where id = $1`, [project.repo_id]);
+      if (repo) {
+        repoRow = repo;
+        const repoPath = repo.mirror_path;
+        baseSha = await this.repos.revParse(repoPath, run.ws_branch);
+        worktreePath = this.repos.homePath(wsId);
+        // Start each turn from the branch tip, not from whatever a failed or
+        // interrupted attempt left in the working copy.
+        await this.repos.resetTo(repoPath, worktreePath, run.ws_branch);
+        await this.db.rows(`insert into worktrees (id, workstream_id, run_id, path, branch, base_ref) values ($1,$2,$3,$4,$5,$6)`, [
+          newId("wt"),
+          wsId,
+          run.id,
+          worktreePath,
+          branch,
+          baseSha,
+        ]);
+      }
+    }
+
+    // A run-scoped tool token authorises exactly this lease. The image tool is
+    // always available — a local repository can still produce a screenshot —
+    // while the PR tool is advertised only when there is a real review remote,
+    // so the prompt never promises an action the repository cannot support.
+    const toolToken = randomUUID();
+    let openChangeUrl: string | null = null;
+    if (repoRow?.remote_url) {
+      const provider = await providerForRemote(repoRow.remote_url, repoRow.provider ?? null);
+      if (provider.id !== "local") openChangeUrl = `${this.apiBaseUrl}/api/agent/tools/open-change`;
+    }
+    const tools: AgentToolAccess = {
+      openChangeUrl,
+      imageUrl: `${this.apiBaseUrl}/api/agent/tools/attach-image`,
+      token: toolToken,
+    };
+
+    // Resume only a session this workstream produced with the same adapter: a
+    // session from another harness or another branch would be worse than a cold
+    // start, because the agent would reason about a conversation that is not
+    // this work.
+    const resumable = await this.db.one<Row>(
+      `select s.harness_session_id as session_id
+         from sessions s
+         join runs r on r.id = s.run_id
+        where r.workstream_id = $1 and r.adapter = $2 and s.resumable = true
+        order by s.created_at desc
+        limit 1`,
+      [wsId, run.adapter],
+    );
+    const resumeSessionId: string | null = resumable?.session_id ?? null;
+
+    const profile = run.profile_id ? await profilePayload(this.db, run.profile_id) : null;
+
+    // Attachments are part of the work, not UI decoration: the worker needs the
+    // bytes to materialise them for the harness.
+    const attachmentRows = await this.db.rows<Row>(
+      `select id from attachments where task_id = $1 order by created_at asc`,
+      [run.task_id],
+    );
+    const attachments = (await attachmentPayloads(this.db, attachmentRows.map((row) => String(row.id)))).map((attachment) => ({
+      id: attachment.id,
+      name: attachment.name,
+      mimeType: attachment.mimeType,
+      size: Number(attachment.size),
+      data: attachment.data,
+    }));
+
+    // A ticket with an approved design carries a reference to the one pinned
+    // artifact, materialised in the worktree the harness already reads. A
+    // broken reference throws here, before a lease exists, so the run fails
+    // with that message instead of the worker guessing at a draft.
+    const task = await buildWorkerKickoffTask(
+      this.db,
+      run.ws_project_task_id ?? null,
+      worktreePath,
+      {
+        title: run.task_title,
+        objective: run.task_objective,
+        risk: run.task_risk,
+        attachments,
+      },
+    );
+
+    const epochRow = await this.db.one<Row>(`select coalesce(max(epoch),0)::int as e from leases where run_id = $1`, [run.id]);
+    const epoch = Number(epochRow?.e ?? 0) + 1;
+    const leaseId = newId("lease");
+
+    this.leases.set(run.id, {
+      leaseId,
+      runId: run.id,
+      runtimeId,
+      workstreamId: wsId,
+      epoch,
+      expiresAt: Date.now() + WORKSTREAM_LEASE_TTL_MS,
+    });
+
+    await this.db.rows(
+      `insert into leases (id, run_id, runtime_id, epoch, expires_at, tool_token) values ($1,$2,$3,$4, now() + interval '30 seconds', $5)`,
+      [leaseId, run.id, runtimeId, epoch, toolToken],
+    );
+    await this.db.rows(
+      `update runs set status = 'leased', runtime_id = $2, branch = $3, worktree_path = $4, base_sha = $5, started_at = coalesce(started_at, now()) where id = $1`,
+      [run.id, runtimeId, branch, worktreePath, baseSha],
+    );
+
+    await this.store.append(
+      wsId,
+      [{ type: "run.leased", payload: { runId: run.id, runtimeId, epoch, branch, worktree: worktreePath ?? "" } }],
+      "system",
+    );
+
+    return {
+      type: "lease",
+      leaseId,
+      epoch,
+      runId: run.id,
+      workstreamId: wsId,
+      adapter: run.adapter,
+      model: run.model ?? "",
+      task,
+      tools,
+      resumeSessionId,
+      chat: leaseChat("workstream", { conflictFix: run.mode === "conflict_fix", tools }),
+      // Conflict-resolution runs get one narrow Git exception in their prompt.
+      conflictFix: run.mode === "conflict_fix",
+      // Config travels with the lease, not the run row: the worker materialises
+      // it fresh for every attempt.
+      profile: profile
+        ? {
+            configDirEnv: profile.configDirEnv,
+            subdir: profile.subdir,
+            files: profile.files,
+            settings: profile.settings ?? {},
+          }
+        : null,
+      workspace: {
+        path: worktreePath ?? "",
+        branch,
+        baseRef: run.ws_branch,
+        baseBranch: run.ws_base ?? "main",
+        repoPath: worktreePath ? this.repos.mirrorPath(project!.repo_id) : "",
+      },
+    };
+  }
+}

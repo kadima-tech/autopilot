@@ -1,4 +1,4 @@
-import { HARNESS_CATALOG, type ProjectHarnessPolicy } from "@autopilot/contracts";
+import { HARNESS_CATALOG, type ChatSpec, type ChatSurface, type ProjectHarnessPolicy } from "@autopilot/contracts";
 import type { HarnessAvailability, HarnessCandidate, HarnessSource } from "./harness-resolver";
 
 /**
@@ -207,5 +207,79 @@ export const HARNESS_SPECS: Record<HarnessSurface, HarnessPolicySpec> = {
     applyProjectModel: false,
     defaultModelWhenUnset: false,
     messages: designMessages,
+  },
+};
+
+const placeholder = (idle: string, running: string, locked: string) => ({ idle, running, locked });
+
+const planningComposer: ChatSpec["composer"] = {
+  attachments: false,
+  queueWhileRunning: false,
+  interrupt: false,
+  stop: true,
+  harnessPicker: true,
+  placeholder: placeholder("Message the project manager", "The PM is responding…", "This conversation records external proposals"),
+};
+
+/** What each chat surface is: its harness policy, tools, prompt, widgets and composer. */
+export const CHAT_SPECS: Record<ChatSurface, ChatSpec> = {
+  workstream: {
+    surface: "workstream",
+    harness: { allowOpenShell: true, allowPerTurnOverride: false, inheritFromPreviousTurn: true },
+    tools: ["pr.open", "image.add"],
+    prompt: ["rules.worktree", "design.handoff", "tool.pr", "tool.image"],
+    widgets: ["approval", "run.status", "run.progress", "tool.call", "diff", "file.changed", "git.commit", "test.result", "image", "change", "error"],
+    composer: {
+      attachments: true,
+      queueWhileRunning: true,
+      interrupt: true,
+      stop: true,
+      harnessPicker: false,
+      placeholder: placeholder("Message the agent", "Queued for when this turn ends — Cmd/Ctrl+Enter sends now", "This workstream is archived"),
+    },
+    workspace: "git-worktree",
+    session: "harness-resume",
+    activity: "full",
+  },
+  planning: {
+    surface: "planning",
+    harness: { allowOpenShell: false, allowPerTurnOverride: true, inheritFromPreviousTurn: false },
+    tools: ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note"],
+    prompt: ["role.pm", "tool.planning.pm"],
+    widgets: ["planning.action", "planning.refinement", "planning.breakout", "planning.focus", "run.progress", "tool.call", "error"],
+    composer: planningComposer,
+    workspace: "scratch",
+    session: "transcript-replay",
+    activity: "intent-only",
+  },
+  breakout: {
+    surface: "breakout",
+    harness: { allowOpenShell: false, allowPerTurnOverride: true, inheritFromPreviousTurn: false },
+    tools: ["planning.context", "planning.focus", "planning.action", "planning.note"],
+    prompt: ["role.breakout", "tool.planning.breakout"],
+    widgets: ["planning.action", "planning.breakout", "planning.focus", "run.progress", "tool.call", "error"],
+    composer: { ...planningComposer, placeholder: placeholder("Message the breakout", "The breakout is responding…", "This breakout has returned") },
+    workspace: "scratch",
+    session: "transcript-replay",
+    activity: "intent-only",
+  },
+  design: {
+    surface: "design",
+    harness: { allowOpenShell: false, allowPerTurnOverride: true, qualify: "design-mode", inheritFromPreviousTurn: false },
+    tools: [],
+    prompt: ["role.design"],
+    widgets: ["design.brief", "design.stage", "design.question", "design.gate", "design.options", "run.progress", "error"],
+    composer: {
+      attachments: false,
+      queueWhileRunning: false,
+      interrupt: false,
+      stop: true,
+      harnessPicker: true,
+      placeholder: placeholder("Reply to the design agent", "The design agent is working…", "This design is handed off"),
+    },
+    workspace: "scratch",
+    session: "none",
+    output: { kind: "json-file", file: "design-artifact.json", maxBytes: 3 * 1024 * 1024 },
+    activity: "progress-only",
   },
 };

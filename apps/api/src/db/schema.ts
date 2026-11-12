@@ -557,17 +557,11 @@ create table if not exists planning_conversations (
 create index if not exists planning_conversations_project on planning_conversations(project_id, updated_at);
 create unique index if not exists planning_conversations_external_idx
   on planning_conversations(project_id) where kind = 'mcp';
-create table if not exists planning_turns (
- id text primary key, conversation_id text not null references planning_conversations(id) on delete cascade,
- request_key text not null, status text not null default 'queued', adapter text not null, model text not null,
- runtime_id text, lease_id text, token text, epoch integer not null default 0, expires_at timestamptz,
- error text, created_at timestamptz not null default now(), finished_at timestamptz,
- unique(conversation_id,request_key)
-);
-create unique index if not exists planning_one_active_turn on planning_turns(conversation_id) where status in ('queued','running');
 create table if not exists planning_actions (
  id text primary key, conversation_id text not null references planning_conversations(id) on delete cascade,
- turn_id text not null references planning_turns(id), request_key text not null,
+ -- A chat_turns id. No foreign key, so a downgraded build that writes
+ -- planning_turns again can still record actions.
+ turn_id text not null, request_key text not null,
  action jsonb not null, reason text not null, expected_updated_at timestamptz,
  project_task_id text,
  -- Who originated the action. PM actions leave these null; an MCP proposal
@@ -702,6 +696,58 @@ create table if not exists design_gate_decisions (
 create index if not exists design_gate_review_idx on design_gate_decisions (review_id, gate, created_at);
 create unique index if not exists design_gate_approved_idx
   on design_gate_decisions (review_id, gate) where decision = 'approved';
+
+-- Every leased chat turn that is not a workstream run: PM, breakout and design.
+-- Workstream turns stay in runs (sessions, attachments, worktrees and the
+-- projections key on them); chat_turns_all reads both. The lease columns are
+-- the fence: a worker write must match runtime_id, lease_id and epoch while
+-- the turn is running and expires_at is in the future.
+create table if not exists chat_turns (
+  id               text primary key,
+  surface          text not null,
+  chat_id          text not null,
+  -- The owning row, so deleting a conversation or review still removes its turns.
+  conversation_id  text references planning_conversations(id) on delete cascade,
+  review_id        text references design_reviews(id) on delete cascade,
+  request_key      text,
+  status           text not null default 'queued',
+  adapter          text not null,
+  model            text not null default '',
+  profile_id       text,
+  runtime_id       text,
+  lease_id         text,
+  token            text,
+  epoch            integer not null default 0,
+  expires_at       timestamptz,
+  attempt          integer not null default 1,
+  progress         text not null default '',
+  summary          text,
+  error            text,
+  -- Surface-specific fields; design keeps stage, request and notes here.
+  data             jsonb not null default '{}'::jsonb,
+  created_at       timestamptz not null default now(),
+  started_at       timestamptz,
+  finished_at      timestamptz,
+  unique (surface, chat_id, request_key),
+  check (surface in ('planning','breakout','design')),
+  check ((surface = 'design' and review_id = chat_id) or (surface <> 'design' and conversation_id = chat_id))
+);
+create unique index if not exists chat_turns_one_active_idx on chat_turns (surface, chat_id) where status in ('queued','running');
+create index if not exists chat_turns_queue_idx on chat_turns (status, created_at);
+create index if not exists chat_turns_chat_idx on chat_turns (chat_id, created_at);
+create index if not exists chat_turns_token_idx on chat_turns (token) where token is not null;
+
+-- One row per chat.send requestKey: a retry returns the stored result instead
+-- of sending twice. 'pending' while the first request is still running.
+create table if not exists chat_requests (
+  surface      text not null,
+  chat_id      text not null,
+  request_key  text not null,
+  status       text not null default 'pending',
+  result       jsonb,
+  created_at   timestamptz not null default now(),
+  primary key (surface, chat_id, request_key)
+);
 `;
 
 /**
@@ -927,24 +973,6 @@ export const MIGRATIONS: string[] = [
   // ordinary feature tickets (null link) out of the constraint.
   `create unique index if not exists project_tasks_one_design_per_feature_idx
      on project_tasks (design_for_task_id) where kind = 'design' and design_for_task_id is not null`,
-  `create table if not exists design_executions (
-     id text primary key,
-     review_id text not null references design_reviews(id) on delete cascade,
-     stage text not null,
-     status text not null default 'queued',
-     harness text not null,
-     request jsonb not null,
-     notes text not null default '',
-     progress text not null default '',
-     error text,
-     runtime_id text,
-     lease_id text,
-     epoch integer not null default 0,
-     expires_at timestamptz,
-     created_at timestamptz not null default now()
-   )`,
-  `create unique index if not exists design_execution_active_idx
-     on design_executions(review_id) where status in ('queued','running')`,
   // Rough notes were introduced after the first planning board. The table and
   // its indexes are additive; no existing task/project column changes.
   `create table if not exists project_notes (
@@ -1164,6 +1192,17 @@ export const MIGRATIONS: string[] = [
   `alter table events add column if not exists chat_surface text`,
   `alter table events add column if not exists chat_id text`,
   `alter table events add column if not exists turn_id text`,
+
+  // Every turn of every chat, for readers that do not care which surface
+  // stored it. Workstream turns are runs; their lease is fenced in memory.
+  `create or replace view chat_turns_all as
+     select id, surface, chat_id, request_key, status, adapter, model, profile_id, runtime_id,
+            epoch, expires_at, attempt, progress, summary, error, created_at, started_at, finished_at
+       from chat_turns
+     union all
+     select id, 'workstream', workstream_id, null, status, adapter, coalesce(model, ''), profile_id, runtime_id,
+            0, null, attempt, '', summary, error, created_at, started_at, finished_at
+       from runs`,
 ];
 
 /**

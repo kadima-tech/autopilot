@@ -21,7 +21,7 @@ interface Fixture {
   planning: PlanningService;
   design: DesignAgentService;
   completed: Array<{ runId: string; status: string }>;
-  connect(runtimeId: string, options?: { protocol?: 1 | 2 }): Promise<FakeWorker>;
+  connect(runtimeId: string, options?: { protocol?: 1 | 2; maxConcurrent?: number }): Promise<FakeWorker>;
 }
 
 class FakeWorker {
@@ -118,7 +118,7 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }): Promise
     planning,
     design,
     completed,
-    async connect(runtimeId: string, options: { protocol?: 1 | 2 } = {}) {
+    async connect(runtimeId: string, options: { protocol?: 1 | 2; maxConcurrent?: number } = {}) {
       const protocol = options.protocol ?? 1;
       await db.rows(
         `insert into runtimes (id, name, token) values ($1, $1, 'secret') on conflict (id) do nothing`,
@@ -143,7 +143,7 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }): Promise
           adapters: ["scripted", "codex", "claude"],
           models: [],
           cwdWorktrees: true,
-          maxConcurrent: 4,
+          maxConcurrent: options.maxConcurrent ?? 4,
           ...(protocol === 2 ? { protocol: 2 } : {}),
         },
       });
@@ -177,9 +177,7 @@ async function eventTypes(db: Db, runId: string): Promise<string[]> {
 
 /** Leases live in the hub's memory; this ages one past its TTL without waiting a minute. */
 function expireInMemory(hub: WorkerHub, runId: string) {
-  const lease = (hub as unknown as { leases: Map<string, { expiresAt: number }> }).leases.get(runId);
-  assert.ok(lease, `run ${runId} holds an in-memory lease`);
-  lease.expiresAt = 0;
+  hub.expireLeaseNow(runId);
 }
 
 test("a write carrying a stale lease epoch is rejected and not recorded", async (t) => {
@@ -394,13 +392,13 @@ async function queueTurn(f: Fixture, surface: Surface): Promise<Turn> {
     const conversation = await f.planning.create("proj_1");
     const runId = `pturn_mixed_${turnCount}`;
     await f.db.rows(
-      `insert into planning_turns (id, conversation_id, request_key, adapter, model) values ($1, $2, $1, 'codex', 'codex/default')`,
+      `insert into chat_turns (id, surface, chat_id, conversation_id, request_key, adapter, model) values ($1, 'planning', $2, $2, $1, 'codex', 'codex/default')`,
       [runId, conversation.id],
     );
     f.hub.wake();
-    const status = async () => (await f.db.one<{ status: string }>(`select status from planning_turns where id = $1`, [runId]))?.status;
+    const status = async () => (await f.db.one<{ status: string }>(`select status from chat_turns where id = $1`, [runId]))?.status;
     const expire = async () => {
-      await f.db.rows(`update planning_turns set expires_at = now() - interval '1 second' where id = $1`, [runId]);
+      await f.db.rows(`update chat_turns set expires_at = now() - interval '1 second' where id = $1`, [runId]);
     };
     return { runId, status, expire, expired: "failed" };
   }
@@ -411,13 +409,13 @@ async function queueTurn(f: Fixture, surface: Surface): Promise<Turn> {
     [reviewId],
   );
   await f.db.rows(
-    `insert into design_executions (id, review_id, stage, harness, request) values ($1, $2, 'brief', 'claude', $3::jsonb)`,
+    `insert into chat_turns (id, surface, chat_id, review_id, adapter, data) values ($1, 'design', $2, $2, 'claude', jsonb_build_object('stage', 'brief', 'request', $3::jsonb))`,
     [runId, reviewId, JSON.stringify({ objective: "Design checkout" })],
   );
   f.hub.wake();
-  const status = async () => (await f.db.one<{ status: string }>(`select status from design_executions where id = $1`, [runId]))?.status;
+  const status = async () => (await f.db.one<{ status: string }>(`select status from chat_turns where id = $1`, [runId]))?.status;
   const expire = async () => {
-    await f.db.rows(`update design_executions set expires_at = now() - interval '1 second' where id = $1`, [runId]);
+    await f.db.rows(`update chat_turns set expires_at = now() - interval '1 second' where id = $1`, [runId]);
   };
   return { runId, status, expire, expired: "failed" };
 }
@@ -558,4 +556,56 @@ test("a v2 design complete hands its output to the design service as the artifac
   worker.send({ type: "complete", surface: "design", ...fenceOf(lease), status: "failed", error: "stopped", output: { kind: "brief" } });
   await until(async () => (await turn.status()) === "failed");
   assert.deepEqual(seen, [{ type: "design.complete", ...fenceOf(lease), status: "failed", error: "stopped", artifact: { kind: "brief" } }]);
+});
+
+/* ------------------------------------------------------------------ */
+/* Fairness across turn sources (C6)                                   */
+/* ------------------------------------------------------------------ */
+
+const surfaceOf = (lease: LeaseMessage) => lease.chat?.surface ?? "workstream";
+
+async function completeLease(worker: FakeWorker, lease: LeaseMessage) {
+  const surface = surfaceOf(lease) as Surface | "breakout";
+  worker.send(wire(1, surface === "breakout" ? "planning" : surface, "complete", { ...fenceOf(lease), status: "failed", error: "done" }));
+}
+
+test("a full workstream queue does not hold back PM and design turns", async (t) => {
+  const f = await fixture(t);
+  const workstream: Turn[] = [];
+  for (let i = 0; i < 6; i += 1) workstream.push(await queueTurn(f, "workstream"));
+  const planning = [await queueTurn(f, "planning"), await queueTurn(f, "planning")];
+  const design = [await queueTurn(f, "design"), await queueTurn(f, "design")];
+
+  const worker = await f.connect("rt_a", { maxConcurrent: 3 });
+  await until(async () => worker.leases().length === 3);
+  const first = worker.leases();
+  assert.deepEqual(new Set(first.map(surfaceOf)), new Set(["workstream", "planning", "design"]), "the first three grants cover every surface");
+
+  // Each completion frees one slot; the next three grants again rotate surfaces.
+  const order: string[] = [];
+  for (const lease of first) {
+    await completeLease(worker, lease);
+    await until(async () => worker.leases().length > first.length + order.length);
+    order.push(surfaceOf(worker.leases().at(-1)!));
+  }
+  assert.deepEqual(new Set(order), new Set(["workstream", "planning", "design"]));
+  for (const turn of [...planning, ...design]) assert.notEqual(await turn.status(), "queued", `${turn.runId} was leased`);
+  assert.equal((await Promise.all(workstream.map((turn) => turn.status()))).filter((status) => status === "queued").length, 4);
+});
+
+test("a full PM queue does not hold back a workstream run (the old dispatcher served PM turns first)", async (t) => {
+  const f = await fixture(t);
+  const planning: Turn[] = [];
+  for (let i = 0; i < 5; i += 1) planning.push(await queueTurn(f, "planning"));
+  const run = await queueTurn(f, "workstream");
+
+  const worker = await f.connect("rt_a", { maxConcurrent: 1 });
+  const seen: string[] = [];
+  for (let grant = 0; grant < 2; grant += 1) {
+    await until(async () => worker.leases().length === grant + 1);
+    const lease = worker.leases()[grant]!;
+    seen.push(lease.runId);
+    await completeLease(worker, lease);
+  }
+  assert.ok(seen.includes(run.runId), `the workstream run is one of the first two grants (got ${seen.join(", ")})`);
 });
