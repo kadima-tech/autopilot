@@ -1460,14 +1460,13 @@ export class CommandService {
       {
         previous: {
           adapter: previous?.adapter ?? imported?.adapter ?? null,
-          model: previous?.model ?? imported?.model ?? null,
+          model: (previous ? previous.model : imported?.model) || null,
         },
       },
       policy,
     );
     if ("error" in routing) return { ok: false, error: routing.error };
-    const { adapter } = routing;
-    const model = routing.model ?? "";
+    const { adapter, model } = routing;
     // A follow-up keeps the previous turn's account; a re-routed one takes the project's account for its new harness.
     const account = await checkHarnessAccess(
       HARNESS_SPECS.workstream,
@@ -1550,7 +1549,7 @@ export class CommandService {
         }),
       );
     } else {
-      events.push({ type: "run.queued", payload: { runId, taskId, attempt: 1, adapter, model } });
+      events.push({ type: "run.queued", payload: { runId, taskId, attempt: 1, adapter, model: model ?? "" } });
     }
     await this.store.append(workstreamId, events, actorId);
 

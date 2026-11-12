@@ -119,8 +119,8 @@ export function resolveHarness(
   if (spec.inheritFromPreviousTurn && request.previous) {
     const adapter = request.previous.adapter ?? "scripted";
     if (projectAllowsHarness(policy, adapter)) {
-      const model =
-        request.previous.model ?? (adapter === "scripted" ? "scripted/deterministic" : `${adapter}/default`);
+      // No model leaves it to the harness; "<adapter>/default" is not a model OpenCode accepts.
+      const model = request.previous.model || (adapter === "scripted" ? "scripted/deterministic" : null);
       return { adapter, model, reason: messages.reason({ source: "inherited", adapter, policy }), source: "inherited" };
     }
     const fresh = resolveFresh(spec, policy, { ...request, previous: undefined }, availability, qualify);

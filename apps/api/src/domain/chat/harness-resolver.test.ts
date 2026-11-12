@@ -343,7 +343,23 @@ test("workstream: follow-ups inherit the previous turn's harness", async (t) => 
   t.after(() => modelless.close());
   await seedProject(modelless, {}, [caps(["codex"])]);
   await seedWorkstream(modelless, null, { id: "c1", harness: "Codex", adapter: "codex" });
-  assert.deepEqual({ ...(await continueWorkstream(modelless)) }, { adapter: "codex", model: "codex/default" });
+  // No model is stored, so the harness uses its own default (it used to store "codex/default", which OpenCode rejects).
+  assert.deepEqual({ ...(await continueWorkstream(modelless)) }, { adapter: "codex", model: null });
+  await modelless.rows(`update runs set status = 'completed'`);
+  assert.deepEqual({ ...(await continueWorkstream(modelless)) }, { adapter: "codex", model: null });
+
+  // A legacy empty model is treated the same way.
+  const empty = await openMemoryDb();
+  t.after(() => empty.close());
+  await seedProject(empty, {}, [caps(["opencode"])]);
+  await seedWorkstream(empty, { adapter: "opencode", model: "" }, null);
+  assert.deepEqual({ ...(await continueWorkstream(empty)) }, { adapter: "opencode", model: null });
+  const source = new WorkstreamTurnSource(empty, new EventStore(empty), commandsFor(empty), {} as RepoManager, "http://127.0.0.1:0");
+  await empty.rows(`update workstreams set repo_id = null`);
+  const leased = await source.claimNext("rt_1", ["opencode"]);
+  assert.equal(leased?.model, "");
+  const routed = await empty.one<any>(`select routing from tasks where id <> 'task_0'`);
+  assert.equal(routed?.routing.model, null);
 });
 
 test("workstream: a follow-up re-checks the project's harness policy", async (t) => {
