@@ -11,7 +11,8 @@
     "design:self-review": "tsx scripts/design-self-review.ts",
     "db:maintenance": "tsx src/maintenance.ts",
     "db:inspect": "tsx src/inspect-install.ts",
-    "db:export-to-postgres": "tsx src/export-to-postgres.ts"
+    "db:export-to-postgres": "tsx src/export-to-postgres.ts",
+    "db:seed-memories": "tsx src/seed-memories.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.15",

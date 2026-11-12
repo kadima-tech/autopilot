@@ -12,6 +12,7 @@ import { providerForRemote } from "../../providers";
 import { pinLeaseTools, resolveLeaseToolGrants } from "../../tools";
 import type { GitGrant } from "../../git-http";
 import { baseRefFor, type RepoManager } from "../../repo-manager";
+import type { MemoryService } from "../../memory";
 import type { EventStore } from "../../store";
 import { checkHarnessAccess, OPENSHELL_UNAVAILABLE, openShellAvailable } from "../harness-resolver";
 import { HARNESS_SPECS } from "../specs";
@@ -55,6 +56,7 @@ export class WorkstreamTurnSource implements TurnSource {
     private commands: CommandService,
     private repos: RepoManager,
     private apiBaseUrl: string,
+    private memory?: MemoryService,
   ) {}
 
   get activeCount() { return this.leases.size; }
@@ -401,6 +403,7 @@ export class WorkstreamTurnSource implements TurnSource {
     const tools: AgentToolAccess = {
       openChangeUrl,
       imageUrl: `${this.apiBaseUrl}/api/agent/tools/attach-image`,
+      memoryUrl: `${this.apiBaseUrl}/api/agent/tools/memory-candidate`,
       token: toolToken,
     };
     // The shared library is the authority on which of these endpoints a run may
@@ -412,6 +415,7 @@ export class WorkstreamTurnSource implements TurnSource {
       endpoints: {
         "pr.open": tools.openChangeUrl,
         "image.add": tools.imageUrl,
+        "memory.propose": tools.memoryUrl,
       },
     });
     // The prompt is built from the advertised URLs, so a revoked tool must not
@@ -421,6 +425,7 @@ export class WorkstreamTurnSource implements TurnSource {
       ...tools,
       openChangeUrl: granted.has("pr.open") ? tools.openChangeUrl : null,
       imageUrl: granted.has("image.add") ? tools.imageUrl : "",
+      memoryUrl: granted.has("memory.propose") ? tools.memoryUrl : undefined,
     };
 
     // Resume only a session this workstream produced with the same adapter: a
@@ -470,6 +475,21 @@ export class WorkstreamTurnSource implements TurnSource {
       },
       { includeBody: Boolean(gitLease) },
     );
+    // The memory snapshot is taken once, before the harness starts. A retry
+    // reusing this run gets the same starting note, not a later correction.
+    if (this.memory && project?.project_id) {
+      const query = `${run.task_title}\n${run.task_objective ?? ""}`.slice(0, 400);
+      const selected = await this.memory.selectForTask(String(project.project_id), query, "worker");
+      const snapshot = await this.memory.getOrCreateInjection({
+        projectId: String(project.project_id),
+        subjectKind: "worker_run",
+        subjectId: String(run.id),
+        surface: "workstream",
+        query,
+        selection: selected.selection,
+      });
+      task.objective = [task.objective, "", snapshot.note].filter(Boolean).join("\n");
+    }
 
     const epochRow = await this.db.one<Row>(`select coalesce(max(epoch),0)::int as e from leases where run_id = $1`, [run.id]);
     const epoch = Number(epochRow?.e ?? 0) + 1;

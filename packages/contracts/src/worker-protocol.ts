@@ -73,6 +73,7 @@ export interface LeaseToolUrls {
   openChangeUrl?: string | null;
   imageUrl?: string | null;
   planningUrl?: string | null;
+  memoryUrl?: string | null;
 }
 
 const PLANNING_CONTEXT_OBJECTIVE =
@@ -91,13 +92,14 @@ const TOOL_URL: Record<ToolGrantId, keyof LeaseToolUrls> = {
   "planning.plan": "planningUrl",
   "planning.refine": "planningUrl",
   "planning.note": "planningUrl",
+  "memory.propose": "memoryUrl",
 };
 
 const SURFACE_LEASES: Record<ChatSurface, Omit<LeaseChat, "toolGrants" | "promptParts"> & { tools: ToolGrantId[]; promptParts: PromptPartId[] }> = {
   workstream: {
     surface: "workstream",
     promptParts: ["rules.worktree", "design.handoff", "tool.pr", "tool.image"],
-    tools: ["pr.open", "image.add"],
+    tools: ["pr.open", "image.add", "memory.propose"],
     workspace: "git-worktree",
     activity: "full",
   },
@@ -166,12 +168,18 @@ export function leaseChat(
     ? parts.filter((part) => {
         if (part === "tool.pr") return granted("pr.open");
         if (part === "tool.image") return granted("image.add");
+        if (part === "tool.memory") return granted("memory.propose");
         if (part === "tool.planning.pm" || part === "tool.planning.breakout") {
           return toolGrants.some((grant) => grant.id.startsWith("planning."));
         }
         return true;
       })
-    : parts;
+    : [...parts];
+  // Candidate learnings are only advertised when the run actually has the
+  // endpoint. Older control planes and offline runtimes keep the old prompt.
+  if (!options.toolGrants && surface === "workstream" && options.tools?.memoryUrl && !visibleParts.includes("tool.memory")) {
+    visibleParts.push("tool.memory");
+  }
   return { ...rest, promptParts: visibleParts, toolGrants };
 }
 

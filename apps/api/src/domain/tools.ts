@@ -41,6 +41,7 @@ export const TOOL_HANDLERS: Record<string, string> = {
   "planning.plan": "planning.plan",
   "planning.refine": "planning.refine",
   "planning.note": "planning.note",
+  "memory.propose": "memory.propose",
 };
 
 export type ToolEndpointMap = Partial<Record<string, string | null | undefined>>;
@@ -143,9 +144,22 @@ const BUILTIN_TOOLS: BuildinTool[] = [
     parameters: [param("title", "string", "Short note title."), param("body", "string", "Note body.", true)],
     roles: ["pm", "breakout"],
   },
+  {
+    key: "memory.propose",
+    name: "Propose project learning",
+    description:
+      "Surface one reusable project learning for the PM to assess. It is a candidate, never a durable memory write.",
+    permission: "memory:propose",
+    parameters: [
+      param("statement", "string", "One concise, reusable project claim.", true),
+      param("evidence", "string", "What showed this to be true."),
+      param("tags", "array", "Optional retrieval tags."),
+    ],
+    roles: ["engineering"],
+  },
 ];
 
-const SEED_VERSION = 1;
+const SEED_VERSION = 2;
 const SEED_KEY = "toolCatalogSeedVersion";
 
 function asRecord(value: unknown): Record<string, unknown> {

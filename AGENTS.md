@@ -33,3 +33,5 @@ version:
 - Typecheck: `pnpm typecheck`
 - Test: `pnpm test`
 - Run: `pnpm dev` (api, worker and web; the workbench is on `127.0.0.1:5180`)
+- Never commit runtime data (`.data/`, `.data-preview/`, `.data-native/`,
+  `apps/native/target/`). Preview stacks and database files stay local.
