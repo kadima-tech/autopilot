@@ -304,6 +304,11 @@ pub struct ViewState {
     /// The project page open on the Projects screen; `None` is the portfolio.
     pub project_detail_id: Option<String>,
     pub project_tab: Option<String>,
+    /// The Planning and Design screens' selected tabs, by key.
+    pub planning_tab: Option<String>,
+    pub design_tab: Option<String>,
+    /// The Planning screen's active-work panel was hidden.
+    pub planning_context_hidden: bool,
 }
 
 impl ViewState {
@@ -440,6 +445,9 @@ mod tests {
             design_task_id: Some("task_1".into()),
             project_detail_id: Some("proj_1".into()),
             project_tab: Some("harnesses".into()),
+            planning_tab: Some("board".into()),
+            design_tab: Some("options".into()),
+            planning_context_hidden: true,
         };
         state.save(&path).expect("save");
         assert_eq!(ViewState::load(&path), state);

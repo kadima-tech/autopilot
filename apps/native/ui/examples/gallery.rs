@@ -166,7 +166,8 @@ impl Render for Gallery {
 
         let choices = section("Tabs and segmented").children([
             Tabs::new("tabs")
-                .items(["Activity", "Changes", "Plan"])
+                .items(["Activity", "Changes", "Decisions"])
+                .count(2, 3)
                 .selected(self.tab)
                 .on_select(cx.listener(|this, ix: &usize, _, cx| {
                     this.tab = *ix;
@@ -245,6 +246,9 @@ impl Render for Gallery {
                 .into_any_element(),
             Banner::neutral("Engineering is open in the native window.")
                 .action(Button::new("show-here", "Show here instead"))
+                .into_any_element(),
+            Banner::warning("Grounding is provisional — 2 current-product items missing.")
+                .action(Button::new("review-current", "Review current state"))
                 .into_any_element(),
             Panel::new()
                 .surface(Surface::Well)

@@ -11,6 +11,8 @@ use crate::shell::nav::{self, RowRef, HARNESSES, RUNTIMES};
 use crate::shell::sidebar::{Group, Row};
 use crate::shell::{Sidebar, StatusBar, TopBar};
 use autopilot_shared::api::Workstream;
+use autopilot_shared::design::DesignTab;
+use autopilot_shared::planning::PlanningTab;
 use autopilot_shared::present::{
     self, harness_rows, project_filter, runtimes_online, sidebar_groups, GroupKey, ProjectFilters,
     ProjectScope, SidebarGroup,
@@ -114,6 +116,7 @@ impl EngineeringView {
             let project = project.clone();
             planning.update(cx, |screen, cx| screen.set_projects(projects, project, cx));
         }
+        self.sync_workers(cx);
         if let Some(design) = &self.design {
             design.update(cx, |screen, cx| screen.set_project(project, cx));
         }
@@ -131,6 +134,14 @@ impl EngineeringView {
         }
     }
 
+    /// Give Planning the workstreams for its active-work panel.
+    pub(super) fn sync_workers(&mut self, cx: &mut Context<Self>) {
+        if let Some(planning) = &self.planning {
+            let workstreams = self.workstreams.clone();
+            planning.update(cx, |screen, cx| screen.set_workstreams(workstreams, cx));
+        }
+    }
+
     /// Show a native screen in this window, creating it the first time.
     pub(super) fn show_screen(&mut self, screen: Screen, cx: &mut Context<Self>) {
         match screen {
@@ -138,7 +149,11 @@ impl EngineeringView {
                 let (client, links, hosted) =
                     (self.client.clone(), self.links.clone(), self.hosted);
                 let remembered = self.saved.planning_conversations.clone();
-                let entity = cx.new(|_| PlanningScreen::new(client, links, hosted, remembered));
+                let tab = PlanningTab::parse(self.saved.planning_tab.as_deref());
+                let hidden = self.saved.planning_context_hidden;
+                let entity = cx.new(|cx| {
+                    PlanningScreen::new(client, links, hosted, remembered, tab, hidden, cx)
+                });
                 self._screens
                     .push(cx.subscribe(&entity, Self::on_screen_event));
                 self.planning = Some(entity);
@@ -147,7 +162,9 @@ impl EngineeringView {
                 let (client, links, hosted) =
                     (self.client.clone(), self.links.clone(), self.hosted);
                 let selected = self.saved.design_task_id.clone();
-                let entity = cx.new(|cx| DesignScreen::new(client, links, hosted, selected, cx));
+                let tab = DesignTab::parse(self.saved.design_tab.as_deref());
+                let entity =
+                    cx.new(|cx| DesignScreen::new(client, links, hosted, selected, tab, cx));
                 self._screens
                     .push(cx.subscribe(&entity, Self::on_screen_event));
                 self.design = Some(entity);
@@ -199,6 +216,10 @@ impl EngineeringView {
                 if let Some(id) = workstream {
                     self.select(id.clone(), cx);
                 }
+            }
+            ScreenEvent::OpenWorkstream(id) => {
+                self.show_screen(Screen::Engineering, cx);
+                self.select(id.clone(), cx);
             }
         }
     }

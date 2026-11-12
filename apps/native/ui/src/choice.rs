@@ -3,9 +3,11 @@
 //! bar's view picker). Both take the same builder calls through
 //! [`ChoiceBuilder`].
 
+use crate::badge::{Count, CountTone};
 use crate::events::SelectHandler;
 use crate::theme::{color, text, theme};
 use gpui::{div, prelude::*, px, App, ClickEvent, Div, ElementId, SharedString, Stateful, Window};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 /// The state every one-of-many control shares.
@@ -13,6 +15,7 @@ pub struct Choices {
     id: ElementId,
     labels: Vec<SharedString>,
     selected: Option<usize>,
+    counts: BTreeMap<usize, usize>,
     on_select: Option<SelectHandler>,
 }
 
@@ -22,6 +25,7 @@ impl Choices {
             id: id.into(),
             labels: Vec::new(),
             selected: None,
+            counts: BTreeMap::new(),
             on_select: None,
         }
     }
@@ -35,6 +39,7 @@ impl Choices {
             id,
             labels,
             selected,
+            counts,
             on_select,
         } = self;
         labels.into_iter().enumerate().map(move |(ix, label)| {
@@ -45,7 +50,13 @@ impl Choices {
                     ix.to_string().into(),
                 ))
                 .cursor_pointer()
-                .child(label);
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .child(label)
+                .when_some(counts.get(&ix).copied().filter(|n| *n > 0), |el, n| {
+                    el.child(Count::new(n).tone(CountTone::Attention))
+                });
             let item = style(item, active);
             match on_select.clone() {
                 Some(handler) if !active => {
@@ -70,6 +81,13 @@ pub trait ChoiceBuilder: Sized {
         self.choices()
             .labels
             .extend(labels.into_iter().map(Into::into));
+        self
+    }
+
+    /// An attention count after item `ix` (the web's pending-decisions
+    /// badge); zero shows nothing.
+    fn count(mut self, ix: usize, count: usize) -> Self {
+        self.choices().counts.insert(ix, count);
         self
     }
 
