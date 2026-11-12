@@ -367,6 +367,10 @@ export interface DesignHandoffReference {
   format: DesignArtifactFormat;
   /** Absolute path inside the run's worktree. */
   path: string;
+  /** `path` relative to the worktree, where a `git` transport worker writes `body`. */
+  relativePath?: string;
+  /** The artifact itself, sent only to a `git` transport worker, which cannot read `path`. */
+  body?: string;
 }
 
 export interface DesignVersionView {
