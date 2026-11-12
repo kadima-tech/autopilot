@@ -66,8 +66,9 @@ is visibly incomplete.
 3. `design.message.send` is the studio's reply path. It becomes the notes for the
    next runnable stage: an answer during discovery refines the brief/critique,
    and an answer while the four designs are pending produces a fresh set. The
-   transcript is derived from the immutable review record, so it cannot drift
-   from the artifacts and gate decisions.
+   reply is stored as a `user.message` event with the turn it triggers, so the
+   transcript shows it once at the time it was sent. Stage artifacts and gate
+   decisions still project from the immutable review record.
 4. The worker writes `design-artifact.json`. The API checks its stage, format,
    required content, direction ids and visual-option ids before inserting a
    version. Directions require four distinct designs in the default workflow;

@@ -380,11 +380,37 @@ function artifactSummary(version: DesignVersionView): string {
     : artifact.title;
 }
 
+type ConversationExecution = NonNullable<DesignReviewView["executions"]>[number];
+
+/**
+ * The turn a version's notes came from. A message is sent before the run that
+ * answers it finishes, so the turn's created time is the point in the
+ * transcript where the user said it, not the version's completion time.
+ */
+function executionForNotes(
+  version: DesignVersionView,
+  executions: ConversationExecution[],
+): ConversationExecution | null {
+  const notes = version.notes.trim();
+  if (!notes) return null;
+  const versionAt = Date.parse(version.createdAt);
+  return (
+    executions
+      .filter(
+        (execution) =>
+          execution.stage === version.stage &&
+          execution.notes.trim() === notes &&
+          Date.parse(execution.createdAt) <= versionAt,
+      )
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0] ?? null
+  );
+}
+
 function buildConversation(
   row: Row,
   versions: DesignVersionView[],
   gates: DesignGateDecisionView[],
-  executions: Array<{ id: string; stage: DesignStage; status: string; error: string | null; createdAt: string }>,
+  executions: ConversationExecution[],
 ): DesignConversationEntry[] {
   const entries: DesignConversationEntry[] = [];
   const createdAt = toIso(row.created_at) ?? new Date().toISOString();
@@ -397,8 +423,30 @@ function buildConversation(
     versionId: null,
     createdAt,
   });
+  // Every queued turn that carried reviewer text is one user message, at the
+  // time it was sent. A version only supplies a note when no turn recorded it,
+  // which keeps older synchronous runs visible without duplicating new ones.
+  const versionByExecution = new Map<string, DesignVersionView>();
   for (const version of versions) {
-    if (version.notes.trim()) {
+    const execution = executionForNotes(version, executions);
+    if (execution) versionByExecution.set(execution.id, version);
+  }
+  for (const execution of executions) {
+    if (!execution.notes.trim()) continue;
+    const version = versionByExecution.get(execution.id);
+    entries.push({
+      id: `note-${execution.id}`,
+      role: "user",
+      kind: "message",
+      body: execution.notes,
+      stage: execution.stage,
+      versionId: version?.id ?? null,
+      turnId: execution.id,
+      createdAt: execution.createdAt,
+    });
+  }
+  for (const version of versions) {
+    if (version.notes.trim() && !executionForNotes(version, executions)) {
       entries.push({
         id: `note-${version.id}`,
         role: "user",
@@ -406,6 +454,7 @@ function buildConversation(
         body: version.notes,
         stage: version.stage,
         versionId: version.id,
+        turnId: null,
         createdAt: version.createdAt,
       });
     }

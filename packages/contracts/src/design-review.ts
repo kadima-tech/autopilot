@@ -472,6 +472,8 @@ export interface DesignConversationEntry {
   body: string;
   stage: DesignStage | null;
   versionId: string | null;
+  /** The design turn this user message triggered, when the record still knows it. */
+  turnId?: string | null;
   createdAt: string;
 }
 
