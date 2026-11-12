@@ -116,12 +116,8 @@ pub fn header(
         .children(below)
 }
 
-pub fn open_in_web<V: gpui::EventEmitter<ScreenEvent>>(
-    hosted: bool,
-    cx: &mut Context<V>,
-) -> AnyElement {
+pub fn open_in_web<V: gpui::EventEmitter<ScreenEvent>>(cx: &mut Context<V>) -> AnyElement {
     Button::new("screen-open-in-web", "Open in web")
-        .disabled(!hosted)
         .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ScreenEvent::OpenInWeb)))
         .into_any_element()
 }

@@ -1,8 +1,10 @@
-# Native surfaces: hosting GPUI views beside the Tauri webview
+# The native app: GPUI, separate from the Tauri shell
 
-Status: Engineering, Planning, Design and Projects have native
-implementations in GPUI, in one window. They are off by default; web stays the
-default for every screen.
+Status: Engineering, Planning, Design and Projects are implemented natively
+in GPUI, in one window. The native app is its own process and command
+(`pnpm native`); the Tauri app (`pnpm app`) is the web workbench in a
+webview and no longer hosts or launches native screens. Run the Tauri app
+to compare against the web and find what the native app still lacks.
 
 ## The constraint
 
@@ -31,53 +33,50 @@ need a GPUI fork that both drops ownership of NSApplication and accepts a
 foreign view. That is a maintenance burden we should not take on for a first
 migration step.
 
-## Chosen model: a supervised surface process
+## Chosen model: two apps over one API
 
 ```
-┌──────────── Tauri shell (autopilot-desktop) ─────────────┐
-│ menus · tray · notifications · backend supervisor         │
-│ surfaces.rs: SurfaceConfig ─ navigate(route)              │
-│     │ web                         │ native                │
-│     ▼                             ▼                       │
-│  WKWebView (apps/web)     child: autopilot-engineering    │
-│  window.autopilotDesktop    stdin/stdout JSON lines       │
-└─────────────┬───────────────────────┬─────────────────────┘
-              │ HTTP + SSE /api       │ HTTP + SSE /api
-              ▼                       ▼
-                 Fastify API (apps/api)
+ Tauri app (pnpm app)                    Native app (pnpm native)
+ apps/tauri: menus · tray ·              apps/native: autopilot-engineering
+ notifications · backend supervisor      GPUI window, Dock icon, own menus
+ WKWebView (apps/web)                    scripts/native.mjs starts the stack
+        │ HTTP + SSE /api                        │ HTTP + SSE /api
+        └──────────────► Fastify API (apps/api) ◄┘
 ```
 
-- **One router.** `apps/tauri/src-tauri/src/surfaces.rs` resolves every
-  navigation (menu `Engineering ⌘1`, tray attention items, notification
-  clicks, the web app through the bridge, the native view's "Open in web")
-  with `navigate(route, force)`. A route is a `Screen` plus an optional
-  workstream id (`autopilot_shared::surface::Route`).
-- **Process, not thread.** The shell spawns `autopilot-engineering --ipc
-  --api <origin>` on first use and keeps it running. The surface runs as an
-  accessory app on macOS (no Dock icon or menu bar of its own), so the user
-  still sees one Autopilot. Closing the native window ends the process; the
-  next navigation starts a new one (about 0.6 s to `ready` in a debug build).
-- **Protocol.** Newline-delimited JSON, each line prefixed `@autopilot ` so
-  stray library output is ignored:
-  - shell → surface: `show {route}`, `hide`, `quit`, `capture {path}`, and
-    `test-input {input}` (see End-to-end checks);
-  - surface → shell: `ready {screen}`, `navigate {route, implementation?}`,
-    `open-external {url}` (the shell opens http(s) links in the browser, as
-    it does for the webview), `closed`.
-  When stdin closes the surface exits, so a crashed shell never leaves an
-  orphan window.
-- **Fallback is web.** If the binary is missing, the API base is not known
-  yet, or the spawn fails, `navigate` logs the reason and opens the screen
-  in the webview, forcing the web app to render it in place.
+- **No shared code at build time.** `apps/tauri` does not depend on
+  `apps/native` (nor the reverse), so `pnpm native` never compiles Tauri,
+  tao or wry, and `pnpm app` never compiles GPUI.
+- **`pnpm native`** (`scripts/native.mjs`) builds `autopilot-engineering`,
+  attaches to a healthy local stack on `PORT`/`WEB_PORT` (3001/5180) or
+  starts one with `scripts/dev.mjs` (and stops it when the window closes),
+  then runs the binary with `--api` and `--web`. `--release` builds the
+  release binary; other arguments pass through (`pnpm native -- --screen
+  projects`). `AUTOPILOT_API_URL` (plus `AUTOPILOT_API_TOKEN`) points it at a
+  remote control plane instead and starts nothing.
+- **A normal app.** The binary has a Dock icon, ⌘-Tab entry and its own menu
+  bar (Autopilot → Quit, View → Engineering / Planning / Projects / Design /
+  Open in Web, Window → Close). Closing the last window quits.
+- **Open in web** opens the browser on the web workbench (`--web`, else
+  `AUTOPILOT_WEB_URL`, else 5180 for the local API or the API's own origin
+  for a remote one) with a deep link, `?screen=<screen>&workstream=<id>`
+  (`Route::web_url`; the web app reads it once in `lib/deepLink.ts` and drops
+  it from the URL). Links in the native app open in the browser.
+- **Control channel (tests only).** With `--control`, the binary reads
+  newline-delimited JSON on stdin, each line prefixed `@autopilot `:
+  `show {route}`, `hide`, `quit`, `capture {path}` and `test-input {input}`
+  (see End-to-end checks). It writes `ready {screen}` to stdout once the
+  window is up. A closed stdin quits, so a driver that dies leaves no
+  window behind.
 
 ### Crate layout (`apps/native`, one Cargo workspace)
 
 | Crate | Path | GPUI | Role |
 |---|---|---|---|
-| `autopilot-shared` | `shared/` | no | API client, SSE stream, routing, theme tokens, pure presentation. The Tauri shell depends on it too |
+| `autopilot-shared` | `shared/` | no | API client, SSE stream, routing, theme tokens, pure presentation |
 | `autopilot-ui` | `ui/` | yes | The component library every native screen builds from |
 | `autopilot-chat` | `chat/` | yes | The one chat module: timeline, composer, widget registry, over a pluggable source |
-| `autopilot-engineering` | `engineering/` | yes | The surface binary: process/IPC (`main.rs`, `ipc.rs`), the app shell (`shell/`, `view/chrome.rs`), the engineering screen (`view.rs`) and its chat source and widgets (`chat_source.rs`, `widgets.rs`), the Planning and Design screens (`planning/` with its tabs in `planning/tabs.rs`, `design/` with the canvas tabs in `design/canvas.rs`, sharing `screen.rs` and `cards.rs`), and the Projects screen (`projects/`) |
+| `autopilot-engineering` | `engineering/` | yes | The app binary: entry point and menus (`main.rs`), the test control channel (`control.rs`), the app shell (`shell/`, `view/chrome.rs`), the engineering screen (`view.rs`) and its chat source and widgets (`chat_source.rs`, `widgets.rs`), the Planning and Design screens (`planning/` with its tabs in `planning/tabs.rs`, `design/` with the canvas tabs in `design/canvas.rs`, sharing `screen.rs` and `cards.rs`), and the Projects screen (`projects/`) |
 
 Dependencies point one way: `engineering → chat → ui → shared`. A screen holds
 data and decides what to show; it does not style primitives itself.
@@ -93,14 +92,13 @@ data and decides what to show; it does not style primitives itself.
 | `stream` | The `/api/stream` SSE feed the web store uses: replay from cursor, `snapshot` / `workstream` / `event` messages and the `planning`, `design` and `chat` refetch hints, reconnect with backoff from the last seq |
 | `projects` | The Projects screen's rules: `Stage` (order, labels, hints), the portfolio summary, search haystack, stage filter and grouping (`Portfolio`, `filter_portfolio`, `stage_groups`, `card_activity`, ports of `ProjectsOverview.tsx`); the project page's tabs, rows and integration pills (`DetailTab`, `project_tasks`, `project_workstreams`, `linear_status`, `github_status`); `harness`: `projectHarnessPolicy`, `normalizeHarnessModel`, `modelSupport`, the instance cards and the draft/toggle/save rules of `ProjectDetail.tsx`; `form`: the dialog's validation and `project.create` / `project.update` / `project.addRepository` / `removeRepository` / `assignRepository` payloads and the `project.reorder` order (`step` for ⌥←/→, `drop_on` for a dragged card, a port of `ProjectTabs.dropOn`); `mcp`: the Agents tab's clients, grants and call rows, scope toggling, the web panel's sentences and the `/api/mcp/*` requests (`McpAccessPanel.tsx`); `conductor`: the Conductor catalog, default / Active only / Select all selections, search and organisation grouping, and the `project.importConductor` / `project.syncConductor` payloads and result sentences (`ImportProjectsDialog.tsx`); `integrations`: the Linear and GitHub Issues form drafts and their `project.integration.save` / `sync` / `delete` payloads, `projectTaskDelivery` (`task_delivery`), the sync and last-synced lines and the GitHub account wording; `github`: the OAuth device flow (`DeviceFlow`, `OAuthPoll`, the `Reconnect` state machine with the web's messages, `poll_delay` of at least 5 s), the repository list and its search, and the `/api/integrations/github/oauth/status` and `/api/projects/:id/integrations/github/{repositories,oauth/start,oauth/:flowId/poll}` calls; `new_task`: the New task dialog's defaults, per project+harness model and account memory, harness options, model picker options and status lines, `usageSummary` and the `task.create` payload (`NewTaskDialog.tsx`) |
 | `attachments` | Image attachments before a command is sent: `MAX_ATTACHMENT*`, the accepted types, the web's refusal sentences (`useAttachments`), `formatSize` and the `{name, mimeType, data}` base64 payload |
-| `surface` | `Screen`, `Implementation`, `Route`, `SurfaceConfig`, and the line protocol |
+| `surface` | `Screen`, `Route` and its web deep link, the `--state` file (`ViewState`), and the `--control` line protocol |
 | `theme` | The `:root` tokens and `.pill.<status>` colours. A test parses `apps/web/src/styles.css` and fails on drift |
 | `present` | Status labels, relative and local time, unified-diff parsing, the sidebar's status groups and row subtitles (`sidebar_groups`, `SidebarRow::sub`, ports of `Sidebar.tsx`), the project-tab filter (`filter_projects`, `project_filter`, `ProjectScope`, ports of `store.ts`) and the Runtimes / Harnesses rows (`harness_rows`, `login_command`, `runtime_detail`, `runtimes_online`) |
 | `markdown` | Agent Markdown as a block/span tree for native layout |
 | `actions` | Which write action a workstream offers (`workspaceAction`) and the `/api/commands` payloads |
 
-The Tauri shell depends on `autopilot-shared` by path. It does not depend on
-GPUI, so shell build times are unchanged.
+Nothing outside `apps/native` depends on these crates.
 
 ### Component library (`apps/native/ui`, crate `autopilot-ui`)
 
@@ -208,58 +206,22 @@ Both registries start from engineering's agent-stream widgets (tool call,
 progress, files, commits, tests), so an activity group in a design turn
 expands the same way.
 
-### Choosing the implementation
-
-- `AUTOPILOT_NATIVE_SCREENS=engineering,planning,design,projects` (comma
-  list; `none` forces web). The
-  environment wins over the saved preference and locks the menu toggle.
-- View → **Native Views (Preview)** toggles every native-capable screen
-  together and persists `surfaces.json` in the app config dir
-  (`~/Library/Application Support/tech.kadima.autopilot/` on macOS).
-- `AUTOPILOT_NATIVE_BIN` points at a specific binary. Otherwise the shell looks
-  next to its own executable, then `apps/native/target/{release,debug}`.
-- `pnpm app:native` builds the view and starts the app with it enabled.
-
-The workbench is a remote origin to Tauri (`http://127.0.0.1:<port>`), and
-Tauri v2 only lets a remote origin call app commands that are declared in
-`build.rs`'s app manifest and granted in `capabilities/default.json`
-(loopback origins only). Before this change no bridge command was declared,
-so even `renderer_ready` was rejected (`renderer_ready not allowed`).
-
 ### Remote control planes
 
-With `AUTOPILOT_REMOTE_URL` the shell starts no backend; both the webview
-and the native surface talk to that origin.
+`AUTOPILOT_API_URL=https://… pnpm native` (or `--api`) starts no local stack.
 
 - **Transport.** `autopilot-shared` uses `ureq` with rustls and the OS trust
   store (`tls` + `native-certs`), so `https://` works, including a private CA
   the keychain trusts.
-- **Token.** The shell resolves `AUTOPILOT_API_TOKEN` (or
-  `AUTOPILOT_API_TOKEN_FILE`) once (`src/remote.rs`) and passes it to the
-  surface in the child's environment, never in argv, which `ps` shows to
-  every user. The surface reads it and then removes it from its own
-  environment, so helpers it spawns (the browser opener) do not inherit it.
+- **Token.** The binary reads `AUTOPILOT_API_TOKEN` from its environment,
+  never argv (which `ps` shows to every user), then removes it from its own
+  environment so helpers it spawns (the browser opener) do not inherit it.
   Every request, the `/api/stream` SSE feed included, sends
   `Authorization: Bearer <token>`. A 401 shows up as "the control plane
   requires a token" or "rejected the token" instead of a generic HTTP error.
-- **Bridge permissions.** `capabilities/default.json` grants the bridge
-  commands to `http://127.0.0.1:*` and `http://localhost:*` only. For any
-  other workbench origin, `remote::grant_bridge` adds a `remote-workbench`
-  capability at runtime (`Manager::add_capability`). It uses the same
-  permission list, a test keeps that list in step with the JSON, and it is
-  scoped to exactly that origin (scheme, host and port) on the `main` window.
-  It does this before the first navigation.
 
-The web app asks the bridge (`surfaces()`, `onSurfaces`). When engineering is
-native, the workspace area shows a hand-off notice and forwards the current
-selection with `navigate()`. When the shell forces web (`autopilot:navigate`,
-from "Open in web" or a failed launch), or the user picks "Show here
-instead", the web view renders engineering in place. That choice is kept in
-`sessionStorage` for the window's session, across screen switches, so going
-to Planning and back does not bounce the user to the native window. Changing
-the View-menu preference clears it, and ⌘1 and the tray still open the
-native window through the shell. The Electron preload has none of
-these methods, so a browser or Electron session is unaffected.
+The Tauri app's own remote mode (`AUTOPILOT_REMOTE_URL`, bridge permissions
+for a remote workbench origin) is described in `apps/tauri/README.md`.
 
 ## What the native engineering view does today
 
@@ -269,10 +231,9 @@ these methods, so a browser or Electron session is unaffected.
     filter the sidebar through `project_filter` / `ProjectScope`; the views
     toggle (Engineering · Design · Planning · Projects), which marks the
     screen on show. Every view switches inside this window (⌘1
-    Engineering, ⌘2 Planning, ⌘3 Projects, matching the shell's View menu,
-    whose Projects item now goes through the surface router too). The
-    shell's `show {route}` switches to the route's screen, the shell starts
-    the surface with `--screen`, and the state file remembers the screen,
+    Engineering, ⌘2 Planning, ⌘3 Projects, and the View menu). A
+    `--screen` argument or a control `show {route}` opens that screen, and
+    the state file remembers the screen,
     each project's open conversation, the design ticket, and the open
     project page and its tab.
   - Sidebar: the web's status groups from `sidebar_groups` (labels, counts,
@@ -294,9 +255,8 @@ these methods, so a browser or Electron session is unaffected.
     (`autopilot_shared::markdown` on pulldown-cmark, laid out by
     `autopilot_ui::markdown`): headings, nested and ordered lists, quotes,
     fenced code, rules, task boxes, and bold, italic, strikethrough, inline
-    code and links. Only http(s) links are clickable. Hosted, a click asks
-    the shell (`open-external`) to open the link; standalone, the platform
-    opens it. Times are local (`localtime_r`'s offset at each instant, so
+    code and links. Only http(s) links are clickable, and the platform
+    opens them in the browser. Times are local (`localtime_r`'s offset at each instant, so
     DST is right), like the web. The header shows the objective flattened
     to one plain line.
   - **Changes**: summary plus a virtualised unified diff (`uniform_list`)
@@ -449,7 +409,7 @@ screen loads `/api/project-tasks` itself.
     saves it at once), claim-as login, excluded labels, toggles, Save / Sync
     / Remove, the needs-reauthorization banner, and the device flow (`POST
     …/oauth/start` with the current settings, the verification page opened
-    through the shell's `open-external` or the platform, the user code with
+    in the browser, the user code with
     Copy code, Cancel, then `POST …/oauth/:flowId/poll` at once and every
     `max(5, intervalSeconds)` s until complete, denied, expired or
     unreachable). The poll is a task the panel holds, so leaving the tab or
@@ -505,14 +465,13 @@ screen loads `/api/project-tasks` itself.
 - Every write is pending until the server answers, shows the server's
   refusal inline, and changes nothing before the refreshed snapshot.
 
-Still on the web side: the shell's ⌘I menu item (it still opens the web's
-import dialog; the native one is the portfolio's button), the top bar's
+Still on the web side: the top bar's
 project filter menu (organisations, active only, search), and opening a
 planning task's detail (rows open the Planning screen).
 
 ### End-to-end checks
 
-A hosted surface started with `AUTOPILOT_NATIVE_TEST_INPUT=1` accepts
+A binary started with `--control` and `AUTOPILOT_NATIVE_TEST_INPUT=1` accepts
 `test-input` messages (`click {x, y}` in window points, `scroll {x, y, dy}`,
 `drag {x, y, to_x, to_y}` (press, eight held moves, release), `text`, `keys`) on stdin, and `capture {path}` writes a PNG of the window.
 Clicks and scrolls are real NSEvents sent to the content view from a
@@ -520,110 +479,86 @@ main-thread task (a scroll is a mouse move then a pixel scroll-wheel event;
 sent inside a GPUI update it is dropped), and keys go
 through GPUI's keystroke dispatch, so a check exercises the same hit-testing,
 focus and IME paths as a user. Events posted from outside the process
-(`CGEventPostToPid`) did not reliably reach an accessory GPUI window. Without
-the variable, the surface ignores `test-input`. A window that receives
+(`CGEventPostToPid`) did not reliably reach the GPUI window. Without
+the variable, the binary ignores `test-input`. A window that receives
 test input floats above other apps' windows: macOS stops drawing an occluded
-window, and an accessory app cannot always take focus, so a check would act
+window, and a background app cannot always take focus, so a check would act
 on, and capture, a stale frame.
 
 ## Trade-offs
 
-- **Two processes, one app.** We avoid forking GPUI or tao, and a crash in
-  either UI is isolated. The cost: a second window that is not a tab of the
-  main window, focus handoff between processes, and no shared in-memory
-  store. Each surface reads the API itself, which is the same contract the
-  web uses, so there is no new coupling.
-- **Accessory activation policy.** There is one Dock icon. In exchange the
-  native window has no menu bar of its own (its shortcuts are GPUI key
-  bindings) and it does not appear in ⌘-Tab on its own. ⌘1 or the tray brings
-  it back.
+- **Two apps.** We avoid forking GPUI or tao, and neither app's build pulls
+  in the other's UI stack. The cost: two Dock icons while both run, and the
+  native app has no tray, badge or notifications yet (the Tauri app keeps
+  those). Each reads the API itself, the same contract the web uses.
 - **Build cost.** GPUI pulls about 700 crates. Cold debug build of
   `apps/native`: about 4.5 min on a 14-core M-series machine (207 s of
   dependencies on the first attempt, plus about 57 s), then about 10 s
-  incremental. The native workspace is separate from `apps/tauri`, so shell
-  builds do not pay for it.
+  incremental. The native workspace is separate from `apps/tauri`, so Tauri
+  builds do not pay for it, and the reverse.
 - **Shaders.** `runtime_shaders` compiles the Metal shaders at launch, so a
   build does not need Xcode's separately-downloaded Metal toolchain. A
   bundled release could switch to precompiled shaders.
 - **Linux/Windows.** GPUI 0.2.2 supports both (Wayland/X11, DirectX), and the
-  process model and stdin/stdout protocol are portable. Not done yet: window
-  capture (macOS only), the accessory policy equivalent, bundling the
-  binary next to the shell, and testing.
+  control protocol is portable. Not done yet: window capture (macOS only),
+  bundling, and testing.
 
 ## Migration path for other screens
 
-1. Add the screen to `Screen::NATIVE_CAPABLE` and give it a GPUI view. Planning
+1. Add the screen to `Screen` and give it a GPUI view. Planning
    and Design are entities hosted by the same window (`EngineeringView`
    switches on `screen`, keeps the shell, and forwards stream messages to
    them), which is the shape the next screen should take.
 2. Add any endpoints it reads to `autopilot_shared::api`, and pure
    formatting to `present`, with tests.
-3. Hand off what is not implemented yet with
-   `navigate { implementation: "web" }`. The web screen keeps working, so a
-   screen can migrate one interaction at a time.
+3. Hand off what is not implemented yet with "Open in web"
+   (`ScreenEvent::OpenInWeb`, a deep link into the browser). The web screen
+   keeps working, so a screen can migrate one interaction at a time.
 4. Promote write actions by POSTing the existing `/api/commands`. No new
    server API is needed for parity.
 
 Next: board edits. Design's rendered HTML/image previews stay
-in the webview (full screen, gallery); the native Options tab picks a design
+in the web workbench (full screen, gallery); the native Options tab picks a design
 without them.
 
 ## Development
 
 ```sh
+pnpm native                # build, start or attach to the local stack, run the app
+pnpm native --release      # the same with a release build
+pnpm native -- --screen projects --workstream ws_…
 pnpm native:build          # cargo build apps/native (debug)
 pnpm native:test           # autopilot-shared unit tests
 pnpm native:clippy
 cargo run -p autopilot-ui --example gallery   # in apps/native: every UI component
-pnpm native:run -- --api http://127.0.0.1:3001 [--screen planning|design] [--workstream ws_…] [--tab changes]
-pnpm app:native            # build + run the desktop app with native engineering
+pnpm native:run -- --api http://127.0.0.1:3001 [--web http://127.0.0.1:5180] [--screen planning|design] [--workstream ws_…] [--tab changes]
 
-# Against a remote or token-protected control plane: the same commands, with
-# the token in the environment (never as an argument).
-AUTOPILOT_API_TOKEN=… pnpm native:run -- --api https://autopilot.example
-AUTOPILOT_REMOTE_URL=https://autopilot.example AUTOPILOT_API_TOKEN=… pnpm app:native
+# Against a remote or token-protected control plane, with the token in the
+# environment (never as an argument).
+AUTOPILOT_API_URL=https://autopilot.example AUTOPILOT_API_TOKEN=… pnpm native
 ```
 
 `--capture <png> [--capture-delay-ms N] [--exit-after-capture]` writes a
-screenshot of the native window. To drive a session end to end, play the
-shell's side of the protocol: start the binary with `--ipc` and
-`AUTOPILOT_NATIVE_TEST_INPUT=1`, write `test-input` and `capture` lines to
-its stdin, and read its `navigate` / `open-external` lines from stdout. macOS lets a process read its own windows
-without the Screen Recording permission. `--state <file>` is where the view
-keeps its last workstream and tab, the project tab and the sidebar sections
-the user opened or closed. The shell passes
-`<app config dir>/native-engineering.json`, so reopening with ⌘1 lands where
-you left off. An explicit route (`--workstream`, a tray item) wins over it.
+screenshot of the window. To drive a session end to end, start the binary
+with `--control` and `AUTOPILOT_NATIVE_TEST_INPUT=1`, wait for its `ready`
+line, and write `test-input` and `capture` lines to its stdin. macOS lets a
+process read its own windows without the Screen Recording permission.
 
-The shell uses `AUTOPILOT_NATIVE_BIN` if set. Otherwise it looks next to its
-own executable, then picks the newer of `apps/native/target/release` and
-`target/debug`, so a stale release build never shadows a fresh debug one. It
-logs the path it started.
+`--state <file>` is where the app keeps its last screen, workstream and tab,
+the project tab, the open project page and the sidebar sections the user
+opened or closed. It defaults to
+`~/Library/Application Support/tech.kadima.autopilot.native/state.json` on
+macOS (`$XDG_CONFIG_HOME/autopilot-native/state.json` elsewhere). An
+explicit route (`--screen`, `--workstream`) wins over it.
 
 ## Packaging (planned; not built yet)
 
-When Tauri bundling is set up, the native surface ships as a Tauri
-**sidecar**:
-
-1. A pre-bundle step (`beforeBundleCommand`, or `scripts/bundle-app.mjs`)
-   builds `cargo build --release -p autopilot-engineering` for each target
-   and copies the binary to
-   `apps/tauri/src-tauri/binaries/autopilot-engineering-<target-triple>`
-   (for example `-aarch64-apple-darwin`). Tauri's `externalBin` needs that
-   suffix.
-2. `tauri.conf.json` → `bundle.externalBin: ["binaries/autopilot-engineering"]`.
-   Tauri strips the triple and installs it next to the shell executable
-   (`Autopilot.app/Contents/MacOS/autopilot-engineering`). `find_binary`
-   already checks that location first, so the shell needs no change.
-3. macOS: the sidecar is signed with the app's identity and the hardened
-   runtime, and notarised with the bundle. A universal build `lipo`s the
-   x86_64 and arm64 binaries into the one triple Tauri asks for
-   (`universal-apple-darwin`).
-4. Release builds should switch GPUI from `runtime_shaders` to precompiled
-   Metal shaders (that needs Xcode's Metal toolchain on the build machine),
-   so the first window does not pay for shader compilation.
-5. The surface needs no entitlements of its own: it only makes outbound
-   HTTPS to the control plane and reads its own window for `capture`.
-
-Until then, `pnpm app:native` builds the debug surface and the shell finds it
-in `apps/native/target`.
+The native app would ship as its own bundle (`Autopilot Native.app`), not
+inside the Tauri bundle: a release build of `autopilot-engineering`, an
+`Info.plist` and icon, signed with the hardened runtime and notarised.
+Release builds should switch GPUI from `runtime_shaders` to precompiled
+Metal shaders (that needs Xcode's Metal toolchain on the build machine), so
+the first window does not pay for shader compilation. It needs no
+entitlements: it only makes outbound HTTPS to the control plane and reads
+its own window for `capture`. A bundled app also needs a way to find or
+start a stack, which `scripts/native.mjs` does for development today.

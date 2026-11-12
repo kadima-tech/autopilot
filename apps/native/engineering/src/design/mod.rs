@@ -142,7 +142,6 @@ pub struct DesignScreen {
     client: ApiClient,
     links: LinkHandler,
     registry: Rc<WidgetRegistry>,
-    hosted: bool,
     tasks: Vec<ProjectTask>,
     loaded: bool,
     loading: bool,
@@ -164,7 +163,6 @@ impl DesignScreen {
     pub fn new(
         client: ApiClient,
         links: LinkHandler,
-        hosted: bool,
         selected: Option<String>,
         tab: DesignTab,
         cx: &mut Context<Self>,
@@ -173,7 +171,6 @@ impl DesignScreen {
             client,
             links,
             registry: widgets::registry(),
-            hosted,
             tasks: Vec::new(),
             loaded: false,
             loading: false,
@@ -504,7 +501,7 @@ impl DesignScreen {
                 .child(header(
                     task.design_title().to_owned(),
                     sub,
-                    vec![screen::open_in_web(self.hosted, cx)],
+                    vec![screen::open_in_web(cx)],
                     None,
                 ))
                 .child(EmptyNote::new(
@@ -534,7 +531,7 @@ impl DesignScreen {
             .child(header(
                 task.design_title().to_owned(),
                 sub,
-                vec![screen::open_in_web(self.hosted, cx)],
+                vec![screen::open_in_web(cx)],
                 Some(div().mb(px(-12.)).child(tabs).into_any_element()),
             ))
             .when_some(self.pick_error.clone(), |el, error| {

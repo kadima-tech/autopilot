@@ -64,7 +64,6 @@ impl DesignScreen {
         cx: &mut Context<Self>,
     ) -> Button {
         Button::new(id, label)
-            .disabled(!self.hosted)
             .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ScreenEvent::OpenInWeb)))
     }
 
@@ -211,7 +210,7 @@ impl DesignScreen {
             }))
             .child(
                 self.web_button("design-gallery", "Open gallery", cx)
-                    .disabled(!self.hosted || options.is_empty()),
+                    .disabled(options.is_empty()),
             );
 
         let mut body = tab_body("design-canvas");

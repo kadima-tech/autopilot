@@ -16,7 +16,6 @@ use autopilot_shared::projects::integrations::{
     GithubDraft, LinearDraft, SyncToggles, GITHUB, LINEAR, OAUTH_UNAVAILABLE_HINT,
 };
 use autopilot_shared::projects::{github_status, linear_status};
-use autopilot_shared::surface::SurfaceToShell;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{hint_text, mono, Banner, Button, Checkbox, Field, Pill, Tag, TextInput};
 use gpui::{
@@ -59,7 +58,6 @@ struct GithubForm {
 
 pub struct IntegrationsPanel {
     client: ApiClient,
-    hosted: bool,
     project: Project,
     /// The connection ids the forms were read from.
     linear_id: Option<String>,
@@ -87,7 +85,7 @@ fn set_input(input: &Entity<TextInput>, value: &str, cx: &mut App) {
 }
 
 impl IntegrationsPanel {
-    pub fn new(client: ApiClient, hosted: bool, project: Project, cx: &mut Context<Self>) -> Self {
+    pub fn new(client: ApiClient, project: Project, cx: &mut Context<Self>) -> Self {
         let linear_row = project.integration(LINEAR);
         let github_row = project.integration(GITHUB);
         let l = LinearDraft::read(linear_row);
@@ -130,7 +128,6 @@ impl IntegrationsPanel {
         };
         let mut panel = Self {
             client,
-            hosted,
             linear_id: linear_row.map(|i| i.id.clone()),
             github_id: github_row.map(|i| i.id.clone()),
             oauth_available: oauth_available_flag(github_row),
@@ -202,11 +199,7 @@ impl IntegrationsPanel {
     }
 
     fn open_url(&self, url: String, cx: &mut App) {
-        if self.hosted {
-            crate::ipc::send(&SurfaceToShell::OpenExternal { url });
-        } else {
-            cx.open_url(&url);
-        }
+        cx.open_url(&url);
     }
 
     /// Run one `/api/commands` write for a form and apply its outcome.
@@ -1137,8 +1130,8 @@ impl ProjectsScreen {
                 return panel;
             }
         }
-        let (client, hosted, project) = (self.client.clone(), self.hosted, project.clone());
-        let panel = cx.new(|cx| IntegrationsPanel::new(client, hosted, project, cx));
+        let (client, project) = (self.client.clone(), project.clone());
+        let panel = cx.new(|cx| IntegrationsPanel::new(client, project, cx));
         let subscription =
             cx.subscribe(&panel, |_, _, event: &IntegrationsEvent, cx| match event {
                 IntegrationsEvent::Refresh => cx.emit(ScreenEvent::Refresh),

@@ -1,18 +1,16 @@
-//! Native engineering view (GPUI), hosted as a separate process.
+//! The Autopilot native app (GPUI): Engineering, Planning, Design and
+//! Projects in one window, against any Autopilot API. It is its own app and
+//! shares nothing with the Tauri shell; `pnpm native` starts the local stack
+//! and this binary together.
 //!
-//! GPUI and Tauri (tao) each need to own the macOS NSApplication and its run
-//! loop, so this view cannot live in the Tauri process. The shell launches it
-//! with `--ipc` and talks to it over stdin/stdout (see
-//! `autopilot_shared::surface`); it can also run standalone against any API:
-//!
-//!   autopilot-engineering --api http://127.0.0.1:3001 [--workstream <id>]
+//!   autopilot-engineering --api http://127.0.0.1:3001 [--web http://127.0.0.1:5180] [--workstream <id>]
 //!
 //! A control plane that requires a token reads it from `AUTOPILOT_API_TOKEN`.
 
 mod cards;
 mod chat_source;
+mod control;
 mod design;
-mod ipc;
 mod planning;
 mod projects;
 mod screen;
@@ -21,7 +19,7 @@ mod view;
 mod widgets;
 
 use autopilot_shared::api::API_TOKEN_ENV;
-use autopilot_shared::surface::{Screen, SurfaceToShell};
+use autopilot_shared::surface::{ControlEvent, Screen};
 use gpui::{
     point, px, size, App, AppContext, Application, Bounds, KeyBinding, Menu, MenuItem,
     TitlebarOptions, WindowBounds, WindowOptions,
@@ -29,22 +27,23 @@ use gpui::{
 use std::path::PathBuf;
 use std::time::Duration;
 use view::{
-    EngineeringView, FocusList, OpenInWeb, Options, ShowActivity, ShowChanges, ShowEngineering,
-    ShowPlanning, ShowProjects,
+    EngineeringView, FocusList, OpenInWeb, Options, ShowActivity, ShowChanges, ShowDesign,
+    ShowEngineering, ShowPlanning, ShowProjects,
 };
 
 gpui::actions!(app, [Quit, CloseWindow]);
 
-const USAGE: &str =
-    "usage: autopilot-engineering [--api URL] [--screen engineering|planning|design|projects] \
-[--workstream ID] [--ipc] [--tab activity|changes] [--state PATH] \
+const USAGE: &str = "usage: autopilot-engineering [--api URL] [--web URL] \
+[--screen engineering|planning|design|projects] [--workstream ID] [--tab activity|changes] \
+[--state PATH] [--control] \
 [--capture PATH [--capture-delay-ms N] [--exit-after-capture]]";
 
 fn parse_args() -> Result<Options, String> {
     let mut api =
         std::env::var("AUTOPILOT_API_URL").unwrap_or_else(|_| "http://127.0.0.1:3001".to_owned());
+    let mut web = std::env::var("AUTOPILOT_WEB_URL").ok();
     let mut workstream = None;
-    let mut hosted = false;
+    let mut control = false;
     let mut capture: Option<PathBuf> = None;
     let mut delay = Duration::from_secs(5);
     let mut exit_after_capture = false;
@@ -61,7 +60,8 @@ fn parse_args() -> Result<Options, String> {
         match arg.as_str() {
             "--api" => api = value("--api")?,
             "--workstream" => workstream = Some(value("--workstream")?),
-            "--ipc" => hosted = true,
+            "--web" => web = Some(value("--web")?),
+            "--control" => control = true,
             "--capture" => capture = Some(PathBuf::from(value("--capture")?)),
             "--capture-delay-ms" => {
                 let ms = value("--capture-delay-ms")?;
@@ -72,11 +72,8 @@ fn parse_args() -> Result<Options, String> {
             "--state" => state = Some(PathBuf::from(value("--state")?)),
             "--screen" => {
                 let name = value("--screen")?;
-                screen = Some(
-                    Screen::parse(&name)
-                        .filter(|screen| screen.has_native())
-                        .ok_or_else(|| format!("no native screen {name}\n{USAGE}"))?,
-                );
+                screen =
+                    Some(Screen::parse(&name).ok_or_else(|| format!("no screen {name}\n{USAGE}"))?);
             }
             "-h" | "--help" => return Err(USAGE.to_owned()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
@@ -87,35 +84,42 @@ fn parse_args() -> Result<Options, String> {
     let token = std::env::var(API_TOKEN_ENV).ok();
     std::env::remove_var(API_TOKEN_ENV);
     Ok(Options {
+        web: web.unwrap_or_else(|| default_web(&api)),
         api,
         token,
         workstream,
-        hosted,
+        control,
         capture: capture.map(|path| (path, delay, exit_after_capture)),
         show_changes,
-        state,
+        state: state.or_else(default_state),
         screen,
     })
 }
 
-/// A hosted surface is part of the Autopilot app, so it gets no Dock icon or
-/// menu bar of its own; the Tauri shell keeps those.
-#[cfg(target_os = "macos")]
-fn become_accessory() {
-    use objc::runtime::{Class, Object};
-    use objc::{msg_send, sel, sel_impl};
-    const ACCESSORY: isize = 1;
-    unsafe {
-        let Some(class) = Class::get("NSApplication") else {
-            return;
-        };
-        let app: *mut Object = msg_send![class, sharedApplication];
-        let _: bool = msg_send![app, setActivationPolicy: ACCESSORY];
+/// The local stack serves the workbench on 5180 and the API on 3001; a remote
+/// control plane serves both from one origin.
+fn default_web(api: &str) -> String {
+    let api = api.trim_end_matches('/');
+    match api.strip_suffix(":3001") {
+        Some(host) if host.ends_with("127.0.0.1") || host.ends_with("localhost") => {
+            format!("{host}:5180")
+        }
+        _ => api.to_owned(),
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-fn become_accessory() {}
+fn default_state() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let dir = if cfg!(target_os = "macos") {
+        home.join("Library/Application Support/tech.kadima.autopilot.native")
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".config"))
+            .join("autopilot-native")
+    };
+    Some(dir.join("state.json"))
+}
 
 fn main() {
     let options = match parse_args() {
@@ -125,7 +129,7 @@ fn main() {
             std::process::exit(2);
         }
     };
-    let hosted = options.hosted;
+    let control = options.control;
     Application::new().run(move |cx: &mut App| {
         // Plain keys navigate only while the composer is not focused.
         let list = Some("Engineering && !TextInput");
@@ -137,7 +141,6 @@ fn main() {
             KeyBinding::new("2", ShowChanges, list),
             KeyBinding::new("escape", FocusList, Some("Engineering")),
             KeyBinding::new("cmd-o", OpenInWeb, Some("Engineering")),
-            // The shell's View menu shortcuts.
             KeyBinding::new("cmd-1", ShowEngineering, Some("Engineering")),
             KeyBinding::new("cmd-2", ShowPlanning, Some("Engineering")),
             KeyBinding::new("cmd-3", ShowProjects, Some("Engineering")),
@@ -150,36 +153,46 @@ fn main() {
                 let _ = window.update(cx, |_, window, _| window.remove_window());
             }
         });
-        cx.on_window_closed(move |cx| {
+        cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
-                if hosted {
-                    ipc::send(&SurfaceToShell::Closed);
-                }
                 cx.quit();
             }
         })
         .detach();
 
-        if hosted {
-            become_accessory();
-        } else {
-            cx.set_menus(vec![Menu {
-                name: "Autopilot Engineering".into(),
-                items: vec![MenuItem::action("Quit", Quit)],
-            }]);
-        }
+        cx.set_menus(vec![
+            Menu {
+                name: "Autopilot".into(),
+                items: vec![MenuItem::action("Quit Autopilot", Quit)],
+            },
+            Menu {
+                name: "View".into(),
+                items: vec![
+                    MenuItem::action("Engineering", ShowEngineering),
+                    MenuItem::action("Planning", ShowPlanning),
+                    MenuItem::action("Projects", ShowProjects),
+                    MenuItem::action("Design", ShowDesign),
+                    MenuItem::separator(),
+                    MenuItem::action("Open in Web", OpenInWeb),
+                ],
+            },
+            Menu {
+                name: "Window".into(),
+                items: vec![MenuItem::action("Close Window", CloseWindow)],
+            },
+        ]);
 
         let bounds = Bounds::centered(None, size(px(1320.), px(860.)), cx);
         let window = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Autopilot — Engineering".into()),
+                    title: Some("Autopilot".into()),
                     appears_transparent: true,
                     traffic_light_position: Some(point(px(14.), px(14.))),
                 }),
                 window_min_size: Some(size(px(900.), px(560.))),
-                app_id: Some("tech.kadima.autopilot.engineering".to_owned()),
+                app_id: Some("tech.kadima.autopilot.native".to_owned()),
                 ..Default::default()
             },
             |window, cx| cx.new(|cx| EngineeringView::new(options, window, cx)),
@@ -193,12 +206,12 @@ fn main() {
             }
         };
         cx.activate(true);
-        if hosted {
+        if control {
             // The view may have restored another screen from its state file.
             let screen = window
                 .read_with(cx, |view, _| view.screen())
                 .unwrap_or(Screen::Engineering);
-            ipc::send(&SurfaceToShell::Ready { screen });
+            control::send(&ControlEvent::Ready { screen });
         }
     });
 }

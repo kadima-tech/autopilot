@@ -83,10 +83,17 @@ apps/tauri/
 | `AUTOPILOT_NO_NOTIFICATIONS` | `1` enables badge/tray only |
 | `AUTOPILOT_ROOT` | Checkout root when it cannot be discovered |
 | `AUTOPILOT_NODE` | Node binary used for `scripts/dev.mjs` |
-| `AUTOPILOT_NATIVE_SCREENS` | Screens served by native GPUI views, e.g. `engineering`; `none` forces web (default: web everywhere) |
-| `AUTOPILOT_NATIVE_BIN` | Path to the native surface binary (default: next to the shell, then `apps/native/target`) |
 
-Native (GPUI) screens run as a supervised child process; see
+With `AUTOPILOT_REMOTE_URL` the shell starts no backend and passes
+`AUTOPILOT_API_TOKEN` (or `AUTOPILOT_API_TOKEN_FILE`) to the workbench.
+`capabilities/default.json` grants the bridge commands to loopback origins
+only; for any other workbench origin `remote::grant_bridge` adds a
+`remote-workbench` capability at runtime with the same permission list (a test
+keeps it in step with the JSON), scoped to exactly that origin on the `main`
+window, before the first navigation.
+
+The native GPUI app is a separate app (`pnpm native`) that this shell does not
+launch; see
 [`docs/architecture/03-native-surfaces.md`](../../docs/architecture/03-native-surfaces.md).
 
 ## Checks

@@ -3,7 +3,6 @@
 
 use super::{EngineeringView, ShowDesign, ShowEngineering, ShowPlanning, ShowProjects};
 use crate::design::DesignScreen;
-use crate::ipc;
 use crate::planning::PlanningScreen;
 use crate::projects::ProjectsScreen;
 use crate::screen::ScreenEvent;
@@ -18,7 +17,7 @@ use autopilot_shared::present::{
     ProjectScope, SidebarGroup,
 };
 use autopilot_shared::projects::DetailTab;
-use autopilot_shared::surface::{Implementation, Route, Screen, SurfaceToShell};
+use autopilot_shared::surface::{Route, Screen};
 use autopilot_ui::list;
 use autopilot_ui::DotTone;
 use gpui::{AppContext, Context, Entity, SharedString, Window};
@@ -146,34 +145,30 @@ impl EngineeringView {
     pub(super) fn show_screen(&mut self, screen: Screen, cx: &mut Context<Self>) {
         match screen {
             Screen::Planning if self.planning.is_none() => {
-                let (client, links, hosted) =
-                    (self.client.clone(), self.links.clone(), self.hosted);
+                let (client, links) = (self.client.clone(), self.links.clone());
                 let remembered = self.saved.planning_conversations.clone();
                 let tab = PlanningTab::parse(self.saved.planning_tab.as_deref());
                 let hidden = self.saved.planning_context_hidden;
-                let entity = cx.new(|cx| {
-                    PlanningScreen::new(client, links, hosted, remembered, tab, hidden, cx)
-                });
+                let entity =
+                    cx.new(|cx| PlanningScreen::new(client, links, remembered, tab, hidden, cx));
                 self._screens
                     .push(cx.subscribe(&entity, Self::on_screen_event));
                 self.planning = Some(entity);
             }
             Screen::Design if self.design.is_none() => {
-                let (client, links, hosted) =
-                    (self.client.clone(), self.links.clone(), self.hosted);
+                let (client, links) = (self.client.clone(), self.links.clone());
                 let selected = self.saved.design_task_id.clone();
                 let tab = DesignTab::parse(self.saved.design_tab.as_deref());
-                let entity =
-                    cx.new(|cx| DesignScreen::new(client, links, hosted, selected, tab, cx));
+                let entity = cx.new(|cx| DesignScreen::new(client, links, selected, tab, cx));
                 self._screens
                     .push(cx.subscribe(&entity, Self::on_screen_event));
                 self.design = Some(entity);
             }
             Screen::Projects if self.portfolio.is_none() => {
-                let (client, hosted) = (self.client.clone(), self.hosted);
+                let client = self.client.clone();
                 let open = self.saved.project_detail_id.clone();
                 let tab = self.saved.project_tab.as_deref().and_then(DetailTab::parse);
-                let entity = cx.new(|cx| ProjectsScreen::new(client, hosted, open, tab, cx));
+                let entity = cx.new(|cx| ProjectsScreen::new(client, open, tab, cx));
                 self._screens
                     .push(cx.subscribe(&entity, Self::on_screen_event));
                 self.portfolio = Some(entity);
@@ -190,14 +185,7 @@ impl EngineeringView {
     fn on_screen_event<E>(&mut self, _: Entity<E>, event: &ScreenEvent, cx: &mut Context<Self>) {
         match event {
             ScreenEvent::PickProject(id) => self.set_scope(ProjectScope::Project(id.clone()), cx),
-            ScreenEvent::OpenInWeb => {
-                if self.hosted {
-                    ipc::send(&SurfaceToShell::Navigate {
-                        route: Route::screen(self.screen),
-                        implementation: Some(Implementation::Web),
-                    });
-                }
-            }
+            ScreenEvent::OpenInWeb => cx.open_url(&Route::screen(self.screen).web_url(&self.web)),
             ScreenEvent::Changed => self.save_state(cx),
             ScreenEvent::Refresh => {
                 self.load_snapshot(cx);
@@ -265,32 +253,10 @@ impl EngineeringView {
         .detach();
     }
 
-    /// Native screens switch in this window; any other is the web
-    /// workbench's, reached through the shell's router.
     pub(super) fn navigate(&mut self, screen: Screen, cx: &mut Context<Self>) {
-        if screen.has_native() {
-            if screen != self.screen {
-                self.show_screen(screen, cx);
-            }
-            return;
+        if screen != self.screen {
+            self.show_screen(screen, cx);
         }
-        let label = nav::VIEWS
-            .iter()
-            .find(|(_, s)| *s == screen)
-            .map(|(label, _)| *label)
-            .unwrap_or("That view");
-        if self.hosted {
-            ipc::send(&SurfaceToShell::Navigate {
-                route: Route::screen(screen),
-                implementation: None,
-            });
-            self.note = Some(format!("{label} opened in the web workbench"));
-        } else {
-            self.note = Some(format!(
-                "{label} is in the web workbench; run the desktop app to switch views"
-            ));
-        }
-        cx.notify();
     }
 
     pub(super) fn show_engineering(

@@ -8,8 +8,8 @@
 mod chrome;
 
 use crate::chat_source::WorkstreamChatSource;
+use crate::control::{self, ControlInput};
 use crate::design::DesignScreen;
-use crate::ipc::{self, ShellInput};
 use crate::planning::PlanningScreen;
 use crate::projects::ProjectsScreen;
 use crate::shell::Connection;
@@ -22,9 +22,7 @@ use autopilot_shared::api::{
 };
 use autopilot_shared::present::{self, parse_patch, DiffLineKind, ParsedDiff, ProjectScope};
 use autopilot_shared::stream::{self, LiveStream, LiveUpdate, StreamMessage};
-use autopilot_shared::surface::{
-    Implementation, Route, Screen, ShellToSurface, SurfaceToShell, ViewState, TEST_INPUT_ENV,
-};
+use autopilot_shared::surface::{Control, Route, Screen, ViewState, TEST_INPUT_ENV};
 use autopilot_ui::list::{SelectNext, SelectPrevious};
 use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::prelude::*;
@@ -62,7 +60,10 @@ pub struct Options {
     pub api: String,
     pub token: Option<String>,
     pub workstream: Option<String>,
-    pub hosted: bool,
+    /// The web workbench's origin, for "Open in web".
+    pub web: String,
+    /// Read `--control` lines on stdin.
+    pub control: bool,
     pub capture: Option<(PathBuf, Duration, bool)>,
     pub show_changes: Option<bool>,
     pub state: Option<PathBuf>,
@@ -121,12 +122,12 @@ impl Detail {
 
 enum Inbound {
     Live(LiveUpdate),
-    Shell(ShellInput),
+    Control(ControlInput),
 }
 
 pub struct EngineeringView {
     client: ApiClient,
-    hosted: bool,
+    web: String,
     links: LinkHandler,
     test_input: bool,
     state_path: Option<PathBuf>,
@@ -190,10 +191,10 @@ impl EngineeringView {
         })
         .detach();
 
-        if options.hosted {
+        if options.control {
             let sender = inbound.clone();
-            ipc::listen(move |input| {
-                let _ = sender.unbounded_send(Inbound::Shell(input));
+            control::listen(move |input| {
+                let _ = sender.unbounded_send(Inbound::Control(input));
             });
         }
 
@@ -223,9 +224,9 @@ impl EngineeringView {
 
         let mut view = Self {
             client: ApiClient::new(options.api).with_token(options.token),
-            hosted: options.hosted,
-            links: link_handler(options.hosted),
-            test_input: options.hosted && std::env::var(TEST_INPUT_ENV).as_deref() == Ok("1"),
+            web: options.web,
+            links: link_handler(),
+            test_input: options.control && std::env::var(TEST_INPUT_ENV).as_deref() == Ok("1"),
             state_path: options.state,
             workstreams: Vec::new(),
             projects: HashMap::new(),
@@ -270,7 +271,6 @@ impl EngineeringView {
         let screen = options
             .screen
             .or(view.saved.screen)
-            .filter(|screen| screen.has_native())
             .unwrap_or(Screen::Engineering);
         if screen != Screen::Engineering {
             view.show_screen(screen, cx);
@@ -757,10 +757,8 @@ impl EngineeringView {
                     return true;
                 }
             },
-            Inbound::Shell(ShellInput::Message(ShellToSurface::Show { route })) => {
-                if route.screen.has_native() {
-                    self.show_screen(route.screen, cx);
-                }
+            Inbound::Control(ControlInput::Message(Control::Show { route })) => {
+                self.show_screen(route.screen, cx);
                 if let Some(id) = route.workstream_id {
                     if self.loaded {
                         self.select(id, cx);
@@ -771,17 +769,17 @@ impl EngineeringView {
                 window.activate_window();
                 cx.activate(true);
             }
-            Inbound::Shell(ShellInput::Message(ShellToSurface::Hide)) => window.minimize_window(),
-            Inbound::Shell(ShellInput::Message(ShellToSurface::TestInput { input })) => {
+            Inbound::Control(ControlInput::Message(Control::Hide)) => window.minimize_window(),
+            Inbound::Control(ControlInput::Message(Control::TestInput { input })) => {
                 if self.test_input {
                     harness::dispatch(input, window, cx);
                 }
             }
-            Inbound::Shell(ShellInput::Message(ShellToSurface::Capture { path })) => {
+            Inbound::Control(ControlInput::Message(Control::Capture { path })) => {
                 harness::report_capture(window, std::path::Path::new(&path));
             }
-            Inbound::Shell(ShellInput::Message(ShellToSurface::Quit))
-            | Inbound::Shell(ShellInput::Gone) => {
+            Inbound::Control(ControlInput::Message(Control::Quit))
+            | Inbound::Control(ControlInput::Gone) => {
                 cx.quit();
                 return false;
             }
@@ -810,8 +808,8 @@ impl EngineeringView {
         self.set_tab(Tab::Changes, cx);
     }
 
-    fn open_in_web_action(&mut self, _: &OpenInWeb, _: &mut Window, _: &mut Context<Self>) {
-        self.open_in_web();
+    fn open_in_web_action(&mut self, _: &OpenInWeb, _: &mut Window, cx: &mut Context<Self>) {
+        self.open_in_web(cx);
     }
 
     fn focus_list(&mut self, _: &FocusList, window: &mut Window, cx: &mut Context<Self>) {
@@ -835,19 +833,12 @@ impl EngineeringView {
 
     /// Hand the selected workstream to the web workbench for interactions the
     /// native view does not implement yet (approve, reply, terminal, merge…).
-    fn open_in_web(&self) {
-        if !self.hosted {
-            eprintln!("[native] open in web needs the desktop shell (run via `pnpm app`)");
-            return;
-        }
+    fn open_in_web(&self, cx: &mut App) {
         let route = match &self.selected {
             Some(id) => Route::workstream(id.clone()),
             None => Route::screen(Screen::Engineering),
         };
-        ipc::send(&SurfaceToShell::Navigate {
-            route,
-            implementation: Some(Implementation::Web),
-        });
+        cx.open_url(&route.web_url(&self.web));
     }
 
     /* ---------------------------------------------------------------- */
@@ -1007,8 +998,7 @@ impl EngineeringView {
             )
             .child(
                 Button::new("Open in web", "Open in web")
-                    .disabled(!self.hosted)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, _| this.open_in_web())),
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_in_web(cx))),
             )
     }
 
@@ -1184,18 +1174,8 @@ impl Render for EngineeringView {
     }
 }
 
-/// Hosted, the shell opens links (one path for the webview and native);
-/// standalone, the platform does.
-fn link_handler(hosted: bool) -> LinkHandler {
-    Rc::new(move |url: &str, cx: &mut App| {
-        if hosted {
-            ipc::send(&SurfaceToShell::OpenExternal {
-                url: url.to_owned(),
-            });
-        } else {
-            cx.open_url(url);
-        }
-    })
+fn link_handler() -> LinkHandler {
+    Rc::new(|url: &str, cx: &mut App| cx.open_url(url))
 }
 
 fn diff_row(parsed: &ParsedDiff, ix: usize) -> AnyElement {

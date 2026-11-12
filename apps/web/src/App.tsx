@@ -11,7 +11,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { HarnessPanel } from "./components/HarnessPanel";
 import { DetailPane } from "./components/DetailPane";
 import { ImportProjectsDialog } from "./components/ImportProjectsDialog";
-import { NativeSurfaceNotice, useEngineeringSurface } from "./components/NativeSurfaceNotice";
+import { parseDeepLink, withoutDeepLink } from "./lib/deepLink";
 import { NewTaskDialog } from "./components/NewTaskDialog";
 import { PaneResizer } from "./components/PaneResizer";
 import { ProjectDialog } from "./components/ProjectDialog";
@@ -63,7 +63,6 @@ export function App() {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const bodyWidth = useElementWidth(bodyRef);
-  const engineering = useEngineeringSurface();
 
   // A saved width can be too wide for the current window. Clamp it for display
   // (and for the drag range) without discarding the user's preferred size.
@@ -76,6 +75,20 @@ export function App() {
   useEffect(() => {
     store.connect();
     return () => store.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const link = parseDeepLink(window.location.search);
+    if (!link) return;
+    window.history.replaceState(null, "", withoutDeepLink(window.location.href));
+    if (link.screen === "planning") store.set({ view: "board", projectDetailId: null, projectTaskDetailId: null });
+    else if (link.screen === "design") store.set({ view: "design" });
+    else if (link.screen === "projects") {
+      if (link.projectId) store.openProject(link.projectId);
+      else store.set({ view: "projects", projectDetailId: null });
+    } else if (link.screen === "engineering" || link.workstreamId) store.set({ view: "workspace" });
+    if (link.workstreamId) store.focusWorkstream(link.workstreamId);
+    else if (link.projectId && link.screen !== "projects") store.set({ projectId: link.projectId });
   }, []);
 
   // Native menu commands and notification clicks arrive from the Electron
@@ -311,8 +324,6 @@ export function App() {
         )
       ) : state.view === "projects" ? (
         <ProjectsView state={state} />
-      ) : engineering.native ? (
-        <NativeSurfaceNotice workstreamId={state.selectedId} onUseWeb={engineering.useWebHere} />
       ) : (
         <div
           className="body"

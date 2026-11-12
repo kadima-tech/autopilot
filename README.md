@@ -100,13 +100,12 @@ AUTOPILOT_ATTENTION_POLL_MS=2000 pnpm app          # faster attention checks
 AUTOPILOT_ROOT=/path/to/autopilot pnpm app         # explicit checkout root
 ```
 
-**Native engineering view (preview).** The workstream list and detail also
-have a native Rust implementation built with [GPUI](https://gpui.rs). It runs
-as a separate process that the shell supervises. `pnpm app:native` builds it
-and starts the app with it enabled; View → *Native Engineering View* toggles it
-(or set `AUTOPILOT_NATIVE_SCREENS=engineering`). It is read-only for now: its
-**Open in web** button hands the workstream back to the web view for approvals,
-replies, the terminal and merging. See
+**Native app.** Engineering, Planning, Design and Projects also have a native
+Rust implementation built with [GPUI](https://gpui.rs). It is a separate app
+that shares nothing with the Tauri shell at build time: `pnpm native` builds
+it, attaches to (or starts) the local stack and opens it. Its **Open in web**
+opens the browser on the same screen and workstream for anything it does not
+do yet. Run `pnpm app` alongside it to compare with the web workbench. See
 [docs/architecture/03-native-surfaces.md](docs/architecture/03-native-surfaces.md).
 
 Tauri checks and builds:

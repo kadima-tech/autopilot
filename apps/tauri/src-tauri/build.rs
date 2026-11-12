@@ -8,8 +8,6 @@ fn main() {
             "open_external",
             "capture_webview",
             "capture_screenshot",
-            "surface_config",
-            "navigate_surface",
         ]),
     ))
     .expect("failed to run tauri-build");

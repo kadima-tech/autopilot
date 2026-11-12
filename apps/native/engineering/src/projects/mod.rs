@@ -87,7 +87,6 @@ struct HarnessEdit {
 
 pub struct ProjectsScreen {
     client: ApiClient,
-    hosted: bool,
     projects: Vec<Project>,
     workstreams: Vec<Workstream>,
     harnesses: Vec<Harness>,
@@ -119,7 +118,6 @@ impl EventEmitter<ScreenEvent> for ProjectsScreen {}
 impl ProjectsScreen {
     pub fn new(
         client: ApiClient,
-        hosted: bool,
         open: Option<String>,
         tab: Option<DetailTab>,
         cx: &mut Context<Self>,
@@ -128,7 +126,6 @@ impl ProjectsScreen {
         let observe = cx.observe(&query, |_, _, cx| cx.notify());
         let mut screen = Self {
             client,
-            hosted,
             projects: Vec::new(),
             workstreams: Vec::new(),
             harnesses: Vec::new(),

@@ -4783,8 +4783,3 @@ a.pr-link:hover { text-decoration: underline; }
 .project-harness-models .model-picker { padding: 8px 9px; border: 1px solid var(--line-soft); border-radius: 7px; background: var(--panel-2); }
 .design-run-settings .model-picker select { width: 100%; }
 
-/* Native surface hand-off (desktop shell) */
-.native-surface-notice { display: grid; place-items: center; min-height: 0; padding: 32px; }
-.native-surface-notice > div { max-width: 460px; }
-.native-surface-title { font-size: 15px; font-weight: 600; padding: 0 14px 6px; }
-.native-surface-actions { display: flex; gap: 8px; padding: 6px 14px; }

@@ -8,17 +8,15 @@
 use tauri::ipc::CapabilityBuilder;
 use tauri::{AppHandle, Manager, Url};
 
-pub const API_TOKEN_ENV: &str = autopilot_shared::api::API_TOKEN_ENV;
+pub const API_TOKEN_ENV: &str = "AUTOPILOT_API_TOKEN";
 
 /// Must match `capabilities/default.json`; a test keeps them in step.
-pub const BRIDGE_PERMISSIONS: [&str; 7] = [
+pub const BRIDGE_PERMISSIONS: [&str; 5] = [
     "core:default",
     "allow-renderer-ready",
     "allow-open-external",
     "allow-capture-webview",
     "allow-capture-screenshot",
-    "allow-surface-config",
-    "allow-navigate-surface",
 ];
 
 /// `AUTOPILOT_API_TOKEN`, or the contents of `AUTOPILOT_API_TOKEN_FILE`.

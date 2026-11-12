@@ -446,7 +446,6 @@ dependencies = [
  "autopilot-ui",
  "futures",
  "gpui",
- "objc",
  "serde_json",
 ]
 

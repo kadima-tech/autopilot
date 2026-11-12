@@ -7,10 +7,7 @@
 use crate::attention::{badge_text, AttentionRecord};
 use crate::bridge;
 use crate::shell;
-use autopilot_shared::surface::{Implementation, Route, Screen};
-use tauri::menu::{
-    CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
-};
+use tauri::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Wry};
 
@@ -118,16 +115,6 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         let projects = item(app, "show-projects", "Projects", Some("CmdOrCtrl+3"))?;
         let toggle_sidebar = item(app, "toggle-sidebar", "Toggle Sidebar", Some("CmdOrCtrl+B"))?;
         let separator = PredefinedMenuItem::separator(app)?;
-        let surfaces = crate::surfaces::config(app);
-        let native_engineering = CheckMenuItem::with_id(
-            app,
-            "native-engineering",
-            "Native Views (Preview)",
-            !surfaces.locked_by_env(),
-            surfaces.is_native(Screen::Engineering),
-            None::<&str>,
-        )?;
-        let surface_separator = PredefinedMenuItem::separator(app)?;
         #[allow(unused_mut)]
         let mut items: Vec<&dyn IsMenuItem<Wry>> = vec![
             &engineering,
@@ -135,8 +122,6 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &projects,
             &separator,
             &toggle_sidebar,
-            &surface_separator,
-            &native_engineering,
         ];
 
         #[cfg(debug_assertions)]
@@ -336,28 +321,9 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
         "import-projects" => bridge::send_command(app, "import-projects"),
         "search" => bridge::send_command(app, "search"),
         "toggle-sidebar" => bridge::send_command(app, "toggle-sidebar"),
-        "show-engineering" => {
-            crate::surfaces::navigate(app, Route::screen(Screen::Engineering), None);
-        }
-        "native-engineering" => {
-            let next = if crate::surfaces::config(app).is_native(Screen::Engineering) {
-                Implementation::Web
-            } else {
-                Implementation::Native
-            };
-            // One preview switch for every screen with a native implementation.
-            let changed = Screen::NATIVE_CAPABLE
-                .iter()
-                .all(|screen| crate::surfaces::set_implementation(app, *screen, next));
-            if changed {
-                crate::surfaces::navigate(app, Route::screen(Screen::Engineering), None);
-            }
-        }
-        "show-planning" => {
-            crate::surfaces::navigate(app, Route::screen(Screen::Planning), None);
-        }
-        "show-projects" => {
-            crate::surfaces::navigate(app, Route::screen(Screen::Projects), None);
+        "show-engineering" | "show-planning" | "show-projects" => {
+            shell::show_window(app);
+            bridge::send_command(app, &id);
         }
         "show-attention" => {
             shell::show_window(app);

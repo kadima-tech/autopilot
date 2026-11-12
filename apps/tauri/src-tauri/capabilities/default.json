@@ -11,8 +11,6 @@
     "allow-renderer-ready",
     "allow-open-external",
     "allow-capture-webview",
-    "allow-capture-screenshot",
-    "allow-surface-config",
-    "allow-navigate-surface"
+    "allow-capture-screenshot"
   ]
 }

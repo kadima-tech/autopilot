@@ -159,7 +159,6 @@ pub struct PlanningScreen {
     client: ApiClient,
     links: LinkHandler,
     registry: Rc<WidgetRegistry>,
-    hosted: bool,
     /// `(id, name)` of every project, for the picker.
     projects: Vec<(String, String)>,
     project: Option<String>,
@@ -192,7 +191,6 @@ impl PlanningScreen {
     pub fn new(
         client: ApiClient,
         links: LinkHandler,
-        hosted: bool,
         remembered: BTreeMap<String, String>,
         tab: PlanningTab,
         context_hidden: bool,
@@ -217,7 +215,6 @@ impl PlanningScreen {
             client,
             links,
             registry: widgets::registry(),
-            hosted,
             projects: Vec::new(),
             project: None,
             overview: None,
@@ -783,7 +780,7 @@ impl PlanningScreen {
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_context(cx)))
             .into_any_element(),
         );
-        actions.push(screen::open_in_web(self.hosted, cx));
+        actions.push(screen::open_in_web(cx));
 
         let autonomy = self.overview.as_ref().and_then(|o| o.autonomy());
         let saving = self.busy == Some(Busy::Autonomy);
