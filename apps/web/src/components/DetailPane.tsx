@@ -23,6 +23,7 @@ import { WORKSTREAM_COMPOSER } from "../chat/spec";
 import { condenseActivity, firstTaskPromptSeq } from "../chat/timeline";
 import { useStickyScroll } from "../chat/useStickyScroll";
 import { useTimelineWindow } from "../chat/useTimelineWindow";
+import { ApprovalCard } from "../chat/widgets/ApprovalCard";
 import { fetchChangeRequest, postCommand, relativeTime } from "../lib/api";
 import {
   changeRequestNoun,
@@ -761,18 +762,15 @@ export function DetailPane({
         )}
 
         {!archived && workstream.status === "needs_action" && approval && (
-          <div className="banner">
-            <I.IconShield size={15} />
-            <span style={{ flex: 1 }}>
-              <strong>Approval required.</strong> {approval.detail || approval.title}
-            </span>
-            <button className="btn tiny primary" onClick={() => void postCommand("approval.resolve", { approvalId: approval.approvalId!, decision: "approved" })}>
-              Approve
-            </button>
-            <button className="btn tiny danger" onClick={() => void postCommand("approval.resolve", { approvalId: approval.approvalId!, decision: "denied" })}>
-              Deny
-            </button>
-          </div>
+          <ApprovalCard
+            data={approval}
+            ctx={{
+              busy: false,
+              open: () => undefined,
+              decide: (approvalId, decision) =>
+                postCommand("approval.resolve", { approvalId, decision: decision as "approved" | "denied" }),
+            }}
+          />
         )}
 
         {tab === "activity" && (
