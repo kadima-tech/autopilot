@@ -2,6 +2,7 @@
 //! window that hosts it, and the layout pieces they share.
 
 use autopilot_shared::api::{ApiClient, ApiResult};
+use autopilot_shared::surface::Screen;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Button, Panel};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString};
@@ -14,6 +15,14 @@ pub enum ScreenEvent {
     OpenInWeb,
     /// The selection changed; the host saves its state.
     Changed,
+    /// Show another screen scoped to a project, optionally on a workstream.
+    Open {
+        screen: Screen,
+        project: Option<String>,
+        workstream: Option<String>,
+    },
+    /// A write succeeded; re-read the snapshot and the machines.
+    Refresh,
 }
 
 /// Run `request` off the UI thread and apply its result to the screen.

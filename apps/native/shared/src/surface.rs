@@ -34,7 +34,12 @@ impl Screen {
 
     /// Screens that have a native implementation today. Asking for any other
     /// screen natively falls back to web.
-    pub const NATIVE_CAPABLE: [Screen; 3] = [Screen::Engineering, Screen::Planning, Screen::Design];
+    pub const NATIVE_CAPABLE: [Screen; 4] = [
+        Screen::Engineering,
+        Screen::Planning,
+        Screen::Design,
+        Screen::Projects,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -294,6 +299,9 @@ pub struct ViewState {
     /// The PM or breakout conversation last open, per project id.
     pub planning_conversations: std::collections::BTreeMap<String, String>,
     pub design_task_id: Option<String>,
+    /// The project page open on the Projects screen; `None` is the portfolio.
+    pub project_detail_id: Option<String>,
+    pub project_tab: Option<String>,
 }
 
 impl ViewState {
@@ -346,7 +354,7 @@ mod tests {
         let config = SurfaceConfig::resolve(Some("engineering, planning, projects, bogus"), None);
         assert!(config.is_native(Screen::Engineering));
         assert!(config.is_native(Screen::Planning));
-        assert!(!config.is_native(Screen::Projects));
+        assert!(config.is_native(Screen::Projects));
         assert!(!config.is_native(Screen::Design));
         assert!(config.locked_by_env());
     }
@@ -365,10 +373,10 @@ mod tests {
         let mut config = SurfaceConfig::web_only();
         assert!(config.set(Screen::Engineering, Implementation::Native));
         assert!(config.is_native(Screen::Engineering));
-        assert!(!config.set(Screen::Projects, Implementation::Native));
+        assert!(config.set(Screen::Projects, Implementation::Native));
         assert_eq!(
             config.preferences().native_screens,
-            vec![Screen::Engineering]
+            vec![Screen::Engineering, Screen::Projects]
         );
 
         let mut locked = SurfaceConfig::resolve(Some("engineering"), None);
@@ -428,6 +436,8 @@ mod tests {
                 .into_iter()
                 .collect(),
             design_task_id: Some("task_1".into()),
+            project_detail_id: Some("proj_1".into()),
+            project_tab: Some("harnesses".into()),
         };
         state.save(&path).expect("save");
         assert_eq!(ViewState::load(&path), state);

@@ -14,6 +14,7 @@ mod chat_source;
 mod design;
 mod ipc;
 mod planning;
+mod projects;
 mod screen;
 mod shell;
 mod view;
@@ -35,7 +36,7 @@ use view::{
 gpui::actions!(app, [Quit, CloseWindow]);
 
 const USAGE: &str =
-    "usage: autopilot-engineering [--api URL] [--screen engineering|planning|design] \
+    "usage: autopilot-engineering [--api URL] [--screen engineering|planning|design|projects] \
 [--workstream ID] [--ipc] [--tab activity|changes] [--state PATH] \
 [--capture PATH [--capture-delay-ms N] [--exit-after-capture]]";
 
