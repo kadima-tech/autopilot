@@ -65,26 +65,55 @@ Before this change the API was unauthenticated because it only listened on
 - **Still public:** `/api/health`, `/api/auth/*`, the static workbench bundle,
   and the endpoints that already check their own scoped bearer tokens
   (`/api/agent/tools/*` run tokens, `POST /api/planning/tools`, `POST /api/mcp`
-  client tokens).
+  client tokens, `/api/git/*` lease tokens).
 
 Tokens can be given as `NAME_FILE` pointing at a file (for Swarm secrets).
 Each must be at least 24 characters.
 
-### Workers must share the control plane's filesystem
+### Workspace transports: shared disk or git
 
-The API creates each workstream's worktree under `DATA_DIR` and hands the worker
-an absolute **path**; the platform's git integration then runs on that same
-directory. A worker is therefore only useful where it sees the API's data
-directory at the same path. The control plane now checks this: at boot it
-writes `<DATA_DIR>/install-id`, every `hello.ok` names that file, and only a
-runtime that reads back the same id receives leases. A runtime that cannot
-(say, your Mac connected to the Pi) stays connected and visible, logs that it
-receives no leases, and never gets handed a path it cannot open.
+The API keeps the authoritative bare mirror of every repository and a worktree
+per workstream under `DATA_DIR`. A runtime reaches that work in one of two
+ways, chosen per runtime when it connects:
 
-That is why the stack pins the API and the worker to one node with one local
-volume, mounted at `/data` in both. Running agents on another machine against
-this control plane needs a workspace transport (the worker cloning from and
-pushing back to the control plane's mirror); that is follow-up work.
+| Mode | When | How a workstream turn runs |
+|---|---|---|
+| `shared` | the runtime reads back the API's `<DATA_DIR>/install-id` (same disk, same path) | in the API's worktree, by path. Fastest; unchanged from before. |
+| `git` | it cannot read the file, advertises `workspaces: ["git"]`, and the API found `git http-backend` | in the runtime's own clone, fetched from and pushed back to the API over `/api/git/<repoId>.git` |
+| none | neither (a runtime older than the git transport) | no leases; it stays connected and visible, and the API logs why |
+
+At boot the API writes `install-id`, every `hello.ok` names it, and the runtime
+answers with what it read. The API log says which mode each runtime got
+(`shares this data directory`, `takes leases over git`, or `receives no leases`).
+
+**Git mode.** Each lease carries a `git` block: the endpoint, the branch, its
+tip, the base ref and a lease token. The worker keeps one bare cache per
+repository and one worktree per workstream under `AUTOPILOT_WORKER_DATA_DIR`
+(default `DATA_DIR/runtimes/<id>` when `DATA_DIR` is set, else
+`~/.autopilot/runtimes/<id>`), checks out the lease's head, runs the harness and
+the usual platform commit, then pushes to `refs/autopilot/runs/<runId>` and
+sends `complete` with that sha. The API checks the pushed ref equals the sha,
+fast-forwards the workstream branch and its own worktree to it, and only then
+runs the completion lifecycle (diff stats, pull request). PM, breakout and
+design turns need no repository: they run in the worker's `scratch/` directory
+with their context sent in the lease. Tool callbacks use the address the
+worker connected to, not `AUTOPILOT_API_URL`.
+
+The endpoint is not behind the operator token. Each request needs the lease's
+own token, which works only for that lease's repository and only while the
+lease is held; fetches see only the workstream branch, the base and the push
+ref; pushes may write only the push ref (a pre-receive hook refuses everything
+else, including deletions). The operator token does not open it. Put the API
+behind HTTPS (the Cloudflare tunnel) when workers connect from outside the LAN,
+since the token travels with every git request.
+
+`AUTOPILOT_WORKER_TRANSPORT=git` makes a runtime use git mode even when it can
+see the data directory (a sandboxed worker on the API's host, or testing).
+
+The stack still pins its own worker to the API's node and volume, so that
+worker uses shared mode. Workers elsewhere (your Mac, a second Pi) use git mode.
+The API's image must include git's `http-backend` (Debian's `git` package
+does).
 
 ### Harness credentials
 
@@ -296,8 +325,8 @@ Steps:
 - In remote mode `pnpm dev` starts only Vite; its `/api` proxy adds the bearer
   token, so the local workbench needs no sign-in.
 - A Mac worker enrolls as `rt_<hostname>` (override with `RUNTIME_ID`) and
-  shows its harnesses, but it receives no leases (see *Workers must share the
-  control plane's filesystem*).
+  takes workstream, PM, breakout and design turns in git mode, keeping its
+  clones under `~/.autopilot/runtimes/<id>` (see *Workspace transports*).
 - For `pnpm dev` the variables can live in the checkout's `.env`; `pnpm app`
   (Cargo) only sees exported variables. A token in `.env` also switches a fully
   local `pnpm dev` to authenticated mode; `scripts/dev.mjs` passes it to the
@@ -333,5 +362,7 @@ Steps:
 | `CONTROL_URL`, `RUNTIME_ID`, `RUNTIME_NAME` | worker | where and as whom to enroll |
 | `RUNTIME_TOKEN` / `RUNTIME_TOKEN_FILE` | worker | the worker token |
 | `AUTOPILOT_MAX_CONCURRENT_RUNS` | worker | runs this runtime takes at once |
+| `AUTOPILOT_WORKER_DATA_DIR` | worker | clones and scratch directories for git mode |
+| `AUTOPILOT_WORKER_TRANSPORT=git` | worker | use git mode even when the API's data directory is visible |
 | `AUTOPILOT_REMOTE_URL` | `pnpm dev`, `pnpm app` | use a remote control plane instead of starting one |
 | `AUTOPILOT_REMOTE_WORKER=1` | `pnpm dev` | also enroll this machine's worker remotely |

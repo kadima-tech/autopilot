@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import type { AgentToolAccess, ChatRef, EventInput } from "@autopilot/contracts";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import type { AgentToolAccess, ChatRef, EventInput, LeaseGit } from "@autopilot/contracts";
 import { leaseChat, parseEvent, projectHarnessPolicy } from "@autopilot/contracts";
 import type { Db } from "../../../db";
 import { attachmentPayloads } from "../../attachments";
@@ -9,11 +9,12 @@ import { profilePayload } from "../../harness-profiles";
 import { newId } from "../../ids";
 import { StaleLeaseError } from "../../lease-fence";
 import { providerForRemote } from "../../providers";
-import type { RepoManager } from "../../repo-manager";
+import type { GitGrant } from "../../git-http";
+import { baseRefFor, type RepoManager } from "../../repo-manager";
 import type { EventStore } from "../../store";
 import { checkHarnessAccess, OPENSHELL_UNAVAILABLE, openShellAvailable } from "../harness-resolver";
 import { HARNESS_SPECS } from "../specs";
-import type { EndedTurn, LeaseCompleteMessage, LeaseEventMessage, LeaseFence, LeaseGrant, TurnSource } from "../turn-source";
+import type { ClaimOptions, EndedTurn, LeaseCompleteMessage, LeaseEventMessage, LeaseFence, LeaseGrant, TurnSource } from "../turn-source";
 
 type Row = Record<string, any>;
 
@@ -24,6 +25,14 @@ interface Lease {
   workstreamId: string;
   epoch: number;
   expiresAt: number;
+  /** Set for a `git` transport lease: what its token may read and write. */
+  git?: LeaseGit;
+}
+
+function sameToken(left: string, right: string): boolean {
+  const a = createHash("sha256").update(left).digest();
+  const b = createHash("sha256").update(right).digest();
+  return timingSafeEqual(a, b);
 }
 
 export const WORKSTREAM_LEASE_TTL_MS = 60000;
@@ -89,11 +98,71 @@ export class WorkstreamTurnSource implements TurnSource {
     }
   }
 
+  /**
+   * What a git endpoint token may do, or null. Only a held, unexpired lease's
+   * token works, so a lease that completed, expired or was re-granted (a new
+   * epoch gets a new token) can no longer fetch or push.
+   */
+  authorizeGit(token: string, repoId: string): GitGrant | null {
+    const now = Date.now();
+    for (const lease of this.leases.values()) {
+      if (!lease.git || !sameToken(lease.git.token, token)) continue;
+      if (lease.git.repoId !== repoId || lease.expiresAt <= now) return null;
+      const branchRef = `refs/heads/${lease.git.branch}`;
+      return {
+        repoId,
+        runId: lease.runId,
+        branchRef,
+        readRefs: [branchRef, ...(lease.git.baseRef ? [lease.git.baseRef] : []), lease.git.pushRef],
+        pushRef: lease.git.pushRef,
+      };
+    }
+    return null;
+  }
+
+  /**
+   * Move the workstream branch to what a git transport worker pushed, before
+   * the completion lifecycle reads it. Returns why the work was not taken.
+   *
+   * The push lands on the lease's own ref, not the branch: the branch is
+   * checked out in the control plane's worktree, which git refuses to update
+   * by push, and a fast-forward in that worktree keeps its index coherent.
+   */
+  private async integratePushed(lease: Lease, msg: LeaseCompleteMessage): Promise<string | null> {
+    const git = lease.git!;
+    const mirror = this.repos.mirrorPath(git.repoId);
+    try {
+      const reported = msg.headSha?.trim();
+      if (!reported || reported === git.headSha) return null;
+      // A plain cancel drops unfinished work, as in a shared worktree; a steering interrupt keeps it.
+      if (msg.status === "cancelled" && !this.commands.isInterrupted?.(msg.runId)) return null;
+      const pushed = await this.repos.revParse(mirror, git.pushRef).catch(() => null);
+      if (pushed !== reported) {
+        return `The worker reported commit ${reported.slice(0, 12)}, but ${git.pushRef} is at ${pushed ? pushed.slice(0, 12) : "nothing"}; the run's work was not integrated.`;
+      }
+      await this.repos.mergeFastForward(this.repos.homePath(lease.workstreamId), reported);
+      return null;
+    } catch (err) {
+      return `Could not integrate the pushed commit into ${git.branch}: ${err instanceof Error ? err.message : String(err)}`;
+    } finally {
+      await this.repos.deleteRef(mirror, git.pushRef);
+    }
+  }
+
   async onComplete(runtimeId: string, msg: LeaseCompleteMessage): Promise<ChatRef> {
     const lease = this.fence(runtimeId, msg);
+    // Dropped first: the token stops working before the pushed ref is read.
     this.leases.delete(msg.runId);
+    let { status, error } = msg;
+    if (lease.git) {
+      const refused = await this.integratePushed(lease, msg);
+      if (refused) {
+        status = "failed";
+        error = error ? `${error}\n${refused}` : refused;
+      }
+    }
     await this.db.rows(`update leases set status = 'completed' where id = $1`, [lease.leaseId]);
-    await this.commands.completeRun(msg.runId, msg.status, msg.summary ?? "", msg.error);
+    await this.commands.completeRun(msg.runId, status, msg.summary ?? "", error);
     this.store.bus.emit("message", { kind: "runtime" });
     return { surface: "workstream", id: lease.workstreamId };
   }
@@ -177,7 +246,7 @@ export class WorkstreamTurnSource implements TurnSource {
     if (lease) lease.expiresAt = 0;
   }
 
-  async claimNext(runtimeId: string, adapters: string[]): Promise<LeaseGrant | null> {
+  async claimNext(runtimeId: string, adapters: string[], options: ClaimOptions = { transport: "shared" }): Promise<LeaseGrant | null> {
     // One run per workstream: two runs on the same branch would race the
     // fast-forward back into the workstream home, and the later one would review
     // a tree the other is still writing.
@@ -205,7 +274,7 @@ export class WorkstreamTurnSource implements TurnSource {
       busy.add(String(run.workstream_id));
       this.inFlight.add(run.id);
       try {
-        return await this.grant(runtimeId, run);
+        return await this.grant(runtimeId, run, options);
       } catch (err) {
         this.leases.delete(run.id);
         await this.db.rows(`update runs set status = 'failed', error = $2, finished_at = now() where id = $1`, [
@@ -246,7 +315,40 @@ export class WorkstreamTurnSource implements TurnSource {
     }
   }
 
-  private async grant(runtimeId: string, run: Row): Promise<LeaseGrant> {
+  /**
+   * The `git` block for a worker that cannot see the mirror: the branch tip it
+   * starts from, the base it may merge, and a ref of its own to push to.
+   */
+  private async gitLease(run: Row, repo: Row, branch: string): Promise<LeaseGit> {
+    const mirror = this.repos.mirrorPath(String(repo.id));
+    const baseBranch = String(run.ws_base ?? "main");
+    // A conflict fix merges the latest base; in a shared worktree the agent
+    // fetches it from the forge itself, here it comes from the mirror.
+    if (run.mode === "conflict_fix" && repo.remote_url) {
+      await this.repos.fetchBase(mirror, String(repo.remote_url), baseBranch).catch(() => undefined);
+    }
+    const candidates = [baseRefFor(repo.remote_url, baseBranch), `refs/heads/${baseBranch}`];
+    let baseRef: string | null = null;
+    for (const ref of candidates) {
+      if (await this.repos.hasRef(mirror, ref)) {
+        baseRef = ref;
+        break;
+      }
+    }
+    const pushRef = `refs/autopilot/runs/${run.id}`;
+    await this.repos.deleteRef(mirror, pushRef);
+    return {
+      url: `/api/git/${repo.id}.git`,
+      repoId: String(repo.id),
+      branch,
+      headSha: await this.repos.revParse(mirror, `refs/heads/${branch}`),
+      baseRef,
+      pushRef,
+      token: randomUUID(),
+    };
+  }
+
+  private async grant(runtimeId: string, run: Row, options: ClaimOptions): Promise<LeaseGrant> {
     await this.assertStillRunnable(run);
     const wsId = run.workstream_id;
     // Every run in a workstream works in that workstream's own worktree, on its
@@ -280,6 +382,10 @@ export class WorkstreamTurnSource implements TurnSource {
         ]);
       }
     }
+
+    const gitLease = options.transport === "git" && repoRow && worktreePath
+      ? await this.gitLease(run, repoRow, branch)
+      : undefined;
 
     // A run-scoped tool token authorises exactly this lease. The image tool is
     // always available — a local repository can still produce a screenshot —
@@ -342,6 +448,7 @@ export class WorkstreamTurnSource implements TurnSource {
         risk: run.task_risk,
         attachments,
       },
+      { includeBody: Boolean(gitLease) },
     );
 
     const epochRow = await this.db.one<Row>(`select coalesce(max(epoch),0)::int as e from leases where run_id = $1`, [run.id]);
@@ -355,6 +462,7 @@ export class WorkstreamTurnSource implements TurnSource {
       workstreamId: wsId,
       epoch,
       expiresAt: Date.now() + WORKSTREAM_LEASE_TTL_MS,
+      ...(gitLease ? { git: gitLease } : {}),
     });
 
     await this.db.rows(
@@ -396,8 +504,10 @@ export class WorkstreamTurnSource implements TurnSource {
             settings: profile.settings ?? {},
           }
         : null,
+      ...(gitLease ? { git: gitLease } : {}),
       workspace: {
         path: worktreePath ?? "",
+        ...(options.transport === "git" ? { transport: "git" as const } : {}),
         branch,
         baseRef: run.ws_branch,
         baseBranch: run.ws_base ?? "main",
