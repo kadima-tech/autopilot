@@ -21,6 +21,7 @@ const { anchoredScrollTop, isPinnedToBottom, reachedTop, useStickyScroll } = awa
   "../src/chat/useStickyScroll"
 );
 const { ChatTimeline } = await import("../src/chat/ChatTimeline");
+const { ActivityGroupRow } = await import("../src/chat/entries/ActivityGroup");
 const { engineeringWidgets } = await import("../src/chat/widgets/sets");
 const { INERT_WIDGET_CTX } = await import("../src/chat/widgets/registry");
 
@@ -196,4 +197,35 @@ test("ChatTimeline renders the earlier button, prompt and groups from props alon
   const empty = renderToStaticMarkup(createElement(ChatTimeline, { ...props, entries: [], hasOlder: false }));
   assert.match(empty, /Waiting for the first event/);
   assert.equal(empty.includes("timeline-older"), false);
+});
+
+test("a live activity timer advances without re-rendering the row, and a finished one stays put", async (t) => {
+  const base = Date.parse("2026-11-11T10:05:54.000Z");
+  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: base });
+  const live: ChatEntry = {
+    key: "activity:run_1:1", seq: 1, turnId: "run_1",
+    createdAt: new Date(base - 5000).toISOString(),
+    role: "agent", kind: "activity",
+    activity: { label: "Bash", events: 1, latest: "Bash", summary: "1 action", live: true, duration: "5s", entries: [] },
+  };
+  const props = { open: true, onToggle: () => {}, registry: engineeringWidgets, ctx: INERT_WIDGET_CTX };
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(createElement(ActivityGroupRow, { ...props, entry: live })));
+  assert.match(container.textContent ?? "", /5s/);
+
+  await act(async () => t.mock.timers.tick(1000));
+  assert.match(container.textContent ?? "", /6s/, "a live burst advances while no event arrives");
+
+  const finished: ChatEntry = {
+    ...live,
+    activity: { ...live.activity!, live: false, duration: "42s" },
+  };
+  await act(async () => root.render(createElement(ActivityGroupRow, { ...props, entry: finished })));
+  await act(async () => t.mock.timers.tick(5000));
+  assert.match(container.textContent ?? "", /42s/, "a finished burst keeps its stored value");
+  assert.doesNotMatch(container.textContent ?? "", /47s/);
+  await act(async () => root.unmount());
+  container.remove();
 });

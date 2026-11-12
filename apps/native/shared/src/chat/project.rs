@@ -64,13 +64,13 @@ pub fn project<S: ProjectionStrategy>(
             continue;
         }
         if !burst.is_empty() {
-            entries.push(activity_entry(&burst, false, &project_row));
+            entries.push(activity_entry(&burst, false, Some(row), &project_row));
             burst.clear();
         }
         entries.extend(project_row(row));
     }
     if !burst.is_empty() {
-        entries.push(activity_entry(&burst, live, &project_row));
+        entries.push(activity_entry(&burst, live, None, &project_row));
     }
     entries
 }
@@ -78,12 +78,28 @@ pub fn project<S: ProjectionStrategy>(
 fn activity_entry(
     rows: &[&ChatEventRow],
     live: bool,
+    ended_by: Option<&ChatEventRow>,
     project: &dyn Fn(&ChatEventRow) -> Vec<ChatEntry>,
 ) -> ChatEntry {
     let first = rows[0];
     let last = rows[rows.len() - 1];
     let latest = latest_activity(last);
     let summary = summarize_activity(rows);
+    // A burst lasts from its first action until the event that ended it in
+    // the same turn. An unrelated later row (a new prompt, another run) does
+    // not stretch it, and a late end can never shorten the folded span.
+    let end = if live {
+        last.created_at.as_str()
+    } else {
+        ended_by
+            .filter(|row| first.turn_id.is_some() && row.turn_id == first.turn_id)
+            .and_then(|row| {
+                let last_secs = crate::present::parse_iso_seconds(&last.created_at)?;
+                let end_secs = crate::present::parse_iso_seconds(&row.created_at)?;
+                (end_secs > last_secs).then_some(row.created_at.as_str())
+            })
+            .unwrap_or(last.created_at.as_str())
+    };
     ChatEntry {
         // Pinned to the first event so an expanded burst stays expanded as it grows.
         key: format!(
@@ -106,7 +122,7 @@ fn activity_entry(
             latest,
             summary,
             live,
-            duration: format_duration(&first.created_at, &last.created_at),
+            duration: crate::present::format_duration(&first.created_at, end),
             entries: rows.iter().flat_map(|row| project(row)).collect(),
         })),
         ..Default::default()
@@ -303,29 +319,6 @@ fn strip_links(line: &str) -> String {
     out
 }
 
-fn format_duration(from: &str, to: &str) -> String {
-    use crate::present::parse_iso_seconds;
-    let (Some(start), Some(end)) = (parse_iso_seconds(from), parse_iso_seconds(to)) else {
-        return String::new();
-    };
-    if end <= start {
-        return String::new();
-    }
-    let seconds = (end - start).max(1);
-    if seconds < 60 {
-        return format!("{seconds}s");
-    }
-    let (minutes, rest) = (seconds / 60, seconds % 60);
-    if minutes < 60 {
-        return if rest > 0 {
-            format!("{minutes}m {rest}s")
-        } else {
-            format!("{minutes}m")
-        };
-    }
-    format!("{}h {}m", minutes / 60, minutes % 60)
-}
-
 pub(super) fn base(row: &ChatEventRow, role: ChatRole, kind: ChatEntryKind) -> ChatEntry {
     ChatEntry {
         key: format!("event-{}", row.seq),
@@ -386,16 +379,56 @@ mod tests {
         assert_eq!(latest_thinking_line(""), "");
     }
 
+    struct Bursts;
+
+    impl ProjectionStrategy for Bursts {
+        type State = ();
+
+        fn is_activity(&self, kind: &str) -> bool {
+            kind.starts_with("activity.")
+        }
+
+        fn prepare(&self, _: &[ChatEventRow]) {}
+
+        fn entries(&self, row: &ChatEventRow, _: &()) -> Vec<ChatEntry> {
+            vec![base(row, ChatRole::System, ChatEntryKind::Text)]
+        }
+    }
+
+    fn row(seq: i64, kind: &str, turn: Option<&str>, at: &str) -> ChatEventRow {
+        ChatEventRow {
+            seq,
+            kind: kind.to_owned(),
+            payload: Default::default(),
+            created_at: format!("2026-01-01T00:00:{at}Z"),
+            turn_id: turn.map(str::to_owned),
+        }
+    }
+
     #[test]
-    fn durations_use_the_contract_buckets() {
-        let at = |s: &str| format!("2026-01-01T00:{s}Z");
-        assert_eq!(format_duration(&at("00:00"), &at("00:00")), "");
-        assert_eq!(format_duration(&at("00:00"), &at("00:42")), "42s");
-        assert_eq!(format_duration(&at("00:00"), &at("03:00")), "3m");
-        assert_eq!(format_duration(&at("00:00"), &at("03:05")), "3m 5s");
-        assert_eq!(
-            format_duration("2026-01-01T00:00:00Z", "2026-01-01T02:07:00Z"),
-            "2h 7m"
-        );
+    fn a_burst_ends_at_the_event_that_ended_it_in_the_same_turn() {
+        let rows = vec![
+            row(1, "activity.tool", Some("r1"), "00"),
+            row(2, "activity.thinking", Some("r1"), "05"),
+            row(3, "agent.message", Some("r1"), "20"),
+            row(4, "activity.tool", Some("r2"), "25"),
+            row(5, "user.message", None, "50"),
+        ];
+        let entries = project(&Bursts, &rows, false);
+        assert_eq!(entries[0].activity.as_ref().unwrap().duration, "20s");
+        // A later prompt did not end r2, so its span stops at the action.
+        assert_eq!(entries[2].activity.as_ref().unwrap().duration, "");
+    }
+
+    #[test]
+    fn a_live_burst_keeps_its_last_action_span_until_the_client_ticks() {
+        let rows = vec![
+            row(1, "activity.tool", Some("r1"), "00"),
+            row(2, "activity.thinking", Some("r1"), "05"),
+        ];
+        let entries = project(&Bursts, &rows, true);
+        let activity = entries[0].activity.as_ref().unwrap();
+        assert!(activity.live);
+        assert_eq!(activity.duration, "5s");
     }
 }
