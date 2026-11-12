@@ -11,8 +11,10 @@ use crate::screen::ScreenEvent;
 use crate::shell::nav::{self, RowRef, HARNESSES, RUNTIMES};
 use crate::shell::sidebar::{Group, Row};
 use crate::shell::{Sidebar, StatusBar, TopBar};
+use crate::usage::{UsageEvent, UsagePanel};
 use autopilot_shared::api::Workstream;
 use autopilot_shared::design::DesignTab;
+use autopilot_shared::projects::harness::HarnessPolicy;
 use autopilot_shared::planning::PlanningTab;
 use autopilot_shared::present::{
     self, harness_rows, project_filter, runtimes_online, sidebar_groups, GroupKey, ProjectFilters,
@@ -22,7 +24,7 @@ use autopilot_shared::projects::DetailTab;
 use autopilot_shared::surface::{Route, Screen};
 use autopilot_ui::list;
 use autopilot_ui::DotTone;
-use gpui::{AppContext, Context, Entity, SharedString, Window};
+use gpui::{App, AppContext, Context, Entity, SharedString, Window};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -137,6 +139,74 @@ impl EngineeringView {
                 let (projects, workstreams, harnesses, providers) = data;
                 screen.set_data(projects, workstreams, harnesses, providers, cx)
             });
+        }
+
+        // The status bar and its inspector share one reading of the scope,
+        // detected harnesses and the harness/model the current run used.
+        let project = self.scope.project_id().map(str::to_owned);
+        let project_name = project
+            .as_deref()
+            .and_then(|id| self.projects.get(id))
+            .map(|project| project.name.clone());
+        let harnesses = self.harnesses.clone();
+        let (adapter, model) = self.active_harness();
+        self.usage.update(cx, |usage, cx| {
+            usage.set_context(project, project_name, harnesses, adapter, model, cx)
+        });
+    }
+
+    /// The harness the current context runs (or will run) with: the selected
+    /// workstream's latest run first, then the project's chosen default. No
+    /// choice means automatic routing, which the status bar labels as such.
+    fn active_harness(&self) -> (Option<String>, Option<String>) {
+        if let Some(run) = self.selected_workstream().and_then(|ws| ws.latest_run.as_ref()) {
+            if !run.adapter.is_empty() {
+                return (Some(run.adapter.clone()), run.model.clone());
+            }
+        }
+        if let Some(project) = self.scope.project_id().and_then(|id| self.projects.get(id)) {
+            let policy = HarnessPolicy::read(&project.configuration);
+            if let Some(adapter) = policy.default_harness.clone() {
+                return (Some(adapter.clone()), policy.models.get(&adapter).cloned());
+            }
+        }
+        (None, None)
+    }
+
+    pub(super) fn open_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.usage.update(cx, |usage, cx| usage.open(window, cx));
+    }
+
+    pub(super) fn on_usage_event(
+        &mut self,
+        _: Entity<UsagePanel>,
+        event: &UsageEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            UsageEvent::Settings { project_id } => {
+                self.navigate(Screen::Projects, cx);
+                match project_id {
+                    Some(id) => {
+                        self.set_scope(ProjectScope::Project(id.clone()), cx);
+                        if let Some(portfolio) = &self.portfolio {
+                            portfolio.update(cx, |screen, cx| {
+                                screen.open_project_tab(id.clone(), DetailTab::Harnesses, cx)
+                            });
+                        }
+                    }
+                    None => {
+                        if let Some(portfolio) = &self.portfolio {
+                            portfolio.update(cx, |screen, cx| screen.close_project(cx));
+                        }
+                    }
+                }
+                self.usage.update(cx, |usage, cx| usage.dismiss(cx));
+            }
+            UsageEvent::Refresh => {
+                self.load_machines(cx);
+                self.usage.update(cx, |usage, cx| usage.refresh(cx));
+            }
         }
     }
 
@@ -429,6 +499,22 @@ impl EngineeringView {
             crate::bug_report::trigger(self.bug_report.read(cx).preparing(), move |window, cx| {
                 let _ = view.update(cx, |view, cx| view.report_bug(window, cx));
             });
+        let (harness, usage) = {
+            let panel = self.usage.read(cx);
+            (panel.harness_segment(), panel.usage_segment())
+        };
+        let harness_press = {
+            let view = cx.entity().downgrade();
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, |view, cx| view.open_usage(window, cx));
+            })
+        };
+        let usage_press = {
+            let view = cx.entity().downgrade();
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, |view, cx| view.open_usage(window, cx));
+            })
+        };
         StatusBar {
             report: Some(report),
             connection: self.connection.clone(),
@@ -437,6 +523,10 @@ impl EngineeringView {
             workstreams: self.visible().len(),
             origin: self.client.base().to_owned().into(),
             note: self.note.clone().map(Into::into),
+            harness: Some(harness),
+            usage,
+            on_harness: Some(harness_press),
+            on_usage: Some(usage_press),
         }
     }
 }

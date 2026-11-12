@@ -5,6 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { appendLineChunk, appendTail } from "../buffers";
 import { openshellEnabled, runHarnessInOpenShell } from "../openshell";
+import { reportedUsageFromEvent } from "../usage-events";
 import type { AdapterContext, AdapterResult } from "./types";
 
 const run = promisify(execFile);
@@ -296,7 +297,20 @@ export interface HarnessRunResult {
  * reading in one place means the timeout/abort/error semantics are identical
  * whichever CLI is being driven.
  */
-export function runHarness(options: HarnessRunOptions): Promise<HarnessRunResult> {
+export function runHarness(base: HarnessRunOptions): Promise<HarnessRunResult> {
+  // Every harness reports consumption inside the same stream the adapter is
+  // already reading. Sniff it here, before the adapter's parser sees the line,
+  // so reporting usage is independent of any one adapter's event vocabulary.
+  const options: HarnessRunOptions = base.ctx?.reportUsage
+    ? {
+        ...base,
+        onLine: (line) => {
+          base.onLine?.(line);
+          const usage = reportedUsageFromEvent(parseJsonLine(line));
+          if (usage) base.ctx!.reportUsage!(usage);
+        },
+      }
+    : base;
   if (options.ctx && openshellEnabled(options.ctx)) {
     return runHarnessInOpenShell(options.ctx, options);
   }
@@ -351,6 +365,16 @@ export function runHarness(options: HarnessRunOptions): Promise<HarnessRunResult
       });
     });
   });
+}
+
+function parseJsonLine(line: string): unknown {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
 }
 
 export function failMessage(result: HarnessRunResult, harness: string, lastError: string): string {

@@ -28,6 +28,7 @@ import {
   type ProjectHarnessPolicy,
   type ProjectIntegrationProvider,
   type ProjectTaskStatus,
+  type ReportedRunUsage,
   type RepositoryInput,
 } from "@autopilot/contracts";
 import type { CommandPayload, CommandPayloadInput } from "@autopilot/contracts/command-payload";
@@ -4904,10 +4905,40 @@ export class CommandService {
     status: "completed" | "failed" | "cancelled",
     summary: string,
     error: string | undefined,
+    reportedUsage?: ReportedRunUsage | null,
   ): Promise<void> {
     const run = await this.db.one<Row>(`select * from runs where id = $1`, [runId]);
     if (!run) return;
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [run.workstream_id]);
+
+    // Consumption is recorded with the terminal state. Every field is
+    // independent: a harness can report tokens but no price, and a harness that
+    // reports nothing at all gets nulls plus a reason — never zeroes.
+    const amount = (value: unknown): number | null => {
+      const parsed = Number(value);
+      return value === null || value === undefined || !Number.isFinite(parsed) || parsed < 0 ? null : parsed;
+    };
+    const inputTokens = amount(reportedUsage?.inputTokens);
+    const outputTokens = amount(reportedUsage?.outputTokens);
+    const costUsd = amount(reportedUsage?.costUsd);
+    let durationMs = amount(reportedUsage?.durationMs);
+    if (durationMs === null && run.started_at) {
+      const started = new Date(run.started_at).getTime();
+      if (Number.isFinite(started)) durationMs = Math.max(0, Date.now() - started);
+    }
+    const hasTokens = inputTokens !== null || outputTokens !== null;
+    const hasCost = costUsd !== null;
+    const usageSource = hasTokens || hasCost ? "harness" : durationMs !== null ? "platform" : "unavailable";
+    const reportedDetail = reportedUsage?.detail?.trim();
+    const usageDetail =
+      reportedDetail ||
+      (!hasTokens && !hasCost
+        ? "This harness did not report token usage or cost for this run."
+        : !hasCost
+          ? "Cost is not reported by this harness and the model catalog has no price for this run."
+          : !hasTokens
+            ? "The harness reported a cost but no token counts."
+            : null);
 
     // A steering interrupt kills the harness mid-turn. The worktree's uncommitted
     // work is still worth keeping: commit it and fast-forward it into the
@@ -4977,8 +5008,22 @@ export class CommandService {
     }
 
     await this.db.rows(
-      `update runs set status = $2, summary = $3, error = $4, finished_at = now() where id = $1`,
-      [runId, finalStatus, summary ?? "", error ?? integrationError ?? null],
+      `update runs set status = $2, summary = $3, error = $4, finished_at = now(),
+              input_tokens = $5, output_tokens = $6, cost_usd = $7, duration_ms = $8,
+              usage_source = $9, usage_detail = $10, usage_recorded_at = now()
+        where id = $1`,
+      [
+        runId,
+        finalStatus,
+        summary ?? "",
+        error ?? integrationError ?? null,
+        inputTokens,
+        outputTokens,
+        costUsd,
+        durationMs,
+        usageSource,
+        usageDetail,
+      ],
     );
 
     // Screenshots published during the turn are the visual output of the task,

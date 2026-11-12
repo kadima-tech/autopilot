@@ -1,4 +1,10 @@
-import type { ChatRef, ChatSurface, ControlToWorker, WorkspaceTransport } from "@autopilot/contracts";
+import type {
+  ChatRef,
+  ChatSurface,
+  ControlToWorker,
+  ReportedRunUsage,
+  WorkspaceTransport,
+} from "@autopilot/contracts";
 
 export type LeaseGrant = Extract<ControlToWorker, { type: "lease" }>;
 
@@ -21,6 +27,8 @@ export interface LeaseCompleteMessage extends LeaseFence {
   output?: unknown;
   /** Git transport: the commit the worker pushed. */
   headSha?: string;
+  /** What the harness reported it consumed. */
+  usage?: ReportedRunUsage;
 }
 
 /** How the claiming runtime reaches the workspace; the hub decides it per runtime. */

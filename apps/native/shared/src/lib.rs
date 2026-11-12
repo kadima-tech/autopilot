@@ -22,6 +22,8 @@
 //! - [`surface`]: screens, routes, the window's state file and the
 //!   `--control` line protocol.
 //! - [`theme`]: the workbench colour tokens, checked against `apps/web`.
+//! - [`usage`]: recorded run consumption and harness health, with honest
+//!   wording for unknown and stale values.
 //! - [`present`]: pure presentation helpers (labels, timeline rows, diff
 //!   parsing, sidebar groups, project filtering) so native views stay thin
 //!   and testable without a window.
@@ -44,3 +46,4 @@ pub mod routing;
 pub mod stream;
 pub mod surface;
 pub mod theme;
+pub mod usage;

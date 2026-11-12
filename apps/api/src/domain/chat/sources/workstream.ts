@@ -165,7 +165,7 @@ export class WorkstreamTurnSource implements TurnSource {
       }
     }
     await this.db.rows(`update leases set status = 'completed' where id = $1`, [lease.leaseId]);
-    await this.commands.completeRun(msg.runId, status, msg.summary ?? "", error);
+    await this.commands.completeRun(msg.runId, status, msg.summary ?? "", error, msg.usage ?? null);
     this.store.bus.emit("message", { kind: "runtime" });
     return { surface: "workstream", id: lease.workstreamId };
   }

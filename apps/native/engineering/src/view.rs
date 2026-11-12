@@ -24,6 +24,7 @@ use crate::planning::PlanningScreen;
 use crate::projects::ProjectsScreen;
 use crate::screen::section_head;
 use crate::shell::Connection;
+use crate::usage::UsagePanel;
 use crate::widgets;
 use autopilot_chat::{chat_view, ChatView, WidgetRegistry};
 use autopilot_shared::actions::{self, ActionContext, ActionKind, Command};
@@ -195,6 +196,8 @@ pub struct EngineeringView {
     overlays: search::Overlays,
     capture: Entity<CaptureCenter>,
     bug_report: Entity<BugReporter>,
+    /// Harness health and recorded usage; also renders the shared inspector.
+    usage: Entity<UsagePanel>,
     _screens: Vec<Subscription>,
 }
 
@@ -264,6 +267,11 @@ impl EngineeringView {
             let (client, focus) = (client.clone(), focus.clone());
             cx.new(|cx| BugReporter::new(client, focus, window, cx))
         };
+        let usage = {
+            let (client, focus) = (client.clone(), focus.clone());
+            cx.new(|cx| UsagePanel::new(client, focus, cx))
+        };
+        let usage_events = cx.subscribe(&usage, Self::on_usage_event);
         let mut view = Self {
             client,
             web: options.web,
@@ -308,7 +316,8 @@ impl EngineeringView {
             overlays: search::Overlays::default(),
             capture,
             bug_report,
-            _screens: vec![capture_events],
+            usage,
+            _screens: vec![capture_events, usage_events],
         };
         let screen = options
             .screen
@@ -1374,6 +1383,7 @@ impl Render for EngineeringView {
             .children(self.render_overlays())
             .child(self.capture.clone())
             .child(self.bug_report.clone())
+            .child(self.usage.clone())
     }
 }
 
