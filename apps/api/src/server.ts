@@ -26,6 +26,7 @@ import { registerChatRoutes } from "./chat-routes";
 import { createChatEngine } from "./domain/chat/create-engine";
 import { McpService } from "./domain/mcp";
 import { registerMcpRoutes } from "./mcp-routes";
+import { registerToolRoutes } from "./tool-routes";
 import { registerBugReportRoutes } from "./bug-report-routes";
 import { bugReportOptionsFromEnv } from "./domain/bug-report";
 import { github } from "./domain/providers/github";
@@ -176,6 +177,7 @@ async function main() {
   // External agents authenticate with a per-client token and act only through
   // the same project/ticket, note and delegation paths exposed to the PM.
   registerMcpRoutes(app, db, new McpService(db, store, planning));
+  registerToolRoutes(app, db);
   registerBugReportRoutes(app, {
     ...bugReportOptionsFromEnv(),
     fetch: (input, init) => fetch(input, init),

@@ -57,6 +57,8 @@ insert into attention_items (id, workstream_id, run_id, dedupe_key, kind, title,
 insert into approvals (id, workstream_id, action, scope) values ('appr_1', 'ws_1', 'push', '{"branch": "agent/build-it"}');
 insert into runtimes (id, name, token, capabilities) values ('rt_local', 'local', 'dev-local-token', '{"protocol": 2}');
 insert into leases (id, run_id, runtime_id, epoch, expires_at) values ('lease_1', 'run_1', 'rt_local', 3, '2026-11-11 10:10:00+00');
+insert into tool_leases (lease_id, tool_key, tool_id, version, scope_kind, scope_id) values
+  ('lease_1', 'pr.open', 'tool_pr_open', 1, 'role', 'engineering');
 insert into worktrees (id, workstream_id, run_id, path, branch, base_ref) values
   ('wt_1', 'ws_1', 'run_1', '${FROM}/worktrees/ws_1/home', 'agent/build-it', 'origin/main');
 insert into command_log (idempotency_key, command, response) values ('cmd_1', 'workstream.create', '{"ok": true}');

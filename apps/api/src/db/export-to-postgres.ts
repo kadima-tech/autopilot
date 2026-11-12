@@ -544,7 +544,8 @@ export async function runExport(
   }
 
   log("booting the schema on the target");
-  await bootDatabase(target);
+  // Schema only: the tool catalog is data and is copied from the source.
+  await bootDatabase(target, { seedTools: false });
   const plan = await planExport(source, target, prefixes);
   for (const warning of plan.warnings) log(`warning: ${warning}`);
   const schema = await describeSchema(target);

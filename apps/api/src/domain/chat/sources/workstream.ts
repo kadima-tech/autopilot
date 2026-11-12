@@ -9,6 +9,7 @@ import { profilePayload } from "../../harness-profiles";
 import { newId } from "../../ids";
 import { StaleLeaseError } from "../../lease-fence";
 import { providerForRemote } from "../../providers";
+import { pinLeaseTools, resolveLeaseToolGrants } from "../../tools";
 import type { GitGrant } from "../../git-http";
 import { baseRefFor, type RepoManager } from "../../repo-manager";
 import type { EventStore } from "../../store";
@@ -402,6 +403,25 @@ export class WorkstreamTurnSource implements TurnSource {
       imageUrl: `${this.apiBaseUrl}/api/agent/tools/attach-image`,
       token: toolToken,
     };
+    // The shared library is the authority on which of these endpoints a run may
+    // use. A revoked grant is absent; a granted tool whose endpoint does not
+    // apply to this repository (no review remote) stays out of the lease.
+    const resolvedTools = await resolveLeaseToolGrants(this.db, {
+      projectId: String(project?.project_id ?? ""),
+      role: "engineering",
+      endpoints: {
+        "pr.open": tools.openChangeUrl,
+        "image.add": tools.imageUrl,
+      },
+    });
+    // The prompt is built from the advertised URLs, so a revoked tool must not
+    // leave a stale endpoint behind. The harness then sees only granted verbs.
+    const granted = new Set(resolvedTools.grants.map((grant) => grant.id));
+    const agentTools: AgentToolAccess = {
+      ...tools,
+      openChangeUrl: granted.has("pr.open") ? tools.openChangeUrl : null,
+      imageUrl: granted.has("image.add") ? tools.imageUrl : "",
+    };
 
     // Resume only a session this workstream produced with the same adapter: a
     // session from another harness or another branch would be worse than a cold
@@ -469,6 +489,9 @@ export class WorkstreamTurnSource implements TurnSource {
       `insert into leases (id, run_id, runtime_id, epoch, expires_at, tool_token) values ($1,$2,$3,$4, now() + interval '30 seconds', $5)`,
       [leaseId, run.id, runtimeId, epoch, toolToken],
     );
+    // Pin the definition versions this lease was issued with. A later library
+    // edit changes the library, not this run.
+    await pinLeaseTools(this.db, leaseId, resolvedTools);
     await this.db.rows(
       `update runs set status = 'leased', runtime_id = $2, branch = $3, worktree_path = $4, base_sha = $5, started_at = coalesce(started_at, now()) where id = $1`,
       [run.id, runtimeId, branch, worktreePath, baseSha],
@@ -489,9 +512,13 @@ export class WorkstreamTurnSource implements TurnSource {
       adapter: run.adapter,
       model: run.model ?? "",
       task,
-      tools,
+      tools: agentTools,
       resumeSessionId,
-      chat: leaseChat("workstream", { conflictFix: run.mode === "conflict_fix", tools }),
+      chat: leaseChat("workstream", {
+        conflictFix: run.mode === "conflict_fix",
+        tools: agentTools,
+        toolGrants: resolvedTools.grants,
+      }),
       // Conflict-resolution runs get one narrow Git exception in their prompt.
       conflictFix: run.mode === "conflict_fix",
       // Config travels with the lease, not the run row: the worker materialises

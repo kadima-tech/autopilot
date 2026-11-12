@@ -5,6 +5,7 @@ import pg from "pg";
 import { migrateChatStore } from "./chat-store-migration";
 import { migrateChatTurns } from "./chat-turns-migration";
 import { MIGRATIONS, SCHEMA, splitSchema } from "./schema";
+import { seedToolCatalog } from "../domain/tools";
 
 export interface Db {
   rows<T = any>(sql: string, params?: unknown[]): Promise<T[]>;
@@ -124,11 +125,20 @@ export async function bootSchema(db: { exec(sql: string): Promise<unknown> }): P
   if (process.env.AUTOPILOT_DB_LOG) console.error("[db] schema ready");
 }
 
-/** Schema, then the data migrations that need queries and transactions. */
-export async function bootDatabase(db: Db): Promise<void> {
+/**
+ * Schema, then the data migrations that need queries and transactions.
+ *
+ * `seedTools` is opt-out for tools that create a schema-only database (the
+ * Postgres export target): the application catalog is installed data, not
+ * schema, and seeding it would make an empty target look occupied.
+ */
+export async function bootDatabase(db: Db, options: { seedTools?: boolean } = {}): Promise<void> {
   await bootSchema(db);
   await migrateChatStore(db);
   await migrateChatTurns(db);
+  // Preserve the tool set an install had before the shared library existed.
+  // The seed is idempotent and never re-adds a grant the user revoked.
+  if (options.seedTools !== false) await seedToolCatalog(db);
   if (process.env.AUTOPILOT_DB_LOG) console.error("[db] data migrations done");
 }
 
