@@ -628,6 +628,14 @@ function planningEntries(row: ChatEventRow, { context, superseded }: PlanningSta
       return superseded.has(row.seq) ? [] : [textEntry(row, "agent", str(p.text))];
     case "panel.focus":
       return [widgetEntry(row, "agent", "planning.focus", { focus: p })];
+    case "memory.created":
+    case "memory.corrected":
+      return [widgetEntry(row, "system", "planning.memory", {
+        kind: row.type === "memory.corrected" ? "corrected" : "created",
+        memory: p.memory,
+        ...(p.previousStatement === undefined ? {} : { previousStatement: p.previousStatement }),
+        ...(p.reason === undefined ? {} : { reason: p.reason }),
+      })];
     case "breakout.opened":
     case "breakout.returned": {
       const linked =

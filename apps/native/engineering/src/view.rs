@@ -12,12 +12,15 @@ mod search;
 pub use search::{bindings as search_bindings, NewTask, OpenSearch};
 
 use crate::capture::CaptureCenter;
+use crate::cards::hint;
+use crate::screen;
 use crate::chat_source::WorkstreamChatSource;
 use crate::control::{self, ControlInput};
 use crate::design::DesignScreen;
 use crate::desktop;
 use crate::planning::PlanningScreen;
 use crate::projects::ProjectsScreen;
+use crate::screen::section_head;
 use crate::shell::Connection;
 use crate::widgets;
 use autopilot_chat::{chat_view, ChatView, WidgetRegistry};
@@ -27,6 +30,7 @@ use autopilot_shared::api::{
     StoredEvent, Workstream,
 };
 use autopilot_shared::attention;
+use autopilot_shared::memory::WorkerMemoryContext;
 use autopilot_shared::present::{self, parse_patch, DiffLineKind, ParsedDiff, ProjectScope};
 use autopilot_shared::stream::{self, LiveStream, LiveUpdate, StreamMessage};
 use autopilot_shared::surface::{Control, Route, Screen, ViewState, TEST_INPUT_ENV};
@@ -82,6 +86,7 @@ pub struct Options {
 enum Tab {
     Activity,
     Changes,
+    Memory,
 }
 
 enum DiffState {
@@ -99,6 +104,11 @@ struct Detail {
     chat: Entity<ChatView<WorkstreamChatSource>>,
     diff: DiffState,
     diff_stale: bool,
+    /// The immutable memory snapshot this workstream's latest run started
+    /// with. Loaded on demand; `None` means no snapshot (or not loaded yet).
+    memory: Option<WorkerMemoryContext>,
+    memory_loading: bool,
+    memory_error: Option<String>,
     /// The detail's own `/change` read of a linked PR/MR.
     change: Option<ChangeRequest>,
     change_error: Option<String>,
@@ -115,6 +125,9 @@ impl Detail {
             chat,
             diff: DiffState::Idle,
             diff_stale: false,
+            memory: None,
+            memory_loading: false,
+            memory_error: None,
             change: None,
             change_error: None,
             busy: None,
@@ -229,9 +242,14 @@ impl EngineeringView {
             .as_deref()
             .map(ViewState::load)
             .unwrap_or_default();
-        let show_changes = options
-            .show_changes
-            .unwrap_or(saved.tab.as_deref() == Some("changes"));
+        let saved_tab = saved.tab.as_deref();
+        let tab = if options.show_changes == Some(true) || (options.show_changes.is_none() && saved_tab == Some("changes")) {
+            Tab::Changes
+        } else if options.show_changes.is_none() && saved_tab == Some("memory") {
+            Tab::Memory
+        } else {
+            Tab::Activity
+        };
 
         let client = ApiClient::new(options.api).with_token(options.token);
         let capture = {
@@ -268,11 +286,7 @@ impl EngineeringView {
             selected: None,
             pending_selection: options.workstream.or(saved.workstream_id.clone()),
             detail: None,
-            tab: if show_changes {
-                Tab::Changes
-            } else {
-                Tab::Activity
-            },
+            tab,
             connection: Connection::Connecting,
             focus,
             diff_scroll: UniformListScrollHandle::new(),
@@ -649,6 +663,9 @@ impl EngineeringView {
         if self.tab == Tab::Changes {
             self.load_diff(cx);
         }
+        if self.tab == Tab::Memory {
+            self.load_memory_context(cx);
+        }
         self.load_change(cx);
         self.save_state(cx);
         cx.notify();
@@ -666,6 +683,7 @@ impl EngineeringView {
                 match self.tab {
                     Tab::Activity => "activity",
                     Tab::Changes => "changes",
+                    Tab::Memory => "memory",
                 }
                 .to_owned(),
             ),
@@ -871,6 +889,15 @@ impl EngineeringView {
                 self.load_diff(cx);
             }
         }
+        if tab == Tab::Memory {
+            let needs = self
+                .detail
+                .as_ref()
+                .is_some_and(|d| d.memory.is_none() && !d.memory_loading);
+            if needs {
+                self.load_memory_context(cx);
+            }
+        }
         cx.notify();
     }
 
@@ -988,17 +1015,18 @@ impl EngineeringView {
             .children(self.render_action_status())
             .child(
                 Tabs::new("detail-tabs")
-                    .items(["Activity", "Changes"])
+                    .items(["Activity", "Changes", "Memory"])
                     .selected(match self.tab {
                         Tab::Activity => 0,
                         Tab::Changes => 1,
+                        Tab::Memory => 2,
                     })
                     .on_select(cx.listener(|this, ix: &usize, _, cx| {
                         this.set_tab(
-                            if *ix == 0 {
-                                Tab::Activity
-                            } else {
-                                Tab::Changes
+                            match ix {
+                                0 => Tab::Activity,
+                                1 => Tab::Changes,
+                                _ => Tab::Memory,
                             },
                             cx,
                         )
@@ -1150,6 +1178,118 @@ impl EngineeringView {
             .into_any_element()
     }
 
+    fn load_memory_context(&mut self, cx: &mut Context<Self>) {
+        let Some(workstream_id) = self.selected.clone() else {
+            return;
+        };
+        let Some(detail) = self.detail.as_mut() else {
+            return;
+        };
+        if detail.memory_loading {
+            return;
+        }
+        detail.memory_loading = true;
+        detail.memory_error = None;
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.workstream_memory_context(&workstream_id),
+            move |this, result, _| {
+                let Some(detail) = this.detail.as_mut() else {
+                    return;
+                };
+                detail.memory_loading = false;
+                match result {
+                    Ok(context) => detail.memory = context,
+                    Err(error) => detail.memory_error = Some(error.to_string()),
+                }
+            },
+        );
+    }
+
+    /// The immutable starting-context note for this workstream's latest run.
+    fn render_memory(&self, detail: &Detail) -> AnyElement {
+        let base = theme().base;
+        let mut body = div()
+            .id("workstream-memory")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .p(px(20.))
+            .child(section_head(
+                "Worker starting context",
+                Some("Captured at run start; immutable"),
+            ))
+            .child(hint(
+                "The exact project memories selected when this run started. Later corrections do not rewrite this note.",
+            ));
+        if detail.memory_loading {
+            return body
+                .child(EmptyNote::new("Loading starting context…"))
+                .into_any_element();
+        }
+        if let Some(error) = &detail.memory_error {
+            body = body.child(Banner::error(format!(
+                "Could not load the starting context: {error}"
+            )));
+        }
+        let Some(context) = &detail.memory else {
+            return body
+                .child(EmptyNote::new(if detail.memory_error.is_some() {
+                    "No starting-context snapshot could be read.".to_owned()
+                } else {
+                    "No project memory was selected when this run started.".to_owned()
+                }))
+                .into_any_element();
+        };
+        body = body.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(format!(
+                    "Run {}",
+                    context.run_id.chars().take(12).collect::<String>()
+                ))
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(color(base.faint))
+                        .child(context.created_at.chars().take(16).collect::<String>()),
+                ),
+        );
+        if context.selection.items.is_empty() {
+            body = body.child(EmptyNote::new(
+                "No project memory was selected for this run.".to_owned(),
+            ));
+        } else {
+            body = body.children(context.selection.items.iter().map(|memory| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .px(px(12.))
+                    .py(px(9.))
+                    .rounded(theme().radius())
+                    .bg(color(base.panel))
+                    .border_1()
+                    .border_color(color(base.line))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(color(base.faint))
+                            .child(memory.citation.clone()),
+                    )
+                    .child(div().text_color(color(base.text)).child(memory.statement.clone()))
+            }));
+        }
+        body.into_any_element()
+    }
+
     fn render_detail(&self, cx: &mut Context<Self>) -> AnyElement {
         let (Some(ws), Some(detail)) = (self.selected_workstream(), self.detail.as_ref()) else {
             return EmptyNote::new(if self.loaded {
@@ -1163,6 +1303,7 @@ impl EngineeringView {
         let body = match self.tab {
             Tab::Activity => detail.chat.clone().into_any_element(),
             Tab::Changes => self.render_changes(detail),
+            Tab::Memory => self.render_memory(detail),
         };
         div()
             .flex_1()

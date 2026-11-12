@@ -26,6 +26,8 @@ import {
 } from "./note-refinement";
 import { loadProjectView, listWorkstreamViews } from "./views";
 import { createPmNotes } from "./pm-notes";
+import type { MemoryService } from "./memory";
+import { MemoryToolSchema, type MemorySelection } from "@autopilot/contracts";
 
 type Row = Record<string, any>;
 const object = (v: any) => typeof v === "string" ? JSON.parse(v) : v ?? {};
@@ -43,7 +45,7 @@ export const messageSchema = z.object({
   adapter: z.string().trim().min(1).max(80).optional(),
   model: z.string().trim().min(1).max(160).optional(),
 });
-export const toolSchema = z.object({ tool: z.enum(["context", "focus", "action", "plan", "refine", "note"]), input: z.unknown().optional() });
+export const toolSchema = z.object({ tool: z.enum(["context", "focus", "action", "plan", "refine", "note", "memory"]), input: z.unknown().optional() });
 const actionRequest = z.object({ requestKey: keySchema, reason: z.string().trim().min(1).max(2000), action: PlanningActionSchema });
 const noteDraft = z.object({
   // Bounds here only keep the tool payload finite. The note's own limits are
@@ -172,7 +174,7 @@ export class PlanningService {
   private actionBusy = new Set<string>();
   private actionQueue: Promise<void> = Promise.resolve();
   private proposalQueue: Promise<void> = Promise.resolve();
-  constructor(private db: Db, private store: EventStore, private commands: CommandService, private dataDir: string, private apiUrl: string) {}
+  constructor(private db: Db, private store: EventStore, private commands: CommandService, private dataDir: string, private apiUrl: string, private memory?: MemoryService) {}
   get activeCount() { return this.active.size; }
   activeForRuntime(id: string) { return this.active.forRuntime(id); }
   private changed(projectId: string, conversationId: string) { this.store.bus.emit("message", { kind: "planning", projectId, conversationId }); }
@@ -673,7 +675,7 @@ export class PlanningService {
     this.changed(c.project_id,id);
     return {turnId:queuedId};
   }
-  async context(projectId: string) {
+  async context(projectId: string, selectedMemory?: MemorySelection) {
     const project = await loadProjectView(this.db,projectId);
     if (!project) throw new Error("Project not found");
     await this.reconcileDelegations(projectId);
@@ -683,8 +685,22 @@ export class PlanningService {
     const notes = await listProjectNoteViews(this.db, projectId, { includeArchived: true, includeDismissed: true });
     const recentPlanning = await this.db.rows<Row>(`select e.type,e.payload from events e join planning_conversations c on c.id=e.chat_id where e.chat_surface in ('planning','breakout') and c.project_id=$1 and e.type in ('user.message','action.result') order by e.seq desc limit 30`,[projectId]);
     const pendingActions = await this.db.rows<Row>(`select a.id,a.action,a.reason,a.created_at from planning_actions a join planning_conversations c on c.id=a.conversation_id where c.project_id=$1 and a.status='pending' order by a.created_at desc limit 20`,[projectId]);
-    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:JSON.stringify(event.payload).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings,conventions:settings.instructions??"",taskCount:tasks.length,tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,externalIdentifier:task.externalIdentifier,externalState:task.externalState,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions})),observedAt:new Date().toISOString()};
+    const memoryCandidates = this.memory ? await this.memory.listCandidates(projectId, "pending", 10) : [];
+    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:JSON.stringify(event.payload).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings,conventions:settings.instructions??"",taskCount:tasks.length,tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,externalIdentifier:task.externalIdentifier,externalState:task.externalState,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions})),...(selectedMemory?{memory:selectedMemory}:{}),memoryCandidates,observedAt:new Date().toISOString()};
   }
+  /**
+   * A PM/breakout turn's bounded memory selection. The query is the latest
+   * user message; the injection is recorded once per turn so a retry cannot
+   * silently change the context the turn started with.
+   */
+  private async selectMemoryForTurn(projectId: string, turnId: string, transcript: Row[]): Promise<MemorySelection | null> {
+    if (!this.memory) return null;
+    const latest = [...transcript].reverse().find((entry) => entry.type === "user.message");
+    const query = String(object(latest?.payload).text ?? "").slice(0, 400);
+    const { selection } = await this.memory.selectForTask(projectId, query, "pm");
+    return this.memory.getOrCreateInjection({ projectId, subjectKind: "pm_turn", subjectId: turnId, surface: "planning", query, selection });
+  }
+
   /** Called by the normal runtime dispatcher; PM turns share its capacity. */
   async lease(runtimeId: string, adapters: string[]): Promise<Extract<ControlToWorker,{type:"lease"}> | null> {
     const rows = await queuedTurns(this.db, PLANNING_SURFACES);
@@ -701,8 +717,9 @@ export class PlanningService {
         const account=await checkHarnessAccess(HARNESS_SPECS.planning,policy,{adapter:t.adapter,profileId:projectHarnessAccount(policy,t.adapter)},id=>profilePayload(this.db,id));
         if("error" in account)throw new Error(account.error);
         const {profile}=account;
-        const snapshot = await this.context(c.project_id);
         const transcript = (await this.transcript(planningChatRef(String(c.id), c.kind), { limit: 80, types: ["user.message","agent.message","action.proposed","action.result"] })).reverse().map(e=>({type:e.type,payload:e.payload}));
+        const memory = await this.selectMemoryForTurn(c.project_id, t.id, transcript);
+        const snapshot = await this.context(c.project_id, memory ?? undefined);
         const breakout = c.kind === "breakout" ? await this.breakoutForConversation(String(c.id)) : null;
         const parent = breakout ? await this.conversation(breakout.parentConversationId) : null;
         await this.event(c,t.id,"turn.status",{status:"running"});
@@ -812,7 +829,8 @@ export class PlanningService {
     if(request.tool==="context") {
       const query=z.object({taskId:z.string().optional()}).parse(request.input??{});
       if(query.taskId) { await this.taskInProject(query.taskId,t.project_id); return {ok:true,result:{task:await getProjectTaskView(this.db,query.taskId)}}; }
-      const context=await this.context(t.project_id);
+      const memorySelection=this.memory?(await this.memory.selectForTask(t.project_id,"", "pm")).selection:undefined;
+      const context=await this.context(t.project_id, memorySelection);
       const breakout=c.kind==="breakout"?await this.breakoutForConversation(String(c.id)):null;
       return {ok:true,result:breakout?{...context,breakout}:context};
     }
@@ -830,6 +848,7 @@ export class PlanningService {
     }
     if(request.tool==="refine") return this.refineTool(t,c,request.input);
     if(request.tool==="note") return this.noteTool(t,c,request.input);
+    if(request.tool==="memory") return this.memoryTool(t,c,request.input);
     if(request.tool==="focus") {
       const focus=PlanningFocusSchema.parse(request.input);
       if(focus.taskId) await this.taskInProject(focus.taskId,t.project_id);
@@ -857,6 +876,52 @@ export class PlanningService {
     this.changed(t.project_id,c.id);
     return {ok:true,result:{actionId,status:automatic?(outcome?.ok?"applied":"failed"):"pending",outcome,message:automatic?"Action result is in outcome.":"Waiting for human approval; no change applied."}};
   }
+  /**
+   * Project memory. `search` is a local index read for the PM and breakouts;
+   * `assess` is the only durable write and is refused outside a PM thread.
+   */
+  private async memoryTool(t: Row, c: Row, input: unknown) {
+    if (!this.memory) throw new Error("Project memory is not available in this build");
+    const request = MemoryToolSchema.parse(input ?? {});
+    if (request.operation === "search") {
+      const result = await this.memory.search(t.project_id, {
+        query: request.query,
+        tag: request.tag,
+        status: request.status,
+        limit: request.limit,
+        offset: request.offset,
+      });
+      return { ok: true, result };
+    }
+    if (c.kind !== "pm") {
+      throw new Error("Only a PM conversation can assess and write project memory. Search is still available.");
+    }
+    const assessedBy = `${String(t.adapter ?? "pm")}${t.model ? ` / ${String(t.model)}` : ""}`;
+    const result = await this.memory.assess({
+      projectId: t.project_id,
+      sessionId: String(t.id),
+      sessionSurface: "pm",
+      assessedBy,
+      summary: request.summary,
+      learnings: request.learnings,
+      candidateIds: request.candidateIds,
+      rejectedCandidateIds: request.rejectedCandidateIds,
+    });
+    this.changed(t.project_id, c.id);
+    return {
+      ok: true,
+      result: {
+        assessmentId: String(result.assessment.id ?? ""),
+        memoryIds: result.memories.map((memory) => memory.id),
+        memories: result.memories.map((memory) => ({ id: memory.id, citation: memory.citation, statement: memory.statement })),
+        duplicate: result.duplicate,
+        message: result.duplicate
+          ? "This session was already assessed; no new memory was written."
+          : `Assessed ${result.memories.length} learning${result.memories.length === 1 ? "" : "s"} for this session.`,
+      },
+    };
+  }
+
   /**
    * Create one worker-start proposal and resolve anything it replaces.
    *

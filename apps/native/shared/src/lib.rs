@@ -33,6 +33,7 @@ pub mod chat;
 mod de;
 pub mod design;
 pub mod markdown;
+pub mod memory;
 pub mod planning;
 pub mod present;
 pub mod projects;

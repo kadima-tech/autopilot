@@ -977,6 +977,22 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
           },
         },
       },
+      {
+        name: "propose_memory",
+        description:
+          "Surface one reusable candidate learning for the PM to assess. This never writes durable memory; the PM decides at the end of its session.",
+        method: "POST",
+        endpoint: "/api/agent/tools/memory-candidate",
+        input: {
+          type: "object",
+          required: ["statement"],
+          properties: {
+            statement: { type: "string", description: "One concise, reusable project claim. No transcript, ticket text, repository content, code or secret." },
+            evidence: { type: "string", description: "What showed this to be true." },
+            tags: { type: "array", items: { type: "string" }, description: "Optional retrieval tags." },
+          },
+        },
+      },
     ],
   }));
 

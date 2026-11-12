@@ -197,6 +197,8 @@ const claimSchema = z.object({
   tags: z.array(z.string().trim().min(1).max(40)).max(8).default([]),
   importance: z.number().int().min(1).max(5).default(3),
   supersedesId: z.string().trim().min(1).max(80).optional(),
+  /** The worker candidate this learning came from, when it came from one. */
+  candidateId: z.string().trim().min(1).max(80).optional(),
   sourceRef: z.string().trim().max(300).optional(),
 });
 

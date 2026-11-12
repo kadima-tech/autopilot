@@ -3201,6 +3201,8 @@ export interface AgentToolAccess {
   openChangeUrl: string | null;
   /** Endpoint that stores a screenshot/image produced by the run. */
   imageUrl: string;
+  /** Candidate-learning endpoint; a proposal only, never a durable memory write. */
+  memoryUrl?: string;
   /** Bearer token scoped to the current run. */
   token: string;
 }

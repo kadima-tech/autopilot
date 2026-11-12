@@ -23,6 +23,9 @@ use autopilot_shared::planning::{
     autonomy_settings, message_body, open_decisions, PlanningConversation, PlanningDetail,
     PlanningOverview, PlanningTab, PlanningTarget, ProjectNote, AUTONOMY,
 };
+use autopilot_shared::memory::{
+    filter_value, MemoryDetail, MemorySearchResponse, WorkerMemoryContext,
+};
 use autopilot_shared::stream::StreamMessage;
 use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::prelude::*;
@@ -122,7 +125,7 @@ impl ChatBackend for PlanningBackend {
     fn local(&self, target: &str, _: &str) -> bool {
         matches!(
             PlanningTarget::parse(target),
-            Some(PlanningTarget::Breakout { .. })
+            Some(PlanningTarget::Breakout { .. } | PlanningTarget::Memory { .. })
         )
     }
 }
@@ -180,6 +183,17 @@ pub struct PlanningScreen {
     history: Loaded<PlanningDetail>,
     history_before: Option<i64>,
     notes: Loaded<Vec<ProjectNote>>,
+    memory: Loaded<MemorySearchResponse>,
+    memory_query: Entity<TextInput>,
+    memory_status: usize,
+    memory_detail: Loaded<MemoryDetail>,
+    memory_correction: Entity<TextInput>,
+    memory_reason: Entity<TextInput>,
+    memory_share: Entity<TextInput>,
+    memory_contexts: Vec<WorkerMemoryContext>,
+    memory_stale: bool,
+    memory_busy: bool,
+    memory_error: Option<String>,
     busy: Option<Busy>,
     write_error: Option<String>,
     breakout_title: Entity<TextInput>,
@@ -213,6 +227,16 @@ impl PlanningScreen {
             })
             .detach();
         }
+        let memory_query = cx.new(|cx| TextInput::new("Search project memory…", cx));
+        let memory_correction = cx.new(|cx| TextInput::new("Correct the statement…", cx).multiline(4));
+        let memory_reason = cx.new(|cx| TextInput::new("Why is this correction needed?", cx));
+        let memory_share = cx.new(|cx| TextInput::new("Project id to share with", cx));
+        cx.subscribe(&memory_query, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Submit { .. }) {
+                this.load_memory(cx);
+            }
+        })
+        .detach();
         let board = board::BoardState::new(cx);
         Self {
             client,
@@ -235,6 +259,17 @@ impl PlanningScreen {
             history: Loaded::default(),
             history_before: None,
             notes: Loaded::default(),
+            memory: Loaded::default(),
+            memory_query,
+            memory_status: 0,
+            memory_detail: Loaded::default(),
+            memory_correction,
+            memory_reason,
+            memory_share,
+            memory_contexts: Vec::new(),
+            memory_stale: false,
+            memory_busy: false,
+            memory_error: None,
             busy: None,
             write_error: None,
             breakout_title,
@@ -273,6 +308,9 @@ impl PlanningScreen {
             self.write_error = None;
             self.history = Loaded::default();
             self.notes = Loaded::default();
+            self.memory = Loaded::default();
+            self.memory_detail = Loaded::default();
+            self.memory_contexts.clear();
             self.load(cx);
             self.load_tab(cx);
         }
@@ -307,6 +345,12 @@ impl PlanningScreen {
             }
             StreamMessage::Other(kind) if kind == "notes" && self.tab == PlanningTab::Notes => {
                 self.load_notes(cx);
+            }
+            StreamMessage::Planning { project_id, .. }
+                if Some(project_id) == self.project.as_ref() && self.tab == PlanningTab::Memory =>
+            {
+                self.memory_stale = true;
+                self.load_memory(cx);
             }
             _ => {}
         }
@@ -377,6 +421,13 @@ impl PlanningScreen {
             {
                 self.load_notes(cx);
             }
+            PlanningTab::Memory
+                if self.project.as_deref() != Some(self.memory.key.as_str())
+                    || self.memory.value.is_none() =>
+            {
+                self.load_memory(cx);
+                self.load_memory_contexts(cx);
+            }
             _ => {}
         }
     }
@@ -398,6 +449,195 @@ impl PlanningScreen {
                         this.tasks.error = None;
                     }
                     Err(error) => this.tasks.error = Some(error.to_string()),
+                }
+            },
+        );
+    }
+
+    fn load_memory(&mut self, cx: &mut Context<Self>) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        if self.memory.loading {
+            return;
+        }
+        if self.memory.key != project {
+            self.memory = Loaded {
+                key: project.clone(),
+                ..Default::default()
+            };
+        }
+        self.memory.loading = true;
+        let query = self.memory_query.read(cx).text().trim().to_owned();
+        let status = filter_value(self.memory_status).to_owned();
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.memories(&project, &query, &status),
+            |this, result, _| {
+                this.memory.loading = false;
+                match result {
+                    Ok(response) => {
+                        this.memory.value = Some(response);
+                        this.memory.error = None;
+                        this.memory_stale = false;
+                    }
+                    Err(error) => this.memory.error = Some(error.to_string()),
+                }
+            },
+        );
+    }
+
+    fn load_memory_contexts(&mut self, cx: &mut Context<Self>) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.memory_worker_contexts(&project),
+            |this, result, _| {
+                if let Ok(contexts) = result {
+                    this.memory_contexts = contexts;
+                }
+            },
+        );
+    }
+
+    fn open_memory(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        if self.memory_detail.key != id {
+            self.memory_detail = Loaded {
+                key: id.clone(),
+                ..Default::default()
+            };
+        }
+        self.memory_detail.loading = true;
+        self.memory_error = None;
+        let request = id.clone();
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.memory(&project, &request),
+            move |this, result, cx| {
+                this.memory_detail.loading = false;
+                match result {
+                    Ok(detail) => {
+                        let statement = detail.memory.statement.clone();
+                        this.memory_correction
+                            .update(cx, |input, cx| input.set_text(statement, cx));
+                        this.memory_reason.update(cx, |input, cx| input.set_text("", cx));
+                        this.memory_detail.value = Some(detail);
+                        this.memory_detail.error = None;
+                    }
+                    Err(error) => this.memory_detail.error = Some(error.to_string()),
+                }
+            },
+        );
+    }
+
+    fn correct_memory(&mut self, retire: bool, cx: &mut Context<Self>) {
+        let (Some(project), Some(detail)) = (self.project.clone(), self.memory_detail.value.clone()) else {
+            return;
+        };
+        if self.memory_busy {
+            return;
+        }
+        let statement = self.memory_correction.read(cx).text().trim().to_owned();
+        let reason = self.memory_reason.read(cx).text().trim().to_owned();
+        let reason = if reason.is_empty() {
+            if retire {
+                "Retired by the user".to_owned()
+            } else {
+                "Corrected by the user".to_owned()
+            }
+        } else {
+            reason
+        };
+        let body = autopilot_shared::memory::correction_body(
+            Some(statement.as_str()),
+            None,
+            &reason,
+            detail.memory.revision,
+            retire,
+        );
+        let id = detail.memory.id.clone();
+        self.memory_busy = true;
+        self.memory_error = None;
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.correct_memory(&project, &id, body),
+            move |this, result, cx| {
+                this.memory_busy = false;
+                match result {
+                    Ok(detail) => {
+                        let statement = detail.memory.statement.clone();
+                        this.memory_correction
+                            .update(cx, |input, cx| input.set_text(statement, cx));
+                        this.memory_detail.value = Some(detail);
+                        this.memory_stale = true;
+                        this.load_memory(cx);
+                    }
+                    Err(error) => this.memory_error = Some(error.message()),
+                }
+            },
+        );
+    }
+
+    fn share_memory(&mut self, cx: &mut Context<Self>) {
+        let (Some(project), Some(detail)) = (self.project.clone(), self.memory_detail.value.clone()) else {
+            return;
+        };
+        let target = self.memory_share.read(cx).text().trim().to_owned();
+        if target.is_empty() || self.memory_busy {
+            return;
+        }
+        let id = detail.memory.id.clone();
+        self.memory_busy = true;
+        self.memory_error = None;
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.share_memory(&project, &id, &target),
+            move |this, result, cx| {
+                this.memory_busy = false;
+                match result {
+                    Ok(detail) => {
+                        this.memory_detail.value = Some(detail);
+                        this.memory_share.update(cx, |input, cx| input.set_text("", cx));
+                    }
+                    Err(error) => this.memory_error = Some(error.message()),
+                }
+            },
+        );
+    }
+
+    fn rebuild_memory(&mut self, cx: &mut Context<Self>) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        if self.memory_busy {
+            return;
+        }
+        self.memory_busy = true;
+        self.memory_error = None;
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.rebuild_memory_index(&project),
+            |this, result, cx| {
+                this.memory_busy = false;
+                match result {
+                    Ok(index) => {
+                        if let Some(response) = this.memory.value.as_mut() {
+                            response.index = index;
+                        }
+                        this.load_memory(cx);
+                    }
+                    Err(error) => this.memory_error = Some(error.to_string()),
                 }
             },
         );
@@ -507,10 +747,15 @@ impl PlanningScreen {
         let client = self.client.clone();
         let source = cx.new(|cx| ApiChatSource::new(client, backend, cx));
         self._intents = Some(cx.subscribe(&source, |this, _, intent: &ChatIntent, cx| {
-            if let Some(PlanningTarget::Breakout { conversation_id }) =
-                PlanningTarget::parse(&intent.target)
-            {
-                this.open_conversation(conversation_id, cx);
+            match PlanningTarget::parse(&intent.target) {
+                Some(PlanningTarget::Breakout { conversation_id }) => {
+                    this.open_conversation(conversation_id, cx);
+                }
+                Some(PlanningTarget::Memory { memory_id }) => {
+                    this.set_tab(PlanningTab::Memory, cx);
+                    this.open_memory(memory_id, cx);
+                }
+                _ => {}
             }
         }));
         let chat = chat_view(source, self.registry.clone(), self.links.clone(), cx);
@@ -899,6 +1144,7 @@ impl PlanningScreen {
             PlanningTab::History => Some(self.render_history(cx)),
             PlanningTab::Breakouts => Some(self.render_breakouts(cx)),
             PlanningTab::Notes => Some(self.render_notes(cx)),
+            PlanningTab::Memory => Some(self.render_memory(cx)),
             PlanningTab::Board => Some(self.render_board(cx)),
             PlanningTab::Plan => Some(self.render_plan(cx)),
         };

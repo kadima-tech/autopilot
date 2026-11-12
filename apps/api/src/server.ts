@@ -21,6 +21,8 @@ import { registerRoutes } from "./routes";
 import { ensureSeed } from "./seed";
 import { DesignAgentService } from "./domain/design-agent";
 import { PlanningService } from "./domain/planning";
+import { MemoryService } from "./domain/memory";
+import { registerMemoryRoutes } from "./memory-routes";
 import { registerPlanningRoutes } from "./planning-routes";
 import { registerChatRoutes } from "./chat-routes";
 import { createChatEngine } from "./domain/chat/create-engine";
@@ -94,10 +96,11 @@ async function main() {
     },
   });
   const apiBaseUrl = process.env.AUTOPILOT_API_URL ?? `http://127.0.0.1:${PORT}`;
-  const planning = new PlanningService(db, store, commands, DATA_DIR, apiBaseUrl);
+  const memory = new MemoryService(db, store);
+  const planning = new PlanningService(db, store, commands, DATA_DIR, apiBaseUrl, memory);
   const design = new DesignAgentService(db, store, DATA_DIR);
   commands.attachDesignExecution(design.execution);
-  const hub = new WorkerHub(db, store, commands, repos, apiBaseUrl, planning, design);
+  const hub = new WorkerHub(db, store, commands, repos, apiBaseUrl, planning, design, memory);
   const gitBackend = await GitHttpBackend.create(DATA_DIR, (token, repoId) => hub.authorizeGit(token, repoId));
   if (!gitBackend) console.warn("[api] git http-backend not found; runtimes that cannot see this data directory get no leases");
   hub.configureAccess(auth, await ensureInstallId(DATA_DIR), { gitTransport: gitBackend !== null });
@@ -170,6 +173,7 @@ async function main() {
   await app.register(cors, { origin: auth.apiToken ? false : true, exposedHeaders: ["x-idempotency-key"] });
   registerAuth(app, auth);
   registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, noteCaptures });
+  registerMemoryRoutes(app, memory);
   registerPlanningRoutes(app, planning, chat);
   registerChatRoutes(app, { engine: chat });
   if (gitBackend) registerGitRoutes(app, gitBackend);

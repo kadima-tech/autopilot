@@ -159,15 +159,17 @@ pub enum PlanningTab {
     Notes,
     Board,
     Plan,
+    Memory,
 }
 
 impl PlanningTab {
-    pub const ALL: [PlanningTab; 7] = [
+    pub const ALL: [PlanningTab; 8] = [
         PlanningTab::Conversation,
         PlanningTab::Decisions,
         PlanningTab::History,
         PlanningTab::Breakouts,
         PlanningTab::Notes,
+        PlanningTab::Memory,
         PlanningTab::Board,
         PlanningTab::Plan,
     ];
@@ -179,6 +181,7 @@ impl PlanningTab {
             PlanningTab::History => "History",
             PlanningTab::Breakouts => "Breakouts",
             PlanningTab::Notes => "Notes",
+            PlanningTab::Memory => "Memory",
             PlanningTab::Board => "Board",
             PlanningTab::Plan => "Plan",
         }
@@ -192,6 +195,7 @@ impl PlanningTab {
             PlanningTab::History => "history",
             PlanningTab::Breakouts => "breakouts",
             PlanningTab::Notes => "notes",
+            PlanningTab::Memory => "memory",
             PlanningTab::Board => "board",
             PlanningTab::Plan => "plan",
         }
@@ -208,10 +212,10 @@ impl PlanningTab {
         Self::ALL.iter().position(|tab| *tab == self).unwrap_or(0)
     }
 
-    /// Whether the conversation's composer stays under this tab. Notes
-    /// replaces the chat, as on the web; every other tab keeps the draft.
+    /// Whether the conversation's composer stays under this tab. Notes and
+    /// Memory replace the chat, as on the web; the other tabs keep the draft.
     pub fn keeps_composer(self) -> bool {
-        self != PlanningTab::Notes
+        !matches!(self, PlanningTab::Notes | PlanningTab::Memory)
     }
 }
 
@@ -535,6 +539,8 @@ pub enum PlanningTarget {
     },
     /// Switch the screen to a breakout conversation.
     Breakout { conversation_id: String },
+    /// Open a memory's plain page and correction form.
+    Memory { memory_id: String },
 }
 
 impl PlanningTarget {
@@ -553,6 +559,7 @@ impl PlanningTarget {
                 action_id: Some(action),
             } => format!("refinement:{session_id}:{action}"),
             Self::Breakout { conversation_id } => format!("breakout:{conversation_id}"),
+            Self::Memory { memory_id } => format!("memory:{memory_id}"),
         }
     }
 
@@ -576,6 +583,7 @@ impl PlanningTarget {
             "breakout" if second.is_none() => Self::Breakout {
                 conversation_id: first,
             },
+            "memory" if second.is_none() => Self::Memory { memory_id: first },
             _ => return None,
         })
     }
@@ -1032,11 +1040,12 @@ mod tests {
                 "History",
                 "Breakouts",
                 "Notes",
+                "Memory",
                 "Board",
                 "Plan"
             ]
         );
-        assert!(!PlanningTab::Notes.keeps_composer());
+        assert!(!PlanningTab::Notes.keeps_composer() && !PlanningTab::Memory.keeps_composer());
         assert!(PlanningTab::Board.keeps_composer() && PlanningTab::Plan.keeps_composer());
     }
 
