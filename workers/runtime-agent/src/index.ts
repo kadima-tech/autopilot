@@ -36,7 +36,9 @@ const WORKER_DATA_DIR = path.resolve(
       ? path.join(process.env.DATA_DIR, "runtimes", RUNTIME_ID)
       : path.join(os.homedir(), ".autopilot", "runtimes", RUNTIME_ID)),
 );
-const gitTransport: GitTransportConfig = { dataDir: WORKER_DATA_DIR, controlBase: controlBaseFromUrl(CONTROL_URL) };
+/** Never use the control plane's data directory, even when it is visible (a sandboxed or co-located worker). */
+const FORCE_GIT = process.env.AUTOPILOT_WORKER_TRANSPORT?.trim() === "git";
+const gitTransport: GitTransportConfig ={ dataDir: WORKER_DATA_DIR, controlBase: controlBaseFromUrl(CONTROL_URL) };
 
 const adapters: Record<string, Adapter> = {
   scripted: runScripted,
@@ -235,13 +237,17 @@ async function register(force = false) {
 let reportedSharedWorkspace: boolean | null = null;
 
 async function answerWorkspaceProbe(probePath: string) {
-  const installId = await readFile(probePath, "utf8").then((value) => value.trim() || null, () => null);
+  const installId = FORCE_GIT ? null : await readFile(probePath, "utf8").then((value) => value.trim() || null, () => null);
   send({ type: "workspace.probe", installId });
   const shared = installId !== null;
   if (shared !== reportedSharedWorkspace) {
     reportedSharedWorkspace = shared;
     if (!shared) {
-      log(`control plane data directory (${probePath}) is not visible here; leases will run over git in ${WORKER_DATA_DIR}`);
+      log(
+        FORCE_GIT
+          ? `AUTOPILOT_WORKER_TRANSPORT=git: leases will run over git in ${WORKER_DATA_DIR}`
+          : `control plane data directory (${probePath}) is not visible here; leases will run over git in ${WORKER_DATA_DIR}`,
+      );
     }
   }
 }
