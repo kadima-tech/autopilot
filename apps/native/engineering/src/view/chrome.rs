@@ -423,8 +423,14 @@ impl EngineeringView {
         }
     }
 
-    pub(super) fn render_status_bar(&self) -> StatusBar {
+    pub(super) fn render_status_bar(&self, cx: &mut Context<Self>) -> StatusBar {
+        let view = cx.entity().downgrade();
+        let report =
+            crate::bug_report::trigger(self.bug_report.read(cx).preparing(), move |window, cx| {
+                let _ = view.update(cx, |view, cx| view.report_bug(window, cx));
+            });
         StatusBar {
+            report: Some(report),
             connection: self.connection.clone(),
             cursor: self.cursor,
             runtimes: runtimes_online(&self.runtimes),

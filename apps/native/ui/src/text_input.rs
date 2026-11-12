@@ -177,6 +177,11 @@ impl TextInput {
         self.placeholder = placeholder.into();
     }
 
+    /// Insert a line break at the cursor, as Shift+Enter does.
+    pub fn insert_newline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.newline(&Newline, window, cx);
+    }
+
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.set_text("", cx);
     }

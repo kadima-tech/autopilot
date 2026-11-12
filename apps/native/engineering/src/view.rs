@@ -7,10 +7,12 @@
 
 mod capture;
 mod chrome;
+mod report;
 mod search;
 
 pub use search::{bindings as search_bindings, NewTask, OpenSearch};
 
+use crate::bug_report::BugReporter;
 use crate::capture::CaptureCenter;
 use crate::cards::hint;
 use crate::screen;
@@ -192,6 +194,7 @@ pub struct EngineeringView {
     attention: attention::Tracker,
     overlays: search::Overlays,
     capture: Entity<CaptureCenter>,
+    bug_report: Entity<BugReporter>,
     _screens: Vec<Subscription>,
 }
 
@@ -257,6 +260,10 @@ impl EngineeringView {
             cx.new(|cx| CaptureCenter::new(client, focus, window, cx))
         };
         let capture_events = cx.subscribe(&capture, Self::on_capture_event);
+        let bug_report = {
+            let (client, focus) = (client.clone(), focus.clone());
+            cx.new(|cx| BugReporter::new(client, focus, window, cx))
+        };
         let mut view = Self {
             client,
             web: options.web,
@@ -300,6 +307,7 @@ impl EngineeringView {
             attention: attention::Tracker::default(),
             overlays: search::Overlays::default(),
             capture,
+            bug_report,
             _screens: vec![capture_events],
         };
         let screen = options
@@ -675,7 +683,14 @@ impl EngineeringView {
         let Some(path) = &self.state_path else {
             return;
         };
-        let state = ViewState {
+        if let Err(error) = self.current_state(cx).save(path) {
+            eprintln!("[native] could not save {}: {error}", path.display());
+        }
+    }
+
+    /// What the window shows now, as the state file records it.
+    fn current_state(&self, cx: &App) -> ViewState {
+        ViewState {
             project_id: self.scope.project_id().map(str::to_owned),
             groups: self.groups.clone(),
             workstream_id: self.selected.clone(),
@@ -723,9 +738,6 @@ impl EngineeringView {
                 Some(planning) => planning.read(cx).board_filters().clone(),
                 None => self.saved.planning_board.clone(),
             },
-        };
-        if let Err(error) = state.save(path) {
-            eprintln!("[native] could not save {}: {error}", path.display());
         }
     }
 
@@ -1358,9 +1370,10 @@ impl Render for EngineeringView {
                         .into_any_element(),
                 },
             )
-            .child(self.render_status_bar())
+            .child(self.render_status_bar(cx))
             .children(self.render_overlays())
             .child(self.capture.clone())
+            .child(self.bug_report.clone())
     }
 }
 

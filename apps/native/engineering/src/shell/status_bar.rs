@@ -1,9 +1,9 @@
 //! The status bar, in the web's order: connection, event cursor, then
-//! runtimes online, visible workstreams and a key hint.
+//! runtimes online, visible workstreams, a key hint and "Report bug".
 
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{mono, DotTone, Keycap, StatusDot};
-use gpui::{div, prelude::*, px, App, SharedString, Window};
+use gpui::{div, prelude::*, px, AnyElement, App, SharedString, Window};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Connection {
@@ -24,6 +24,11 @@ impl Connection {
         }
     }
 
+    /// The web store's connection word.
+    pub fn label(&self) -> &'static str {
+        self.dot().1
+    }
+
     fn problem(&self) -> Option<&str> {
         match self {
             Connection::Reconnecting(error) | Connection::Offline(error) => Some(error),
@@ -40,6 +45,7 @@ pub struct StatusBar {
     pub workstreams: usize,
     pub origin: SharedString,
     pub note: Option<SharedString>,
+    pub report: Option<AnyElement>,
 }
 
 impl RenderOnce for StatusBar {
@@ -93,5 +99,6 @@ impl RenderOnce for StatusBar {
             ))
             .child(Keycap::new("⌘O"))
             .child(mono(self.origin))
+            .children(self.report)
     }
 }

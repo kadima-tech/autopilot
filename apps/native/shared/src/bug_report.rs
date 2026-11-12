@@ -1,0 +1,635 @@
+//! Report a bug from the screen it happened on (`apps/web/src/lib/bugReport.ts`,
+//! `BugReportButton.tsx`): the context the report carries, the wording, and
+//! `POST /api/bug-reports`, which files a GitHub issue with the screenshot.
+//! The context mirrors `bugReportContextSchema` in
+//! `packages/contracts/src/bug-report.ts`; its limits are the schema's.
+
+use crate::api::{ApiClient, ApiResult, Harness, Project, Runtime, Workstream};
+use crate::attachments::base64;
+use crate::surface::{Screen, ViewState};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+use std::sync::Mutex;
+
+pub const TITLE: &str = "Report a bug";
+pub const BUTTON: &str = "Report bug";
+pub const BUTTON_BUSY: &str = "Capturing…";
+pub const BUTTON_HINT: &str = "Report a bug from this screen";
+pub const TITLE_PLACEHOLDER: &str = "What went wrong?";
+pub const DESCRIPTION_PLACEHOLDER: &str =
+    "What did you do, what did you expect, and what happened instead?";
+pub const FOOT_HINT: &str = "Files a GitHub issue on the Autopilot repository.";
+pub const DRY_RUN: &str =
+    "Dry run: nothing was filed on GitHub. This is the issue that would have been created.";
+pub const MAX_TITLE: usize = 200;
+pub const MAX_DESCRIPTION: usize = 20_000;
+pub const MAX_ERRORS: usize = 20;
+/// `BUG_REPORT_MAX_SCREENSHOT_BYTES`, decoded.
+pub const MAX_SCREENSHOT_BYTES: usize = 8 * 1024 * 1024;
+const MAX_MESSAGE: usize = 2000;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Context {
+    pub reported_at: String,
+    pub view: View,
+    pub selection: Selection,
+    pub app: AppInfo,
+    pub runtime: RuntimeInfo,
+    pub environment: Environment,
+    pub errors: Vec<ClientError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct View {
+    pub name: String,
+    pub label: String,
+    pub route: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Selection {
+    pub project_filter: String,
+    pub project: Option<NamedRef>,
+    pub workstream: Option<WorkstreamRef>,
+    pub project_task: Option<TaskRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NamedRef {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WorkstreamRef {
+    pub id: String,
+    pub title: String,
+    pub status: String,
+    pub branch: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TaskRef {
+    pub id: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppInfo {
+    pub commit: String,
+    pub branch: String,
+    pub started_at: String,
+    /// The contract's shell: always `native` here.
+    pub shell: &'static str,
+    pub desktop_platform: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeInfo {
+    pub connection: String,
+    pub runtimes_online: usize,
+    pub runtimes: Vec<RuntimeRef>,
+    pub harnesses: Vec<HarnessRef>,
+    pub ui_stall: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeRef {
+    pub name: String,
+    pub status: String,
+    pub active_runs: i64,
+    pub os: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct HarnessRef {
+    pub id: String,
+    pub name: String,
+    pub status: String,
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Environment {
+    pub user_agent: String,
+    pub platform: String,
+    pub language: String,
+    pub viewport: String,
+    pub pixel_ratio: f32,
+    pub time_zone: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ClientError {
+    pub at: String,
+    /// The contract's kinds; native errors are all `error`.
+    pub kind: &'static str,
+    pub message: String,
+}
+
+/// `/api/version`: what the control plane is running.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Version {
+    pub sha: String,
+    pub branch: String,
+    pub started_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Filed {
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub issue: Option<Issue>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+    #[serde(default)]
+    pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Issue {
+    pub number: i64,
+    pub url: String,
+}
+
+/// The screen label the web shows (`VIEW_LABEL`) and its view name.
+pub fn view_name(screen: Screen) -> (&'static str, &'static str) {
+    match screen {
+        Screen::Engineering => ("workspace", "Engineering"),
+        Screen::Design => ("design", "Design"),
+        Screen::Planning => ("board", "Planning"),
+        Screen::Projects => ("projects", "Projects"),
+    }
+}
+
+/// The app has no router, so the route comes from what the window shows
+/// (`bugReportRoute`).
+pub fn route(state: &ViewState) -> String {
+    match state.screen.unwrap_or(Screen::Engineering) {
+        Screen::Engineering => match &state.workstream_id {
+            Some(id) => format!("engineering/workstream/{id}"),
+            None => "engineering".to_owned(),
+        },
+        Screen::Design => match &state.design_task_id {
+            Some(id) => format!("design/task/{id}"),
+            None => "design".to_owned(),
+        },
+        Screen::Planning => format!(
+            "planning/{}",
+            state.planning_tab.as_deref().unwrap_or("conversation")
+        ),
+        Screen::Projects => match &state.project_detail_id {
+            Some(id) => format!(
+                "projects/{id}/{}",
+                state.project_tab.as_deref().unwrap_or("overview")
+            ),
+            None => "projects".to_owned(),
+        },
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskOnShow {
+    pub id: String,
+    pub title: String,
+    pub status: String,
+    pub project_id: String,
+}
+
+/// What the window showed when the report was opened.
+pub struct Snapshot<'a> {
+    pub state: &'a ViewState,
+    pub workstreams: &'a [Workstream],
+    pub projects: &'a [Project],
+    /// The design ticket on show.
+    pub task: Option<TaskOnShow>,
+    pub runtimes: &'a [Runtime],
+    pub harnesses: &'a [Harness],
+    pub connection: &'a str,
+    /// The window URL stand-in: the web deep link for this screen.
+    pub url: String,
+    pub version: Option<Version>,
+    pub environment: Environment,
+    pub errors: Vec<ClientError>,
+    pub now: String,
+}
+
+pub fn context(snapshot: Snapshot<'_>) -> Context {
+    let state = snapshot.state;
+    let screen = state.screen.unwrap_or(Screen::Engineering);
+    let (name, label) = view_name(screen);
+    let workstream = (screen == Screen::Engineering)
+        .then_some(state.workstream_id.as_deref())
+        .flatten()
+        .and_then(|id| snapshot.workstreams.iter().find(|ws| ws.id == id));
+    let task_id = (screen == Screen::Design)
+        .then(|| state.design_task_id.clone())
+        .flatten();
+    let shown = snapshot
+        .task
+        .as_ref()
+        .filter(|task| task_id.as_deref() == Some(task.id.as_str()));
+    let task = task_id.map(|id| match shown {
+        Some(task) => TaskRef {
+            id,
+            title: clip(&task.title, 500),
+            status: Some(clip(&task.status, 80)),
+        },
+        _ => TaskRef {
+            id,
+            title: "(not loaded)".to_owned(),
+            status: None,
+        },
+    });
+    let project_id = (screen == Screen::Projects)
+        .then(|| state.project_detail_id.clone())
+        .flatten()
+        .or_else(|| workstream.map(|ws| ws.project_id.clone()))
+        .or_else(|| shown.map(|task| task.project_id.clone()))
+        .or_else(|| state.project_id.clone())
+        .filter(|id| !id.is_empty());
+    let project = project_id.map(|id| {
+        let name = snapshot
+            .projects
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| clip(&p.name, 500))
+            .unwrap_or_else(|| "(unknown)".to_owned());
+        NamedRef { id, name }
+    });
+    let version = snapshot.version.unwrap_or_default();
+    Context {
+        reported_at: snapshot.now,
+        view: View {
+            name: name.to_owned(),
+            label: label.to_owned(),
+            route: clip(&route(state), 500),
+            url: clip(&snapshot.url, 2000),
+        },
+        selection: Selection {
+            project_filter: state.project_id.clone().unwrap_or_else(|| "all".to_owned()),
+            project,
+            workstream: workstream.map(|ws| WorkstreamRef {
+                id: ws.id.clone(),
+                title: clip(&ws.title, 500),
+                status: clip(&ws.status, 80),
+                branch: clip(&ws.branch, 300),
+            }),
+            project_task: task,
+        },
+        app: AppInfo {
+            commit: clip(&version.sha, 64),
+            branch: clip(&version.branch, 300),
+            started_at: clip(&version.started_at, 40),
+            shell: "native",
+            desktop_platform: Some(platform().to_owned()),
+        },
+        runtime: RuntimeInfo {
+            connection: clip(snapshot.connection, 40),
+            runtimes_online: snapshot
+                .runtimes
+                .iter()
+                .filter(|r| r.status == "online")
+                .count(),
+            runtimes: snapshot
+                .runtimes
+                .iter()
+                .take(50)
+                .map(|r| RuntimeRef {
+                    name: clip(&r.name, 500),
+                    status: clip(&r.status, 40),
+                    active_runs: r.active_runs.max(0),
+                    os: r.os.as_deref().map(|os| clip(os, 80)),
+                })
+                .collect(),
+            harnesses: snapshot
+                .harnesses
+                .iter()
+                .filter(|h| h.installed)
+                .take(50)
+                .map(|h| HarnessRef {
+                    id: clip(&h.id, 200),
+                    name: clip(&h.name, 500),
+                    status: clip(&h.status, 40),
+                    version: h.version.as_deref().map(|v| clip(v, 80)),
+                })
+                .collect(),
+            ui_stall: None,
+        },
+        environment: snapshot.environment,
+        errors: snapshot.errors.into_iter().take(MAX_ERRORS).collect(),
+    }
+}
+
+/// `process.platform` spelling, as the desktop shells report it.
+pub fn platform() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "darwin"
+    } else if cfg!(windows) {
+        "win32"
+    } else {
+        "linux"
+    }
+}
+
+fn clip(value: &str, max: usize) -> String {
+    value.chars().take(max).collect()
+}
+
+/// The web's `formatBytes`.
+pub fn format_bytes(bytes: usize) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / 1024.0 / 1024.0)
+    } else {
+        format!("{} KB", ((bytes as f64 / 1024.0).round() as usize).max(1))
+    }
+}
+
+/// The details line: "Engineering · 2 recent errors".
+pub fn summary(context: &Context) -> String {
+    let count = context.errors.len();
+    format!(
+        "{} · {count} recent error{}",
+        context.view.label,
+        if count == 1 { "" } else { "s" }
+    )
+}
+
+pub fn can_submit(title: &str) -> bool {
+    !title.trim().is_empty()
+}
+
+pub fn request_body(
+    title: &str,
+    description: &str,
+    context: &Context,
+    screenshot_png: Option<&[u8]>,
+) -> Value {
+    json!({
+        "title": clip(title.trim(), MAX_TITLE),
+        "description": clip(description, MAX_DESCRIPTION),
+        "context": context,
+        "screenshot": screenshot_png.map(|png| format!("data:image/png;base64,{}", base64(png))),
+    })
+}
+
+pub fn version(client: &ApiClient) -> ApiResult<Version> {
+    client.get_json("/api/version")
+}
+
+pub fn submit(client: &ApiClient, body: Value) -> ApiResult<Filed> {
+    let value = client.send_json("POST", "/api/bug-reports", body)?;
+    serde_json::from_value(value).map_err(|error| crate::api::ApiError::Decode(error.to_string()))
+}
+
+/* ------------------------------------------------------------------ */
+/* Recent errors                                                       */
+/* ------------------------------------------------------------------ */
+
+static ERRORS: Mutex<VecDeque<ClientError>> = Mutex::new(VecDeque::new());
+
+/// Keep an error for the next report (`clientErrors`): the newest
+/// `MAX_ERRORS`, oldest first.
+pub fn record_error(message: impl Into<String>) {
+    let message: String = message.into();
+    let message = clip(message.trim(), MAX_MESSAGE);
+    if message.is_empty() {
+        return;
+    }
+    let Ok(mut errors) = ERRORS.lock() else {
+        return;
+    };
+    if errors.back().is_some_and(|last| last.message == message) {
+        return;
+    }
+    if errors.len() == MAX_ERRORS {
+        errors.pop_front();
+    }
+    errors.push_back(ClientError {
+        at: now_iso(),
+        kind: "error",
+        message,
+    });
+}
+
+pub fn recent_errors() -> Vec<ClientError> {
+    ERRORS
+        .lock()
+        .map(|errors| errors.iter().cloned().collect())
+        .unwrap_or_default()
+}
+
+/// UTC, `2026-11-12T18:04:05.000Z`, without a date crate.
+pub fn now_iso() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    iso_from_millis(secs as i64)
+}
+
+pub fn iso_from_millis(millis: i64) -> String {
+    let (days, rem) = (millis.div_euclid(86_400_000), millis.rem_euclid(86_400_000));
+    // Civil-from-days (Howard Hinnant).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        rem / 3_600_000,
+        rem / 60_000 % 60,
+        rem / 1000 % 60,
+        rem % 1000
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn environment() -> Environment {
+        Environment {
+            user_agent: "Autopilot native".into(),
+            platform: "darwin".into(),
+            language: "en-GB".into(),
+            viewport: "1320x860".into(),
+            pixel_ratio: 2.0,
+            time_zone: "Europe/Amsterdam".into(),
+        }
+    }
+
+    fn snapshot<'a>(
+        state: &'a ViewState,
+        workstreams: &'a [Workstream],
+        projects: &'a [Project],
+    ) -> Snapshot<'a> {
+        Snapshot {
+            state,
+            workstreams,
+            projects,
+            task: None,
+            runtimes: &[],
+            harnesses: &[],
+            connection: "live",
+            url: "http://127.0.0.1:5180/?screen=engineering".into(),
+            version: Some(Version {
+                sha: "abc123".into(),
+                branch: "main".into(),
+                started_at: "2026-11-12T10:00:00.000Z".into(),
+            }),
+            environment: environment(),
+            errors: Vec::new(),
+            now: "2026-11-12T18:00:00.000Z".into(),
+        }
+    }
+
+    #[test]
+    fn routes_follow_the_web() {
+        let mut state = ViewState::default();
+        assert_eq!(route(&state), "engineering");
+        state.workstream_id = Some("ws_1".into());
+        assert_eq!(route(&state), "engineering/workstream/ws_1");
+        state.screen = Some(Screen::Design);
+        assert_eq!(route(&state), "design");
+        state.design_task_id = Some("ptask_1".into());
+        assert_eq!(route(&state), "design/task/ptask_1");
+        state.screen = Some(Screen::Planning);
+        assert_eq!(route(&state), "planning/conversation");
+        state.planning_tab = Some("board".into());
+        assert_eq!(route(&state), "planning/board");
+        state.screen = Some(Screen::Projects);
+        assert_eq!(route(&state), "projects");
+        state.project_detail_id = Some("proj_1".into());
+        assert_eq!(route(&state), "projects/proj_1/overview");
+    }
+
+    #[test]
+    fn context_matches_the_contract_shape() {
+        let state = ViewState {
+            workstream_id: Some("ws_1".into()),
+            ..Default::default()
+        };
+        let workstreams = [Workstream {
+            id: "ws_1".into(),
+            project_id: "proj_1".into(),
+            title: "Fix login".into(),
+            status: "running".into(),
+            branch: "autopilot/fix-login".into(),
+            ..Default::default()
+        }];
+        let projects = [Project {
+            id: "proj_1".into(),
+            name: "Notes API".into(),
+            ..Default::default()
+        }];
+        let value =
+            serde_json::to_value(context(snapshot(&state, &workstreams, &projects))).expect("json");
+        assert_eq!(value["view"]["name"], "workspace");
+        assert_eq!(value["view"]["label"], "Engineering");
+        assert_eq!(value["view"]["route"], "engineering/workstream/ws_1");
+        assert_eq!(value["selection"]["projectFilter"], "all");
+        assert_eq!(value["selection"]["project"]["name"], "Notes API");
+        assert_eq!(
+            value["selection"]["workstream"]["branch"],
+            "autopilot/fix-login"
+        );
+        assert_eq!(value["selection"]["projectTask"], Value::Null);
+        assert_eq!(value["app"]["shell"], "native");
+        assert_eq!(value["app"]["commit"], "abc123");
+        assert_eq!(value["app"]["startedAt"], "2026-11-12T10:00:00.000Z");
+        assert_eq!(value["runtime"]["runtimesOnline"], 0);
+        assert_eq!(value["runtime"]["uiStall"], Value::Null);
+        assert_eq!(value["environment"]["pixelRatio"], 2.0);
+        assert_eq!(value["environment"]["timeZone"], "Europe/Amsterdam");
+        assert_eq!(value["reportedAt"], "2026-11-12T18:00:00.000Z");
+    }
+
+    #[test]
+    fn a_design_ticket_not_loaded_is_named_as_such() {
+        let state = ViewState {
+            screen: Some(Screen::Design),
+            design_task_id: Some("ptask_9".into()),
+            project_id: Some("proj_2".into()),
+            ..Default::default()
+        };
+        let built = context(snapshot(&state, &[], &[]));
+        let task = built.selection.project_task.expect("task");
+        assert_eq!(task.title, "(not loaded)");
+        assert_eq!(built.selection.project_filter, "proj_2");
+        assert_eq!(built.selection.project.expect("project").name, "(unknown)");
+        assert_eq!(built.view.label, "Design");
+    }
+
+    #[test]
+    fn the_request_carries_a_png_data_url_and_trims_the_title() {
+        let state = ViewState::default();
+        let built = context(snapshot(&state, &[], &[]));
+        let body = request_body("  Broken  ", "desc", &built, Some(&[1, 2, 3]));
+        assert_eq!(body["title"], "Broken");
+        assert_eq!(body["screenshot"], "data:image/png;base64,AQID");
+        assert_eq!(
+            request_body("t", "", &built, None)["screenshot"],
+            Value::Null
+        );
+        assert!(!can_submit("   "));
+    }
+
+    #[test]
+    fn filed_results_decode_with_and_without_an_issue() {
+        let filed: Filed = serde_json::from_value(json!({
+            "ok": true, "dryRun": false, "issue": { "number": 42, "url": "https://github.com/x/y/issues/42" },
+            "screenshotUrl": null, "warnings": ["w"], "body": "b"
+        }))
+        .expect("filed");
+        assert_eq!(filed.issue.expect("issue").number, 42);
+        let dry: Filed = serde_json::from_value(
+            json!({ "ok": true, "dryRun": true, "issue": null, "warnings": [], "body": "md" }),
+        )
+        .expect("dry");
+        assert!(dry.dry_run && dry.issue.is_none());
+    }
+
+    #[test]
+    fn wording_and_time() {
+        assert_eq!(format_bytes(100), "1 KB");
+        assert_eq!(format_bytes(300 * 1024), "300 KB");
+        assert_eq!(format_bytes(3 * 1024 * 1024 / 2), "1.5 MB");
+        assert_eq!(iso_from_millis(0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(
+            iso_from_millis(1_794_506_645_123),
+            "2026-11-12T18:04:05.123Z"
+        );
+    }
+
+    #[test]
+    fn recent_errors_keep_the_newest_and_skip_repeats() {
+        for ix in 0..25 {
+            record_error(format!("boom {ix}"));
+        }
+        record_error("boom 24");
+        let errors = recent_errors();
+        assert_eq!(errors.len(), MAX_ERRORS);
+        assert_eq!(errors.last().expect("last").message, "boom 24");
+        assert_eq!(errors[0].message, "boom 5");
+        assert_eq!(errors[0].kind, "error");
+    }
+}

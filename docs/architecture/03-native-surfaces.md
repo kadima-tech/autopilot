@@ -112,6 +112,7 @@ data and decides what to show; it does not style primitives itself.
 | `stream` | The `/api/stream` SSE feed the web store uses: replay from cursor, `snapshot` / `workstream` / `event` messages, `note-capture` (one capture) and `note-captures` (re-read the list), and the `planning`, `design` and `chat` refetch hints, reconnect with backoff from the last seq |
 | `projects` | The Projects screen's rules: `Stage` (order, labels, hints), the portfolio summary, search haystack, stage filter and grouping (`Portfolio`, `filter_portfolio`, `stage_groups`, `card_activity`, ports of `ProjectsOverview.tsx`); the project page's tabs, rows and integration pills (`DetailTab`, `project_tasks`, `project_workstreams`, `linear_status`, `github_status`); `harness`: `projectHarnessPolicy`, `normalizeHarnessModel`, `modelSupport`, the instance cards and the draft/toggle/save rules of `ProjectDetail.tsx`; `form`: the dialog's validation and `project.create` / `project.update` / `project.addRepository` / `removeRepository` / `assignRepository` payloads and the `project.reorder` order (`step` for ⌥←/→, `drop_on` for a dragged card, a port of `ProjectTabs.dropOn`); `mcp`: the Agents tab's clients, grants and call rows, scope toggling, the web panel's sentences and the `/api/mcp/*` requests (`McpAccessPanel.tsx`); `conductor`: the Conductor catalog, default / Active only / Select all selections, search and organisation grouping, and the `project.importConductor` / `project.syncConductor` payloads and result sentences (`ImportProjectsDialog.tsx`); `integrations`: the Linear and GitHub Issues form drafts and their `project.integration.save` / `sync` / `delete` payloads, `projectTaskDelivery` (`task_delivery`), the sync and last-synced lines and the GitHub account wording; `github`: the OAuth device flow (`DeviceFlow`, `OAuthPoll`, the `Reconnect` state machine with the web's messages, `poll_delay` of at least 5 s), the repository list and its search, and the `/api/integrations/github/oauth/status` and `/api/projects/:id/integrations/github/{repositories,oauth/start,oauth/:flowId/poll}` calls; `new_task`: the New task dialog's defaults, per project+harness model and account memory, harness options, model picker options and status lines, `usageSummary` and the `task.create` payload (`NewTaskDialog.tsx`); `new_design`: the New design dialog's wording, starting project, screens list, the `projectTask.create` payload with Needs design and finding the design ticket it made (`created_design`, `NewDesignDialog.tsx`) |
 | `attention` | What needs attention across non-archived workstreams (keyed by workstream and dedupe key, urgent first), the `Tracker` that treats the first update as a baseline and reports only additions, and the badge, summary and notification wording (a port of the Tauri shell's `attention.rs`) |
+| `bug_report` | The bug report's context (a port of `buildBugReportContext` and `bugReportRoute`, shell `native`), wording, `GET /api/version`, the `POST /api/bug-reports` body and result, `format_bytes`, and the recent-error log that `ApiClient` feeds |
 | `capture` | A rough note from anywhere: `NoteCaptureView` (status, routing, candidates), `GET /api/note-captures`, the `note.capture` / `note.capture.resolve` / `note.capture.retry` / `note.capture.ack` payloads, `MAX_BODY`, `upsert` (newest 30), and the web's wording from `lib/noteCapture.ts` (`destination`, `notice`, `prompt`, `routing_label`, `unresolved`) |
 | `attachments` | Image attachments before a command is sent: `MAX_ATTACHMENT*`, the accepted types, the web's refusal sentences (`useAttachments`), `formatSize` and the `{name, mimeType, data}` base64 payload |
 | `surface` | `Screen`, `Route` and its web deep link, the `--state` file (`ViewState`), and the `--control` line protocol |
@@ -276,7 +277,16 @@ for a remote workbench origin) is described in `apps/tauri/README.md`.
     Archived loaded the first time it opens), then Runtimes and Harnesses.
     j/k (↓/↑) walk the rows of the open groups.
   - Status bar: connection, event cursor, runtimes online, visible
-    workstreams, a keycap and the API origin.
+    workstreams, a keycap, the API origin and **Report bug**
+    (`bug_report.rs`, `view/report.rs`). The window is captured before the
+    dialog opens (`harness::capture_window_png`, scaled down until it fits
+    the API's 8 MB limit), the dialog shows the screenshot and the context,
+    and "File bug" posts `/api/bug-reports` with the PNG as a data URL. The
+    context is the web's (`bugReportContextSchema`) with `app.shell:
+    "native"`; its route comes from the window state, its URL is the web deep
+    link for the screen, and its recent errors are the last 20 failed API
+    calls (404s excluded). `AUTOPILOT_BUG_REPORT_DRY_RUN=1` on the API files
+    nothing and returns the issue body.
   - The selected project tab and the sections the user opened or closed are
     kept in the `--state` file with the workstream and tab.
 - Detail: title, status, branch, harness/model, diffstat, tests, PR number,

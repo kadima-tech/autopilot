@@ -904,24 +904,34 @@ impl ApiClient {
     ) -> ApiResult<T> {
         let response = match outcome {
             Ok(response) => response,
-            Err(ureq::Error::Status(401, _)) => {
-                return Err(ApiError::Unauthorized {
-                    token_sent: self.has_token(),
-                })
+            Err(error) => {
+                let error = self.classify(error);
+                if !matches!(error, ApiError::Status { status: 404, .. }) {
+                    crate::bug_report::record_error(error.to_string());
+                }
+                return Err(error);
             }
-            Err(ureq::Error::Status(status, response)) => {
+        };
+        response
+            .into_json::<T>()
+            .map_err(|error| ApiError::Decode(error.to_string()))
+    }
+
+    fn classify(&self, error: ureq::Error) -> ApiError {
+        match error {
+            ureq::Error::Status(401, _) => ApiError::Unauthorized {
+                token_sent: self.has_token(),
+            },
+            ureq::Error::Status(status, response) => {
                 let message = response
                     .into_json::<Value>()
                     .ok()
                     .and_then(|body| body.get("error").and_then(Value::as_str).map(str::to_owned))
                     .unwrap_or_else(|| "request failed".to_owned());
-                return Err(ApiError::Status { status, message });
+                ApiError::Status { status, message }
             }
-            Err(error) => return Err(ApiError::Unreachable(error.to_string())),
-        };
-        response
-            .into_json::<T>()
-            .map_err(|error| ApiError::Decode(error.to_string()))
+            error => ApiError::Unreachable(error.to_string()),
+        }
     }
 
     pub fn health(&self) -> ApiResult<()> {

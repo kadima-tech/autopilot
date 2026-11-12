@@ -7,6 +7,7 @@
 //!
 //! A control plane that requires a token reads it from `AUTOPILOT_API_TOKEN`.
 
+mod bug_report;
 mod capture;
 mod cards;
 mod chat_source;
@@ -126,6 +127,24 @@ fn default_state() -> Option<PathBuf> {
     Some(dir.join("state.json"))
 }
 
+/// The few icons the native app draws from SVG.
+struct Assets;
+
+impl gpui::AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        Ok(match path {
+            bug_report::ICON => Some(std::borrow::Cow::Borrowed(include_bytes!(
+                "../assets/icons/bug.svg"
+            ))),
+            _ => None,
+        })
+    }
+
+    fn list(&self, _path: &str) -> gpui::Result<Vec<gpui::SharedString>> {
+        Ok(vec![bug_report::ICON.into()])
+    }
+}
+
 fn main() {
     let options = match parse_args() {
         Ok(options) => options,
@@ -135,128 +154,132 @@ fn main() {
         }
     };
     let control = options.control;
-    Application::new().run(move |cx: &mut App| {
-        // Plain keys navigate only while the composer is not focused.
-        let list = Some("Engineering && !TextInput");
-        autopilot_ui::init(cx);
-        cx.bind_keys(autopilot_ui::list::bindings("Engineering && !TextInput"));
-        cx.bind_keys(projects::reorder::bindings());
-        cx.bind_keys(view::search_bindings());
-        cx.bind_keys(capture::bindings());
-        cx.bind_keys([
-            KeyBinding::new("1", ShowActivity, list),
-            KeyBinding::new("2", ShowChanges, list),
-            KeyBinding::new("escape", FocusList, Some("Engineering")),
-            KeyBinding::new("cmd-o", OpenInWeb, Some("Engineering")),
-            KeyBinding::new("cmd-1", ShowEngineering, Some("Engineering")),
-            KeyBinding::new("cmd-2", ShowPlanning, Some("Engineering")),
-            KeyBinding::new("cmd-3", ShowProjects, Some("Engineering")),
-            KeyBinding::new("cmd-i", ImportProjects, Some("Engineering")),
-            KeyBinding::new("cmd-q", Quit, None),
-            KeyBinding::new("cmd-w", CloseWindow, None),
-        ]);
-        cx.on_action(|_: &Quit, cx| cx.quit());
-        cx.on_action(|_: &CloseWindow, cx| {
-            if let Some(window) = cx.active_window() {
-                let _ = window.update(cx, |_, window, _| window.remove_window());
+    Application::new()
+        .with_assets(Assets)
+        .run(move |cx: &mut App| {
+            // Plain keys navigate only while the composer is not focused.
+            let list = Some("Engineering && !TextInput");
+            autopilot_ui::init(cx);
+            cx.bind_keys(autopilot_ui::list::bindings("Engineering && !TextInput"));
+            cx.bind_keys(projects::reorder::bindings());
+            cx.bind_keys(view::search_bindings());
+            cx.bind_keys(capture::bindings());
+            cx.bind_keys(bug_report::bindings());
+            cx.bind_keys([
+                KeyBinding::new("1", ShowActivity, list),
+                KeyBinding::new("2", ShowChanges, list),
+                KeyBinding::new("escape", FocusList, Some("Engineering")),
+                KeyBinding::new("cmd-o", OpenInWeb, Some("Engineering")),
+                KeyBinding::new("cmd-1", ShowEngineering, Some("Engineering")),
+                KeyBinding::new("cmd-2", ShowPlanning, Some("Engineering")),
+                KeyBinding::new("cmd-3", ShowProjects, Some("Engineering")),
+                KeyBinding::new("cmd-i", ImportProjects, Some("Engineering")),
+                KeyBinding::new("cmd-q", Quit, None),
+                KeyBinding::new("cmd-w", CloseWindow, None),
+            ]);
+            cx.on_action(|_: &Quit, cx| cx.quit());
+            cx.on_action(|_: &CloseWindow, cx| {
+                if let Some(window) = cx.active_window() {
+                    let _ = window.update(cx, |_, window, _| window.remove_window());
+                }
+            });
+            cx.on_window_closed(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+
+            cx.set_menus(vec![
+                Menu {
+                    name: "Autopilot".into(),
+                    items: vec![MenuItem::action("Quit Autopilot", Quit)],
+                },
+                Menu {
+                    name: "File".into(),
+                    items: vec![
+                        MenuItem::action("New Task", view::NewTask),
+                        MenuItem::action("Search…", view::OpenSearch),
+                        MenuItem::separator(),
+                        MenuItem::action("Capture a Note…", capture::ToggleCapture),
+                        MenuItem::action("Import Projects…", ImportProjects),
+                    ],
+                },
+                Menu {
+                    name: "View".into(),
+                    items: vec![
+                        MenuItem::action("Engineering", ShowEngineering),
+                        MenuItem::action("Planning", ShowPlanning),
+                        MenuItem::action("Projects", ShowProjects),
+                        MenuItem::action("Design", ShowDesign),
+                        MenuItem::separator(),
+                        MenuItem::action("Open in Web", OpenInWeb),
+                    ],
+                },
+                Menu {
+                    name: "Window".into(),
+                    items: vec![MenuItem::action("Close Window", CloseWindow)],
+                },
+            ]);
+
+            let bounds = Bounds::centered(None, size(px(1320.), px(860.)), cx);
+            let window = cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("Autopilot".into()),
+                        appears_transparent: true,
+                        traffic_light_position: Some(point(px(14.), px(14.))),
+                    }),
+                    window_min_size: Some(size(px(900.), px(560.))),
+                    app_id: Some("tech.kadima.autopilot.native".to_owned()),
+                    ..Default::default()
+                },
+                |window, cx| cx.new(|cx| EngineeringView::new(options, window, cx)),
+            );
+            let window = match window {
+                Ok(window) => window,
+                Err(error) => {
+                    eprintln!("[native] could not open the engineering window: {error}");
+                    cx.quit();
+                    return;
+                }
+            };
+            cx.activate(true);
+
+            let (events, mut received) = futures::channel::mpsc::unbounded();
+            desktop::init(events);
+            cx.spawn(async move |cx| {
+                while let Some(event) = received.next().await {
+                    let result = cx.update(|cx| match event {
+                        DesktopEvent::Quit => cx.quit(),
+                        DesktopEvent::Show => {
+                            let _ = window.update(cx, |_, window, _| window.activate_window());
+                            cx.activate(true);
+                        }
+                        DesktopEvent::Capture => {
+                            let _ =
+                                window.update(cx, |view, window, cx| view.open_capture(window, cx));
+                        }
+                        DesktopEvent::Reveal(id) => {
+                            let _ = window.update(cx, |view, window, cx| {
+                                view.show_route(Route::workstream(id), window, cx)
+                            });
+                        }
+                    });
+                    if result.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+
+            if control {
+                // The view may have restored another screen from its state file.
+                let screen = window
+                    .read_with(cx, |view, _| view.screen())
+                    .unwrap_or(Screen::Engineering);
+                control::send(&ControlEvent::Ready { screen });
             }
         });
-        cx.on_window_closed(|cx| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
-
-        cx.set_menus(vec![
-            Menu {
-                name: "Autopilot".into(),
-                items: vec![MenuItem::action("Quit Autopilot", Quit)],
-            },
-            Menu {
-                name: "File".into(),
-                items: vec![
-                    MenuItem::action("New Task", view::NewTask),
-                    MenuItem::action("Search…", view::OpenSearch),
-                    MenuItem::separator(),
-                    MenuItem::action("Capture a Note…", capture::ToggleCapture),
-                    MenuItem::action("Import Projects…", ImportProjects),
-                ],
-            },
-            Menu {
-                name: "View".into(),
-                items: vec![
-                    MenuItem::action("Engineering", ShowEngineering),
-                    MenuItem::action("Planning", ShowPlanning),
-                    MenuItem::action("Projects", ShowProjects),
-                    MenuItem::action("Design", ShowDesign),
-                    MenuItem::separator(),
-                    MenuItem::action("Open in Web", OpenInWeb),
-                ],
-            },
-            Menu {
-                name: "Window".into(),
-                items: vec![MenuItem::action("Close Window", CloseWindow)],
-            },
-        ]);
-
-        let bounds = Bounds::centered(None, size(px(1320.), px(860.)), cx);
-        let window = cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Autopilot".into()),
-                    appears_transparent: true,
-                    traffic_light_position: Some(point(px(14.), px(14.))),
-                }),
-                window_min_size: Some(size(px(900.), px(560.))),
-                app_id: Some("tech.kadima.autopilot.native".to_owned()),
-                ..Default::default()
-            },
-            |window, cx| cx.new(|cx| EngineeringView::new(options, window, cx)),
-        );
-        let window = match window {
-            Ok(window) => window,
-            Err(error) => {
-                eprintln!("[native] could not open the engineering window: {error}");
-                cx.quit();
-                return;
-            }
-        };
-        cx.activate(true);
-
-        let (events, mut received) = futures::channel::mpsc::unbounded();
-        desktop::init(events);
-        cx.spawn(async move |cx| {
-            while let Some(event) = received.next().await {
-                let result = cx.update(|cx| match event {
-                    DesktopEvent::Quit => cx.quit(),
-                    DesktopEvent::Show => {
-                        let _ = window.update(cx, |_, window, _| window.activate_window());
-                        cx.activate(true);
-                    }
-                    DesktopEvent::Capture => {
-                        let _ = window.update(cx, |view, window, cx| view.open_capture(window, cx));
-                    }
-                    DesktopEvent::Reveal(id) => {
-                        let _ = window.update(cx, |view, window, cx| {
-                            view.show_route(Route::workstream(id), window, cx)
-                        });
-                    }
-                });
-                if result.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-
-        if control {
-            // The view may have restored another screen from its state file.
-            let screen = window
-                .read_with(cx, |view, _| view.screen())
-                .unwrap_or(Screen::Engineering);
-            control::send(&ControlEvent::Ready { screen });
-        }
-    });
 }
