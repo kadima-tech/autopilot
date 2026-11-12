@@ -3,6 +3,7 @@ import { chmod, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { AdapterContext } from "./adapters/types";
+import type { ToolGrantId } from "@autopilot/contracts";
 
 const run = promisify(execFile);
 
@@ -12,10 +13,13 @@ const run = promisify(execFile);
  * Every harness here can run a shell command, but their tool/MCP support is
  * different or absent. A tiny executable on PATH is therefore the one interface
  * all of them share: it calls the control plane with the run-scoped token, and
- * the platform records the result. Two verbs share it:
+ * the platform records the result. Which verbs work is decided by the lease's
+ * tool grants (`chat.toolGrants`): each verb maps to one grant, and a verb whose
+ * grant is missing is refused before anything is sent.
  *
- *   autopilot pr open …     — describe the pull request the platform will open
- *   autopilot image add …   — publish a screenshot so the user can see the change
+ *   autopilot pr open …               — pr.open: describe the pull request the platform will open
+ *   autopilot image add …             — image.add: publish a screenshot so the user can see the change
+ *   autopilot planning <tool> …       — planning.<tool>: PM and breakout project tools
  *
  * The executable lives in the run's git dir, not the worktree: it must not be
  * committed, and it is reclaimed with the worktree.
@@ -47,10 +51,9 @@ function runConfig() {
   }
 }
 const config = runConfig();
-const prUrl = process.env.AUTOPILOT_TOOL_URL || config.openChangeUrl || "";
-const imageUrl = process.env.AUTOPILOT_IMAGE_URL || config.imageUrl || "";
+const grants = config.grants || {};
 const token = process.env.AUTOPILOT_TOOL_TOKEN || config.token || "";
-const planningUrl = config.planningUrl || "";
+const PLANNING_TOOLS = ["context", "focus", "action", "plan", "refine", "note"];
 
 function usage(message) {
   if (message) console.error("autopilot: " + message);
@@ -69,7 +72,6 @@ function takeValue(argv, index, flag) {
 }
 
 function post(url, payload, onSuccess) {
-  if (!url) usage("this command is not available on this run");
   if (!token) usage("this command is only available inside an Autopilot run");
   fetch(url, {
     method: "POST",
@@ -102,11 +104,11 @@ const MIME = {
   ".avif": "image/avif",
 };
 
-function publishImage(argv, startIndex) {
-  const file = argv[startIndex];
+function publishImage(argv, url) {
+  const file = argv[0];
   if (!file || file.startsWith("--")) usage("image add needs a file path");
   let caption = "";
-  for (let i = startIndex + 1; i < argv.length; i += 1) {
+  for (let i = 1; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--caption" || arg === "-c") {
       caption = takeValue(argv, i, arg);
@@ -126,7 +128,7 @@ function publishImage(argv, startIndex) {
   }
   const mimeType = MIME[path.extname(file).toLowerCase()] || "image/png";
   post(
-    imageUrl,
+    url,
     { name: path.basename(file), mimeType: mimeType, data: data.toString("base64"), caption: caption },
     (response) => {
       const result = response.result || {};
@@ -137,7 +139,7 @@ function publishImage(argv, startIndex) {
   );
 }
 
-function openPullRequest(argv) {
+function openPullRequest(argv, url) {
   let title;
   let body = "";
   let bodyFile;
@@ -174,7 +176,7 @@ function openPullRequest(argv) {
   }
   if (!title || !String(title).trim()) usage("a pull request title is required");
 
-  post(prUrl, { title: String(title).trim(), body: String(body || ""), draft: draft }, (response) => {
+  post(url, { title: String(title).trim(), body: String(body || ""), draft: draft }, (response) => {
     if (asJson) {
       console.log(JSON.stringify(response));
       return;
@@ -185,25 +187,42 @@ function openPullRequest(argv) {
   });
 }
 
-function planningTool(argv) {
+function planningTool(argv, url) {
   const tool = argv.shift();
-  if (!["context", "focus", "action", "plan", "refine", "note"].includes(tool)) usage("planning supports context, focus, action, plan, refine and note");
   let input = {};
   if (argv.length) {
     if (argv.length !== 2 || !["--input", "--input-file"].includes(argv[0])) usage("use --input JSON or --input-file FILE");
     try { input = JSON.parse(argv[0] === "--input-file" ? fs.readFileSync(argv[1], "utf8") : argv[1]); }
     catch { usage("invalid JSON input"); }
   }
-  post(planningUrl, { tool, input }, data => console.log(JSON.stringify(data)));
+  post(url, { tool, input }, data => console.log(JSON.stringify(data)));
 }
+/** Each verb (and alias) names the grant it needs; an un-granted verb never reaches the control plane. */
+const VERBS = [
+  { words: ["pr", "open"], grant: () => "pr.open", run: openPullRequest },
+  { words: ["open-pr"], grant: () => "pr.open", run: openPullRequest },
+  { words: ["open_pull_request"], grant: () => "pr.open", run: openPullRequest },
+  { words: ["image", "add"], grant: () => "image.add", run: publishImage },
+  { words: ["screenshot"], grant: () => "image.add", run: publishImage },
+  {
+    words: ["planning"],
+    grant: (args) => {
+      if (!PLANNING_TOOLS.includes(args[0])) usage("planning supports context, focus, action, plan, refine and note");
+      return "planning." + args[0];
+    },
+    refusal: (args) => "planning " + args[0] + " is not available on this run",
+    run: planningTool,
+  },
+];
+
 const argv = process.argv.slice(2);
-if (argv[0] === "planning") { planningTool(argv.slice(1)); }
-else
-if (argv[0] === "pr" && argv[1] === "open") openPullRequest(argv.slice(2));
-else if (argv[0] === "open-pr" || argv[0] === "open_pull_request") openPullRequest(argv.slice(1));
-else if (argv[0] === "image" && argv[1] === "add") publishImage(argv, 2);
-else if (argv[0] === "screenshot") publishImage(argv, 1);
-else if (argv[0] === "help" || argv[0] === "--help" || argv[0] === "-h" || argv.length === 0) usage();
+const verb = VERBS.find((entry) => entry.words.every((word, index) => argv[index] === word));
+if (verb) {
+  const args = argv.slice(verb.words.length);
+  const url = grants[verb.grant(args)] || "";
+  if (!url) usage(verb.refusal ? verb.refusal(args) : "this command is not available on this run");
+  verb.run(args, url);
+} else if (argv[0] === "help" || argv[0] === "--help" || argv[0] === "-h" || argv.length === 0) usage();
 else usage("unknown command");
 `;
 
@@ -213,14 +232,14 @@ const WRAPPER = (nodePath: string) => `#!/bin/sh\nexec ${JSON.stringify(nodePath
  * Materialise the per-run tools and return the environment that advertises them.
  *
  * Adapters spread this into the harness env, so PATH, URLs and token travel
- * together and two concurrent runs can never see each other's token. The image
- * URL is present on every run; the PR URL is empty when the repository has no
- * review remote, and the CLI refuses that verb rather than calling a dead
- * endpoint.
+ * together and two concurrent runs can never see each other's token. Only
+ * granted verbs get a URL; the CLI refuses the rest (a repository without a
+ * review remote has no `pr.open`) rather than calling a dead endpoint.
  */
 export async function agentToolEnv(ctx: AdapterContext): Promise<Record<string, string>> {
   if (!ctx.tools) return {};
-  const gitDir = ctx.purpose === "planning" || ctx.purpose === "breakout"
+  const grants: Partial<Record<ToolGrantId, string>> = Object.fromEntries((ctx.toolGrants ?? []).map((grant) => [grant.id, grant.url]));
+  const gitDir = ctx.workspaceKind === "scratch"
     ? path.join(ctx.worktree, ".autopilot")
     : (await run("git", ["rev-parse", "--absolute-git-dir"], { cwd: ctx.worktree })).stdout.trim();
   const binDir = path.join(gitDir, "autopilot", "bin");
@@ -232,21 +251,17 @@ export async function agentToolEnv(ctx: AdapterContext): Promise<Record<string, 
   await chmod(wrapper, 0o755);
   await chmod(script, 0o755).catch(() => undefined);
 
-  // Env for harnesses that pass it through; the file for harnesses that scrub it.
-  await writeFile(
-    path.join(binDir, "autopilot-tool.json"),
-    JSON.stringify(
-      { openChangeUrl: ctx.tools.openChangeUrl ?? null, imageUrl: ctx.tools.imageUrl, planningUrl: ctx.tools.planningUrl, token: ctx.tools.token },
-      null,
-      2,
-    ),
-    { encoding: "utf8", mode: 0o600 },
-  );
+  // The token also travels in env for harnesses that pass it through; the
+  // file covers harnesses that scrub it.
+  await writeFile(path.join(binDir, "autopilot-tool.json"), JSON.stringify({ grants, token: ctx.tools.token }, null, 2), {
+    encoding: "utf8",
+    mode: 0o600,
+  });
 
   return {
     PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}`,
-    AUTOPILOT_TOOL_URL: ctx.tools.openChangeUrl ?? "",
-    AUTOPILOT_IMAGE_URL: ctx.tools.imageUrl,
+    AUTOPILOT_TOOL_URL: grants["pr.open"] ?? "",
+    AUTOPILOT_IMAGE_URL: grants["image.add"] ?? "",
     AUTOPILOT_TOOL_TOKEN: ctx.tools.token,
   };
 }

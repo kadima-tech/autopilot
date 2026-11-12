@@ -1,12 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
-import { CHAT_AGENT_STREAM_TYPES, chatEntriesFromEvents, planningProjection, BreakoutOpenSchema, BreakoutReturnSchema, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, projectAllowsHarness, withDesignDecision, wrapPlanningContext, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type PlanningBreakout, type ChatRef, type ChatStoredEvent, type ControlToWorker, type NoteRefinementSession, type WorkerToControl } from "@autopilot/contracts";
+import { CHAT_AGENT_STREAM_TYPES, chatEntriesFromEvents, planningProjection, BreakoutOpenSchema, BreakoutReturnSchema, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, projectAllowsHarness, withDesignDecision, wrapPlanningContext, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type PlanningBreakout, type ChatRef, type ChatStoredEvent, type ControlToWorker, type NoteRefinementSession, type WorkerToControl, leaseChat } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { CommandService } from "./commands";
 import type { EventStore } from "./store";
 import { newId } from "./ids";
+import { StaleLeaseError } from "./lease-fence";
 import { profilePayload } from "./harness-profiles";
 import { harnessAvailability, resolveHarness, resolveHarnessAccount } from "./chat/harness-resolver";
 import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
@@ -699,8 +700,9 @@ export class PlanningService {
         const parent = breakout ? await this.conversation(breakout.parentConversationId) : null;
         await this.event(c,t.id,"turn.status",{status:"running"});
         this.changed(c.project_id,c.id);
-        return {type:"lease",purpose:breakout?"breakout":"planning",runId:t.id,workstreamId:c.id,leaseId,epoch:claimed.epoch,adapter:t.adapter,model:t.model,profile,resumeSessionId:null,
-          tools:{openChangeUrl:null,imageUrl:"",planningUrl:`${this.apiUrl}/api/planning/tools`,token},
+        const tools={openChangeUrl:null,imageUrl:"",planningUrl:`${this.apiUrl}/api/planning/tools`,token};
+        return {type:"lease",purpose:breakout?"breakout":"planning",chat:leaseChat(breakout?"breakout":"planning",{tools}),runId:t.id,workstreamId:c.id,leaseId,epoch:claimed.epoch,adapter:t.adapter,model:t.model,profile,resumeSessionId:null,
+          tools,
           task:breakout
             ? {title:`Breakout: ${breakout.title}`,risk:"low",objective:breakoutObjective(breakout,String(parent?.title??"Project manager"),snapshot,transcript)}
             : {title:`Project manager: ${snapshot.project.name}`,risk:"low",objective:planningObjective(snapshot,transcript)},
@@ -711,7 +713,7 @@ export class PlanningService {
   }
   async handle(runtimeId: string, msg: Extract<WorkerToControl,{type:"planning.heartbeat"|"planning.event"|"planning.complete"}>) {
     const t = await this.db.one<Row>(`select t.*,c.project_id,c.kind as conversation_kind from planning_turns t join planning_conversations c on c.id=t.conversation_id where t.id=$1 and t.runtime_id=$2 and t.lease_id=$3 and t.epoch=$4 and t.status='running' and t.expires_at>now()`,[msg.runId,runtimeId,msg.leaseId,msg.epoch]);
-    if (!t) throw new Error("Stale planning lease");
+    if (!t) throw new StaleLeaseError("Stale planning lease");
     await this.db.rows(`update planning_turns set expires_at=now()+interval '60 seconds' where id=$1`,[t.id]);
     if (msg.type==="planning.complete") {await this.finish(t.id,msg.status,msg.summary??"",msg.error);return true;}
     if (msg.type==="planning.event") {

@@ -4,13 +4,14 @@ import { randomUUID } from "node:crypto";
 import type { PlanningService } from "./planning";
 import { WebSocket, WebSocketServer } from "ws";
 import type { AgentToolAccess, ControlToWorker, DetectedSandbox, EventInput, HarnessModelCatalog, WorkerToControl } from "@autopilot/contracts";
-import { parseEvent } from "@autopilot/contracts";
+import { WORKER_PROTOCOL_VERSION, leaseChat, parseEvent, readLeaseMessage } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { type AuthConfig, workerAuthorized } from "./auth";
 import type { CommandService } from "./commands";
 import { buildWorkerKickoffTask } from "./design-handoff";
 import { attachmentPayloads } from "./attachments";
 import { newId } from "./ids";
+import { StaleLeaseError } from "./lease-fence";
 import { profilePayload } from "./harness-profiles";
 import { mergeModelCatalogWithLastKnown } from "./model-selection";
 import { providerForRemote } from "./providers";
@@ -18,6 +19,23 @@ import type { RepoManager } from "./repo-manager";
 import type { EventStore, StreamMessage } from "./store";
 
 type Row = Record<string, any>;
+
+/** A lease message as either protocol version puts it on the wire. */
+interface LeaseWireMessage {
+  type: string;
+  surface?: string;
+  runId: string;
+  leaseId: string;
+  epoch: number;
+  event?: { type: string; payload: unknown };
+  status?: "completed" | "failed" | "cancelled";
+  summary?: string;
+  error?: string;
+  /** v2 `chat.output` contents. */
+  output?: unknown;
+  /** v1 `design.complete` artifact. */
+  artifact?: unknown;
+}
 
 /**
  * Carry the last known model list across a runtime re-registration.
@@ -115,7 +133,7 @@ const LEASE_TTL_MS = 60000;
  */
 export class WorkerHub {
   private wss: WebSocketServer | null = null;
-  private sockets = new Map<string, { runtimeId: string; ws: WebSocket; active: number; max: number; workspace: boolean | null }>();
+  private sockets = new Map<string, { runtimeId: string; ws: WebSocket; active: number; max: number; workspace: boolean | null; protocol: number }>();
   private auth: AuthConfig = { apiToken: null, workerToken: null };
   private workspaceProbe: { path: string; id: string } | null = null;
   private leases = new Map<string, Lease>();
@@ -359,17 +377,23 @@ export class WorkerHub {
           // A worker re-registers on rescan and after a reconnect. Keep its
           // in-flight count: resetting to 0 would over-admit work.
           const existing = this.sockets.get(msg.runtimeId);
+          const protocol = Math.max(1, Math.floor(Number(msg.capabilities?.protocol)) || 1);
           this.sockets.set(msg.runtimeId, {
             runtimeId: msg.runtimeId,
             ws,
             active: existing?.active ?? (this.planning?.activeForRuntime(msg.runtimeId) ?? 0) + (this.design?.activeForRuntime(msg.runtimeId) ?? 0),
             max: maxConcurrentFor(msg.capabilities as Record<string, unknown>),
             workspace: existing?.ws === ws ? existing.workspace : this.workspaceProbe === null ? true : null,
+            protocol,
           });
+          if (protocol < WORKER_PROTOCOL_VERSION && existing?.protocol !== protocol) {
+            console.log(`[api] runtime ${msg.runtimeId} speaks worker protocol v${protocol}; upgrade it before protocol v1 support is removed`);
+          }
           this.send(ws, {
             type: "hello.ok",
             runtimeId: msg.runtimeId,
             heartbeatMs: HEARTBEAT_MS,
+            protocol: WORKER_PROTOCOL_VERSION,
             ...(this.workspaceProbe ? { workspaceProbe: this.workspaceProbe.path } : {}),
           });
 
@@ -454,73 +478,9 @@ export class WorkerHub {
           return;
         }
 
-        if (msg.type === "heartbeat") {
-          const lease = this.leases.get(msg.runId);
-          if (!lease || lease.leaseId !== msg.leaseId || lease.epoch !== msg.epoch) return;
-          lease.expiresAt = Date.now() + LEASE_TTL_MS;
-          await this.db.rows(`update leases set expires_at = now() + interval '60 seconds' where id = $1`, [lease.leaseId]);
-          await this.db.rows(`update runtimes set last_seen = now() where id = $1`, [runtimeId]);
-          return;
-        }
-
-        if (msg.type === "design.heartbeat" || msg.type === "design.event" || msg.type === "design.complete") {
-          if (!runtimeId || !this.design) throw new Error("Design runtime is not registered");
-          if (await this.design.handle(runtimeId, msg)) {
-            const entry = this.sockets.get(runtimeId);
-            if (entry) entry.active = Math.max(0, entry.active - 1);
-            this.wake();
-          }
-          return;
-        }
-
-        if (msg.type === "planning.heartbeat" || msg.type === "planning.event" || msg.type === "planning.complete") {
-          if (!runtimeId || !this.planning) throw new Error("PM runtime is not registered");
-          if (await this.planning.handle(runtimeId, msg)) {
-            const entry = this.sockets.get(runtimeId);
-            if (entry) entry.active = Math.max(0, entry.active - 1);
-            this.wake();
-          }
-          return;
-        }
-
-        if (msg.type === "event") {
-          const lease = this.leases.get(msg.runId);
-          if (!lease || lease.leaseId !== msg.leaseId || lease.epoch !== msg.epoch || lease.runtimeId !== runtimeId) {
-            this.send(ws, { type: "error", message: `stale lease epoch for run ${msg.runId}` });
-            return;
-          }
-          // A streaming run is alive even if its heartbeat timer is late; renew on
-          // any traffic so a busy worker is not declared dead mid-run.
-          lease.expiresAt = Date.now() + LEASE_TTL_MS;
-          const payload = { runId: msg.runId, ...(msg.event.payload as Record<string, unknown>) };
-          const event = parseEvent({ type: msg.event.type, payload });
-          // The lease already carries the workstream; no per-event run lookup.
-          await this.store.append(lease.workstreamId, [event as EventInput], "worker");
-          if (msg.event.type === "session.started") {
-            const reported = msg.event.payload as { sessionId?: string; resumable?: boolean };
-            // Persisted here, not derived: it is harness state, and the next run
-            // on this workstream needs it before it starts.
-            await this.db.rows(
-              `insert into sessions (id, run_id, harness_session_id, resumable) values ($1,$2,$3,$4)`,
-              [newId("sess"), msg.runId, String(reported.sessionId ?? ""), reported.resumable !== false],
-            );
-          }
-          return;
-        }
-
-        if (msg.type === "complete") {
-          const lease = this.leases.get(msg.runId);
-          if (!lease || lease.leaseId !== msg.leaseId || lease.epoch !== msg.epoch || lease.runtimeId !== runtimeId) {
-            this.send(ws, { type: "error", message: `stale lease epoch for run ${msg.runId}` });
-            return;
-          }
-          this.leases.delete(msg.runId);
-          await this.db.rows(`update leases set status = 'completed' where id = $1`, [lease.leaseId]);
-          const entry = this.sockets.get(runtimeId);
-          if (entry) entry.active = Math.max(0, entry.active - 1);
-          await this.commands.completeRun(msg.runId, msg.status, msg.summary ?? "", msg.error);
-          this.store.bus.emit("message", { kind: "runtime" });
-          this.wake();
+        const leaseMessage = readLeaseMessage(msg);
+        if (leaseMessage) {
+          await this.onLeaseMessage(ws, runtimeId, leaseMessage, msg as LeaseWireMessage);
           return;
         }
       } catch (err) {
@@ -557,6 +517,96 @@ export class WorkerHub {
       this.store.bus.emit("message", { kind: "runtime" });
       this.wake();
     });
+  }
+
+  /**
+   * Heartbeat, event or complete for a lease, in either protocol version.
+   *
+   * The fence is the same for every surface and version: a message whose lease
+   * id, epoch or runtime does not hold the turn, or whose lease expired, writes
+   * nothing and gets `stale lease epoch for run <id>`, which makes the worker
+   * abandon the run.
+   */
+  private async onLeaseMessage(
+    ws: WebSocket,
+    runtimeId: string,
+    { kind, surface }: NonNullable<ReturnType<typeof readLeaseMessage>>,
+    msg: LeaseWireMessage,
+  ) {
+    const stale = () => this.send(ws, { type: "error", message: `stale lease epoch for run ${msg.runId}` });
+    if (!surface) {
+      this.send(ws, { type: "error", message: `unknown chat surface ${String(msg.surface)} for run ${msg.runId}` });
+      return;
+    }
+
+    if (surface === "workstream") {
+      const lease = this.leases.get(msg.runId);
+      if (!lease || lease.leaseId !== msg.leaseId || lease.epoch !== msg.epoch || lease.runtimeId !== runtimeId) {
+        stale();
+        return;
+      }
+      // A streaming run is alive even if its heartbeat timer is late; renew on
+      // any traffic so a busy worker is not declared dead mid-run.
+      lease.expiresAt = Date.now() + LEASE_TTL_MS;
+      if (kind === "heartbeat") {
+        await this.db.rows(`update leases set expires_at = now() + interval '60 seconds' where id = $1`, [lease.leaseId]);
+        await this.db.rows(`update runtimes set last_seen = now() where id = $1`, [runtimeId]);
+        return;
+      }
+      if (kind === "event") {
+        const reported = msg.event!;
+        const payload = { runId: msg.runId, ...(reported.payload as Record<string, unknown>) };
+        const event = parseEvent({ type: reported.type, payload });
+        // The lease already carries the workstream; no per-event run lookup.
+        await this.store.append(lease.workstreamId, [event as EventInput], "worker");
+        if (reported.type === "session.started") {
+          const session = reported.payload as { sessionId?: string; resumable?: boolean };
+          // Persisted here, not derived: it is harness state, and the next run
+          // on this workstream needs it before it starts.
+          await this.db.rows(
+            `insert into sessions (id, run_id, harness_session_id, resumable) values ($1,$2,$3,$4)`,
+            [newId("sess"), msg.runId, String(session.sessionId ?? ""), session.resumable !== false],
+          );
+        }
+        return;
+      }
+      this.leases.delete(msg.runId);
+      await this.db.rows(`update leases set status = 'completed' where id = $1`, [lease.leaseId]);
+      const entry = this.sockets.get(runtimeId);
+      if (entry) entry.active = Math.max(0, entry.active - 1);
+      await this.commands.completeRun(msg.runId, msg.status!, msg.summary ?? "", msg.error);
+      this.store.bus.emit("message", { kind: "runtime" });
+      this.wake();
+      return;
+    }
+
+    let finished: boolean;
+    try {
+      if (surface === "design") {
+        if (!this.design) throw new Error("Design runtime is not registered");
+        const { surface: _surface, output, ...rest } = msg;
+        finished = await this.design.handle(runtimeId, {
+          ...rest,
+          type: `design.${kind}`,
+          ...(kind === "complete" ? { artifact: output ?? msg.artifact } : {}),
+        } as Parameters<DesignAgentService["handle"]>[1]);
+      } else {
+        if (!this.planning) throw new Error("PM runtime is not registered");
+        const { surface: _surface, output: _output, ...rest } = msg;
+        finished = await this.planning.handle(runtimeId, { ...rest, type: `planning.${kind}` } as Parameters<PlanningService["handle"]>[1]);
+      }
+    } catch (err) {
+      if (err instanceof StaleLeaseError) {
+        stale();
+        return;
+      }
+      throw err;
+    }
+    if (finished) {
+      const entry = this.sockets.get(runtimeId);
+      if (entry) entry.active = Math.max(0, entry.active - 1);
+      this.wake();
+    }
   }
 
   /** Replace just the reported sandbox capability, preserving the rest. */
@@ -901,6 +951,7 @@ export class WorkerHub {
       task,
       tools,
       resumeSessionId,
+      chat: leaseChat("workstream", { conflictFix: run.mode === "conflict_fix", tools }),
       // Conflict-resolution runs get one narrow Git exception in their prompt.
       conflictFix: run.mode === "conflict_fix",
       // Config travels with the lease, not the run row: the worker materialises

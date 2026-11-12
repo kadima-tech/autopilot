@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { openshellEnabled } from "../openshell";
 import { agentToolEnv } from "../tools";import { probeSandboxBackend, sandboxFallbackAllowed } from "../sandbox";
-import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, runHarness, sessionHome, setting, writableGitDirs } from "./shared";
+import { extraArgs, failMessage, finalizeRun, harnessBinary, runHarness, sessionHome, setting, writableGitDirs } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
 /**
@@ -64,7 +64,7 @@ async function ensureRoute(
 export const runDsh: Adapter = async (ctx: AdapterContext) => {
   const binary =
     harnessBinary("dsh", "dsh");
-  const prompt = buildPrompt(ctx);
+  const prompt = ctx.prompt.combined;
   const profile = setting(ctx, "profile") ?? "headless";
   // A configured mode is a request, not a guarantee: if the host cannot start a
   // sandbox backend, the harness refuses every shell command rather than running

@@ -38,10 +38,10 @@ surface's session strategy (harness resume, transcript replay, brief).
 
 Known defects found on the way:
 
-- Claude receives the role rules twice for planning, breakout and design runs:
-  once as the system prompt (`claude.ts` → `buildSystemPrompt`) and again at
-  the top of the task prompt. Pinned by a skipped test in
-  `workers/runtime-agent/src/adapters/prompt.test.ts`; fixed in C5.
+- Claude received the role rules twice for planning, breakout and design runs:
+  once as the system prompt and again at the top of the task prompt. Fixed in
+  C5: a role's `task` no longer repeats them (`prompt.test.ts`, "a two-channel
+  harness gets the role rules once").
 - The native `Snapshot` drops `runtimes` (`apps/native/shared/src/api.rs:222`).
 
 ## Decisions
@@ -142,13 +142,45 @@ conflict-fix, planning, breakout and design runs.
 - `GET /api/chat/:surface/:id?before=` returns a `ChatView`; `chat.send`,
   `chat.stop` and `chat.decide` go through `/api/commands`. Old routes stay as
   aliases until C8.
-- `WorkerHub.dispatch` iterates `TurnSource[]`. Wire messages lose their
-  surface prefix and carry `surface`; the hub accepts both during transition.
-- Worker: the lease gains `chat { surface, promptParts, toolGrants, workspace,
-  contextFile?, output?, activity }` (`purpose` stays for one release).
-  `runtime-agent/src/chat-runner.ts` replaces `handleLease`;
-  `AdapterContext.purpose` becomes a workspace kind plus a composed prompt; the
-  tool shim is table-driven from grants.
+- `WorkerHub.dispatch` iterates `TurnSource[]` (C6).
+- Worker: see "Worker protocol v2 and the chat runner (C4, C5, built)".
+
+### Worker protocol v2 and the chat runner (C4, C5, built)
+
+- Versions (`packages/contracts/src/worker-protocol.ts`): v1 leases carry
+  `purpose` and worker messages are prefixed by it (`heartbeat`/`event`/
+  `complete`, `planning.*`, `design.*`). v2 leases also carry
+  `chat: LeaseChat { surface, promptParts, toolGrants: {id,url}[], workspace,
+  contextFile?, output?, activity }`, and worker messages are unprefixed with a
+  `surface`. `leaseChat(surface, { conflictFix, tools })` builds the block;
+  `chatForLease` derives it from `purpose` when it is missing.
+- Negotiation: the worker sends `capabilities.protocol: 2` in `hello` (stored
+  with the runtime's capabilities) and the hub answers `protocol: 2` in
+  `hello.ok`. A worker sends v2 messages only to a hub that said so, so a new
+  worker also works against an old control plane. The hub logs each runtime
+  that connects on v1.
+- The hub always sends `chat` and still sends `purpose`, to every worker,
+  instead of choosing fields per socket. A v1 worker reads only the fields it
+  knows, the block is a few hundred bytes, and lease building stays one code
+  path inside each turn source rather than branching on the receiving socket.
+- The hub reads both versions with `readLeaseMessage` and handles every surface
+  in `WorkerHub.onLeaseMessage`. The fence is the same for every surface and
+  version: a wrong lease id, epoch or runtime, or an expired lease, writes
+  nothing and gets `stale lease epoch for run <id>`, which makes any worker
+  version abandon the run. Workstream leases are fenced in memory, planning and
+  design leases by their turn row (`StaleLeaseError`).
+  `worker-hub.test.ts` covers stale epochs, expiry and single holders for each
+  surface with v1 and v2 workers, including one of each competing for a turn.
+- `workers/runtime-agent/src/chat-runner.ts` runs every lease: mkdir for a
+  scratch workspace, write `contextFile` and swap in its objective, compose the
+  prompt from `promptParts`, run the adapter, read `output` (sent as `output`
+  to a v2 hub, `artifact` to a v1 hub) and send `complete`. Nothing in it or
+  in the adapters branches on the surface: `AdapterContext` carries
+  `workspaceKind` and `prompt { system, task, combined }`.
+- The tool shim is table-driven: each verb and alias names one grant and the
+  lease's `toolGrants` give its URL. A verb without a grant is refused locally
+  ("not available on this run"). Breakouts are granted context, focus, action
+  and note only; the API still refuses plan and refine for them.
 
 ### Single chat store (S1, built)
 
@@ -260,7 +292,8 @@ Every step ships alone and passes `pnpm typecheck && pnpm test` (native:
 
 - Where the global harness order lives in settings, and how a project policy
   narrows it.
-- How long mixed-version workers must be supported before `purpose` and the
-  prefixed wire messages are removed.
+- When `purpose` and the v1 message prefixes are removed. Proposed: one
+  release after every enrolled runtime reports `capabilities.protocol >= 2`
+  (see MAINTENANCE.md); C8 is the latest point.
 - What `context.file` should say once planning context is passed as a prompt
   part rather than a scratch-directory file.

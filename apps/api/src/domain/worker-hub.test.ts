@@ -6,7 +6,9 @@ import { WebSocket } from "ws";
 import type { ControlToWorker } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { openMemoryDb } from "../db/testing";
-import type { CommandService } from "./commands";
+import { CommandService } from "./commands";
+import { DesignAgentService } from "./design-agent";
+import { PlanningService } from "./planning";
 import type { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
 import { WorkerHub } from "./worker-hub";
@@ -16,15 +18,18 @@ type LeaseMessage = Extract<ControlToWorker, { type: "lease" }>;
 interface Fixture {
   db: Db;
   hub: WorkerHub;
+  planning: PlanningService;
+  design: DesignAgentService;
   completed: Array<{ runId: string; status: string }>;
-  connect(runtimeId: string): Promise<FakeWorker>;
+  connect(runtimeId: string, options?: { protocol?: 1 | 2 }): Promise<FakeWorker>;
 }
 
 class FakeWorker {
   readonly received: ControlToWorker[] = [];
   private waiters: Array<() => void> = [];
+  helloOk: Extract<ControlToWorker, { type: "hello.ok" }> | null = null;
 
-  constructor(readonly ws: WebSocket) {
+  constructor(readonly ws: WebSocket, readonly protocol: 1 | 2 = 1) {
     ws.on("message", (raw) => {
       this.received.push(JSON.parse(String(raw)) as ControlToWorker);
       for (const wake of this.waiters.splice(0)) wake();
@@ -82,7 +87,9 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }): Promise
       await db.rows(`update runs set status = $2, finished_at = now() where id = $1`, [runId, status]);
     },
   } as unknown as CommandService;
-  const hub = new WorkerHub(db, store, commands, {} as RepoManager, "http://127.0.0.1:0");
+  const planning = new PlanningService(db, store, new CommandService(db, store, {} as any, {} as any), "/tmp/autopilot-hub-tests", "http://127.0.0.1:0");
+  const design = new DesignAgentService(db, store, "/tmp/autopilot-hub-tests");
+  const hub = new WorkerHub(db, store, commands, {} as RepoManager, "http://127.0.0.1:0", planning, design);
   const server: Server = createServer();
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   hub.attach(server);
@@ -108,8 +115,11 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }): Promise
   return {
     db,
     hub,
+    planning,
+    design,
     completed,
-    async connect(runtimeId: string) {
+    async connect(runtimeId: string, options: { protocol?: 1 | 2 } = {}) {
+      const protocol = options.protocol ?? 1;
       await db.rows(
         `insert into runtimes (id, name, token) values ($1, $1, 'secret') on conflict (id) do nothing`,
         [runtimeId],
@@ -120,7 +130,7 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }): Promise
         ws.once("open", () => resolve());
         ws.once("error", reject);
       });
-      const worker = new FakeWorker(ws);
+      const worker = new FakeWorker(ws, protocol);
       worker.send({
         type: "hello",
         runtimeId,
@@ -129,9 +139,15 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }): Promise
         host: "test-host",
         os: "linux",
         arch: "x64",
-        capabilities: { adapters: ["scripted"], models: [], cwdWorktrees: true, maxConcurrent: 4 },
+        capabilities: {
+          adapters: ["scripted", "codex", "claude"],
+          models: [],
+          cwdWorktrees: true,
+          maxConcurrent: 4,
+          ...(protocol === 2 ? { protocol: 2 } : {}),
+        },
       });
-      await worker.next(isHelloOk);
+      worker.helloOk = await worker.next(isHelloOk);
       return worker;
     },
   };
@@ -347,4 +363,199 @@ test("orphan reconciliation stalls every leased or running run and leaves the re
   assert.deepEqual(await eventTypes(f.db, "run_queued"), []);
 
   assert.equal(await f.hub.reconcileOrphanRuns("again"), 0, "reconciliation is idempotent");
+});
+
+/* ------------------------------------------------------------------ */
+/* Protocol v1 and v2 workers on every surface                         */
+/* ------------------------------------------------------------------ */
+
+type Surface = "workstream" | "planning" | "design";
+
+interface Turn {
+  runId: string;
+  status(): Promise<string | undefined>;
+  /** Age the lease past its TTL the way this surface tracks it. */
+  expire(): Promise<void>;
+  /** The status an expired lease leaves behind. */
+  expired: string;
+}
+
+let turnCount = 0;
+
+async function queueTurn(f: Fixture, surface: Surface): Promise<Turn> {
+  turnCount += 1;
+  if (surface === "workstream") {
+    const runId = `run_mixed_${turnCount}`;
+    await queueRun(f.db, runId);
+    f.hub.wake();
+    return { runId, status: () => runStatus(f.db, runId), expire: async () => expireInMemory(f.hub, runId), expired: "stalled" };
+  }
+  if (surface === "planning") {
+    const conversation = await f.planning.create("proj_1");
+    const runId = `pturn_mixed_${turnCount}`;
+    await f.db.rows(
+      `insert into planning_turns (id, conversation_id, request_key, adapter, model) values ($1, $2, $1, 'codex', 'codex/default')`,
+      [runId, conversation.id],
+    );
+    f.hub.wake();
+    const status = async () => (await f.db.one<{ status: string }>(`select status from planning_turns where id = $1`, [runId]))?.status;
+    const expire = async () => {
+      await f.db.rows(`update planning_turns set expires_at = now() - interval '1 second' where id = $1`, [runId]);
+    };
+    return { runId, status, expire, expired: "failed" };
+  }
+  const reviewId = `dreview_mixed_${turnCount}`;
+  const runId = `designrun_mixed_${turnCount}`;
+  await f.db.rows(
+    `insert into design_reviews (id, project_id, title, brief, mode) values ($1, 'proj_1', 'Checkout', 'Brief', 'annotated-spec')`,
+    [reviewId],
+  );
+  await f.db.rows(
+    `insert into design_executions (id, review_id, stage, harness, request) values ($1, $2, 'brief', 'claude', $3::jsonb)`,
+    [runId, reviewId, JSON.stringify({ objective: "Design checkout" })],
+  );
+  f.hub.wake();
+  const status = async () => (await f.db.one<{ status: string }>(`select status from design_executions where id = $1`, [runId]))?.status;
+  const expire = async () => {
+    await f.db.rows(`update design_executions set expires_at = now() - interval '1 second' where id = $1`, [runId]);
+  };
+  return { runId, status, expire, expired: "failed" };
+}
+
+/** A lease message the way a worker of `protocol` sends it for `surface`. */
+function wire(
+  protocol: 1 | 2,
+  surface: Surface,
+  kind: "heartbeat" | "event" | "complete",
+  body: Record<string, unknown>,
+): Record<string, unknown> {
+  if (protocol === 2) return { type: kind, surface, ...body };
+  const prefix = surface === "workstream" ? "" : `${surface}.`;
+  return { type: `${prefix}${kind}`, ...body };
+}
+
+function fenceOf(lease: LeaseMessage, overrides: Partial<{ leaseId: string; epoch: number }> = {}) {
+  return { runId: lease.runId, leaseId: lease.leaseId, epoch: lease.epoch, ...overrides };
+}
+
+const leaseFor = (runId: string) => (msg: ControlToWorker): msg is LeaseMessage => msg.type === "lease" && msg.runId === runId;
+const staleErrorFor = (runId: string) => (msg: ControlToWorker): msg is Extract<ControlToWorker, { type: "error" }> =>
+  msg.type === "error" && msg.message === `stale lease epoch for run ${runId}`;
+
+const SURFACE_PURPOSE: Record<Surface, string | undefined> = { workstream: undefined, planning: "planning", design: "design" };
+
+test("the hub advertises protocol v2 and sends chat beside purpose to v1 and v2 workers", async (t) => {
+  const f = await fixture(t);
+  for (const protocol of [1, 2] as const) {
+    for (const surface of ["workstream", "planning", "design"] as Surface[]) {
+      const runtimeId = `rt_${surface}_v${protocol}`;
+      const worker = await f.connect(runtimeId, { protocol });
+      assert.equal(worker.helloOk?.protocol, 2);
+      const turn = await queueTurn(f, surface);
+      const lease = await worker.next(leaseFor(turn.runId));
+      assert.equal(lease.purpose, SURFACE_PURPOSE[surface]);
+      assert.equal(lease.chat?.surface, surface);
+      assert.equal(lease.chat?.workspace, surface === "workstream" ? "git-worktree" : "scratch");
+      worker.ws.close();
+      await until(async () => (await f.db.one<{ status: string }>(`select status from runtimes where id = $1`, [runtimeId]))?.status === "offline");
+    }
+  }
+  const runtime = await f.db.one<{ capabilities: { protocol?: number } }>(`select capabilities from runtimes where id = 'rt_design_v2'`);
+  assert.equal(runtime?.capabilities.protocol, 2);
+});
+
+for (const surface of ["workstream", "planning", "design"] as Surface[]) {
+  for (const protocol of [1, 2] as const) {
+    test(`${surface}, protocol v${protocol}: a stale epoch is rejected, the live lease completes, and late writes are fenced`, async (t) => {
+      const f = await fixture(t);
+      const worker = await f.connect("rt_a", { protocol });
+      const turn = await queueTurn(f, surface);
+      const lease = await worker.next(leaseFor(turn.runId));
+
+      for (const fence of [fenceOf(lease, { epoch: lease.epoch - 1 }), fenceOf(lease, { epoch: lease.epoch + 1 }), fenceOf(lease, { leaseId: "lease_forged" })]) {
+        worker.send(wire(protocol, surface, "event", { ...fence, event: { type: "run.progress", payload: { message: "zombie" } } }));
+        await worker.next(staleErrorFor(turn.runId));
+        worker.send(wire(protocol, surface, "complete", { ...fence, status: "failed", error: "zombie" }));
+        await worker.next(staleErrorFor(turn.runId));
+      }
+      assert.equal(await turn.status(), surface === "workstream" ? "leased" : "running");
+      assert.deepEqual(f.completed, []);
+
+      worker.send(wire(protocol, surface, "heartbeat", fenceOf(lease)));
+      worker.send(wire(protocol, surface, "complete", { ...fenceOf(lease), status: "failed", error: "harness exited" }));
+      await until(async () => (await turn.status()) === "failed");
+      if (surface === "workstream") assert.deepEqual(f.completed, [{ runId: turn.runId, status: "failed" }]);
+
+      worker.send(wire(protocol, surface, "event", { ...fenceOf(lease), event: { type: "run.progress", payload: { message: "late" } } }));
+      await worker.next(staleErrorFor(turn.runId));
+      assert.equal(await turn.status(), "failed");
+      assert.deepEqual(worker.received.filter(isError), [], "no other error was reported");
+    });
+
+    test(`${surface}, protocol v${protocol}: an expired lease ends the turn and fences its heartbeat`, async (t) => {
+      const f = await fixture(t);
+      const worker = await f.connect("rt_a", { protocol });
+      const turn = await queueTurn(f, surface);
+      const lease = await worker.next(leaseFor(turn.runId));
+
+      await turn.expire();
+      f.hub.wake();
+      await until(async () => (await turn.status()) === turn.expired);
+
+      worker.send(wire(protocol, surface, "heartbeat", fenceOf(lease)));
+      await worker.next(staleErrorFor(turn.runId));
+      worker.send(wire(protocol, surface, "complete", { ...fenceOf(lease), status: "completed", summary: "too late" }));
+      await worker.next(staleErrorFor(turn.runId));
+      assert.equal(await turn.status(), turn.expired);
+    });
+  }
+
+  test(`${surface}: one v1 and one v2 worker never both hold a turn, and neither can write to the other's`, async (t) => {
+    const f = await fixture(t);
+    const v1 = await f.connect("rt_v1", { protocol: 1 });
+    const v2 = await f.connect("rt_v2", { protocol: 2 });
+    const turn = await queueTurn(f, surface);
+    await until(async () => [...v1.leases(), ...v2.leases()].some((lease) => lease.runId === turn.runId));
+    f.hub.wake();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    const granted = [...v1.leases(), ...v2.leases()].filter((lease) => lease.runId === turn.runId);
+    assert.equal(granted.length, 1);
+    const lease = granted[0]!;
+    const [holder, other] = v1.leases().includes(lease) ? [v1, v2] : [v2, v1];
+
+    other.send(wire(other.protocol, surface, "complete", { ...fenceOf(lease), status: "completed", summary: "stolen" }));
+    await other.next(staleErrorFor(turn.runId));
+    assert.equal(await turn.status(), surface === "workstream" ? "leased" : "running");
+
+    holder.send(wire(holder.protocol, surface, "complete", { ...fenceOf(lease), status: "failed", error: "done" }));
+    await until(async () => (await turn.status()) === "failed");
+  });
+}
+
+test("a v2 message for an unknown surface is refused without touching any lease", async (t) => {
+  const f = await fixture(t);
+  const worker = await f.connect("rt_a", { protocol: 2 });
+  const turn = await queueTurn(f, "workstream");
+  const lease = await worker.next(leaseFor(turn.runId));
+  worker.send({ type: "complete", surface: "spreadsheet", ...fenceOf(lease), status: "completed" });
+  const refused = await worker.next(isError);
+  assert.match(refused.message, /unknown chat surface spreadsheet/);
+  assert.equal(await turn.status(), "leased");
+});
+
+test("a v2 design complete hands its output to the design service as the artifact", async (t) => {
+  const f = await fixture(t);
+  const seen: unknown[] = [];
+  const handle = f.design.handle.bind(f.design);
+  f.design.handle = async (runtimeId, msg) => {
+    seen.push(msg);
+    return handle(runtimeId, msg);
+  };
+  const worker = await f.connect("rt_a", { protocol: 2 });
+  const turn = await queueTurn(f, "design");
+  const lease = await worker.next(leaseFor(turn.runId));
+  worker.send({ type: "complete", surface: "design", ...fenceOf(lease), status: "failed", error: "stopped", output: { kind: "brief" } });
+  await until(async () => (await turn.status()) === "failed");
+  assert.deepEqual(seen, [{ type: "design.complete", ...fenceOf(lease), status: "failed", error: "stopped", artifact: { kind: "brief" } }]);
 });

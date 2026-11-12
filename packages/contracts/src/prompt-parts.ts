@@ -196,8 +196,9 @@ export interface ComposedPrompt {
  * Lay out the granted prompt parts for a run.
  *
  * Parts select what is included; the layout is fixed per role so the output
- * stays byte-identical to the prompts adapters sent before parts existed. Tool
- * parts are also gated on the run actually having that tool.
+ * stays byte-identical to the prompts adapters sent before parts existed, except
+ * that a role's `task` no longer repeats the rules already sent as `system`.
+ * Tool parts are also gated on the run actually having that tool.
  */
 export function composePrompt(parts: readonly PromptPartId[], ctx: PromptContext = {}): ComposedPrompt {
   const has = (part: PromptPartId) => parts.includes(part);
@@ -208,8 +209,8 @@ export function composePrompt(parts: readonly PromptPartId[], ctx: PromptContext
   if (role) {
     const tools = role === "role.pm" ? "tool.planning.pm" : role === "role.breakout" ? "tool.planning.breakout" : null;
     const rules = PROMPT_PARTS[role];
-    const task = [rules, ...(tools && has(tools) ? [PROMPT_PARTS[tools]] : []), title, objective].join("\n\n");
-    return { system: rules, task, combined: task };
+    const task = [...(tools && has(tools) ? [PROMPT_PARTS[tools]] : []), title, objective].join("\n\n");
+    return { system: rules, task, combined: [rules, task].join("\n\n") };
   }
 
   const conflictFix = has("rules.conflict-fix");

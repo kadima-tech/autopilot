@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { applyProfile } from "../profile";
 import { agentToolEnv } from "../tools";
-import { buildPrompt, extraArgs, failMessage, finalizeRun, harnessBinary, harnessModel, isolatedHome, linkInto, listSetting, runHarness, setting } from "./shared";
+import { extraArgs, failMessage, finalizeRun, harnessBinary, harnessModel, isolatedHome, linkInto, listSetting, runHarness, setting } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
 /**
@@ -19,7 +19,7 @@ import type { Adapter, AdapterContext } from "./types";
  */
 export const runGrok: Adapter = async (ctx: AdapterContext) => {
   const binary = harnessBinary("grok", "grok");
-  const prompt = buildPrompt(ctx);
+  const prompt = ctx.prompt.combined;
   const model = harnessModel(ctx, "grok");
   const allow = listSetting(ctx, "allow");
 
@@ -39,7 +39,7 @@ export const runGrok: Adapter = async (ctx: AdapterContext) => {
         { from: path.join(credentialSource, "config.toml") },
       ];
   const { home } = await isolatedHome(ctx, "grok-home", credentials);
-  const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile, ctx.purpose) : {};
+  const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile, ctx.workspaceKind) : {};
   const toolEnv = await agentToolEnv(ctx);
   const grokHome = profileEnv.GROK_HOME ?? home;
   const linked = await linkInto(grokHome, credentials);
