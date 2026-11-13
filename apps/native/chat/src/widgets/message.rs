@@ -11,10 +11,6 @@ use autopilot_ui::markdown;
 use autopilot_ui::theme::{color, text, theme};
 use gpui::{div, prelude::*, px, AnyElement, App, Window};
 
-fn markdown_id(entry: &ChatEntry) -> String {
-    format!("md-{}", entry.key)
-}
-
 /// The user's message (or the opening objective) in a panel, as Markdown,
 /// with its images: mentioned ones inline as chips, the rest as thumbnails.
 pub struct Prompt;
@@ -34,7 +30,7 @@ impl ChatWidget for Prompt {
         let base = theme().base;
         let images = attachment_refs(&entry.attachments);
         let layout = prompt_layout(entry.text(), &images);
-        let id = markdown_id(entry);
+        let id = entry.markdown_id();
         let mut blocks: Vec<AnyElement> = Vec::new();
         for (block_ix, block) in layout.blocks.iter().enumerate() {
             match block {
@@ -107,7 +103,7 @@ impl ChatWidget for Answer {
             .line_height(px(19.))
             .children(markdown::render(
                 entry.text(),
-                &markdown_id(entry),
+                &entry.markdown_id(),
                 ctx.links,
             ))
             .into_any_element()

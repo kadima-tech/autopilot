@@ -32,7 +32,7 @@ impl ChatWidget for DiffSummary {
     }
 
     fn render(&self, entry: &ChatEntry, _: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
-        let data = entry.widget.clone().unwrap_or_default();
+        let data = entry.widget_data();
         let count = |key: &str| match data.text(key) {
             value if value.is_empty() => "0".to_owned(),
             value => value,

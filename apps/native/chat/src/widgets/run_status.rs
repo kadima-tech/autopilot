@@ -24,7 +24,7 @@ impl ChatWidget for RunStatus {
         _: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let data = entry.widget.clone().unwrap_or_default();
+        let data = entry.widget_data();
         let payload = |key: &str| {
             data.data
                 .get("payload")

@@ -4,7 +4,7 @@
 use crate::cards::{self, card, decide, hint, row, title};
 use autopilot_chat::widgets::{detail, tone_line};
 use autopilot_chat::{ChatWidget, WidgetCx, WidgetRegistry};
-use autopilot_shared::chat::{ChatEntry, ChatWidgetData};
+use autopilot_shared::chat::ChatEntry;
 use autopilot_shared::de::text_at;
 use autopilot_shared::planning::{
     action_kind, action_title, apply_label, outcome_title, pending_proposals, PlanningTarget,
@@ -28,10 +28,6 @@ pub fn registry() -> Rc<WidgetRegistry> {
     )
 }
 
-fn data(entry: &ChatEntry) -> ChatWidgetData {
-    entry.widget.clone().unwrap_or_default()
-}
-
 /// `planning.action`: a proposal with Apply / Dismiss while it is pending,
 /// or the one-line record of an outcome.
 struct Action;
@@ -42,7 +38,7 @@ impl ChatWidget for Action {
     }
 
     fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
-        let data = data(entry);
+        let data = entry.widget_data();
         if data.text("kind") != "proposal" {
             let event = entry.event_type.as_deref().unwrap_or("");
             let outcome = outcome_title(event, &data.data["payload"]);
@@ -116,7 +112,7 @@ impl ChatWidget for Refinement {
     }
 
     fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
-        let data = data(entry);
+        let data = entry.widget_data();
         let session = &data.data["session"];
         let session_id = text_at(session, "id");
         let notes = session["notes"].as_array().cloned().unwrap_or_default();
@@ -237,7 +233,7 @@ impl ChatWidget for Breakout {
     }
 
     fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
-        let data = data(entry);
+        let data = entry.widget_data();
         let linked = &data.data["breakout"];
         let payload = &data.data["payload"];
         let pick = |key: &str| match text_at(linked, key) {
@@ -339,7 +335,7 @@ impl ChatWidget for Memory {
     }
 
     fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
-        let data = data(entry);
+        let data = entry.widget_data();
         let memory = &data.data["memory"];
         let kind = text_at(&data.data, "kind");
         let status = text_at(memory, "status");
@@ -411,7 +407,7 @@ impl ChatWidget for Focus {
     }
 
     fn render(&self, entry: &ChatEntry, _: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
-        let data = data(entry);
+        let data = entry.widget_data();
         let reason = text_at(&data.data["focus"], "reason");
         tone_line(Tone::Accent)
             .child(format!(

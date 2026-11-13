@@ -5,7 +5,7 @@
 use crate::chat_source::{ATTENTION, RETRY};
 use autopilot_chat::widgets::{builtins, detail, tone_line, AttentionCard, DiffSummary};
 use autopilot_chat::{decide_key, ChatWidget, WidgetCx, WidgetRegistry};
-use autopilot_shared::chat::{ChatEntry, ChatWidgetData};
+use autopilot_shared::chat::ChatEntry;
 use autopilot_shared::present::Tone;
 use autopilot_ui::theme::{color, theme};
 use autopilot_ui::{mono, Button};
@@ -28,10 +28,6 @@ pub fn engineering() -> WidgetRegistry {
         .with(Change)
 }
 
-fn data(entry: &ChatEntry) -> ChatWidgetData {
-    entry.widget.clone().unwrap_or_default()
-}
-
 struct ToolCall;
 
 impl ChatWidget for ToolCall {
@@ -40,7 +36,7 @@ impl ChatWidget for ToolCall {
     }
 
     fn render(&self, entry: &ChatEntry, _: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
-        let data = data(entry);
+        let data = entry.widget_data();
         let failed = matches!(data.data.get("ok"), Some(serde_json::Value::Bool(false)));
         let output = data.text("output");
         let lines = if output.is_empty() {
@@ -72,7 +68,7 @@ impl ChatWidget for RunProgress {
     }
 
     fn render(&self, entry: &ChatEntry, _: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
-        let message = match data(entry).text("message") {
+        let message = match entry.widget_data().text("message") {
             message if message.is_empty() => "Working".to_owned(),
             message => message,
         };
@@ -88,7 +84,7 @@ impl ChatWidget for GitCommit {
     }
 
     fn render(&self, entry: &ChatEntry, _: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
-        let data = data(entry);
+        let data = entry.widget_data();
         tone_line(Tone::Normal)
             .child(
                 div()
@@ -108,7 +104,7 @@ impl ChatWidget for TestResult {
     }
 
     fn render(&self, entry: &ChatEntry, _: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
-        let data = data(entry);
+        let data = entry.widget_data();
         let status = data.text("status");
         let tone = match status.as_str() {
             "passed" => Tone::Green,
@@ -134,7 +130,7 @@ impl ChatWidget for Change {
     }
 
     fn render(&self, entry: &ChatEntry, _: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
-        let data = data(entry);
+        let data = entry.widget_data();
         let noun = if data.text("provider") == "gitlab" {
             "merge request"
         } else {
@@ -180,7 +176,7 @@ impl ChatWidget for Attention {
     }
 
     fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
-        let data = data(entry);
+        let data = entry.widget_data();
         let (id, kind, action, title) = (
             data.text("id"),
             data.text("kind"),

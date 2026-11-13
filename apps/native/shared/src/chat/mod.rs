@@ -356,6 +356,16 @@ impl ChatEntry {
     pub fn text(&self) -> &str {
         self.text.as_deref().unwrap_or("")
     }
+
+    /// The widget payload, or an empty one for an entry without a widget.
+    pub fn widget_data(&self) -> ChatWidgetData {
+        self.widget.clone().unwrap_or_default()
+    }
+
+    /// The element id for this entry's rendered Markdown.
+    pub fn markdown_id(&self) -> String {
+        format!("md-{}", self.key)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -375,6 +385,21 @@ pub struct ChatView {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn entry_widget_data_and_markdown_id() {
+        let mut entry = ChatEntry {
+            key: "e1".into(),
+            ..Default::default()
+        };
+        assert_eq!(entry.markdown_id(), "md-e1");
+        assert_eq!(entry.widget_data(), ChatWidgetData::default());
+        entry.widget = Some(ChatWidgetData {
+            kind: WidgetKind::Other("x".into()),
+            data: json!({ "a": 1 }),
+        });
+        assert_eq!(entry.widget_data().text("a"), "1");
+    }
 
     #[test]
     fn widget_kinds_round_trip_and_keep_unknown_names() {

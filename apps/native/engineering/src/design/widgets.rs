@@ -5,7 +5,7 @@
 use crate::cards::{self, card, decide, hint, prose, row, speaker, title};
 use autopilot_chat::widgets::{tone_line, AttentionCard};
 use autopilot_chat::{ChatWidget, WidgetCx, WidgetRegistry};
-use autopilot_shared::chat::{ChatEntry, ChatWidgetData};
+use autopilot_shared::chat::ChatEntry;
 use autopilot_shared::design::{stage_label, APPROVE, NEXT_STEP, OPEN_OPTIONS, START};
 use autopilot_shared::present::Tone;
 use autopilot_ui::theme::{color, text, theme};
@@ -27,14 +27,6 @@ pub fn registry() -> Rc<WidgetRegistry> {
     )
 }
 
-fn data(entry: &ChatEntry) -> ChatWidgetData {
-    entry.widget.clone().unwrap_or_default()
-}
-
-fn md_id(entry: &ChatEntry) -> String {
-    format!("md-{}", entry.key)
-}
-
 /// `design.brief`: the user's brief, its first line with the rest on demand.
 struct Brief;
 
@@ -44,7 +36,7 @@ impl ChatWidget for Brief {
     }
 
     fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
-        let data = data(entry);
+        let data = entry.widget_data();
         let body = data.text("body");
         let lead = body
             .lines()
@@ -69,7 +61,9 @@ impl ChatWidget for Brief {
             .border_color(color(base.line))
             .child(speaker("YOU · BRIEF"))
             .child(div().text_size(text::body()).child(lead))
-            .when(expanded, |el| el.child(prose(ctx, &body, &md_id(entry))))
+            .when(expanded, |el| {
+                el.child(prose(ctx, &body, &entry.markdown_id()))
+            })
             .child(
                 div().flex().child(
                     Button::new(
@@ -102,7 +96,7 @@ impl ChatWidget for Stage {
     }
 
     fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
-        let data = data(entry);
+        let data = entry.widget_data();
         let stage = stage_label(&data.text("stage"));
         let label = if stage.is_empty() {
             "DESIGN AGENT".to_owned()
@@ -116,7 +110,7 @@ impl ChatWidget for Stage {
             .flex_col()
             .gap(px(4.))
             .child(speaker(label))
-            .child(prose(ctx, &data.text("body"), &md_id(entry)))
+            .child(prose(ctx, &data.text("body"), &entry.markdown_id()))
             .when(self.question, |el| {
                 el.child(
                     div()
@@ -138,7 +132,7 @@ impl ChatWidget for Gate {
     }
 
     fn render(&self, entry: &ChatEntry, _: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
-        let data = data(entry);
+        let data = entry.widget_data();
         let body = data.text("body");
         let tone = if data.text("kind") == "handoff" || body.contains("approved") {
             Tone::Green
@@ -159,7 +153,7 @@ impl ChatWidget for Options {
     }
 
     fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
-        let data = data(entry);
+        let data = entry.widget_data();
         let options = data.data["options"].as_array().cloned().unwrap_or_default();
         let field = |option: &Value, key: &str| {
             option
@@ -204,7 +198,7 @@ impl ChatWidget for Failure {
 
     fn render(&self, entry: &ChatEntry, _: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
         tone_line(Tone::Red)
-            .child(data(entry).text("body"))
+            .child(entry.widget_data().text("body"))
             .into_any_element()
     }
 }
@@ -218,7 +212,7 @@ impl ChatWidget for Next {
     }
 
     fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
-        let data = data(entry);
+        let data = entry.widget_data();
         let target = data.text("target");
         let decision = match data.text("decision").as_str() {
             START => START,
