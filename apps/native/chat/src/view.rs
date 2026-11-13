@@ -8,6 +8,7 @@ use crate::registry::{ChatActions, WidgetCx, WidgetRegistry};
 use crate::source::ChatSource;
 use crate::timeline;
 use crate::write::{decide_key, Outcome, WriteState};
+use autopilot_shared::attachments::Attachment;
 use autopilot_shared::chat::ChatEntry;
 use autopilot_shared::images::AttachmentRef;
 use autopilot_ui::attachments::{clipboard_images, picker_options, read_files, DraftImages};
@@ -215,8 +216,34 @@ impl<S: ChatSource> ChatView<S> {
 
     fn submit(&mut self, now: bool, cx: &mut Context<Self>) {
         let text = self.input.read(cx).text().trim().to_owned();
+        let has_content = self.has_content(cx);
+        let images = if self.takes_images(cx) {
+            self.images.items().to_vec()
+        } else {
+            Vec::new()
+        };
+        self.send_with(text, images, has_content, now, Self::sent, cx);
+    }
+
+    /// Send `text` as the user's message from a widget (an answer form),
+    /// through the same rules and write state as the composer. The draft
+    /// stays as it is.
+    pub fn send_text(&mut self, text: String, cx: &mut Context<Self>) {
+        let has_content = !text.trim().is_empty();
+        self.send_with(text, Vec::new(), has_content, false, |_, _| {}, cx);
+    }
+
+    fn send_with(
+        &mut self,
+        text: String,
+        images: Vec<Attachment>,
+        has_content: bool,
+        now: bool,
+        on_ok: fn(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) {
         let rules = self.rules(cx);
-        if !rules.sendable(self.has_content(cx), self.write.busy()) {
+        if !rules.sendable(has_content, self.write.busy()) {
             return;
         }
         if let Some(error) = self
@@ -232,15 +259,10 @@ impl<S: ChatSource> ChatView<S> {
         let Some(mode) = rules.submit(now) else {
             return;
         };
-        let images = if self.takes_images(cx) {
-            self.images.items().to_vec()
-        } else {
-            Vec::new()
-        };
         let task = self
             .source
             .update(cx, |source, cx| source.send(text, images, mode, cx));
-        self.run(mode.key().to_owned(), task, Self::sent, cx);
+        self.run(mode.key().to_owned(), task, on_ok, cx);
     }
 
     fn sent(&mut self, cx: &mut Context<Self>) {

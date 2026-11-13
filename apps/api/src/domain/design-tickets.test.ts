@@ -642,6 +642,70 @@ test("invalid agent artifacts fail visibly without substituting template output"
   assert.equal((await db.one<any>(`select status from design_reviews`))?.status, "blocked");
 });
 
+test("a design turn that needs the reviewer completes with inline questions, and the answer reruns the stage", async t => {
+  const { db, commands, agent, designId } = await agentSetup(t);
+  await updateFeature(commands, designId, { status: "in_progress" });
+  const lease = (await agent.lease("rt_1", ["claude"]))!;
+  const questions = [
+    { id: "tier", prompt: "Which plan tier is this for?", options: ["Free", "Pro"], assumption: "Pro" },
+    { id: "who", prompt: "Who approves a production release?" },
+  ];
+  await agent.handle("rt_1", { type: "design.complete", runId: lease.runId, leaseId: lease.leaseId, epoch: lease.epoch, status: "completed", artifact: { questions } });
+  assert.equal(agent.activeCount, 0);
+  assert.equal((await db.rows(`select * from design_versions`)).length, 0);
+  const job = (await db.one<any>(`select status,error from ${DESIGN_TURNS}`))!;
+  assert.equal(job.status, "completed");
+  assert.equal(job.error, null);
+  const reviewId = String((await db.one<any>(`select id from design_reviews`))!.id);
+  let review = (await loadDesignReviewView(db, reviewId))!;
+  assert.equal(review.status, "in_progress");
+  assert.equal(review.lastError, null);
+  assert.deepEqual(review.executions?.[0]?.questions, questions);
+  const asked = review.conversation?.find((entry) => entry.kind === "question");
+  assert.ok(asked);
+  assert.equal(asked.answered, false);
+  assert.equal(asked.turnId, lease.runId);
+  assert.match(asked.body, /1\. Which plan tier is this for\?\n {3}Options: Free · Pro\n {3}If unanswered: Pro\n2\. Who approves/);
+  assert.equal((await db.one<any>(`select status from project_tasks where id=$1`, [designId]))?.status, "in_review");
+
+  const answer = "Answers to your questions:\n\n1. Which plan tier is this for?\n   Pro";
+  const sent = await commands.execute(parseCommand({ type: "design.message.send", payload: { reviewId, text: answer } }));
+  assert.equal(sent.ok, true, sent.error);
+  const rerun = (await db.one<any>(`select request from ${DESIGN_TURNS} where status='queued'`))!;
+  assert.equal(rerun.request.stage, "brief");
+  assert.match(rerun.request.objective, /Which plan tier is this for\?\\n {3}Pro/);
+  review = (await loadDesignReviewView(db, reviewId))!;
+  assert.equal(review.conversation?.find((entry) => entry.kind === "question")?.answered, true);
+});
+
+test("a design turn that ends with a reply and no artifact asks it as one question; silence fails", async t => {
+  const { db, commands, agent, designId } = await agentSetup(t);
+  await updateFeature(commands, designId, { status: "in_progress" });
+  let lease = (await agent.lease("rt_1", ["claude"]))!;
+  await agent.handle("rt_1", { type: "design.complete", runId: lease.runId, leaseId: lease.leaseId, epoch: lease.epoch, status: "completed", summary: "Should releases need a second approver?" });
+  const reviewId = String((await db.one<any>(`select id from design_reviews`))!.id);
+  const review = (await loadDesignReviewView(db, reviewId))!;
+  assert.deepEqual(review.executions?.[0]?.questions, [{ id: "reply", prompt: "Should releases need a second approver?" }]);
+
+  const sent = await commands.execute(parseCommand({ type: "design.message.send", payload: { reviewId, text: "Yes" } }));
+  assert.equal(sent.ok, true, sent.error);
+  lease = (await agent.lease("rt_1", ["claude"]))!;
+  await agent.handle("rt_1", { type: "design.complete", runId: lease.runId, leaseId: lease.leaseId, epoch: lease.epoch, status: "completed", summary: "" });
+  const job = (await db.one<any>(`select status,error from ${DESIGN_TURNS} where id=$1`, [lease.runId]))!;
+  assert.equal(job.status, "failed");
+  assert.match(job.error, /without writing design-artifact.json or asking a question/);
+});
+
+test("an invalid questions file fails with a readable message", async t => {
+  const { db, commands, agent, designId } = await agentSetup(t);
+  await updateFeature(commands, designId, { status: "in_progress" });
+  const lease = (await agent.lease("rt_1", ["claude"]))!;
+  await agent.handle("rt_1", { type: "design.complete", runId: lease.runId, leaseId: lease.leaseId, epoch: lease.epoch, status: "completed", artifact: { questions: [{ id: "q1" }] } });
+  const job = (await db.one<any>(`select status,error from ${DESIGN_TURNS}`))!;
+  assert.equal(job.status, "failed");
+  assert.match(job.error, /questions\[0\]\.prompt is missing/);
+});
+
 test("the design methodology can be replaced before work begins", async t => {
   const { db, commands, agent, designId } = await agentSetup(t);
   await updateFeature(commands, designId, { designPackId: "design-shotgun" });

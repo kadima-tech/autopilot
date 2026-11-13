@@ -400,7 +400,7 @@ export async function finalizeRun(
   ctx: AdapterContext,
   options: { lastText: string; toolCalls: number; fallbackSummary: string },
 ): Promise<AdapterResult> {
-  if (ctx.workspaceKind === "scratch") return { summary: options.lastText || options.fallbackSummary };
+  if (ctx.workspaceKind === "scratch") return { summary: options.lastText || options.fallbackSummary, reply: options.lastText };
   ctx.emit("run.progress", { message: "Committing harness changes", step: 2, total: 3 });
 
   // A merge in progress is committed as a merge, not as the agent's next

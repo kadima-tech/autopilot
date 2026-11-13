@@ -2,10 +2,12 @@
 //! records, the options summary (choosing happens on the Options tab) and
 //! the review's next step.
 
+use super::questions::Slot;
 use crate::cards::{self, card, decide, hint, prose, row, speaker, title};
 use autopilot_chat::widgets::{tone_line, AttentionCard};
 use autopilot_chat::{ChatWidget, WidgetCx, WidgetRegistry};
 use autopilot_shared::chat::ChatEntry;
+use autopilot_shared::design::questions::{ANSWERED, ANSWER_QUESTIONS, FORM_LABEL, OPEN, WAITING};
 use autopilot_shared::design::{stage_label, APPROVE, NEXT_STEP, OPEN_OPTIONS, START};
 use autopilot_shared::present::{plural, Tone};
 use autopilot_ui::theme::{color, text, theme};
@@ -14,7 +16,7 @@ use gpui::{div, prelude::*, px, AnyElement, App, ClickEvent, SharedString, Windo
 use serde_json::Value;
 use std::rc::Rc;
 
-pub fn registry() -> Rc<WidgetRegistry> {
+pub(super) fn registry(form: Slot) -> Rc<WidgetRegistry> {
     Rc::new(
         crate::widgets::engineering()
             .with(Brief)
@@ -23,8 +25,27 @@ pub fn registry() -> Rc<WidgetRegistry> {
             .with(Gate)
             .with(Options)
             .with(Failure)
-            .with(Next),
+            .with(Next)
+            .with(Answers { form }),
     )
+}
+
+/// `design.answer`: the open questions' answer form, pinned above the composer.
+struct Answers {
+    form: Slot,
+}
+
+impl ChatWidget for Answers {
+    fn kind(&self) -> &'static str {
+        ANSWER_QUESTIONS
+    }
+
+    fn render(&self, _: &ChatEntry, _: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
+        match self.form.borrow().clone() {
+            Some(form) => form.into_any_element(),
+            None => AttentionCard::new(FORM_LABEL, WAITING).into_any_element(),
+        }
+    }
 }
 
 /// `design.brief`: the user's brief, its first line with the rest on demand.
@@ -112,11 +133,16 @@ impl ChatWidget for Stage {
             .child(speaker(label))
             .child(prose(ctx, &data.text("body"), &entry.markdown_id()))
             .when(self.question, |el| {
+                let answered = data.data["answered"].as_bool() == Some(true);
                 el.child(
                     div()
                         .text_size(text::small())
-                        .text_color(color(theme().base.amber))
-                        .child("Open questions for you"),
+                        .text_color(color(if answered {
+                            theme().base.dim
+                        } else {
+                            theme().base.amber
+                        }))
+                        .child(if answered { ANSWERED } else { OPEN }),
                 )
             })
             .into_any_element()

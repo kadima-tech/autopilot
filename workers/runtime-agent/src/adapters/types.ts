@@ -66,6 +66,8 @@ export interface AdapterContext {
 
 export interface AdapterResult {
   summary: string;
+  /** The harness's own final message, unabridged and without a fallback. */
+  reply?: string;
 }
 
 export type Adapter = (ctx: AdapterContext) => Promise<AdapterResult>;

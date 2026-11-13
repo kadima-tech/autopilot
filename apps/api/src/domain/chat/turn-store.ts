@@ -11,7 +11,7 @@ export const TURN_LEASE_TTL = "60 seconds";
 
 /** A design turn (alias `t`) with the stage fields design code reads. */
 export const DESIGN_TURN_COLUMNS = `t.*, t.chat_id as review_id, t.adapter as harness, t.data->>'stage' as stage,
-  t.data->'request' as request, coalesce(t.data->>'notes', '') as notes`;
+  t.data->'request' as request, coalesce(t.data->>'notes', '') as notes, t.data->'questions' as questions`;
 
 /** Design turns in their former design_executions shape, for a `from` clause. */
 export const DESIGN_TURNS = `(select ${DESIGN_TURN_COLUMNS} from chat_turns t where t.surface = 'design') design_turns`;
