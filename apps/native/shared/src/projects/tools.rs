@@ -348,13 +348,7 @@ pub fn grant_payload(scope_kind: &str, scope_id: &str, version: Option<i64>) -> 
 /// `jsonRequest`'s wording: the server's `error`, else the HTTP status, and a
 /// fixed sentence when nothing answered.
 pub fn request_error(error: &ApiError) -> String {
-    match error {
-        ApiError::Unreachable(_) => "Autopilot's control plane is not responding.".to_owned(),
-        ApiError::Status { status, message } if message == "request failed" => {
-            format!("The tool request failed (HTTP {status}).")
-        }
-        other => other.message(),
-    }
+    error.panel_message("tool")
 }
 
 /// `GET /api/tools?projectId=…` and `GET /api/tools/secrets?projectId=…`.

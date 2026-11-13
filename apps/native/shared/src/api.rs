@@ -958,6 +958,18 @@ pub fn run_command(
 }
 
 impl ApiError {
+    /// A settings panel's sentence for a failed `what` request: the
+    /// control plane is down, a bare HTTP failure, or the server's wording.
+    pub fn panel_message(&self, what: &str) -> String {
+        match self {
+            ApiError::Unreachable(_) => "Autopilot's control plane is not responding.".to_owned(),
+            ApiError::Status { status, message } if message == "request failed" => {
+                format!("The {what} request failed (HTTP {status}).")
+            }
+            other => other.message(),
+        }
+    }
+
     /// The server's own wording for a refusal; the full description otherwise.
     pub fn message(&self) -> String {
         match self {
@@ -1742,6 +1754,27 @@ mod tests {
             client.command("run.cancel", json!({ "runId": "run_1" })),
             Err(ApiError::Status { status: 500, .. })
         ));
+    }
+
+    #[test]
+    fn panel_message_names_the_request() {
+        let bare = ApiError::Status {
+            status: 502,
+            message: "request failed".into(),
+        };
+        assert_eq!(
+            bare.panel_message("tool"),
+            "The tool request failed (HTTP 502)."
+        );
+        assert_eq!(
+            ApiError::Unreachable("refused".into()).panel_message("tool"),
+            "Autopilot's control plane is not responding."
+        );
+        let worded = ApiError::Status {
+            status: 409,
+            message: "Name taken".into(),
+        };
+        assert_eq!(worded.panel_message("tool"), "Name taken");
     }
 
     #[test]

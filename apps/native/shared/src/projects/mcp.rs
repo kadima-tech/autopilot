@@ -144,13 +144,7 @@ pub fn create_payload(name: &str, project_id: &str) -> Result<Value, String> {
 /// `jsonRequest`'s wording: the server's `error`, else the HTTP status, and
 /// a fixed sentence when nothing answered.
 pub fn request_error(error: &ApiError) -> String {
-    match error {
-        ApiError::Unreachable(_) => "Autopilot's control plane is not responding.".to_owned(),
-        ApiError::Status { status, message } if message == "request failed" => {
-            format!("The MCP settings request failed (HTTP {status}).")
-        }
-        other => other.message(),
-    }
+    error.panel_message("MCP settings")
 }
 
 pub fn scopes_note(client: &str, project: &str) -> String {
