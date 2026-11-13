@@ -616,3 +616,260 @@ test("a harness artifact that fails validation blocks the review with a readable
   });
   assert.equal(echoed.ok, true, echoed.error);
 });
+
+test("an iteration can ask for a different count and change it between sets", async (t) => {
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
+  await seed(db, { withTask: true });
+  const commands = service(db);
+
+  const review = reviewOf(await start(commands, { mode: "html-prototype", designCount: 2 }));
+  assert.equal(review.designCount, 2);
+  const brief = versionOf(await run(commands, review.id, "brief"));
+  reviewOf(await gate(commands, review.id, "g1", brief.id));
+  versionOf(await run(commands, review.id, "critique"));
+  const first = versionOf(await run(commands, review.id, "directions", { count: 2 }));
+  assert.equal(first.artifact.directions?.length, 2);
+  assert.equal(first.artifact.options?.length, 2);
+  assert.equal(first.artifact.meta?.requestedCount, 2);
+  assert.equal(first.artifact.meta?.producedCount, 2);
+
+  let view = await loadDesignReviewView(db, review.id);
+  assert.equal(view?.session.stage, "select");
+  assert.equal(view?.session.requestedCount, 2);
+  assert.equal(view?.session.producedCount, 2);
+  assert.equal(view?.session.iteration, 1);
+
+  // The next-request command edits unstarted work, not the earlier set.
+  const changed = await commands.execute({
+    type: "design.count.set",
+    payload: { reviewId: review.id, count: 1 },
+  } as any);
+  assert.equal(changed.ok, true, changed.error);
+  assert.equal((changed.result as any).review.session.requestedCount, 1);
+
+  const second = versionOf(await run(commands, review.id, "directions", { count: 1 }));
+  assert.equal(second.artifact.directions?.length, 1);
+  assert.equal(second.artifact.options?.length, 1);
+  view = await loadDesignReviewView(db, review.id);
+  assert.equal(view?.session.requestedCount, 1);
+  assert.equal(view?.session.producedCount, 1);
+  assert.equal(view?.session.iteration, 2);
+  assert.equal(view?.stageVersions.directions.length, 2, "the earlier set remains in history");
+  assert.equal(view?.stageVersions.directions[0]?.artifact.directions?.length, 2);
+  assert.equal(view?.stageVersions.directions[1]?.artifact.directions?.length, 1);
+});
+
+test("keeping and discarding explicit directions carries forward and survives a reread", async (t) => {
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
+  await seed(db, { withTask: true });
+  const commands = service(db);
+
+  const review = reviewOf(await start(commands, { mode: "html-prototype", designCount: 3 }));
+  const brief = versionOf(await run(commands, review.id, "brief"));
+  reviewOf(await gate(commands, review.id, "g1", brief.id));
+  versionOf(await run(commands, review.id, "critique"));
+  const directions = versionOf(await run(commands, review.id, "directions", { count: 3 }));
+  const [kept, discarded, unselected] = directions.artifact.directions as any[];
+
+  for (const [direction, decision] of [
+    [kept, "keep"],
+    [discarded, "discard"],
+  ] as const) {
+    const decided = await commands.execute({
+      type: "design.direction.decide",
+      payload: { reviewId: review.id, directionId: direction.id, decision },
+    } as any);
+    assert.equal(decided.ok, true, decided.error);
+  }
+
+  let view = await loadDesignReviewView(db, review.id);
+  assert.equal(view?.session.stage, "select");
+  assert.equal(view?.session.selections.length, 2);
+  assert.equal(
+    view?.session.carriedForward.map((entry) => entry.directionId).join(","),
+    kept.id,
+  );
+  // A discarded direction and an undecided one stay visible in the set.
+  assert.ok(view?.session.selections.some((entry) => entry.directionId === discarded.id && entry.decision === "discard"));
+  assert.ok(!view?.session.selections.some((entry) => entry.directionId === unselected.id));
+
+  const refuseDiscarded = await gate(commands, review.id, "g2", directions.id, {
+    directionId: discarded.id,
+  });
+  assert.equal(refuseDiscarded.ok, false);
+  assert.match(refuseDiscarded.error ?? "", /discarded/);
+
+  const chosen = reviewOf(
+    await gate(commands, review.id, "g2", directions.id, { directionId: kept.id }),
+  );
+  assert.equal(chosen.session.stage, "prototype");
+  assert.equal(chosen.session.carriedForward[0]?.directionId, kept.id);
+  assert.equal(chosen.stageVersions.directions[0].artifact.directions.length, 3, "discarded directions remain in the artifact");
+
+  const locked = await commands.execute({
+    type: "design.direction.decide",
+    payload: { reviewId: review.id, directionId: unselected.id, decision: "keep" },
+  } as any);
+  assert.equal(locked.ok, false);
+  assert.match(locked.error ?? "", /locked/);
+  view = await loadDesignReviewView(db, review.id);
+  assert.equal(view?.session.selections.length, 2, "G2 froze the carry-forward decisions");
+});
+
+test("a kept direction yields a linked clickable prototype without pinning G3", async (t) => {
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
+  await seed(db, { withTask: true });
+  const commands = service(db);
+
+  const review = reviewOf(await start(commands, { mode: "html-prototype", designCount: 2 }));
+  const brief = versionOf(await run(commands, review.id, "brief"));
+  reviewOf(await gate(commands, review.id, "g1", brief.id));
+  versionOf(await run(commands, review.id, "critique"));
+  const directions = versionOf(await run(commands, review.id, "directions", { count: 2 }));
+  const option = directions.artifact.options![0];
+  const kept = await commands.execute({
+    type: "design.direction.decide",
+    payload: { reviewId: review.id, directionId: option.id, decision: "keep" },
+  } as any);
+  assert.equal(kept.ok, true, kept.error);
+
+  const built = await commands.execute({
+    type: "design.prototype.run",
+    payload: { reviewId: review.id, directionId: option.id },
+  } as any);
+  assert.equal(built.ok, true, built.error);
+  const result = built.result as any;
+  const prototype = result.version;
+  assert.equal(prototype.stage, "spec");
+  assert.equal(prototype.artifact.format, "html");
+  assert.equal(prototype.artifact.prototype.prototype, true);
+  assert.equal(prototype.artifact.prototype.directionId, option.id);
+  assert.equal(prototype.artifact.prototype.sourceVersionId, directions.id);
+  assert.equal(prototype.artifact.prototype.iteration, directions.version);
+  assert.ok(result.review.session.prototype.clickable);
+  assert.equal(result.review.session.prototype.state, "available");
+  assert.equal(result.review.session.prototype.directionId, option.id);
+  assert.equal(result.review.awaitingGate, "g3", "G3 still waits for the reviewer");
+  assert.ok(!result.review.gates.some((entry: any) => entry.gate === "g3"));
+
+  const pinned = reviewOf(await gate(commands, review.id, "g3", prototype.id));
+  assert.equal(pinned.status, "handed_off");
+  assert.equal(pinned.pinnedSpecVersionId, prototype.id);
+  assert.equal(pinned.pinnedSpec.artifact.prototype.directionId, option.id);
+  assert.equal(pinned.session.prototype.state, "available");
+  assert.equal((await db.rows(`select id from workstreams`)).length, 0, "no engineering work starts");
+});
+
+test("a prototype that cannot be clickable is reported, never faked", async (t) => {
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
+  await seed(db, { withTask: true });
+  const commands = service(db);
+
+  const review = reviewOf(await start(commands, { mode: "annotated-spec", designCount: 1 }));
+  const brief = versionOf(await run(commands, review.id, "brief"));
+  reviewOf(await gate(commands, review.id, "g1", brief.id));
+  versionOf(await run(commands, review.id, "critique"));
+  const directions = versionOf(await run(commands, review.id, "directions", { count: 1 }));
+  const option = directions.artifact.options![0];
+  await commands.execute({
+    type: "design.direction.decide",
+    payload: { reviewId: review.id, directionId: option.id, decision: "keep" },
+  } as any);
+
+  const refused = await commands.execute({
+    type: "design.prototype.run",
+    payload: { reviewId: review.id, directionId: option.id },
+  } as any);
+  assert.equal(refused.ok, false);
+  assert.match(refused.error ?? "", /interactive HTML prototype/i);
+  let view = await loadDesignReviewView(db, review.id);
+  assert.equal(view?.session.prototype.state, "unavailable");
+  assert.match(view?.session.prototype.reason ?? "", /annotated low-fi spec|interactive HTML prototype/i);
+  assert.equal(view?.session.prototype.clickable, false);
+
+  // A harness can return HTML that has no control at all. It is a static
+  // proposal and must not be labelled clickable.
+  await db.rows(
+    `insert into project_tasks (id, project_id, title, objective, status, sort_order)
+     values ('ptask_html', 'proj_1', 'Prototype the checkout', 'Show the flow', 'backlog', 1)`,
+  );
+  const htmlReview = reviewOf(
+    await commands.execute({
+      type: "design.review.start",
+      payload: {
+        projectId: "proj_1",
+        projectTaskId: "ptask_html",
+        title: "Prototype the checkout flow",
+        brief: "# Checkout\n\n## Problem\nReview a flow before building it.",
+        mode: "html-prototype",
+        designCount: 1,
+      },
+    } as any),
+  );
+  const htmlBrief = versionOf(await run(commands, htmlReview.id, "brief"));
+  reviewOf(await gate(commands, htmlReview.id, "g1", htmlBrief.id));
+  versionOf(await run(commands, htmlReview.id, "critique"));
+  const htmlDirections = versionOf(await run(commands, htmlReview.id, "directions", { count: 1 }));
+  const htmlOption = htmlDirections.artifact.options![0];
+  await commands.execute({
+    type: "design.direction.decide",
+    payload: { reviewId: htmlReview.id, directionId: htmlOption.id, decision: "keep" },
+  } as any);
+  reviewOf(
+    await gate(commands, htmlReview.id, "g2", htmlDirections.id, {
+      directionId: htmlOption.id,
+    }),
+  );
+  const staticSpec = await runDesignStage(
+    db,
+    { reviewId: htmlReview.id, stage: "spec", prototype: true },
+    {
+      artifact: {
+        kind: "spec",
+        format: "html",
+        title: "Static picture",
+        body: "<!doctype html><html><body><p>A static proposal.</p></body></html>",
+        annotations: [{ id: "A1", target: "Screen", note: "A screen." }],
+        impact: { reuse: [], change: ["The checkout flow"], add: [] },
+      },
+    },
+  );
+  assert.equal(staticSpec.ok, true, staticSpec.error);
+  view = await loadDesignReviewView(db, htmlReview.id);
+  assert.equal(view?.session.prototype.state, "unavailable");
+  assert.match(view?.session.prototype.reason ?? "", /no clickable controls/i);
+  assert.equal(view?.session.prototype.clickable, false);
+
+  // A prototype whose recorded source direction no longer resolves is broken,
+  // not a working link.
+  await db.rows(
+    `insert into design_versions (id, review_id, stage, version, artifact, mode, harness, harness_reason, status)
+     values ('dver_broken', $1, 'spec', 2, $2::jsonb, 'html-prototype', 'claude', 'test', 'draft')`,
+    [
+      htmlReview.id,
+      JSON.stringify({
+        kind: "spec",
+        format: "html",
+        title: "Broken link",
+        body: "<!doctype html><html><body><button>Continue</button></body></html>",
+        prototype: {
+          prototype: true,
+          label: "Prototype",
+          directionId: htmlOption.id,
+          directionName: htmlOption.name,
+          sourceVersionId: "dver_missing",
+          sourceVersion: 9,
+          iteration: 9,
+        },
+      }),
+    ],
+  );
+  view = await loadDesignReviewView(db, htmlReview.id);
+  assert.equal(view?.session.prototype.state, "broken");
+  assert.match(view?.session.prototype.reason ?? "", /not linked/i);
+  assert.equal(view?.session.prototype.clickable, false);
+});

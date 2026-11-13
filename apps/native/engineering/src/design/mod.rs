@@ -11,6 +11,7 @@
 mod canvas;
 mod new_design;
 mod preview;
+mod session;
 mod widgets;
 
 use crate::screen::{self, header, list_column, list_note, ScreenEvent};
@@ -41,6 +42,7 @@ use gpui::{
     Window,
 };
 use new_design::{NewDesignDialog, NewDesignEvent};
+use session::NextRequestDialog;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -171,6 +173,9 @@ pub struct DesignScreen {
     query: Entity<TextInput>,
     query_text: String,
     new_design: Option<(Entity<NewDesignDialog>, Subscription)>,
+    request: Option<(Entity<NextRequestDialog>, Subscription)>,
+    /// The direction id a keep/discard write is in flight for.
+    selection_pending: Option<String>,
     _query: Subscription,
     viewer: Option<preview::Viewer>,
     gallery: bool,
@@ -223,6 +228,8 @@ impl DesignScreen {
             query,
             query_text: String::new(),
             new_design: None,
+            request: None,
+            selection_pending: None,
             _query: typed,
             viewer: None,
             gallery: false,
@@ -673,6 +680,7 @@ impl DesignScreen {
                 vec![screen::open_in_web(cx)],
                 Some(div().mb(px(-12.)).child(tabs).into_any_element()),
             ))
+            .child(self.render_session(open.review.as_ref(), cx))
             .when_some(self.pick_error.clone(), |el, error| {
                 el.child(div().px(px(20.)).pt(px(8.)).child(Banner::error(error)))
             })
@@ -694,6 +702,7 @@ impl Render for DesignScreen {
             .child(list_column(self.render_tools(cx), self.render_list(cx)))
             .child(self.render_detail(cx))
             .children(self.new_design.as_ref().map(|(dialog, _)| dialog.clone()))
+            .children(self.request.as_ref().map(|(dialog, _)| dialog.clone()))
             .children(overlays)
     }
 }

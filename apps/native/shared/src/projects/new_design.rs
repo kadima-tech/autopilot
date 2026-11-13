@@ -8,7 +8,7 @@ use crate::design::ProjectTask;
 use serde_json::{json, Value};
 
 pub const TITLE: &str = "New design";
-pub const INTRO: &str = "Start with the idea. Your design agent will work out the brief with you, draw four visual designs, and hand the one you pick to engineering.";
+pub const INTRO: &str = "Start with the idea. Your design agent will work out the brief with you, draw the number of visual designs you ask for, and hand the direction you choose to engineering.";
 pub const TITLE_PLACEHOLDER: &str = "A clearer checkout experience";
 pub const OBJECTIVE_LABEL: &str = "What would you like to design?";
 pub const OBJECTIVE_PLACEHOLDER: &str =
@@ -22,8 +22,18 @@ pub const LANDING_HINT: &str = "You’ll land in the Design studio. Use Start di
 pub const REQUIRED: &str = "Choose a project and give the design a title.";
 pub const FAILED: &str = "Could not create the design.";
 pub const SUBMIT: &str = "Create design";
+pub const COUNT_LABEL: &str = "Designs in the first pass";
+pub const COUNT_HINT: &str = "One or more directions. Four is the default recommendation, not a rule; you can change the count before the next iteration without restarting the session. The requested and produced counts stay visible.";
+pub const DEFAULT_COUNT: i64 = 4;
+
+/// The count choices shared by the New design and Next request dialogs.
+pub fn count_choices() -> Vec<String> {
+    (1..=8)
+        .map(|count| format!("{count} direction{}", if count == 1 { "" } else { "s" }))
+        .collect()
+}
 pub const EMPTY_TITLE: &str = "Give the idea room to take shape.";
-pub const EMPTY_BODY: &str = "Talk the brief through with the design agent, then compare four visual designs in the canvas beside it. Picking one hands it to engineering.";
+pub const EMPTY_BODY: &str = "Talk the brief through with the design agent, compare the directions you asked for in the canvas, then keep one and build its clickable prototype.";
 pub const EMPTY_ACTION: &str = "Create a design";
 
 /// The project tab's project, or the first project under All Work.
@@ -50,6 +60,7 @@ pub fn payload(
     objective: &str,
     route: &str,
     screens_text: &str,
+    count: i64,
 ) -> Result<Value, &'static str> {
     if title.trim().is_empty() || project_id.is_empty() {
         return Err(REQUIRED);
@@ -60,6 +71,7 @@ pub fn payload(
         "objective": objective,
         "needsDesign": true,
         "designMode": "html-prototype",
+        "designCount": count.clamp(1, 8),
     });
     let list = screens(screens_text);
     if !route.trim().is_empty() || !list.is_empty() {
@@ -108,16 +120,17 @@ mod tests {
 
     #[test]
     fn payload_matches_the_web() {
-        assert_eq!(payload("p1", "  ", "", "", ""), Err(REQUIRED));
-        assert_eq!(payload("", "Checkout", "", "", ""), Err(REQUIRED));
+        assert_eq!(payload("p1", "  ", "", "", "", DEFAULT_COUNT), Err(REQUIRED));
+        assert_eq!(payload("", "Checkout", "", "", "", DEFAULT_COUNT), Err(REQUIRED));
         assert_eq!(
-            payload("p1", " Checkout ", "Rough notes\n", "", "").unwrap(),
+            payload("p1", " Checkout ", "Rough notes\n", "", "", 2).unwrap(),
             json!({
                 "projectId": "p1",
                 "title": "Checkout",
                 "objective": "Rough notes\n",
                 "needsDesign": true,
                 "designMode": "html-prototype",
+                "designCount": 2,
             })
         );
         let with_context = payload(
@@ -126,6 +139,7 @@ mod tests {
             "",
             " /cart ",
             "Cart -> /cart, Pay -> /pay\n\nDone",
+            DEFAULT_COUNT,
         )
         .unwrap();
         assert_eq!(

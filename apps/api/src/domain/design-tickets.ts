@@ -1,6 +1,8 @@
 import {
   DEFAULT_DESIGN_PACK_ID,
+  DESIGN_DEFAULT_COUNT,
   DESIGN_MODE_DEFINITIONS,
+  normalizeDesignCount,
   designSkillPack,
   type DesignContext,
   type DesignIntent,
@@ -194,6 +196,8 @@ export interface EnsureDesignTicketInput {
   intent?: DesignIntent;
   mode?: DesignOutputMode;
   packId?: string | null;
+  /** Breadth of the first directions iteration; four when omitted. */
+  count?: number;
   context?: Partial<DesignContext> | null;
 }
 
@@ -247,6 +251,10 @@ export async function ensureDesignTicket(
   const context = input.context
     ? normalizeDesignContext(input.context)
     : normalizeDesignContext(existingReview?.context);
+  const count = normalizeDesignCount(
+    input.count ?? existingReview?.design_count,
+    DESIGN_DEFAULT_COUNT,
+  );
   const brief =
     input.brief?.trim() ||
     (input.context != null || !existingReview
@@ -288,7 +296,7 @@ export async function ensureDesignTicket(
           await tx.rows(
             `update design_reviews
                 set design_for_task_id = $2, intent = $3, context = $4::jsonb, mode = $5, pack_id = $6,
-                    brief = $7, updated_at = now()
+                    brief = $7, design_count = $8, updated_at = now()
               where id = $1`,
             [
               String(existingReview.id),
@@ -298,13 +306,14 @@ export async function ensureDesignTicket(
               mode,
               packId,
               brief,
+              count,
             ],
           );
         } else {
           await tx.rows(
             `insert into design_reviews
-               (id, project_id, project_task_id, design_for_task_id, intent, context, title, brief, mode, pack_id, status, stage)
-             values ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,'in_progress','brief')`,
+               (id, project_id, project_task_id, design_for_task_id, intent, context, title, brief, mode, pack_id, design_count, status, stage)
+             values ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,'in_progress','brief')`,
             [
               newId("dreview"),
               String(feature.project_id),
@@ -316,6 +325,7 @@ export async function ensureDesignTicket(
               brief,
               mode,
               packId,
+              count,
             ],
           );
         }
@@ -349,8 +359,8 @@ export async function ensureDesignTicket(
     );
     await tx.rows(
       `insert into design_reviews
-         (id, project_id, project_task_id, design_for_task_id, intent, context, title, brief, mode, pack_id, status, stage)
-       values ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,'in_progress','brief')`,
+         (id, project_id, project_task_id, design_for_task_id, intent, context, title, brief, mode, pack_id, design_count, status, stage)
+       values ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,'in_progress','brief')`,
       [
         reviewId,
         String(feature.project_id),
@@ -362,6 +372,7 @@ export async function ensureDesignTicket(
         brief,
         mode,
         packId,
+        count,
       ],
     );
     await tx.rows(`update project_tasks set needs_design = true, updated_at = now() where id = $1`, [

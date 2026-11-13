@@ -88,10 +88,13 @@ import {
   type GithubIssueRef,
 } from "./github";
 import {
+  decideDesignDirection,
   decideDesignGate,
   pickDesignOption,
+  runDesignPrototype,
   runDesignStage,
   sendDesignMessage,
+  setDesignCount,
   startDesignReview,
   startDesignTicket,
 } from "./design-review";
@@ -564,6 +567,29 @@ export class CommandService {
             this.projectsChanged();
           }
           return { ok: true, result: { review: run.review, version: run.version } };
+        }
+        case "design.count.set": {
+          const changed = await setDesignCount(this.db, input.payload);
+          if (!changed.ok) return { ok: false, error: changed.error };
+          return { ok: true, result: { review: changed.review } };
+        }
+        case "design.direction.decide": {
+          const decided = await decideDesignDirection(this.db, input.payload, actorId);
+          if (!decided.ok) return { ok: false, error: decided.error };
+          return { ok: true, result: { review: decided.review } };
+        }
+        case "design.prototype.run": {
+          const prototyped = await runDesignPrototype(
+            this.db,
+            input.payload,
+            this.designStageExecution(),
+          );
+          if (!prototyped.ok) return { ok: false, error: prototyped.error };
+          if (prototyped.contactedBoard) {
+            this.boardChanged();
+            this.projectsChanged();
+          }
+          return { ok: true, result: { review: prototyped.review, version: prototyped.version } };
         }
         case "design.message.send": {
           if (this.chat) {
@@ -3389,6 +3415,7 @@ export class CommandService {
         intent: payload.designIntent,
         mode: payload.designMode,
         packId: payload.designPackId,
+        count: payload.designCount,
         context: payload.designContext ?? null,
       });
       if (!ensured.ok) {

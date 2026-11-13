@@ -9,6 +9,7 @@ import {
   type DesignIntent,
   type DesignOutputMode,
   type DesignProposalImpact,
+  type DesignPrototypeLink,
   type DesignSkillPack,
   type DesignStage,
   type DesignVersionView,
@@ -36,6 +37,10 @@ export interface DesignStageContext {
   chosenDirection: DesignDirectionVariant | null;
   notes: string;
   grounding: DesignGrounding;
+  /** Requested breadth of this directions iteration. */
+  designCount?: number;
+  /** True only for an explicit prototype run, which forces a clickable document. */
+  prototype?: boolean;
 }
 
 const HEADING = /^#{1,6}\s+(.+?)\s*$/;
@@ -386,7 +391,7 @@ function critiqueArtifact(context: DesignStageContext): DesignArtifact {
   };
 }
 
-function directionVariantsBase(context: DesignStageContext): DesignDirectionVariant[] {
+function baseDirectionVariants(context: DesignStageContext): DesignDirectionVariant[] {
   const title = context.review.title.replace(/^Design:\s*/, "");
   if (context.pack?.id === "design-shotgun") {
     return [
@@ -476,6 +481,61 @@ function directionVariantsBase(context: DesignStageContext): DesignDirectionVari
   ];
 }
 
+/**
+ * Breadth is a per-iteration choice. The built-in set has four strong
+ * structures; the extras keep a request for five to eight materially different
+ * rather than repeating the first four.
+ */
+function directionVariantsBase(context: DesignStageContext): DesignDirectionVariant[] {
+  const base = baseDirectionVariants(context);
+  const title = context.review.title.replace(/^Design:\s*/, "");
+  const requested = Math.max(1, Math.min(8, Math.trunc(context.designCount ?? 4)));
+  const extras: DesignDirectionVariant[] = [
+    {
+      id: "direction-compact",
+      name: "Compact decision sheet",
+      summary: `Reduce ${title} to one dense sheet: the decision, the evidence and the consequence, with secondary detail folded away.`,
+      tradeoffs: [
+        "Fastest to scan when every reviewer already knows the context.",
+        "Easy to hide a consequence that a newcomer needed to see.",
+      ],
+      bestFor: "A narrow decision with an expert reviewer.",
+    },
+    {
+      id: "direction-side-panel",
+      name: "In-place side panel",
+      summary: `Keep ${title} in the surface it affects and slide the review into a side panel that preserves the work underneath.`,
+      tradeoffs: [
+        "The reviewer can compare the proposal with the real screen.",
+        "Narrow windows force the panel and the page to compete for space.",
+      ],
+      bestFor: "Changes that are easier to judge next to the live surface.",
+    },
+    {
+      id: "direction-progressive",
+      name: "Progressive disclosure",
+      summary: `Start ${title} with the one decision and reveal evidence, history and alternatives only when the reviewer asks for them.`,
+      tradeoffs: [
+        "Keeps the first screen honest about what must be decided.",
+        "A reviewer who needs the evidence must know it exists.",
+      ],
+      bestFor: "Reviews with one consequential choice and a lot of supporting detail.",
+    },
+    {
+      id: "direction-role-based",
+      name: "Role-based review path",
+      summary: `Give ${title} a short path for the decision owner and a deeper evidence path for the reviewer who signs off.`,
+      tradeoffs: [
+        "Matches how approval and evidence work in practice.",
+        "Two paths can drift unless they share one artifact record.",
+      ],
+      bestFor: "Reviews where the approver and the author are different people.",
+    },
+  ];
+  const pool = [...base, ...extras];
+  return pool.slice(0, requested);
+}
+
 function directionVariants(context: DesignStageContext): DesignDirectionVariant[] {
   return directionVariantsBase(context).map((direction) => ({
     ...direction,
@@ -561,7 +621,7 @@ function directionsArtifact(context: DesignStageContext): DesignArtifact {
     "",
     reviewPrefix(context),
     "",
-    "## Four design options",
+    `## ${directions.length} design option${directions.length === 1 ? "" : "s"}`,
     "",
     ...directions.flatMap((direction, index) => [
       `### ${index + 1}. ${direction.name}`,
@@ -584,7 +644,7 @@ function directionsArtifact(context: DesignStageContext): DesignArtifact {
     "",
     "## Checklist",
     "",
-    "- [ ] The four designs differ in structure or workflow, not only styling.",
+    `- [ ] The ${directions.length} design${directions.length === 1 ? "" : "s"} differ in structure or workflow, not only styling.`,
     "- [ ] Each design names a real tradeoff.",
     "- [ ] The recommended design is testable in v1.",
     "- [ ] Picking one design hands it to engineering.",
@@ -605,6 +665,8 @@ function directionsArtifact(context: DesignStageContext): DesignArtifact {
       generator: "builtin-v1",
       packId: context.pack?.id ?? null,
       variantCount: directions.length,
+      requestedCount: context.designCount ?? directions.length,
+      producedCount: directions.length,
     },
   };
 }
@@ -866,12 +928,34 @@ function specArtifact(context: DesignStageContext): DesignArtifact {
     .reverse()
     .find((version) => version.stage === "directions" && version.artifact.options?.length)
     ?.artifact.options?.find((option) => option.id === direction.id);
+  // An explicit prototype run always builds a click-through document. A static
+  // option preview may be the visual reference for the direction, but only the
+  // prototype document may be presented as interactive.
   const body =
-    format === "html" && selectedOption?.html
+    format === "html" && !context.prototype && selectedOption?.html
       ? selectedOption.html
       : format === "html"
         ? prototypeHtml(context, direction)
         : specMarkdown(context, direction);
+  const source = [...context.priorVersions]
+    .reverse()
+    .find(
+      (version) =>
+        version.stage === "directions" &&
+        version.artifact.directions?.some((entry) => entry.id === direction.id),
+    );
+  const prototype: DesignPrototypeLink | undefined =
+    format === "html" && source
+      ? {
+          prototype: true,
+          label: "Prototype",
+          directionId: direction.id,
+          directionName: direction.name,
+          sourceVersionId: source.id,
+          sourceVersion: source.version,
+          iteration: source.version,
+        }
+      : undefined;
   return {
     kind: "spec",
     format,
@@ -881,16 +965,20 @@ function specArtifact(context: DesignStageContext): DesignArtifact {
         : `Annotated spec — ${context.review.title}`,
     body,
     impact: selectedOption?.impact ?? direction.impact ?? directionImpact(context, direction),
-    annotations: selectedOption?.annotations?.length
-      ? selectedOption.annotations
-      : specAnnotations(context, direction),
+    annotations:
+      context.prototype || !selectedOption?.annotations?.length
+        ? specAnnotations(context, direction)
+        : selectedOption.annotations,
+    ...(prototype ? { prototype } : {}),
     meta: {
       generator: "builtin-v1",
       packId: context.pack?.id ?? null,
       directionId: direction.id,
       directionName: direction.name,
-      optionId: selectedOption?.id ?? null,
+      optionId: context.prototype ? null : selectedOption?.id ?? null,
       mode: context.review.mode,
+      prototype: Boolean(context.prototype),
+      iteration: source?.version ?? null,
     },
   };
 }

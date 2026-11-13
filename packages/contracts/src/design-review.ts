@@ -67,6 +67,117 @@ export const DESIGN_INTENT_LABELS: Record<DesignIntent, string> = {
   iteration: "Iteration",
 };
 
+/**
+ * How many directions one iteration asks for.
+ *
+ * Four is the default, not a rule. The count is chosen per iteration and can
+ * change between iterations without starting a new review. The upper bound is
+ * deliberately small: this is a comparison set for a human decision, not a
+ * generation farm, and the artifact schema caps options at twelve.
+ */
+export const DESIGN_DEFAULT_COUNT = 4;
+export const DESIGN_MIN_COUNT = 1;
+export const DESIGN_MAX_COUNT = 8;
+
+export function normalizeDesignCount(value: unknown, fallback = DESIGN_DEFAULT_COUNT): number {
+  const parsed = typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(DESIGN_MAX_COUNT, Math.max(DESIGN_MIN_COUNT, Math.trunc(parsed)));
+}
+
+export function isValidDesignCount(value: unknown): boolean {
+  const parsed = typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10);
+  return Number.isInteger(parsed) && parsed >= DESIGN_MIN_COUNT && parsed <= DESIGN_MAX_COUNT;
+}
+
+/**
+ * The three-stage funnel a design session moves through.
+ *
+ * This is a session-level view over the fixed five-stage review record. It
+ * never replaces `DesignStage`: Brief/Critique/Directions/Spec/Handoff remain
+ * the immutable record and the gate order. Explore produces an iteration's
+ * directions, Select records which of them are kept, and Prototype turns one
+ * kept direction into a clickable artifact for review.
+ */
+export const DesignSessionStage = z.enum(["explore", "select", "prototype"]);
+export type DesignSessionStage = z.infer<typeof DesignSessionStage>;
+
+export const DESIGN_SESSION_STAGES: DesignSessionStage[] = ["explore", "select", "prototype"];
+
+export const DESIGN_SESSION_STAGE_LABELS: Record<DesignSessionStage, string> = {
+  explore: "Explore",
+  select: "Select",
+  prototype: "Prototype",
+};
+
+/** An explicit carry-forward decision. It is not a gate approval. */
+export const DesignDirectionDecision = z.enum(["keep", "discard"]);
+export type DesignDirectionDecision = z.infer<typeof DesignDirectionDecision>;
+
+export interface DesignDirectionSelectionView {
+  directionId: string;
+  directionName: string;
+  decision: DesignDirectionDecision;
+  note: string;
+  /** The directions version this decision belongs to. */
+  versionId: string;
+  version: number;
+  decidedAt: string;
+}
+
+/** The prototype link recorded on a spec artifact. */
+export interface DesignPrototypeLink {
+  /** Always true: this artifact is a review prototype, not shipped behaviour. */
+  prototype: true;
+  label: "Prototype";
+  directionId: string;
+  directionName: string;
+  /** The directions version the source direction came from. */
+  sourceVersionId: string;
+  sourceVersion: number;
+  /** Same as `sourceVersion`; named for the review surface. */
+  iteration: number;
+}
+
+export type DesignPrototypeState = "none" | "available" | "unavailable" | "broken";
+
+/**
+ * What the review surface can honestly say about a clickable prototype.
+ *
+ * `unavailable` covers a mode or artifact that cannot be interactive (for
+ * example a Markdown spec). `broken` covers an HTML artifact whose recorded
+ * source direction/version no longer resolves, so a link must not be shown as
+ * working. Neither is ever presented as `available`.
+ */
+export interface DesignPrototypeView {
+  state: DesignPrototypeState;
+  label: string;
+  versionId: string | null;
+  version: number | null;
+  title: string | null;
+  format: "html" | "markdown" | null;
+  clickable: boolean;
+  directionId: string | null;
+  directionName: string | null;
+  sourceVersionId: string | null;
+  sourceVersion: number | null;
+  iteration: number | null;
+  reason: string | null;
+}
+
+/** The session funnel and requested/produced counts shown above the tabs. */
+export interface DesignSessionView {
+  stage: DesignSessionStage;
+  requestedCount: number;
+  producedCount: number;
+  /** The latest directions version, which is the current iteration. */
+  iteration: number;
+  selections: DesignDirectionSelectionView[];
+  /** Directions kept in the latest iteration; what carries into the next stage. */
+  carriedForward: DesignDirectionSelectionView[];
+  prototype: DesignPrototypeView;
+}
+
 /** Facts about the surface an iteration is improving. */
 export interface DesignContext {
   /** Current route or path, e.g. "/settings/billing". */
@@ -347,6 +458,8 @@ export interface DesignArtifact {
   grounding?: DesignGrounding;
   /** The artifact's current-state section, derived from `grounding`. */
   currentState?: DesignCurrentState;
+  /** Set on a spec artifact that is a clickable prototype for a direction. */
+  prototype?: DesignPrototypeLink;
   meta?: Record<string, unknown>;
 }
 
@@ -423,6 +536,9 @@ export interface DesignReviewSummary {
   packName: string | null;
   status: DesignReviewStatus;
   stage: DesignStage;
+  /** The requested directions count for the next/current iteration. */
+  designCount: number;
+  session: DesignSessionView;
   awaitingGate: DesignGate | null;
   pinnedSpecVersionId: string | null;
   handoffProjectTaskId: string | null;
@@ -495,8 +611,11 @@ export interface DesignSkillPack {
   modes: DesignOutputMode[];
   needs: DesignHarnessNeed[];
   prompts: Partial<Record<DesignStage, string>>;
-  /** Structural alternatives required by this methodology; the base contract requires two. */
-  minimumDirections?: number;
+  /**
+   * Preferred breadth when the caller has not asked for a count. It is never a
+   * hard minimum: the session's requested count wins so one direction is valid.
+   */
+  defaultDirections?: number;
   reference: string | null;
 }
 
@@ -536,10 +655,10 @@ Be adversarial about the idea, never about the person. Do not invent requirement
   },
   {
     id: "design-shotgun",
-    minimumDirections: 4,
+    defaultDirections: 4,
     name: "Design Shotgun",
     summary:
-      "Generate four materially different directions with visual previews, compare them against the same criteria, then feed the comparison into the critique. Covers Directions and Critique; other stages use the built-in prompts.",
+      "Generate the requested number of materially different directions with visual previews, compare them against the same criteria, then feed the comparison into the critique. Covers Directions and Critique; other stages use the built-in prompts.",
     source: "reference",
     stages: ["directions", "critique"],
     modes: ["annotated-spec", "html-prototype"],
@@ -547,7 +666,7 @@ Be adversarial about the idea, never about the person. Do not invent requirement
     prompts: {
       directions: `You are running the Directions stage with the Design Shotgun reference pack.
 
-Produce exactly four directions that differ in structure, not cosmetics:
+Produce the number of directions the request asks for (four unless the request says otherwise) that differ in structure, not cosmetics. If the request asks for fewer than four, keep the structural contrast between the ones you keep:
 - one that fits the existing surface with the fewest new concepts;
 - one that changes the interaction model;
 - one that changes who does the work or when the decision is made.
@@ -591,9 +710,9 @@ export const DEFAULT_DESIGN_PACK_ID = "discovery-shotgun";
 export const DESIGN_SKILL_PACKS: DesignSkillPack[] = [
   {
     id: DEFAULT_DESIGN_PACK_ID,
-    minimumDirections: 4,
+    defaultDirections: DESIGN_DEFAULT_COUNT,
     name: "Elephant–Goldfish + Design Shotgun",
-    summary: "Frame the whole problem, challenge assumptions with fresh eyes, then produce four materially different visual designs and hand the chosen one to engineering.",
+    summary: "Frame the whole problem, challenge assumptions with fresh eyes, then produce the requested number of materially different visual designs and hand the chosen one to engineering.",
     source: "reference",
     stages: ["brief", "critique", "directions", "spec"],
     modes: ["annotated-spec", "html-prototype"],
@@ -603,7 +722,7 @@ export const DESIGN_SKILL_PACKS: DesignSkillPack[] = [
       critique: REFERENCE_DESIGN_SKILL_PACKS[0]!.prompts.critique!,
       directions: `${REFERENCE_DESIGN_SKILL_PACKS[1]!.prompts.directions!}
 
-Return exactly four materially different design options, not three textual sketches. Each direction must also include an options entry with the same id, a name, a one-sentence summary and a self-contained HTML preview in the html field. The four previews must differ in layout and interaction model, not just colour. State the user question each option answers and any open question you could not settle yourself.`,
+Return the requested number of materially different design options, not that many textual sketches. Each direction must also include an options entry with the same id, a name, a one-sentence summary and a self-contained HTML preview in the html field. The previews must differ in layout and interaction model, not just colour. State the user question each option answers and any open question you could not settle yourself.`,
       spec: "Formalize the G2-selected design option as the implementation spec. Carry forward the Elephant–Goldfish constraints and critique, the Design Shotgun comparison, and the user's feedback. Include layout, interaction, all states, accessibility, acceptance criteria and explicit changes vs stays for iterations. Produce a self-contained prototype when the output mode is html-prototype.",
     },
     reference: null,
@@ -728,6 +847,15 @@ export const DesignArtifactSchema = z.object({
   }).optional(),
   grounding: DesignGroundingSchema.optional(),
   currentState: DesignCurrentStateSchema.optional(),
+  prototype: z.object({
+    prototype: z.literal(true),
+    label: z.literal("Prototype"),
+    directionId: z.string().min(1).max(100),
+    directionName: z.string().min(1).max(300),
+    sourceVersionId: z.string().min(1).max(200),
+    sourceVersion: z.number().int().positive(),
+    iteration: z.number().int().positive(),
+  }).optional(),
   meta: z.record(z.string(), z.unknown()).optional(),
 });
 
@@ -756,7 +884,7 @@ Produce the fixed Critique artifact: an adversarial read of the approved brief. 
 Mark each finding blocker / follow-up / answered-by-brief.${DESIGN_GROUNDING_PROMPT}`,
   directions: `Run the Directions stage.
 
-Produce exactly four materially different design options for the brief you have already discussed. Each direction names its premise, tradeoffs and best-fit situation. Each option must include a self-contained HTML preview in the html field so the reviewer can see the design rather than read about it. Finish with a comparison and a recommendation. The reviewer picks one option, which hands it to engineering.${DESIGN_GROUNDING_PROMPT}`,
+Produce exactly the number of design directions this request asks for (the requested count is recorded in the request; four when it does not name one). One is valid when it is the honest breadth for the decision. Each direction names its premise, tradeoffs and best-fit situation. Each option must include a self-contained HTML preview in the html field so the reviewer can see the design rather than read about it. Finish with a comparison and a recommendation. The reviewer keeps or discards directions, then picks one at G2.${DESIGN_GROUNDING_PROMPT}`,
   spec: `Run the Spec stage.
 
 Produce the fixed Spec artifact for the design option the reviewer picked, in the review's chosen output mode. Prefer the selected option's own HTML as the spec body when the output mode is html-prototype. Include the layout/flow, states (empty, loading, error, long content), accessibility and keyboard behaviour, data/API changes, non-goals, and testable acceptance criteria.

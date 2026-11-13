@@ -1109,6 +1109,8 @@ export const CommandPayloads = {
     designIntent: DesignIntent.optional(),
     designMode: DesignOutputMode.optional(),
     designPackId: z.string().trim().min(1).optional(),
+    /** Breadth of the first directions iteration; four when omitted. */
+    designCount: z.number().int().min(1).max(8).optional(),
     /** Facts used to pre-fill an iteration brief. */
     designContext: z
       .object({
@@ -1357,6 +1359,8 @@ export const CommandPayloads = {
     intent: DesignIntent.default("new_feature"),
     /** Omitted means the built-in stage prompts. */
     packId: z.string().trim().min(1).optional(),
+    /** Breadth of the first directions iteration; four when omitted. */
+    designCount: z.number().int().min(1).max(8).optional(),
   }),
   /**
    * Run (or re-run) one fixed-artifact stage.
@@ -1364,12 +1368,54 @@ export const CommandPayloads = {
    * `harness` is a per-run override and must be one of the qualified
    * harnesses for the review's mode and pack. The result records the chosen
    * harness and the reason, so the decision is auditable.
+   *
+   * `count` sets the directions breadth for this run (and for later runs until
+   * changed). It is ignored by other stages.
    */
   "design.stage.run": z.object({
     reviewId: Id,
     stage: DesignStage,
     harness: z.string().trim().min(1).optional(),
     /** Model for this stage; the harness default is used when omitted. */
+    model: z.string().trim().max(200).optional(),
+    notes: z.string().max(20000).default(""),
+    count: z.number().int().min(1).max(8).optional(),
+  }),
+  /**
+   * Change how many directions the next directions iteration should produce.
+   *
+   * This edits only unstarted work: it never rewrites an earlier set, and it
+   * refuses while a stage is running or after the review is handed off.
+   */
+  "design.count.set": z.object({
+    reviewId: Id,
+    count: z.number().int().min(1).max(8),
+  }),
+  /**
+   * Keep or discard one direction in the latest directions iteration.
+   *
+   * This is a carry-forward decision, not a gate. It is refused once G2 has
+   * chosen a direction so reviewed sessions cannot be rewritten.
+   */
+  "design.direction.decide": z.object({
+    reviewId: Id,
+    directionId: z.string().trim().min(1),
+    decision: z.enum(["keep", "discard"]),
+    /** Defaults to the latest directions version. */
+    versionId: Id.optional(),
+    note: z.string().max(2000).default(""),
+  }),
+  /**
+   * Turn a kept direction into a clickable prototype for review.
+   *
+   * Records G2 for the direction if it is still pending, then runs the Spec
+   * stage in HTML prototype mode. It does not approve G3 or hand off: the
+   * human still reviews the prototype and pins it through the normal gate.
+   */
+  "design.prototype.run": z.object({
+    reviewId: Id,
+    directionId: z.string().trim().min(1),
+    harness: z.string().trim().min(1).optional(),
     model: z.string().trim().max(200).optional(),
     notes: z.string().max(20000).default(""),
   }),
