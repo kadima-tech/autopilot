@@ -996,6 +996,11 @@ export const CommandPayloads = {
     note: z.string().optional(),
     /** Also allow matching tool calls in this project from now on. */
     remember: z.boolean().optional(),
+    /**
+     * Approve this tool call and switch the project to auto-approve: every
+     * later tool call, and every one already waiting, is allowed.
+     */
+    autoApprove: z.boolean().optional(),
   }),
   "workstream.integrate": z.object({ workstreamId: Id }),
   /** Mark a draft pull/merge request ready for review. */

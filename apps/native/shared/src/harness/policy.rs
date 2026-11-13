@@ -14,7 +14,13 @@ pub struct HarnessPolicy {
     pub models: BTreeMap<String, String>,
     /// Routing is on unless the project explicitly turned it off.
     pub auto_route_models: bool,
+    /// Every tool call is allowed without asking. Off unless explicitly on;
+    /// port of `projectAutoApprovesTools` in `packages/contracts`.
+    pub auto_approve_tools: bool,
 }
+
+/// `AUTO_APPROVE_TOOLS_KEY` in `packages/contracts/src/tool-approval.ts`.
+pub const AUTO_APPROVE_TOOLS_KEY: &str = "autoApproveTools";
 
 impl Default for HarnessPolicy {
     fn default() -> Self {
@@ -24,6 +30,7 @@ impl Default for HarnessPolicy {
             accounts: BTreeMap::new(),
             models: BTreeMap::new(),
             auto_route_models: true,
+            auto_approve_tools: false,
         }
     }
 }
@@ -74,6 +81,8 @@ impl HarnessPolicy {
             accounts: string_map(pick(&["harnessAccounts", "accounts"])),
             models: string_map(pick(&["harnessModels", "models"])),
             auto_route_models,
+            auto_approve_tools: configuration.get(AUTO_APPROVE_TOOLS_KEY)
+                == Some(&Value::Bool(true)),
         }
     }
 

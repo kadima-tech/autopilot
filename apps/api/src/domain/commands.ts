@@ -12,12 +12,14 @@ import {
   MAX_PROJECT_NOTE_BODY,
   MAX_PROJECT_NOTE_TITLE,
   MAX_RUN_IMAGES,
+  AUTO_APPROVE_TOOLS_KEY,
   DEFAULT_TOOL_APPROVAL_RULES,
   PlanningSettingsSchema,
   changeRequestNumber,
   changeRequestReadiness,
   emptyHarnessModelCatalog,
   projectHarnessAccount,
+  projectAutoApprovesTools,
   projectHarnessPolicy,
   refinementTicketObjective,
   routingSampleFromTask,
@@ -382,6 +384,7 @@ export class CommandService {
             input.payload.note,
             actorId,
             input.payload.remember === true,
+            input.payload.autoApprove === true,
           );
         case "workstream.integrate":
           return await this.integrate(input.payload.workstreamId, actorId);
@@ -398,7 +401,7 @@ export class CommandService {
         case "project.create":
           return await this.createProject(input.payload);
         case "project.update":
-          return await this.updateProject(input.payload);
+          return await this.updateProject(input.payload, actorId);
         case "project.addRepository":
           return await this.addRepository(input.payload);
         case "project.assignRepository":
@@ -715,8 +718,8 @@ export class CommandService {
   /**
    * A harness asks whether it may run a tool call (a shell command, a fetch).
    *
-   * Calls covered by the default rules or the project's "always allow" rules
-   * are allowed at once. Anything else becomes a `tool` approval the user
+   * Calls covered by the default rules or the project's "always allow" rules,
+   * and every call in a project that auto-approves, are allowed at once. Anything else becomes a `tool` approval the user
    * decides in the app; the harness hook polls `toolApprovalStatus` meanwhile.
    */
   async requestToolApproval(input: {
@@ -736,6 +739,10 @@ export class CommandService {
         : {};
     const subject = toolApprovalSubject(tool, toolInput);
 
+    const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [String(ws.project_id)]);
+    if (projectAutoApprovesTools(parseJson(project?.configuration))) {
+      return { ok: true, result: { decision: "allow" satisfies ToolApprovalDecision } };
+    }
     const remembered = await this.db.rows<{ rule: string }>(
       `select rule from tool_approval_rules where project_id = $1`,
       [String(ws.project_id)],
@@ -2045,10 +2052,24 @@ export class CommandService {
     note: string | undefined,
     actorId: string,
     remember = false,
+    autoApprove = false,
   ): Promise<CommandResult> {
     const approval = await this.db.one<Row>(`select * from approvals where id = $1`, [approvalId]);
     if (!approval) return { ok: false, error: "Unknown approval" };
     if (approval.status !== "pending") return { ok: false, error: "Approval already resolved" };
+
+    if (autoApprove) {
+      if (decision !== "approved" || approval.action !== "tool") {
+        return { ok: false, error: "Only an approved tool call can switch on auto-approve" };
+      }
+      const ws = await this.db.one<Row>(`select project_id from workstreams where id = $1`, [approval.workstream_id]);
+      if (!ws) return { ok: false, error: "Unknown workstream" };
+      const result = await this.resolveApproval(approvalId, decision, note, actorId);
+      if (!result.ok) return result;
+      await this.setProjectAutoApprove(String(ws.project_id));
+      await this.releasePendingToolApprovals(String(ws.project_id), actorId);
+      return result;
+    }
 
     if (approval.action === "tool") {
       const toolRun = await this.db.one<Row>(`select status from runs where id = $1`, [approval.run_id]);
@@ -2117,6 +2138,40 @@ export class CommandService {
 
     await this.store.append(approval.workstream_id, events, actorId);
     return { ok: true };
+  }
+
+  /** Switch a project's tool calls to auto-approve, keeping the rest of its configuration. */
+  private async setProjectAutoApprove(projectId: string): Promise<void> {
+    const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [projectId]);
+    if (!project) return;
+    const configuration = parseJson(project.configuration);
+    const next = {
+      ...(configuration && typeof configuration === "object" && !Array.isArray(configuration) ? configuration : {}),
+      [AUTO_APPROVE_TOOLS_KEY]: true,
+    };
+    await this.db.rows(`update projects set configuration = $2::jsonb, updated_at = now() where id = $1`, [
+      projectId,
+      JSON.stringify(next),
+    ]);
+    this.projectsChanged();
+  }
+
+  /**
+   * Approve every tool call still waiting in a project, once it auto-approves.
+   *
+   * Runs elsewhere in the project are blocked on the same kind of question; an
+   * approval whose run already ended is left for `resolveApproval` to refuse.
+   */
+  private async releasePendingToolApprovals(projectId: string, actorId: string): Promise<void> {
+    const pending = await this.db.rows<Row>(
+      `select a.id from approvals a join workstreams w on w.id = a.workstream_id
+        where w.project_id = $1 and a.action = 'tool' and a.status = 'pending'
+        order by a.requested_at`,
+      [projectId],
+    );
+    for (const row of pending) {
+      await this.resolveApproval(String(row.id), "approved", "auto-approved", actorId);
+    }
   }
 
   /**
@@ -2517,7 +2572,7 @@ export class CommandService {
   }
 
   /** Rename a project, change its description, or replace its configuration. */
-  private async updateProject(payload: CommandPayload<"project.update">): Promise<CommandResult> {
+  private async updateProject(payload: CommandPayload<"project.update">, actorId: string): Promise<CommandResult> {
     const project = await this.db.one<Row>(`select * from projects where id = $1`, [payload.projectId]);
     if (!project) return { ok: false, error: "Unknown project" };
 
@@ -2548,6 +2603,9 @@ export class CommandService {
       );
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+    if (projectAutoApprovesTools(configuration) && !projectAutoApprovesTools(parseJson(project.configuration))) {
+      await this.releasePendingToolApprovals(payload.projectId, actorId);
     }
 
     this.projectsChanged();
