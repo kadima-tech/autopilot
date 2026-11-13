@@ -157,6 +157,46 @@ test("an interrupted git lease commits and pushes its partial work with the canc
   assert.match(await git(cp.mirror, "log", "-1", "--format=%s", pushed), /^Interrupted: Add greeting/);
 });
 
+test("a retry after an interrupted attempt keeps the worktree's leftovers instead of resetting them away", async (t) => {
+  const cp = await controlPlane(t);
+  const start = await git(cp.mirror, "rev-parse", "refs/heads/ws/feature");
+  // The first attempt's worker lost the control plane: its work never left the worktree.
+  const first = await runLease(gitLease(cp.mirror, start, { adapter: "idle" }), cp.dataDir, async (ctx) => {
+    await writeFile(path.join(ctx.worktree, "half.txt"), "half done\n");
+    return { summary: "never reported" };
+  });
+  assert.equal(first.complete.headSha, start);
+  const worktree = path.join(cp.dataDir, "worktrees", "ws_1", "home");
+  assert.ok(existsSync(path.join(worktree, "half.txt")));
+
+  const retryLease = (runId: string, keep?: string) =>
+    gitLease(cp.mirror, start, {
+      runId,
+      leaseId: `lease_${runId}`,
+      adapter: "idle",
+      git: { ...gitLease(cp.mirror, start).git!, pushRef: `refs/autopilot/runs/${runId}`, token: `token-${runId}`, ...(keep ? { keep } : {}) },
+    });
+  let seenHalf = false;
+  const retry = await runLease(retryLease("run_2", "Interrupted: Add greeting"), cp.dataDir, async (ctx) => {
+    seenHalf = existsSync(path.join(ctx.worktree, "half.txt"));
+    return { summary: "continued" };
+  });
+  assert.equal(retry.complete.status, "completed", retry.complete.error);
+  assert.equal(seenHalf, true);
+  const pushed = await git(cp.mirror, "rev-parse", "refs/autopilot/runs/run_2");
+  assert.equal(retry.complete.headSha, pushed);
+  assert.equal(await git(cp.mirror, "rev-parse", `${pushed}^`), start);
+  assert.equal(await git(cp.mirror, "log", "-1", "--format=%s", pushed), "Interrupted: Add greeting");
+  assert.equal(await git(cp.mirror, "show", `${pushed}:half.txt`), "half done");
+
+  // Without `keep` (a cancelled or clean previous attempt) the lease head wins.
+  await writeFile(path.join(worktree, "stray.txt"), "discarded\n");
+  const fresh = await runLease(retryLease("run_3"), cp.dataDir, async () => ({ summary: "fresh" }));
+  assert.equal(fresh.complete.headSha, start);
+  assert.equal(existsSync(path.join(worktree, "stray.txt")), false);
+  assert.equal(existsSync(path.join(worktree, "half.txt")), false);
+});
+
 test("a git transport scratch turn runs in the worker's own directory with tool URLs on the worker's address", async (t) => {
   const cp = await controlPlane(t);
   const tools = { openChangeUrl: null, imageUrl: "", planningUrl: "http://127.0.0.1:3001/api/planning/tools", token: "tok" };

@@ -137,21 +137,48 @@ export async function prepareGitWorktree(
   await git(repoDir, "-c", `http.extraHeader=${authHeader(lease.token)}`, "fetch", "--quiet", "--no-tags", "origin", ...refspecs);
   await git(repoDir, "cat-file", "-e", `${lease.headSha}^{commit}`);
 
+  let start = lease.headSha;
   if (!(await isRepository(worktree))) {
     await rm(worktree, { recursive: true, force: true });
     await git(repoDir, "worktree", "prune");
     await mkdir(path.dirname(worktree), { recursive: true });
     await git(repoDir, "worktree", "add", "--quiet", "--force", "-B", lease.branch, worktree, lease.headSha);
   } else {
-    await git(worktree, "checkout", "--quiet", "--force", "-B", lease.branch, lease.headSha);
+    if (lease.keep) start = (await keptHead(worktree, lease)) ?? start;
+    await git(worktree, "checkout", "--quiet", "--force", "-B", lease.branch, start);
   }
-  await git(worktree, "reset", "--quiet", "--hard", lease.headSha);
+  await git(worktree, "reset", "--quiet", "--hard", start);
   // Ignored paths (the .autopilot scratch area) survive, as on the control plane.
   await git(worktree, "clean", "-fd", "--quiet");
   // Per worktree, so concurrent workstreams of one repository each push with
   // their own lease token, and so an agent's `git fetch origin` is authorised.
   await git(worktree, "config", "--worktree", "--replace-all", "http.extraHeader", authHeader(lease.token));
   return worktree;
+}
+
+/**
+ * Where a retry starts when the previous attempt was interrupted: the
+ * worktree's own HEAD, after committing its leftovers, as long as that builds
+ * on the lease's head on the lease's branch. The completion push then carries
+ * the kept work to the control plane. Null (start from the lease's head) when
+ * the worktree moved elsewhere or holds a merge in progress.
+ */
+async function keptHead(worktree: string, lease: LeaseGit): Promise<string | null> {
+  try {
+    if ((await git(worktree, "rev-parse", "--abbrev-ref", "HEAD")) !== lease.branch) return null;
+    const head = await git(worktree, "rev-parse", "HEAD");
+    const builds = await git(worktree, "merge-base", "--is-ancestor", lease.headSha, head).then(
+      () => true,
+      () => false,
+    );
+    if (!builds) return null;
+    if (await git(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD").catch(() => "")) return null;
+    if (await git(worktree, "ls-files", "--unmerged")) return null;
+    await commitWorktreeChanges(worktree, lease.keep!);
+    return await git(worktree, "rev-parse", "HEAD");
+  } catch {
+    return null;
+  }
 }
 
 /**
