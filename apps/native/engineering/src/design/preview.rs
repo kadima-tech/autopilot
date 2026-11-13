@@ -8,19 +8,19 @@
 use super::DesignScreen;
 use crate::cards::{self, hint, row, title};
 use autopilot_shared::design::preview::{
-    image_kind, image_source, neighbour, preview_document, Proposal, ProposalFormat,
+    image_source, neighbour, preview_document, Proposal, ProposalFormat,
 };
 use autopilot_shared::design::{
     choose_label, preview_note, visual_options, DesignOption, DesignReview, DesignVersion,
 };
+use autopilot_ui::images::{self, Picture};
 use autopilot_ui::theme::{color, text, theme, translucent, MONO_FONT};
 use autopilot_ui::web_preview::{self, cover, web_preview};
 use autopilot_ui::{Button, Keycap, Panel, Surface, Tag};
 use gpui::{
     anchored, deferred, div, img, point, prelude::*, px, relative, AnyElement, ClickEvent, Context,
-    Div, ImageFormat, KeyBinding, SharedString, Window,
+    Div, KeyBinding, SharedString, Window,
 };
-use std::sync::Arc;
 
 gpui::actions!(
     design_preview,
@@ -48,23 +48,6 @@ pub(super) struct Viewer {
     proposals: Vec<Proposal>,
     index: usize,
     zoom: f32,
-}
-
-pub(super) enum Picture {
-    Loading,
-    Ready(Arc<gpui::Image>),
-    Failed(String),
-}
-
-fn image_format(kind: &str) -> Option<ImageFormat> {
-    Some(match kind {
-        "png" => ImageFormat::Png,
-        "jpeg" => ImageFormat::Jpeg,
-        "gif" => ImageFormat::Gif,
-        "webp" => ImageFormat::Webp,
-        "svg" => ImageFormat::Svg,
-        _ => return None,
-    })
 }
 
 /// A placeholder in a preview's place: a written direction, or HTML where no
@@ -247,15 +230,8 @@ impl DesignScreen {
             move |client| client.image_bytes(&source),
             move |this, result, _| {
                 let picture = match result {
-                    Ok(bytes) => match image_kind(&bytes).and_then(image_format) {
-                        Some(format) => {
-                            Picture::Ready(Arc::new(gpui::Image::from_bytes(format, bytes)))
-                        }
-                        None => {
-                            Picture::Failed("The file is not an image this app can show.".into())
-                        }
-                    },
-                    Err(error) => Picture::Failed(error.message()),
+                    Ok(bytes) => images::decode(bytes),
+                    Err(error) => Picture::Failed(error.message().into()),
                 };
                 this.images.insert(url, picture);
             },
@@ -539,7 +515,7 @@ impl DesignScreen {
         let count = viewer.proposals.len();
         let zoomable = matches!(
             proposal.image_url().and_then(|url| self.images.get(url)),
-            Some(Picture::Ready(_))
+            Some(Picture::Ready { .. })
         );
         let artifact = self.viewer_artifact(proposal, viewer, cx);
         let head = row()
@@ -677,7 +653,7 @@ impl DesignScreen {
         let base = theme().base;
         let picture = proposal.image_url().and_then(|url| self.images.get(url));
         match (proposal.format(), proposal.html.as_deref(), picture) {
-            (ProposalFormat::Image, _, Some(Picture::Ready(image))) => div()
+            (ProposalFormat::Image, _, Some(Picture::Ready { image, .. })) => div()
                 .id("viewer-image")
                 .flex_1()
                 .min_h_0()

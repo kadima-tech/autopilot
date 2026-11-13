@@ -63,7 +63,8 @@ pub fn attachment(id: &str, cx: &mut App) -> Picture {
     }
 }
 
-fn decode(bytes: Vec<u8>) -> Picture {
+/// `bytes` as a picture, or why it cannot be shown.
+pub fn decode(bytes: Vec<u8>) -> Picture {
     let format = match image_kind(&bytes) {
         Some("png") => ImageFormat::Png,
         Some("jpeg") => ImageFormat::Jpeg,

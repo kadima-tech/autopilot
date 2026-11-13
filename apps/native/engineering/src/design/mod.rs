@@ -188,7 +188,7 @@ pub struct DesignScreen {
     /// What had focus before an overlay took it.
     return_focus: Option<FocusHandle>,
     /// Image artifacts by URL, read once.
-    images: HashMap<String, preview::Picture>,
+    images: HashMap<String, autopilot_ui::images::Picture>,
 }
 
 impl EventEmitter<ScreenEvent> for DesignScreen {}
