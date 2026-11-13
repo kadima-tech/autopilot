@@ -18,10 +18,12 @@ use autopilot_shared::planning::board::{
 };
 use autopilot_shared::present::workstream_tone;
 use autopilot_ui::theme::{color, text, theme, translucent};
-use autopilot_ui::{Banner, Button, Chip, Count, EmptyNote, InputEvent, StatusDot, Tag, TextInput};
+use autopilot_ui::{
+    tooltip, Banner, Button, Chip, Count, EmptyNote, InputEvent, StatusDot, Tag, TextInput,
+};
 use gpui::{
-    div, prelude::*, px, AnyElement, AnyView, App, ClickEvent, Context, DragMoveEvent, Entity,
-    FontWeight, SharedString, Window,
+    div, prelude::*, px, AnyElement, App, ClickEvent, Context, DragMoveEvent, Entity, FontWeight,
+    SharedString, Window,
 };
 
 const COLUMN_WIDTH: f32 = 250.;
@@ -67,10 +69,6 @@ fn column_dot(status: &str) -> u32 {
         "done" => base.green,
         _ => base.faint,
     }
-}
-
-fn tip(text_: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    autopilot_ui::tooltip(text_)
 }
 
 /// What a dragged card carries, and the preview under the pointer.
@@ -246,7 +244,7 @@ fn icon_button(
         .rounded(px(4.))
         .text_size(px(11.))
         .text_color(color(base.faint))
-        .tooltip(tip(title_))
+        .tooltip(tooltip(title_))
         .when(enabled, |el| {
             el.cursor_pointer()
                 .hover(|el| el.bg(color(base.panel_3)).text_color(color(base.text)))
@@ -688,7 +686,7 @@ impl PlanningScreen {
                     "board-scope-tip-{}",
                     scope.index()
                 )))
-                .tooltip(tip(scope.title()))
+                .tooltip(tooltip(scope.title()))
                 .child(
                     Chip::new(scope.label())
                         .small()
@@ -749,7 +747,7 @@ impl PlanningScreen {
             .child(
                 div()
                     .id("board-identity-tip")
-                    .tooltip(tip(identity_tip))
+                    .tooltip(tooltip(identity_tip))
                     .child(
                         Chip::new(identity)
                             .small()
@@ -954,7 +952,7 @@ impl PlanningScreen {
                     .child(
                         div()
                             .id(SharedString::from(format!("board-count-{status}")))
-                            .tooltip(tip(count_tip))
+                            .tooltip(tooltip(count_tip))
                             .child(Count::new(count)),
                     )
                     .when(column.hidden_by_scope > 0, |el| {
@@ -1108,7 +1106,7 @@ impl PlanningScreen {
                 .text_size(px(10.5))
                 .text_color(color(base.dim))
                 .cursor_pointer()
-                .tooltip(tip(assignee_title(assignee)))
+                .tooltip(tooltip(assignee_title(assignee)))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.open_owner(owner_id.clone(), cx)
                 }))
@@ -1137,7 +1135,7 @@ impl PlanningScreen {
                     el.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.))
                 })
                 .hover(|s| s.text_color(color(base.text)))
-                .tooltip(tip("Assign an owner"))
+                .tooltip(tooltip("Assign an owner"))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.open_owner(owner_id.clone(), cx)
                 }))
@@ -1167,7 +1165,7 @@ impl PlanningScreen {
                         .text_color(color(base.faint))
                         .cursor_pointer()
                         .hover(|s| s.text_color(color(base.text)).border_color(color(base.line)))
-                        .tooltip(tip(if task.ignored {
+                        .tooltip(tooltip(if task.ignored {
                             "Bring this external ticket back to the default board"
                         } else {
                             "Hide this external ticket by default without cancelling or changing it"
@@ -1405,7 +1403,7 @@ impl PlanningScreen {
                     .child(
                         div()
                             .id("board-owner-me-tip")
-                            .tooltip(tip(match &viewer {
+                            .tooltip(tooltip(match &viewer {
                                 Some(viewer) => format!("Assign this ticket to {}", viewer.name),
                                 None => "Set who you are on the planning board first".to_owned(),
                             }))
