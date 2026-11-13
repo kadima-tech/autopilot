@@ -549,6 +549,9 @@ export class WorkstreamTurnSource implements TurnSource {
             subdir: profile.subdir,
             files: profile.files,
             settings: profile.settings ?? {},
+            // The worker reads the account's sign-in from here; without it a
+            // profile run falls back to the machine's default login.
+            sourcePath: profile.sourcePath,
           }
         : null,
       ...(gitLease ? { git: gitLease } : {}),

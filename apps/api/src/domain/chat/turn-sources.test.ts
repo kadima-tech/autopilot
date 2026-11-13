@@ -244,3 +244,24 @@ test("workstream source: one run per workstream, in-memory fence, cancel waits f
   assert.deepEqual(await source.expire(), [{ runtimeId: "rt", ref: { surface: "workstream", id: "ws1" } }]);
   assert.equal((await f.db.one(`select status from runs where id = 'r2'`))?.status, "stalled");
 });
+
+test("workstream source: a run's profile reaches the worker with its source directory", async (t) => {
+  const f = await fixture(t);
+  const source = new WorkstreamTurnSource(f.db, f.store, {} as CommandService, {} as RepoManager, "http://127.0.0.1:0");
+  await f.db.rows(
+    `insert into harness_profiles (id, harness_id, name, source_path, config_dir_env, config)
+     values ('prof_work', 'scripted', 'work', '/Users/me/.claude-work', 'CLAUDE_CONFIG_DIR', '{"files":{"settings.json":"{}"}}'::jsonb)`,
+  );
+  await f.db.rows(`insert into workstreams (id, project_id, title, branch) values ('ws1', 'proj_1', 'ws1', 'ws1')`);
+  await f.db.rows(`insert into tasks (id, workstream_id, title) values ('task_r1', 'ws1', 'Task')`);
+  await f.db.rows(
+    `insert into runs (id, task_id, workstream_id, adapter, status, profile_id) values ('r1', 'task_r1', 'ws1', 'scripted', 'queued', 'prof_work')`,
+  );
+
+  const lease = (await source.claimNext("rt", ["scripted"]))!;
+  assert.equal(lease.type, "lease");
+  const profile = (lease as unknown as { profile: Record<string, unknown> | null }).profile;
+  assert.equal(profile?.sourcePath, "/Users/me/.claude-work");
+  assert.equal(profile?.configDirEnv, "CLAUDE_CONFIG_DIR");
+  assert.deepEqual(profile?.files, { "settings.json": "{}" });
+});

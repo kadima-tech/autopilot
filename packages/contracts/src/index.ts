@@ -3550,6 +3550,8 @@ export type ControlToWorker =
         files: Record<string, string>;
         /** Harness-specific settings resolved for this run. */
         settings: Record<string, unknown>;
+        /** The config directory the profile was imported from; its sign-in is the run's credential store. */
+        sourcePath?: string | null;
       } | null;
       /** Sent only with `workspace.transport: "git"`. */
       git?: LeaseGit;
