@@ -1160,11 +1160,20 @@ pub fn step_command(review: &DesignReview, target: &str) -> Option<(&'static str
 
 /// `design.message.send`'s payload; a chosen harness carries the default
 /// model sentinel, as the web's `picks()` does.
-pub fn message_payload(review_id: &str, text: &str, harness: Option<&str>) -> Value {
+pub fn message_payload(
+    review_id: &str,
+    text: &str,
+    harness: Option<&str>,
+    model: Option<&str>,
+) -> Value {
     let mut payload = json!({ "reviewId": review_id, "text": text.trim() });
-    if let Some(harness) = harness.map(str::trim).filter(|h| !h.is_empty()) {
+    let harness = harness.map(str::trim).filter(|h| !h.is_empty());
+    let model = model.map(str::trim).filter(|m| !m.is_empty());
+    if let Some(harness) = harness {
         payload["harness"] = json!(harness);
-        payload["model"] = json!(HARNESS_DEFAULT_MODEL);
+    }
+    if harness.is_some() || model.is_some() {
+        payload["model"] = json!(model.unwrap_or(HARNESS_DEFAULT_MODEL));
     }
     payload
 }
@@ -1357,12 +1366,20 @@ mod tests {
     #[test]
     fn a_message_carries_the_chosen_harness_with_the_default_model() {
         assert_eq!(
-            message_payload("r1", " hi ", None),
+            message_payload("r1", " hi ", None, None),
             json!({ "reviewId": "r1", "text": "hi" })
         );
         assert_eq!(
-            message_payload("r1", "hi", Some("claude")),
+            message_payload("r1", "hi", Some("claude"), None),
             json!({ "reviewId": "r1", "text": "hi", "harness": "claude", "model": "default" })
+        );
+        assert_eq!(
+            message_payload("r1", "hi", Some("claude"), Some("opus")),
+            json!({ "reviewId": "r1", "text": "hi", "harness": "claude", "model": "opus" })
+        );
+        assert_eq!(
+            message_payload("r1", "hi", None, Some("opus")),
+            json!({ "reviewId": "r1", "text": "hi", "model": "opus" })
         );
     }
 

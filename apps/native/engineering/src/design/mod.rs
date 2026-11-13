@@ -114,7 +114,12 @@ impl ChatBackend for DesignBackend {
         command(
             client,
             "design.message.send",
-            message_payload(&self.review_id, &request.text, request.harness.as_deref()),
+            message_payload(
+                &self.review_id,
+                &request.text,
+                request.harness.as_deref(),
+                request.model.as_deref(),
+            ),
         )
     }
 
