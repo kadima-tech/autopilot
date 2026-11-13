@@ -8,7 +8,7 @@ use crate::screen;
 use crate::screen::section_head;
 use autopilot_chat::ChatView;
 use autopilot_shared::actions::{self, ActionContext, ActionKind, Command};
-use autopilot_shared::api::{ChangeRequest, Diff, Workstream};
+use autopilot_shared::api::{command_outcome, ChangeRequest, Diff, Workstream};
 use autopilot_shared::memory::WorkerMemoryContext;
 use autopilot_shared::present::{self, parse_patch, DiffLineKind, ParsedDiff};
 use autopilot_ui::prelude::*;
@@ -156,12 +156,13 @@ impl EngineeringView {
                     return;
                 };
                 detail.busy = None;
-                match result {
-                    Ok(response) if response.ok => {
+                let refused = matches!(&result, Ok(response) if !response.ok);
+                match command_outcome(result, &fallback_error) {
+                    Ok(result) => {
                         let merged = detail.change.as_ref().is_some_and(|c| c.merged);
                         detail.action_note = ws.as_ref().and_then(|ws| {
                             let noun = actions::change_noun(ws.pr_provider.as_deref());
-                            actions::success_note(kind, response.result.as_ref(), ws, noun, merged)
+                            actions::success_note(kind, result.as_ref(), ws, noun, merged)
                         });
                         if matches!(
                             kind,
@@ -172,13 +173,12 @@ impl EngineeringView {
                             this.load_change(cx);
                         }
                     }
-                    Ok(response) => {
-                        detail.action_error = Some(response.error.unwrap_or(fallback_error));
-                        if kind == "workstream.integrate" {
+                    Err(error) => {
+                        detail.action_error = Some(error);
+                        if refused && kind == "workstream.integrate" {
                             this.load_change(cx);
                         }
                     }
-                    Err(error) => detail.action_error = Some(error.to_string()),
                 }
             },
         );

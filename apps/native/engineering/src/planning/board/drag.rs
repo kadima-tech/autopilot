@@ -4,6 +4,7 @@
 use super::COLUMN_WIDTH;
 use crate::planning::PlanningScreen;
 use crate::screen;
+use autopilot_shared::api::command_outcome;
 use autopilot_shared::planning::board::{
     apply_move, card_drop, move_outcome, reorder_payload, DropPosition, TaskMove,
 };
@@ -71,23 +72,16 @@ impl PlanningScreen {
             cx,
             move |client| client.command("projectTask.reorder", payload),
             move |this, result, cx| {
-                match result {
-                    Ok(response) if response.ok => {
-                        this.board.notice = move_outcome(response.result.as_ref(), design);
-                    }
-                    Ok(response) => {
+                let failed = result.is_err();
+                match command_outcome(result, "The board changed before the move was saved.") {
+                    Ok(result) => this.board.notice = move_outcome(result.as_ref(), design),
+                    Err(error) => {
                         this.tasks.value = Some(previous);
-                        this.board.error = Some(format!(
-                            "Could not move the card. {}",
-                            response.error.unwrap_or_else(|| {
-                                "The board changed before the move was saved.".to_owned()
-                            })
-                        ));
-                    }
-                    Err(_) => {
-                        this.tasks.value = Some(previous);
-                        this.board.error =
-                            Some("Could not save the move. The board was restored.".to_owned());
+                        this.board.error = Some(if failed {
+                            "Could not save the move. The board was restored.".to_owned()
+                        } else {
+                            format!("Could not move the card. {error}")
+                        });
                     }
                 }
                 this.load_tasks(cx);
