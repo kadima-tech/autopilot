@@ -138,7 +138,8 @@ fn pinned(ws: &Workstream, item: &autopilot_shared::api::Attention) -> ChatEntry
             WidgetKind::Approval,
             json!({
                 "approvalId": approval, "title": item.title, "detail": item.detail,
-                "severity": item.severity,
+                "severity": item.severity, "action": item.approval_action,
+                "scope": { "rule": item.approval_rule },
             }),
         ),
         _ => (
@@ -375,9 +376,27 @@ mod tests {
             .map(|entry| entry.widget.as_ref().unwrap().kind.as_str().to_owned())
             .collect();
         assert_eq!(pinned, vec!["approval", "attention"]);
+        let approval = chat.view().pinned[0].widget_data();
+        assert!(!approval.is_tool_approval());
         assert!(chat.view().open_decisions.contains("apv_1"));
         assert!(chat.view().open_decisions.contains("run_1"));
         assert!(!chat.view().running());
+    }
+
+    #[test]
+    fn a_pinned_tool_approval_offers_always_allow_and_auto_approve() {
+        let mut chat = WorkstreamChat::new(ws(json!({ "id": "ws1", "status": "needs_action" })));
+        chat.set_workstream(ws(json!({
+            "id": "ws1", "status": "needs_action",
+            "attentions": [{
+                "id": "att_1", "kind": "approval", "title": "Run `pnpm install`",
+                "approvalId": "apv_1", "action": "approve",
+                "approvalAction": "tool", "approvalRule": "bash:pnpm install",
+            }],
+        })));
+        let approval = chat.view().pinned[0].widget_data();
+        assert!(approval.is_tool_approval());
+        assert_eq!(approval.always_allow_label().as_deref(), Some("pnpm install"));
     }
 
     #[test]

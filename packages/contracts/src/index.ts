@@ -1583,6 +1583,13 @@ export interface AttentionItem {
   detail: string;
   action: "approve" | "answer" | "inspect" | "retry" | "merge";
   approvalId?: string;
+  /**
+   * The approval's own action (`tool` when a harness asks before a tool call)
+   * and, for a tool call, the rule "Always allow" would remember: what the
+   * pinned approval card needs to offer "Always allow" and "Auto-approve all".
+   */
+  approvalAction?: string;
+  approvalRule?: string;
   createdAt: string;
 }
 

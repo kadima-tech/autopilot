@@ -7,6 +7,7 @@ import { CommandService } from "./commands";
 import { project } from "./projector";
 import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
+import { loadWorkstreamView } from "./views";
 import { openMemoryDb } from "../db/testing";
 
 async function runWithToken(t: { after(fn: () => Promise<void>): void }) {
@@ -137,4 +138,13 @@ test("only an approved tool call can switch on auto-approve", async (t) => {
     payload: { approvalId: waiting.approvalId, decision: "denied", autoApprove: true },
   });
   assert.equal(refused.ok, false);
+});
+
+test("a waiting tool call's attention names its action and rule, for the pinned card", async (t) => {
+  const { ask, db } = await runWithToken(t);
+  const waiting = (await ask("docker ps")).result as { approvalId: string };
+  const view = await loadWorkstreamView(db, "ws_1");
+  const attention = view?.attentions.find((item) => item.approvalId === waiting.approvalId);
+  assert.equal(attention?.approvalAction, "tool");
+  assert.equal(attention?.approvalRule, "bash:docker ps");
 });

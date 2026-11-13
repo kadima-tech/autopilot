@@ -140,6 +140,8 @@ function mapAttention(row: Row): AttentionItem {
     detail: row.detail ?? "",
     action: row.action,
     approvalId: row.approval_id ?? undefined,
+    approvalAction: row.approval_action ?? undefined,
+    approvalRule: row.approval_rule ?? undefined,
     createdAt: toIso(row.created_at) ?? new Date().toISOString(),
   };
 }
@@ -290,9 +292,10 @@ async function loadAttentions(db: Db, workstreamIds: string[]): Promise<Map<stri
   if (workstreamIds.length === 0) return grouped;
   const placeholders = workstreamIds.map((_, index) => `$${index + 1}`).join(", ");
   const rows = await db.rows<Row>(
-    `select * from attention_items
-      where workstream_id in (${placeholders})
-      order by case severity when 'urgent' then 0 when 'normal' then 1 else 2 end, created_at asc`,
+    `select a.*, ap.action as approval_action, ap.scope->>'rule' as approval_rule
+       from attention_items a left join approvals ap on ap.id = a.approval_id
+      where a.workstream_id in (${placeholders})
+      order by case a.severity when 'urgent' then 0 when 'normal' then 1 else 2 end, a.created_at asc`,
     workstreamIds,
   );
   for (const row of rows) {
