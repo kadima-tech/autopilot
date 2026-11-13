@@ -10,4 +10,4 @@ pub mod top_bar;
 
 pub use sidebar::Sidebar;
 pub use status_bar::{Connection, StatusBar};
-pub use top_bar::TopBar;
+pub use top_bar::{OpenTab, TopBar, TopBarActions};

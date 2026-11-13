@@ -146,6 +146,9 @@ pub struct ViewState {
     pub tab: Option<String>,
     /// The selected project tab; `None` is All Work.
     pub project_id: Option<String>,
+    /// The projects whose tabs are open, in tab order. Empty means no project
+    /// tabs, not "every project"; the tab bar is explicit membership.
+    pub open_projects: Vec<String>,
     /// Sidebar sections the user opened or closed, by key (`ready`,
     /// `archived`, `runtimes`, `harnesses`…). Missing keys use the default.
     pub groups: std::collections::BTreeMap<String, bool>,
@@ -256,6 +259,7 @@ mod tests {
             workstream_id: Some("ws_1".into()),
             tab: Some("changes".into()),
             project_id: Some("proj_1".into()),
+            open_projects: vec!["proj_2".into(), "proj_1".into()],
             groups: [("archived".to_owned(), true)].into_iter().collect(),
             screen: Some(Screen::Planning),
             planning_conversations: [("proj_1".to_owned(), "conv_1".to_owned())]
@@ -277,6 +281,15 @@ mod tests {
         std::fs::write(&path, "{not json").expect("write");
         assert_eq!(ViewState::load(&path), ViewState::default());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_state_file_from_before_open_tabs_restores_none() {
+        let state: ViewState =
+            serde_json::from_str(r#"{"projectId":"proj_1","screen":"engineering"}"#)
+                .expect("older state");
+        assert_eq!(state.project_id.as_deref(), Some("proj_1"));
+        assert!(state.open_projects.is_empty());
     }
 
     #[test]
