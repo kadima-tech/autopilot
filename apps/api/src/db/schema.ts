@@ -449,7 +449,7 @@ create table if not exists approvals (
 );
 
 -- Agent tool calls the user chose to "always allow" for a project
--- (`bash:<words>` or `tool:<Name>`, see contracts/tool-approval.ts).
+-- (bash:<words> or tool:<Name>, see contracts/tool-approval.ts).
 create table if not exists tool_approval_rules (
   project_id  text not null,
   rule        text not null,
