@@ -1,7 +1,11 @@
 import { existsSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
 import { applyProfile } from "../profile";
-import { claudeAppStateFile, claudeCredentialBlob } from "../claude-credentials";
+import {
+  claudeAmbientConfigDir,
+  claudeAppStateFile,
+  claudeConfigDir,
+  claudeRunConfigEnv,
+} from "../claude-credentials";
 import { openshellEnabled } from "../openshell";
 import { agentToolEnv } from "../tools";
 import {
@@ -72,11 +76,13 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
   // must use the sign-in that belongs to the directory it was imported from,
   // not the machine's ambient `~/.claude` login — otherwise selecting a work
   // profile silently runs as the personal account.
-  const ambient = process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME ?? "", ".claude");
+  const ambient = claudeAmbientConfigDir();
   // A profile imported on another machine has no local source directory; fall
   // back to the ambient login rather than starting a run with no sign-in.
-  const profileSource = ctx.profile?.sourcePath;
-  const credentialSource = profileSource && existsSync(profileSource) ? profileSource : ambient;
+  const profileSource = ctx.profile?.sourcePath ? claudeConfigDir(ctx.profile.sourcePath) : null;
+  const credentialSource = path.resolve(
+    profileSource && existsSync(profileSource) ? profileSource : ambient,
+  );
   const credentials = [
     { from: claudeAppStateFile(credentialSource) },
     // The snapshot already carries settings.json when it came from a profile;
@@ -90,19 +96,14 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
   const linked = await linkInto(configDir, credentials);
   if (linked.length) ctx.emit("run.progress", { message: `Claude credentials linked: ${linked.join(", ")}` });
 
-  // On macOS the login lives in the keychain, keyed by the source config dir,
-  // and cannot be symlinked. Materialise this directory's own credential blob
-  // into the run directory so Claude reads the right account.
-  const credentialBlob = await claudeCredentialBlob(credentialSource);
-  if (credentialBlob) {
-    await writeFile(path.join(configDir, ".credentials.json"), credentialBlob, { mode: 0o600 }).catch(() => undefined);
-  }
-
+  // The snapshot holds the run's config; the credential store stays on the
+  // account directory it was imported from, so a profile uses the right login
+  // without copying the secret into the worktree.
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ...profileEnv,
     ...toolEnv,
-    CLAUDE_CONFIG_DIR: configDir,
+    ...claudeRunConfigEnv(configDir, credentialSource),
     XDG_CACHE_HOME: env_or(process.env.XDG_CACHE_HOME, home),
     NO_COLOR: "1",
     CI: "1",
