@@ -8,7 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import type { LeaseChat } from "@autopilot/contracts";
 import type { AdapterContext } from "./adapters/types";
-import { agentToolEnv } from "./tools";
+import { agentToolEnv, claudeApprovalSettings } from "./tools";
 
 interface Received {
   url: string;
@@ -33,27 +33,91 @@ async function controlPlane(t: { after(fn: () => Promise<void>): void }) {
   return { base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, received };
 }
 
-async function shim(t: { after(fn: () => Promise<void>): void }, toolGrants: LeaseChat["toolGrants"]) {
+async function shim(
+  t: { after(fn: () => Promise<void>): void },
+  toolGrants: LeaseChat["toolGrants"],
+  approvalUrl?: string,
+) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "autopilot-shim-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const ctx = {
     runId: "run_1",
     workspaceKind: "scratch",
     worktree: dir,
-    tools: { openChangeUrl: null, imageUrl: "", token: "run-token" },
+    tools: { openChangeUrl: null, imageUrl: "", token: "run-token", ...(approvalUrl ? { approvalUrl } : {}) },
     toolGrants,
   } as unknown as AdapterContext;
   const env = await agentToolEnv(ctx);
   const script = path.join(env.PATH!.split(path.delimiter)[0]!, "autopilot.cjs");
   // Only PATH is passed on: the shim must work from its config file when a harness scrubs the env.
-  const call = (...args: string[]) =>
+  const call = (...args: string[]) => callWithInput("", ...args);
+  const callWithInput = (input: string, ...args: string[]) =>
     new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
-      execFile(process.execPath, [script, ...args], { cwd: dir, env: { PATH: process.env.PATH } }, (err, stdout, stderr) => {
+      const child = execFile(process.execPath, [script, ...args], { cwd: dir, env: { PATH: process.env.PATH } }, (err, stdout, stderr) => {
         resolve({ code: err ? Number((err as { code?: number }).code ?? 1) : 0, stdout, stderr });
       });
+      child.stdin?.end(input);
     });
-  return { dir, env, call };
+  return { dir, env, call, callWithInput, ctx };
 }
+
+/** An approval endpoint that answers `pending` and then each queued decision in turn. */
+async function approvalPlane(t: { after(fn: () => Promise<void>): void }, decisions: string[]) {
+  const requests: { method: string; url: string; body: string }[] = [];
+  const server = createServer((req, res) => {
+    let text = "";
+    req.on("data", (part) => (text += part));
+    req.on("end", () => {
+      requests.push({ method: req.method ?? "", url: req.url ?? "", body: text });
+      const decision = req.method === "POST" ? "pending" : (decisions.shift() ?? "pending");
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ ok: true, result: { decision, approvalId: "apv_1", note: "not now" } }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/approval`, requests };
+}
+
+const hookEvent = JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "pnpm install" } });
+const hookDecision = (stdout: string) => JSON.parse(stdout).hookSpecificOutput;
+
+test("the approval hook waits for the user's decision and returns it to Claude", async (t) => {
+  const plane = await approvalPlane(t, ["pending", "allow"]);
+  const { callWithInput } = await shim(t, [], plane.url);
+
+  const result = await callWithInput(hookEvent, "approval", "hook");
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(hookDecision(result.stdout), {
+    hookEventName: "PreToolUse",
+    permissionDecision: "allow",
+    permissionDecisionReason: "Approved in Autopilot.",
+  });
+  assert.deepEqual(
+    plane.requests.map((entry) => [entry.method, entry.url]),
+    [["POST", "/approval"], ["GET", "/approval/apv_1"], ["GET", "/approval/apv_1"]],
+  );
+  assert.deepEqual(JSON.parse(plane.requests[0]!.body), { tool: "Bash", input: { command: "pnpm install" } });
+});
+
+test("a denied approval tells the model not to retry", async (t) => {
+  const plane = await approvalPlane(t, ["deny"]);
+  const { callWithInput } = await shim(t, [], plane.url);
+
+  const decision = hookDecision((await callWithInput(hookEvent, "approval", "hook")).stdout);
+  assert.equal(decision.permissionDecision, "deny");
+  assert.match(decision.permissionDecisionReason, /denied this in Autopilot\. not now Do not retry/);
+});
+
+test("Claude gets the approval hook only when the run has an approval endpoint", async (t) => {
+  const without = await shim(t, []);
+  assert.equal(claudeApprovalSettings(without.ctx), null);
+  const withEndpoint = await shim(t, [], "http://127.0.0.1:9/approval");
+  const settings = claudeApprovalSettings(withEndpoint.ctx) as any;
+  assert.equal(settings.hooks.PreToolUse[0].hooks[0].command, "autopilot approval hook");
+  assert.match("Bash", new RegExp(`^(${settings.hooks.PreToolUse[0].matcher})$`));
+  assert.doesNotMatch("Edit", new RegExp(`^(${settings.hooks.PreToolUse[0].matcher})$`));
+});
 
 test("a verb the lease did not grant is refused before anything is sent", async (t) => {
   const cp = await controlPlane(t);

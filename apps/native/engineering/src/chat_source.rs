@@ -1,7 +1,7 @@
 //! The workstream chat: its transcript from `/api/workstreams/:id/events`
 //! plus the live stream, its writes as `/api/commands`.
 
-use autopilot_chat::widgets::{APPROVE, DENY};
+use autopilot_chat::widgets::{ALWAYS_ALLOW, APPROVE, DENY};
 use autopilot_chat::{ChatSource, ChatViewModel, HarnessChoice, Outcome, SendMode};
 use autopilot_shared::actions::{self, Command};
 use autopilot_shared::api::{ApiClient, ApiResult, EventPage, StoredEvent, Workstream};
@@ -281,6 +281,7 @@ impl ChatSource for WorkstreamChatSource {
     fn decide(&mut self, target: &str, decision: &str, cx: &mut Context<Self>) -> Task<Outcome> {
         let command = match decision {
             APPROVE => Command::resolve_approval(target, true),
+            ALWAYS_ALLOW => Command::always_allow(target),
             DENY => Command::resolve_approval(target, false),
             RETRY => Command::retry(target),
             other => {

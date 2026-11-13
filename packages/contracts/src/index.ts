@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export * from "./pr-skill";
 export * from "./routing";
+export * from "./tool-approval";
 import {
   DesignGate,
   DesignHandoffReference,
@@ -626,6 +627,8 @@ export const EventPayloads = {
     approvalId: Id,
     decision: z.enum(["approved", "denied"]),
     note: z.string().optional(),
+    /** The "always allow" rule stored with this decision. */
+    rule: z.string().optional(),
   }),
   "session.started": z.object({
     runId: Id,
@@ -991,6 +994,8 @@ export const CommandPayloads = {
     approvalId: Id,
     decision: z.enum(["approved", "denied"]),
     note: z.string().optional(),
+    /** Also allow matching tool calls in this project from now on. */
+    remember: z.boolean().optional(),
   }),
   "workstream.integrate": z.object({ workstreamId: Id }),
   /** Mark a draft pull/merge request ready for review. */
@@ -3372,6 +3377,8 @@ export interface AgentToolAccess {
   imageUrl: string;
   /** Candidate-learning endpoint; a proposal only, never a durable memory write. */
   memoryUrl?: string;
+  /** Where the harness asks before a tool call (`requestToolApproval`); absent on older control planes. */
+  approvalUrl?: string;
   /** Bearer token scoped to the current run. */
   token: string;
 }

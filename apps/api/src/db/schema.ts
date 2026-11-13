@@ -448,6 +448,16 @@ create table if not exists approvals (
   resolved_by    text
 );
 
+-- Agent tool calls the user chose to "always allow" for a project
+-- (`bash:<words>` or `tool:<Name>`, see contracts/tool-approval.ts).
+create table if not exists tool_approval_rules (
+  project_id  text not null,
+  rule        text not null,
+  created_at  timestamptz not null default now(),
+  created_by  text,
+  primary key (project_id, rule)
+);
+
 create table if not exists runtimes (
   id            text primary key,
   name          text not null,

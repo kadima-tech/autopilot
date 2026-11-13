@@ -404,6 +404,7 @@ export class WorkstreamTurnSource implements TurnSource {
       openChangeUrl,
       imageUrl: `${this.apiBaseUrl}/api/agent/tools/attach-image`,
       memoryUrl: `${this.apiBaseUrl}/api/agent/tools/memory-candidate`,
+      approvalUrl: `${this.apiBaseUrl}/api/agent/tools/approval`,
       token: toolToken,
     };
     // The shared library is the authority on which of these endpoints a run may

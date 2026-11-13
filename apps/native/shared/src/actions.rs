@@ -391,6 +391,15 @@ impl Command {
         )
     }
 
+    /// Approve a tool approval and allow matching calls in this project from now on.
+    pub fn always_allow(approval_id: &str) -> Self {
+        Self::new(
+            "approval.resolve",
+            json!({ "approvalId": approval_id, "decision": "approved", "remember": true }),
+            "Could not resolve the approval.",
+        )
+    }
+
     pub fn message(
         workstream_id: &str,
         text: &str,
@@ -584,6 +593,10 @@ mod tests {
         assert_eq!(
             cmd.payload,
             json!({ "approvalId": "ap", "decision": "approved" })
+        );
+        assert_eq!(
+            Command::always_allow("ap").payload,
+            json!({ "approvalId": "ap", "decision": "approved", "remember": true })
         );
 
         let failed = ws(
