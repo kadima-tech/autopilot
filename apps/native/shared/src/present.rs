@@ -33,6 +33,17 @@ pub fn status_label(status: &str) -> &str {
     }
 }
 
+/// The web's `statusTone`: the dot or chip colour for a workstream status.
+pub fn workstream_tone(status: &str) -> Tone {
+    match status {
+        "done" | "running" => Tone::Green,
+        "needs_action" | "failed" => Tone::Red,
+        "ready_for_review" | "ready_to_merge" => Tone::Accent,
+        "in_progress" | "queued" => Tone::Amber,
+        _ => Tone::Faint,
+    }
+}
+
 /// Seconds since the Unix epoch for an ISO-8601 UTC timestamp as produced by
 /// `Date.toISOString()` (`2026-01-01T12:00:00.000Z`). Offsets are honoured.
 pub fn parse_iso_seconds(iso: &str) -> Option<i64> {
@@ -431,6 +442,15 @@ mod tests {
             Some(1_767_225_600)
         );
         assert_eq!(parse_iso_seconds("garbage"), None);
+    }
+
+    #[test]
+    fn workstream_tone_follows_status_tone() {
+        assert_eq!(workstream_tone("running"), Tone::Green);
+        assert_eq!(workstream_tone("failed"), Tone::Red);
+        assert_eq!(workstream_tone("ready_to_merge"), Tone::Accent);
+        assert_eq!(workstream_tone("queued"), Tone::Amber);
+        assert_eq!(workstream_tone("backlog"), Tone::Faint);
     }
 
     #[test]

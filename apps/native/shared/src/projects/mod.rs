@@ -337,17 +337,6 @@ pub fn project_tasks<'a>(tasks: &'a [ProjectTask], project_id: &str) -> Vec<&'a 
     rows
 }
 
-/// The dot before a workstream row (`statusTone`).
-pub fn workstream_tone(status: &str) -> Tone {
-    match status {
-        "done" | "running" => Tone::Green,
-        "needs_action" | "failed" => Tone::Red,
-        "ready_for_review" | "ready_to_merge" => Tone::Accent,
-        "in_progress" | "queued" => Tone::Amber,
-        _ => Tone::Faint,
-    }
-}
-
 /// The dot before a planning task row.
 pub fn task_tone(task: &ProjectTask) -> Tone {
     if task.progress.needs_action > 0 {
@@ -632,8 +621,6 @@ mod tests {
             .map(|t| t.id.as_str())
             .collect();
         assert_eq!(ids, ["z", "y", "x"]);
-        assert_eq!(workstream_tone("ready_to_merge"), Tone::Accent);
-        assert_eq!(workstream_tone("backlog"), Tone::Faint);
     }
 
     #[test]

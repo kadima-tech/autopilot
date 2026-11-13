@@ -228,17 +228,6 @@ pub fn board_columns<'a>(
         .collect()
 }
 
-/// The web's `statusTone` for a workstream chip on a board card.
-pub fn workstream_tone(status: &str) -> Tone {
-    match status {
-        "done" | "running" => Tone::Green,
-        "needs_action" | "failed" => Tone::Red,
-        "ready_for_review" | "ready_to_merge" => Tone::Accent,
-        "in_progress" | "queued" => Tone::Amber,
-        _ => Tone::Faint,
-    }
-}
-
 impl ProjectTask {
     /// The row title: the ticket title without its `Design:` prefix.
     pub fn design_title(&self) -> &str {
@@ -1705,8 +1694,6 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(card.progress_label(), "Design · directions · G2 pending");
-        assert_eq!(workstream_tone("ready_to_merge"), Tone::Accent);
-        assert_eq!(workstream_tone("queued"), Tone::Amber);
     }
 
     #[test]
@@ -1831,8 +1818,14 @@ mod tests {
         .unwrap();
         assert_eq!(review.session().stage, "select");
         assert_eq!(session_stage_label(&review.session().stage), "Select");
-        assert_eq!(count_label(&review), "Iteration 2 · requested 2 · produced 2");
-        assert_eq!(carried_forward_label(&review), "Carried forward: Alpha — 1 direction kept.");
+        assert_eq!(
+            count_label(&review),
+            "Iteration 2 · requested 2 · produced 2"
+        );
+        assert_eq!(
+            carried_forward_label(&review),
+            "Carried forward: Alpha — 1 direction kept."
+        );
         assert_eq!(selection_label(review.selection("a").as_ref()), "Kept");
         assert_eq!(selection_label(review.selection("b").as_ref()), "Discarded");
         assert!(review.can_select());
@@ -1842,7 +1835,10 @@ mod tests {
         assert_eq!(prototype_state_label("available"), "Prototype ready");
         assert_eq!(prototype_tone("broken"), Tone::Red);
         assert!(review.can_change_count());
-        assert_eq!(count_payload("r1", 3), json!({ "reviewId": "r1", "count": 3 }));
+        assert_eq!(
+            count_payload("r1", 3),
+            json!({ "reviewId": "r1", "count": 3 })
+        );
         assert_eq!(
             selection_payload("r1", "a", "keep")["decision"],
             json!("keep")

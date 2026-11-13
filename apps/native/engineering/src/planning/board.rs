@@ -9,14 +9,14 @@ use super::PlanningScreen;
 use crate::cards::{hint, title};
 use crate::screen::{self, section_head, ScreenEvent};
 use autopilot_shared::api::ApiResult;
-use autopilot_shared::design::{workstream_tone, BoardColumn, ProjectTask, TaskAssignee};
+use autopilot_shared::design::{BoardColumn, ProjectTask, TaskAssignee};
 use autopilot_shared::planning::board::{
     apply_move, assign_payload, assignee_initials, assignee_title, blocked_label, board_view,
     card_drop, column_drop, column_empty, ignorable, ignore_payload, move_outcome, move_status,
     move_status_title, reorder_payload, step, tracker_label, BoardFilters, BoardScope, BoardView,
     BoardViewer, DropPosition, TaskMove,
 };
-use autopilot_shared::present::Tone;
+use autopilot_shared::present::{workstream_tone, Tone};
 use autopilot_ui::theme::{color, text, theme, translucent};
 use autopilot_ui::{
     Banner, Button, Chip, Count, DotTone, EmptyNote, InputEvent, StatusDot, Tag, TextInput,

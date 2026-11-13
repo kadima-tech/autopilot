@@ -5,11 +5,10 @@
 
 use super::{columns, empty, panel, prose, ProjectsScreen};
 use autopilot_shared::api::Project;
-use autopilot_shared::present::{now_seconds, relative_time, Tone};
+use autopilot_shared::present::{now_seconds, relative_time, workstream_tone, Tone};
 use autopilot_shared::projects::{
     default_branches, description, last_activity, project_tasks, project_workstreams,
-    repository_meta, repository_sub, source_label, spaced, task_tone, workstream_tone, DetailTab,
-    Stage,
+    repository_meta, repository_sub, source_label, spaced, task_tone, DetailTab, Stage,
 };
 use autopilot_shared::surface::Screen;
 use autopilot_ui::prelude::*;
