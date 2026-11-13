@@ -2,7 +2,6 @@ import {
   DESIGN_STAGE_LABELS,
   designModeLabel,
   type DesignArtifact,
-  type DesignArtifactFormat,
   type DesignContext,
   type DesignDirectionVariant,
   type DesignGrounding,
@@ -15,6 +14,7 @@ import {
   type DesignVersionView,
   type DesignVisualOption,
 } from "@autopilot/contracts";
+import { expectedArtifactFormat } from "./design-artifact-contract";
 
 type ReviewForArtifact = {
   id: string;
@@ -923,7 +923,7 @@ function specArtifact(context: DesignStageContext): DesignArtifact {
       "Generated image output is unavailable: no configured harness reports image generation. Choose the annotated spec or HTML prototype mode.",
     );
   }
-  const format: DesignArtifactFormat = context.review.mode === "html-prototype" ? "html" : "markdown";
+  const format = expectedArtifactFormat("spec", context.review.mode);
   const selectedOption = [...context.priorVersions]
     .reverse()
     .find((version) => version.stage === "directions" && version.artifact.options?.length)
