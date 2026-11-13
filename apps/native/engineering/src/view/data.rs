@@ -322,7 +322,11 @@ impl EngineeringView {
                 StreamMessage::Event(event) => self.apply_event(*event, cx),
                 message => {
                     match &message {
-                        StreamMessage::Other(kind) if kind == "projects" => self.load_snapshot(cx),
+                        StreamMessage::Other(kind) if kind == "projects" => {
+                            self.load_snapshot(cx);
+                            self.load_tasks(cx);
+                        }
+                        StreamMessage::Other(kind) if kind == "board" => self.load_tasks(cx),
                         StreamMessage::Other(kind) if kind == "runtime" => self.load_machines(cx),
                         _ => {}
                     }

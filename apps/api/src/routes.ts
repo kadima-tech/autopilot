@@ -938,6 +938,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return typeof body.token === "string" ? body.token.trim() : "";
   };
 
+  const toolResultStatus = (result: { ok: boolean; error?: string }) =>
+    result.ok ? 200 : /token/i.test(result.error ?? "") ? 401 : 400;
+
   const requestOpenChange = async (headers: Record<string, unknown>, body: Record<string, unknown>) => {
     const token = runToken(headers, body);
     const result = await commands.requestChange({
@@ -947,10 +950,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       description: typeof body.description === "string" ? body.description : undefined,
       draft: body.draft === true,
     });
-    return {
-      status: result.ok ? 200 : /token/i.test(result.error ?? "") ? 401 : 400,
-      payload: result,
-    };
+    return { status: toolResultStatus(result), payload: result };
   };
 
   const openChangeTool = async (req: FastifyRequest, reply: FastifyReply) => {
@@ -978,8 +978,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       caption: typeof body.caption === "string" ? body.caption : undefined,
       source: typeof body.source === "string" ? body.source : undefined,
     });
-    const status = result.ok ? 200 : /token/i.test(result.error ?? "") ? 401 : 400;
-    return reply.code(status).send(result);
+    return reply.code(toolResultStatus(result)).send(result);
   };
 
   app.get("/api/agent/tools", async () => ({
@@ -1034,6 +1033,24 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       },
     ],
   }));
+
+  app.post("/api/agent/tools/approval", async (req, reply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await commands.requestToolApproval({
+      token: runToken(req.headers as Record<string, unknown>, body),
+      tool: body.tool,
+      input: body.input,
+    });
+    return reply.code(toolResultStatus(result)).send(result);
+  });
+
+  app.get("/api/agent/tools/approval/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const result = await commands.toolApprovalStatus({
+      token: runToken(req.headers as Record<string, unknown>, {}),
+      approvalId: req.params.id,
+    });
+    return reply.code(toolResultStatus(result)).send(result);
+  });
 
   app.post("/api/agent/tools/open-change", openChangeTool);
   app.post("/api/agent/tools/attach-image", publishImageTool);

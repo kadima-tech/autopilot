@@ -17,6 +17,9 @@ use gpui::{
     Focusable, FontWeight, SharedString, TitlebarOptions, UniformListScrollHandle, Window,
     WindowBounds, WindowOptions,
 };
+use autopilot_shared::design::ProjectTask;
+use autopilot_shared::task_refs::TaskDirectory;
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -48,7 +51,8 @@ const SAMPLE: &str = "Changed **3 files** on `agent/health`:\n\n\
 - added `GET /health`\n  - with a 200 response\n- a test in `test/health.test.js`\n\n\
 | File | Status |\n| --- | ---: |\n| `health.ts` | added |\n| `health.test.js` | changed |\n\n\
 ```ts\nconst ok = true;\n```\n\n\
-See [the docs](https://example.com/docs).";
+See [the docs](https://example.com/docs). Follows ptask_92e782f4a3; \
+ptask_0000000000 was deleted, and `ptask_92e782f4a3` in code stays literal.";
 
 struct Gallery {
     tab: usize,
@@ -267,7 +271,15 @@ impl Render for Gallery {
             self.filled.clone().into_any_element(),
         ]);
 
-        let links: markdown::LinkHandler = Rc::new(|url: &str, cx: &mut App| cx.open_url(url));
+        let mut tasks = TaskDirectory::default();
+        tasks.set(&[ProjectTask {
+            id: "ptask_92e782f4a3".into(),
+            title: "Add a health endpoint".into(),
+            status: "in_progress".into(),
+            ..Default::default()
+        }]);
+        let links = markdown::LinkHandler::new(|url: &str, cx: &mut App| cx.open_url(url))
+            .with_tasks(Rc::new(RefCell::new(tasks)), |_: &str, _: &mut App| {});
         let prose = section("Markdown").child(
             Panel::new()
                 .surface(Surface::Raised)

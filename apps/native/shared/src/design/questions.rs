@@ -186,7 +186,10 @@ mod tests {
         assert!(parsed.multiple);
         assert!(!parsed.takes_text());
         assert_eq!(parsed.placeholder(), DETAIL_PLACEHOLDER);
-        assert_eq!(assumption_line(&parsed).as_deref(), Some("If unanswered: Pro"));
+        assert_eq!(
+            assumption_line(&parsed).as_deref(),
+            Some("If unanswered: Pro")
+        );
 
         let bare: DesignQuestion = serde_json::from_value(json!({ "prompt": "Why?" })).unwrap();
         assert!(bare.takes_text());

@@ -377,3 +377,43 @@ test("a working variant account answers model discovery when the ambient login d
   assert.equal(scan.catalogs.claude.status, "ok");
   assert.deepEqual(tried, ["/Users/me/.claude", "/Users/me/.claude-work"]);
 });
+
+test("a signed-out account's cached list does not hide a signed-in account's live list", async () => {
+  resetModelCatalogCache();
+  const scan = await attachModelCatalogs(
+    [harness({ id: "claude", name: "Claude Code", adapter: "claude" })],
+    [
+      instance({ harnessId: "claude", configPath: "/Users/me/.claude", id: "rt:claude:default" }),
+      instance({ harnessId: "claude", configPath: "/Users/me/.claude-work", id: "rt:claude:work" }),
+    ],
+    {
+      force: true,
+      deps: {
+        readClaudeOAuth: async (dir: string) =>
+          dir.includes("work")
+            ? { accessToken: "work-token", refreshable: true, subscriptionType: "max", rateLimitTier: null, expiresAt: Date.now() + 60_000 }
+            : null,
+        // Only the signed-out default account has a cached list.
+        readJson: async (file: string) =>
+          file.includes("claude-work") ? null : { additionalModelOptionsCache: [{ value: "claude-fable-5-1", label: "Fable 5.1" }] },
+        fetchJson: async () => ({
+          status: 200,
+          body: {
+            additional_model_options: [
+              { model: "claude-opus-5-5", name: "Opus 5.5" },
+              { model: "claude-sonnet-5-5", name: "Sonnet 5.5" },
+            ],
+          },
+          error: null,
+        }),
+      },
+    },
+  );
+
+  assert.equal(scan.catalogs.claude.status, "ok");
+  assert.equal(scan.catalogs.claude.stale, false);
+  assert.deepEqual(
+    scan.catalogs.claude.models.map((model) => model.id),
+    ["claude-opus-5-5", "claude-sonnet-5-5"],
+  );
+});

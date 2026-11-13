@@ -66,6 +66,12 @@ export interface LeaseGit {
   pushRef: string;
   /** Bearer token for the endpoint, valid while the lease is. */
   token: string;
+  /**
+   * Set when the previous attempt was interrupted: the commit subject under
+   * which the worker keeps what that attempt left in its own worktree (and any
+   * unpushed commits on top of `headSha`) instead of resetting it away.
+   */
+  keep?: string;
 }
 
 /** Run-scoped tool endpoints as v1 leases carry them (`AgentToolAccess`). */

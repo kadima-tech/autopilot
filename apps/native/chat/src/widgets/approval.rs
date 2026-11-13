@@ -3,7 +3,9 @@
 //!
 //! Data is the `approval.requested` / `approval.resolved` payload
 //! (`approvalId`, `title`, `detail`, `severity`, `decision`). Decisions go
-//! through `ChatSource::decide(approvalId, "approve" | "deny")`.
+//! through `ChatSource::decide(approvalId, "approve" | "always" | "auto" | "deny")`;
+//! "always" is offered only on a tool approval that carries a rule, "auto"
+//! (approve every tool call in the project from now on) on any tool approval.
 
 use super::{detail, tone_line, AttentionCard};
 use crate::registry::{ChatWidget, WidgetCx};
@@ -15,6 +17,10 @@ use gpui::{prelude::*, AnyElement, App, ClickEvent, SharedString, Window};
 
 pub const APPROVE: &str = "approve";
 pub const DENY: &str = "deny";
+/// Approve and remember the tool approval's rule for the project.
+pub const ALWAYS_ALLOW: &str = "always";
+/// Approve and switch the project to auto-approve every tool call.
+pub const AUTO_APPROVE: &str = "auto";
 
 pub struct Approval;
 
@@ -23,12 +29,13 @@ impl Approval {
         ctx: &WidgetCx,
         approval: &str,
         decision: &'static str,
-        label: &'static str,
+        label: impl Into<SharedString>,
     ) -> Button {
+        let label = label.into();
         let key = decide_key(approval, decision);
         let decide = ctx.actions.decide.clone();
         let target = approval.to_owned();
-        Button::new(SharedString::from(format!("{key}:{label}")), label)
+        Button::new(SharedString::from(format!("{key}:{decision}")), label)
             .pending(ctx.write.is_pending(&key))
             .disabled(ctx.write.busy())
             .on_click(move |_: &ClickEvent, window, cx| decide(&target, decision, window, cx))
@@ -55,11 +62,30 @@ impl ChatWidget for Approval {
                 .when(waiting, |el| el.child(detail("waiting for your decision")))
                 .into_any_element();
         }
-        AttentionCard::new("approval", title(&data))
+        let card = AttentionCard::new("approval", title(&data))
             .detail(data.text("detail"))
             .urgent(data.text("severity") == "urgent")
-            .action(Self::button(ctx, &approval, APPROVE, "Approve").primary())
-            .action(Self::button(ctx, &approval, DENY, "Deny").danger())
+            .action(Self::button(ctx, &approval, APPROVE, "Approve").primary());
+        let card = match data.always_allow_label() {
+            Some(rule) => card.action(Self::button(
+                ctx,
+                &approval,
+                ALWAYS_ALLOW,
+                format!("Always allow {rule}"),
+            )),
+            None => card,
+        };
+        let card = if data.is_tool_approval() {
+            card.action(Self::button(
+                ctx,
+                &approval,
+                AUTO_APPROVE,
+                "Auto-approve all",
+            ))
+        } else {
+            card
+        };
+        card.action(Self::button(ctx, &approval, DENY, "Deny").danger())
             .into_any_element()
     }
 }

@@ -11,8 +11,8 @@ use autopilot_ui::text_input::InputEvent;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Button, Chip, TextInput};
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, Context, Entity, EventEmitter,
-    SharedString, Subscription, Window,
+    div, prelude::*, px, AnyElement, App, ClickEvent, Context, Entity, EventEmitter, SharedString,
+    Subscription, Window,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -47,9 +47,8 @@ impl QuestionForm {
                     return None;
                 }
                 let input = cx.new(|cx| TextInput::new(question.placeholder(), cx));
-                subscriptions.push(cx.subscribe(&input, |this, _, _: &InputEvent, cx| {
-                    this.send(cx)
-                }));
+                subscriptions
+                    .push(cx.subscribe(&input, |this, _, _: &InputEvent, cx| this.send(cx)));
                 subscriptions.push(cx.observe(&input, |_, _, cx| cx.notify()));
                 Some(input)
             })

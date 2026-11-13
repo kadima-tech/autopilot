@@ -202,6 +202,26 @@ test("an approval event keeps the run it gates after parsing", () => {
   assert.equal((parsed.payload as Record<string, unknown>).runId, "run_test");
 });
 
+test("a tool approval waits while its run is live and goes away when the run ends", () => {
+  const started = event(2, "run.started", { runId: "run_test" });
+  const asked = event(3, "approval.requested", {
+    approvalId: "apv_tool",
+    runId: "run_test",
+    action: "tool",
+    title: "Run `pnpm install`",
+    detail: "pnpm install",
+    severity: "normal",
+    scope: { tool: "Bash", rule: "bash:pnpm install" },
+  });
+
+  const waiting = project([queued, started, asked]);
+  assert.equal(waiting.status, "needs_action");
+  assert.equal(waiting.attentions[0]?.approvalId, "apv_tool");
+
+  const failed = project([queued, started, asked, event(4, "run.failed", { runId: "run_test", error: "boom" })]);
+  assert.equal(failed.attentions.some((item) => item.approvalId === "apv_tool"), false);
+});
+
 test("resolving an approval returns the workstream to its run state", () => {
   const approvalRequested = event(2, "approval.requested", {
     approvalId: "apv_test",

@@ -112,7 +112,8 @@ data and decides what to show; it does not style primitives itself.
 | `surface` | `Screen`, `Route` and its web deep link, the `--state` file (`ViewState`), and the `--control` line protocol |
 | `theme` | The `:root` tokens, `.pill.<status>` and `.board-column-dot.<status>` colours. A test parses `theme.tokens.css` and fails on drift |
 | `present` | Status labels and `workstream_tone` (the web's `statusTone`), `harness_tone` (a harness's dot from its install status), `short` (the one rule for a label cut to one line: whitespace collapsed, at most `max` characters ending in "…"), `plural` / `count_noun`, relative and local time, unified-diff parsing, the sidebar's status groups and row subtitles (`sidebar_groups`, `SidebarRow::sub`, ports of `Sidebar.tsx`), the project-tab filter (`filter_projects`, `project_filter`, `ProjectScope`, ports of `store.ts`), the explicit open-project set (`OpenProjects`, persisted tab order, switcher rows and search), the close guard (`close_guard`, `CloseGuard`) and overflow split (`tab_layout`), the Runtimes / Harnesses rows (`harness_rows`, `login_command`, `runtime_detail`, `runtimes_online`) and `palette`: the command palette's items, filter (trimmed, case-insensitive substring, twelve rows) and active row (`palette_items`, `filter_palette`, `step_active`, a port of `CommandPalette.tsx`) |
-| `markdown` | Agent Markdown as a block/span tree for native layout |
+| `markdown` | Agent Markdown as a block/span tree for native layout; a `ptask_…` id in prose is its own span carrying the id (never in code or an existing link) |
+| `task_refs` | Task references: `find` (the id scanner), `TaskDirectory` (the visible tasks by id, rebuilt on every `board` / `projects` event) and `Resolved` (title, `loading task…` or `unavailable task`; the id is never the label) |
 | `usage` | Recorded run usage and harness health: the status bar's and inspector's wording, `HarnessHealth` and its `tone`, `report_tone` (the usage segment's dot) and `account_tone` (an account's dot) |
 | `actions` | Which write action a workstream offers (`workspaceAction`) and the `/api/commands` payloads |
 
@@ -177,7 +178,7 @@ take every colour from `theme`. No colour literal lives outside `theme.rs`.
 | `collapsible` | `Collapsible`: group head with chevron, label, count and trailing slot; body while open; `on_toggle` |
 | `list` | `SelectableList` (virtualised `uniform_list` with selection chrome, click and ↓/j ↑/k), the `SelectNext` / `SelectPrevious` actions, `bindings(context)` and the pure `step` |
 | `text_input` | `TextInput`, the field entity (IME, selection, clipboard; Enter / ⌘Enter emit `InputEvent::Submit`, never while an IME composition is open). `.multiline(rows)` wraps, grows to `rows`, then scrolls; Shift+Enter inserts a newline and ↑/↓ move between rows. `.min_rows(n)` starts it taller, `.max_len(n)` caps it at n UTF-16 units like `maxLength`. `.secret()` masks the content (one `*` per byte, so offsets stay aligned) and refuses copy and cut |
-| `markdown` | `markdown::render(text, id, &LinkHandler)`; the host decides what a link click does |
+| `markdown` | `markdown::render(text, id, &LinkHandler)`; the host decides what a link click does. `LinkHandler::new(open_url).with_tasks(directory, open_task)` resolves task references as they are laid out |
 | `chip` | `Chip` (stage filters, summary figures, repository chips; dot, figure, count, active, dashed) and `StageBadge` (a project stage in `Theme::stage` colours) |
 | `select` | `Select`: a dropdown whose chosen value is controlled and whose open state lives in the element |
 | `popover` | A floating panel by its trigger: `popover(id, window, on_dismiss, panel)` returns the click-away backdrop and the anchored panel (deferred above the screen), `popover_above` opens upward (`Select::upward`, the composer's harness picker), and `surface(id)` / `surface_above(id)` is the panel's bordered surface that covers web previews. `Select`, the top bar's overflow menu and the project switcher use it |
@@ -370,7 +371,13 @@ The deprecated Tauri shell's own remote mode is described in
     `autopilot_ui::markdown`): headings, nested and ordered lists, quotes,
     fenced code, rules, task boxes, tables, and bold, italic, strikethrough,
     inline code and links. Only http(s) links are clickable, and the platform
-    opens them in the browser. Times are local (`localtime_r`'s offset at each instant, so
+    opens them in the browser. A task id in prose renders as the task's
+    current title, linked: a design task opens on the Design screen, any
+    other on its project's Planning board with the card outlined. The id is
+    in the tooltip; a task that is gone or not visible reads "unavailable
+    task" with no link. `EngineeringView` owns the one `TaskDirectory` every
+    chat's `LinkHandler` resolves against, so every surface behaves the same.
+    Times are local (`localtime_r`'s offset at each instant, so
     DST is right), like the web. The header shows the objective flattened
     to one plain line.
   - **Changes**: summary plus a virtualised unified diff (`uniform_list`)

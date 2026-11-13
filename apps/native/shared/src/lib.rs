@@ -18,6 +18,7 @@
 //!   projection.
 //! - [`planning`] / [`design`]: the reads and writes of the Planning and
 //!   Design chats beside `/api/chat`, and their list and card wording.
+//! - [`pm_report`]: the PM's status reports (`pm.report`) as the card reads them.
 //! - [`harness`]: harness instances (harness × account), the live model
 //!   catalog and the one harness/model selection every picker uses.
 //! - [`projects`]: the Projects screen's portfolio grouping and filters, the
@@ -26,6 +27,7 @@
 //! - [`stream`]: the `/api/stream` SSE feed the control plane serves.
 //! - [`surface`]: screens, routes, the window's state file and the
 //!   `--control` line protocol.
+//! - [`task_refs`]: `ptask_…` ids in agent text and the titles they render as.
 //! - [`theme`]: the colour tokens, checked against `theme.tokens.css`.
 //! - [`usage`]: recorded run consumption and harness health, with honest
 //!   wording for unknown and stale values.
@@ -47,10 +49,12 @@ pub mod images;
 pub mod markdown;
 pub mod memory;
 pub mod planning;
+pub mod pm_report;
 pub mod present;
 pub mod projects;
 pub mod routing;
 pub mod stream;
 pub mod surface;
+pub mod task_refs;
 pub mod theme;
 pub mod usage;

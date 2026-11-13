@@ -261,8 +261,12 @@ export class RepoManager {
    * keyed by working directory, and a stable path is what makes continuation
    * possible. This also guarantees a turn starts from committed state rather
    * than whatever a failed attempt left behind.
+   *
+   * With `keep`, uncommitted work an interrupted attempt left on the branch is
+   * committed under that subject first, so the retry continues from it instead
+   * of the reset discarding it. Returns the kept commit, if any.
    */
-  async resetTo(repoPath: string, worktreePath: string, branch: string): Promise<void> {
+  async resetTo(repoPath: string, worktreePath: string, branch: string, keep?: string): Promise<string | null> {
     return this.withLock(repoPath, async () => {
       await mkdir(path.dirname(worktreePath), { recursive: true });
 
@@ -273,6 +277,9 @@ export class RepoManager {
       } catch {
         present = false;
       }
+
+      let kept: string | null = null;
+      if (present && keep) kept = await this.keepLeftovers(worktreePath, branch, keep);
 
       if (!present) {
         const exists = await this.hasRef(repoPath, `refs/heads/${branch}`);
@@ -288,7 +295,25 @@ export class RepoManager {
       // Untracked leftovers from a failed attempt belong to that attempt. Ignored
       // paths (the .autopilot scratch area) are deliberately left alone.
       await git(["-C", worktreePath, "clean", "-fd", "--quiet"]);
+      return kept;
     });
+  }
+
+  /**
+   * Commit what an interrupted attempt left uncommitted, when that is safe: the
+   * worktree is on the workstream branch and holds no merge in progress (a
+   * half-resolved conflict must never be committed; the reset discards it).
+   * Best-effort: a failure leaves the reset to proceed as before.
+   */
+  private async keepLeftovers(worktreePath: string, branch: string, subject: string): Promise<string | null> {
+    try {
+      if ((await this.currentBranch(worktreePath)) !== branch) return null;
+      const merging = await git(["-C", worktreePath, "rev-parse", "-q", "--verify", "MERGE_HEAD"]).catch(() => "");
+      if (merging || (await git(["-C", worktreePath, "ls-files", "--unmerged"]))) return null;
+      return (await this.commitAll(worktreePath, subject))?.sha ?? null;
+    } catch {
+      return null;
+    }
   }
 
   async currentSha(worktreePath: string): Promise<string> {

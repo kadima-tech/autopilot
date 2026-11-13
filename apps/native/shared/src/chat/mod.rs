@@ -60,6 +60,7 @@ pub enum WidgetKind {
     PlanningBreakout,
     PlanningFocus,
     PlanningMemory,
+    PmReport,
     DesignBrief,
     DesignStage,
     DesignQuestion,
@@ -70,7 +71,7 @@ pub enum WidgetKind {
 }
 
 impl WidgetKind {
-    const KNOWN: [WidgetKind; 21] = [
+    const KNOWN: [WidgetKind; 22] = [
         WidgetKind::Approval,
         WidgetKind::RunStatus,
         WidgetKind::RunProgress,
@@ -86,6 +87,7 @@ impl WidgetKind {
         WidgetKind::PlanningBreakout,
         WidgetKind::PlanningFocus,
         WidgetKind::PlanningMemory,
+        WidgetKind::PmReport,
         WidgetKind::DesignBrief,
         WidgetKind::DesignStage,
         WidgetKind::DesignQuestion,
@@ -111,6 +113,7 @@ impl WidgetKind {
             WidgetKind::PlanningBreakout => "planning.breakout",
             WidgetKind::PlanningFocus => "planning.focus",
             WidgetKind::PlanningMemory => "planning.memory",
+            WidgetKind::PmReport => "pm.report",
             WidgetKind::DesignBrief => "design.brief",
             WidgetKind::DesignStage => "design.stage",
             WidgetKind::DesignQuestion => "design.question",
@@ -318,6 +321,27 @@ impl ChatWidgetData {
     pub fn flag(&self, key: &str) -> bool {
         matches!(self.data.get(key), Some(Value::Bool(true)))
     }
+
+    /// What "Always allow" on a tool approval would allow (`pnpm install`,
+    /// `WebFetch`), or `None` when the request cannot be remembered. Port of
+    /// `toolApprovalRuleLabel` in `packages/contracts/src/tool-approval.ts`.
+    pub fn always_allow_label(&self) -> Option<String> {
+        if !self.is_tool_approval() {
+            return None;
+        }
+        let rule = self.data.get("scope")?.get("rule")?.as_str()?;
+        let label = rule
+            .strip_prefix("bash:")
+            .or_else(|| rule.strip_prefix("tool:"))
+            .unwrap_or(rule);
+        (!label.is_empty()).then(|| label.to_owned())
+    }
+
+    /// A harness asking before a tool call: the approval that "Always allow"
+    /// and "Auto-approve all" apply to.
+    pub fn is_tool_approval(&self) -> bool {
+        self.text("action") == "tool"
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -399,6 +423,31 @@ mod tests {
             data: json!({ "a": 1 }),
         });
         assert_eq!(entry.widget_data().text("a"), "1");
+    }
+
+    #[test]
+    fn only_tool_approvals_with_a_rule_can_be_always_allowed() {
+        let data = |value| ChatWidgetData {
+            kind: WidgetKind::Approval,
+            data: value,
+        };
+        let tool = |rule: Value| data(json!({ "action": "tool", "scope": { "rule": rule } }));
+        assert_eq!(
+            tool(json!("bash:pnpm install")).always_allow_label(),
+            Some("pnpm install".into())
+        );
+        assert_eq!(
+            tool(json!("tool:WebFetch")).always_allow_label(),
+            Some("WebFetch".into())
+        );
+        assert_eq!(tool(Value::Null).always_allow_label(), None);
+        assert!(tool(Value::Null).is_tool_approval());
+        assert!(!data(json!({ "action": "execute" })).is_tool_approval());
+        assert_eq!(
+            data(json!({ "action": "execute", "scope": { "rule": "bash:ls" } }))
+                .always_allow_label(),
+            None
+        );
     }
 
     #[test]

@@ -269,6 +269,12 @@ pub struct Attention {
     pub action: String,
     #[serde(deserialize_with = "de::opt_string")]
     pub approval_id: Option<String>,
+    /// The approval's action (`tool` for a harness tool call).
+    #[serde(deserialize_with = "de::string")]
+    pub approval_action: String,
+    /// The rule "Always allow" would remember for a tool approval.
+    #[serde(deserialize_with = "de::string")]
+    pub approval_rule: String,
     #[serde(deserialize_with = "de::string")]
     pub created_at: String,
 }

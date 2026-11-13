@@ -345,3 +345,64 @@ test("an expired lease can no longer push or complete", async (t) => {
   await until(() => worker.received.some((msg) => msg.type === "error" && /stale lease/.test(msg.message)));
   assert.equal(f.completed.length, 0);
 });
+
+/** Another run on a workstream `queueRun` created, as a retry or a follow-up turn would be. */
+async function queueRetry(f: Awaited<ReturnType<typeof fixture>>, previous: string, id: string) {
+  await f.db.rows(`insert into tasks (id, workstream_id, title) values ($1, $2, 'Task')`, [`task_${id}`, `ws_${previous}`]);
+  await f.db.rows(`insert into runs (id, task_id, workstream_id, adapter, status) values ($1, $2, $3, 'scripted', 'queued')`, [
+    id,
+    `task_${id}`,
+    `ws_${previous}`,
+  ]);
+  f.hub.wake();
+}
+
+test("a retry after an interrupted run keeps the work it left in the shared worktree", async (t) => {
+  const f = await fixture(t);
+  const worker = await f.connect("rt_shared", { workspaces: ["shared"], installId: "api-install" });
+  await f.queueRun("run_i");
+  const first = await worker.nextLease();
+  const home = f.repos.homePath("ws_run_i");
+  const start = await f.repos.revParse(f.mirror, "refs/heads/ws/one");
+  await writeFile(path.join(home, "half.txt"), "half done\n");
+  await writeFile(path.join(home, "a.txt"), "edited\n");
+
+  // The platform loses the worker mid-turn; the run stalls with its edits uncommitted.
+  f.hub.expireLeaseNow(first.runId);
+  await until(async () => (await f.db.one<{ status: string }>(`select status from runs where id = 'run_i'`))?.status === "stalled");
+
+  await queueRetry(f, "run_i", "run_i2");
+  const retry = await worker.nextLease();
+  assert.equal(retry.runId, "run_i2");
+  const tip = await f.repos.revParse(f.mirror, "refs/heads/ws/one");
+  assert.notEqual(tip, start);
+  assert.equal(await git(f.mirror, "rev-parse", `${tip}^`), start);
+  assert.equal(await git(f.mirror, "log", "-1", "--format=%s", tip), "Interrupted: Task");
+  assert.equal(await git(f.mirror, "show", `${tip}:half.txt`), "half done");
+  assert.equal(await git(f.mirror, "show", `${tip}:a.txt`), "edited");
+  assert.equal(await git(home, "status", "--porcelain"), "");
+
+  // A deliberately cancelled run is still discarded by the next turn.
+  complete(worker, retry, { status: "cancelled" });
+  await until(() => f.completed.some((entry) => entry.runId === "run_i2"));
+  await writeFile(path.join(home, "stray.txt"), "dropped\n");
+  await queueRetry(f, "run_i", "run_i3");
+  await worker.nextLease();
+  assert.equal(await f.repos.revParse(f.mirror, "refs/heads/ws/one"), tip);
+  assert.equal(await git(home, "status", "--porcelain"), "");
+});
+
+test("a git lease after an interrupted run tells the worker to keep its leftovers", async (t) => {
+  const f = await fixture(t);
+  const worker = await f.connect("rt_remote", { workspaces: ["git"], installId: null });
+  await f.queueRun("run_k");
+  const first = await worker.nextLease();
+  assert.equal(first.git?.keep, undefined);
+
+  f.hub.expireLeaseNow(first.runId);
+  await until(async () => (await f.db.one<{ status: string }>(`select status from runs where id = 'run_k'`))?.status === "stalled");
+  await queueRetry(f, "run_k", "run_k2");
+  const retry = await worker.nextLease();
+  assert.equal(retry.git?.keep, "Interrupted: Task");
+  assert.equal(retry.git?.headSha, first.git?.headSha);
+});

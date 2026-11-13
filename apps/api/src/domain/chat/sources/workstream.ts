@@ -297,6 +297,27 @@ export class WorkstreamTurnSource implements TurnSource {
   }
 
   /**
+   * The title of the workstream's previous attempt when it ended without
+   * finishing on its own terms — stalled (restart, expired lease) or failed —
+   * so its leftovers are worth keeping; null otherwise. A conflict fix is
+   * excluded: its leftovers may be a half-resolved merge.
+   */
+  private async interruptedAttempt(workstreamId: string, runId: string): Promise<string | null> {
+    const previous = await this.db.one<Row>(
+      `select r.status, r.mode, t.title
+         from runs r
+         join tasks t on t.id = r.task_id
+        where r.workstream_id = $1 and r.id <> $2 and r.status not in ('queued','leased','running')
+        order by r.created_at desc
+        limit 1`,
+      [workstreamId, runId],
+    );
+    if (!previous || previous.mode === "conflict_fix") return null;
+    if (previous.status !== "stalled" && previous.status !== "failed") return null;
+    return String(previous.title ?? "previous attempt");
+  }
+
+  /**
    * A queued run waited for a worker: its harness may have been unassigned or
    * its account deleted since it was sent. Refuse it before touching the worktree.
    */
@@ -322,7 +343,7 @@ export class WorkstreamTurnSource implements TurnSource {
    * The `git` block for a worker that cannot see the mirror: the branch tip it
    * starts from, the base it may merge, and a ref of its own to push to.
    */
-  private async gitLease(run: Row, repo: Row, branch: string): Promise<LeaseGit> {
+  private async gitLease(run: Row, repo: Row, branch: string, keep: string | undefined): Promise<LeaseGit> {
     const mirror = this.repos.mirrorPath(String(repo.id));
     const baseBranch = String(run.ws_base ?? "main");
     // A conflict fix merges the latest base; in a shared worktree the agent
@@ -348,6 +369,7 @@ export class WorkstreamTurnSource implements TurnSource {
       baseRef,
       pushRef,
       token: randomUUID(),
+      ...(keep ? { keep } : {}),
     };
   }
 
@@ -364,6 +386,7 @@ export class WorkstreamTurnSource implements TurnSource {
     let worktreePath: string | null = null;
     let baseSha: string | null = null;
     let repoRow: Row | null = null;
+    let keep: string | undefined;
     const project = await this.db.one<Row>(`select * from workstreams where id = $1`, [wsId]);
     if (project?.repo_id) {
       const repo = await this.db.one<Row>(`select * from repos where id = $1`, [project.repo_id]);
@@ -372,9 +395,14 @@ export class WorkstreamTurnSource implements TurnSource {
         const repoPath = repo.mirror_path;
         baseSha = await this.repos.revParse(repoPath, run.ws_branch);
         worktreePath = this.repos.homePath(wsId);
-        // Start each turn from the branch tip, not from whatever a failed or
-        // interrupted attempt left in the working copy.
-        await this.repos.resetTo(repoPath, worktreePath, run.ws_branch);
+        // Start each turn from the branch tip. An attempt that was interrupted
+        // (platform restart, lost worker, harness failure) keeps what it wrote:
+        // its uncommitted work is committed onto the branch first, so a retry
+        // or a resumed session continues from it rather than finding it gone.
+        // A deliberately cancelled attempt is still discarded.
+        const interrupted = await this.interruptedAttempt(wsId, String(run.id));
+        keep = interrupted ? `Interrupted: ${interrupted}`.slice(0, 120) : undefined;
+        await this.repos.resetTo(repoPath, worktreePath, run.ws_branch, keep);
         await this.db.rows(`insert into worktrees (id, workstream_id, run_id, path, branch, base_ref) values ($1,$2,$3,$4,$5,$6)`, [
           newId("wt"),
           wsId,
@@ -387,7 +415,7 @@ export class WorkstreamTurnSource implements TurnSource {
     }
 
     const gitLease = options.transport === "git" && repoRow && worktreePath
-      ? await this.gitLease(run, repoRow, branch)
+      ? await this.gitLease(run, repoRow, branch, keep)
       : undefined;
 
     // A run-scoped tool token authorises exactly this lease. The image tool is
@@ -404,6 +432,7 @@ export class WorkstreamTurnSource implements TurnSource {
       openChangeUrl,
       imageUrl: `${this.apiBaseUrl}/api/agent/tools/attach-image`,
       memoryUrl: `${this.apiBaseUrl}/api/agent/tools/memory-candidate`,
+      approvalUrl: `${this.apiBaseUrl}/api/agent/tools/approval`,
       token: toolToken,
     };
     // The shared library is the authority on which of these endpoints a run may
@@ -549,6 +578,9 @@ export class WorkstreamTurnSource implements TurnSource {
             subdir: profile.subdir,
             files: profile.files,
             settings: profile.settings ?? {},
+            // The worker reads the account's sign-in from here; without it a
+            // profile run falls back to the machine's default login.
+            sourcePath: profile.sourcePath,
           }
         : null,
       ...(gitLease ? { git: gitLease } : {}),

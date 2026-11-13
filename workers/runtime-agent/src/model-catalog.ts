@@ -581,19 +581,23 @@ function configPathsFor(harnessId: string, instances: HarnessInstance[]): Array<
   return paths.length > 0 ? paths : [null];
 }
 
-/** Probe the instances in order, keeping the first usable list. */
+/**
+ * Probe the instances in order, keeping the first live list. A cached list
+ * (an account that is not signed in but once was) is only a fallback: it
+ * must not hide a signed-in account's live list further down.
+ */
 async function discoverCatalogForInstances(
   harness: DetectedHarness,
   paths: Array<string | null>,
   options: { force?: boolean; deps?: Partial<ModelProbeDeps> } = {},
 ): Promise<HarnessModelCatalog> {
   let fallback: HarnessModelCatalog | null = null;
+  const rank = (catalog: HarnessModelCatalog) =>
+    (catalog.status === "ok" ? 2 : 0) + (catalog.models.length > 0 ? 1 : 0);
   for (const configPath of paths) {
     const catalog = await discoverModelCatalog(harness, configPath, options);
-    if (catalog.status === "ok") return catalog;
-    if (!fallback || (fallback.models.length === 0 && catalog.models.length > 0)) {
-      fallback = catalog;
-    }
+    if (catalog.status === "ok" && !catalog.stale) return catalog;
+    if (!fallback || rank(catalog) > rank(fallback)) fallback = catalog;
   }
   return fallback ?? emptyHarnessModelCatalog(`No model list was reported for ${harness.name}.`);
 }

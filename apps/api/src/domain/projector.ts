@@ -116,6 +116,15 @@ export function project(events: StoredEvent[]): Projection {
     }
   };
 
+  // A tool approval only means something while its harness is waiting on it.
+  const toolApprovals = new Set<string>();
+  const endRun = (runId: string, status: string) => {
+    touchRun(runId, null, status);
+    for (const [id, approval] of approvals) {
+      if (toolApprovals.has(id) && approval.runId === runId) approvals.delete(id);
+    }
+  };
+
   for (const event of events) {
     const p = event.payload as Record<string, any>;
     switch (event.type) {
@@ -129,19 +138,20 @@ export function project(events: StoredEvent[]): Projection {
         touchRun(p.runId, null, "running");
         break;
       case "run.completed":
-        touchRun(p.runId, null, "completed");
+        endRun(p.runId, "completed");
         break;
       case "run.failed":
-        touchRun(p.runId, null, "failed");
+        endRun(p.runId, "failed");
         break;
       case "run.cancelled":
-        touchRun(p.runId, null, "cancelled");
+        endRun(p.runId, "cancelled");
         break;
       case "run.stalled":
-        touchRun(p.runId, null, "stalled");
+        endRun(p.runId, "stalled");
         stalledReason.set(p.runId, String(p.reason ?? "lease expired"));
         break;
       case "approval.requested":
+        if (p.action === "tool") toolApprovals.add(p.approvalId);
         approvals.set(p.approvalId, {
           dedupeKey: `approval:${p.approvalId}`,
           kind: "approval",

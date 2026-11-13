@@ -26,7 +26,7 @@ test('PM prompt/state/finalization work without a git repository, and CLI sends 
  assert.ok((await sessionHome(ctx,'state')).startsWith(dir));
  const profileEnv=await applyProfile(dir,{configDirEnv:'CODEX_HOME',subdir:null,files:{'settings.json':'{}'}},'scratch');
  assert.ok(profileEnv.CODEX_HOME.startsWith(dir));
- assert.deepEqual(await finalizeRun(ctx,{lastText:'Plan ready',toolCalls:0,fallbackSummary:''}),{summary:'Plan ready'});
+ assert.deepEqual(await finalizeRun(ctx,{lastText:'Plan ready',toolCalls:0,fallbackSummary:''}),{summary:'Plan ready',reply:'Plan ready'});
  const env=await agentToolEnv(ctx);const bin=env.PATH.split(path.delimiter)[0];
  const output=await run(process.execPath,[path.join(bin,'autopilot.cjs'),'planning','focus','--input',JSON.stringify({panel:'task',taskId:'task1',reason:'Review scope'})],{env:{...process.env,...env}});
  assert.match(output.stdout,/Focused/);

@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export * from "./pr-skill";
 export * from "./routing";
+export * from "./tool-approval";
 import {
   DesignGate,
   DesignHandoffReference,
@@ -626,6 +627,8 @@ export const EventPayloads = {
     approvalId: Id,
     decision: z.enum(["approved", "denied"]),
     note: z.string().optional(),
+    /** The "always allow" rule stored with this decision. */
+    rule: z.string().optional(),
   }),
   "session.started": z.object({
     runId: Id,
@@ -991,6 +994,13 @@ export const CommandPayloads = {
     approvalId: Id,
     decision: z.enum(["approved", "denied"]),
     note: z.string().optional(),
+    /** Also allow matching tool calls in this project from now on. */
+    remember: z.boolean().optional(),
+    /**
+     * Approve this tool call and switch the project to auto-approve: every
+     * later tool call, and every one already waiting, is allowed.
+     */
+    autoApprove: z.boolean().optional(),
   }),
   "workstream.integrate": z.object({ workstreamId: Id }),
   /** Mark a draft pull/merge request ready for review. */
@@ -1573,6 +1583,13 @@ export interface AttentionItem {
   detail: string;
   action: "approve" | "answer" | "inspect" | "retry" | "merge";
   approvalId?: string;
+  /**
+   * The approval's own action (`tool` when a harness asks before a tool call)
+   * and, for a tool call, the rule "Always allow" would remember: what the
+   * pinned approval card needs to offer "Always allow" and "Auto-approve all".
+   */
+  approvalAction?: string;
+  approvalRule?: string;
   createdAt: string;
 }
 
@@ -3372,6 +3389,8 @@ export interface AgentToolAccess {
   imageUrl: string;
   /** Candidate-learning endpoint; a proposal only, never a durable memory write. */
   memoryUrl?: string;
+  /** Where the harness asks before a tool call (`requestToolApproval`); absent on older control planes. */
+  approvalUrl?: string;
   /** Bearer token scoped to the current run. */
   token: string;
 }
@@ -3550,6 +3569,8 @@ export type ControlToWorker =
         files: Record<string, string>;
         /** Harness-specific settings resolved for this run. */
         settings: Record<string, unknown>;
+        /** The config directory the profile was imported from; its sign-in is the run's credential store. */
+        sourcePath?: string | null;
       } | null;
       /** Sent only with `workspace.transport: "git"`. */
       git?: LeaseGit;
@@ -3583,5 +3604,6 @@ export * from "./harness-instances";
 
 export * from "./prompt-parts";
 export * from "./chat";
+export * from "./pm-reports";
 export * from "./worker-protocol";
 export * from "./tools";

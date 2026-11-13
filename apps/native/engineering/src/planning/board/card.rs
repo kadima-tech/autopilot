@@ -319,6 +319,7 @@ impl PlanningScreen {
                 .unwrap_or(""),
         };
         let screen_entity = cx.entity().downgrade();
+        let focused = self.board.focused.as_deref() == Some(id.as_str());
         let (move_id, drop_id, can_drop_id) = (id.clone(), id.clone(), id.clone());
 
         div()
@@ -334,7 +335,7 @@ impl PlanningScreen {
             .pb(px(8.))
             .rounded(px(8.))
             .border_1()
-            .border_color(color(base.line))
+            .border_color(color(if focused { base.accent } else { base.line }))
             .when(blocked.is_some() || ignored, |el| el.border_dashed())
             .bg(color(base.panel_2))
             .cursor_grab()

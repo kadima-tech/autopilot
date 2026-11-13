@@ -11,7 +11,7 @@ mod message;
 mod run_status;
 
 pub use activity::Activity;
-pub use approval::{Approval, APPROVE, DENY};
+pub use approval::{Approval, ALWAYS_ALLOW, APPROVE, AUTO_APPROVE, DENY};
 pub use card::AttentionCard;
 pub use diff::DiffSummary;
 pub use images::Image;

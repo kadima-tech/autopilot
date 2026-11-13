@@ -215,6 +215,43 @@ function planningTool(argv, url) {
   }
   post(url, { tool, input }, data => console.log(JSON.stringify(data)));
 }
+/**
+ * Claude Code PreToolUse hook: ask Autopilot whether the call may run, and wait
+ * for the user when it is not covered by an approval rule. Any failure denies
+ * with a reason the model can read, never a silent hang.
+ */
+function approvalHook() {
+  const url = config.approvalUrl || "";
+  const deadline = Date.now() + (Number(config.approvalTimeoutMs) || 25 * 60 * 1000);
+  const answer = (decision, reason) => {
+    console.log(JSON.stringify({
+      hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: decision, permissionDecisionReason: reason },
+    }));
+    process.exit(0);
+  };
+  let event;
+  try { event = JSON.parse(fs.readFileSync(0, "utf8")); }
+  catch { answer("deny", "Autopilot could not read the tool request."); }
+  if (!url || !token) process.exit(0);
+  const call = (target, init) =>
+    fetch(target, { ...init, headers: { authorization: "Bearer " + token, "content-type": "application/json" } })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({ ok: false, error: "invalid response from Autopilot" }));
+        if (!res.ok || data.ok === false) throw new Error(data.error || "request failed");
+        return data.result || {};
+      });
+  const settle = (result) => {
+    if (result.decision === "allow") answer("allow", "Approved in Autopilot.");
+    if (result.decision === "deny") {
+      answer("deny", "The user denied this in Autopilot." + (result.note ? " " + result.note : "") + " Do not retry it; find another way or explain what you need.");
+    }
+    if (Date.now() > deadline) answer("deny", "Nobody approved this in Autopilot in time. Continue without it and say what still needs to run.");
+    setTimeout(() => call(url + "/" + encodeURIComponent(result.approvalId), { method: "GET" }).then((next) => settle({ ...next, approvalId: result.approvalId }), fail), 2000);
+  };
+  const fail = (err) => answer("deny", "Autopilot could not decide on this tool call: " + (err && err.message ? err.message : String(err)));
+  call(url, { method: "POST", body: JSON.stringify({ tool: event.tool_name, input: event.tool_input || {} }) }).then(settle, fail);
+}
+
 /** Each verb (and alias) names the grant it needs; an un-granted verb never reaches the control plane. */
 const VERBS = [
   { words: ["pr", "open"], grant: () => "pr.open", run: openPullRequest },
@@ -244,7 +281,8 @@ const VERBS = [
 
 const argv = process.argv.slice(2);
 const verb = VERBS.find((entry) => entry.words.every((word, index) => argv[index] === word));
-if (verb) {
+if (argv[0] === "approval" && argv[1] === "hook") approvalHook();
+else if (verb) {
   const args = argv.slice(verb.words.length);
   const url = grants[verb.grant(args)] || "";
   if (!url) usage(verb.refusal ? verb.refusal(args) : "this command is not available on this run");
@@ -252,6 +290,32 @@ if (verb) {
 } else if (argv[0] === "help" || argv[0] === "--help" || argv[0] === "-h" || argv.length === 0) usage();
 else usage("unknown command");
 `;
+
+/** How long a tool call waits for the user before the hook denies it. */
+const APPROVAL_WAIT_MS = 25 * 60 * 1000;
+
+/** Claude tools that need a permission in `acceptEdits` mode; edits and reads never do. */
+const CLAUDE_APPROVAL_MATCHER = "Bash|WebFetch|WebSearch|mcp__.*";
+
+/**
+ * Claude Code settings that route permission-gated tool calls through
+ * `autopilot approval hook` (on PATH via `agentToolEnv`). Null when the run has
+ * no approval endpoint, which leaves Claude's own permission mode in charge.
+ */
+export function claudeApprovalSettings(ctx: AdapterContext): Record<string, unknown> | null {
+  if (!ctx.tools?.approvalUrl) return null;
+  return {
+    hooks: {
+      PreToolUse: [
+        {
+          matcher: CLAUDE_APPROVAL_MATCHER,
+          // Seconds; longer than the hook's own wait so it can answer before Claude gives up.
+          hooks: [{ type: "command", command: "autopilot approval hook", timeout: APPROVAL_WAIT_MS / 1000 + 60 }],
+        },
+      ],
+    },
+  };
+}
 
 const WRAPPER = (nodePath: string) => `#!/bin/sh\nexec ${JSON.stringify(nodePath)} "$(dirname "$0")/autopilot.cjs" "$@"\n`;
 
@@ -280,7 +344,8 @@ export async function agentToolEnv(ctx: AdapterContext): Promise<Record<string, 
 
   // The token also travels in env for harnesses that pass it through; the
   // file covers harnesses that scrub it.
-  await writeFile(path.join(binDir, "autopilot-tool.json"), JSON.stringify({ grants, token: ctx.tools.token }, null, 2), {
+  const approvalUrl = ctx.tools.approvalUrl ?? "";
+  await writeFile(path.join(binDir, "autopilot-tool.json"), JSON.stringify({ grants, approvalUrl, approvalTimeoutMs: APPROVAL_WAIT_MS, token: ctx.tools.token }, null, 2), {
     encoding: "utf8",
     mode: 0o600,
   });

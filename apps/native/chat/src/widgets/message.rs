@@ -151,14 +151,12 @@ impl ChatWidget for Thinking {
         } else {
             latest_thinking_line(entry.text())
         };
-        div()
+        autopilot_ui::clamped(&text, 4)
             .flex_1()
             .min_w_0()
             .text_size(text::control())
             .italic()
             .text_color(color(theme().base.dim))
-            .line_clamp(4)
-            .child(text)
             .into_any_element()
     }
 }

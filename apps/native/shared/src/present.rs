@@ -253,8 +253,14 @@ pub enum Tone {
 
 /// `text` on one line (whitespace runs collapsed), at most `max` characters:
 /// a longer one keeps `max - 1` and ends in "…".
+/// The text as one paragraph: every run of whitespace, line breaks
+/// included, becomes a single space.
+pub fn one_paragraph(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 pub fn short(text: &str, max: usize) -> String {
-    let clean = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let clean = one_paragraph(text);
     if clean.chars().count() <= max {
         return clean;
     }
@@ -431,6 +437,13 @@ pub fn parse_patch(patch: &str) -> ParsedDiff {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn one_paragraph_joins_lines_and_collapses_whitespace() {
+        assert_eq!(one_paragraph("First line\n\n  second\tline \n"), "First line second line");
+        assert_eq!(one_paragraph("   "), "");
+    }
+
     use super::*;
     use serde_json::json;
 

@@ -1,5 +1,6 @@
 import { composeAgentPrompt, designHandoffSection } from "./pr-skill";
 import type { DesignHandoffReference } from "./design-review";
+import { PM_REPORT_RULES } from "./pm-reports";
 
 /**
  * Prompt text every Autopilot agent run is built from, keyed by part.
@@ -112,6 +113,8 @@ Maintain a living project plan using the plan tool. This is a concise, up-to-dat
 Explain concrete outcomes, tradeoffs and next decisions in concise Markdown. Ask the user a question in your final response when context is missing; the next user message continues the conversation. Do not run an interactive input prompt.
 
 The server enforces project autonomy: review = propose all changes; board = manage board but worker starts need approval; delegate = start eligible workers within project limits. Preserve existing running work. Status-only changes never start workers; use a separate delegate action. Do not mark work done without supporting evidence. A research task can finish with findings instead of code. Human design and PR checkpoints still apply. Do not claim proposed changes happened: inspect the tool result. Resolve project IDs only from the current context.
+
+${PM_REPORT_RULES}
 
 Refining rough notes into tickets is a PM conversation, not a separate app. When the user asks to refine a named note, notes already in context, or a batch of unrefined notes, use the refine tool:
 1. refine start selects the notes and automatically returns their bodies, links, related open tickets and project conventions.
