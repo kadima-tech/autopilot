@@ -157,10 +157,6 @@ impl Selection {
             ..Self::default()
         }
     }
-
-    pub fn is_policy(&self) -> bool {
-        self.mode == "policy" && self.policy_id.is_some()
-    }
 }
 
 /// What a PUT/POST carries: the policy fields a client may author.
@@ -771,7 +767,7 @@ mod tests {
         let last = policy.add_node(&kinds[2]);
         policy.set_position(&last, 900.0, 500.0);
         let zoom = policy.fit_zoom(600.0, 400.0);
-        assert!(zoom >= 0.4 && zoom <= 1.0, "{zoom}");
+        assert!((0.4..=1.0).contains(&zoom), "{zoom}");
         assert_eq!(policy.fit_zoom(0.0, 0.0), 1.0);
     }
 

@@ -49,10 +49,6 @@ impl DraftImages {
         self.error.as_deref()
     }
 
-    pub fn set_error(&mut self, error: Option<String>) {
-        self.error = error;
-    }
-
     /// `useAttachments().add`: keep what fits, report the last refusal.
     pub fn add(&mut self, candidates: Vec<Candidate>) {
         let (added, error) = admit(&self.items, candidates);

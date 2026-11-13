@@ -161,14 +161,6 @@ pub struct ProjectIntegration {
 }
 
 impl ProjectIntegration {
-    pub fn config_text(&self, key: &str) -> Option<&str> {
-        self.config
-            .get(key)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-    }
-
     /// A config toggle the web treats as on unless it is explicitly `false`.
     pub fn config_on(&self, key: &str) -> bool {
         self.config.get(key) != Some(&Value::Bool(false))
@@ -924,14 +916,6 @@ impl CommandResponse {
             .and_then(Value::as_bool)
             .unwrap_or(false)
     }
-
-    pub fn result_text(&self, key: &str) -> Option<String> {
-        self.result
-            .as_ref()
-            .and_then(|result| result.get(key))
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-    }
 }
 
 /// A command's outcome as a screen shows it: the result when the server
@@ -1139,11 +1123,6 @@ impl ApiClient {
         self.get_json("/api/snapshot")
     }
 
-    /// The raw snapshot, for callers that apply their own lenient parsing.
-    pub fn snapshot_value(&self) -> ApiResult<Value> {
-        self.get_json("/api/snapshot")
-    }
-
     pub fn workstreams(&self, archived: bool) -> ApiResult<Vec<Workstream>> {
         #[derive(Deserialize, Default)]
         #[serde(default)]
@@ -1179,10 +1158,6 @@ impl ApiClient {
 
     pub fn workstream_diff(&self, id: &str) -> ApiResult<Diff> {
         self.get_json(&format!("/api/workstreams/{}/diff", encode(id)))
-    }
-
-    pub fn run_diff(&self, run_id: &str) -> ApiResult<Diff> {
-        self.get_json(&format!("/api/runs/{}/diff", encode(run_id)))
     }
 
     /// The live forge reading for a workstream's linked PR/MR.
@@ -1306,18 +1281,6 @@ impl ApiClient {
                 body.selection.unwrap_or_else(routing::Selection::automatic),
             )
         })
-    }
-
-    pub fn routing_policy(&self, id: &str) -> ApiResult<routing::Policy> {
-        #[derive(Deserialize, Default)]
-        #[serde(default)]
-        struct Body {
-            #[serde(deserialize_with = "de::opt")]
-            policy: Option<routing::Policy>,
-        }
-        self.get_json::<Body>(&format!("/api/routing/policies/{}", encode(id)))?
-            .policy
-            .ok_or_else(|| ApiError::Decode("the policy response had no policy".to_owned()))
     }
 
     pub fn create_routing_policy(
