@@ -5,7 +5,7 @@ use autopilot_shared::api::{ApiClient, ApiResult};
 use autopilot_shared::surface::Screen;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::Panel;
-use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, SharedString};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScreenEvent {

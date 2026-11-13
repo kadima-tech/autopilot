@@ -23,7 +23,7 @@ use autopilot_shared::present::{
     ProjectFilters, ProjectScope, SidebarGroup,
 };
 use autopilot_shared::projects::DetailTab;
-use autopilot_shared::surface::{Route, Screen};
+use autopilot_shared::surface::Screen;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{list, Button, Dialog, DotTone};
 use gpui::{

@@ -593,7 +593,7 @@ impl PlanningScreen {
         body.into_any_element()
     }
 
-    pub(super) fn render_notes(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_notes(&self, _cx: &mut Context<Self>) -> AnyElement {
         let head = div()
             .flex()
             .items_center()

@@ -7,7 +7,6 @@
 
 use super::DesignScreen;
 use crate::cards::{self, hint, row, title};
-use crate::screen::ScreenEvent;
 use autopilot_shared::design::preview::{
     image_kind, image_source, neighbour, preview_document, Proposal, ProposalFormat,
 };

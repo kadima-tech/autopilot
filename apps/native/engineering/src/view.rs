@@ -186,6 +186,8 @@ pub struct EngineeringView {
     row_cursor: Option<usize>,
     /// The highest event seq seen, as the web's status bar shows it.
     cursor: i64,
+    /// A transient status-bar note, such as a failed archive load.
+    note: Option<String>,
     providers: Vec<Provider>,
     registry: Rc<WidgetRegistry>,
     loaded: bool,
@@ -342,6 +344,7 @@ impl EngineeringView {
             groups: saved.groups.clone(),
             row_cursor: None,
             cursor: 0,
+            note: None,
             providers: Vec::new(),
             registry: widgets::registry(),
             loaded: false,
