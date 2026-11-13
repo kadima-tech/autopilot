@@ -395,6 +395,10 @@ pub fn history_entry(
             or("parentConversationTitle", "Breakout"),
         ),
         "panel.focus" => entry("Highlighted context".to_owned(), text_at(payload, "reason")),
+        "pm.report" => {
+            let report = crate::pm_report::pm_report(payload);
+            entry(report.title, report.happened)
+        }
         "turn.status" => entry(
             match text_at(payload, "status").as_str() {
                 "queued" => "Waiting for a PM runtime",

@@ -18,6 +18,7 @@
 //!   projection.
 //! - [`planning`] / [`design`]: the reads and writes of the Planning and
 //!   Design chats beside `/api/chat`, and their list and card wording.
+//! - [`pm_report`]: the PM's status reports (`pm.report`) as the card reads them.
 //! - [`harness`]: harness instances (harness × account), the live model
 //!   catalog and the one harness/model selection every picker uses.
 //! - [`projects`]: the Projects screen's portfolio grouping and filters, the
@@ -48,6 +49,7 @@ pub mod images;
 pub mod markdown;
 pub mod memory;
 pub mod planning;
+pub mod pm_report;
 pub mod present;
 pub mod projects;
 pub mod routing;

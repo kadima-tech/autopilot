@@ -5,6 +5,7 @@ import type { NoteRefinementSession, PlanningAction, PlanningBreakout, PlanningD
 import type { DesignConversationEntry, DesignReviewView, DesignVersionView, DesignVisualOption } from "./design-review";
 import { DESIGN_GATES, DESIGN_STAGE_LABELS } from "./design-review";
 import type { PromptPartId } from "./prompt-parts";
+import { PM_REPORT_EVENT } from "./pm-reports";
 
 /*
  * The unified chat model (docs/architecture/04-chat-module.md).
@@ -51,6 +52,7 @@ export type WidgetKind =
   | "planning.refinement"
   | "planning.breakout"
   | "planning.focus"
+  | "pm.report"
   | "design.brief"
   | "design.stage"
   | "design.question"
@@ -577,6 +579,7 @@ export const PLANNING_TRANSCRIPT_TYPES: ReadonlySet<string> = new Set([
   "memory.corrected",
   "breakout.opened",
   "breakout.returned",
+  PM_REPORT_EVENT,
 ]);
 
 export interface PlanningProjectionContext {
@@ -649,6 +652,8 @@ function planningEntries(row: ChatEventRow, { context, superseded }: PlanningSta
       if (row.type === "breakout.returned" && context.breakout) return [];
       return [widgetEntry(row, "system", "planning.breakout", { breakoutId: str(p.breakoutId), breakout: linked ?? null, payload: p })];
     }
+    case PM_REPORT_EVENT:
+      return [widgetEntry(row, "system", "pm.report", { report: p })];
     case "refinement.started": {
       const session = context.refinements.find((item) => item.id === p.sessionId);
       return session ? [widgetEntry(row, "agent", "planning.refinement", refinementData(session, context.actions))] : [];

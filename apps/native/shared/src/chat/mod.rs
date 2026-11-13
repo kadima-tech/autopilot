@@ -60,6 +60,7 @@ pub enum WidgetKind {
     PlanningBreakout,
     PlanningFocus,
     PlanningMemory,
+    PmReport,
     DesignBrief,
     DesignStage,
     DesignQuestion,
@@ -70,7 +71,7 @@ pub enum WidgetKind {
 }
 
 impl WidgetKind {
-    const KNOWN: [WidgetKind; 21] = [
+    const KNOWN: [WidgetKind; 22] = [
         WidgetKind::Approval,
         WidgetKind::RunStatus,
         WidgetKind::RunProgress,
@@ -86,6 +87,7 @@ impl WidgetKind {
         WidgetKind::PlanningBreakout,
         WidgetKind::PlanningFocus,
         WidgetKind::PlanningMemory,
+        WidgetKind::PmReport,
         WidgetKind::DesignBrief,
         WidgetKind::DesignStage,
         WidgetKind::DesignQuestion,
@@ -111,6 +113,7 @@ impl WidgetKind {
             WidgetKind::PlanningBreakout => "planning.breakout",
             WidgetKind::PlanningFocus => "planning.focus",
             WidgetKind::PlanningMemory => "planning.memory",
+            WidgetKind::PmReport => "pm.report",
             WidgetKind::DesignBrief => "design.brief",
             WidgetKind::DesignStage => "design.stage",
             WidgetKind::DesignQuestion => "design.question",
