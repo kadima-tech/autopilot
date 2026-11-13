@@ -25,6 +25,66 @@ export function claudeDefaultConfigDir(): string {
   return path.join(homeDir(), ".claude");
 }
 
+/**
+ * The config directory whose sign-in the runtime itself runs under.
+ *
+ * Claude Code reads credentials from `CLAUDE_SECURESTORAGE_CONFIG_DIR` first
+ * and only then derives the store from `CLAUDE_CONFIG_DIR`; a runtime launched
+ * with either variable set is signed in as that directory's account. Falling
+ * back to the literal `~/.claude` would silently probe a different login.
+ */
+export function claudeAmbientConfigDir(): string {
+  // An empty override is meaningful: it pins the default credential store even
+  // when CLAUDE_CONFIG_DIR points somewhere else.
+  const secure = process.env.CLAUDE_SECURESTORAGE_CONFIG_DIR;
+  if (secure !== undefined) return secure ? path.resolve(secure) : claudeDefaultConfigDir();
+  const configured = process.env.CLAUDE_CONFIG_DIR;
+  if (configured) return path.resolve(configured);
+  return claudeDefaultConfigDir();
+}
+
+/**
+ * The two config variables a Claude run needs.
+ *
+ * `CLAUDE_CONFIG_DIR` is the per-run snapshot whose settings apply to the run;
+ * `CLAUDE_SECURESTORAGE_CONFIG_DIR` is the account whose sign-in (keychain on
+ * macOS, `.credentials.json` elsewhere) the run must use. Keeping them
+ * separate is what makes an imported profile run as the account it came from.
+ * The default directory must be expressed as an empty override, because
+ * naming it explicitly selects a different, empty credential store.
+ */
+export function claudeRunConfigEnv(
+  configDir: string,
+  credentialSource: string,
+): { CLAUDE_CONFIG_DIR: string; CLAUDE_SECURESTORAGE_CONFIG_DIR: string } {
+  return {
+    CLAUDE_CONFIG_DIR: configDir,
+    CLAUDE_SECURESTORAGE_CONFIG_DIR: samePath(credentialSource, claudeDefaultConfigDir())
+      ? ""
+      : credentialSource,
+  };
+}
+
+/**
+ * A profile's `sourcePath` is usually a config directory, but importing a
+ * single `.claude.json` is allowed too. Credential and app-state lookups are
+ * directory-scoped, so a file path has to resolve to its parent instead of
+ * being treated as a directory (which produced `…/.claude.json/.claude.json`).
+ */
+export function claudeConfigDir(pathOrFile: string): string {
+  const base = path.basename(pathOrFile);
+  const parent = path.dirname(pathOrFile);
+  const looksLikeFile =
+    base === ".claude.json" ||
+    base.startsWith(".claude.json.") ||
+    base === ".credentials.json";
+  if (!looksLikeFile) return pathOrFile;
+  // The default profile's app state is `~/.claude.json`, beside `~/.claude`;
+  // its credentials still belong to the default directory, not to `~`.
+  if (base === ".claude.json" && samePath(parent, homeDir())) return claudeDefaultConfigDir();
+  return parent;
+}
+
 /** Strip trailing separators so `~/.claude/` and `~/.claude` hash identically. */
 function normalizeConfigDir(dir: string): string {
   const slashed = dir.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -41,7 +101,10 @@ function normalizeConfigDir(dir: string): string {
  */
 export function claudeKeychainService(dir: string): string {
   if (samePath(dir, claudeDefaultConfigDir())) return KEYCHAIN_SERVICE;
-  const suffix = createHash("sha256").update(normalizeConfigDir(dir)).digest("hex").slice(0, 8);
+  const suffix = createHash("sha256")
+    .update(normalizeConfigDir(dir).normalize("NFC"))
+    .digest("hex")
+    .slice(0, 8);
   return `${KEYCHAIN_SERVICE}-${suffix}`;
 }
 

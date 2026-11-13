@@ -8,7 +8,7 @@ import {
   type HarnessUsageWindow,
 } from "@autopilot/contracts";
 import { configLayout } from "./harnesses";
-import { readClaudeOAuth } from "./claude-credentials";
+import { claudeAmbientConfigDir, readClaudeOAuth } from "./claude-credentials";
 import { readCodexAuth } from "./codex-credentials";
 import { fetchJson as fetchJsonWithin, type FetchJsonResult } from "./util/http";
 import { num, readJsonFile, recordOf, text } from "./util/json";
@@ -393,7 +393,7 @@ function usageError(name: string, result: FetchJsonResult): string {
 /* ------------------------------------------------------------------ */
 
 async function probeClaude(instance: HarnessInstance): Promise<HarnessUsage> {
-  const dir = instance.configPath ?? path.join(homeDir(), ".claude");
+  const dir = instance.configPath ?? claudeAmbientConfigDir();
   const credentials = await readClaudeOAuth(dir);
   if (!credentials) {
     return emptyUsage("No Claude sign-in found — run `claude /login` to enable usage.");

@@ -7,12 +7,19 @@ import {
   type HarnessModel,
   type HarnessModelCatalog,
 } from "@autopilot/contracts";
-import { readClaudeOAuth } from "./claude-credentials";
+import {
+  readClaudeOAuth,
+  claudeAmbientConfigDir,
+  claudeAppStateFile,
+  claudeConfigDir,
+  claudeDefaultConfigDir,
+} from "./claude-credentials";
 import { readCodexAuth, type CodexAuth } from "./codex-credentials";
 import { harnessBinary } from "./harnesses";
 import { recordVerifiedBinaries } from "./harnesses";
 import { fetchJson, type FetchJsonResult } from "./util/http";
 import { readJsonFile } from "./util/json";
+import { samePath } from "./util/paths";
 
 /**
  * Live model discovery.
@@ -48,6 +55,8 @@ export interface ModelProbeDeps {
   run: (binary: string, args: string[], env: NodeJS.ProcessEnv) => Promise<CommandResult>;
   fetchJson: (url: string, headers: Record<string, string>) => Promise<JsonResult>;
   readJson: (file: string) => Promise<unknown>;
+  readClaudeOAuth: typeof readClaudeOAuth;
+  readCodexAuth: typeof readCodexAuth;
 }
 
 function runCommand(binary: string, args: string[], env: NodeJS.ProcessEnv): Promise<CommandResult> {
@@ -77,7 +86,13 @@ const DEFAULT_DEPS: ModelProbeDeps = {
   run: runCommand,
   fetchJson: (url, headers) => fetchJson(url, headers, { timeoutMs: PROBE_TIMEOUT_MS, sanitizeNetworkErrors: true }),
   readJson: readJsonFile,
+  readClaudeOAuth,
+  readCodexAuth,
 };
+
+/** Claude Code's own model-option endpoint (OAuth or API key), not the public `/v1/models`. */
+const CLAUDE_BOOTSTRAP_URL = "https://api.anthropic.com/api/claude_cli/bootstrap";
+const CLAUDE_MODELS_URL = "https://api.anthropic.com/v1/models?limit=100";
 
 /* ------------------------------------------------------------------ */
 /* Parsing                                                             */
@@ -178,7 +193,15 @@ export function parseAntigravityModels(text: string): HarnessModel[] {
 export function parseProviderModels(payload: unknown): HarnessModel[] {
   if (!payload || typeof payload !== "object") return [];
   const root = payload as Record<string, unknown>;
-  const rows = [root.data, root.models, root.items, root.results].find(Array.isArray);
+  // `additional_model_options` is what Claude Code's bootstrap endpoint
+  // returns; the rest are the provider APIs and Codex's `debug models`.
+  const rows = [
+    root.data,
+    root.models,
+    root.items,
+    root.results,
+    root.additional_model_options,
+  ].find(Array.isArray);
   if (!Array.isArray(rows)) return [];
   const models: HarnessModel[] = [];
   for (const row of rows) {
@@ -189,11 +212,25 @@ export function parseProviderModels(payload: unknown): HarnessModel[] {
     }
     if (!row || typeof row !== "object" || Array.isArray(row)) continue;
     const entry = row as Record<string, unknown>;
-    const id = modelId(entry.id ?? entry.model ?? entry.slug ?? entry.name);
+    // A disabled Claude model option is intentionally not usable, and a model
+    // hidden from Codex's own picker is not a choice the user should see.
+    if (
+      entry.disabled === true ||
+      (typeof entry.disabled_reason === "string" && entry.disabled_reason.trim() !== "") ||
+      (typeof entry.visibility === "string" && entry.visibility.toLowerCase() === "hide")
+    ) {
+      continue;
+    }
+    const id = modelId(entry.id ?? entry.model ?? entry.value ?? entry.slug ?? entry.name);
     if (!id) continue;
     const label = modelId(entry.display_name ?? entry.displayName ?? entry.label ?? entry.name);
     const description = modelId(entry.description ?? entry.summary);
-    models.push(fromId(id, label ?? id, description ? { description } : {}));
+    models.push(
+      fromId(id, label ?? id, {
+        ...(description ? { description } : {}),
+        ...(entry.is_default === true ? { default: true } : {}),
+      }),
+    );
   }
   return dedupe(models);
 }
@@ -237,7 +274,14 @@ const CLI_MODELS: Record<string, { args: string[]; parse: (text: string) => Harn
 function envFor(harnessId: string, configPath: string | null): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   if (!configPath) return env;
-  if (harnessId === "claude") env.CLAUDE_CONFIG_DIR = configPath;
+  if (harnessId === "claude") {
+    env.CLAUDE_CONFIG_DIR = configPath;
+    // The default directory must use the bare keychain item; setting the
+    // secure-store override to its absolute path selects a different store.
+    env.CLAUDE_SECURESTORAGE_CONFIG_DIR = samePath(configPath, claudeDefaultConfigDir())
+      ? ""
+      : configPath;
+  }
   if (harnessId === "codex") env.CODEX_HOME = configPath;
   if (harnessId === "opencode") env.XDG_CONFIG_HOME = path.dirname(configPath);
   return env;
@@ -261,32 +305,65 @@ function sanitizeDetail(text: string, fallback: string): string {
   return safe || fallback;
 }
 
-async function claudeCredentials(configPath: string | null): Promise<{ accessToken: string | null; apiKey: string | null }> {
+function parseJsonOutput(text: string): unknown {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  try {
+    return JSON.parse(trimmed) as unknown;
+  } catch {
+    // Harnesses sometimes print a diagnostic before the JSON payload.
+    const start = trimmed.indexOf("{");
+    const end = trimmed.lastIndexOf("}");
+    if (start < 0 || end <= start) return null;
+    try {
+      return JSON.parse(trimmed.slice(start, end + 1)) as unknown;
+    } catch {
+      return null;
+    }
+  }
+}
+
+async function claudeCredentials(
+  configPath: string | null,
+  deps: ModelProbeDeps,
+): Promise<{ accessToken: string | null; apiKey: string | null }> {
   const apiKey = process.env.ANTHROPIC_API_KEY?.trim() || null;
-  const dir = configPath || path.join(process.env.HOME ?? "", ".claude");
-  const oauth = await readClaudeOAuth(dir);
+  const dir = configPath ? claudeConfigDir(configPath) : claudeAmbientConfigDir();
+  const oauth = await deps.readClaudeOAuth(dir);
   return { accessToken: oauth?.accessToken ?? null, apiKey };
 }
 
 function codexCredentials(configPath: string | null, deps: ModelProbeDeps): Promise<CodexAuth> {
   const dir = configPath || path.join(process.env.HOME ?? "", ".codex");
-  return readCodexAuth(dir, { readJson: deps.readJson, envApiKeyFallback: true });
+  return deps.readCodexAuth(dir, { readJson: deps.readJson, envApiKeyFallback: true });
 }
 
-async function probeClaude(configPath: string | null, deps: ModelProbeDeps): Promise<HarnessModelCatalog> {
-  const credentials = await claudeCredentials(configPath);
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-    "anthropic-version": "2023-06-01",
+/** A cached list is usable evidence: show it as stale instead of an empty error. */
+function cachedClaudeCatalog(cached: HarnessModel[], detail: string): HarnessModelCatalog {
+  if (cached.length === 0) {
+    return emptyHarnessModelCatalog(detail);
+  }
+  return {
+    status: "unavailable",
+    models: cached,
+    stale: true,
+    checkedAt: null,
+    detail,
   };
-  if (credentials.accessToken) {
-    headers.Authorization = `Bearer ${credentials.accessToken}`;
-    headers["anthropic-beta"] = "oauth-2025-04-20";
-  } else if (credentials.apiKey) {
-    headers["x-api-key"] = credentials.apiKey;
-  } else {
-    const dir = configPath || path.join(process.env.HOME ?? "", ".claude");
-    const cached = parseClaudeCachedModels(await deps.readJson(path.join(dir, ".claude.json")));
+}
+
+async function probeClaude(
+  harness: DetectedHarness,
+  configPath: string | null,
+  deps: ModelProbeDeps,
+): Promise<HarnessModelCatalog> {
+  const dir = configPath ? claudeConfigDir(configPath) : claudeAmbientConfigDir();
+  // The default directory keeps its app state beside it (`~/.claude.json`);
+  // variants keep it inside. Looking in the wrong place is why a valid local
+  // cache was treated as "not signed in".
+  const cached = parseClaudeCachedModels(await deps.readJson(claudeAppStateFile(dir)));
+  const credentials = await claudeCredentials(configPath, deps);
+  if (!credentials.accessToken && !credentials.apiKey) {
     if (cached.length === 0) {
       return emptyHarnessModelCatalog(
         "Claude is not signed in, so its model list cannot be read. Sign in with `claude /login`, then retry.",
@@ -301,23 +378,65 @@ async function probeClaude(configPath: string | null, deps: ModelProbeDeps): Pro
     };
   }
 
-  const response = await deps.fetchJson("https://api.anthropic.com/v1/models?limit=100", headers);
-  const models = parseProviderModels(response.body);
-  if (response.error || models.length === 0) {
-    return {
-      status: response.error ? "error" : "unavailable",
-      models: [],
-      stale: false,
-      checkedAt: null,
-      detail: response.error
-        ? `Claude's model endpoint is unavailable (${response.error}). Retry, or sign in again if the session expired.`
-        : "Claude returned no models for this sign-in.",
-    };
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    "Content-Type": "application/json",
+    "User-Agent": `claude-code/${harness.version ?? "unknown"}`,
+  };
+  if (credentials.accessToken) {
+    headers.Authorization = `Bearer ${credentials.accessToken}`;
+    headers["anthropic-beta"] = "oauth-2025-04-20";
+  } else if (credentials.apiKey) {
+    headers["x-api-key"] = credentials.apiKey;
   }
-  return { status: "ok", models, stale: false, checkedAt: new Date().toISOString(), detail: null };
+
+  // Claude Code itself lists models from the bootstrap endpoint. The public
+  // `/v1/models` API is for API-key console users and rejects a subscription's
+  // OAuth token, which surfaced as an OAuth error in the picker.
+  let response = await deps.fetchJson(CLAUDE_BOOTSTRAP_URL, headers);
+  let models = parseProviderModels(response.body);
+  if (response.error && credentials.apiKey && !credentials.accessToken) {
+    response = await deps.fetchJson(CLAUDE_MODELS_URL, headers);
+    models = parseProviderModels(response.body);
+  }
+  if (!response.error && models.length > 0) {
+    return { status: "ok", models, stale: false, checkedAt: new Date().toISOString(), detail: null };
+  }
+
+  if (cached.length > 0) {
+    return cachedClaudeCatalog(
+      cached,
+      `Claude's model list could not be refreshed (${response.error ?? "no models returned"}). Showing the last known list, which may be stale.`,
+    );
+  }
+  return {
+    status: response.error ? "error" : "unavailable",
+    models: [],
+    stale: false,
+    checkedAt: null,
+    detail: response.error
+      ? `Claude's model list is unavailable (${response.error}). Run any Claude Code session to refresh the sign-in, then retry.`
+      : "Claude returned no models for this sign-in.",
+  };
 }
 
-async function probeCodex(configPath: string | null, deps: ModelProbeDeps): Promise<HarnessModelCatalog> {
+async function probeCodex(
+  harness: DetectedHarness,
+  configPath: string | null,
+  deps: ModelProbeDeps,
+): Promise<HarnessModelCatalog> {
+  // `codex debug models` is the CLI's own catalog command: it reads the same
+  // CODEX_HOME sign-in a run uses, refreshes that login when needed, and emits
+  // the provider's model catalog as JSON.
+  const binary = harnessBinary("codex", harness.path || "codex");
+  const cli = await deps.run(binary, ["debug", "models"], envFor("codex", configPath));
+  if (cli.code === 0) {
+    const models = parseProviderModels(parseJsonOutput(cli.stdout));
+    if (models.length > 0) {
+      return { status: "ok", models, stale: false, checkedAt: new Date().toISOString(), detail: null };
+    }
+  }
+
   const credentials = await codexCredentials(configPath, deps);
   if (!credentials.accessToken && !credentials.apiKey) {
     return emptyHarnessModelCatalog(
@@ -331,7 +450,11 @@ async function probeCodex(configPath: string | null, deps: ModelProbeDeps): Prom
       Accept: "application/json",
     };
     if (credentials.accountId) headers["ChatGPT-Account-Id"] = credentials.accountId;
-    const response = await deps.fetchJson("https://chatgpt.com/backend-api/codex/models", headers);
+    const version = encodeURIComponent(harness.version ?? "0.0.0");
+    const response = await deps.fetchJson(
+      `https://chatgpt.com/backend-api/codex/models?client_version=${version}`,
+      headers,
+    );
     const models = parseProviderModels(response.body);
     if (!response.error && models.length > 0) {
       return { status: "ok", models, stale: false, checkedAt: new Date().toISOString(), detail: null };
@@ -349,12 +472,19 @@ async function probeCodex(configPath: string | null, deps: ModelProbeDeps): Prom
     }
   }
 
+  const cliDetail =
+    cli.code === 0
+      ? "Codex returned no models."
+      : sanitizeDetail(
+          cli.stderr || cli.stdout,
+          `Codex's model command failed (exit ${cli.code}).`,
+        );
   return {
     status: "error",
     models: [],
     stale: false,
     checkedAt: null,
-    detail: "Codex did not return a model list. Retry, or run `codex login` if the sign-in expired.",
+    detail: `${cliDetail} Retry, or run \`codex login\` if the sign-in expired.`,
   };
 }
 
@@ -412,8 +542,8 @@ async function probe(
     };
   }
 
-  if (harness.id === "claude") return probeClaude(configPath, deps);
-  if (harness.id === "codex") return probeCodex(configPath, deps);
+  if (harness.id === "claude") return probeClaude(harness, configPath, deps);
+  if (harness.id === "codex") return probeCodex(harness, configPath, deps);
   if (harness.id === "dsh") return probeDeepSeek(deps);
   return emptyHarnessModelCatalog(
     `${harness.name} does not expose a model list to this runtime yet. You can still use its default, and retry once its CLI adds discovery.`,
@@ -430,11 +560,42 @@ function cacheKey(harnessId: string, configPath: string | null): string {
   return `${harnessId}:${configPath ?? ""}`;
 }
 
-/** Choose the account whose connection should answer for a harness. */
-function configPathFor(harnessId: string, instances: HarnessInstance[]): string | null {
-  const rows = instances.filter((instance) => instance.harnessId === harnessId);
-  const ambient = rows.find((instance) => instance.configPath === null);
-  return ambient?.configPath ?? rows[0]?.configPath ?? null;
+/**
+ * Every config directory that can answer for a harness, most likely first.
+ *
+ * A machine often has several Claude accounts (`~/.claude`, `~/.claude-work`).
+ * Model availability is account-specific, so a failed ambient probe must not
+ * hide a working variant's list (and vice versa). `null` means the ambient
+ * config when the runtime did not report instances.
+ */
+function configPathsFor(harnessId: string, instances: HarnessInstance[]): Array<string | null> {
+  const paths: Array<string | null> = [];
+  const seen = new Set<string>();
+  for (const instance of instances) {
+    if (instance.harnessId !== harnessId) continue;
+    const key = instance.configPath ?? "\u0000ambient";
+    if (seen.has(key)) continue;
+    seen.add(key);
+    paths.push(instance.configPath ?? null);
+  }
+  return paths.length > 0 ? paths : [null];
+}
+
+/** Probe the instances in order, keeping the first usable list. */
+async function discoverCatalogForInstances(
+  harness: DetectedHarness,
+  paths: Array<string | null>,
+  options: { force?: boolean; deps?: Partial<ModelProbeDeps> } = {},
+): Promise<HarnessModelCatalog> {
+  let fallback: HarnessModelCatalog | null = null;
+  for (const configPath of paths) {
+    const catalog = await discoverModelCatalog(harness, configPath, options);
+    if (catalog.status === "ok") return catalog;
+    if (!fallback || (fallback.models.length === 0 && catalog.models.length > 0)) {
+      fallback = catalog;
+    }
+  }
+  return fallback ?? emptyHarnessModelCatalog(`No model list was reported for ${harness.name}.`);
 }
 
 export async function discoverModelCatalog(
@@ -514,10 +675,11 @@ export async function attachModelCatalogs(
         catalogs[harness.id] = catalog;
         return { ...harness, models: catalog };
       }
-      const catalog = await discoverModelCatalog(harness, configPathFor(harness.id, instances), {
-        force: options.force,
-        deps: options.deps,
-      });
+      const catalog = await discoverCatalogForInstances(
+        harness,
+        configPathsFor(harness.id, instances),
+        { force: options.force, deps: options.deps },
+      );
       catalogs[harness.id] = catalog;
       return { ...harness, models: catalog };
     }),

@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
 import {
+  claudeAmbientConfigDir,
   claudeAppStateFile,
+  claudeConfigDir,
   claudeDefaultConfigDir,
   claudeKeychainService,
+  claudeRunConfigEnv,
   pickClaudeCredentialBlob,
 } from "./claude-credentials";
 
@@ -45,4 +48,63 @@ test("a blanked login counts as signed out", () => {
   const blanked = JSON.stringify({ claudeAiOauth: { accessToken: "", refreshToken: "" } });
   const mcpOnly = JSON.stringify({ mcpOAuth: {} });
   assert.equal(pickClaudeCredentialBlob([blanked, mcpOnly]), blanked);
+});
+
+
+test("a profile imported from a single .claude.json resolves to its config directory", () => {
+  assert.equal(claudeConfigDir(`${claudeDefaultConfigDir()}.json`), claudeDefaultConfigDir());
+  assert.equal(claudeConfigDir("/Users/me/.claude-work/.claude.json"), "/Users/me/.claude-work");
+  assert.equal(claudeConfigDir("/Users/me/.claude-work"), "/Users/me/.claude-work");
+});
+
+
+function withClaudeEnv(
+  values: { config?: string; secure?: string },
+  run: () => void,
+): void {
+  const previous = {
+    config: process.env.CLAUDE_CONFIG_DIR,
+    secure: process.env.CLAUDE_SECURESTORAGE_CONFIG_DIR,
+  };
+  try {
+    setOrDelete("CLAUDE_CONFIG_DIR", values.config);
+    setOrDelete("CLAUDE_SECURESTORAGE_CONFIG_DIR", values.secure);
+    run();
+  } finally {
+    setOrDelete("CLAUDE_CONFIG_DIR", previous.config);
+    setOrDelete("CLAUDE_SECURESTORAGE_CONFIG_DIR", previous.secure);
+  }
+}
+
+function setOrDelete(key: string, value: string | undefined): void {
+  if (value === undefined) delete process.env[key];
+  else process.env[key] = value;
+}
+
+test("the secure-storage override wins over CLAUDE_CONFIG_DIR", () => {
+  withClaudeEnv({ config: "/Users/me/.claude-work", secure: "/Users/me/.claude-personal" }, () => {
+    assert.equal(claudeAmbientConfigDir(), "/Users/me/.claude-personal");
+  });
+});
+
+test("an empty secure-storage override pins the default credential store", () => {
+  withClaudeEnv({ config: "/Users/me/.claude-work", secure: "" }, () => {
+    assert.equal(claudeAmbientConfigDir(), claudeDefaultConfigDir());
+  });
+});
+
+
+test("a run's config snapshot and its credential store are separate", () => {
+  assert.deepEqual(claudeRunConfigEnv("/run/snapshot/.claude", "/Users/me/.claude-work"), {
+    CLAUDE_CONFIG_DIR: "/run/snapshot/.claude",
+    CLAUDE_SECURESTORAGE_CONFIG_DIR: "/Users/me/.claude-work",
+  });
+});
+
+test("the default credential store is pinned with an empty override", () => {
+  assert.equal(
+    claudeRunConfigEnv("/run/snapshot/.claude", claudeDefaultConfigDir())
+      .CLAUDE_SECURESTORAGE_CONFIG_DIR,
+    "",
+  );
 });

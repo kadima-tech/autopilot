@@ -11,6 +11,7 @@ import {
   parseProviderModels,
   resetModelCatalogCache,
 } from "./model-catalog";
+import { claudeAmbientConfigDir, claudeAppStateFile } from "./claude-credentials";
 
 function harness(overrides: Partial<DetectedHarness> = {}): DetectedHarness {
   return {
@@ -188,4 +189,191 @@ test("attachModelCatalogs uses the instance's config directory for discovery", a
   assert.equal(scan.catalogs.claude.status, "unavailable");
   assert.match(scan.catalogs.claude.detail ?? "", /signed in/i);
   assert.ok(seen.some((file) => file.includes(".claude-work")));
+});
+
+
+test("Claude options from its bootstrap endpoint become a model list", () => {
+  assert.deepEqual(
+    parseProviderModels({
+      additional_model_options: [
+        { model: "claude-sonnet-4-6", name: "Sonnet 4.6", description: "Fast" },
+        { model: "retired-model", name: "Retired", disabled_reason: "not available" },
+      ],
+    }),
+    [{ id: "claude-sonnet-4-6", label: "Sonnet 4.6", description: "Fast" }],
+  );
+  // Codex's `debug models` is the raw catalog; its hidden entries are not choices.
+  assert.deepEqual(
+    parseProviderModels({ models: [{ slug: "gpt-hidden", display_name: "Hidden", visibility: "hide" }] }),
+    [],
+  );
+});
+
+test("Claude's live list comes from the CLI bootstrap endpoint, not /v1/models", async () => {
+  resetModelCatalogCache();
+  const calls: string[] = [];
+  const result = await discoverModelCatalog(
+    harness({ id: "claude", name: "Claude Code", adapter: "claude" }),
+    "/Users/me/.claude-work",
+    {
+      force: true,
+      deps: {
+        readClaudeOAuth: async () => ({
+          accessToken: "oauth-token",
+          refreshable: true,
+          subscriptionType: "max",
+          rateLimitTier: null,
+          expiresAt: Date.now() + 60_000,
+        }),
+        readJson: async () => null,
+        fetchJson: async (url) => {
+          calls.push(url);
+          return {
+            status: 200,
+            body: {
+              additional_model_options: [
+                { model: "claude-sonnet-4-6", name: "Sonnet 4.6", description: "Fast" },
+              ],
+            },
+            error: null,
+          };
+        },
+      },
+    },
+  );
+
+  assert.equal(result.status, "ok");
+  assert.deepEqual(result.models.map((model) => model.id), ["claude-sonnet-4-6"]);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0] ?? "", /\/api\/claude_cli\/bootstrap/);
+  assert.ok(!calls.some((url) => url.includes("/v1/models")));
+});
+
+test("Claude's default config reads its cache beside the directory, not inside it", async () => {
+  resetModelCatalogCache();
+  const seen: string[] = [];
+  const expected = claudeAppStateFile(claudeAmbientConfigDir());
+  const result = await discoverModelCatalog(
+    harness({ id: "claude", name: "Claude Code", adapter: "claude" }),
+    null,
+    {
+      force: true,
+      deps: {
+        readClaudeOAuth: async () => null,
+        readJson: async (file: string) => {
+          seen.push(file);
+          return file === expected
+            ? { additionalModelOptionsCache: [{ value: "claude-opus-4-6", label: "Opus 4.6" }] }
+            : null;
+        },
+      },
+    },
+  );
+
+  assert.ok(seen.includes(expected), `expected ${expected} in ${seen.join(", ")}`);
+  assert.deepEqual(result.models.map((model) => model.id), ["claude-opus-4-6"]);
+});
+
+test("a failed Claude OAuth refresh keeps the account's cached list instead of an empty error", async () => {
+  resetModelCatalogCache();
+  const result = await discoverModelCatalog(
+    harness({ id: "claude", name: "Claude Code", adapter: "claude" }),
+    "/Users/me/.claude-work",
+    {
+      force: true,
+      deps: {
+        readClaudeOAuth: async () => ({
+          accessToken: "expired-token",
+          refreshable: false,
+          subscriptionType: "max",
+          rateLimitTier: null,
+          expiresAt: Date.now() - 60_000,
+        }),
+        readJson: async () => ({
+          additionalModelOptionsCache: [{ value: "claude-opus-4-6", label: "Opus 4.6" }],
+        }),
+        fetchJson: async () => ({ status: 401, body: null, error: "HTTP 401" }),
+      },
+    },
+  );
+
+  assert.deepEqual(result.models.map((model) => model.id), ["claude-opus-4-6"]);
+  assert.equal(result.stale, true);
+  assert.match(result.detail ?? "", /last known|may be stale/i);
+});
+
+test("Codex's own debug models command supplies its live catalog", async () => {
+  resetModelCatalogCache();
+  const calls: string[][] = [];
+  const result = await discoverModelCatalog(
+    harness({ id: "codex", name: "Codex CLI", adapter: "codex", version: "0.167.0" }),
+    "/Users/me/.codex",
+    {
+      force: true,
+      deps: {
+        run: async (_binary, args, env) => {
+          calls.push(args);
+          assert.equal(env.CODEX_HOME, "/Users/me/.codex");
+          return {
+            code: 0,
+            stdout: JSON.stringify({
+              models: [{ slug: "gpt-5.4", display_name: "GPT-5.4", description: "Frontier" }],
+            }),
+            stderr: "",
+          };
+        },
+        readJson: async () => null,
+        readCodexAuth: async () => ({
+          accessToken: null,
+          accountId: null,
+          apiKey: null,
+          account: null,
+        }),
+      },
+    },
+  );
+
+  assert.equal(result.status, "ok");
+  assert.deepEqual(result.models.map((model) => model.id), ["gpt-5.4"]);
+  assert.deepEqual(calls[0], ["debug", "models"]);
+});
+
+test("a working variant account answers model discovery when the ambient login does not", async () => {
+  resetModelCatalogCache();
+  const tried: string[] = [];
+  const scan = await attachModelCatalogs(
+    [harness({ id: "claude", name: "Claude Code", adapter: "claude" })],
+    [
+      instance({ harnessId: "claude", configPath: "/Users/me/.claude", id: "rt:claude:default" }),
+      instance({ harnessId: "claude", configPath: "/Users/me/.claude-work", id: "rt:claude:work" }),
+    ],
+    {
+      force: true,
+      deps: {
+        readClaudeOAuth: async (dir: string) => {
+          tried.push(dir);
+          return dir.includes("work")
+            ? {
+                accessToken: "work-token",
+                refreshable: true,
+                subscriptionType: "max",
+                rateLimitTier: null,
+                expiresAt: Date.now() + 60_000,
+              }
+            : null;
+        },
+        readJson: async () => null,
+        fetchJson: async () => ({
+          status: 200,
+          body: {
+            additional_model_options: [{ model: "claude-sonnet-4-6", name: "Sonnet 4.6" }],
+          },
+          error: null,
+        }),
+      },
+    },
+  );
+
+  assert.equal(scan.catalogs.claude.status, "ok");
+  assert.deepEqual(tried, ["/Users/me/.claude", "/Users/me/.claude-work"]);
 });
