@@ -45,6 +45,8 @@ pub struct BoardState {
     drop_target: Option<(String, &'static str, DropPosition)>,
     error: Option<String>,
     notice: Option<String>,
+    /// The card a task reference opened.
+    focused: Option<String>,
 }
 
 impl BoardState {
@@ -95,11 +97,16 @@ impl BoardState {
             drop_target: None,
             error: None,
             notice: None,
+            focused: None,
         }
     }
 
     pub fn filters(&self) -> &BoardFilters {
         &self.filters
+    }
+
+    pub fn focus(&mut self, task: String) {
+        self.focused = Some(task);
     }
 
     fn end_drag(&mut self) {

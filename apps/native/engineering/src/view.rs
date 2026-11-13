@@ -13,6 +13,7 @@ mod fork;
 mod report;
 mod search;
 mod switcher;
+mod task_links;
 
 pub use search::{bindings as search_bindings, NewTask, OpenSearch};
 pub use switcher::bindings as switcher_bindings;
@@ -32,6 +33,7 @@ use autopilot_shared::attention;
 use autopilot_shared::present::{self, CloseGuard, OpenProjects, ProjectScope};
 use autopilot_shared::stream::LiveStream;
 use autopilot_shared::surface::{Route, Screen, ViewState, TEST_INPUT_ENV};
+use autopilot_shared::task_refs::TaskDirectory;
 use autopilot_ui::harness;
 use autopilot_ui::list::{SelectNext, SelectPrevious};
 use autopilot_ui::markdown::LinkHandler;
@@ -41,9 +43,10 @@ use detail::Detail;
 use futures::channel::mpsc::{unbounded, UnboundedSender};
 use futures::StreamExt;
 use gpui::{
-    actions, div, prelude::*, px, App, Context, Entity, FocusHandle, Subscription,
+    actions, div, prelude::*, px, Context, Entity, FocusHandle, Subscription,
     UniformListScrollHandle, Window,
 };
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -93,6 +96,10 @@ struct PendingClose {
 pub struct EngineeringView {
     client: ApiClient,
     links: LinkHandler,
+    /// What task references in every chat resolve against.
+    tasks: Rc<RefCell<TaskDirectory>>,
+    /// Bumped per tasks read so only the latest one lands.
+    task_reads: u64,
     test_input: bool,
     state_path: Option<PathBuf>,
     workstreams: Vec<Workstream>,
@@ -252,9 +259,12 @@ impl EngineeringView {
             cx.new(|cx| UsagePanel::new(client, focus, cx))
         };
         let usage_events = cx.subscribe(&usage, Self::on_usage_event);
+        let tasks = Rc::new(RefCell::new(TaskDirectory::default()));
         let mut view = Self {
             client,
-            links: link_handler(),
+            links: task_links::link_handler(tasks.clone(), cx.entity().downgrade()),
+            tasks,
+            task_reads: 0,
             test_input: options.control && std::env::var(TEST_INPUT_ENV).as_deref() == Ok("1"),
             state_path: options.state,
             workstreams: Vec::new(),
@@ -310,6 +320,7 @@ impl EngineeringView {
             view.show_screen(screen, cx);
         }
         view.load_snapshot(cx);
+        view.load_tasks(cx);
         view.load_providers(cx);
         view.poll_machines(cx);
         if view.group_open(present::GroupKey::Archived.key()) {
@@ -411,8 +422,4 @@ impl Render for EngineeringView {
             .child(self.usage.clone())
             .children(self.render_close_guard(cx))
     }
-}
-
-fn link_handler() -> LinkHandler {
-    Rc::new(|url: &str, cx: &mut App| cx.open_url(url))
 }

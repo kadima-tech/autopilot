@@ -434,6 +434,12 @@ impl PlanningScreen {
         self.set_tab(PlanningTab::Notes, cx);
     }
 
+    /// The Board tab with `task`'s card marked, for a task reference click.
+    pub fn focus_task(&mut self, task: String, cx: &mut Context<Self>) {
+        self.board.focus(task);
+        self.set_tab(PlanningTab::Board, cx);
+    }
+
     fn set_tab(&mut self, tab: PlanningTab, cx: &mut Context<Self>) {
         if tab != self.tab {
             self.tab = tab;

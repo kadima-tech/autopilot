@@ -431,6 +431,16 @@ impl DesignScreen {
         self.sync_transcript(cx);
     }
 
+    /// Select `task` for a task reference click, clearing a search that
+    /// would hide it.
+    pub fn focus_task(&mut self, task: String, cx: &mut Context<Self>) {
+        if !self.query_text.is_empty() {
+            self.query_text.clear();
+            self.query.update(cx, |query, cx| query.clear(cx));
+        }
+        self.select(task, cx);
+    }
+
     fn select(&mut self, id: String, cx: &mut Context<Self>) {
         self.selected = Some(id);
         self.sync_selection(cx);
