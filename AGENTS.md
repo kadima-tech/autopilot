@@ -11,6 +11,21 @@ worker and `packages/contracts` remain shared, so a feature that needs new
 control-plane data adds it there and consumes it from native. Do not delete or
 rewrite a deprecated client unless the task explicitly asks for that.
 
+## Code structure: one implementation, reused
+
+- Never duplicate logic. The moment the same function, rule, payload, wording
+  or UI pattern is needed in a second place, extract it into a shared module
+  and make both callers use it. Copying it a second time is never acceptable.
+- Look before you write: search for an existing module (in `apps/native`:
+  `shared` for pure logic, `ui` for components, `chat` for the chat) and
+  extend it rather than adding a parallel version.
+- When you find two implementations of the same thing, consolidate them into
+  one in the same change and delete the other, rather than adding a third.
+- In `apps/native`, pure logic (rules, payloads, wording, parsing) lives in
+  `autopilot-shared` with unit tests; GPUI code only renders it. A port of a
+  `packages/contracts` helper exists once, in `shared`, and keeps the
+  contract's tests.
+
 ## Git and pull requests
 
 Follow [`skills/pull-request/SKILL.md`](skills/pull-request/SKILL.md). The short

@@ -11,3 +11,11 @@ The TypeScript workbench (`apps/web`), the Electron desktop shell
 only for compatibility. Do not add new user-facing functionality there; new
 screens, controls and client behaviour belong in the native Rust app. The API,
 worker and `packages/contracts` remain shared.
+
+## Code structure
+
+Never duplicate code. If the same function, rule, payload, wording or UI
+pattern is used two or more times, extract it into a shared module and reuse
+it; check for an existing module before writing a new one, and consolidate
+duplicates you find instead of adding another. See "Code structure" in
+`AGENTS.md`.
