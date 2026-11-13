@@ -8,10 +8,10 @@ use autopilot_shared::present::tab_layout;
 use autopilot_shared::surface::Screen;
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{tooltip, DotTone, Segmented, StatusDot};
+use autopilot_ui::{popover, tooltip, DotTone, Segmented, StatusDot};
 use gpui::{
-    anchored, deferred, div, point, prelude::*, px, AnyElement, App, ClickEvent, Div, ElementId,
-    MouseButton, SharedString, Stateful, Window,
+    div, prelude::*, px, AnyElement, App, ClickEvent, Div, ElementId, SharedString, Stateful,
+    Window,
 };
 use std::rc::Rc;
 
@@ -263,7 +263,6 @@ impl RenderOnce for TopBar {
                 .child(format!("+{}", overflow.len()));
 
             let menu = is_open.then(|| {
-                let viewport = window.viewport_size();
                 let dismiss = menu_open.clone();
                 let rows: Vec<AnyElement> = overflow
                     .iter()
@@ -335,46 +334,27 @@ impl RenderOnce for TopBar {
                             .into_any_element()
                     })
                     .collect();
-                let backdrop = deferred(
-                    anchored().position(point(px(0.), px(0.))).child(
-                        div()
-                            .id("project-overflow-backdrop")
-                            .occlude()
-                            .w(viewport.width)
-                            .h(viewport.height)
-                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                dismiss.update(cx, |open, cx| {
-                                    *open = false;
-                                    cx.notify();
-                                })
-                            }),
-                    ),
+                let menu = popover::surface("project-overflow-menu")
+                    .min_w(px(220.))
+                    .max_w(px(360.))
+                    .max_h(px(320.))
+                    .overflow_y_scroll()
+                    .p(px(4.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .children(rows);
+                popover::popover(
+                    "project-overflow-menu",
+                    window,
+                    move |_, cx| {
+                        dismiss.update(cx, |open, cx| {
+                            *open = false;
+                            cx.notify();
+                        })
+                    },
+                    menu,
                 )
-                .with_priority(10);
-                let menu = deferred(
-                    anchored().snap_to_window_with_margin(px(8.)).child(
-                        div()
-                            .id("project-overflow-menu")
-                            .occlude()
-                            .mt(px(4.))
-                            .min_w(px(220.))
-                            .max_w(px(360.))
-                            .max_h(px(320.))
-                            .overflow_y_scroll()
-                            .p(px(4.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(1.))
-                            .rounded(theme().radius())
-                            .border_1()
-                            .border_color(color(base.line))
-                            .bg(color(base.panel))
-                            .child(autopilot_ui::web_preview::cover())
-                            .children(rows),
-                    ),
-                )
-                .with_priority(11);
-                [backdrop.into_any_element(), menu.into_any_element()]
             });
 
             let overflow_control = div()

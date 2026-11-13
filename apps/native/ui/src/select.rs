@@ -4,11 +4,9 @@
 //! track it.
 
 use crate::events::SelectHandler;
+use crate::popover;
 use crate::theme::{color, text, theme};
-use gpui::{
-    anchored, deferred, div, point, prelude::*, px, App, ClickEvent, Corner, ElementId,
-    MouseButton, SharedString, Window,
-};
+use gpui::{div, prelude::*, px, App, ClickEvent, ElementId, SharedString, Window};
 use std::rc::Rc;
 
 #[derive(IntoElement)]
@@ -153,61 +151,33 @@ impl RenderOnce for Select {
                     })
                     .child(label)
             });
-            let anchor = if self.upward {
-                anchored()
-                    .anchor(Corner::BottomLeft)
-                    .offset(point(px(0.), px(-4.)))
+            let menu_id = ElementId::NamedChild(Box::new(self.id.clone()), "menu".into());
+            let surface = if self.upward {
+                popover::surface_above(menu_id)
             } else {
-                anchored()
+                popover::surface(menu_id)
             };
-            let menu = deferred(
-                anchor.snap_to_window_with_margin(px(8.)).child(
-                    div()
-                        .id(ElementId::NamedChild(
-                            Box::new(self.id.clone()),
-                            "menu".into(),
-                        ))
-                        .occlude()
-                        .when(!self.upward, |el| el.mt(px(4.)))
-                        .min_w(px(240.))
-                        .max_w(px(520.))
-                        .max_h(px(320.))
-                        .overflow_y_scroll()
-                        .p(px(4.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(1.))
-                        .rounded(theme.radius())
-                        .border_1()
-                        .border_color(color(base.line))
-                        .bg(color(base.panel))
-                        .child(crate::web_preview::cover())
-                        .children(items),
-                ),
-            )
-            .with_priority(11);
-            // A click anywhere else, the trigger included, only closes the menu.
-            let viewport = window.viewport_size();
-            let backdrop = deferred(
-                anchored().position(point(px(0.), px(0.))).child(
-                    div()
-                        .id(ElementId::NamedChild(
-                            Box::new(self.id.clone()),
-                            "backdrop".into(),
-                        ))
-                        .occlude()
-                        .w(viewport.width)
-                        .h(viewport.height)
-                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                            close.update(cx, |o, cx| {
-                                *o = false;
-                                cx.notify();
-                            })
-                        }),
-                ),
-            )
-            .with_priority(10);
-            [backdrop.into_any_element(), menu.into_any_element()]
+            let menu = surface
+                .min_w(px(240.))
+                .max_w(px(520.))
+                .max_h(px(320.))
+                .overflow_y_scroll()
+                .p(px(4.))
+                .flex()
+                .flex_col()
+                .gap(px(1.))
+                .children(items);
+            let dismiss = move |_: &mut Window, cx: &mut App| {
+                close.update(cx, |o, cx| {
+                    *o = false;
+                    cx.notify();
+                })
+            };
+            if self.upward {
+                popover::popover_above(self.id.clone(), window, dismiss, menu)
+            } else {
+                popover::popover(self.id.clone(), window, dismiss, menu)
+            }
         });
 
         // Upward, the menu is anchored at the trigger's top edge.

@@ -45,6 +45,7 @@ pub use tooltip::tooltip;
 pub mod list;
 pub mod markdown;
 pub mod panel;
+pub mod popover;
 pub mod search;
 pub mod select;
 pub mod status_dot;

@@ -10,11 +10,10 @@ use autopilot_shared::present::palette::step_active;
 use autopilot_shared::present::{OpenProjects, SwitcherItem};
 use autopilot_ui::text_input::{Down, Up};
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{tooltip, Button, InputEvent, Tag, TextInput};
+use autopilot_ui::{popover, tooltip, Button, InputEvent, Tag, TextInput};
 use gpui::{
-    actions, anchored, deferred, div, point, prelude::*, px, ClickEvent, Context, ElementId,
-    Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseButton, SharedString,
-    Subscription, Window,
+    actions, div, prelude::*, px, ClickEvent, Context, ElementId, Entity, EventEmitter,
+    FocusHandle, Focusable, KeyBinding, SharedString, Subscription, Window,
 };
 
 actions!(project_switcher, [CloseSwitcher]);
@@ -213,54 +212,34 @@ impl Render for ProjectSwitcher {
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.open_panel(window, cx)));
 
         let panel = self.expanded.then(|| {
-            let viewport = window.viewport_size();
             let dismiss = cx.entity().downgrade();
-            let backdrop = deferred(
-                anchored().position(point(px(0.), px(0.))).child(
+            let menu = popover::surface("project-switcher-panel")
+                .w(px(360.))
+                .max_h(px(420.))
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .child(search)
+                .child(list)
+                .child(
                     div()
-                        .id("project-switcher-backdrop")
-                        .occlude()
-                        .w(viewport.width)
-                        .h(viewport.height)
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            let _ = dismiss.update(cx, |this, cx| this.collapse(window, cx));
-                        }),
-                ),
-            )
-            .with_priority(10);
-            let menu = deferred(
-                anchored().snap_to_window_with_margin(px(8.)).child(
-                    div()
-                        .id("project-switcher-panel")
-                        .occlude()
-                        .mt(px(4.))
-                        .w(px(360.))
-                        .max_h(px(420.))
-                        .flex()
-                        .flex_col()
-                        .overflow_hidden()
-                        .rounded(theme().radius())
-                        .border_1()
+                        .flex_none()
+                        .px(px(10.))
+                        .py(px(6.))
+                        .border_t_1()
                         .border_color(color(base.line))
-                        .bg(color(base.panel))
-                        .child(autopilot_ui::web_preview::cover())
-                        .child(search)
-                        .child(list)
-                        .child(
-                            div()
-                                .flex_none()
-                                .px(px(10.))
-                                .py(px(6.))
-                                .border_t_1()
-                                .border_color(color(base.line))
-                                .text_size(text::small())
-                                .text_color(color(base.faint))
-                                .child("↵ opens · esc closes"),
-                        ),
-                ),
+                        .text_size(text::small())
+                        .text_color(color(base.faint))
+                        .child("↵ opens · esc closes"),
+                );
+            popover::popover(
+                "project-switcher-panel",
+                window,
+                move |window, cx| {
+                    let _ = dismiss.update(cx, |this, cx| this.collapse(window, cx));
+                },
+                menu,
             )
-            .with_priority(11);
-            [backdrop.into_any_element(), menu.into_any_element()]
         });
 
         div()

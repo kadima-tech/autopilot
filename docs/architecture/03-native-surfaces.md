@@ -178,6 +178,7 @@ take every colour from `theme`. No colour literal lives outside `theme.rs`.
 | `markdown` | `markdown::render(text, id, &LinkHandler)`; the host decides what a link click does |
 | `chip` | `Chip` (stage filters, summary figures, repository chips; dot, figure, count, active, dashed) and `StageBadge` (a project stage in `Theme::stage` colours) |
 | `select` | `Select`: a dropdown whose chosen value is controlled and whose open state lives in the element |
+| `popover` | A floating panel under its trigger: `popover(id, window, on_dismiss, panel)` returns the click-away backdrop and the anchored panel (deferred above the screen), and `surface(id)` is the panel's bordered surface that covers web previews. `Select`, the top bar's overflow menu and the project switcher use it |
 | `form` | `Field` (label, control, hint), `Checkbox`, `hint_text`, `section_title` |
 | `attachments` | `DraftImages` (a draft's images with their thumbnails, `add` / `add_read` / `remove` / `clear`, the chip `strip` and `error_line`), `read_files` (run off the UI thread), `clipboard_images` and the picker options; the chat composer and the New task dialog share it |
 | `images` | `init(client)` installs one store for the app that reads `/api/attachments/:id` off the UI thread and keeps up to 120 finished images by id, so a re-render never fetches again; `attachment(id)` returns `Picture::{Loading, Ready, Failed}`; `picture_element` and `thumbnail` draw it scaled down, with a placeholder while loading or on failure |
