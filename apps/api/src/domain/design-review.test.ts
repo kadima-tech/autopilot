@@ -873,3 +873,43 @@ test("a prototype that cannot be clickable is reported, never faked", async (t) 
   assert.match(view?.session.prototype.reason ?? "", /not linked/i);
   assert.equal(view?.session.prototype.clickable, false);
 });
+
+test("iterations retain conversation, selection notes and kept visual options", async (t) => {
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
+  await seed(db, { withTask: true });
+  const commands = service(db);
+  const review = reviewOf(await start(commands, { mode: "html-prototype", designCount: 3 }));
+  const brief = versionOf(await run(commands, review.id, "brief"));
+  reviewOf(await gate(commands, review.id, "g1", brief.id));
+  versionOf(await run(commands, review.id, "critique"));
+  const first = versionOf(await run(commands, review.id, "directions", { count: 3, notes: "Keep our existing compact navigation." }));
+  const kept = first.artifact.directions![0];
+  const discarded = first.artifact.directions![1];
+  for (const [direction, decision, note] of [
+    [kept, "keep", "This hierarchy works"],
+    [discarded, "discard", "Too much whitespace"],
+  ] as const) {
+    const result = await commands.execute({ type: "design.direction.decide", payload: { reviewId: review.id, directionId: direction.id, decision, note } } as any);
+    assert.equal(result.ok, true, result.error);
+  }
+  let objective = "";
+  const queued = await runDesignStage(db, { reviewId: review.id, stage: "directions", notes: "Try another arrangement" }, {
+    enqueue: async request => { objective = request.objective; },
+  });
+  assert.equal(queued.ok, true, queued.error);
+  const context = JSON.parse(objective.slice(objective.indexOf("{\n")));
+  assert.ok(context.conversation.some((entry: any) => entry.body === "Keep our existing compact navigation."));
+  assert.equal(context.directionSelections.find((entry: any) => entry.directionId === discarded.id).note, "Too much whitespace");
+  assert.match(objective, /Preserve the kept directions and their HTML unchanged/);
+  const revised = structuredClone(first.artifact);
+  revised.directions![0].summary = "Agent accidentally changed a kept design";
+  revised.options![0].html = "<p>Changed</p>";
+  const completed = await runDesignStage(db, { reviewId: review.id, stage: "directions" }, { artifact: revised });
+  assert.equal(completed.ok, true, completed.error);
+  assert.deepEqual(completed.version?.artifact.directions?.[0], kept);
+  assert.deepEqual(completed.version?.artifact.options?.[0], first.artifact.options![0]);
+  const reread = await loadDesignReviewView(db, review.id);
+  assert.equal(reread?.session.carriedForward[0]?.directionId, kept.id);
+  assert.equal(reread?.session.carriedForward[0]?.note, "This hierarchy works");
+});
