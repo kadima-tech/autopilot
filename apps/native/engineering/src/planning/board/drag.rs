@@ -3,7 +3,7 @@
 
 use super::COLUMN_WIDTH;
 use crate::planning::PlanningScreen;
-use crate::screen::{self};
+use crate::screen;
 use autopilot_shared::planning::board::{
     apply_move, card_drop, move_outcome, reorder_payload, DropPosition, TaskMove,
 };
