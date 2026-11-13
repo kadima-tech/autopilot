@@ -6,7 +6,7 @@ use crate::chat_source::{ATTENTION, RETRY};
 use autopilot_chat::widgets::{builtins, detail, tone_line, AttentionCard, DiffSummary};
 use autopilot_chat::{decide_key, ChatWidget, WidgetCx, WidgetRegistry};
 use autopilot_shared::chat::ChatEntry;
-use autopilot_shared::present::Tone;
+use autopilot_shared::present::{plural, Tone};
 use autopilot_ui::theme::{color, theme};
 use autopilot_ui::{mono, Button};
 use gpui::{div, prelude::*, AnyElement, App, ClickEvent, SharedString, Window};
@@ -51,10 +51,7 @@ impl ChatWidget for ToolCall {
         tone_line(if failed { Tone::Red } else { Tone::Normal })
             .child(format!("› {name}"))
             .when(lines > 0, |el| {
-                el.child(detail(format!(
-                    "{lines} line{}",
-                    if lines == 1 { "" } else { "s" }
-                )))
+                el.child(detail(format!("{lines} line{}", plural(lines))))
             })
             .into_any_element()
     }

@@ -7,6 +7,7 @@
 //! pointer.
 
 use super::RoutingPanel;
+use autopilot_shared::present::plural;
 use autopilot_shared::routing::{Node, NodeKind, Policy};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{hint_text, Button, Select};
@@ -93,10 +94,7 @@ fn summary(node: &Node, kind: Option<&NodeKind>) -> String {
                 .and_then(|value| value.as_array())
                 .map(|values| values.len())
                 .unwrap_or(0);
-            format!(
-                "{eligible} eligible model{}",
-                if eligible == 1 { "" } else { "s" }
-            )
+            format!("{eligible} eligible model{}", plural(eligible))
         }
         "model.fallback" => node
             .config
@@ -253,12 +251,12 @@ impl RoutingPanel {
             move |bounds, _, window, _| {
                 for (x1, y1, x2, y2, _) in &paint_edges {
                     let start = point(
-                        bounds.left() + px((*x1 * zoom as f64 + pan.0) as f32),
-                        bounds.top() + px((*y1 * zoom as f64 + pan.1) as f32),
+                        bounds.left() + px((*x1 * zoom + pan.0) as f32),
+                        bounds.top() + px((*y1 * zoom + pan.1) as f32),
                     );
                     let end = point(
-                        bounds.left() + px((*x2 * zoom as f64 + pan.0) as f32),
-                        bounds.top() + px((*y2 * zoom as f64 + pan.1) as f32),
+                        bounds.left() + px((*x2 * zoom + pan.0) as f32),
+                        bounds.top() + px((*y2 * zoom + pan.1) as f32),
                     );
                     let mid = point(
                         px((f32::from(start.x) + f32::from(end.x)) / 2.0),

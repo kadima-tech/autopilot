@@ -4,6 +4,7 @@
 
 use super::{ChatActivity, ChatEntry, ChatEntryKind, ChatRole, ChatWidgetData};
 use crate::api::StoredEvent;
+use crate::present::count_noun;
 use serde_json::{Map, Value};
 
 /// A stored chat event row, as every surface records it.
@@ -138,10 +139,6 @@ fn activity_count(rows: &[&ChatEventRow]) -> usize {
         + usize::from(thinking)
 }
 
-fn plural(count: usize, noun: &str) -> String {
-    format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
-}
-
 fn summarize_activity(rows: &[&ChatEventRow]) -> String {
     // A file reported when written and again when committed counts once.
     let mut files: Vec<String> = Vec::new();
@@ -164,18 +161,18 @@ fn summarize_activity(rows: &[&ChatEventRow]) -> String {
             _ => {}
         }
     }
-    let mut parts = vec![plural(activity_count(rows), "action")];
+    let mut parts = vec![count_noun(activity_count(rows), "action")];
     if !files.is_empty() {
-        parts.push(plural(files.len(), "file"));
+        parts.push(count_noun(files.len(), "file"));
     }
     if commits > 0 {
-        parts.push(plural(commits, "commit"));
+        parts.push(count_noun(commits, "commit"));
     }
     if tests > 0 {
         parts.push(if failed > 0 {
-            format!("{}, {failed} failed", plural(tests, "test"))
+            format!("{}, {failed} failed", count_noun(tests, "test"))
         } else {
-            format!("{} passed", plural(tests, "test"))
+            format!("{} passed", count_noun(tests, "test"))
         });
     }
     parts.join(" · ")

@@ -132,13 +132,7 @@ impl Portfolio {
     }
 }
 
-pub fn plural(count: usize) -> &'static str {
-    if count == 1 {
-        ""
-    } else {
-        "s"
-    }
-}
+pub use crate::present::plural;
 
 /// How many projects sit in each stage, in portfolio order.
 pub fn stage_counts(projects: &[Project]) -> Vec<(Stage, usize)> {

@@ -4,6 +4,7 @@
 //! button posts as `projectTask.reorder`.
 
 use crate::design::{stage_label, BoardColumn, ProjectTask, TaskAssignee, BOARD_COLUMNS};
+use crate::present::count_noun;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 
@@ -311,14 +312,10 @@ pub fn board_view<'a>(
     }
 }
 
-fn plural(count: usize, one: &str, many: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { many })
-}
-
 impl BoardView<'_> {
     /// The `board-sub` line under the title.
     pub fn summary(&self) -> String {
-        let mut line = format!("{} across 1 project", plural(self.shown, "task", "tasks"));
+        let mut line = format!("{} across 1 project", count_noun(self.shown, "task"));
         if self.blocked > 0 {
             line.push_str(&if self.hidden_blocked > 0 {
                 format!(" · {} blocked by design hidden", self.hidden_blocked)

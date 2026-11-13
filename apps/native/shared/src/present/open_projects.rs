@@ -6,6 +6,7 @@
 //! full catalog stays reachable through the switcher regardless.
 
 use crate::api::{Project, Workstream};
+use crate::present::plural;
 
 /// Statuses with work the user has not finished. A tab that belongs to one of
 /// these must not disappear silently.
@@ -143,13 +144,13 @@ impl CloseGuard {
                 if *workstreams > 0 {
                     parts.push(format!(
                         "{workstreams} active workstream{}",
-                        if *workstreams == 1 { "" } else { "s" }
+                        plural(*workstreams)
                     ));
                 }
                 if *workspaces > 0 {
                     parts.push(format!(
                         "{workspaces} open Conductor workspace{}",
-                        if *workspaces == 1 { "" } else { "s" }
+                        plural(*workspaces)
                     ));
                 }
                 format!(

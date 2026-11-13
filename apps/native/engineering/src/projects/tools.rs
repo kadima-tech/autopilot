@@ -9,6 +9,7 @@
 use super::{empty, panel, prose, WriteStatus};
 use crate::screen;
 use autopilot_shared::api::ApiClient;
+use autopilot_shared::present::plural;
 use autopilot_shared::projects::tools::{self, ToolDefinition, ToolGrant, ToolSecretRef};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{
@@ -367,10 +368,7 @@ impl ToolsPanel {
                     )
                     .child(Tag::new(tool.key.clone()))
                     .child(Tag::new(format!("v{}", tool.current_version)))
-                    .child(Tag::new(format!(
-                        "{count} grant{}",
-                        if count == 1 { "" } else { "s" }
-                    ))),
+                    .child(Tag::new(format!("{count} grant{}", plural(count)))),
             )
             .child(prose(if tool.description.is_empty() {
                 "No description yet.".to_owned()
@@ -518,7 +516,7 @@ impl Render for ToolsPanel {
         if stale > 0 {
             box_panel = box_panel.child(hint_text(format!(
                 "{stale} grant{} still {} an older definition. Moving a grant is explicit; a running worker keeps the version it started with.",
-                if stale == 1 { "" } else { "s" },
+                plural(stale),
                 if stale == 1 { "uses" } else { "use" }
             )));
         }

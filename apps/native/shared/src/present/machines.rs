@@ -2,6 +2,7 @@
 //! `HarnessInstanceRow` and `harnessLoginCommand` from the former workbench.
 
 use crate::api::{Harness, Runtime};
+use crate::present::plural;
 
 /// One harness instance row. A harness with several instances is grouped
 /// under its name (`grouped`), as the web does.
@@ -119,10 +120,7 @@ pub fn runtime_detail(runtime: &Runtime) -> String {
 /// `N runtime(s) online`, the status bar's wording.
 pub fn runtimes_online(runtimes: &[Runtime]) -> String {
     let online = runtimes.iter().filter(|r| r.is_online()).count();
-    format!(
-        "{online} runtime{} online",
-        if online == 1 { "" } else { "s" }
-    )
+    format!("{online} runtime{} online", plural(online))
 }
 
 #[cfg(test)]

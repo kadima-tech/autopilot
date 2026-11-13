@@ -33,6 +33,20 @@ pub fn status_label(status: &str) -> &str {
     }
 }
 
+/// The English plural suffix for `count`: `""` for one, `"s"` otherwise.
+pub fn plural<N: PartialEq + From<u8>>(count: N) -> &'static str {
+    if count == N::from(1) {
+        ""
+    } else {
+        "s"
+    }
+}
+
+/// `"1 file"`, `"3 files"`.
+pub fn count_noun(count: usize, noun: &str) -> String {
+    format!("{count} {noun}{}", plural(count))
+}
+
 /// The web's `statusTone`: the dot or chip colour for a workstream status.
 pub fn workstream_tone(status: &str) -> Tone {
     match status {
@@ -442,6 +456,16 @@ mod tests {
             Some(1_767_225_600)
         );
         assert_eq!(parse_iso_seconds("garbage"), None);
+    }
+
+    #[test]
+    fn plural_adds_s_except_for_one() {
+        assert_eq!(plural(1usize), "");
+        assert_eq!(plural(0usize), "s");
+        assert_eq!(plural(2i64), "s");
+        assert_eq!(plural(1u32), "");
+        assert_eq!(count_noun(1, "file"), "1 file");
+        assert_eq!(count_noun(3, "file"), "3 files");
     }
 
     #[test]

@@ -11,7 +11,7 @@ use crate::chat::{
     WidgetKind,
 };
 use crate::de;
-use crate::present::Tone;
+use crate::present::{plural, Tone};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -296,7 +296,7 @@ impl ProjectTask {
             format!(
                 "{} file{} +{} −{}",
                 stats.files_changed,
-                if stats.files_changed == 1 { "" } else { "s" },
+                plural(stats.files_changed),
                 stats.additions,
                 stats.deletions
             )
@@ -1025,7 +1025,7 @@ impl DesignReview {
                 let n = pack.missing.len();
                 Some(format!(
                     "Grounding is provisional — {n} current-product item{} missing.",
-                    if n == 1 { "" } else { "s" }
+                    plural(n)
                 ))
             }
             None => Some(
@@ -1130,7 +1130,7 @@ pub fn carried_forward_label(review: &DesignReview) -> String {
     format!(
         "Carried forward: {names} — {} direction{} kept.",
         carried.len(),
-        if carried.len() == 1 { "" } else { "s" }
+        plural(carried.len())
     )
 }
 

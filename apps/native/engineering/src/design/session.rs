@@ -12,7 +12,8 @@ use autopilot_shared::design::{
     carried_forward_label, count_label, count_payload, prototype_payload, prototype_state_label,
     prototype_tone, selection_payload, session_stage_label, DesignOption, DesignReview, DesignTab,
 };
-use autopilot_shared::present::Tone;
+use autopilot_shared::present::{plural, Tone};
+use autopilot_shared::projects::new_design::count_choices;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{hint_text, Button, Dialog, Field, Pill, Select, Tag};
 use gpui::{
@@ -61,15 +62,7 @@ impl NextRequestDialog {
 impl Render for NextRequestDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let selected = COUNTS.iter().position(|count| *count == self.count);
-        let options: Vec<SharedString> = COUNTS
-            .iter()
-            .map(|count| {
-                SharedString::from(format!(
-                    "{count} direction{}",
-                    if *count == 1 { "" } else { "s" }
-                ))
-            })
-            .collect();
+        let options: Vec<SharedString> = count_choices().into_iter().map(Into::into).collect();
         let counts = COUNTS;
         let select = Select::new("next-request-count")
             .options(options)
@@ -85,7 +78,7 @@ impl Render for NextRequestDialog {
                 "Iteration {} produced {} direction{}.",
                 self.iteration,
                 self.produced,
-                if self.produced == 1 { "" } else { "s" }
+                plural(self.produced)
             )
         } else {
             "No directions have been produced yet.".to_owned()

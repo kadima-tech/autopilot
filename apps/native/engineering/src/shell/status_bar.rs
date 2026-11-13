@@ -3,9 +3,10 @@
 //! hint and "Report bug". Harness status and usage are live controls: each
 //! opens the same inspector, and settings stay one action from there.
 
+use autopilot_shared::present::plural;
 use autopilot_shared::usage::HarnessHealth;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{mono, DotTone, Keycap, StatusDot, tooltip};
+use autopilot_ui::{mono, tooltip, DotTone, Keycap, StatusDot};
 use gpui::{div, prelude::*, px, AnyElement, App, SharedString, Window};
 use std::rc::Rc;
 
@@ -125,7 +126,9 @@ impl RenderOnce for StatusBar {
             let detail = harness.detail.clone();
             let (tone, word, word_color) = match harness.health {
                 HarnessHealth::Healthy => (harness.tone(), harness.health.label(), base.green),
-                HarnessHealth::NeedsAttention => (harness.tone(), harness.health.label(), base.amber),
+                HarnessHealth::NeedsAttention => {
+                    (harness.tone(), harness.health.label(), base.amber)
+                }
                 HarnessHealth::Unavailable => (harness.tone(), harness.health.label(), base.red),
             };
             let text_ = harness.text();
@@ -161,12 +164,7 @@ impl RenderOnce for StatusBar {
                         .text_color(color(base.text))
                         .child(text_),
                 )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(color(word_color))
-                        .child(word),
-                )
+                .child(div().flex_none().text_color(color(word_color)).child(word))
         });
         let usage = {
             let press = self.on_usage.clone();
@@ -264,10 +262,7 @@ impl RenderOnce for StatusBar {
             })
             .child(div().flex_1())
             .child(self.runtimes)
-            .child(format!(
-                "{count} workstream{}",
-                if count == 1 { "" } else { "s" }
-            ))
+            .child(format!("{count} workstream{}", plural(count)))
             .child(Keycap::new("⌘O"))
             .child(mono(self.origin))
             .children(self.report)

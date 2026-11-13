@@ -4,6 +4,7 @@
 //! (`projectTaskDelivery`) and the web's result sentences.
 
 use crate::api::ProjectIntegration;
+use crate::present::plural;
 use serde_json::{json, Map, Value};
 
 pub const LINEAR: &str = "linear";
@@ -210,10 +211,7 @@ pub fn sync_note(result: Option<&Value>, complete: &str) -> String {
                 other => other.to_string(),
             };
             let n = errors.len();
-            format!(
-                "Synced with {n} issue error{}: {first}",
-                if n == 1 { "" } else { "s" }
-            )
+            format!("Synced with {n} issue error{}: {first}", plural(n))
         }
     }
 }

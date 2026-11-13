@@ -7,7 +7,7 @@ use super::{detail, tone_line};
 use crate::registry::{ChatWidget, WidgetCx};
 use autopilot_shared::chat::ChatEntry;
 use autopilot_shared::images::image_outputs;
-use autopilot_shared::present::{summary_line, Tone};
+use autopilot_shared::present::{plural, summary_line, Tone};
 use gpui::{div, prelude::*, AnyElement, App, Window};
 
 pub struct RunStatus;
@@ -54,7 +54,7 @@ impl ChatWidget for RunStatus {
                         el.child(detail(format!(
                             "{} screenshot{}",
                             shots.len(),
-                            if shots.len() == 1 { "" } else { "s" }
+                            plural(shots.len())
                         )))
                     });
                 if shots.is_empty() {

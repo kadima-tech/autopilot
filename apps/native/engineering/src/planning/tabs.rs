@@ -7,7 +7,7 @@ use crate::cards::{self, card, hint, row, title};
 use crate::screen::{section_head, tab_body, ScreenEvent};
 use autopilot_shared::memory::{empty_message, index_label, match_line, MEMORY_FILTERS};
 use autopilot_shared::planning::{active_work, history_entry, PlanningTab};
-use autopilot_shared::present::{now_seconds, relative_time, status_label};
+use autopilot_shared::present::{now_seconds, plural, relative_time, status_label};
 use autopilot_ui::choice::ChoiceBuilder;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{markdown, Banner, Button, Count, EmptyNote, Panel, Pill, Segmented, Tag};
@@ -309,22 +309,23 @@ impl PlanningScreen {
             );
 
         if self.memory_stale {
-            body = body.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(hint("Memory changed since this result was read."))
-                    .child(
-                        Button::new("memory-refresh", "Refresh").on_click(
+            body =
+                body.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(hint("Memory changed since this result was read."))
+                        .child(Button::new("memory-refresh", "Refresh").on_click(
                             cx.listener(|this, _: &ClickEvent, _, cx| this.load_memory(cx)),
-                        ),
-                    ),
-            );
+                        )),
+                );
         }
 
         if let Some(error) = &self.memory.error {
-            body = body.child(Banner::error(format!("Could not load project memory: {error}")));
+            body = body.child(Banner::error(format!(
+                "Could not load project memory: {error}"
+            )));
         }
         if let Some(error) = &self.memory_error {
             body = body.child(Banner::error(error.clone()));
@@ -353,11 +354,9 @@ impl PlanningScreen {
                     )))
                 })
                 .when(response.index.status == "unavailable", |el| {
-                    el.child(
-                        Button::new("memory-retry-index", "Retry index").on_click(
-                            cx.listener(|this, _: &ClickEvent, _, cx| this.rebuild_memory(cx)),
-                        ),
-                    )
+                    el.child(Button::new("memory-retry-index", "Retry index").on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.rebuild_memory(cx)),
+                    ))
                 }),
         );
 
@@ -389,12 +388,17 @@ impl PlanningScreen {
                     .child(cards::dim(memory.statement.clone()))
                     .child(hint(match_line(memory)))
                     .when(!memory.tags.is_empty(), |el| {
-                        el.child(row().children(memory.tags.iter().map(|tag| Tag::new(tag.clone()))))
+                        el.child(
+                            row().children(memory.tags.iter().map(|tag| Tag::new(tag.clone()))),
+                        )
                     })
                     .when(memory.shared, |el| {
                         el.child(hint(format!(
                             "Shared from {} by explicit action; corrections stay with the owner.",
-                            memory.shared_from_project_id.as_deref().unwrap_or("another project")
+                            memory
+                                .shared_from_project_id
+                                .as_deref()
+                                .unwrap_or("another project")
                         )))
                     })
                     .when_some(memory.supersedes_id.clone(), |el, supersedes| {
@@ -411,9 +415,11 @@ impl PlanningScreen {
                                     SharedString::from(format!("memory-history-{id}")),
                                     "History",
                                 )
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.open_memory(id.clone(), cx)
-                                })),
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _, cx| {
+                                        this.open_memory(id.clone(), cx)
+                                    },
+                                )),
                             )
                             .when(can_correct, |el| {
                                 el.child(
@@ -421,9 +427,11 @@ impl PlanningScreen {
                                         SharedString::from(format!("memory-correct-{correct_id}")),
                                         "Correct",
                                     )
-                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                        this.open_memory(correct_id.clone(), cx)
-                                    })),
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, _, cx| {
+                                            this.open_memory(correct_id.clone(), cx)
+                                        },
+                                    )),
                                 )
                             }),
                     )
@@ -455,10 +463,7 @@ impl PlanningScreen {
                         )
                         .child(cards::dim(version.statement.clone()))
                         .when(!version.correction_reason.is_empty(), |el| {
-                            el.child(hint(format!(
-                                "Reason: {}",
-                                version.correction_reason
-                            )))
+                            el.child(hint(format!("Reason: {}", version.correction_reason)))
                         })
                         .into_any_element()
                 })
@@ -541,7 +546,9 @@ impl PlanningScreen {
         } else if self.memory_detail.loading {
             body = body.child(hint("Loading memory history…"));
         } else if let Some(error) = &self.memory_detail.error {
-            body = body.child(Banner::error(format!("Could not load memory history: {error}")));
+            body = body.child(Banner::error(format!(
+                "Could not load memory history: {error}"
+            )));
         }
 
         body = body.child(section_head(
@@ -651,7 +658,7 @@ impl PlanningScreen {
         .when(closed > 0, |el| {
             el.child(hint(format!(
                 "{closed} archived or dismissed note{} are not listed in the native app.",
-                if closed == 1 { "" } else { "s" }
+                plural(closed)
             )))
         })
         .into_any_element()

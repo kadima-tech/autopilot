@@ -5,6 +5,7 @@
 
 use crate::api::{ApiClient, ApiResult, Harness, Project, Runtime, Workstream};
 use crate::attachments::base64;
+use crate::present::plural;
 use crate::surface::{Screen, ViewState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -363,7 +364,7 @@ pub fn summary(context: &Context) -> String {
     format!(
         "{} · {count} recent error{}",
         context.view.label,
-        if count == 1 { "" } else { "s" }
+        plural(count)
     )
 }
 

@@ -7,6 +7,7 @@
 //! labels and counts, so a native sidebar renders the same lists.
 
 use crate::api::{Attention, Workstream};
+use crate::present::plural;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GroupKey {
@@ -143,7 +144,7 @@ impl SidebarRow<'_> {
                     "{lead} · +{} −{} · {commits} commit{}",
                     ws.stats.additions,
                     ws.stats.deletions,
-                    if commits == 1 { "" } else { "s" }
+                    plural(commits)
                 )
             }
             GroupKey::NeedsAction => ws.title.clone(),

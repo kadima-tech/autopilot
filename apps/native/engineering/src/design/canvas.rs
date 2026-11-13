@@ -10,7 +10,7 @@ use autopilot_shared::design::{
     choose_label, selection_label, stage_label, visual_options, DesignReview, DesignTab,
     DesignVersion,
 };
-use autopilot_shared::present::{now_seconds, relative_time};
+use autopilot_shared::present::{now_seconds, plural, relative_time};
 use autopilot_ui::theme::{color, text, theme, MONO_FONT};
 use autopilot_ui::{markdown, Banner, Button, EmptyNote, Pill, Tag};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Div, SharedString};
@@ -169,10 +169,11 @@ impl DesignScreen {
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child("Design canvas"),
             )
-            .child(div().text_color(color(base.dim)).child(format!(
-                "{set} · {count} option{}",
-                if count == 1 { "" } else { "s" }
-            )))
+            .child(
+                div()
+                    .text_color(color(base.dim))
+                    .child(format!("{set} · {count} option{}", plural(count))),
+            )
             .child(Pill::new(
                 if provisional { "needs_action" } else { "done" },
                 grounding,
@@ -262,7 +263,7 @@ impl DesignScreen {
                     format!(
                         "This iteration asks for {} direction{}. They will appear here when the agent finishes; you can keep talking in Conversation meanwhile.",
                         session.requested_count,
-                        if session.requested_count == 1 { "" } else { "s" }
+                        plural(session.requested_count)
                     )
                 } else {
                     "Start discovery from the Conversation tab and the agent will work out the brief, challenge it and come back with the requested number of directions."
@@ -300,8 +301,8 @@ impl DesignScreen {
                 let (pick, reference, all) = (option.clone(), option.clone(), options.clone());
                 let keep = option.clone();
                 let discard = option.clone();
-                let prototype_ready =
-                    prototype.state == "available" && prototype.direction_id.as_deref() == Some(option.id.as_str());
+                let prototype_ready = prototype.state == "available"
+                    && prototype.direction_id.as_deref() == Some(option.id.as_str());
                 let can_build = review.can_prototype(&option.id) && !pending;
                 card()
                     .flex_none()
@@ -339,9 +340,11 @@ impl DesignScreen {
                                     if kept { "Kept" } else { "Keep" },
                                 )
                                 .disabled(!can_select || kept || selection_pending)
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.select_direction(&keep, "keep", cx)
-                                })),
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _, cx| {
+                                        this.select_direction(&keep, "keep", cx)
+                                    },
+                                )),
                             )
                             .child(
                                 Button::new(
@@ -349,33 +352,45 @@ impl DesignScreen {
                                     if discarded { "Discarded" } else { "Discard" },
                                 )
                                 .disabled(!can_select || discarded || selection_pending)
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.select_direction(&discard, "discard", cx)
-                                })),
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _, cx| {
+                                        this.select_direction(&discard, "discard", cx)
+                                    },
+                                )),
                             )
                             .child(div().flex_1())
                             .child(if card_html {
                                 if prototype_ready {
                                     Button::new(
-                                        SharedString::from(format!("option-open-prototype-{}", option.id)),
+                                        SharedString::from(format!(
+                                            "option-open-prototype-{}",
+                                            option.id
+                                        )),
                                         "Open prototype",
                                     )
                                     .primary()
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                        this.set_tab(DesignTab::Spec, cx)
-                                    }))
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _, cx| {
+                                            this.set_tab(DesignTab::Spec, cx)
+                                        },
+                                    ))
                                 } else {
                                     Button::new(
-                                        SharedString::from(format!("option-prototype-{}", option.id)),
+                                        SharedString::from(format!(
+                                            "option-prototype-{}",
+                                            option.id
+                                        )),
                                         "Build prototype",
                                     )
                                     .primary()
                                     .pending(pending)
                                     .pending_label("Building…")
                                     .disabled(!can_build || handed_off)
-                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                        this.build_prototype(&pick, cx)
-                                    }))
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, _, cx| {
+                                            this.build_prototype(&pick, cx)
+                                        },
+                                    ))
                                 }
                             } else {
                                 Button::new(
@@ -386,9 +401,9 @@ impl DesignScreen {
                                 .pending(pending)
                                 .pending_label("Choosing…")
                                 .disabled(!can_pick || is_chosen || handed_off)
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.pick(pick.clone(), cx)
-                                }))
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _, cx| this.pick(pick.clone(), cx),
+                                ))
                             }),
                     )
                     .into_any_element()
@@ -408,7 +423,7 @@ impl DesignScreen {
                 "{} · {} option{} in this set.",
                 autopilot_shared::design::count_label(review),
                 options.len(),
-                if options.len() == 1 { "" } else { "s" }
+                plural(options.len())
             )))
             .when(sets > 1, |el| {
                 el.child(hint(format!(

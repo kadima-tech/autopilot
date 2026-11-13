@@ -7,7 +7,7 @@ use autopilot_chat::widgets::{tone_line, AttentionCard};
 use autopilot_chat::{ChatWidget, WidgetCx, WidgetRegistry};
 use autopilot_shared::chat::ChatEntry;
 use autopilot_shared::design::{stage_label, APPROVE, NEXT_STEP, OPEN_OPTIONS, START};
-use autopilot_shared::present::Tone;
+use autopilot_shared::present::{plural, Tone};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::Button;
 use gpui::{div, prelude::*, px, AnyElement, App, ClickEvent, SharedString, Window};
@@ -168,7 +168,7 @@ impl ChatWidget for Options {
                     .child(title(format!(
                         "{} design{}",
                         options.len(),
-                        if options.len() == 1 { "" } else { "s" }
+                        plural(options.len())
                     )))
                     .child(div().flex_1())
                     .child(decide(ctx, "canvas", OPEN_OPTIONS, "Open the options")),
