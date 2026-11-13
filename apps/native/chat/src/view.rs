@@ -222,7 +222,7 @@ impl<S: ChatSource> ChatView<S> {
         if let Some(error) = self
             .source
             .read(cx)
-            .harness()
+            .harness(cx)
             .and_then(|choice| choice.blocking_error())
         {
             self.write.refuse(error);
@@ -485,8 +485,7 @@ impl<S: ChatSource> Render for ChatView<S> {
             let _ = older_to.update(cx, |_, cx| source.update(cx, |s, cx| s.load_older(cx)));
         });
 
-        let composer_spec = self.source.read(cx).composer().clone();
-        let harness = self.source.read(cx).harness();
+        let harness = self.source.read(cx).harness(cx);
         let blocked = harness
             .as_ref()
             .and_then(|choice| choice.blocking_error());
@@ -505,19 +504,12 @@ impl<S: ChatSource> Render for ChatView<S> {
         .locked_text(placeholder)
         .blocked(blocked)
         .advisory(advisory);
-        composer = if composer_spec.harness_picker {
-            composer.harness(harness, move |adapter, model, _, cx| {
-                let _ = picker.update(cx, |source, cx| {
-                    source.pick_harness(adapter, cx);
-                    source.pick_model(model, cx);
-                });
-            })
-        } else {
-            composer.fixed_harness(
-                harness,
-                "This workstream keeps its harness and model. Fork the transcript to continue on another harness.",
-            )
-        };
+        let model_picker = picker.clone();
+        composer = composer.harness(
+            harness,
+            move |choice, _, cx| picker.update(cx, |source, cx| source.pick_instance(choice, cx)),
+            move |model, _, cx| model_picker.update(cx, |source, cx| source.pick_model(model, cx)),
+        );
         let viewer = self.render_viewer(window, cx);
         let (keep, empty) = match &self.transcript {
             Transcript::Hidden => {

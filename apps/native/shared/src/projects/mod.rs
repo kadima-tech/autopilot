@@ -10,7 +10,6 @@ pub mod fork;
 pub mod form;
 pub mod github;
 pub mod harness;
-pub mod instances;
 pub mod integrations;
 pub mod mcp;
 pub mod new_design;

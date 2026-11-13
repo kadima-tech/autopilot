@@ -84,7 +84,6 @@ struct HarnessEdit {
     project_id: String,
     draft: Option<HarnessDraft>,
     status: WriteStatus,
-    refreshing: Option<String>,
 }
 
 pub struct ProjectsScreen {
@@ -189,8 +188,8 @@ impl ProjectsScreen {
             dialog.update(cx, |dialog, cx| dialog.set_projects(projects, cx));
         }
         if let Some((dialog, _)) = &self.new_task {
-            let (projects, harnesses) = (self.projects.clone(), self.harnesses.clone());
-            dialog.update(cx, |dialog, cx| dialog.set_data(projects, harnesses, cx));
+            let projects = self.projects.clone();
+            dialog.update(cx, |dialog, cx| dialog.set_data(projects, cx));
         }
         cx.notify();
     }
@@ -294,19 +293,13 @@ impl ProjectsScreen {
 
     /// New task, starting on `project`; a created task opens in Engineering.
     fn show_new_task(&mut self, project: String, window: &mut Window, cx: &mut Context<Self>) {
-        let (client, projects, harnesses) = (
-            self.client.clone(),
-            self.projects.clone(),
-            self.harnesses.clone(),
-        );
-        let dialog =
-            cx.new(|cx| NewTaskDialog::new(client, projects, harnesses, Some(project), window, cx));
+        let (client, projects) = (self.client.clone(), self.projects.clone());
+        let dialog = cx.new(|cx| NewTaskDialog::new(client, projects, Some(project), window, cx));
         let subscription = cx.subscribe(&dialog, |this, _, event: &NewTaskEvent, cx| match event {
             NewTaskEvent::Close => {
                 this.new_task = None;
                 cx.notify();
             }
-            NewTaskEvent::Refresh => cx.emit(ScreenEvent::Refresh),
             NewTaskEvent::Created {
                 project,
                 workstream,

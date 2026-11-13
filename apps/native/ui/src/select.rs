@@ -6,8 +6,8 @@
 use crate::events::SelectHandler;
 use crate::theme::{color, text, theme};
 use gpui::{
-    anchored, deferred, div, point, prelude::*, px, App, ClickEvent, ElementId, MouseButton,
-    SharedString, Window,
+    anchored, deferred, div, point, prelude::*, px, App, ClickEvent, Corner, ElementId,
+    MouseButton, SharedString, Window,
 };
 use std::rc::Rc;
 
@@ -18,6 +18,8 @@ pub struct Select {
     selected: Option<usize>,
     placeholder: SharedString,
     disabled: bool,
+    compact: bool,
+    upward: bool,
     on_select: Option<SelectHandler>,
 }
 
@@ -29,8 +31,22 @@ impl Select {
             selected: None,
             placeholder: SharedString::default(),
             disabled: false,
+            compact: false,
+            upward: false,
             on_select: None,
         }
+    }
+
+    /// The inline size a composer row uses: small text, tight padding.
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
+        self
+    }
+
+    /// Open the menu above the trigger, for a control at the window's foot.
+    pub fn upward(mut self) -> Self {
+        self.upward = true;
+        self
     }
 
     pub fn options<L: Into<SharedString>>(mut self, options: impl IntoIterator<Item = L>) -> Self {
@@ -77,13 +93,18 @@ impl RenderOnce for Select {
             .flex()
             .items_center()
             .gap(px(8.))
-            .px(px(10.))
-            .py(px(6.))
+            .min_w_0()
+            .px(px(if self.compact { 7. } else { 10. }))
+            .py(px(if self.compact { 3. } else { 6. }))
             .rounded(theme.radius())
             .border_1()
             .border_color(color(if is_open { base.accent_dim } else { base.line }))
             .bg(color(base.panel_2))
-            .text_size(text::body())
+            .text_size(if self.compact {
+                text::small()
+            } else {
+                text::body()
+            })
             .when(self.disabled, |el| el.opacity(0.55))
             .when(!self.disabled, |el| {
                 el.cursor_pointer().on_click(move |_: &ClickEvent, _, cx| {
@@ -132,15 +153,22 @@ impl RenderOnce for Select {
                     })
                     .child(label)
             });
+            let anchor = if self.upward {
+                anchored()
+                    .anchor(Corner::BottomLeft)
+                    .offset(point(px(0.), px(-4.)))
+            } else {
+                anchored()
+            };
             let menu = deferred(
-                anchored().snap_to_window_with_margin(px(8.)).child(
+                anchor.snap_to_window_with_margin(px(8.)).child(
                     div()
                         .id(ElementId::NamedChild(
                             Box::new(self.id.clone()),
                             "menu".into(),
                         ))
                         .occlude()
-                        .mt(px(4.))
+                        .when(!self.upward, |el| el.mt(px(4.)))
                         .min_w(px(240.))
                         .max_w(px(520.))
                         .max_h(px(320.))
@@ -182,11 +210,17 @@ impl RenderOnce for Select {
             [backdrop.into_any_element(), menu.into_any_element()]
         });
 
+        // Upward, the menu is anchored at the trigger's top edge.
+        let (before, after) = match (menu, self.upward) {
+            (Some(menu), true) => (Some(menu), None),
+            (menu, _) => (None, menu),
+        };
         div()
             .flex()
             .flex_col()
             .min_w_0()
+            .children(before.into_iter().flatten())
             .child(trigger)
-            .children(menu.into_iter().flatten())
+            .children(after.into_iter().flatten())
     }
 }

@@ -1,0 +1,469 @@
+//! The one harness/model picker: a *harness instance* select (harness ×
+//! account) and a *model* select over the live catalog, with its status line
+//! and Refresh / Retry. Every surface that chooses a harness renders it from
+//! a [`PickerView`] (`autopilot_shared::harness`).
+//!
+//! [`HarnessCatalog`] is the app-wide catalog state: the detected harnesses,
+//! the runtimes' reports, each project's policy and which lists are being
+//! re-read. Every picker reads it, so they all show the same models and the
+//! same refresh state.
+
+use crate::button::Button;
+use crate::form::{hint_text, Field};
+use crate::select::Select;
+use crate::theme::{color, text, theme};
+use crate::tooltip;
+use autopilot_shared::api::{ApiClient, Harness, Project, Runtime};
+use autopilot_shared::harness::catalog::refresh_payload;
+use autopilot_shared::harness::{
+    HarnessPolicy, InstanceChoice, ModelPart, NoteTone, PickerContext, PickerSpec, PickerView,
+};
+use autopilot_shared::present::now_seconds;
+use gpui::{
+    div, prelude::*, px, AnyElement, App, ClickEvent, Context, ElementId, Entity, Global,
+    SharedString, Window,
+};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+pub struct HarnessCatalog {
+    client: ApiClient,
+    harnesses: Vec<Harness>,
+    runtimes: Vec<Runtime>,
+    policies: HashMap<String, HarnessPolicy>,
+    loaded: bool,
+    loading: bool,
+    again: bool,
+    refreshing: HashSet<String>,
+    refresh_errors: HashMap<String, String>,
+}
+
+struct GlobalCatalog(Entity<HarnessCatalog>);
+
+impl Global for GlobalCatalog {}
+
+/// Install the catalog for `client`'s control plane and read it once.
+pub fn init(client: ApiClient, cx: &mut App) -> Entity<HarnessCatalog> {
+    let catalog = cx.new(|cx| {
+        let mut catalog = HarnessCatalog {
+            client,
+            harnesses: Vec::new(),
+            runtimes: Vec::new(),
+            policies: HashMap::new(),
+            loaded: false,
+            loading: false,
+            again: false,
+            refreshing: HashSet::new(),
+            refresh_errors: HashMap::new(),
+        };
+        catalog.reload(cx);
+        catalog
+    });
+    cx.set_global(GlobalCatalog(catalog.clone()));
+    catalog
+}
+
+/// The app's catalog, once [`init`] ran.
+pub fn catalog(cx: &App) -> Option<Entity<HarnessCatalog>> {
+    cx.try_global::<GlobalCatalog>()
+        .map(|global| global.0.clone())
+}
+
+impl HarnessCatalog {
+    pub fn harnesses(&self) -> &[Harness] {
+        &self.harnesses
+    }
+
+    pub fn runtimes(&self) -> &[Runtime] {
+        &self.runtimes
+    }
+
+    pub fn loaded(&self) -> bool {
+        self.loaded
+    }
+
+    /// The policy of `project_id`; the open policy without one.
+    pub fn policy(&self, project_id: Option<&str>) -> HarnessPolicy {
+        project_id
+            .and_then(|id| self.policies.get(id))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn set_projects<'a>(
+        &mut self,
+        projects: impl IntoIterator<Item = &'a Project>,
+        cx: &mut Context<Self>,
+    ) {
+        let next: HashMap<String, HarnessPolicy> = projects
+            .into_iter()
+            .map(|p| (p.id.clone(), HarnessPolicy::read(&p.configuration)))
+            .collect();
+        if next != self.policies {
+            self.policies = next;
+            cx.notify();
+        }
+    }
+
+    /// Re-read `/api/harnesses` and `/api/runtimes`. A call while a read is
+    /// in flight runs once more after it.
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.loading {
+            self.again = true;
+            return;
+        }
+        self.loading = true;
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn(async move {
+                    Ok::<_, autopilot_shared::api::ApiError>((
+                        client.harnesses()?,
+                        client.runtimes()?,
+                    ))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.loading = false;
+                if let Ok((harnesses, runtimes)) = read {
+                    this.harnesses = harnesses;
+                    this.runtimes = runtimes;
+                    this.loaded = true;
+                    cx.notify();
+                }
+                if std::mem::take(&mut this.again) {
+                    this.reload(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn refreshing(&self, adapter: &str) -> bool {
+        self.refreshing.contains(adapter)
+    }
+
+    pub fn refresh_error(&self, adapter: &str) -> Option<&str> {
+        self.refresh_errors.get(adapter).map(String::as_str)
+    }
+
+    /// `harness.models.refresh` for `adapter`, then re-read the catalog, as
+    /// the web's `refreshHarnessModels`.
+    pub fn refresh_models(&mut self, adapter: &str, cx: &mut Context<Self>) {
+        if adapter.is_empty() || !self.refreshing.insert(adapter.to_owned()) {
+            return;
+        }
+        self.refresh_errors.remove(adapter);
+        cx.notify();
+        let client = self.client.clone();
+        let payload = refresh_payload(&self.harnesses, adapter);
+        let adapter = adapter.to_owned();
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    match client.command("harness.models.refresh", payload) {
+                        Ok(response) if response.ok => Ok(()),
+                        Ok(response) => Err(response.error.unwrap_or_else(|| {
+                            "The model list could not be refreshed.".to_owned()
+                        })),
+                        Err(error) => Err(error.message()),
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.refreshing.remove(&adapter);
+                if let Err(error) = outcome {
+                    this.refresh_errors.insert(adapter, error);
+                }
+                this.reload(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn context<'a>(
+        &'a self,
+        policy: &'a HarnessPolicy,
+        spec: &'a PickerSpec,
+    ) -> PickerContext<'a> {
+        PickerContext {
+            harnesses: &self.harnesses,
+            runtimes: &self.runtimes,
+            policy,
+            spec,
+            now: now_seconds(),
+        }
+    }
+}
+
+type PickInstance = Rc<dyn Fn(InstanceChoice, &mut Window, &mut App)>;
+type PickModel = Rc<dyn Fn(String, &mut Window, &mut App)>;
+type Refresh = Rc<dyn Fn(&mut Window, &mut App)>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Layout {
+    /// Two labelled fields with the status lines under them (dialogs, tabs).
+    Fields,
+    /// One compact row with the catalog line under it (a composer).
+    Inline,
+}
+
+#[derive(IntoElement)]
+pub struct HarnessPicker {
+    id: SharedString,
+    view: PickerView,
+    layout: Layout,
+    harness_label: SharedString,
+    model_label: SharedString,
+    disabled: bool,
+    fixed: Option<SharedString>,
+    refreshing: bool,
+    refresh_error: Option<SharedString>,
+    on_instance: Option<PickInstance>,
+    on_model: Option<PickModel>,
+    on_refresh: Option<Refresh>,
+}
+
+impl HarnessPicker {
+    pub fn new(id: impl Into<SharedString>, view: PickerView) -> Self {
+        Self {
+            id: id.into(),
+            view,
+            layout: Layout::Fields,
+            harness_label: "Harness".into(),
+            model_label: "Model".into(),
+            disabled: false,
+            fixed: None,
+            refreshing: false,
+            refresh_error: None,
+            on_instance: None,
+            on_model: None,
+            on_refresh: None,
+        }
+    }
+
+    pub fn inline(mut self) -> Self {
+        self.layout = Layout::Inline;
+        self
+    }
+
+    pub fn labels(
+        mut self,
+        harness: impl Into<SharedString>,
+        model: impl Into<SharedString>,
+    ) -> Self {
+        self.harness_label = harness.into();
+        self.model_label = model.into();
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// The surface cannot change its harness; both selects show the values
+    /// disabled and `reason` explains why.
+    pub fn fixed(mut self, reason: impl Into<SharedString>) -> Self {
+        self.fixed = Some(reason.into());
+        self
+    }
+
+    /// Refresh / Retry through the app-wide catalog, with its shared state.
+    pub fn catalog(mut self, catalog: &Entity<HarnessCatalog>, cx: &App) -> Self {
+        let adapter = self.view.adapter.clone();
+        let state = catalog.read(cx);
+        self.refreshing = state.refreshing(&adapter);
+        self.refresh_error = state.refresh_error(&adapter).map(|e| e.to_owned().into());
+        let catalog = catalog.clone();
+        self.on_refresh = Some(Rc::new(move |_, cx| {
+            catalog.update(cx, |catalog, cx| catalog.refresh_models(&adapter, cx));
+        }));
+        self
+    }
+
+    pub fn on_instance(
+        mut self,
+        handler: impl Fn(InstanceChoice, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_instance = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn on_model(mut self, handler: impl Fn(String, &mut Window, &mut App) + 'static) -> Self {
+        self.on_model = Some(Rc::new(handler));
+        self
+    }
+
+    fn locked(&self) -> bool {
+        self.disabled || self.fixed.is_some()
+    }
+
+    fn instance_select(&self) -> Select {
+        let choices = self.view.instance_choices.clone();
+        let handler = self.on_instance.clone();
+        let mut select = Select::new(ElementId::Name(format!("{}-instance", self.id).into()))
+            .options(self.view.instance_labels.clone())
+            .selected(self.view.instance_selected)
+            .placeholder(self.view.instance_label.clone())
+            .disabled(self.locked() || handler.is_none())
+            .on_select(move |ix, window, cx| {
+                if let (Some(choice), Some(handler)) = (choices.get(*ix), &handler) {
+                    handler(choice.clone(), window, cx);
+                }
+            });
+        if self.layout == Layout::Inline {
+            select = select.compact().upward();
+        }
+        select
+    }
+
+    fn model_control(&self) -> AnyElement {
+        match &self.view.model {
+            ModelPart::Hint(hint) => hint_text(hint.clone()).into_any_element(),
+            ModelPart::Select {
+                labels,
+                values,
+                selected,
+                locked,
+            } => {
+                let values = values.clone();
+                let handler = self.on_model.clone();
+                let mut select = Select::new(ElementId::Name(format!("{}-model", self.id).into()))
+                    .options(labels.clone())
+                    .selected(*selected)
+                    .placeholder(self.view.model_label.clone())
+                    .disabled(self.locked() || *locked || handler.is_none())
+                    .on_select(move |ix, window, cx| {
+                        if let (Some(value), Some(handler)) = (values.get(*ix), &handler) {
+                            handler(value.clone(), window, cx);
+                        }
+                    });
+                if self.layout == Layout::Inline {
+                    select = select.compact().upward();
+                }
+                select.into_any_element()
+            }
+        }
+    }
+
+    fn refresh_button(&self) -> Option<Button> {
+        let label = self.view.refresh?;
+        let refresh = self.on_refresh.clone()?;
+        Some(
+            Button::new(
+                ElementId::Name(format!("{}-refresh", self.id).into()),
+                label,
+            )
+            .pending(self.refreshing)
+            .pending_label("Checking…")
+            .disabled(self.disabled)
+            .on_click(move |_: &ClickEvent, window, cx| refresh(window, cx)),
+        )
+    }
+}
+
+fn note_line(tone: NoteTone, note: String) -> gpui::Div {
+    let base = theme().base;
+    div()
+        .text_size(text::small())
+        .line_height(px(17.))
+        .text_color(color(match tone {
+            NoteTone::Error => base.red,
+            NoteTone::Warn => base.amber,
+            NoteTone::Dim => base.faint,
+        }))
+        .child(note)
+}
+
+impl RenderOnce for HarnessPicker {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let base = theme().base;
+        let refresh = self.refresh_button();
+        let refresh_error = self.refresh_error.clone();
+        match self.layout {
+            Layout::Fields => div()
+                .flex()
+                .flex_col()
+                .gap(px(5.))
+                .child(Field::new(
+                    self.harness_label.clone(),
+                    self.instance_select(),
+                ))
+                .child(Field::new(self.model_label.clone(), self.model_control()))
+                .children(
+                    self.view
+                        .notes
+                        .clone()
+                        .into_iter()
+                        .map(|(tone, note)| note_line(tone, note)),
+                )
+                .children(refresh_error.map(|e| note_line(NoteTone::Error, e.to_string())))
+                .children(refresh.map(|button| div().flex().child(button)))
+                .into_any_element(),
+            Layout::Inline => {
+                let label = |text_: SharedString| {
+                    div()
+                        .flex_none()
+                        .text_size(text::small())
+                        .text_color(color(base.faint))
+                        .child(text_)
+                };
+                // The composer states the choice's own problem; the row adds
+                // only the list's state.
+                let catalog_note = self.view.notes.last().cloned();
+                let row = div()
+                    .id(ElementId::Name(format!("{}-row", self.id).into()))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .min_w_0()
+                    .child(label(self.harness_label.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(120.))
+                            .max_w(px(320.))
+                            .child(self.instance_select()),
+                    )
+                    .child(label(self.model_label.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(110.))
+                            .max_w(px(280.))
+                            .child(self.model_control()),
+                    )
+                    .when_some(self.fixed.clone(), |el, reason| el.tooltip(tooltip(reason)));
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .min_w_0()
+                    .child(row)
+                    .when(self.fixed.is_none(), |el| {
+                        el.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .min_w_0()
+                                .children(
+                                    catalog_note
+                                        .map(|(tone, note)| note_line(tone, note).truncate()),
+                                )
+                                .children(
+                                    refresh_error
+                                        .map(|e| note_line(NoteTone::Error, e.to_string())),
+                                )
+                                .children(refresh),
+                        )
+                    })
+                    .into_any_element()
+            }
+        }
+    }
+}

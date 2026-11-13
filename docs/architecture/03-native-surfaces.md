@@ -102,7 +102,7 @@ data and decides what to show; it does not style primitives itself.
 | `design` | `/api/project-tasks` and `/api/design/reviews/:id` (versions with their artifacts, options, grounding, current state, gates, pinned spec); the design list's grouping and row wording (`design_tasks`, `design_groups`, `row_meta`, ports of `DesignWorkspace`); the planning board's columns and card wording (`board_columns`, `source_label`, `progress_label`, `stats_label`, ports of `ProjectTaskBoard`); `DesignTab`; `visual_options` (a port of the canvas's `visualOptions`), `pick_command` (`design.design.pick`), `reference_draft`, the grounding tag and warning; the review's `next_step` and its `/api/commands` call (`step_command`), `message_payload` and `design_composer`; `design::preview`: the viewer's `Proposal` (a port of `DesignProposal` with `from_option` / `from_version` and the format labels and hints), `preview_document` (the web's content security policy in front of the agent's HTML), the preview navigation policy, image artifact sources (`images::image_bytes` reads `/api/attachments/…` with the token) and gallery stepping |
 | `api` | Typed, lenient client for `/api/chat/:surface/:id` (`chat_view`, entries already projected by the server), `/api/snapshot` (projects, workstreams, runtimes), `/api/workstreams[/:id]`, `/api/workstreams/:id/events`, `/api/workstreams/:id/diff`, `/api/runs/:id/diff`, `/api/runtimes`, `/api/harnesses` (with imported profiles) and `/api/providers`. `Project` carries the full `ProjectView` (stage, description, repositories with remote and default branch, counts, configuration, integrations, activity). Types mirror `packages/contracts`, but only the rendered fields. Malformed rows are dropped, not fatal |
 | `stream` | The `/api/stream` SSE feed the web store uses: replay from cursor, `snapshot` / `workstream` / `event` messages, `note-capture` (one capture) and `note-captures` (re-read the list), and the `planning`, `design` and `chat` refetch hints, reconnect with backoff from the last seq |
-| `projects` | The Projects screen's rules: `Stage` (order, labels, hints), the portfolio summary, search haystack, stage filter and grouping (`Portfolio`, `filter_portfolio`, `stage_groups`, `card_activity`, ports of `ProjectsOverview.tsx`); the project page's tabs, rows and integration pills (`DetailTab`, `project_tasks`, `project_workstreams`, `linear_status`, `github_status`); `harness`: `projectHarnessPolicy`, `normalizeHarnessModel`, `modelSupport`, the instance cards and the draft/toggle/save rules of `ProjectDetail.tsx`; `form`: the dialog's validation and `project.create` / `project.update` / `project.addRepository` / `removeRepository` / `assignRepository` payloads and the `project.reorder` order (`step` for ⌥←/→, `drop_on` for a dragged card, a port of `ProjectTabs.dropOn`); `mcp`: the Agents tab's clients, grants and call rows, scope toggling, the web panel's sentences and the `/api/mcp/*` requests (`McpAccessPanel.tsx`); `conductor`: the Conductor catalog, default / Active only / Select all selections, search and organisation grouping, and the `project.importConductor` / `project.syncConductor` payloads and result sentences (`ImportProjectsDialog.tsx`); `integrations`: the Linear and GitHub Issues form drafts and their `project.integration.save` / `sync` / `delete` payloads, `projectTaskDelivery` (`task_delivery`), the sync and last-synced lines and the GitHub account wording; `github`: the OAuth device flow (`DeviceFlow`, `OAuthPoll`, the `Reconnect` state machine with the web's messages, `poll_delay` of at least 5 s), the repository list and its search, and the `/api/integrations/github/oauth/status` and `/api/projects/:id/integrations/github/{repositories,oauth/start,oauth/:flowId/poll}` calls; `new_task`: the New task dialog's defaults, per project+harness model and account memory, harness options, model picker options and status lines, `usageSummary` and the `task.create` payload (`NewTaskDialog.tsx`), and the model picker as free functions (`picker_options`, `picker_notes`, `picker_refresh_label`) for any adapter; `instances`: `harnessInstanceOptions`, `harnessInstanceKey` and `harnessInstanceLabel` (`packages/contracts/src/harness-instances.ts`) with `projectAllowsHarness` / `projectHarnessAccount`; `fork`: "Continue in new workstream" (`DetailPane.tsx`): when it is offered, the stopped banner, the wording, the instance choice (`ForkDraft`, `ForkChoice`), the model reset and block, and the `workstream.forkTranscript` payload; `new_design`: the New design dialog's wording, starting project, screens list, the `projectTask.create` payload with Needs design and finding the design ticket it made (`created_design`, `NewDesignDialog.tsx`) |
+| `projects` | The Projects screen's rules: `Stage` (order, labels, hints), the portfolio summary, search haystack, stage filter and grouping (`Portfolio`, `filter_portfolio`, `stage_groups`, `card_activity`, ports of `ProjectsOverview.tsx`); the project page's tabs, rows and integration pills (`DetailTab`, `project_tasks`, `project_workstreams`, `linear_status`, `github_status`); `harness`: the Harnesses tab's draft/toggle/save rules of `ProjectDetail.tsx` (instances, catalogs and labels come from the shared `harness` module); `form`: the dialog's validation and `project.create` / `project.update` / `project.addRepository` / `removeRepository` / `assignRepository` payloads and the `project.reorder` order (`step` for ⌥←/→, `drop_on` for a dragged card, a port of `ProjectTabs.dropOn`); `mcp`: the Agents tab's clients, grants and call rows, scope toggling, the web panel's sentences and the `/api/mcp/*` requests (`McpAccessPanel.tsx`); `conductor`: the Conductor catalog, default / Active only / Select all selections, search and organisation grouping, and the `project.importConductor` / `project.syncConductor` payloads and result sentences (`ImportProjectsDialog.tsx`); `integrations`: the Linear and GitHub Issues form drafts and their `project.integration.save` / `sync` / `delete` payloads, `projectTaskDelivery` (`task_delivery`), the sync and last-synced lines and the GitHub account wording; `github`: the OAuth device flow (`DeviceFlow`, `OAuthPoll`, the `Reconnect` state machine with the web's messages, `poll_delay` of at least 5 s), the repository list and its search, and the `/api/integrations/github/oauth/status` and `/api/projects/:id/integrations/github/{repositories,oauth/start,oauth/:flowId/poll}` calls; `new_task`: the New task dialog's project, repository, risk, validation and `task.create` payload (`NewTaskDialog.tsx`), with its `HarnessSelection`; `fork`: "Continue in new workstream" (`DetailPane.tsx`): when it is offered, the stopped banner, the wording, the "Same as this run" label, the selection (`ForkDraft`) and the `workstream.forkTranscript` payload; `new_design`: the New design dialog's wording, starting project, screens list, the `projectTask.create` payload with Needs design and finding the design ticket it made (`created_design`, `NewDesignDialog.tsx`) |
 | `attention` | What needs attention across non-archived workstreams (keyed by workstream and dedupe key, urgent first), the `Tracker` that treats the first update as a baseline and reports only additions, and the badge, summary and notification wording (a port of the Tauri shell's `attention.rs`) |
 | `bug_report` | The bug report's context (a port of `buildBugReportContext` and `bugReportRoute`, shell `native`), wording, `GET /api/version`, the `POST /api/bug-reports` body and result, `format_bytes`, and the recent-error log that `ApiClient` feeds |
 | `capture` | A rough note from anywhere: `NoteCaptureView` (status, routing, candidates), `GET /api/note-captures`, the `note.capture` / `note.capture.resolve` / `note.capture.retry` / `note.capture.ack` payloads, `MAX_BODY`, `upsert` (newest 30), and the web's wording from `lib/noteCapture.ts` (`destination`, `notice`, `prompt`, `routing_label`, `unresolved`) |
@@ -115,6 +115,43 @@ data and decides what to show; it does not style primitives itself.
 | `actions` | Which write action a workstream offers (`workspaceAction`) and the `/api/commands` payloads |
 
 Nothing outside `apps/native` depends on these crates.
+
+### Harness and model choice (`shared/src/harness`, `ui/src/harness_picker.rs`)
+
+One module decides what every native surface offers, labels, validates and
+sends for a harness and a model; nothing else defines them.
+
+| Module | What it holds |
+|---|---|
+| `harness::policy` | `HarnessPolicy` (`projectHarnessPolicy` with the legacy keys), `allows_harness`, `account`, `model` (`projectAllowsHarness`, `projectHarnessAccount`, `projectHarnessModel`) |
+| `harness::instances` | `HarnessInstanceOption` (a ready harness × account) and `harness_instance_options`, the port of the contracts' `harnessInstanceOptions` (imported configs, the project's assigned one first, then the ambient config unless the project pins an account; harnesses not ready or not allowed left out), `harness_instance_key`, the one label (`label()` "Harness · account", `label_with_usage()`), `harness_accounts` (every account of one harness, for the Harnesses tab), `find_instance` / `run_label` (what a run or turn used) and `usage_summary` |
+| `harness::catalog` | The port of `apps/web/src/lib/models.ts`: `safe_catalog`, `catalog_for_adapter` (the harness row's catalog while it has models, else the best runtime report in `capabilities.harnesses`, else the legacy flat `capabilities.models`, else an explicit unavailable catalog), `CatalogState` (ready / stale / unavailable / unusable), `model_support`, `model_options` and `model_option_label` (`ModelPicker`'s options), `catalog_freshness`, `status_notes` (`ModelCatalogStatus`), `refresh_label` and the `harness.models.refresh` payload |
+| `harness::selection` | `HarnessSelection` (an `InstanceChoice` — the surface default, an instance key or Scripted — and a model) with `PickerSpec` per surface (`chat`, `new_task`, `fork`, `project_harness`). Defaults resolve in one place: an explicit choice, else `project_default` (the project's default harness on its assigned account and saved model), else `from_run` (the last run or turn, its account defaulting to the project's assigned one). `choose` resets the model to the one last picked for that instance, else the project's saved model, else the surface's reset value. `support` / `blocking_error` / `advisory` validate against the live catalog (unsupported blocks, unavailable warns), `request` builds `{adapter, profileId, model}` (`ModelWire::Qualified` sends `{adapter}/default` where the API needs it), and `view` builds the `PickerView` the picker renders |
+
+`autopilot_ui::harness_picker` holds the GPUI side. `HarnessCatalog` is one
+app-wide entity (a GPUI global installed by the engineering view) with
+`/api/harnesses`, `/api/runtimes`, each project's policy and which catalogs are
+being refreshed; the view's machine poll and the `runtime` stream hint reload
+it, and every picker and chat source observes it, so all pickers show the same
+models and the same Refresh state. `refresh_models` posts
+`harness.models.refresh` and then re-reads the catalog, as the web's
+`refreshHarnessModels`. `HarnessPicker` renders a `PickerView` as two
+**Select**s (instance, model) with the status lines and Refresh / Retry, either
+as stacked fields or as the composer's inline row.
+
+| Surface | Spec | Sends |
+|---|---|---|
+| Planning / breakout composer | `chat` (project default, the allowed instances) | `messages` `{adapter, profileId?, model}` once picked |
+| Design composer | `chat` | `design.message.send` `{harness, profileId?, model}` once picked |
+| Workstream composer | `chat`, fixed (the run's instance and model, disabled) | nothing: a follow-up keeps its harness |
+| New task | `new_task` (Auto, instances, Scripted) | `task.create` `{adapter?, profileId?, model?}` |
+| Continue in new workstream | `fork` (Same as this run, instances, Scripted) | `workstream.forkTranscript` `{adapter?, profileId ("" ambient), model ({adapter}/default)}` |
+| Project Harnesses tab | `project_harness(adapter)` per assigned harness (its accounts, its model with "Not set") | the draft's `harnessAccounts` / `harnessModels` via `project.update` |
+| Status bar | `run_label` of the active turn or run | — |
+
+The New design dialog has no harness choice (as on the web). The routing
+policy editor's model fields read the routing catalog (`/api/routing/*`), not
+harness instances, and are unchanged.
 
 ### Component library (`apps/native/ui`, crate `autopilot-ui`)
 
@@ -147,6 +184,7 @@ take every colour from `theme`. No colour literal lives outside `theme.rs`.
 | `image_viewer` | `ImageViewer`: the web's `ImagePreview` over the window (deferred, calls `web_preview::cover()`), ← / → wrap, Escape / ✕ / backdrop close; the owner keeps the index and a focus handle and restores focus on close |
 | `dialog` | `Dialog`: a modal over the window (title and close, scrolling body, footer; `.wide()` or `.width(px)`). Not deferred, because GPUI cannot nest deferred draws and a `Select` inside defers its menu; render it last in the screen |
 | `harness` | Window capture to PNG and replay of `test-input` messages, for any native window |
+| `harness_picker` | `HarnessCatalog` and `HarnessPicker` (see "Harness and model choice") |
 
 `autopilot_ui::init(cx)` registers the field and list key bindings. A screen
 whose root keeps focus binds `list::bindings("<its context>")` and moves the
@@ -231,13 +269,16 @@ backend says a message concerns it (`kind:"chat"` rows `{seq, surface, id,
 event}` and the `planning` / `design` hints), collapses bursts into one more
 fetch, polls every 4 s while a turn runs (as the web does), keeps older pages
 in front without repeats, reuses one request key per draft until the server
-accepts it or the harness changes, and loads `/api/harnesses` for the
-composer's harness picker (`ChatSource::harness` / `pick_harness`).
+accepts it or the harness changes, and gives the composer its
+`HarnessPicker` (`ChatSource::harness` / `pick_instance` / `pick_model`) from
+the shared `HarnessCatalog` and the project's policy (`ChatBackend::project_id`).
+Until the user picks, the picker shows the instance and model of the last turn
+(`ChatTurnState.profileId`) and nothing is sent.
 
 | Surface | Read | Send | Stop | Decide | Widgets |
 |---|---|---|---|---|---|
-| Planning / breakout (`engineering/src/planning`) | `/api/chat/{planning,breakout}/:id` | `POST /api/planning/conversations/:id/messages` `{text, requestId, adapter?, model:"default"?}` | `POST …/:id/stop` | `…/actions/:id` `{decision}`, `…/refinements/:id/decisions` `{decision, actionIds?}`; breakout cards open the breakout locally | `planning.action` (proposal / outcome), `planning.refinement`, `planning.breakout`, `planning.focus` |
-| Design (`engineering/src/design`) | `/api/chat/design/:reviewId` + the review record | `design.message.send` `{reviewId, text, harness?, model?}` | none (as the web) | the pinned next step: `design.stage.run` (start discovery), `design.gate.decide` g1/g3 approve; g2 and the options card switch to the Options tab locally | `design.brief`, `design.stage`, `design.question`, `design.gate`, `design.options` (summary with "Open the options"), `error`, the pinned `design.next` |
+| Planning / breakout (`engineering/src/planning`) | `/api/chat/{planning,breakout}/:id` | `POST /api/planning/conversations/:id/messages` `{text, requestId, adapter?, profileId?, model?}` | `POST …/:id/stop` | `…/actions/:id` `{decision}`, `…/refinements/:id/decisions` `{decision, actionIds?}`; breakout cards open the breakout locally | `planning.action` (proposal / outcome), `planning.refinement`, `planning.breakout`, `planning.focus` |
+| Design (`engineering/src/design`) | `/api/chat/design/:reviewId` + the review record | `design.message.send` `{reviewId, text, harness?, profileId?, model?}` | none (as the web) | the pinned next step: `design.stage.run` (start discovery), `design.gate.decide` g1/g3 approve; g2 and the options card switch to the Options tab locally | `design.brief`, `design.stage`, `design.question`, `design.gate`, `design.options` (summary with "Open the options"), `error`, the pinned `design.next` |
 
 Both registries start from engineering's agent-stream widgets (tool call,
 progress, files, commits, tests), so an activity group in a design turn
@@ -360,10 +401,10 @@ The deprecated Tauri shell's own remote mode is described in
     `view/fork.rs`; rules in `projects::fork`), the web's fork from
     `DetailPane.tsx`: a header button while the run is not active and the
     workstream is not archived, and the "This run stopped." banner when the
-    latest run failed or stalled. The dialog's Harness select lists harness
-    *instances* (`harnessInstanceOptions`): "Same as this run (…)", named by
-    the run's adapter and `profileId` when the server sends it, then each
-    account the project allows with its usage, then Scripted. It posts
+    latest run failed or stalled. The dialog is the shared harness picker
+    (`PickerSpec::fork`): "Same as this run (…)", named by the run's adapter
+    and `profileId` when the server sends it, then each account the project
+    allows with its usage, then Scripted, and the model. It posts
     `workstream.forkTranscript` `{workstreamId, archiveSource: true, adapter?,
     model?, profileId?}`; "Same" sends neither adapter nor profile, an
     instance sends its adapter and profile id (`""` for the ambient config),
@@ -483,8 +524,7 @@ detail panel.
 - Gaps, recorded in
   [`docs/workbench-removal-parity.md`](../workbench-removal-parity.md): Return
   findings, the PM history popover's per-conversation titles, project planning
-  settings beyond the autonomy policy, per-turn model choice (native picks a
-  harness and sends its default model), refinement "Approve selected", Follow
+  settings beyond the autonomy policy, refinement "Approve selected", Follow
   PM and the task focus panel, the board's new task, spawn, task page and
   all-projects board, note editing and refinement; for design, earlier option
   sets (the native gallery and canvas show the newest set), grounding
@@ -527,9 +567,9 @@ screen loads `/api/project-tasks` itself.
   - Repositories: name, remote and base branch, provider and workstream
     counts; Manage repositories opens the dialog.
   - Harnesses: the instance cards, Enable all / Clear, default harness, a
-    model per assigned harness (the live list, "Harness default", "Not
-    set", and an unsupported saved model kept and flagged, never
-    substituted), Refresh list (`harness.models.refresh`), stale-account and
+    harness picker per assigned harness (its accounts and its model: the
+    live list, "Harness default", "Not set", and an unsupported saved model
+    kept and flagged, never substituted; Refresh / Retry), stale-account and
     unsupported-model banners, and Save (`project.update {projectId,
     configuration}` with the canonical keys, legacy aliases removed, offline
     harnesses and their accounts kept).
@@ -565,15 +605,14 @@ screen loads `/api/project-tasks` itself.
   - Rules and Skills: the web's static panels.
   - Design opens the native Design screen on the project.
 - **New task** (`NewTaskDialog`, the hero's "+ New task"): the web's dialog
-  and wording — Title, Objective with images, Risk, Harness (Auto, the ready
-  harnesses the project allows, Scripted), the model picker for a concrete
-  harness (live list, "Harness default", an unsupported choice kept and
-  blocking Create, the catalogue line and Refresh / Retry), the allowed-harness
-  hint, Harness config (ambient or an imported account with its usage and file
-  count), Project (when there are several) and Repository (a select, the one
-  repository with remote and base, or the "no repository yet" banner that
-  disables Create). It starts on the open project and its default harness,
-  model and account, and remembers a model or account per project+harness.
+  and wording — Title, Objective with images, Risk, the harness picker (Auto,
+  the instances the project allows, Scripted; then the model: live list,
+  "Harness default", an unsupported choice kept and blocking Create, the
+  catalogue line and Refresh / Retry), the allowed-harness hint, Project (when
+  there are several) and Repository (a select, the one repository with remote
+  and base, or the "no repository yet" banner that disables Create). It starts
+  on the open project and its default harness, assigned account and saved
+  model, and remembers the model picked per instance.
   Images come from "Attach image" (`prompt_for_paths`), files dropped on the
   objective (`ExternalPaths`, accent border while hovering) or a pasted image
   (⌘V with an image on the clipboard), with the web's limits and sentences and

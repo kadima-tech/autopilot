@@ -129,14 +129,9 @@ impl EngineeringView {
             return;
         }
         self.overlays.palette = None;
-        let (client, projects, harnesses) = (
-            self.client.clone(),
-            self.project_order.clone(),
-            self.harnesses.clone(),
-        );
+        let (client, projects) = (self.client.clone(), self.project_order.clone());
         let focused = self.scope.project_id().map(str::to_owned);
-        let dialog =
-            cx.new(|cx| NewTaskDialog::new(client, projects, harnesses, focused, window, cx));
+        let dialog = cx.new(|cx| NewTaskDialog::new(client, projects, focused, window, cx));
         let subscription = cx.subscribe_in(
             &dialog,
             window,
@@ -146,7 +141,6 @@ impl EngineeringView {
                     window.focus(&this.focus);
                     cx.notify();
                 }
-                NewTaskEvent::Refresh => this.load_machines(cx),
                 NewTaskEvent::Created { workstream, .. } => {
                     this.overlays.new_task = None;
                     window.focus(&this.focus);
@@ -163,15 +157,12 @@ impl EngineeringView {
         cx.notify();
     }
 
-    /// Give an open New task dialog the latest projects and harnesses.
+    /// Give an open New task dialog the latest projects; harnesses come
+    /// from the shared catalog.
     pub(super) fn sync_overlays(&mut self, cx: &mut Context<Self>) {
         if let Some((dialog, _)) = &self.overlays.new_task {
-            let (projects, harnesses) = (self.project_order.clone(), self.harnesses.clone());
-            dialog.update(cx, |dialog, cx| dialog.set_data(projects, harnesses, cx));
-        }
-        if let Some((dialog, _)) = &self.overlays.fork {
-            let harnesses = self.harnesses.clone();
-            dialog.update(cx, |dialog, cx| dialog.set_harnesses(harnesses, cx));
+            let projects = self.project_order.clone();
+            dialog.update(cx, |dialog, cx| dialog.set_data(projects, cx));
         }
     }
 

@@ -18,8 +18,11 @@
 //!   projection.
 //! - [`planning`] / [`design`]: the reads and writes of the Planning and
 //!   Design chats beside `/api/chat`, and their list and card wording.
+//! - [`harness`]: harness instances (harness × account), the live model
+//!   catalog and the one harness/model selection every picker uses.
 //! - [`projects`]: the Projects screen's portfolio grouping and filters, the
-//!   project page, the harness policy, and the project dialog's payloads.
+//!   project page, the harness assignment draft, and the project dialog's
+//!   payloads.
 //! - [`stream`]: the `/api/stream` SSE feed the control plane serves.
 //! - [`surface`]: screens, routes, the window's state file and the
 //!   `--control` line protocol.
@@ -39,6 +42,7 @@ pub mod capture;
 pub mod chat;
 mod de;
 pub mod design;
+pub mod harness;
 pub mod images;
 pub mod markdown;
 pub mod memory;

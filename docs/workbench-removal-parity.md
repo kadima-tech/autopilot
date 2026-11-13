@@ -67,7 +67,7 @@ client store. Deep links used `?screen=&project=&workstream=`.
 | Notes editing, discuss, refine, archived/dismissed notes | None | Gap: accepted loss; quick capture still accepts notes. Port proposed as a follow-up |
 | Autonomy policy (Review / Board / Delegate) | `planning/mod.rs` settings control | Covered |
 | Other project planning settings | Only autonomy is editable | Gap: accepted loss, port proposed as a follow-up |
-| Per-turn harness and model choice | A harness is picked and its default model sent | Gap: accepted loss, port proposed as a follow-up |
+| Per-turn harness and model choice | The shared harness picker: an instance (harness · account) and a live model per turn (#202) | Ported |
 | Refinement "Approve selected" | One-by-one approve/reject exists | Gap: accepted loss, port proposed as a follow-up |
 | Follow PM and task focus panel | Hideable active-work context exists; no follow/focus panel | Gap: accepted loss, port proposed as a follow-up |
 | Board columns, filters, scopes, drag/drop, assign, ignore | `planning/board.rs`, `shared/planning/board.rs` | Covered |
@@ -139,8 +139,7 @@ proposed for the capabilities that are still useful:
 
 1. Workstream terminal, Plan tab and Details tab.
 2. Update chip / automatic update in the native app.
-3. Planning notes editing/refinement, Return findings, per-turn model choice,
-   planning settings, refinement bulk approval, Follow PM/task focus.
+3. Planning notes editing/refinement, Return findings, planning settings, refinement bulk approval, Follow PM/task focus.
 4. Board new-task, spawn and the task detail page.
 5. Design grounding screenshots, starting a review-less design ticket, ticket
    status/editing.

@@ -5,6 +5,8 @@
 //! zero: it is `—` in a compact line and an explicit sentence in the detail.
 
 use crate::api::{Harness, RunUsage, UsageReport, UsageTotals};
+use crate::harness::instances::run_label;
+use crate::harness::is_harness_default_model;
 
 /// The three states the status bar distinguishes for a harness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +26,27 @@ impl HarnessHealth {
     }
 }
 
+/// The harness the current context runs (or will run) with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ActiveHarness {
+    /// `None` is automatic routing.
+    pub adapter: Option<String>,
+    /// The account, when known; `Some(None)` is the ambient config.
+    pub profile: Option<Option<String>>,
+    pub model: Option<String>,
+}
+
+impl ActiveHarness {
+    pub fn status(&self, harnesses: &[Harness]) -> HarnessStatusView {
+        harness_status(
+            harnesses,
+            self.adapter.as_deref(),
+            self.profile.as_ref().map(|p| p.as_deref()),
+            self.model.as_deref(),
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HarnessStatusView {
     /// The harness name, or "Auto-routing" when the project lets routing pick.
@@ -37,7 +60,14 @@ pub struct HarnessStatusView {
 ///
 /// `adapter` is the run's adapter (or the project's default). `None` means
 /// automatic routing, which is healthy while at least one harness is ready.
-pub fn harness_status(harnesses: &[Harness], adapter: Option<&str>, model: Option<&str>) -> HarnessStatusView {
+/// `profile` is the run's account when it is known (`Some(None)` is the
+/// ambient config); the label is then the instance's, as every picker shows it.
+pub fn harness_status(
+    harnesses: &[Harness],
+    adapter: Option<&str>,
+    profile: Option<Option<&str>>,
+    model: Option<&str>,
+) -> HarnessStatusView {
     let model = model_label(model);
     let Some(adapter) = adapter.map(str::trim).filter(|adapter| !adapter.is_empty()) else {
         let ready = harnesses
@@ -90,7 +120,10 @@ pub fn harness_status(harnesses: &[Harness], adapter: Option<&str>, model: Optio
         };
     };
 
-    let label = harness.name.clone();
+    let label = match profile {
+        Some(profile) => run_label(harnesses, adapter, profile),
+        None => harness.name.clone(),
+    };
     if harness.status != "ready" {
         let detail = if harness.detail.trim().is_empty() {
             format!("The harness reports {}.", harness.status)
@@ -157,7 +190,7 @@ fn plural(count: usize) -> &'static str {
 /// The short model name a status bar can carry: no adapter prefix, no sentinel.
 pub fn model_label(model: Option<&str>) -> Option<String> {
     let raw = model?.trim();
-    if raw.is_empty() || raw == "default" || raw == "harness-default" {
+    if raw.is_empty() || is_harness_default_model(raw) {
         return None;
     }
     let tail = raw.rsplit('/').next().unwrap_or(raw).trim();
@@ -319,23 +352,27 @@ mod tests {
 
     #[test]
     fn health_is_derived_from_the_detected_harness() {
-        let status = harness_status(&harnesses(), Some("claude"), Some("claude/opus"));
+        let status = harness_status(&harnesses(), Some("claude"), None, Some("claude/opus"));
         assert_eq!(status.label, "Claude Code");
         assert_eq!(status.model.as_deref(), Some("opus"));
         assert_eq!(status.health, HarnessHealth::Healthy);
         assert_eq!(status.detail, "v2.1 · 1 account");
 
-        let attention = harness_status(&harnesses(), Some("codex"), None);
+        let attention = harness_status(&harnesses(), Some("codex"), None, None);
         assert_eq!(attention.health, HarnessHealth::NeedsAttention);
         assert!(attention.detail.contains("Sign-in"));
 
-        let missing = harness_status(&harnesses(), Some("grok"), None);
+        let missing = harness_status(&harnesses(), Some("grok"), None, None);
         assert_eq!(missing.health, HarnessHealth::Unavailable);
         assert!(missing.detail.contains("not detected"));
 
-        let auto = harness_status(&harnesses(), None, None);
+        let auto = harness_status(&harnesses(), None, None, None);
         assert_eq!(auto.label, "Auto-routing");
         assert_eq!(auto.health, HarnessHealth::Healthy);
+
+        let ambient = harness_status(&harnesses(), Some("claude"), Some(None), Some("claude/default"));
+        assert_eq!(ambient.label, "Claude Code · ambient config");
+        assert_eq!(ambient.model, None, "the default sentinel is not a model name");
     }
 
     #[test]

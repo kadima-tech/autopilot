@@ -173,7 +173,9 @@ pub struct EngineeringView {
     /// A tab close waiting on the running-work guard.
     pending_close: Option<PendingClose>,
     runtimes: Vec<Runtime>,
+    /// Mirrors `catalog`, the one app-wide reading of harnesses and runtimes.
     harnesses: Vec<Harness>,
+    catalog: Entity<autopilot_ui::HarnessCatalog>,
     /// The archive, loaded the first time its group opens.
     archived: Option<Vec<Workstream>>,
     archived_loading: bool,
@@ -271,6 +273,17 @@ impl EngineeringView {
 
         let client = ApiClient::new(options.api).with_token(options.token);
         autopilot_ui::images::init(client.clone(), cx);
+        let catalog = autopilot_ui::harness_picker::init(client.clone(), cx);
+        let catalog_events = cx.observe(&catalog, |this: &mut Self, catalog, cx| {
+            let (harnesses, runtimes) = {
+                let catalog = catalog.read(cx);
+                (catalog.harnesses().to_vec(), catalog.runtimes().to_vec())
+            };
+            this.harnesses = harnesses;
+            this.runtimes = runtimes;
+            this.sync_screens(cx);
+            cx.notify();
+        });
         let capture = {
             let (client, focus) = (client.clone(), focus.clone());
             cx.new(|cx| CaptureCenter::new(client, focus, window, cx))
@@ -318,6 +331,7 @@ impl EngineeringView {
             pending_close: None,
             runtimes: Vec::new(),
             harnesses: Vec::new(),
+            catalog,
             archived: None,
             archived_loading: false,
             scope: saved
@@ -352,7 +366,7 @@ impl EngineeringView {
             capture,
             bug_report,
             usage,
-            _screens: vec![capture_events, switcher_events, usage_events],
+            _screens: vec![capture_events, switcher_events, usage_events, catalog_events],
         };
         let screen = options
             .screen

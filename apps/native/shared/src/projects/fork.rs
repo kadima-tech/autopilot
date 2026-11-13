@@ -1,13 +1,12 @@
 //! "Continue in new workstream" (`DetailPane.tsx`): when it is offered, the
-//! dialog's wording, its harness-instance choice and model, and the
+//! dialog's wording, its instance and model ([`PickerSpec::fork`]) and the
 //! `workstream.forkTranscript` payload.
 
-use super::harness::{model_support, HarnessPolicy, ModelSupport, HARNESS_DEFAULT_MODEL};
-use super::instances::{
-    harness_instance_key, harness_instance_label, harness_instance_options, HarnessInstanceOption,
-};
-use super::new_task::{usage_summary, SCRIPTED};
 use crate::api::{Harness, Run, Workstream};
+use crate::harness::instances::find_instance;
+use crate::harness::{
+    HarnessSelection, InstanceChoice, PickerContext, PickerSpec, HARNESS_DEFAULT_MODEL,
+};
 use serde_json::{json, Map, Value};
 
 pub const BUTTON: &str = "Continue in new workstream";
@@ -17,7 +16,6 @@ pub const NOTE: &str = "This workstream is closed and a new one opens with its t
 pub const STOPPED_TITLE: &str = "This run stopped.";
 pub const STOPPED_BODY: &str = "If the harness session cannot be resumed, continue in a new workstream seeded with this one's transcript.";
 pub const FALLBACK_ERROR: &str = "Could not start a new workstream from this transcript.";
-pub const SCRIPTED_LABEL: &str = "Scripted (deterministic)";
 
 /// The header button: any workstream whose run is not active and that is not archived.
 pub fn offered(ws: &Workstream) -> bool {
@@ -49,22 +47,6 @@ pub fn session_model(ws: &Workstream) -> Option<&str> {
         .or_else(|| ws.imported_session.as_ref()?.model.as_deref())
 }
 
-/// What the Harness select can hold.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ForkChoice {
-    /// Whatever the last run used: no adapter or profile is sent.
-    Same,
-    /// A harness instance, by `harnessInstanceKey`.
-    Instance(String),
-    Scripted,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ForkOption {
-    pub choice: ForkChoice,
-    pub label: String,
-}
-
 /// "Same as this run (Claude Code · work)" when the run names its account,
 /// else "Same as this run (claude)".
 pub fn same_label(ws: &Workstream, harnesses: &[Harness]) -> String {
@@ -75,172 +57,59 @@ pub fn same_label(ws: &Workstream, harnesses: &[Harness]) -> String {
         .latest_run
         .as_ref()
         .and_then(|run| run.profile_id.as_ref())
-        .and_then(|profile| {
-            let key = harness_instance_key(adapter, profile.as_deref());
-            harness_instance_options(harnesses, &HarnessPolicy::default())
-                .into_iter()
-                .find(|o| o.key == key)
-        });
+        .and_then(|profile| find_instance(harnesses, adapter, profile.as_deref()));
     match identified {
-        Some(option) => format!("Same as this run ({})", harness_instance_label(&option)),
+        Some(option) => format!("Same as this run ({})", option.label()),
         None => format!("Same as this run ({adapter})"),
     }
 }
 
-fn instance_label(option: &HarnessInstanceOption) -> String {
-    let label = harness_instance_label(option);
-    match option.usage.as_ref().map(usage_summary) {
-        Some(summary) if !summary.is_empty() => format!("{label} — {summary}"),
-        _ => label,
-    }
-}
-
-/// The dialog's state: the choice and the model typed against its harness.
+/// The dialog's state: the selection against the run's own instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForkDraft {
     pub workstream_id: String,
-    pub choice: ForkChoice,
-    pub model: String,
+    pub selection: HarnessSelection,
     session_adapter: String,
 }
 
 impl ForkDraft {
-    /// Opens on the run's harness and model, as the web does.
+    /// Opens on the run's instance and model, as the web does.
     pub fn new(ws: &Workstream) -> Self {
         Self {
             workstream_id: ws.id.clone(),
-            choice: ForkChoice::Same,
-            model: session_model(ws)
-                .filter(|m| !m.is_empty())
-                .unwrap_or(HARNESS_DEFAULT_MODEL)
-                .to_owned(),
+            selection: HarnessSelection::new(
+                InstanceChoice::Default,
+                session_model(ws)
+                    .filter(|m| !m.is_empty())
+                    .unwrap_or(HARNESS_DEFAULT_MODEL),
+            ),
             session_adapter: session_adapter(ws).unwrap_or_default().to_owned(),
         }
     }
 
-    /// The model belongs to the previous harness, so it resets to the default.
-    pub fn choose(&mut self, choice: ForkChoice) {
-        if choice != self.choice {
-            self.choice = choice;
-            self.model = HARNESS_DEFAULT_MODEL.to_owned();
-        }
-    }
-
-    pub fn choose_model(&mut self, model: &str) {
-        self.model = model.to_owned();
-    }
-
-    /// The Harness select: the run's account, every instance, then Scripted.
-    pub fn options(
-        &self,
-        ws: &Workstream,
-        harnesses: &[Harness],
-        policy: &HarnessPolicy,
-    ) -> Vec<ForkOption> {
-        let mut options = vec![ForkOption {
-            choice: ForkChoice::Same,
-            label: same_label(ws, harnesses),
-        }];
-        options.extend(
-            harness_instance_options(harnesses, policy)
-                .iter()
-                .map(|o| ForkOption {
-                    choice: ForkChoice::Instance(o.key.clone()),
-                    label: instance_label(o),
-                }),
-        );
-        options.push(ForkOption {
-            choice: ForkChoice::Scripted,
-            label: SCRIPTED_LABEL.to_owned(),
-        });
-        options
-    }
-
-    fn instance(
-        &self,
-        harnesses: &[Harness],
-        policy: &HarnessPolicy,
-    ) -> Option<HarnessInstanceOption> {
-        let ForkChoice::Instance(key) = &self.choice else {
-            return None;
-        };
-        harness_instance_options(harnesses, policy)
-            .into_iter()
-            .find(|o| &o.key == key)
-    }
-
-    /// The harness the model belongs to; empty when the run had none.
-    pub fn adapter(&self, harnesses: &[Harness], policy: &HarnessPolicy) -> String {
-        match &self.choice {
-            ForkChoice::Same => self.session_adapter.clone(),
-            ForkChoice::Scripted => SCRIPTED.to_owned(),
-            ForkChoice::Instance(key) => self
-                .instance(harnesses, policy)
-                .map(|o| o.adapter)
-                .unwrap_or_else(|| key.split(':').next().unwrap_or_default().to_owned()),
-        }
-    }
-
-    pub fn harness<'a>(
-        &self,
-        harnesses: &'a [Harness],
-        policy: &HarnessPolicy,
-    ) -> Option<&'a Harness> {
-        let adapter = self.adapter(harnesses, policy);
-        harnesses
-            .iter()
-            .find(|h| !adapter.is_empty() && h.adapter.as_deref() == Some(adapter.as_str()))
-    }
-
-    /// The reason Continue is blocked: the live list rejects the model.
-    pub fn model_blocked(&self, harnesses: &[Harness], policy: &HarnessPolicy) -> Option<String> {
-        let adapter = self.adapter(harnesses, policy);
-        if adapter.is_empty() || self.model.is_empty() {
-            return None;
-        }
-        let catalog = self
-            .harness(harnesses, policy)
-            .and_then(|h| h.models.as_ref());
-        match model_support(&adapter, &self.model, catalog) {
-            ModelSupport::Unsupported(message) => Some(message),
-            _ => None,
-        }
+    pub fn spec(&self, ws: &Workstream, harnesses: &[Harness]) -> PickerSpec {
+        PickerSpec::fork(
+            same_label(ws, harnesses),
+            Some(self.session_adapter.clone()),
+        )
     }
 
     /// `workstream.forkTranscript`, or the sentence the web shows instead.
-    pub fn payload(&self, harnesses: &[Harness], policy: &HarnessPolicy) -> Result<Value, String> {
-        if let Some(message) = self.model_blocked(harnesses, policy) {
-            return Err(message);
-        }
-        let adapter = self.adapter(harnesses, policy);
+    /// "Same as this run" sends neither adapter nor profile; an instance
+    /// sends its profile, `""` for the ambient config.
+    pub fn payload(&self, ctx: &PickerContext) -> Result<Value, String> {
+        let fields = self.selection.request(ctx)?;
         let mut payload = Map::new();
         payload.insert("workstreamId".into(), json!(self.workstream_id));
         payload.insert("archiveSource".into(), json!(true));
-        match &self.choice {
-            ForkChoice::Same => {}
-            ForkChoice::Scripted => {
-                payload.insert("adapter".into(), json!(SCRIPTED));
-                payload.insert("profileId".into(), json!(""));
-            }
-            ForkChoice::Instance(_) => {
-                let Some(option) = self.instance(harnesses, policy) else {
-                    return Err("That account is no longer available. Choose another.".to_owned());
-                };
-                payload.insert("adapter".into(), json!(option.adapter));
-                payload.insert(
-                    "profileId".into(),
-                    json!(option.profile_id.unwrap_or_default()),
-                );
-            }
+        if let Some(adapter) = fields.adapter {
+            payload.insert("adapter".into(), json!(adapter));
+            payload.insert(
+                "profileId".into(),
+                json!(fields.profile_id.unwrap_or_default()),
+            );
         }
-        // The default sentinel is qualified so the server keeps it instead of
-        // reading it as a model belonging to another harness.
-        let model = if self.model == HARNESS_DEFAULT_MODEL && !adapter.is_empty() {
-            format!("{adapter}/{HARNESS_DEFAULT_MODEL}")
-        } else {
-            self.model.trim().to_owned()
-        };
-        if !model.is_empty() {
+        if let Some(model) = fields.model {
             payload.insert("model".into(), json!(model));
         }
         Ok(Value::Object(payload))
@@ -251,6 +120,7 @@ impl ForkDraft {
 mod tests {
     use super::*;
     use crate::api::{HarnessInstance, HarnessModel, HarnessProfile, HarnessUsage, ModelCatalog};
+    use crate::harness::HarnessPolicy;
 
     fn claude() -> Harness {
         Harness {
@@ -307,8 +177,21 @@ mod tests {
         }
     }
 
-    fn policy() -> HarnessPolicy {
-        HarnessPolicy::default()
+    fn with_ctx<T>(
+        draft: &ForkDraft,
+        ws: &Workstream,
+        harnesses: &[Harness],
+        f: impl FnOnce(&PickerContext) -> T,
+    ) -> T {
+        let policy = HarnessPolicy::default();
+        let spec = draft.spec(ws, harnesses);
+        f(&PickerContext {
+            harnesses,
+            runtimes: &[],
+            policy: &policy,
+            spec: &spec,
+            now: 0,
+        })
     }
 
     #[test]
@@ -333,11 +216,9 @@ mod tests {
     fn the_options_are_the_run_then_each_instance_then_scripted() {
         let ws = workstream("failed", Some(Some("prof_work")));
         let draft = ForkDraft::new(&ws);
-        let labels: Vec<String> = draft
-            .options(&ws, &[claude()], &policy())
-            .into_iter()
-            .map(|o| o.label)
-            .collect();
+        let labels = with_ctx(&draft, &ws, &[claude()], |ctx| {
+            draft.selection.view(ctx).instance_labels
+        });
         assert_eq!(
             labels,
             [
@@ -371,7 +252,7 @@ mod tests {
         let ws = workstream("failed", None);
         let draft = ForkDraft::new(&ws);
         assert_eq!(
-            draft.payload(&[claude()], &policy()).unwrap(),
+            with_ctx(&draft, &ws, &[claude()], |ctx| draft.payload(ctx)).unwrap(),
             json!({"workstreamId": "ws_1", "archiveSource": true, "model": "opus"})
         );
     }
@@ -380,10 +261,16 @@ mod tests {
     fn an_instance_sends_its_adapter_and_profile_and_resets_the_model() {
         let ws = workstream("failed", None);
         let mut draft = ForkDraft::new(&ws);
-        draft.choose(ForkChoice::Instance("claude:prof_work".into()));
-        assert_eq!(draft.model, HARNESS_DEFAULT_MODEL);
+        let fleet = [claude()];
+        let payload = with_ctx(&draft.clone(), &ws, &fleet, |ctx| {
+            draft
+                .selection
+                .choose(InstanceChoice::Instance("claude:prof_work".into()), ctx);
+            assert_eq!(draft.selection.model, HARNESS_DEFAULT_MODEL);
+            draft.payload(ctx)
+        });
         assert_eq!(
-            draft.payload(&[claude()], &policy()).unwrap(),
+            payload.unwrap(),
             json!({
                 "workstreamId": "ws_1",
                 "archiveSource": true,
@@ -392,18 +279,25 @@ mod tests {
                 "model": "claude/default",
             })
         );
-        draft.choose(ForkChoice::Instance("claude".into()));
-        let payload = draft.payload(&[claude()], &policy()).unwrap();
-        assert_eq!(payload["profileId"], json!(""));
+        let payload = with_ctx(&draft.clone(), &ws, &fleet, |ctx| {
+            draft
+                .selection
+                .choose(InstanceChoice::Instance("claude".into()), ctx);
+            draft.payload(ctx)
+        });
+        assert_eq!(payload.unwrap()["profileId"], json!(""));
     }
 
     #[test]
     fn scripted_sends_the_scripted_adapter_on_the_ambient_config() {
         let ws = workstream("failed", None);
         let mut draft = ForkDraft::new(&ws);
-        draft.choose(ForkChoice::Scripted);
+        let payload = with_ctx(&draft.clone(), &ws, &[claude()], |ctx| {
+            draft.selection.choose(InstanceChoice::Scripted, ctx);
+            draft.payload(ctx)
+        });
         assert_eq!(
-            draft.payload(&[claude()], &policy()).unwrap(),
+            payload.unwrap(),
             json!({
                 "workstreamId": "ws_1",
                 "archiveSource": true,
@@ -418,11 +312,15 @@ mod tests {
     fn an_unsupported_model_blocks_continue() {
         let ws = workstream("failed", None);
         let mut draft = ForkDraft::new(&ws);
-        draft.choose_model("haiku-1");
-        assert!(draft.model_blocked(&[claude()], &policy()).is_some());
-        assert!(draft.payload(&[claude()], &policy()).is_err());
-        draft.choose_model("opus");
-        assert!(draft.model_blocked(&[claude()], &policy()).is_none());
+        draft.selection.choose_model("haiku-1");
+        with_ctx(&draft, &ws, &[claude()], |ctx| {
+            assert!(draft.selection.blocking_error(ctx).is_some());
+            assert!(draft.payload(ctx).is_err());
+        });
+        draft.selection.choose_model("opus");
+        with_ctx(&draft, &ws, &[claude()], |ctx| {
+            assert!(draft.selection.blocking_error(ctx).is_none())
+        });
     }
 
     #[test]
@@ -445,6 +343,6 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert_eq!(ForkDraft::new(&ws).model, HARNESS_DEFAULT_MODEL);
+        assert_eq!(ForkDraft::new(&ws).selection.model, HARNESS_DEFAULT_MODEL);
     }
 }

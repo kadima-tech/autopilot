@@ -18,8 +18,8 @@ impl EngineeringView {
             return;
         };
         let project = self.projects.get(&ws.project_id).cloned();
-        let (client, harnesses) = (self.client.clone(), self.harnesses.clone());
-        let dialog = cx.new(|_| ForkDialog::new(client, ws, project.as_ref(), harnesses));
+        let client = self.client.clone();
+        let dialog = cx.new(|cx| ForkDialog::new(client, ws, project.as_ref(), cx));
         let subscription = cx.subscribe_in(
             &dialog,
             window,
@@ -29,7 +29,6 @@ impl EngineeringView {
                     window.focus(&this.focus);
                     cx.notify();
                 }
-                ForkEvent::Refresh => this.load_machines(cx),
                 ForkEvent::Forked(workstream) => {
                     this.overlays.fork = None;
                     window.focus(&this.focus);

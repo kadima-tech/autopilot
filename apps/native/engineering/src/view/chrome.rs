@@ -15,7 +15,8 @@ use crate::shell::{OpenTab, Sidebar, StatusBar, TopBar, TopBarActions};
 use crate::usage::{UsageEvent, UsagePanel};
 use autopilot_shared::api::Workstream;
 use autopilot_shared::design::DesignTab;
-use autopilot_shared::projects::harness::HarnessPolicy;
+use autopilot_shared::harness::HarnessPolicy;
+use autopilot_shared::usage::ActiveHarness;
 use autopilot_shared::planning::PlanningTab;
 use autopilot_shared::present::{
     self, close_guard, harness_rows, project_filter, runtimes_online, sidebar_groups, GroupKey,
@@ -118,6 +119,9 @@ impl EngineeringView {
 
     /// Give the open screens the projects and the selected project tab.
     pub(super) fn sync_screens(&mut self, cx: &mut Context<Self>) {
+        let projects = self.project_order.clone();
+        self.catalog
+            .update(cx, |catalog, cx| catalog.set_projects(&projects, cx));
         let project = self.scope.project_id().map(str::to_owned);
         if let Some(planning) = &self.planning {
             let projects = present::filter_projects(
@@ -166,31 +170,55 @@ impl EngineeringView {
             .and_then(|id| self.projects.get(id))
             .map(|project| project.name.clone());
         let harnesses = self.harnesses.clone();
-        let (adapter, model) = self.active_harness();
+        let active = self.active_harness(cx);
         self.usage.update(cx, |usage, cx| {
-            usage.set_context(project, project_name, harnesses, adapter, model, cx)
+            usage.set_context(project, project_name, harnesses, active, cx)
         });
     }
 
     /// The harness the current context runs (or will run) with: the selected
     /// workstream's latest run first, then the project's chosen default. No
     /// choice means automatic routing, which the status bar labels as such.
-    fn active_harness(&self) -> (Option<String>, Option<String>) {
-        if let Some(run) = self.selected_workstream().and_then(|ws| ws.latest_run.as_ref()) {
-            if !run.adapter.is_empty() {
-                return (Some(run.adapter.clone()), run.model.clone());
+    /// On Planning and Design, the open chat's last turn comes first.
+    fn active_harness(&self, cx: &App) -> ActiveHarness {
+        let turn = match self.screen {
+            Screen::Planning => self.planning.as_ref().and_then(|p| p.read(cx).chat_turn(cx)),
+            Screen::Design => self.design.as_ref().and_then(|d| d.read(cx).chat_turn(cx)),
+            _ => None,
+        };
+        if let Some(turn) = turn.filter(|turn| !turn.adapter.is_empty()) {
+            return ActiveHarness {
+                profile: Some(turn.profile_id.clone()),
+                adapter: Some(turn.adapter),
+                model: Some(turn.model),
+            };
+        }
+        if self.screen == Screen::Engineering {
+            if let Some(run) = self.selected_workstream().and_then(|ws| ws.latest_run.as_ref()) {
+                if !run.adapter.is_empty() {
+                    return ActiveHarness {
+                        adapter: Some(run.adapter.clone()),
+                        profile: run.profile_id.clone(),
+                        model: run.model.clone(),
+                    };
+                }
             }
         }
         if let Some(project) = self.scope.project_id().and_then(|id| self.projects.get(id)) {
             let policy = HarnessPolicy::read(&project.configuration);
             if let Some(adapter) = policy.default_harness.clone() {
-                return (Some(adapter.clone()), policy.models.get(&adapter).cloned());
+                return ActiveHarness {
+                    profile: policy.account(&adapter).map(|p| Some(p.to_owned())),
+                    model: policy.model(&adapter),
+                    adapter: Some(adapter),
+                };
             }
         }
-        (None, None)
+        ActiveHarness::default()
     }
 
     pub(super) fn open_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_screens(cx);
         self.usage.update(cx, |usage, cx| usage.open(window, cx));
     }
 
@@ -327,17 +355,7 @@ impl EngineeringView {
     }
 
     pub(super) fn load_machines(&mut self, cx: &mut Context<Self>) {
-        self.fetch(
-            cx,
-            |client| Ok((client.runtimes()?, client.harnesses()?)),
-            |this, result, cx| {
-                if let Ok((runtimes, harnesses)) = result {
-                    this.runtimes = runtimes;
-                    this.harnesses = harnesses;
-                    this.sync_screens(cx);
-                }
-            },
-        );
+        self.catalog.update(cx, |catalog, cx| catalog.reload(cx));
     }
 
     pub(super) fn poll_machines(&mut self, cx: &mut Context<Self>) {
@@ -607,10 +625,8 @@ impl EngineeringView {
             crate::bug_report::trigger(self.bug_report.read(cx).preparing(), move |window, cx| {
                 let _ = view.update(cx, |view, cx| view.report_bug(window, cx));
             });
-        let (harness, usage) = {
-            let panel = self.usage.read(cx);
-            (panel.harness_segment(), panel.usage_segment())
-        };
+        let harness = crate::usage::harness_segment(&self.harnesses, &self.active_harness(cx));
+        let usage = self.usage.read(cx).usage_segment();
         let harness_press = {
             let view = cx.entity().downgrade();
             Rc::new(move |window: &mut Window, cx: &mut App| {

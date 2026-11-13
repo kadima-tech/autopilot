@@ -18,6 +18,8 @@
 //! - Images: [`attachments`] (a draft's images and their strip), [`images`]
 //!   (`/api/attachments/:id` read once per id, thumbnails) and
 //!   [`ImageViewer`] (the full image over the window).
+//! - [`HarnessPicker`]: the harness-instance and model selects every surface
+//!   uses, over the app-wide [`HarnessCatalog`].
 //! - [`harness`]: window capture and synthetic input for end-to-end checks.
 //!
 //! Call [`init`] once at startup to register key bindings, and
@@ -35,6 +37,7 @@ pub mod empty_note;
 pub mod events;
 pub mod form;
 pub mod harness;
+pub mod harness_picker;
 pub mod image_viewer;
 pub mod images;
 mod tooltip;
@@ -58,6 +61,7 @@ pub use collapsible::Collapsible;
 pub use dialog::Dialog;
 pub use empty_note::EmptyNote;
 pub use form::{hint_text, section_title, Checkbox, Field};
+pub use harness_picker::{HarnessCatalog, HarnessPicker};
 pub use image_viewer::ImageViewer;
 pub use list::SelectableList;
 pub use panel::{Panel, Surface};

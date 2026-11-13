@@ -17,8 +17,7 @@ use serde_json::{json, Value};
 
 pub mod preview;
 
-/// The model sentinel a concrete harness choice carries (`HARNESS_DEFAULT_MODEL`).
-pub const HARNESS_DEFAULT_MODEL: &str = "default";
+pub use crate::harness::HARNESS_DEFAULT_MODEL;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -1401,6 +1400,7 @@ pub fn message_payload(
     review_id: &str,
     text: &str,
     harness: Option<&str>,
+    profile_id: Option<&str>,
     model: Option<&str>,
 ) -> Value {
     let mut payload = json!({ "reviewId": review_id, "text": text.trim() });
@@ -1408,6 +1408,9 @@ pub fn message_payload(
     let model = model.map(str::trim).filter(|m| !m.is_empty());
     if let Some(harness) = harness {
         payload["harness"] = json!(harness);
+        if let Some(profile) = profile_id.map(str::trim).filter(|p| !p.is_empty()) {
+            payload["profileId"] = json!(profile);
+        }
     }
     if harness.is_some() || model.is_some() {
         payload["model"] = json!(model.unwrap_or(HARNESS_DEFAULT_MODEL));
@@ -1603,20 +1606,24 @@ mod tests {
     #[test]
     fn a_message_carries_the_chosen_harness_with_the_default_model() {
         assert_eq!(
-            message_payload("r1", " hi ", None, None),
+            message_payload("r1", " hi ", None, None, None),
             json!({ "reviewId": "r1", "text": "hi" })
         );
         assert_eq!(
-            message_payload("r1", "hi", Some("claude"), None),
+            message_payload("r1", "hi", Some("claude"), None, None),
             json!({ "reviewId": "r1", "text": "hi", "harness": "claude", "model": "default" })
         );
         assert_eq!(
-            message_payload("r1", "hi", Some("claude"), Some("opus")),
+            message_payload("r1", "hi", Some("claude"), None, Some("opus")),
             json!({ "reviewId": "r1", "text": "hi", "harness": "claude", "model": "opus" })
         );
         assert_eq!(
-            message_payload("r1", "hi", None, Some("opus")),
+            message_payload("r1", "hi", None, None, Some("opus")),
             json!({ "reviewId": "r1", "text": "hi", "model": "opus" })
+        );
+        assert_eq!(
+            message_payload("r1", "hi", Some("claude"), Some("prof_work"), Some("opus")),
+            json!({ "reviewId": "r1", "text": "hi", "harness": "claude", "profileId": "prof_work", "model": "opus" })
         );
     }
 

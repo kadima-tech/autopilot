@@ -4,20 +4,23 @@
 use autopilot_chat::widgets::{APPROVE, DENY};
 use autopilot_chat::{ChatSource, ChatViewModel, HarnessChoice, Outcome, SendMode};
 use autopilot_shared::actions::{self, Command};
-use autopilot_shared::api::{ApiClient, ApiResult, EventPage, Harness, StoredEvent, Workstream};
+use autopilot_shared::api::{ApiClient, ApiResult, EventPage, StoredEvent, Workstream};
 use autopilot_shared::attachments::Attachment;
 use autopilot_shared::chat::{
     workstream_composer, workstream_entries, ChatEntry, ChatEntryKind, ChatRole, ChatTurnState,
     ChatWidgetData, ComposerSpec, WidgetKind,
 };
+use autopilot_shared::harness::{HarnessSelection, PickerSpec};
 use autopilot_shared::present::merge_events;
-use autopilot_shared::projects::harness::normalize_model;
-use gpui::{Context, Task};
+use autopilot_ui::harness_picker;
+use gpui::{App, Context, Subscription, Task};
 use serde_json::json;
 
 const EVENT_PAGE: u32 = 500;
 
 pub const RETRY: &str = "retry";
+const FIXED_REASON: &str =
+    "This workstream keeps its harness and model. Fork the transcript to continue on another harness.";
 /// The engineering widget for a pinned attention item that is not an approval.
 pub const ATTENTION: &str = "attention";
 
@@ -104,6 +107,7 @@ impl WorkstreamChat {
             status: run.status.clone(),
             adapter: run.adapter.clone(),
             model: run.model.clone().unwrap_or_default(),
+            profile_id: run.profile_id.clone().flatten(),
             error: run.error.clone(),
         });
         self.view.locked = ws.archived;
@@ -160,13 +164,7 @@ pub struct WorkstreamChatSource {
     client: ApiClient,
     chat: WorkstreamChat,
     composer: ComposerSpec,
-    harnesses: Vec<Harness>,
-    /// The effective harness/model for the next turn. A workstream keeps its
-    /// harness, so this is shown read-only; the composer spec owns that rule.
-    harness: String,
-    model: String,
-    harness_touched: bool,
-    model_touched: bool,
+    _catalog: Option<Subscription>,
 }
 
 impl WorkstreamChatSource {
@@ -175,54 +173,15 @@ impl WorkstreamChatSource {
             client,
             chat: WorkstreamChat::new(workstream),
             composer: workstream_composer(),
-            harnesses: Vec::new(),
-            harness: String::new(),
-            model: String::new(),
-            harness_touched: false,
-            model_touched: false,
+            _catalog: harness_picker::catalog(cx)
+                .map(|catalog| cx.observe(&catalog, |_, _, cx| cx.notify())),
         };
-        source.sync_choice();
-        source.load_harnesses(cx);
         source.load(None, cx);
         source
     }
 
-    /// Show the harness/model the current workstream runs on until the user
-    /// chooses another. A workstream's composer spec disables the picker, so
-    /// this is descriptive, not an override.
-    fn sync_choice(&mut self) {
-        let Some(run) = self.chat.workstream().latest_run.as_ref() else {
-            return;
-        };
-        if !self.harness_touched {
-            self.harness = run.adapter.clone();
-        }
-        if !self.model_touched {
-            self.model = normalize_model(run.model.as_deref().unwrap_or(""), &self.harness)
-                .unwrap_or_default();
-        }
-    }
-
-    fn load_harnesses(&mut self, cx: &mut Context<Self>) {
-        let client = self.client.clone();
-        cx.spawn(async move |this, cx| {
-            let harnesses = cx
-                .background_executor()
-                .spawn(async move { client.harnesses() })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if let Ok(harnesses) = harnesses {
-                    this.harnesses = autopilot_chat::api_source::ready_harnesses(&harnesses);
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
     pub fn set_workstream(&mut self, workstream: Workstream, cx: &mut Context<Self>) {
         self.chat.set_workstream(workstream);
-        self.sync_choice();
         cx.notify();
     }
 
@@ -280,30 +239,31 @@ impl ChatSource for WorkstreamChatSource {
         &self.composer
     }
 
-    fn harness(&self) -> Option<HarnessChoice> {
+    /// The instance and model the workstream runs on, fixed: a follow-up
+    /// keeps its harness.
+    fn harness(&self, cx: &App) -> Option<HarnessChoice> {
+        let catalog = harness_picker::catalog(cx)?;
+        let catalog = catalog.read(cx);
+        let ws = self.chat.workstream();
+        let policy = catalog.policy(Some(ws.project_id.as_str()));
+        let spec = PickerSpec::chat();
+        let ctx = catalog.context(&policy, &spec);
+        let selection = ws
+            .latest_run
+            .as_ref()
+            .map(|run| {
+                HarnessSelection::from_run(
+                    &ctx,
+                    &run.adapter,
+                    run.profile_id.clone().flatten().as_deref(),
+                    run.model.as_deref().unwrap_or(""),
+                )
+            })
+            .unwrap_or_default();
         Some(HarnessChoice {
-            options: self.harnesses.clone(),
-            selected: self.harness.clone(),
-            model: self.model.clone(),
+            view: selection.view(&ctx),
+            fixed: Some(FIXED_REASON.to_owned()),
         })
-    }
-
-    fn pick_harness(&mut self, adapter: String, cx: &mut Context<Self>) {
-        if adapter != self.harness {
-            self.harness = adapter;
-            self.model.clear();
-            self.harness_touched = true;
-            self.model_touched = true;
-            cx.notify();
-        }
-    }
-
-    fn pick_model(&mut self, model: String, cx: &mut Context<Self>) {
-        if model != self.model {
-            self.model = model;
-            self.model_touched = true;
-            cx.notify();
-        }
     }
 
     fn send(

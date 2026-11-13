@@ -77,6 +77,10 @@ impl ChatBackend for DesignBackend {
         }
     }
 
+    fn project_id(&self) -> Option<String> {
+        self.latest().map(|review| review.project_id).filter(|id| !id.is_empty())
+    }
+
     fn composer(&self) -> ComposerSpec {
         design_composer()
     }
@@ -119,8 +123,9 @@ impl ChatBackend for DesignBackend {
             message_payload(
                 &self.review_id,
                 &request.text,
-                request.harness.as_deref(),
-                request.model.as_deref(),
+                request.harness.adapter.as_deref(),
+                request.harness.profile_id.as_deref(),
+                request.harness.model.as_deref(),
             ),
         )
     }
@@ -195,6 +200,13 @@ pub struct DesignScreen {
 impl EventEmitter<ScreenEvent> for DesignScreen {}
 
 impl DesignScreen {
+    /// The open review's last turn, for the status bar.
+    pub fn chat_turn(&self, cx: &gpui::App) -> Option<autopilot_shared::chat::ChatTurnState> {
+        use autopilot_chat::ChatSource;
+        let open = self.open.as_ref()?;
+        open.chat.read(cx).source().read(cx).view().turn.clone()
+    }
+
     pub fn new(
         client: ApiClient,
         links: LinkHandler,

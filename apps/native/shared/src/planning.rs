@@ -736,6 +736,7 @@ pub fn message_body(
     text: &str,
     request_id: &str,
     adapter: Option<&str>,
+    profile_id: Option<&str>,
     model: Option<&str>,
 ) -> Value {
     let mut body = json!({ "text": text.trim(), "requestId": request_id });
@@ -743,6 +744,9 @@ pub fn message_body(
     let model = model.map(str::trim).filter(|m| !m.is_empty());
     if let Some(adapter) = adapter {
         body["adapter"] = json!(adapter);
+        if let Some(profile) = profile_id.map(str::trim).filter(|p| !p.is_empty()) {
+            body["profileId"] = json!(profile);
+        }
     }
     if adapter.is_some() || model.is_some() {
         body["model"] = json!(model.unwrap_or(crate::design::HARNESS_DEFAULT_MODEL));
@@ -1184,23 +1188,27 @@ mod tests {
     #[test]
     fn a_message_body_carries_the_request_id_and_an_optional_harness() {
         assert_eq!(
-            message_body(" hi ", "r1", None, None),
+            message_body(" hi ", "r1", None, None, None),
             json!({ "text": "hi", "requestId": "r1" })
         );
         assert_eq!(
-            message_body("hi", "r1", Some("codex"), None),
+            message_body("hi", "r1", Some("codex"), None, None),
             json!({ "text": "hi", "requestId": "r1", "adapter": "codex", "model": "default" })
         );
         assert_eq!(
-            message_body("hi", "r1", Some("codex"), Some("gpt-5")),
+            message_body("hi", "r1", Some("codex"), None, Some("gpt-5")),
             json!({ "text": "hi", "requestId": "r1", "adapter": "codex", "model": "gpt-5" })
         );
         assert_eq!(
-            message_body("hi", "r1", None, Some("gpt-5")),
+            message_body("hi", "r1", None, None, Some("gpt-5")),
             json!({ "text": "hi", "requestId": "r1", "model": "gpt-5" })
         );
         assert_eq!(
-            message_body("hi", "r1", Some(" "), Some(" ")),
+            message_body("hi", "r1", Some("codex"), Some("prof_a"), Some("gpt-5")),
+            json!({ "text": "hi", "requestId": "r1", "adapter": "codex", "profileId": "prof_a", "model": "gpt-5" })
+        );
+        assert_eq!(
+            message_body("hi", "r1", Some(" "), None, Some(" ")),
             json!({ "text": "hi", "requestId": "r1" })
         );
     }

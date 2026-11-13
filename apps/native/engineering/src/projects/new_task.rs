@@ -1,33 +1,34 @@
 //! New task: the web's `NewTaskDialog` (title, objective with images, risk,
-//! harness, model, account, project and repository) posting `task.create`.
+//! the harness instance and model picker, project and repository) posting
+//! `task.create`.
 //! Images come from the file picker, a drop of files on the objective, or a
 //! pasted image.
 
 use super::{run_command, WriteStatus};
 use crate::screen;
-use autopilot_shared::api::{ApiClient, Harness, Project};
-use autopilot_shared::projects::harness::{refresh_models_payload, ModelOption};
+use autopilot_shared::api::{ApiClient, Project};
+use autopilot_shared::harness::InstanceChoice;
 use autopilot_shared::projects::new_task::{
-    allowed_hint, created_workstream, NoteTone, Resolved, Risk, TaskDraft, AUTO, AUTO_HINT,
-    GATE_HINT, NO_REPOSITORY, OBJECTIVE_PLACEHOLDER, SCRIPTED, SCRIPTED_HINT,
+    allowed_hint, created_workstream, Resolved, Risk, TaskDraft, GATE_HINT, NO_REPOSITORY,
+    OBJECTIVE_PLACEHOLDER,
 };
 use autopilot_ui::attachments::{
     clipboard_images, picker_options, read_files, DraftImages, ATTACH_LABEL,
 };
+use autopilot_ui::harness_picker::{self, HarnessCatalog};
 use autopilot_ui::text_input::{Newline, Paste, Submit};
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{hint_text, Banner, Button, Dialog, Field, InputEvent, Select, TextInput};
+use autopilot_ui::{
+    hint_text, Banner, Button, Dialog, Field, HarnessPicker, InputEvent, Select, TextInput,
+};
 use gpui::{
     div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, EventEmitter, ExternalPaths,
     Focusable, Subscription, Window,
 };
-use serde_json::json;
 use std::path::PathBuf;
 
 pub enum NewTaskEvent {
     Close,
-    /// A model list was re-read; the host reloads the harnesses.
-    Refresh,
     Created {
         project: String,
         workstream: Option<String>,
@@ -37,14 +38,12 @@ pub enum NewTaskEvent {
 pub struct NewTaskDialog {
     client: ApiClient,
     projects: Vec<Project>,
-    harnesses: Vec<Harness>,
+    catalog: Option<Entity<HarnessCatalog>>,
     draft: TaskDraft,
     title: Entity<TextInput>,
     objective: Entity<TextInput>,
     images: DraftImages,
     status: WriteStatus,
-    refreshing: bool,
-    refresh_error: Option<String>,
     _inputs: Vec<Subscription>,
 }
 
@@ -54,7 +53,6 @@ impl NewTaskDialog {
     pub fn new(
         client: ApiClient,
         projects: Vec<Project>,
-        harnesses: Vec<Harness>,
         focused: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -67,34 +65,44 @@ impl NewTaskDialog {
                 this.submit(cx)
             }
         };
-        let inputs = vec![
+        let mut inputs = vec![
             cx.subscribe(&title, on_submit),
             cx.subscribe(&objective, on_submit),
         ];
+        let catalog = harness_picker::catalog(cx);
+        inputs.extend(
+            catalog
+                .as_ref()
+                .map(|c| cx.observe(c, |_, _, cx| cx.notify())),
+        );
         Self {
-            draft: TaskDraft::new(&projects, &harnesses, focused.as_deref()),
+            draft: TaskDraft::new(&projects, focused.as_deref()),
             client,
             projects,
-            harnesses,
+            catalog,
             title,
             objective,
             images: DraftImages::default(),
             status: WriteStatus::default(),
-            refreshing: false,
-            refresh_error: None,
             _inputs: inputs,
         }
     }
 
-    pub fn set_data(
-        &mut self,
-        projects: Vec<Project>,
-        harnesses: Vec<Harness>,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn set_data(&mut self, projects: Vec<Project>, cx: &mut Context<Self>) {
         self.projects = projects;
-        self.harnesses = harnesses;
         cx.notify();
+    }
+
+    /// The draft's selection and its payload or view, against the catalog.
+    fn with_picker<T>(
+        &self,
+        cx: &gpui::App,
+        f: impl FnOnce(&Resolved, &autopilot_shared::harness::PickerContext) -> T,
+    ) -> Option<T> {
+        let resolved = self.draft.resolve(&self.projects);
+        let catalog = self.catalog.as_ref()?.read(cx);
+        let ctx = catalog.context(&resolved.policy, &resolved.spec);
+        Some(f(&resolved, &ctx))
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -107,17 +115,28 @@ impl NewTaskDialog {
         if self.status.busy {
             return;
         }
-        let resolved = self.draft.resolve(&self.projects, &self.harnesses);
+        let resolved = self.draft.resolve(&self.projects);
         if resolved.needs_repository() {
             return;
         }
-        let payload = resolved.payload(
-            self.title.read(cx).text(),
-            self.objective.read(cx).text(),
-            self.draft.risk,
-            self.images.items(),
-        );
         let project = resolved.project_id.clone();
+        let (title, objective) = (
+            self.title.read(cx).text().to_owned(),
+            self.objective.read(cx).text().to_owned(),
+        );
+        let payload = self
+            .with_picker(cx, |resolved, ctx| {
+                let selection = self.draft.selection(ctx);
+                resolved.payload(
+                    &title,
+                    &objective,
+                    self.draft.risk,
+                    self.images.items(),
+                    &selection,
+                    ctx,
+                )
+            })
+            .unwrap_or_else(|| Err("The harness list has not loaded yet.".to_owned()));
         let payload = match payload {
             Ok(payload) => payload,
             Err(error) => {
@@ -151,40 +170,6 @@ impl NewTaskDialog {
                     Ok(Err(error)) => this.status.error = Some(error),
                     Err(error) => this.status.error = Some(error.message()),
                 }
-            },
-        );
-        cx.notify();
-    }
-
-    fn refresh_models(&mut self, cx: &mut Context<Self>) {
-        if self.refreshing {
-            return;
-        }
-        let resolved = self.draft.resolve(&self.projects, &self.harnesses);
-        let payload = resolved
-            .harness_view
-            .map_or_else(|| json!({}), refresh_models_payload);
-        self.refreshing = true;
-        self.refresh_error = None;
-        screen::fetch(
-            &self.client,
-            cx,
-            move |client| {
-                Ok(run_command(
-                    &client,
-                    "harness.models.refresh",
-                    payload,
-                    "The model list could not be refreshed.",
-                ))
-            },
-            |this, result, cx| {
-                this.refreshing = false;
-                match result {
-                    Ok(Ok(_)) => {}
-                    Ok(Err(error)) => this.refresh_error = Some(error),
-                    Err(error) => this.refresh_error = Some(error.message()),
-                }
-                cx.emit(NewTaskEvent::Refresh);
             },
         );
         cx.notify();
@@ -286,66 +271,43 @@ impl NewTaskDialog {
             .into_any_element()
     }
 
-    fn render_model(&self, resolved: &Resolved, cx: &mut Context<Self>) -> AnyElement {
-        let base = theme().base;
-        if resolved.harness == AUTO {
-            return hint_text(AUTO_HINT).into_any_element();
-        }
-        if resolved.harness == SCRIPTED {
-            return hint_text(SCRIPTED_HINT).into_any_element();
-        }
-        let options = resolved.model_options();
-        let value = resolved.model_value();
-        let selected = options.iter().position(|o| o.value == value);
-        let values: Vec<String> = options.iter().map(|o| o.value.clone()).collect();
-        let notes = resolved.model_notes().into_iter().map(|(tone, note)| {
-            let tint = match tone {
-                NoteTone::Error => base.red,
-                NoteTone::Warn => base.amber,
-                NoteTone::Dim => base.faint,
-            };
-            div()
-                .text_size(text::small())
-                .line_height(px(17.))
-                .text_color(color(tint))
-                .child(note)
-        });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .child(Field::new(
-                "Model",
-                Select::new("task-model-choice")
-                    .options(options.into_iter().map(|o: ModelOption| o.label))
-                    .selected(selected)
-                    .disabled(self.status.busy)
-                    .on_select(cx.listener(move |this, ix: &usize, _, cx| {
-                        if let Some(value) = values.get(*ix) {
-                            let resolved = this.draft.resolve(&this.projects, &this.harnesses);
-                            this.draft.choose_model(&resolved, value);
+    fn render_harness(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let catalog = self.catalog.clone()?;
+        let view = self.with_picker(cx, |_, ctx| self.draft.selection(ctx).view(ctx))?;
+        let entity = cx.entity().downgrade();
+        let model_entity = entity.clone();
+        Some(
+            HarnessPicker::new("task-harness", view)
+                .catalog(&catalog, cx)
+                .disabled(self.status.busy)
+                .on_instance(move |choice: InstanceChoice, _, cx| {
+                    let _ = entity.update(cx, |this, cx| {
+                        let picked = this.with_picker(cx, |_, ctx| {
+                            let mut selection = this.draft.selection(ctx);
+                            selection.choose(choice, ctx);
+                            selection
+                        });
+                        if let Some(selection) = picked {
+                            this.draft.set_selection(selection);
                             cx.notify();
                         }
-                    })),
-            ))
-            .children(notes)
-            .children(self.refresh_error.clone().map(|error| {
-                div()
-                    .text_size(text::small())
-                    .text_color(color(base.red))
-                    .child(error)
-            }))
-            .child(
-                div().flex().child(
-                    Button::new("task-model-refresh", resolved.refresh_label())
-                        .pending(self.refreshing)
-                        .pending_label("Checking…")
-                        .on_click(
-                            cx.listener(|this, _: &ClickEvent, _, cx| this.refresh_models(cx)),
-                        ),
-                ),
-            )
-            .into_any_element()
+                    });
+                })
+                .on_model(move |model, _, cx| {
+                    let _ = model_entity.update(cx, |this, cx| {
+                        let picked = this.with_picker(cx, |_, ctx| {
+                            let mut selection = this.draft.selection(ctx);
+                            selection.choose_model(&model);
+                            selection
+                        });
+                        if let Some(selection) = picked {
+                            this.draft.set_selection(selection);
+                            cx.notify();
+                        }
+                    });
+                })
+                .into_any_element(),
+        )
     }
 
     fn render_target(&self, resolved: &Resolved, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -362,7 +324,7 @@ impl NewTaskDialog {
                         .selected(selected)
                         .on_select(cx.listener(move |this, ix: &usize, _, cx| {
                             if let Some(id) = ids.get(*ix) {
-                                this.draft.project_id = id.clone();
+                                this.draft.set_project(id.clone());
                                 cx.notify();
                             }
                         })),
@@ -430,78 +392,38 @@ impl NewTaskDialog {
 impl Render for NewTaskDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.status.busy;
-        let resolved = self.draft.resolve(&self.projects, &self.harnesses);
-        let blocked = resolved.model_blocked().is_some();
+        let resolved = self.draft.resolve(&self.projects);
+        let blocked = self
+            .with_picker(cx, |_, ctx| self.draft.selection(ctx).blocking_error(ctx))
+            .flatten()
+            .is_some();
         let needs_repository = resolved.needs_repository();
+        let harnesses = self
+            .catalog
+            .as_ref()
+            .map(|c| c.read(cx).harnesses().to_vec())
+            .unwrap_or_default();
 
         let risk_ix = Risk::ALL.iter().position(|r| *r == self.draft.risk);
-        let harness_values: Vec<String> =
-            resolved.options.iter().map(|o| o.value.clone()).collect();
-        let harness_ix = harness_values.iter().position(|v| *v == resolved.harness);
-        let choices = div()
-            .flex()
-            .gap(px(12.))
-            .child(
-                div().flex_1().min_w_0().child(Field::new(
-                    "Risk",
-                    Select::new("task-risk")
-                        .options(Risk::ALL.iter().map(|r| r.label()))
-                        .selected(risk_ix)
-                        .on_select(cx.listener(|this, ix: &usize, _, cx| {
-                            if let Some(risk) = Risk::ALL.get(*ix) {
-                                this.draft.risk = *risk;
-                                cx.notify();
-                            }
-                        })),
-                )),
-            )
-            .child(
-                div().flex_1().min_w_0().child(Field::new(
-                    "Harness",
-                    Select::new("task-harness")
-                        .options(resolved.options.iter().map(|o| o.label.clone()))
-                        .selected(harness_ix)
-                        .on_select(cx.listener(move |this, ix: &usize, _, cx| {
-                            if let Some(value) = harness_values.get(*ix) {
-                                this.draft.harness = value.clone();
-                                cx.notify();
-                            }
-                        })),
-                )),
-            );
-
-        let profile = {
-            let options = resolved.profile_options();
-            (!options.is_empty()).then(|| {
-                let values: Vec<String> = options.iter().map(|o| o.value.clone()).collect();
-                let selected = values.iter().position(|v| *v == resolved.profile);
-                let mut field = Field::new(
-                    "Harness config",
-                    Select::new("task-profile")
-                        .options(options.into_iter().map(|o| o.label))
-                        .selected(selected)
-                        .on_select(cx.listener(move |this, ix: &usize, _, cx| {
-                            if let Some(value) = values.get(*ix) {
-                                let resolved = this.draft.resolve(&this.projects, &this.harnesses);
-                                this.draft.choose_profile(&resolved, value);
-                                cx.notify();
-                            }
-                        })),
-                );
-                if let Some(hint) = resolved.profile_hint() {
-                    field = field.hint(hint);
-                }
-                field
-            })
-        };
+        let risk = Field::new(
+            "Risk",
+            Select::new("task-risk")
+                .options(Risk::ALL.iter().map(|r| r.label()))
+                .selected(risk_ix)
+                .on_select(cx.listener(|this, ix: &usize, _, cx| {
+                    if let Some(risk) = Risk::ALL.get(*ix) {
+                        this.draft.risk = *risk;
+                        cx.notify();
+                    }
+                })),
+        );
 
         let mut dialog = Dialog::new("new-task-dialog", "New task")
             .child(Field::new("Title", self.title.clone()))
             .child(self.render_objective(cx))
-            .child(choices)
-            .child(self.render_model(&resolved, cx))
-            .children(allowed_hint(&self.harnesses, &resolved.policy).map(hint_text))
-            .children(profile)
+            .child(risk)
+            .children(self.render_harness(cx))
+            .children(allowed_hint(&harnesses, &resolved.policy).map(hint_text))
             .children(self.render_target(&resolved, cx))
             .child(hint_text(GATE_HINT))
             .children(self.status.banners());

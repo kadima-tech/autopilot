@@ -51,6 +51,10 @@ impl ChatBackend for PlanningBackend {
         }
     }
 
+    fn project_id(&self) -> Option<String> {
+        Some(self.conversation.project_id.clone())
+    }
+
     fn composer(&self) -> ComposerSpec {
         self.conversation.composer()
     }
@@ -75,8 +79,9 @@ impl ChatBackend for PlanningBackend {
         let body = message_body(
             &request.text,
             &request.request_key,
-            request.harness.as_deref(),
-            request.model.as_deref(),
+            request.harness.adapter.as_deref(),
+            request.harness.profile_id.as_deref(),
+            request.harness.model.as_deref(),
         );
         client
             .planning_message(&self.conversation.id, body)
@@ -205,6 +210,12 @@ pub struct PlanningScreen {
 impl EventEmitter<ScreenEvent> for PlanningScreen {}
 
 impl PlanningScreen {
+    /// The open conversation's last turn, for the status bar.
+    pub fn chat_turn(&self, cx: &gpui::App) -> Option<autopilot_shared::chat::ChatTurnState> {
+        let (_, chat) = self.chat.as_ref()?;
+        chat.read(cx).source().read(cx).view().turn.clone()
+    }
+
     pub fn new(
         client: ApiClient,
         links: LinkHandler,

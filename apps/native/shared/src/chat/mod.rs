@@ -231,6 +231,9 @@ pub struct ChatTurnState {
     pub adapter: String,
     #[serde(deserialize_with = "de::string")]
     pub model: String,
+    /// The imported account the turn ran under; `None` for the ambient config.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub profile_id: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub error: Option<String>,
 }

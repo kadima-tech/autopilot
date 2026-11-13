@@ -758,7 +758,7 @@ impl HarnessUsage {
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ModelCatalog {
     /// `ok`, `unavailable` or `error`.
@@ -769,16 +769,20 @@ pub struct ModelCatalog {
     #[serde(deserialize_with = "de::flag")]
     pub stale: bool,
     #[serde(deserialize_with = "de::opt_string")]
+    pub checked_at: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
     pub detail: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HarnessModel {
     #[serde(deserialize_with = "de::string")]
     pub id: String,
     #[serde(deserialize_with = "de::string")]
     pub label: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub description: Option<String>,
     #[serde(deserialize_with = "de::flag")]
     pub default: bool,
 }

@@ -1,22 +1,30 @@
 //! The Harnesses tab: which harness instances (accounts) a project may use,
-//! its default harness and a model per harness, saved with `project.update`
-//! as the web does. A removed model is never substituted; Save stays
-//! disabled until the user picks a supported one.
+//! its default harness and, per assigned harness, its account and model in
+//! the shared picker, saved with `project.update` as the web does. A removed
+//! model is never substituted; Save stays disabled until the user picks a
+//! supported one.
 
 use super::{columns, empty, panel, prose, run_command, ProjectsScreen};
 use crate::screen::{self, ScreenEvent};
 use autopilot_shared::api::{Harness, Project};
+use autopilot_shared::harness::instances::harness_accounts;
+use autopilot_shared::harness::{
+    harness_instance_key, ready_harnesses, HarnessInstanceOption, HarnessPolicy, HarnessSelection,
+    InstanceChoice, PickerSpec,
+};
 use autopilot_shared::projects::harness::{
-    self, catalog_note, instance_options, model_options, model_support, ready_adapters,
-    ready_harnesses, refresh_models_payload, save_payload, stale_accounts, unsupported_models,
-    HarnessDraft, HarnessPolicy, ModelSupport,
+    self, ready_adapters, save_payload, stale_accounts, unsupported_models, HarnessDraft,
 };
 use autopilot_shared::projects::plural;
+use autopilot_ui::harness_picker;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{hint_text, Banner, Button, Checkbox, Field, Select, Tag};
-use gpui::{
-    div, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, SharedString, Window,
-};
+use autopilot_ui::{hint_text, Banner, Button, Checkbox, Field, HarnessPicker, Select, Tag};
+use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, Window};
+
+/// Every account of every ready harness: the tab's cards.
+fn account_options(ready: &[&Harness]) -> Vec<HarnessInstanceOption> {
+    ready.iter().flat_map(|h| harness_accounts(h)).collect()
+}
 use serde_json::{json, Value};
 
 impl ProjectsScreen {
@@ -39,7 +47,7 @@ impl ProjectsScreen {
     pub(super) fn harness_assigned(&self, project: &Project) -> usize {
         let draft = self.harness_draft(project);
         let ready = self.ready();
-        instance_options(&ready)
+        account_options(&ready)
             .iter()
             .filter(|option| draft.selected(option))
             .count()
@@ -107,32 +115,6 @@ impl ProjectsScreen {
         cx.notify();
     }
 
-    fn refresh_models(&mut self, harness: &Harness, cx: &mut Context<Self>) {
-        let payload = refresh_models_payload(harness);
-        self.harness.refreshing = Some(harness.id.clone());
-        screen::fetch(
-            &self.client,
-            cx,
-            move |client| {
-                Ok(run_command(
-                    &client,
-                    "harness.models.refresh",
-                    payload,
-                    "The model list could not be refreshed.",
-                ))
-            },
-            |this, result, cx| {
-                this.harness.refreshing = None;
-                match result {
-                    Ok(Ok(_)) => cx.emit(ScreenEvent::Refresh),
-                    Ok(Err(error)) => this.harness.status.error = Some(error),
-                    Err(error) => this.harness.status.error = Some(error.message()),
-                }
-            },
-        );
-        cx.notify();
-    }
-
     /// Save or revoke the project's Jev key. The field is write-only and is
     /// cleared after a successful save; the response never contains the key.
     fn save_routing_key(&mut self, project_id: String, clear: bool, cx: &mut Context<Self>) {
@@ -190,11 +172,12 @@ impl ProjectsScreen {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let base = theme().base;
+        let catalog = harness_picker::catalog(cx);
         let ready = self.ready();
         let adapters = ready_adapters(&ready);
         let policy = HarnessPolicy::read(&project.configuration);
         let draft = self.harness_draft(project);
-        let options = instance_options(&ready);
+        let options = account_options(&ready);
         let selected_count = options.iter().filter(|o| draft.selected(o)).count();
         let status = if self.harness.project_id == project.id {
             self.harness.status.clone()
@@ -236,8 +219,9 @@ impl ProjectsScreen {
         } else {
             let cards = options.iter().enumerate().map(|(ix, option)| {
                 let selected = draft.selected(option);
-                let is_default = selected && draft.configured_default() == Some(option.adapter());
-                let (project_id, instance_id) = (pid.clone(), option.instance.id.clone());
+                let is_default =
+                    selected && draft.configured_default() == Some(option.adapter.as_str());
+                let (project_id, key) = (pid.clone(), option.key.clone());
                 div()
                     .w(px(230.))
                     .flex()
@@ -262,17 +246,17 @@ impl ProjectsScreen {
                             .text_size(text::control())
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(
-                                Checkbox::new(("harness-instance", ix), option.title().to_owned())
+                                Checkbox::new(("harness-instance", ix), option.account.clone())
                                     .checked(selected)
                                     .disabled(busy)
                                     .on_toggle(cx.listener(move |this, on: &bool, _, cx| {
-                                        let (on, instance_id) = (*on, instance_id.clone());
+                                        let (on, key) = (*on, key.clone());
                                         this.edit_harness(
                                             &project_id,
                                             move |d, ready| {
-                                                if let Some(o) = instance_options(ready)
+                                                if let Some(o) = account_options(ready)
                                                     .iter()
-                                                    .find(|o| o.instance.id == instance_id)
+                                                    .find(|o| o.key == key)
                                                 {
                                                     d.toggle(o, on);
                                                 }
@@ -288,7 +272,7 @@ impl ProjectsScreen {
                             .truncate()
                             .text_size(px(10.5))
                             .text_color(color(base.dim))
-                            .child(option.sub()),
+                            .child(option.harness_line()),
                     )
                     .child(
                         div()
@@ -302,7 +286,7 @@ impl ProjectsScreen {
                             .truncate()
                             .text_size(px(10.))
                             .text_color(color(base.faint))
-                            .child(option.usage()),
+                            .child(option.plan()),
                     )
             });
             section = section.child(div().flex().flex_wrap().gap(px(8.)).children(cards));
@@ -369,60 +353,70 @@ impl ProjectsScreen {
                         .child("Model for each assigned harness"),
                 )
                 .child(hint_text("The live set comes from the harness itself. “Harness default” is an explicit choice; a model left not set is not a saved choice, and routing resolves the harness default when work starts."));
-            for (ix, h) in allowed.iter().enumerate() {
+            for h in allowed.iter() {
+                let Some(catalog) = catalog.clone() else {
+                    break;
+                };
                 let adapter = h.adapter.clone().unwrap_or_default();
-                let value = draft.model(&adapter).to_owned();
-                let choices = model_options(h, &value);
-                let normalized = harness::normalize_model(&value, &adapter).unwrap_or_default();
-                let selected = choices.iter().position(|o| o.value == normalized);
-                let values: Vec<String> = choices.iter().map(|o| o.value.clone()).collect();
-                let support = model_support(&adapter, &value, h.models.as_ref());
-                let (model_pid, refresh) = (pid.clone(), (*h).clone());
-                let refreshing = self.harness.refreshing.as_deref() == Some(h.id.as_str());
-                policy_box = policy_box.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .child(Field::new(
-                            SharedString::from(format!("{} model", h.name)),
-                            Select::new(("project-model", ix))
-                                .options(choices.iter().map(|o| o.label.clone()))
-                                .selected(selected)
-                                .disabled(busy)
-                                .on_select(cx.listener(move |this, ix: &usize, _, cx| {
-                                    let (adapter, value) = (
-                                        adapter.clone(),
-                                        values.get(*ix).cloned().unwrap_or_default(),
-                                    );
-                                    this.edit_harness(
-                                        &model_pid,
-                                        move |d, _| d.set_model(&adapter, &value),
-                                        cx,
-                                    )
-                                })),
-                        ))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .child(div().flex_1().child(hint_text(match &support {
-                                    ModelSupport::Unsupported(message)
-                                    | ModelSupport::Unknown(message) => message.clone(),
-                                    _ => catalog_note(h),
-                                })))
-                                .child(
-                                    Button::new(("project-model-refresh", ix), "Refresh list")
-                                        .pending(refreshing)
-                                        .on_click(cx.listener(
-                                            move |this, _: &ClickEvent, _, cx| {
-                                                this.refresh_models(&refresh, cx)
-                                            },
-                                        )),
-                                ),
-                        ),
+                let spec = PickerSpec::project_harness(&adapter);
+                let selection = HarnessSelection::new(
+                    InstanceChoice::Instance(harness_instance_key(
+                        &adapter,
+                        draft.accounts.get(&adapter).map(String::as_str),
+                    )),
+                    draft.model(&adapter),
                 );
+                let view = {
+                    let state = catalog.read(cx);
+                    selection.view(&state.context(&policy, &spec))
+                };
+                let (account_pid, model_pid) = (pid.clone(), pid.clone());
+                let (account_adapter, model_adapter) = (adapter.clone(), adapter.clone());
+                let picker = HarnessPicker::new(format!("project-harness-{adapter}"), view)
+                    .labels(format!("{} account", h.name), format!("{} model", h.name))
+                    .catalog(&catalog, cx)
+                    .disabled(busy)
+                    .on_instance({
+                        let entity = cx.entity().downgrade();
+                        move |choice, _, cx| {
+                            let InstanceChoice::Instance(key) = choice else {
+                                return;
+                            };
+                            let (pid, adapter) = (account_pid.clone(), account_adapter.clone());
+                            let _ = entity.update(cx, |this, cx| {
+                                this.edit_harness(
+                                    &pid,
+                                    move |d, ready| {
+                                        let accounts = ready
+                                            .iter()
+                                            .filter(|h| {
+                                                h.adapter.as_deref() == Some(adapter.as_str())
+                                            })
+                                            .flat_map(|h| harness_accounts(h))
+                                            .collect::<Vec<_>>();
+                                        if let Some(o) = accounts.iter().find(|o| o.key == key) {
+                                            d.toggle(o, true);
+                                        }
+                                    },
+                                    cx,
+                                )
+                            });
+                        }
+                    })
+                    .on_model({
+                        let entity = cx.entity().downgrade();
+                        move |value, _, cx| {
+                            let (pid, adapter) = (model_pid.clone(), model_adapter.clone());
+                            let _ = entity.update(cx, |this, cx| {
+                                this.edit_harness(
+                                    &pid,
+                                    move |d, _| d.set_model(&adapter, &value),
+                                    cx,
+                                )
+                            });
+                        }
+                    });
+                policy_box = policy_box.child(picker);
             }
         }
 
@@ -449,7 +443,13 @@ impl ProjectsScreen {
                 )),
         );
         policy_box = policy_box.children(status.banners());
-        let unsupported = unsupported_models(&draft, &ready);
+        let unsupported = match &catalog {
+            Some(catalog) => {
+                let state = catalog.read(cx);
+                unsupported_models(&draft, &ready, state.harnesses(), state.runtimes())
+            }
+            None => Vec::new(),
+        };
         if !unsupported.is_empty() {
             policy_box = policy_box.child(Banner::error(format!(
                 "A saved model is no longer reported by {}. Choose a supported model above before saving; no model is substituted automatically.",

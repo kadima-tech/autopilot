@@ -10,8 +10,8 @@ use crate::screen::{self, section_head};
 use crate::shell::status_bar::{HarnessSegment, UsageSegment};
 use autopilot_shared::api::{ApiClient, Harness, UsageReport};
 use autopilot_shared::present::{self, now_seconds};
-use autopilot_shared::projects::new_task::usage_summary as allowance_summary;
-use autopilot_shared::usage::{self, HarnessHealth};
+use autopilot_shared::harness::usage_summary as allowance_summary;
+use autopilot_shared::usage::{self, ActiveHarness, HarnessHealth};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{
     hint_text, Banner, Button, ChoiceBuilder, Dialog, DotTone, EmptyNote, Segmented, StatusDot, Tag,
@@ -103,8 +103,7 @@ pub struct UsagePanel {
     project_id: Option<String>,
     project_name: Option<String>,
     harnesses: Vec<Harness>,
-    active_adapter: Option<String>,
-    active_model: Option<String>,
+    active: ActiveHarness,
     open: bool,
     period: UsagePeriod,
     session: Fetch,
@@ -120,8 +119,7 @@ impl UsagePanel {
             project_id: None,
             project_name: None,
             harnesses: Vec::new(),
-            active_adapter: None,
-            active_model: None,
+            active: ActiveHarness::default(),
             open: false,
             period: UsagePeriod::Session,
             session: Fetch::default(),
@@ -154,18 +152,16 @@ impl UsagePanel {
         project_id: Option<String>,
         project_name: Option<String>,
         harnesses: Vec<Harness>,
-        active_adapter: Option<String>,
-        active_model: Option<String>,
+        active: ActiveHarness,
         cx: &mut Context<Self>,
     ) {
         let project_changed = self.project_id != project_id;
         let harness_changed = harness_signature(&self.harnesses) != harness_signature(&harnesses);
-        let active_changed = self.active_adapter != active_adapter || self.active_model != active_model;
+        let active_changed = self.active != active;
         self.project_id = project_id;
         self.project_name = project_name;
         self.harnesses = harnesses;
-        self.active_adapter = active_adapter;
-        self.active_model = active_model;
+        self.active = active;
         if project_changed {
             self.session.report = None;
             self.detail.report = None;
@@ -305,21 +301,6 @@ impl UsagePanel {
         }
     }
 
-    /// The active harness's health for the status bar.
-    pub fn harness_segment(&self) -> HarnessSegment {
-        let status = usage::harness_status(
-            &self.harnesses,
-            self.active_adapter.as_deref(),
-            self.active_model.as_deref(),
-        );
-        HarnessSegment {
-            label: status.label,
-            model: status.model,
-            health: status.health,
-            detail: status.detail,
-        }
-    }
-
     fn project_label(&self) -> String {
         self.project_name
             .clone()
@@ -327,11 +308,7 @@ impl UsagePanel {
     }
 
     fn render_harness_section(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let status = usage::harness_status(
-            &self.harnesses,
-            self.active_adapter.as_deref(),
-            self.active_model.as_deref(),
-        );
+        let status = self.active.status(&self.harnesses);
         let (tone, health_color) = match status.health {
             HarnessHealth::Healthy => (DotTone::Live, theme().base.green),
             HarnessHealth::NeedsAttention => (DotTone::Warning, theme().base.amber),
@@ -790,6 +767,17 @@ impl Render for UsagePanel {
             dialog = dialog.footer(hint_text("Refreshing…"));
         }
         div().child(dialog).into_any_element()
+    }
+}
+
+/// The status bar's harness readout, labelled as every picker labels it.
+pub fn harness_segment(harnesses: &[Harness], active: &ActiveHarness) -> HarnessSegment {
+    let status = active.status(harnesses);
+    HarnessSegment {
+        label: status.label,
+        model: status.model,
+        health: status.health,
+        detail: status.detail,
     }
 }
 
