@@ -10,6 +10,7 @@ use crate::keymap::SendMode;
 use crate::source::{ChatSource, ChatViewModel, HarnessChoice};
 use crate::write::Outcome;
 use autopilot_shared::api::{idempotency_key, ApiClient, ApiResult};
+use autopilot_shared::attachments::Attachment;
 use autopilot_shared::chat::{ChatEntry, ChatRef, ChatTurnState, ChatView, ComposerSpec};
 use autopilot_shared::stream::StreamMessage;
 use gpui::{Context, EventEmitter, Task};
@@ -415,7 +416,13 @@ impl ChatSource for ApiChatSource {
         }
     }
 
-    fn send(&mut self, text: String, mode: SendMode, cx: &mut Context<Self>) -> Task<Outcome> {
+    fn send(
+        &mut self,
+        text: String,
+        _attachments: Vec<Attachment>,
+        mode: SendMode,
+        cx: &mut Context<Self>,
+    ) -> Task<Outcome> {
         let request = SendRequest {
             request_key: self.keys.for_text(&text, idempotency_key),
             text,

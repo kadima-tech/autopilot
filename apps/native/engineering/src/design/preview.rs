@@ -247,7 +247,7 @@ impl DesignScreen {
         crate::screen::fetch(
             &self.client,
             cx,
-            move |client| client.design_image(&source),
+            move |client| client.image_bytes(&source),
             move |this, result, _| {
                 let picture = match result {
                     Ok(bytes) => match image_kind(&bytes).and_then(image_format) {

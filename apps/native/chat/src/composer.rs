@@ -5,15 +5,35 @@
 use crate::keymap::{Phase, Rules, SendMode};
 use crate::source::HarnessChoice;
 use crate::write::WriteState;
+use autopilot_ui::attachments::{ATTACH_LABEL, DROP_HINT};
 use autopilot_ui::prelude::*;
-use autopilot_ui::theme::{color, text, theme};
+use autopilot_ui::text_input::Paste;
+use autopilot_ui::theme::{color, text, theme, translucent};
 use autopilot_ui::{Button, Segmented, TextInput};
-use gpui::{div, prelude::*, px, App, ClickEvent, Entity, SharedString, Window};
+use gpui::{
+    div, prelude::*, px, AnyElement, App, ClickEvent, Entity, ExternalPaths, SharedString, Window,
+};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 type Submit = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type Stop = Rc<dyn Fn(&mut Window, &mut App)>;
 type Pick = Rc<dyn Fn(String, &mut Window, &mut App)>;
+type DropFiles = Rc<dyn Fn(Vec<PathBuf>, &mut Window, &mut App)>;
+type TakePaste = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
+
+const DROP_GROUP: &str = "chat-composer-drop";
+
+/// The composer's images, where the spec takes them: the strip and refusal
+/// the chat renders, and what Attach, a drop and a paste do. `on_paste`
+/// returns whether the clipboard held images (and so took the paste).
+pub struct ComposerImages {
+    pub strip: Option<AnyElement>,
+    pub error: Option<AnyElement>,
+    pub on_pick: Stop,
+    pub on_drop: DropFiles,
+    pub on_paste: TakePaste,
+}
 
 pub const STOP_KEY: &str = "stop";
 
@@ -29,6 +49,7 @@ pub struct Composer {
     note: Option<SharedString>,
     locked: SharedString,
     harness: Option<(HarnessChoice, Pick)>,
+    images: Option<ComposerImages>,
     on_submit: Submit,
     on_stop: Stop,
 }
@@ -38,7 +59,7 @@ impl Composer {
         input: Entity<TextInput>,
         rules: Rules,
         write: &WriteState,
-        has_text: bool,
+        has_content: bool,
         on_submit: Submit,
         on_stop: Stop,
     ) -> Self {
@@ -48,7 +69,7 @@ impl Composer {
         Self {
             input,
             rules,
-            has_text,
+            has_text: has_content,
             pending: write.busy(),
             sending,
             stopping: write.is_pending(STOP_KEY),
@@ -56,6 +77,7 @@ impl Composer {
             note: write.note().map(|n| n.to_owned().into()),
             locked: SharedString::default(),
             harness: None,
+            images: None,
             on_submit,
             on_stop,
         }
@@ -64,6 +86,12 @@ impl Composer {
     /// What a locked chat says in place of the field.
     pub fn locked_text(mut self, text: impl Into<SharedString>) -> Self {
         self.locked = text.into();
+        self
+    }
+
+    /// Attach, drop and paste images, with the strip above the field.
+    pub fn images(mut self, images: Option<ComposerImages>) -> Self {
+        self.images = images;
         self
     }
 
@@ -121,10 +149,17 @@ impl RenderOnce for Composer {
         let submit = self.on_submit.clone();
         let submit_now = self.on_submit.clone();
         let stop = self.on_stop.clone();
+        let images = self.images.filter(|_| rules.phase != Phase::Locked);
+        let attach = images.as_ref().map(|images| {
+            let pick = images.on_pick.clone();
+            Button::new("chat-attach", ATTACH_LABEL)
+                .on_click(move |_: &ClickEvent, window, cx| pick(window, cx))
+        });
         let buttons = div()
             .flex_none()
             .flex()
             .gap(px(6.))
+            .children(attach)
             .when(rules.can_stop, |el| {
                 el.child(
                     Button::new("chat-stop", "Stop")
@@ -174,7 +209,54 @@ impl RenderOnce for Composer {
             .filter(|_| rules.phase != Phase::Locked)
             .map(|(choice, pick)| harness_row(choice, pick, self.pending));
 
+        let (strip, error, drop, paste) = match images {
+            Some(images) => (
+                images.strip,
+                images.error,
+                Some(images.on_drop),
+                Some(images.on_paste),
+            ),
+            None => (None, None, None, None),
+        };
+        let accepts_drop = drop.is_some();
+        let drop_hint = accepts_drop.then(|| {
+            div()
+                .invisible()
+                .text_color(color(base.faint))
+                .group_drag_over::<ExternalPaths>(DROP_GROUP, |style| style.visible())
+                .child(DROP_HINT)
+        });
+        let fields = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .p(px(3.))
+            .m(px(-3.))
+            .rounded(px(6.))
+            .border_1()
+            .border_dashed()
+            .border_color(gpui::transparent_black())
+            .when(accepts_drop, |el| {
+                el.group_drag_over::<ExternalPaths>(DROP_GROUP, move |style| {
+                    style
+                        .border_color(color(base.accent))
+                        .bg(translucent(theme().drop_target))
+                })
+            })
+            .children(strip)
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap(px(8.))
+                    .child(field)
+                    .child(buttons),
+            )
+            .children(error);
+
         div()
+            .id("chat-composer")
+            .group(DROP_GROUP)
             .flex_none()
             .flex()
             .flex_col()
@@ -184,15 +266,20 @@ impl RenderOnce for Composer {
             .border_t_1()
             .border_color(color(base.line))
             .bg(color(base.panel))
+            .when_some(drop, |el, drop| {
+                el.on_drop(move |paths: &ExternalPaths, window, cx| {
+                    drop(paths.paths().to_vec(), window, cx)
+                })
+            })
+            .when_some(paste, |el, paste| {
+                el.capture_action(move |_: &Paste, window, cx| {
+                    if paste(window, cx) {
+                        cx.stop_propagation();
+                    }
+                })
+            })
             .children(harness)
-            .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .gap(px(8.))
-                    .child(field)
-                    .child(buttons),
-            )
+            .child(fields)
             .when(status.is_some() || !hint.is_empty(), |el| {
                 el.child(
                     div()
@@ -202,7 +289,7 @@ impl RenderOnce for Composer {
                         .text_size(text::small())
                         .child(match status {
                             Some(status) => status.flex_1().min_w_0(),
-                            None => div().flex_1(),
+                            None => div().flex_1().children(drop_hint),
                         })
                         .when(!hint.is_empty(), |el| {
                             el.child(div().flex_none().text_color(color(base.faint)).child(hint))

@@ -9,6 +9,8 @@
 //!   `POST /api/bug-reports`, and the recent errors it attaches.
 //! - [`api`]: typed, lenient client for the Autopilot control-plane HTTP API.
 //! - [`attachments`]: image attachments' limits, wording and payload.
+//! - [`images`]: images on the control plane: attachment references, their
+//!   fetch, prompt mentions and the viewer's stepping.
 //! - [`capture`]: a rough note from anywhere: the `note.capture*` commands
 //!   and the prompt, toast and resolve wording.
 //! - [`chat`]: the unified chat model (`ChatSpec`, `ChatEntry`, `WidgetKind`)
@@ -37,6 +39,7 @@ pub mod capture;
 pub mod chat;
 mod de;
 pub mod design;
+pub mod images;
 pub mod markdown;
 pub mod memory;
 pub mod planning;

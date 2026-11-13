@@ -9,6 +9,7 @@
 use crate::clock::ActivityClock;
 use crate::write::WriteState;
 use autopilot_shared::chat::{ChatEntry, ChatEntryKind, ChatRole};
+use autopilot_shared::images::AttachmentRef;
 use autopilot_ui::markdown::LinkHandler;
 use gpui::{AnyElement, App, Entity, Window};
 use std::collections::{HashMap, HashSet};
@@ -41,6 +42,7 @@ pub fn entry_kind(entry: &ChatEntry) -> &str {
 
 type Decide = Rc<dyn Fn(&str, &str, &mut Window, &mut App)>;
 type KeyAction = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+pub type OpenImages = Rc<dyn Fn(Vec<AttachmentRef>, usize, &mut Window, &mut App)>;
 
 /// What a widget can ask its chat to do.
 #[derive(Clone)]
@@ -51,6 +53,8 @@ pub struct ChatActions {
     pub toggle: KeyAction,
     /// Focus the composer to answer this question.
     pub answer: KeyAction,
+    /// Open the image viewer on a gallery at an index.
+    pub open_images: OpenImages,
 }
 
 /// Everything a widget needs to render one entry.

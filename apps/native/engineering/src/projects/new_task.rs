@@ -6,23 +6,23 @@
 use super::{run_command, WriteStatus};
 use crate::screen;
 use autopilot_shared::api::{ApiClient, Harness, Project};
-use autopilot_shared::attachments::{admit, format_size, Attachment, Candidate};
 use autopilot_shared::projects::harness::{refresh_models_payload, ModelOption};
 use autopilot_shared::projects::new_task::{
     allowed_hint, created_workstream, NoteTone, Resolved, Risk, TaskDraft, AUTO, AUTO_HINT,
     GATE_HINT, NO_REPOSITORY, OBJECTIVE_PLACEHOLDER, SCRIPTED, SCRIPTED_HINT,
 };
+use autopilot_ui::attachments::{
+    clipboard_images, picker_options, read_files, DraftImages, ATTACH_LABEL,
+};
 use autopilot_ui::text_input::{Newline, Paste, Submit};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{hint_text, Banner, Button, Dialog, Field, InputEvent, Select, TextInput};
 use gpui::{
-    div, img, prelude::*, px, AnyElement, ClickEvent, ClipboardEntry, Context, Entity,
-    EventEmitter, ExternalPaths, Focusable, Image, ImageFormat, ObjectFit, PathPromptOptions,
-    Subscription, Window,
+    div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, EventEmitter, ExternalPaths,
+    Focusable, Subscription, Window,
 };
 use serde_json::json;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 pub enum NewTaskEvent {
     Close,
@@ -41,9 +41,7 @@ pub struct NewTaskDialog {
     draft: TaskDraft,
     title: Entity<TextInput>,
     objective: Entity<TextInput>,
-    images: Vec<Attachment>,
-    previews: Vec<Option<Arc<Image>>>,
-    image_error: Option<String>,
+    images: DraftImages,
     status: WriteStatus,
     refreshing: bool,
     refresh_error: Option<String>,
@@ -80,9 +78,7 @@ impl NewTaskDialog {
             harnesses,
             title,
             objective,
-            images: Vec::new(),
-            previews: Vec::new(),
-            image_error: None,
+            images: DraftImages::default(),
             status: WriteStatus::default(),
             refreshing: false,
             refresh_error: None,
@@ -119,7 +115,7 @@ impl NewTaskDialog {
             self.title.read(cx).text(),
             self.objective.read(cx).text(),
             self.draft.risk,
-            &self.images,
+            self.images.items(),
         );
         let project = resolved.project_id.clone();
         let payload = match payload {
@@ -195,12 +191,7 @@ impl NewTaskDialog {
     }
 
     fn pick_images(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some("Attach".into()),
-        });
+        let picked = cx.prompt_for_paths(picker_options());
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = picked.await {
                 let _ = this.update(cx, |this, cx| this.read_images(paths, cx));
@@ -213,73 +204,24 @@ impl NewTaskDialog {
         cx.spawn(async move |this, cx| {
             let read = cx
                 .background_executor()
-                .spawn(async move {
-                    paths
-                        .iter()
-                        .map(|path| {
-                            std::fs::read(path)
-                                .map(|bytes| Candidate::from_file(path, bytes))
-                                .map_err(|_| {
-                                    let name = path.file_name().unwrap_or_default();
-                                    format!("Could not read {}", name.to_string_lossy())
-                                })
-                        })
-                        .collect::<Vec<_>>()
-                })
+                .spawn(async move { read_files(paths) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                let mut candidates = Vec::new();
-                let mut failed = None;
-                for outcome in read {
-                    match outcome {
-                        Ok(candidate) => candidates.push(candidate),
-                        Err(error) => failed = Some(error),
-                    }
-                }
-                this.add_images(candidates, cx);
-                if failed.is_some() {
-                    this.image_error = failed;
-                }
+                this.images.add_read(read);
+                cx.notify();
             });
         })
         .detach();
     }
 
-    fn add_images(&mut self, candidates: Vec<Candidate>, cx: &mut Context<Self>) {
-        let (added, error) = admit(&self.images, candidates);
-        if let Some(error) = error {
-            self.image_error = error;
-        }
-        for image in added {
-            let preview = ImageFormat::from_mime_type(&image.mime_type)
-                .map(|format| Arc::new(Image::from_bytes(format, image.bytes.clone())));
-            self.previews.push(preview);
-            self.images.push(image);
-        }
-        cx.notify();
-    }
-
     fn paste_images(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(item) = cx.read_from_clipboard() else {
-            return;
-        };
-        let pasted: Vec<Candidate> = item
-            .entries()
-            .iter()
-            .filter_map(|entry| match entry {
-                ClipboardEntry::Image(image) => Some(Candidate {
-                    name: "pasted-image".to_owned(),
-                    mime_type: image.format.mime_type().to_owned(),
-                    bytes: image.bytes.clone(),
-                }),
-                _ => None,
-            })
-            .collect();
+        let pasted = clipboard_images(cx);
         if pasted.is_empty() {
             return;
         }
         cx.stop_propagation();
-        self.add_images(pasted, cx);
+        self.images.add(pasted);
+        cx.notify();
     }
 
     /// Enter in the objective is a newline, as in the web's textarea.
@@ -291,74 +233,14 @@ impl NewTaskDialog {
         window.dispatch_action(Box::new(Newline), cx);
     }
 
-    fn remove_image(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if ix < self.images.len() {
-            self.images.remove(ix);
-            self.previews.remove(ix);
-            self.image_error = None;
-            cx.notify();
-        }
-    }
-
     fn render_objective(&self, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
-        let strip = self.images.iter().enumerate().map(|(ix, image)| {
-            let thumb = div()
-                .flex_none()
-                .size(px(34.))
-                .rounded(px(4.))
-                .overflow_hidden()
-                .bg(color(base.bg))
-                .children(
-                    self.previews[ix]
-                        .clone()
-                        .map(|preview| img(preview).size(px(34.)).object_fit(ObjectFit::Cover)),
-                );
-            div()
-                .flex()
-                .items_center()
-                .gap(px(7.))
-                .pl(px(4.))
-                .pr(px(6.))
-                .py(px(4.))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(color(base.line))
-                .bg(color(base.panel_2))
-                .child(thumb)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .max_w(px(150.))
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(text::small())
-                                .child(image.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(10.))
-                                .text_color(color(base.faint))
-                                .child(format_size(image.size())),
-                        ),
-                )
-                .child(
-                    div()
-                        .id(("attachment-remove", ix))
-                        .px(px(4.))
-                        .rounded(px(4.))
-                        .cursor_pointer()
-                        .text_color(color(base.faint))
-                        .hover(move |el| el.bg(color(base.panel_3)).text_color(color(base.text)))
-                        .on_click(
-                            cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.remove_image(ix, cx)
-                            }),
-                        )
-                        .child("×"),
-                )
+        let entity = cx.entity().downgrade();
+        let strip = self.images.strip("attachment-remove", move |ix, _, cx| {
+            let _ = entity.update(cx, |this, cx| {
+                this.images.remove(ix);
+                cx.notify();
+            });
         });
         div()
             .id("task-objective")
@@ -393,21 +275,14 @@ impl NewTaskDialog {
                             .child("OBJECTIVE"),
                     )
                     .child(
-                        Button::new("task-attach", "Attach image").on_click(
+                        Button::new("task-attach", ATTACH_LABEL).on_click(
                             cx.listener(|this, _: &ClickEvent, _, cx| this.pick_images(cx)),
                         ),
                     ),
             )
             .child(self.objective.clone())
-            .when(!self.images.is_empty(), |el| {
-                el.child(div().flex().flex_wrap().gap(px(6.)).children(strip))
-            })
-            .children(self.image_error.clone().map(|error| {
-                div()
-                    .text_size(text::small())
-                    .text_color(color(base.red))
-                    .child(error)
-            }))
+            .children(strip)
+            .children(self.images.error_line())
             .into_any_element()
     }
 

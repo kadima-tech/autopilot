@@ -8,6 +8,7 @@
 
 use crate::keymap::SendMode;
 use crate::write::Outcome;
+use autopilot_shared::attachments::Attachment;
 use autopilot_shared::chat::{ChatEntry, ChatSpec, ChatTurnState, ComposerSpec};
 use gpui::{Context, Task};
 use std::collections::HashSet;
@@ -93,7 +94,15 @@ pub trait ChatSource: Sized + 'static {
     /// Use `adapter` (`""` for the default) for the next turn.
     fn pick_harness(&mut self, _adapter: String, _cx: &mut Context<Self>) {}
 
-    fn send(&mut self, text: String, mode: SendMode, cx: &mut Context<Self>) -> Task<Outcome>;
+    /// Send the draft. `attachments` is empty unless the composer spec
+    /// allows images; a surface that takes none ignores it.
+    fn send(
+        &mut self,
+        text: String,
+        attachments: Vec<Attachment>,
+        mode: SendMode,
+        cx: &mut Context<Self>,
+    ) -> Task<Outcome>;
 
     /// Stop the running turn, where the spec has a Stop control.
     fn stop(&mut self, _cx: &mut Context<Self>) -> Option<Task<Outcome>> {

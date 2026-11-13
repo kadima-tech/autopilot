@@ -1,6 +1,6 @@
 //! The engineering chat's own widgets, registered on top of the chat
-//! module's built-ins: tool calls, progress, commits, tests, images, pull
-//! requests and attention items.
+//! module's built-ins: tool calls, progress, commits, tests, pull requests
+//! and attention items.
 
 use crate::chat_source::{ATTENTION, RETRY};
 use autopilot_chat::widgets::{builtins, detail, tone_line, AttentionCard, DiffSummary};
@@ -25,7 +25,6 @@ pub fn engineering() -> WidgetRegistry {
         .with(RunProgress)
         .with(GitCommit)
         .with(TestResult)
-        .with(Image)
         .with(Change)
 }
 
@@ -122,20 +121,6 @@ impl ChatWidget for TestResult {
         };
         tone_line(tone)
             .child(format!("{name} {status}"))
-            .into_any_element()
-    }
-}
-
-struct Image;
-
-impl ChatWidget for Image {
-    fn kind(&self) -> &'static str {
-        "image"
-    }
-
-    fn render(&self, _: &ChatEntry, _: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
-        tone_line(Tone::Faint)
-            .child("Published an image (open in web to view)")
             .into_any_element()
     }
 }

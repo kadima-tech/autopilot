@@ -1,11 +1,14 @@
 //! How a turn ended: completed (with its summary when no answer was
-//! streamed), failed, stalled or cancelled.
+//! streamed, and the screenshots the run published), failed, stalled or
+//! cancelled.
 
+use super::images::gallery;
 use super::{detail, tone_line};
 use crate::registry::{ChatWidget, WidgetCx};
 use autopilot_shared::chat::ChatEntry;
+use autopilot_shared::images::image_outputs;
 use autopilot_shared::present::{summary_line, Tone};
-use gpui::{prelude::*, AnyElement, App, Window};
+use gpui::{div, prelude::*, AnyElement, App, Window};
 
 pub struct RunStatus;
 
@@ -14,7 +17,13 @@ impl ChatWidget for RunStatus {
         "run.status"
     }
 
-    fn render(&self, entry: &ChatEntry, _: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
+    fn render(
+        &self,
+        entry: &ChatEntry,
+        ctx: &WidgetCx,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
         let data = entry.widget.clone().unwrap_or_default();
         let payload = |key: &str| {
             data.data
@@ -35,11 +44,31 @@ impl ChatWidget for RunStatus {
         let row = match data.text("status").as_str() {
             "completed" => {
                 let summary = payload("summary");
-                tone_line(Tone::Green)
+                let shots = image_outputs(data.data.get("payload").and_then(|p| p.get("images")));
+                let line = tone_line(Tone::Green)
                     .child("Run completed")
                     .when(!data.flag("hasAnswer") && !summary.is_empty(), |el| {
                         el.child(detail(summary_line(&summary)))
                     })
+                    .when(!shots.is_empty(), |el| {
+                        el.child(detail(format!(
+                            "{} screenshot{}",
+                            shots.len(),
+                            if shots.len() == 1 { "" } else { "s" }
+                        )))
+                    });
+                if shots.is_empty() {
+                    line
+                } else {
+                    return div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(line)
+                        .child(gallery(&entry.key, &shots, false, ctx, cx))
+                        .into_any_element();
+                }
             }
             "failed" => tone_line(Tone::Red).child(match data.text("error") {
                 error if error.is_empty() => "Run failed".to_owned(),

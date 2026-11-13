@@ -76,6 +76,12 @@ pub struct Theme {
     pub hover_border: u32,
     /// `.overlay`: the backdrop behind a dialog, as RGBA (see [`translucent`]).
     pub backdrop: u32,
+    /// `.chat-composer.drop-active`: the fill while images are dragged over, RGBA.
+    pub drop_target: u32,
+    /// `.image-preview-overlay`: the image viewer's darker backdrop, RGBA.
+    pub image_backdrop: u32,
+    /// `.image-preview-stage`: the well behind a full image.
+    pub image_stage: u32,
 }
 
 pub const DARK_THEME: Theme = Theme {
@@ -135,6 +141,9 @@ pub const DARK_THEME: Theme = Theme {
     },
     hover_border: 0x3a404b,
     backdrop: 0x0506089e,
+    drop_target: 0x6b96f50f,
+    image_backdrop: 0x030406d6,
+    image_stage: 0x08090b,
 };
 
 /// The active theme. There is one (dark), as on the web.

@@ -1,9 +1,11 @@
 //! Text entries: the user's prompt, the agent's answer, system lines and
 //! reasoning.
 
+use super::images::{attachment_row, mention_chip};
 use super::tone_line;
 use crate::registry::{kinds, ChatWidget, WidgetCx};
 use autopilot_shared::chat::{latest_thinking_line, ChatEntry};
+use autopilot_shared::images::{attachment_refs, prompt_layout, Inline, PromptBlock};
 use autopilot_shared::present::Tone;
 use autopilot_ui::markdown;
 use autopilot_ui::theme::{color, text, theme};
@@ -13,7 +15,8 @@ fn markdown_id(entry: &ChatEntry) -> String {
     format!("md-{}", entry.key)
 }
 
-/// The user's message (or the opening objective) in a panel, as Markdown.
+/// The user's message (or the opening objective) in a panel, as Markdown,
+/// with its images: mentioned ones inline as chips, the rest as thumbnails.
 pub struct Prompt;
 
 impl ChatWidget for Prompt {
@@ -21,9 +24,52 @@ impl ChatWidget for Prompt {
         kinds::PROMPT
     }
 
-    fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
+    fn render(
+        &self,
+        entry: &ChatEntry,
+        ctx: &WidgetCx,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
         let base = theme().base;
-        let attachments = entry.attachments.len();
+        let images = attachment_refs(&entry.attachments);
+        let layout = prompt_layout(entry.text(), &images);
+        let id = markdown_id(entry);
+        let mut blocks: Vec<AnyElement> = Vec::new();
+        for (block_ix, block) in layout.blocks.iter().enumerate() {
+            match block {
+                PromptBlock::Markdown(text) => blocks.extend(markdown::render(
+                    text,
+                    &format!("{id}-{block_ix}"),
+                    ctx.links,
+                )),
+                PromptBlock::Inline(parts) => {
+                    let mut row = Vec::new();
+                    for (part_ix, part) in parts.iter().enumerate() {
+                        let part_id = format!("{id}-{block_ix}-{part_ix}");
+                        match part {
+                            Inline::Text(text) => {
+                                row.extend(markdown::render(text, &part_id, ctx.links))
+                            }
+                            Inline::Mention { name, image } => {
+                                row.push(mention_chip(&part_id, name, *image, &images, ctx, cx))
+                            }
+                        }
+                    }
+                    blocks.push(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_x(px(4.))
+                            .gap_y(px(2.))
+                            .children(row)
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
+        let row = attachment_row(&entry.key, &images, &layout.rest, ctx, cx);
         div()
             .flex_1()
             .min_w_0()
@@ -37,22 +83,8 @@ impl ChatWidget for Prompt {
             .flex_col()
             .gap(px(6.))
             .line_height(px(19.))
-            .children(markdown::render(
-                entry.text(),
-                &markdown_id(entry),
-                ctx.links,
-            ))
-            .when(attachments > 0, |el| {
-                el.child(
-                    div()
-                        .text_size(text::small())
-                        .text_color(color(base.faint))
-                        .child(format!(
-                            "{attachments} attachment{} · open in web to view",
-                            if attachments == 1 { "" } else { "s" }
-                        )),
-                )
-            })
+            .children(blocks)
+            .children(row)
             .into_any_element()
     }
 }

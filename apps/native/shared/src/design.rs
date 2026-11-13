@@ -5,7 +5,7 @@
 //! The transcript is `/api/chat/design/:reviewId`, already projected by the
 //! server.
 
-use crate::api::{encode, ApiClient, ApiError, ApiResult};
+use crate::api::{encode, ApiClient, ApiResult};
 use crate::chat::{
     ChatEntry, ChatEntryKind, ChatRole, ChatWidgetData, ComposerPlaceholder, ComposerSpec,
     WidgetKind,
@@ -1189,35 +1189,6 @@ impl ApiClient {
         }
         self.get_json::<Body>(&format!("/api/design/reviews/{}", encode(id)))
             .map(|body| body.review)
-    }
-
-    /// An image artifact's bytes, capped at 32 MB.
-    pub fn design_image(&self, source: &preview::ImageSource) -> ApiResult<Vec<u8>> {
-        use std::io::Read;
-        let agent = ureq::AgentBuilder::new()
-            .timeout(std::time::Duration::from_secs(30))
-            .build();
-        let request = match source {
-            preview::ImageSource::Api(path) => self.request_on(&agent, "GET", path),
-            preview::ImageSource::Remote(url) => agent.get(url),
-        };
-        let response = request.call().map_err(|error| match error {
-            ureq::Error::Status(401, _) => ApiError::Unauthorized {
-                token_sent: self.has_token(),
-            },
-            ureq::Error::Status(status, _) => ApiError::Status {
-                status,
-                message: "The image could not be loaded.".to_owned(),
-            },
-            other => ApiError::Unreachable(other.to_string()),
-        })?;
-        let mut bytes = Vec::new();
-        response
-            .into_reader()
-            .take(32 * 1024 * 1024)
-            .read_to_end(&mut bytes)
-            .map_err(|error| ApiError::Decode(error.to_string()))?;
-        Ok(bytes)
     }
 }
 

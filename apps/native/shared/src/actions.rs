@@ -391,8 +391,17 @@ impl Command {
         )
     }
 
-    pub fn message(workstream_id: &str, text: &str, interrupt: bool) -> Self {
-        let mut payload = json!({ "workstreamId": workstream_id, "text": text, "attachments": [] });
+    pub fn message(
+        workstream_id: &str,
+        text: &str,
+        interrupt: bool,
+        attachments: &[crate::attachments::Attachment],
+    ) -> Self {
+        let mut payload = json!({
+            "workstreamId": workstream_id,
+            "text": text,
+            "attachments": crate::attachments::payload(attachments),
+        });
         if interrupt {
             payload["interrupt"] = Value::Bool(true);
         }
@@ -710,12 +719,24 @@ mod tests {
     #[test]
     fn message_payload_matches_the_web_composer() {
         assert_eq!(
-            Command::message("ws_1", "hi", false).payload,
+            Command::message("ws_1", "hi", false, &[]).payload,
             json!({ "workstreamId": "ws_1", "text": "hi", "attachments": [] })
         );
         assert_eq!(
-            Command::message("ws_1", "hi", true).payload["interrupt"],
+            Command::message("ws_1", "hi", true, &[]).payload["interrupt"],
             json!(true)
+        );
+        let shot = crate::attachments::Attachment {
+            name: "shot.png".into(),
+            mime_type: "image/png".into(),
+            bytes: b"foo".to_vec(),
+        };
+        assert_eq!(
+            Command::message("ws_1", "", false, &[shot]).payload,
+            json!({
+                "workstreamId": "ws_1", "text": "",
+                "attachments": [{ "name": "shot.png", "mimeType": "image/png", "data": "Zm9v" }],
+            })
         );
         assert_eq!(Command::archive("ws_1", false).kind, "workstream.unarchive");
     }

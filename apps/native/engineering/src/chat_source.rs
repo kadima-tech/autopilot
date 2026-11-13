@@ -5,6 +5,7 @@ use autopilot_chat::widgets::{APPROVE, DENY};
 use autopilot_chat::{ChatSource, ChatViewModel, Outcome, SendMode};
 use autopilot_shared::actions::{self, Command};
 use autopilot_shared::api::{ApiClient, ApiResult, EventPage, StoredEvent, Workstream};
+use autopilot_shared::attachments::Attachment;
 use autopilot_shared::chat::{
     workstream_composer, workstream_entries, ChatEntry, ChatEntryKind, ChatRole, ChatTurnState,
     ChatWidgetData, ComposerSpec, WidgetKind,
@@ -230,9 +231,15 @@ impl ChatSource for WorkstreamChatSource {
         &self.composer
     }
 
-    fn send(&mut self, text: String, mode: SendMode, cx: &mut Context<Self>) -> Task<Outcome> {
+    fn send(
+        &mut self,
+        text: String,
+        attachments: Vec<Attachment>,
+        mode: SendMode,
+        cx: &mut Context<Self>,
+    ) -> Task<Outcome> {
         let ws = self.chat.workstream().clone();
-        let command = Command::message(&ws.id, &text, mode.interrupts());
+        let command = Command::message(&ws.id, &text, mode.interrupts(), &attachments);
         self.command(command, cx, move |response| {
             let noun = actions::change_noun(ws.pr_provider.as_deref());
             actions::success_note(

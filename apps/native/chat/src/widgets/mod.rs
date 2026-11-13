@@ -6,6 +6,7 @@ mod activity;
 mod approval;
 mod card;
 mod diff;
+pub mod images;
 mod message;
 mod run_status;
 
@@ -13,6 +14,7 @@ pub use activity::Activity;
 pub use approval::{Approval, APPROVE, DENY};
 pub use card::AttentionCard;
 pub use diff::DiffSummary;
+pub use images::Image;
 pub use message::{Answer, Line, Prompt, Thinking};
 pub use run_status::RunStatus;
 
@@ -33,6 +35,7 @@ pub fn builtins() -> WidgetRegistry {
         .with(Activity)
         .with(Approval)
         .with(RunStatus)
+        .with(Image)
         .with(DiffSummary::diff())
 }
 

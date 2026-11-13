@@ -259,6 +259,7 @@ impl EngineeringView {
         };
 
         let client = ApiClient::new(options.api).with_token(options.token);
+        autopilot_ui::images::init(client.clone(), cx);
         let capture = {
             let (client, focus) = (client.clone(), focus.clone());
             cx.new(|cx| CaptureCenter::new(client, focus, window, cx))

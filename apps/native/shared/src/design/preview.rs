@@ -133,42 +133,7 @@ impl Proposal {
     }
 }
 
-/// Where an image artifact's bytes come from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ImageSource {
-    /// A path on the control plane (`/api/attachments/…`), read with the
-    /// client's token.
-    Api(String),
-    /// An absolute URL, read without credentials.
-    Remote(String),
-}
-
-pub fn image_source(url: &str) -> Option<ImageSource> {
-    let url = url.trim();
-    if url.starts_with('/') && !url.starts_with("//") {
-        Some(ImageSource::Api(url.to_owned()))
-    } else if url.starts_with("https://") || url.starts_with("http://") {
-        Some(ImageSource::Remote(url.to_owned()))
-    } else {
-        None
-    }
-}
-
-/// The image type of `bytes`, by signature.
-pub fn image_kind(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some("png")
-    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-        Some("jpeg")
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        Some("gif")
-    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        Some("webp")
-    } else {
-        let head = String::from_utf8_lossy(&bytes[..bytes.len().min(512)]);
-        head.contains("<svg").then_some("svg")
-    }
-}
+pub use crate::images::{image_kind, image_source, ImageSource};
 
 /// What a navigation inside a preview does. The preview is a document the
 /// agent wrote, so it never navigates away: an activated web link opens in

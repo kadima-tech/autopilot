@@ -15,11 +15,15 @@
 //!   [`StageBadge`], [`mono`], [`Banner`], [`EmptyNote`], [`Panel`],
 //!   [`markdown`], and [`web_preview`] (live HTML, on macOS).
 //! - Layout: [`Dialog`] (a modal over the window) and [`Field`].
+//! - Images: [`attachments`] (a draft's images and their strip), [`images`]
+//!   (`/api/attachments/:id` read once per id, thumbnails) and
+//!   [`ImageViewer`] (the full image over the window).
 //! - [`harness`]: window capture and synthetic input for end-to-end checks.
 //!
 //! Call [`init`] once at startup to register key bindings, and
 //! `use autopilot_ui::prelude::*` for the builder traits.
 
+pub mod attachments;
 pub mod badge;
 pub mod banner;
 pub mod button;
@@ -31,6 +35,8 @@ pub mod empty_note;
 pub mod events;
 pub mod form;
 pub mod harness;
+pub mod image_viewer;
+pub mod images;
 mod tooltip;
 pub use tooltip::tooltip;
 pub mod list;
@@ -52,6 +58,7 @@ pub use collapsible::Collapsible;
 pub use dialog::Dialog;
 pub use empty_note::EmptyNote;
 pub use form::{hint_text, section_title, Checkbox, Field};
+pub use image_viewer::ImageViewer;
 pub use list::SelectableList;
 pub use panel::{Panel, Surface};
 pub use search::{Palette, PaletteRow, SearchField};
@@ -69,4 +76,5 @@ pub mod prelude {
 pub fn init(cx: &mut gpui::App) {
     cx.bind_keys(text_input::bindings());
     cx.bind_keys(list::bindings(list::CONTEXT));
+    cx.bind_keys(image_viewer::bindings());
 }

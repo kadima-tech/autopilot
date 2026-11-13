@@ -126,10 +126,28 @@ impl Rules {
     }
 }
 
+/// The web's `hasContent`: text, or images where the spec takes them.
+pub fn has_content(draft: &str, spec: &ComposerSpec, images: usize) -> bool {
+    !draft.trim().is_empty() || (spec.attachments && images > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use autopilot_shared::chat::workstream_composer;
+
+    #[test]
+    fn images_alone_are_content_only_where_the_spec_takes_them() {
+        let workstream = workstream_composer();
+        assert!(has_content("", &workstream, 1));
+        assert!(has_content(" hi ", &workstream, 0));
+        assert!(!has_content("  ", &workstream, 0));
+        let text_only = ComposerSpec {
+            attachments: false,
+            ..workstream
+        };
+        assert!(!has_content("", &text_only, 2));
+    }
 
     fn planning() -> ComposerSpec {
         ComposerSpec {

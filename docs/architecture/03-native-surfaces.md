@@ -107,7 +107,7 @@ data and decides what to show; it does not style primitives itself.
 |---|---|
 | `chat` | The unified chat model, mirrored from `packages/contracts/src/chat.ts` with its field names: `ChatSpec`, `ComposerSpec`, `ChatEntry`, `ChatActivity`, `ChatView`, `WidgetKind` (unknown kinds kept as `Other`). Plus the projection core and `workstream_entries`, a port of `chatEntriesFromWorkstreamEvents`, and `workstream_composer` (the web's `WORKSTREAM_COMPOSER`) |
 | `planning` | `/api/projects/:id/planning` (conversations, breakouts, autonomy, plan), `/api/planning/conversations/:id` (events and actions for History), `/api/projects/:id/notes`, creating a PM conversation, and the web's planning writes (`messages` with a request key and optional harness, `stop`, `actions/:id`, `refinements/:id/decisions`, `breakouts`, `PUT …/planning/settings` via `autonomy_settings`); the web's planning/breakout composer specs; `PlanningTab`; the active-work filter (`active_work`); the card targets (`PlanningTarget`), `open_decisions`, card wording (`action_title`, `apply_label`, `outcome_title`) and `history_entry` (a port of `planningHistoryEntry`); `planning::board`, the board's filters and scopes (`filterProjectTasks`, `taskAssignedTo`, `isTaskReadyToPickUp`), counts and wording, `assignee_initials`, and its moves (`reorderProjectTaskIds`, drop position and trigger, the `projectTask.reorder` / `.assign` / `.ignore` payloads) |
-| `design` | `/api/project-tasks` and `/api/design/reviews/:id` (versions with their artifacts, options, grounding, current state, gates, pinned spec); the design list's grouping and row wording (`design_tasks`, `design_groups`, `row_meta`, ports of `DesignWorkspace`); the planning board's columns and card wording (`board_columns`, `source_label`, `progress_label`, `stats_label`, ports of `ProjectTaskBoard`); `DesignTab`; `visual_options` (a port of the canvas's `visualOptions`), `pick_command` (`design.design.pick`), `reference_draft`, the grounding tag and warning; the review's `next_step` and its `/api/commands` call (`step_command`), `message_payload` and `design_composer`; `design::preview`: the viewer's `Proposal` (a port of `DesignProposal` with `from_option` / `from_version` and the format labels and hints), `preview_document` (the web's content security policy in front of the agent's HTML), the preview navigation policy, image artifact sources (`design_image` reads `/api/attachments/…` with the token) and gallery stepping |
+| `design` | `/api/project-tasks` and `/api/design/reviews/:id` (versions with their artifacts, options, grounding, current state, gates, pinned spec); the design list's grouping and row wording (`design_tasks`, `design_groups`, `row_meta`, ports of `DesignWorkspace`); the planning board's columns and card wording (`board_columns`, `source_label`, `progress_label`, `stats_label`, ports of `ProjectTaskBoard`); `DesignTab`; `visual_options` (a port of the canvas's `visualOptions`), `pick_command` (`design.design.pick`), `reference_draft`, the grounding tag and warning; the review's `next_step` and its `/api/commands` call (`step_command`), `message_payload` and `design_composer`; `design::preview`: the viewer's `Proposal` (a port of `DesignProposal` with `from_option` / `from_version` and the format labels and hints), `preview_document` (the web's content security policy in front of the agent's HTML), the preview navigation policy, image artifact sources (`images::image_bytes` reads `/api/attachments/…` with the token) and gallery stepping |
 | `api` | Typed, lenient client for `/api/chat/:surface/:id` (`chat_view`, entries already projected by the server), `/api/snapshot` (projects, workstreams, runtimes), `/api/workstreams[/:id]`, `/api/workstreams/:id/events`, `/api/workstreams/:id/diff`, `/api/runs/:id/diff`, `/api/runtimes`, `/api/harnesses` (with imported profiles) and `/api/providers`. `Project` carries the full `ProjectView` (stage, description, repositories with remote and default branch, counts, configuration, integrations, activity). Types mirror `packages/contracts`, but only the rendered fields. Malformed rows are dropped, not fatal |
 | `stream` | The `/api/stream` SSE feed the web store uses: replay from cursor, `snapshot` / `workstream` / `event` messages, `note-capture` (one capture) and `note-captures` (re-read the list), and the `planning`, `design` and `chat` refetch hints, reconnect with backoff from the last seq |
 | `projects` | The Projects screen's rules: `Stage` (order, labels, hints), the portfolio summary, search haystack, stage filter and grouping (`Portfolio`, `filter_portfolio`, `stage_groups`, `card_activity`, ports of `ProjectsOverview.tsx`); the project page's tabs, rows and integration pills (`DetailTab`, `project_tasks`, `project_workstreams`, `linear_status`, `github_status`); `harness`: `projectHarnessPolicy`, `normalizeHarnessModel`, `modelSupport`, the instance cards and the draft/toggle/save rules of `ProjectDetail.tsx`; `form`: the dialog's validation and `project.create` / `project.update` / `project.addRepository` / `removeRepository` / `assignRepository` payloads and the `project.reorder` order (`step` for ⌥←/→, `drop_on` for a dragged card, a port of `ProjectTabs.dropOn`); `mcp`: the Agents tab's clients, grants and call rows, scope toggling, the web panel's sentences and the `/api/mcp/*` requests (`McpAccessPanel.tsx`); `conductor`: the Conductor catalog, default / Active only / Select all selections, search and organisation grouping, and the `project.importConductor` / `project.syncConductor` payloads and result sentences (`ImportProjectsDialog.tsx`); `integrations`: the Linear and GitHub Issues form drafts and their `project.integration.save` / `sync` / `delete` payloads, `projectTaskDelivery` (`task_delivery`), the sync and last-synced lines and the GitHub account wording; `github`: the OAuth device flow (`DeviceFlow`, `OAuthPoll`, the `Reconnect` state machine with the web's messages, `poll_delay` of at least 5 s), the repository list and its search, and the `/api/integrations/github/oauth/status` and `/api/projects/:id/integrations/github/{repositories,oauth/start,oauth/:flowId/poll}` calls; `new_task`: the New task dialog's defaults, per project+harness model and account memory, harness options, model picker options and status lines, `usageSummary` and the `task.create` payload (`NewTaskDialog.tsx`), and the model picker as free functions (`picker_options`, `picker_notes`, `picker_refresh_label`) for any adapter; `instances`: `harnessInstanceOptions`, `harnessInstanceKey` and `harnessInstanceLabel` (`packages/contracts/src/harness-instances.ts`) with `projectAllowsHarness` / `projectHarnessAccount`; `fork`: "Continue in new workstream" (`DetailPane.tsx`): when it is offered, the stopped banner, the wording, the instance choice (`ForkDraft`, `ForkChoice`), the model reset and block, and the `workstream.forkTranscript` payload; `new_design`: the New design dialog's wording, starting project, screens list, the `projectTask.create` payload with Needs design and finding the design ticket it made (`created_design`, `NewDesignDialog.tsx`) |
@@ -115,6 +115,7 @@ data and decides what to show; it does not style primitives itself.
 | `bug_report` | The bug report's context (a port of `buildBugReportContext` and `bugReportRoute`, shell `native`), wording, `GET /api/version`, the `POST /api/bug-reports` body and result, `format_bytes`, and the recent-error log that `ApiClient` feeds |
 | `capture` | A rough note from anywhere: `NoteCaptureView` (status, routing, candidates), `GET /api/note-captures`, the `note.capture` / `note.capture.resolve` / `note.capture.retry` / `note.capture.ack` payloads, `MAX_BODY`, `upsert` (newest 30), and the web's wording from `lib/noteCapture.ts` (`destination`, `notice`, `prompt`, `routing_label`, `unresolved`) |
 | `attachments` | Image attachments before a command is sent: `MAX_ATTACHMENT*`, the accepted types, the web's refusal sentences (`useAttachments`), `formatSize` and the `{name, mimeType, data}` base64 payload |
+| `images` | Images already on the control plane: `AttachmentRef` / `ImageOutput` read from entries (`attachment_refs`, `image_outputs`, a port of `parseImageOutputs`), `attachment_path` (`attachmentUrl`), `ApiClient::image_bytes` / `attachment` (with the token, 32 MB cap), `parse_mentions` / `attachment_for_mention` (the contracts' `@⟦name⟧(attachment:id)` helpers), `prompt_layout` (`UserMessage`: mention chips inline outside code fences, the rest in the thumbnail row), the viewer's wrap-around `next_index` / `previous_index` (`ImagePreview`), and `image_dimensions` / `fit_within` for thumbnail sizes |
 | `surface` | `Screen`, `Route` and its web deep link, the `--state` file (`ViewState`), and the `--control` line protocol |
 | `theme` | The `:root` tokens and `.pill.<status>` colours. A test parses `apps/web/src/styles.css` and fails on drift |
 | `present` | Status labels, relative and local time, unified-diff parsing, the sidebar's status groups and row subtitles (`sidebar_groups`, `SidebarRow::sub`, ports of `Sidebar.tsx`), the project-tab filter (`filter_projects`, `project_filter`, `ProjectScope`, ports of `store.ts`), the Runtimes / Harnesses rows (`harness_rows`, `login_command`, `runtime_detail`, `runtimes_online`) and `palette`: the command palette's items, filter (trimmed, case-insensitive substring, twelve rows) and active row (`palette_items`, `filter_palette`, `step_active`, a port of `CommandPalette.tsx`) |
@@ -149,6 +150,9 @@ take every colour from `theme`. No colour literal lives outside `theme.rs`.
 | `chip` | `Chip` (stage filters, summary figures, repository chips; dot, figure, count, active, dashed) and `StageBadge` (a project stage in `Theme::stage` colours) |
 | `select` | `Select`: a dropdown whose chosen value is controlled and whose open state lives in the element |
 | `form` | `Field` (label, control, hint), `Checkbox`, `hint_text`, `section_title` |
+| `attachments` | `DraftImages` (a draft's images with their thumbnails, `add` / `add_read` / `remove` / `clear`, the chip `strip` and `error_line`), `read_files` (run off the UI thread), `clipboard_images` and the picker options; the chat composer and the New task dialog share it |
+| `images` | `init(client)` installs one store for the app that reads `/api/attachments/:id` off the UI thread and keeps up to 120 finished images by id, so a re-render never fetches again; `attachment(id)` returns `Picture::{Loading, Ready, Failed}`; `picture_element` and `thumbnail` draw it scaled down, with a placeholder while loading or on failure |
+| `image_viewer` | `ImageViewer`: the web's `ImagePreview` over the window (deferred, calls `web_preview::cover()`), ← / → wrap, Escape / ✕ / backdrop close; the owner keeps the index and a focus handle and restores focus on close |
 | `dialog` | `Dialog`: a modal over the window (title and close, scrolling body, footer; `.wide()` or `.width(px)`). Not deferred, because GPUI cannot nest deferred draws and a `Select` inside defers its menu; render it last in the screen |
 | `harness` | Window capture to PNG and replay of `test-input` messages, for any native window |
 
@@ -167,7 +171,8 @@ things; the chat owns everything else:
 - **A source.** `ChatSource` is implemented on an entity that owns the data
   and the writes: `view() -> &ChatViewModel` (entries, pinned entries, turn,
   locked, has_older, loading, error, open decisions), `composer() ->
-  &ComposerSpec`, optional `spec() -> &ChatSpec`, `send(text, SendMode)`,
+  &ComposerSpec`, optional `spec() -> &ChatSpec`, `send(text, attachments,
+  SendMode)` (attachments are empty unless the composer spec takes them),
   optional `stop()`, `decide(target, decision)` and `load_older()`. Writes
   return `Task<Outcome>` (`Result<Option<note>, error>`). The harnesses a chat
   may use, its tools and its system prompt are server-side; a source carries
@@ -178,9 +183,9 @@ things; the chat owns everything else:
   without a widget gets the fallback (its event type, faint mono), so a new
   kind never vanishes. `widgets::builtins()` covers prompt, answer, line,
   thinking, activity group (collapsible, nested entries rendered through the
-  registry), approval (Approve / Deny through `decide`), run status and diff
-  summary; a feature adds its own (engineering: tool call, progress, commit,
-  test, image, pull request, attention).
+  registry), approval (Approve / Deny through `decide`), run status (with a
+  completed run's screenshots), image and diff summary; a feature adds its own
+  (engineering: tool call, progress, commit, test, pull request, attention).
 - **A view.** `ChatView<S>` composes the timeline (local clocks, Load older,
   stick-to-bottom), the pinned items (attention cards, actionable only there)
   and the `Composer`, and tracks the one write in flight (`WriteState`).
@@ -197,6 +202,23 @@ where `spec.interrupt` allows; Stop shows where `spec.stop` does. The hint is
 the web's (`↵ send · ⇧↵ new line`, `↵ queue · ⇧↵ new line · ⌘↵ send now`).
 One write runs at a time; the draft clears only after the server accepts it;
 a refusal shows the server's wording, a success the server's confirmation.
+
+Where `ComposerSpec.attachments` is set (the workstream chat), the composer
+takes images as the web's `ChatComposer` does: "Attach image" opens
+`prompt_for_paths`, files dropped on the composer (`ExternalPaths`) attach,
+with the drop outline and "Drop images to attach" while they hover, and a ⌘V
+whose clipboard holds images attaches them (a capture-phase `Paste` handler
+on the composer, so the field never sees it). The chips, limits and refusal
+sentences are `autopilot_ui::attachments`. Images alone are sendable; the
+strip clears with the draft once the server accepts the message.
+
+Images render through `autopilot_ui::images` and open `ImageViewer`, which
+`ChatView` owns (`ChatActions::open_images`): the user message (the `prompt`
+widget) lays out with `images::prompt_layout`, so `@⟦name⟧` mentions are
+inline chips and the remaining attachments a thumbnail row; the `image`
+widget (a built-in) shows the agent's published image and caption; and the
+completed `run.status` adds "N screenshots" and the run's gallery
+(`payload.images`).
 
 Engineering's source is `WorkstreamChatSource` (`engineering/src/chat_source.rs`):
 the transcript is `workstream_entries` over `/api/workstreams/:id/events` plus
@@ -310,13 +332,18 @@ for a remote workbench origin) is described in `apps/tauri/README.md`.
 - Live updates over SSE. The footer shows connection state and the API
   origin.
 
+- **Images.** The composer attaches images (Attach image, drop, paste) and
+  `workstream.message` carries them as `attachments` (`ImageAttachmentInput`,
+  bare base64). Prompts show their images (mention chips inline, the rest as
+  thumbnails), agent images and completed runs' screenshots show in the
+  transcript, and a click opens the in-app viewer. See the chat module above.
 - **Write actions.** Each is a thin `POST /api/commands` with the web's command
   type and payload (`autopilot_shared::actions::Command`):
   - pinned attention items (through the chat's `decide`): Approve / Deny
     (`approval.resolve`), Retry (`task.retry`), and Answer, which focuses the
     composer on the question;
-  - the composer (`workstream.message`; ⌘Enter / **Send now** sets
-    `interrupt`), multi-line with Shift+Enter;
+  - the composer (`workstream.message` with its `attachments`; ⌘Enter /
+    **Send now** sets `interrupt`), multi-line with Shift+Enter;
   - one primary next step, chosen by `actions::primary_action`, a port of
     `workspaceAction` in `apps/web/src/lib/change.ts`: Approve, Retry, Cancel
     (`run.cancel`), Merge to main / Merge PR / Sync merged
@@ -362,7 +389,7 @@ for a remote workbench origin) is described in `apps/tauri/README.md`.
   filed shows a 12 s toast whose "Open note" switches to that project's
   Planning → Notes, and whose ✕ sends `note.capture.ack`.
 
-Still on the web side (reached with **Open in web**, ⌘O): image attachments, the terminal, the Plan and Details tabs,
+Still on the web side (reached with **Open in web**, ⌘O): the terminal, the Plan and Details tabs,
 the project filter menu (organisations, active only, search), project
 reordering, and the harness detail panel.
 
@@ -545,7 +572,7 @@ screen loads `/api/project-tasks` itself.
   Images come from "Attach image" (`prompt_for_paths`), files dropped on the
   objective (`ExternalPaths`, accent border while hovering) or a pasted image
   (⌘V with an image on the clipboard), with the web's limits and sentences and
-  a thumbnail strip with ×. ⌘Enter creates; Enter in the objective is a
+  the chat composer's thumbnail strip with × (`autopilot_ui::attachments`). ⌘Enter creates; Enter in the objective is a
   newline. `task.create` is pending until the server answers; on success the
   dialog closes, the snapshot is re-read and Engineering opens on the new
   workstream (the web stays on Projects and only preselects it).

@@ -2,20 +2,23 @@
 //! items, the composer and a widget registry, over any [`ChatSource`].
 
 use crate::clock::ActivityClock;
-use crate::composer::{Composer, STOP_KEY};
-use crate::keymap::{Phase, Rules};
+use crate::composer::{Composer, ComposerImages, STOP_KEY};
+use crate::keymap::{has_content, Phase, Rules};
 use crate::registry::{ChatActions, WidgetCx, WidgetRegistry};
 use crate::source::ChatSource;
 use crate::timeline;
 use crate::write::{decide_key, Outcome, WriteState};
 use autopilot_shared::chat::ChatEntry;
+use autopilot_shared::images::AttachmentRef;
+use autopilot_ui::attachments::{clipboard_images, picker_options, read_files, DraftImages};
 use autopilot_ui::markdown::LinkHandler;
-use autopilot_ui::{EmptyNote, InputEvent, TextInput};
+use autopilot_ui::{EmptyNote, ImageViewer, InputEvent, TextInput};
 use gpui::{
     div, prelude::*, px, App, Context, Entity, FocusHandle, Focusable, ScrollHandle, SharedString,
     Task, WeakEntity, Window,
 };
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 /// The composer grows to this many rows before it scrolls.
@@ -54,6 +57,13 @@ pub struct ChatView<S: ChatSource> {
     /// One ticking elapsed-time row per activity entry. A tick repaints the
     /// clock entity only; the transcript is not rebuilt.
     clocks: HashMap<String, Entity<ActivityClock>>,
+    /// The draft's images, where the composer spec takes them.
+    images: DraftImages,
+    /// The gallery open in the image viewer, and the image shown.
+    viewer: Option<(Vec<AttachmentRef>, usize)>,
+    viewer_focus: FocusHandle,
+    focus_viewer: bool,
+    return_focus: Option<FocusHandle>,
 }
 
 impl<S: ChatSource> ChatView<S> {
@@ -77,6 +87,9 @@ impl<S: ChatSource> ChatView<S> {
         .detach();
         cx.observe(&source, |this, _, cx| this.source_changed(cx))
             .detach();
+        if let Some(store) = autopilot_ui::images::store(cx) {
+            cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        }
         let mut view = Self {
             source,
             registry,
@@ -90,6 +103,11 @@ impl<S: ChatSource> ChatView<S> {
             shown: 0,
             transcript: Transcript::Full,
             clocks: HashMap::new(),
+            images: DraftImages::default(),
+            viewer: None,
+            viewer_focus: cx.focus_handle(),
+            focus_viewer: false,
+            return_focus: None,
         };
         view.source_changed(cx);
         view
@@ -176,24 +194,166 @@ impl<S: ChatSource> ChatView<S> {
         Rules::new(source.composer(), Phase::of(view.running(), view.locked))
     }
 
+    fn takes_images(&self, cx: &App) -> bool {
+        self.source.read(cx).composer().attachments
+    }
+
+    fn has_content(&self, cx: &App) -> bool {
+        let spec = self.source.read(cx).composer();
+        has_content(self.input.read(cx).text(), spec, self.images.items().len())
+    }
+
     fn submit(&mut self, now: bool, cx: &mut Context<Self>) {
         let text = self.input.read(cx).text().trim().to_owned();
         let rules = self.rules(cx);
-        if !rules.sendable(!text.is_empty(), self.write.busy()) {
+        if !rules.sendable(self.has_content(cx), self.write.busy()) {
             return;
         }
         let Some(mode) = rules.submit(now) else {
             return;
         };
+        let images = if self.takes_images(cx) {
+            self.images.items().to_vec()
+        } else {
+            Vec::new()
+        };
         let task = self
             .source
-            .update(cx, |source, cx| source.send(text, mode, cx));
+            .update(cx, |source, cx| source.send(text, images, mode, cx));
         self.run(mode.key().to_owned(), task, Self::sent, cx);
     }
 
     fn sent(&mut self, cx: &mut Context<Self>) {
         self.answering = None;
+        self.images.clear();
         self.input.update(cx, |input, cx| input.clear(cx));
+    }
+
+    fn pick_images(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(picker_options());
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await {
+                let _ = this.update(cx, |this, cx| this.read_images(paths, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Picked or dropped files, read off the UI thread.
+    pub fn read_images(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if !self.takes_images(cx) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn(async move { read_files(paths) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.images.add_read(read);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// A paste with images on the clipboard attaches them instead of text.
+    fn paste_images(&mut self, cx: &mut Context<Self>) -> bool {
+        let pasted = clipboard_images(cx);
+        if pasted.is_empty() || !self.takes_images(cx) {
+            return false;
+        }
+        self.images.add(pasted);
+        cx.notify();
+        true
+    }
+
+    fn remove_image(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.images.remove(ix);
+        cx.notify();
+    }
+
+    /// Open the image viewer on `images` at `index`.
+    pub fn open_images(
+        &mut self,
+        images: Vec<AttachmentRef>,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if index < images.len() {
+            self.viewer = Some((images, index));
+            self.focus_viewer = true;
+            cx.notify();
+        }
+    }
+
+    fn close_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.viewer = None;
+        match self.return_focus.take() {
+            Some(previous) => window.focus(&previous),
+            None => self.focus_composer(window, cx),
+        }
+        cx.notify();
+    }
+
+    /// The viewer, last in the chat; focus moves into it on open and back
+    /// where it was on close.
+    fn render_viewer(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<ImageViewer> {
+        let (images, index) = self.viewer.clone()?;
+        if std::mem::take(&mut self.focus_viewer) && !self.viewer_focus.is_focused(window) {
+            self.return_focus = window.focused(cx);
+            window.focus(&self.viewer_focus);
+        }
+        let weak = cx.entity().downgrade();
+        let (close, show) = (weak.clone(), weak);
+        Some(ImageViewer::new(
+            images,
+            index,
+            self.viewer_focus.clone(),
+            move |window, cx| {
+                let _ = close.update(cx, |this, cx| this.close_viewer(window, cx));
+            },
+            move |index, _, cx| {
+                let _ = show.update(cx, |this, cx| {
+                    if let Some((_, shown)) = this.viewer.as_mut() {
+                        *shown = index;
+                        cx.notify();
+                    }
+                });
+            },
+        ))
+    }
+
+    fn composer_images(&self, cx: &mut Context<Self>) -> Option<ComposerImages> {
+        if !self.takes_images(cx) {
+            return None;
+        }
+        let weak = cx.entity().downgrade();
+        let (remove, pick, drop, paste) = (weak.clone(), weak.clone(), weak.clone(), weak);
+        Some(ComposerImages {
+            strip: self
+                .images
+                .strip("chat-attachment-remove", move |ix, _, cx| {
+                    let _ = remove.update(cx, |this, cx| this.remove_image(ix, cx));
+                })
+                .map(IntoElement::into_any_element),
+            error: self.images.error_line().map(IntoElement::into_any_element),
+            on_pick: Rc::new(move |_, cx| {
+                let _ = pick.update(cx, |this, cx| this.pick_images(cx));
+            }),
+            on_drop: Rc::new(move |paths, _, cx| {
+                let _ = drop.update(cx, |this, cx| this.read_images(paths, cx));
+            }),
+            on_paste: Rc::new(move |_, cx| {
+                paste
+                    .update(cx, |this, cx| this.paste_images(cx))
+                    .unwrap_or(false)
+            }),
+        })
     }
 
     fn stop(&mut self, cx: &mut Context<Self>) {
@@ -243,8 +403,12 @@ impl<S: ChatSource> ChatView<S> {
 
     fn actions(&self, cx: &mut Context<Self>) -> ChatActions {
         let entity = cx.entity().downgrade();
-        let (decide, toggle, answer) = (entity.clone(), entity.clone(), entity);
+        let (decide, toggle, answer, open) =
+            (entity.clone(), entity.clone(), entity.clone(), entity);
         ChatActions {
+            open_images: Rc::new(move |images, index, _, cx| {
+                let _ = open.update(cx, |this, cx| this.open_images(images, index, cx));
+            }),
             decide: Rc::new(move |target, decision, _, cx| {
                 let _ = decide.update(cx, |this, cx| this.decide(target, decision, cx));
             }),
@@ -287,7 +451,7 @@ impl<S: ChatSource> Render for ChatView<S> {
         });
         let actions = self.actions(cx);
         let rules = self.rules(cx);
-        let has_text = !self.input.read(cx).text().trim().is_empty();
+        let has_content = self.has_content(cx);
         let weak = cx.entity().downgrade();
         let (submit_to, stop_to, older_to) = (weak.clone(), weak.clone(), weak);
         let on_submit = Rc::new(move |now: bool, _: &mut Window, cx: &mut App| {
@@ -311,16 +475,25 @@ impl<S: ChatSource> Render for ChatView<S> {
             self.input.clone(),
             rules,
             &self.write,
-            has_text,
+            has_content,
             on_submit,
             on_stop,
         )
+        .images(self.composer_images(cx))
         .locked_text(placeholder)
         .harness(harness, move |adapter, _, cx| {
             picker.update(cx, |source, cx| source.pick_harness(adapter, cx));
         });
+        let viewer = self.render_viewer(window, cx);
         let (keep, empty) = match &self.transcript {
-            Transcript::Hidden => return div().flex_none().flex().flex_col().child(composer),
+            Transcript::Hidden => {
+                return div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .child(composer)
+                    .children(viewer)
+            }
             Transcript::Full => (None, SharedString::default()),
             Transcript::Only { keep, empty } => (Some(keep.clone()), empty.clone()),
         };
@@ -382,6 +555,7 @@ impl<S: ChatSource> Render for ChatView<S> {
                 )
             })
             .child(composer)
+            .children(viewer)
     }
 }
 
