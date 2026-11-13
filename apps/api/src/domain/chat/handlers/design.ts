@@ -43,6 +43,7 @@ export class DesignChatHandler implements ChatHandler {
         text,
         ...(input.adapter ? { harness: input.adapter } : {}),
         ...(input.model ? { model: input.model } : {}),
+        ...(input.profileId ? { profileId: input.profileId } : {}),
       }),
     );
   }

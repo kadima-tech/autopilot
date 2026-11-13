@@ -37,8 +37,8 @@ export class DesignAgentService {
     const storedMessages: ChatStoredEvent[] = [];
     await this.db.tx(async (db) => {
       await db.rows(
-        `insert into chat_turns(id,surface,chat_id,review_id,adapter,model,data) values($1,'design',$2,$2,$3,$4,$5::jsonb)`,
-        [turnId, request.reviewId, request.harness, String(request.model ?? ""),
+        `insert into chat_turns(id,surface,chat_id,review_id,adapter,model,profile_id,data) values($1,'design',$2,$2,$3,$4,$5,$6::jsonb)`,
+        [turnId, request.reviewId, request.harness, String(request.model ?? ""), request.profileId ?? null,
           JSON.stringify({ stage: request.stage, request, notes: request.notes ?? "" })],
       );
       if (notes) {
@@ -79,7 +79,7 @@ export class DesignAgentService {
         const account = await checkHarnessAccess(
           HARNESS_SPECS.design,
           policy,
-          { adapter: job.harness, profileId: projectHarnessAccount(policy, job.harness) },
+          { adapter: job.harness, profileId: job.profile_id ? String(job.profile_id) : projectHarnessAccount(policy, job.harness) },
           (id) => profilePayload(this.db, id),
         );
         if ("error" in account) throw new Error(account.error);

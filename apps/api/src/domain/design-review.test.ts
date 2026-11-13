@@ -587,6 +587,35 @@ test("a studio message is stored with its turn and rendered once before the resp
   assert.equal((await db.one<Row>(`select count(*)::int as n from chat_turns where review_id = $1`, [review.id]))?.n, 1);
 });
 
+test("a design turn runs on the account the composer chose", async (t) => {
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
+  await seed(db, { withTask: true });
+  await db.rows(
+    `insert into harness_profiles (id, harness_id, name, source_path, config_dir_env, config, settings)
+     values ('prof_home','claude','Home','/Users/me/.claude-home','CLAUDE_CONFIG_DIR','{}','{}')`,
+  );
+  const store = new EventStore(db);
+  const commands = new CommandService(db, store, fakeRepos(), {} as AppUpdater);
+  const reviewId = String(reviewOf(await start(commands)).id);
+
+  const orphan = await runDesignStage(db, { reviewId, stage: "brief", profileId: "prof_home" }, { enqueue: async () => {} });
+  assert.equal(orphan.ok, false);
+  assert.match(String(orphan.error), /Choose the harness/);
+
+  const agent = new DesignAgentService(db, store, "/tmp/autopilot-test");
+  commands.attachDesignExecution(agent.execution);
+  const sent = await commands.execute({
+    type: "design.message.send",
+    payload: { reviewId, text: "Use my home account.", harness: "claude", profileId: "prof_home" },
+  } as any);
+  assert.equal(sent.ok, true, sent.error);
+  const turn = await db.one<Row>(`select profile_id from chat_turns where review_id = $1`, [reviewId]);
+  assert.equal(turn?.profile_id, "prof_home");
+  const lease = await agent.lease("rt_1", ["claude"]);
+  assert.equal((lease?.profile as any)?.sourcePath, "/Users/me/.claude-home");
+});
+
 test("a harness artifact that fails validation blocks the review with a readable reason", async () => {
   const db = await openMemoryDb();
   await seed(db, { withTask: true });

@@ -33,6 +33,7 @@ export class PlanningChatHandler implements ChatHandler {
       requestId: input.requestKey ?? randomUUID(),
       ...(input.adapter ? { adapter: input.adapter } : {}),
       ...(input.model ? { model: input.model } : {}),
+      ...(input.profileId ? { profileId: input.profileId } : {}),
     });
   }
 

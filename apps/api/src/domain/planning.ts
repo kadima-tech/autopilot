@@ -45,6 +45,8 @@ export const messageSchema = z.object({
   requestId: keySchema,
   adapter: z.string().trim().min(1).max(80).optional(),
   model: z.string().trim().min(1).max(160).optional(),
+  /** An imported account of `adapter`; the project's assigned account when omitted. */
+  profileId: z.string().trim().min(1).max(200).optional(),
 });
 export const toolSchema = z.object({ tool: z.enum(["context", "focus", "action", "plan", "refine", "note", "memory"]), input: z.unknown().optional() });
 const actionRequest = z.object({ requestKey: keySchema, reason: z.string().trim().min(1).max(2000), action: PlanningActionSchema });
@@ -655,7 +657,8 @@ export class PlanningService {
     );
     if ("error" in resolved) throw new Error(resolved.error);
     const { adapter } = resolved;
-    const access = await checkHarnessAccess(HARNESS_SPECS.planning, policy, { adapter, profileId: projectHarnessAccount(policy, adapter) }, (profileId) => profilePayload(this.db, profileId));
+    if (body.profileId && body.adapter !== adapter) throw new Error("Choose the harness for this account before sending.");
+    const access = await checkHarnessAccess(HARNESS_SPECS.planning, policy, { adapter, profileId: body.profileId ?? projectHarnessAccount(policy, adapter) }, (profileId) => profilePayload(this.db, profileId));
     if ("error" in access) throw new Error(access.error);
     const model = resolved.model ?? "";
     const turnId = newId("pturn");
@@ -664,7 +667,7 @@ export class PlanningService {
       await this.conversation(id, db);
       // The partial unique index serializes turns, including two browser windows.
       const ref = planningChatRef(id, c.kind);
-      const inserted = await db.one(`insert into chat_turns(id,surface,chat_id,conversation_id,request_key,adapter,model) values($1,$2,$3,$3,$4,$5,$6) on conflict do nothing returning id`,[turnId,ref.surface,id,body.requestId,adapter,model]);
+      const inserted = await db.one(`insert into chat_turns(id,surface,chat_id,conversation_id,request_key,adapter,model,profile_id) values($1,$2,$3,$3,$4,$5,$6,$7) on conflict do nothing returning id`,[turnId,ref.surface,id,body.requestId,adapter,model,body.profileId??null]);
       if (!inserted) {
         const duplicate = await db.one<Row>(`select id from chat_turns where conversation_id=$1 and request_key=$2`,[id,body.requestId]);
         if (duplicate) { queuedId = duplicate.id; return; }
@@ -715,7 +718,7 @@ export class PlanningService {
         const c = await this.conversation(t.conversation_id);
         const projectRow=await this.db.one<Row>(`select configuration from projects where id=$1`,[c.project_id]);
         const policy=projectHarnessPolicy(object(projectRow?.configuration));
-        const account=await checkHarnessAccess(HARNESS_SPECS.planning,policy,{adapter:t.adapter,profileId:projectHarnessAccount(policy,t.adapter)},id=>profilePayload(this.db,id));
+        const account=await checkHarnessAccess(HARNESS_SPECS.planning,policy,{adapter:t.adapter,profileId:t.profile_id?String(t.profile_id):projectHarnessAccount(policy,t.adapter)},id=>profilePayload(this.db,id));
         if("error" in account)throw new Error(account.error);
         const {profile}=account;
         const transcript = (await this.transcript(planningChatRef(String(c.id), c.kind), { limit: 80, types: ["user.message","agent.message","action.proposed","action.result"] })).reverse().map(e=>({type:e.type,payload:e.payload}));

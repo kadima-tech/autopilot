@@ -99,6 +99,8 @@ export interface ChatTurnState {
   status: "queued" | "running" | "completed" | "failed" | "cancelled" | "pending_approval";
   adapter: string;
   model: string;
+  /** The imported account the turn runs under; null for the ambient config. */
+  profileId?: string | null;
   error: string | null;
 }
 

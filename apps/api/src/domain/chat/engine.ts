@@ -19,6 +19,8 @@ export interface ChatSendInput {
   interrupt?: boolean;
   adapter?: string;
   model?: string;
+  /** An imported account of `adapter`; the project's assigned account when omitted. */
+  profileId?: string;
   /** Omitted only by the legacy aliases, which had no request key. */
   requestKey?: string;
   actorId?: string;
@@ -69,6 +71,7 @@ function turnState(row: Row | null): ChatTurnState | null {
     status: row.status,
     adapter: String(row.adapter ?? ""),
     model: String(row.model ?? ""),
+    profileId: row.profile_id ? String(row.profile_id) : null,
     error: row.error ?? null,
   };
 }
@@ -111,7 +114,7 @@ export class ChatEngine {
     const spec = CHAT_SPECS[ref.surface];
     await handler.assertExists(ref);
     if (input.attachments?.length && !spec.composer.attachments) throw new ChatError("This chat does not take attachments.");
-    if (input.adapter && !spec.harness.allowPerTurnOverride) {
+    if ((input.adapter || input.profileId) && !spec.harness.allowPerTurnOverride) {
       throw new ChatError("A workstream follow-up keeps its harness. Fork the transcript to continue on another harness.");
     }
     if (input.interrupt && !spec.composer.interrupt) throw new ChatError("This chat cannot interrupt a running turn; stop it instead.");

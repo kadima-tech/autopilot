@@ -1457,6 +1457,8 @@ export const CommandPayloads = {
     text: z.string().trim().min(1, "Write a message first").max(20000),
     harness: z.string().trim().min(1).optional(),
     model: z.string().trim().max(200).optional(),
+    /** An imported account of `harness`; the project's assigned account when omitted. */
+    profileId: z.string().trim().min(1).max(200).optional(),
   }),
   /**
    * Finalize the design step by choosing one of the visual options.
@@ -1521,6 +1523,8 @@ export const CommandPayloads = {
     interrupt: z.boolean().optional(),
     adapter: z.string().trim().min(1).max(80).optional(),
     model: z.string().trim().max(200).optional(),
+    /** An imported account of `adapter`; the project's assigned account when omitted. */
+    profileId: z.string().trim().min(1).max(200).optional(),
     requestKey: z.string().trim().min(1).max(200),
   }),
   /** Stop the chat's queued or running turn. */

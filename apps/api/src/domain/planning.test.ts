@@ -120,6 +120,21 @@ test('PM honors project harness accounts and pages a bounded conversation histor
 });
 
 
+test('a PM turn runs on the account the composer chose, recorded on the turn',async t=>{
+ const f=await fixture();t.after(f.close);
+ await f.service.cancel(f.conversation.id);
+ await f.db.rows(`insert into harness_profiles(id,harness_id,name,source_path,config_dir_env,config,settings) values('work','codex','Work','/test/codex-work','CODEX_HOME','{}','{}'),('home','codex','Home','/test/codex-home','CODEX_HOME','{}','{}')`);
+ await f.db.rows(`update projects set configuration=$1::jsonb where id='p1'`,[JSON.stringify({harnessAccounts:{codex:'work'}})]);
+ await assert.rejects(f.service.message(f.conversation.id,{text:'No harness',requestId:'orphan',profileId:'home'}),/Choose the harness/);
+ const {turnId}=await f.service.message(f.conversation.id,{text:'Use home',requestId:'home',adapter:'codex',profileId:'home'});
+ assert.equal((await f.db.one<any>(`select profile_id from chat_turns where id=$1`,[turnId]))?.profile_id,'home');
+ const lease=(await f.service.lease('rt',['codex']))!;
+ assert.equal((lease.profile as any)?.sourcePath,'/test/codex-home');
+ await f.service.cancel(f.conversation.id);
+ const assigned=await f.service.message(f.conversation.id,{text:'Default account',requestId:'assigned'});
+ assert.equal((await f.db.one<any>(`select profile_id from chat_turns where id=$1`,[assigned.turnId]))?.profile_id,null,'the project account is read again at lease time');
+});
+
 test('the current plan is shared across conversations, versioned and isolated by project',async t=>{
  const f=await fixture();t.after(f.close);
  assert.equal((await f.service.detail(f.conversation.id)).plan,null);

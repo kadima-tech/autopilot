@@ -1003,6 +1003,8 @@ export interface DesignStageRequest {
   reviewId: string;
   stage: DesignStage;
   harness: string;
+  /** The imported account the stage runs under; null for the ambient config. */
+  profileId?: string | null;
   /** Null means "let the harness choose"; never a fabricated "<harness>/default". */
   model: string | null;
   notes: string;
@@ -1309,6 +1311,8 @@ export async function runDesignStage(
     stage: DesignStage;
     harness?: string;
     model?: string;
+    /** An imported account of `harness`; the project's assigned account when omitted. */
+    profileId?: string;
     notes?: string;
     /** Requested breadth for a Directions run; persisted for later runs too. */
     count?: number;
@@ -1433,12 +1437,16 @@ export async function runDesignStage(
     return { ok: false, error };
   };
   if ("error" in resolved) return block(resolved.error);
+  if (payload.profileId && payload.harness !== resolved.adapter) {
+    return { ok: false, error: "Choose the harness for this account before sending." };
+  }
+  const profileId = payload.profileId ?? projectHarnessAccount(policy, resolved.adapter);
   if (execution.artifact === undefined) {
     const access = await checkHarnessAccess(
       HARNESS_SPECS.design,
       policy,
-      { adapter: resolved.adapter, profileId: projectHarnessAccount(policy, resolved.adapter) },
-      (profileId) => profilePayload(db, profileId),
+      { adapter: resolved.adapter, profileId },
+      (id) => profilePayload(db, id),
     );
     if ("error" in access) return block(access.error);
   }
@@ -1595,6 +1603,7 @@ export async function runDesignStage(
         reviewId: payload.reviewId,
         stage: payload.stage,
         harness: resolved.adapter,
+        profileId: payload.profileId ?? null,
         // Empty means the harness picks. The old "<harness>/default" was not a
         // model any harness knows, so OpenCode rejected the run outright.
         model: selectedModel,
@@ -1960,7 +1969,7 @@ export async function decideDesignGate(
  */
 export async function sendDesignMessage(
   db: Db,
-  payload: { reviewId: string; text: string; harness?: string; model?: string },
+  payload: { reviewId: string; text: string; harness?: string; model?: string; profileId?: string },
   execution: DesignStageExecution = {},
 ): Promise<DesignCommandResult> {
   const review = await loadDesignReviewView(db, payload.reviewId);
@@ -1983,6 +1992,7 @@ export async function sendDesignMessage(
       stage,
       ...(payload.harness ? { harness: payload.harness } : {}),
       ...(payload.model?.trim() ? { model: payload.model.trim() } : {}),
+      ...(payload.profileId ? { profileId: payload.profileId } : {}),
       notes: payload.text,
     },
     execution,
