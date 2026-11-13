@@ -732,11 +732,20 @@ fn conversation_path(id: &str) -> String {
 
 /// `POST /api/planning/conversations/:id/messages`. The request id makes a
 /// retried send idempotent; `adapter`/`model` override this turn only.
-pub fn message_body(text: &str, request_id: &str, adapter: Option<&str>) -> Value {
+pub fn message_body(
+    text: &str,
+    request_id: &str,
+    adapter: Option<&str>,
+    model: Option<&str>,
+) -> Value {
     let mut body = json!({ "text": text.trim(), "requestId": request_id });
-    if let Some(adapter) = adapter.map(str::trim).filter(|a| !a.is_empty()) {
+    let adapter = adapter.map(str::trim).filter(|a| !a.is_empty());
+    let model = model.map(str::trim).filter(|m| !m.is_empty());
+    if let Some(adapter) = adapter {
         body["adapter"] = json!(adapter);
-        body["model"] = json!(crate::design::HARNESS_DEFAULT_MODEL);
+    }
+    if adapter.is_some() || model.is_some() {
+        body["model"] = json!(model.unwrap_or(crate::design::HARNESS_DEFAULT_MODEL));
     }
     body
 }
@@ -1175,15 +1184,23 @@ mod tests {
     #[test]
     fn a_message_body_carries_the_request_id_and_an_optional_harness() {
         assert_eq!(
-            message_body(" hi ", "r1", None),
+            message_body(" hi ", "r1", None, None),
             json!({ "text": "hi", "requestId": "r1" })
         );
         assert_eq!(
-            message_body("hi", "r1", Some("codex")),
+            message_body("hi", "r1", Some("codex"), None),
             json!({ "text": "hi", "requestId": "r1", "adapter": "codex", "model": "default" })
         );
         assert_eq!(
-            message_body("hi", "r1", Some(" ")),
+            message_body("hi", "r1", Some("codex"), Some("gpt-5")),
+            json!({ "text": "hi", "requestId": "r1", "adapter": "codex", "model": "gpt-5" })
+        );
+        assert_eq!(
+            message_body("hi", "r1", None, Some("gpt-5")),
+            json!({ "text": "hi", "requestId": "r1", "model": "gpt-5" })
+        );
+        assert_eq!(
+            message_body("hi", "r1", Some(" "), Some(" ")),
             json!({ "text": "hi", "requestId": "r1" })
         );
     }

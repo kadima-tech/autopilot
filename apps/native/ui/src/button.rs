@@ -3,7 +3,8 @@
 use crate::events::ClickHandler;
 use crate::theme::{color, text, theme, ButtonColors};
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, ElementId, FontWeight, SharedString, Window,
+    div, prelude::*, px, AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight,
+    SharedString, Window,
 };
 use std::rc::Rc;
 
@@ -52,6 +53,8 @@ pub struct Button {
     full_width: bool,
     on_click: Option<ClickHandler>,
     trailing: Option<AnyElement>,
+    focus: Option<FocusHandle>,
+    tab_index: Option<isize>,
 }
 
 impl Button {
@@ -67,6 +70,8 @@ impl Button {
             full_width: false,
             on_click: None,
             trailing: None,
+            focus: None,
+            tab_index: None,
         }
     }
 
@@ -119,6 +124,13 @@ impl Button {
         self
     }
 
+    /// Make the button a keyboard tab stop with a visible focus ring.
+    pub fn focus_handle(mut self, handle: FocusHandle, tab_index: isize) -> Self {
+        self.focus = Some(handle);
+        self.tab_index = Some(tab_index);
+        self
+    }
+
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -138,6 +150,8 @@ impl RenderOnce for Button {
             (false, _) => self.label,
         };
         let clickable = enabled || self.explains_when_disabled;
+        let focus = self.focus.clone();
+        let tab_index = self.tab_index;
         div()
             .id(self.id)
             .flex_none()
@@ -163,6 +177,15 @@ impl RenderOnce for Button {
             .when(!enabled, |el| el.opacity(0.55))
             .when_some(self.on_click.filter(|_| clickable), |el, handler| {
                 el.on_click(move |event, window, cx| handler(event, window, cx))
+            })
+            .when_some(focus, |el, handle| {
+                el.track_focus(&handle)
+                    .when_some(tab_index, |el, index| el.tab_index(index))
+                    .focus(|style| {
+                        style
+                            .border_color(color(theme().base.accent))
+                            .text_color(color(theme().base.text))
+                    })
             })
             .child(label)
             .when_some(self.trailing, |el, trailing| {

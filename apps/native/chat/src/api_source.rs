@@ -9,9 +9,10 @@
 use crate::keymap::SendMode;
 use crate::source::{ChatSource, ChatViewModel, HarnessChoice};
 use crate::write::Outcome;
-use autopilot_shared::api::{idempotency_key, ApiClient, ApiResult};
+use autopilot_shared::api::{idempotency_key, ApiClient, ApiResult, Harness};
 use autopilot_shared::attachments::Attachment;
 use autopilot_shared::chat::{ChatEntry, ChatRef, ChatTurnState, ChatView, ComposerSpec};
+use autopilot_shared::projects::harness::normalize_model;
 use autopilot_shared::stream::StreamMessage;
 use gpui::{Context, EventEmitter, Task};
 use std::collections::HashSet;
@@ -32,6 +33,8 @@ pub struct SendRequest {
     pub request_key: String,
     /// The harness for this turn; `None` is the surface's default.
     pub harness: Option<String>,
+    /// The model for this turn; `None` or empty is the harness default.
+    pub model: Option<String>,
 }
 
 /// What a surface adds to the server's page: whether the chat takes
@@ -181,8 +184,13 @@ pub struct ApiChatSource {
     extras: Extras,
     view: ChatViewModel,
     keys: RequestKeys,
-    harnesses: Vec<(String, String)>,
+    harnesses: Vec<Harness>,
     harness: String,
+    model: String,
+    /// Whether the user chose the harness/model themselves. A synced value
+    /// from the last turn is refreshed; an explicit choice is not.
+    harness_touched: bool,
+    model_touched: bool,
     fetching: bool,
     stale: bool,
     polling: bool,
@@ -205,6 +213,9 @@ impl ApiChatSource {
             keys: RequestKeys::default(),
             harnesses: Vec::new(),
             harness: String::new(),
+            model: String::new(),
+            harness_touched: false,
+            model_touched: false,
             fetching: false,
             stale: false,
             polling: false,
@@ -270,8 +281,24 @@ impl ApiChatSource {
             Err(error) => self.view.error = Some(error.to_string()),
         }
         self.rebuild();
+        self.sync_choice_from_turn();
         self.poll_while_running(cx);
         cx.notify();
+    }
+
+    /// Show the harness/model the last turn actually used until the user
+    /// chooses one. This is display state: the choice is only sent when the
+    /// user picked it or the surface already had an explicit selection.
+    fn sync_choice_from_turn(&mut self) {
+        let Some(turn) = self.view.turn.as_ref() else {
+            return;
+        };
+        if !self.harness_touched && !turn.adapter.is_empty() {
+            self.harness = turn.adapter.clone();
+        }
+        if !self.model_touched && !self.harness.is_empty() {
+            self.model = normalize_model(&turn.model, &self.harness).unwrap_or_default();
+        }
     }
 
     fn poll_while_running(&mut self, cx: &mut Context<Self>) {
@@ -351,23 +378,19 @@ impl ApiChatSource {
     }
 }
 
-/// `readyHarnesses`: the harnesses a turn can run on now.
-pub fn ready_harnesses(harnesses: &[autopilot_shared::api::Harness]) -> Vec<(String, String)> {
+/// `readyHarnesses`: the harnesses a turn can run on now, each adapter once.
+/// The whole row is kept because its live model catalog travels with it.
+pub fn ready_harnesses(harnesses: &[Harness]) -> Vec<Harness> {
     let mut seen = HashSet::new();
     harnesses
         .iter()
         .filter(|harness| harness.status == "ready")
-        .filter_map(|harness| {
-            let adapter = harness.adapter.clone()?;
-            seen.insert(adapter.clone()).then(|| {
-                let name = if harness.name.is_empty() {
-                    adapter.clone()
-                } else {
-                    harness.name.clone()
-                };
-                (adapter, name)
-            })
+        .filter(|harness| harness.adapter.as_deref().is_some_and(|a| !a.is_empty()))
+        .filter(|harness| {
+            let adapter = harness.adapter.as_deref().unwrap_or("");
+            seen.insert(adapter.to_owned())
         })
+        .cloned()
         .collect()
 }
 
@@ -405,12 +428,25 @@ impl ChatSource for ApiChatSource {
         self.composer.harness_picker.then(|| HarnessChoice {
             options: self.harnesses.clone(),
             selected: self.harness.clone(),
+            model: self.model.clone(),
         })
     }
 
     fn pick_harness(&mut self, adapter: String, cx: &mut Context<Self>) {
         if adapter != self.harness {
             self.harness = adapter;
+            self.model.clear();
+            self.harness_touched = true;
+            self.model_touched = true;
+            self.keys.reset();
+            cx.notify();
+        }
+    }
+
+    fn pick_model(&mut self, model: String, cx: &mut Context<Self>) {
+        if model != self.model {
+            self.model = model;
+            self.model_touched = true;
             self.keys.reset();
             cx.notify();
         }
@@ -427,7 +463,14 @@ impl ChatSource for ApiChatSource {
             request_key: self.keys.for_text(&text, idempotency_key),
             text,
             mode,
-            harness: Some(self.harness.clone()).filter(|h| !h.is_empty()),
+            harness: self
+                .harness_touched
+                .then(|| self.harness.clone())
+                .filter(|h| !h.is_empty()),
+            model: self
+                .model_touched
+                .then(|| self.model.clone())
+                .filter(|m| !m.is_empty()),
         };
         self.write(
             cx,
@@ -555,13 +598,12 @@ mod tests {
             harness(Some("opencode"), "OpenCode", "missing"),
             harness(None, "Mystery", "ready"),
         ]);
-        assert_eq!(
-            list,
-            [
-                ("codex".to_owned(), "Codex".to_owned()),
-                ("claude".to_owned(), "claude".to_owned())
-            ]
-        );
+        let adapters: Vec<&str> = list
+            .iter()
+            .map(|harness| harness.adapter.as_deref().unwrap_or(""))
+            .collect();
+        assert_eq!(adapters, ["codex", "claude"]);
+        assert_eq!(list[1].name, "");
     }
 
     #[test]

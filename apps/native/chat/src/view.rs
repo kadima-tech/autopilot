@@ -2,7 +2,7 @@
 //! items, the composer and a widget registry, over any [`ChatSource`].
 
 use crate::clock::ActivityClock;
-use crate::composer::{Composer, ComposerImages, STOP_KEY};
+use crate::composer::{Composer, ComposerFocus, ComposerImages, STOP_KEY};
 use crate::keymap::{has_content, Phase, Rules};
 use crate::registry::{ChatActions, WidgetCx, WidgetRegistry};
 use crate::source::ChatSource;
@@ -64,6 +64,9 @@ pub struct ChatView<S: ChatSource> {
     viewer_focus: FocusHandle,
     focus_viewer: bool,
     return_focus: Option<FocusHandle>,
+    /// The composer's controls share these stable focus handles so Tab keeps
+    /// working across renders.
+    composer_focus: ComposerFocus,
 }
 
 impl<S: ChatSource> ChatView<S> {
@@ -73,7 +76,13 @@ impl<S: ChatSource> ChatView<S> {
         links: LinkHandler,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| TextInput::new("", cx).multiline(COMPOSER_ROWS));
+        let input = cx.new(|cx| {
+            TextInput::new("", cx)
+                .multiline(COMPOSER_ROWS)
+                .bare()
+                .tab_index(0)
+        });
+        let composer_focus = ComposerFocus::new(cx);
         cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
             InputEvent::Submit { now } => this.submit(*now, cx),
         })
@@ -108,6 +117,7 @@ impl<S: ChatSource> ChatView<S> {
             viewer_focus: cx.focus_handle(),
             focus_viewer: false,
             return_focus: None,
+            composer_focus,
         };
         view.source_changed(cx);
         view
@@ -207,6 +217,16 @@ impl<S: ChatSource> ChatView<S> {
         let text = self.input.read(cx).text().trim().to_owned();
         let rules = self.rules(cx);
         if !rules.sendable(self.has_content(cx), self.write.busy()) {
+            return;
+        }
+        if let Some(error) = self
+            .source
+            .read(cx)
+            .harness()
+            .and_then(|choice| choice.blocking_error())
+        {
+            self.write.refuse(error);
+            cx.notify();
             return;
         }
         let Some(mode) = rules.submit(now) else {
@@ -465,25 +485,39 @@ impl<S: ChatSource> Render for ChatView<S> {
             let _ = older_to.update(cx, |_, cx| source.update(cx, |s, cx| s.load_older(cx)));
         });
 
-        let harness = self
-            .source
-            .read(cx)
-            .harness()
-            .filter(|_| self.source.read(cx).composer().harness_picker);
+        let composer_spec = self.source.read(cx).composer().clone();
+        let harness = self.source.read(cx).harness();
+        let blocked = harness
+            .as_ref()
+            .and_then(|choice| choice.blocking_error());
+        let advisory = harness.as_ref().and_then(|choice| choice.advisory());
         let picker = self.source.clone();
-        let composer = Composer::new(
+        let mut composer = Composer::new(
             self.input.clone(),
             rules,
             &self.write,
             has_content,
+            self.composer_focus.clone(),
             on_submit,
             on_stop,
         )
         .images(self.composer_images(cx))
         .locked_text(placeholder)
-        .harness(harness, move |adapter, _, cx| {
-            picker.update(cx, |source, cx| source.pick_harness(adapter, cx));
-        });
+        .blocked(blocked)
+        .advisory(advisory);
+        composer = if composer_spec.harness_picker {
+            composer.harness(harness, move |adapter, model, _, cx| {
+                let _ = picker.update(cx, |source, cx| {
+                    source.pick_harness(adapter, cx);
+                    source.pick_model(model, cx);
+                });
+            })
+        } else {
+            composer.fixed_harness(
+                harness,
+                "This workstream keeps its harness and model. Fork the transcript to continue on another harness.",
+            )
+        };
         let viewer = self.render_viewer(window, cx);
         let (keep, empty) = match &self.transcript {
             Transcript::Hidden => {

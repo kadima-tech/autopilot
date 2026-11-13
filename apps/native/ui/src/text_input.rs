@@ -132,6 +132,13 @@ impl TextInput {
         self
     }
 
+    /// Place the field in the window's tab order. Multiline composers use
+    /// this so Tab reaches the selector and actions around them.
+    pub fn tab_index(mut self, index: isize) -> Self {
+        self.focus_handle = self.focus_handle.clone().tab_index(index).tab_stop(true);
+        self
+    }
+
     /// No border, fill or padding: the field sits inside a box that draws
     /// them (the sidebar search, the command palette).
     pub fn bare(mut self) -> Self {

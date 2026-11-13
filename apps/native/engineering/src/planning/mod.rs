@@ -76,6 +76,7 @@ impl ChatBackend for PlanningBackend {
             &request.text,
             &request.request_key,
             request.harness.as_deref(),
+            request.model.as_deref(),
         );
         client
             .planning_message(&self.conversation.id, body)
