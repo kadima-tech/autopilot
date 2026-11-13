@@ -9,9 +9,9 @@
 mod github_panel;
 mod linear_panel;
 
-use super::{columns, empty, panel, prose, run_command, ProjectsScreen, WriteStatus};
+use super::{columns, empty, panel, prose, ProjectsScreen, WriteStatus};
 use crate::screen::{self, ScreenEvent};
-use autopilot_shared::api::{ApiClient, Project, ProjectIntegration};
+use autopilot_shared::api::{run_command, ApiClient, Project, ProjectIntegration};
 use autopilot_shared::projects::github::{self, Reconnect, Repository};
 use autopilot_shared::projects::integrations::{
     delete_payload, linear_key_placeholder, oauth_available_flag, remove_question, sync_note,

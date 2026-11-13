@@ -2,14 +2,15 @@
 //! and its repositories (add, remove, assign from another project), with the
 //! web's `ProjectDialog` commands and wording.
 
-use super::{run_command, WriteStatus};
+use super::WriteStatus;
 use crate::screen;
-use autopilot_shared::api::{ApiClient, Project};
+use autopilot_shared::api::{run_command, ApiClient, Project};
+use autopilot_shared::present::plural;
 use autopilot_shared::projects::form::{
     add_repository_payload, assign_note, assign_repository_payload, assignable, assignable_label,
     removable, remove_repository_payload, ProjectForm, RepoDraft,
 };
-use autopilot_shared::projects::{plural, repository_meta, repository_sub, Stage};
+use autopilot_shared::projects::{repository_meta, repository_sub, Stage};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{
     hint_text, section_title, Button, Count, Dialog, EmptyNote, Field, InputEvent, Select,

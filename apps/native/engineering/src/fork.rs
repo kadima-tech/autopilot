@@ -3,9 +3,8 @@
 //! It posts `workstream.forkTranscript`; the host selects the workstream it
 //! returns.
 
-use crate::projects::run_command;
 use crate::screen;
-use autopilot_shared::api::{ApiClient, Project, Workstream};
+use autopilot_shared::api::{run_command, ApiClient, Project, Workstream};
 use autopilot_shared::harness::{HarnessPolicy, InstanceChoice, PickerContext};
 use autopilot_shared::projects::fork::{ForkDraft, FALLBACK_ERROR, NOTE, TITLE};
 use autopilot_shared::projects::new_task::created_workstream;

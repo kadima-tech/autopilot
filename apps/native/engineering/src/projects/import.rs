@@ -3,9 +3,9 @@
 //! only / Select all / None), `project.importConductor` them, or re-sync the
 //! ones imported earlier with `project.syncConductor`.
 
-use super::{run_command, ProjectsScreen, WriteStatus};
+use super::{ProjectsScreen, WriteStatus};
 use crate::screen::{self, ScreenEvent};
-use autopilot_shared::api::ApiClient;
+use autopilot_shared::api::{run_command, ApiClient};
 use autopilot_shared::present::{now_seconds, relative_time};
 use autopilot_shared::projects::conductor::{
     first_imported, import_label, import_payload, resync_note, toggle, Candidate, ImportStatus,

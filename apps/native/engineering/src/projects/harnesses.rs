@@ -4,18 +4,18 @@
 //! model is never substituted; Save stays disabled until the user picks a
 //! supported one.
 
-use super::{columns, empty, panel, prose, run_command, ProjectsScreen};
+use super::{columns, empty, panel, prose, ProjectsScreen};
 use crate::screen::{self, ScreenEvent};
-use autopilot_shared::api::{Harness, Project};
+use autopilot_shared::api::{run_command, Harness, Project};
 use autopilot_shared::harness::instances::harness_accounts;
 use autopilot_shared::harness::{
     harness_instance_key, ready_harnesses, HarnessInstanceOption, HarnessPolicy, HarnessSelection,
     InstanceChoice, PickerSpec,
 };
+use autopilot_shared::present::plural;
 use autopilot_shared::projects::harness::{
     self, ready_adapters, save_payload, stale_accounts, unsupported_models, HarnessDraft,
 };
-use autopilot_shared::projects::plural;
 use autopilot_ui::harness_picker;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{hint_text, Banner, Button, Checkbox, Field, HarnessPicker, Select, Tag};

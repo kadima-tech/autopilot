@@ -4,7 +4,7 @@
 //! result sentences.
 
 use crate::de;
-use crate::projects::plural;
+use crate::present::plural;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;

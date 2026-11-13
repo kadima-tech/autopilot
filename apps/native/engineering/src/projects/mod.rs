@@ -63,8 +63,6 @@ impl WriteStatus {
     }
 }
 
-pub use autopilot_shared::api::run_command;
-
 /// The harness tab's edit of one project's assignment.
 #[derive(Default)]
 struct HarnessEdit {

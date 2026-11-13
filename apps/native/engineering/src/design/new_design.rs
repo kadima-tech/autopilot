@@ -2,9 +2,9 @@
 //! entry route and screens in scope. It posts `projectTask.create` with Needs
 //! design, re-reads the board and hands back the design ticket it made.
 
-use crate::projects::{run_command, WriteStatus};
+use crate::projects::WriteStatus;
 use crate::screen;
-use autopilot_shared::api::{ApiClient, Project};
+use autopilot_shared::api::{run_command, ApiClient, Project};
 use autopilot_shared::design::ProjectTask;
 use autopilot_shared::projects::new_design::{
     count_choices, created_design, default_project, payload, COUNT_HINT, COUNT_LABEL,

@@ -3,9 +3,9 @@
 //! post `project.reorder` with the full order; nothing moves until the
 //! refreshed snapshot arrives.
 
-use super::{run_command, ProjectsScreen};
+use super::ProjectsScreen;
 use crate::screen::{self, ScreenEvent};
-use autopilot_shared::api::Project;
+use autopilot_shared::api::{run_command, Project};
 use autopilot_shared::projects::{form, Stage};
 use autopilot_ui::theme::{color, theme};
 use autopilot_ui::StageBadge;

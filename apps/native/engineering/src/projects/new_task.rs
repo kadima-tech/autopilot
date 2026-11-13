@@ -4,9 +4,9 @@
 //! Images come from the file picker, a drop of files on the objective, or a
 //! pasted image.
 
-use super::{run_command, WriteStatus};
+use super::WriteStatus;
 use crate::screen;
-use autopilot_shared::api::{ApiClient, Project};
+use autopilot_shared::api::{run_command, ApiClient, Project};
 use autopilot_shared::harness::InstanceChoice;
 use autopilot_shared::projects::new_task::{
     allowed_hint, created_workstream, Resolved, Risk, TaskDraft, GATE_HINT, NO_REPOSITORY,

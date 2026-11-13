@@ -18,6 +18,7 @@ pub mod tools;
 
 use crate::api::{Project, Repository, Workstream};
 use crate::design::ProjectTask;
+use crate::present::plural;
 use crate::present::{relative_time, Tone};
 
 /// `PROJECT_STAGES`, in portfolio order: early ideas first, dormant last.
@@ -131,8 +132,6 @@ impl Portfolio {
         )
     }
 }
-
-pub use crate::present::plural;
 
 /// How many projects sit in each stage, in portfolio order.
 pub fn stage_counts(projects: &[Project]) -> Vec<(Stage, usize)> {
