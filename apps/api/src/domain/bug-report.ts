@@ -160,7 +160,7 @@ export function buildBugReportBody(input: {
     parts.push("### Recent client errors", "_None recorded in this session._");
   }
 
-  const footer = "---\n_Filed from the Autopilot workbench bug reporter._";
+  const footer = "---\n_Filed from the Autopilot app bug reporter._";
   const head = parts.join("\n\n");
   let raw = JSON.stringify(context, null, 2);
   const room = MAX_BODY_CHARS - head.length - footer.length - 200;

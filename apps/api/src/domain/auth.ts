@@ -172,8 +172,6 @@ export function registerAuth(app: FastifyInstance, config: AuthConfig): void {
     authenticated: authorize({ method: "GET", url: "/api/snapshot", headers: req.headers }, config) !== "denied",
   }));
 
-  app.get("/login", async (_req, reply) => reply.type("text/html; charset=utf-8").header("cache-control", "no-store").send(LOGIN_PAGE));
-
   app.post("/api/auth/login", async (req: FastifyRequest<{ Body: unknown }>, reply: FastifyReply) => {
     if (!config.apiToken) return { ok: true, required: false };
     const body = (req.body ?? {}) as Record<string, unknown>;
@@ -192,27 +190,3 @@ export function registerAuth(app: FastifyInstance, config: AuthConfig): void {
   });
 }
 
-const LOGIN_PAGE = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in · Autopilot</title><link rel="icon" type="image/webp" href="/logo.webp">
-<style>
-:root{--bg:#0c0d0f;--panel:#121316;--panel-2:#17191d;--line:#262930;--text:#e9eaed;--dim:#9aa0a9;--accent:#6b96f5;--accent-dim:#2a3a5e;--red:#f2604a;--radius:6px}
-*{box-sizing:border-box}html,body{height:100%;margin:0}
-body{background:var(--bg);color:var(--text);font:13px -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased;display:grid;place-items:center;padding:16px}
-form{width:100%;max-width:360px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:20px}
-h1{font-size:15px;font-weight:600;margin:0 0 6px}p{color:var(--dim);line-height:1.5;margin:0 0 14px}
-input{width:100%;font:inherit;color:var(--text);background:var(--panel-2);border:1px solid var(--line);border-radius:var(--radius);padding:7px 9px;outline:none}
-input:focus{border-color:var(--accent-dim)}
-button{margin-top:12px;width:100%;font:inherit;font-size:12px;font-weight:600;color:#080a0e;background:var(--accent);border:1px solid var(--accent);border-radius:var(--radius);padding:5px 10px;cursor:pointer}
-button:hover{filter:brightness(1.08)}button:disabled{opacity:.45;cursor:default;filter:none}.error{color:var(--red);margin:10px 0 0;min-height:1em}
-</style></head><body>
-<form id="f"><h1>Autopilot</h1><p>This control plane requires its access token.</p>
-<input id="t" type="password" autocomplete="current-password" placeholder="Access token" autofocus required>
-<button id="b" type="submit">Sign in</button><p class="error" id="e" role="alert"></p></form>
-<script>
-const f=document.getElementById("f"),t=document.getElementById("t"),b=document.getElementById("b"),e=document.getElementById("e");
-f.addEventListener("submit",async(ev)=>{ev.preventDefault();b.disabled=true;e.textContent="";
-try{const r=await fetch("/api/auth/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({token:t.value})});
-if(r.ok){const next=new URLSearchParams(location.search).get("next")||"/";location.replace(next.startsWith("/")&&!next.startsWith("//")?next:"/");return}
-e.textContent="That token was not accepted."}catch{e.textContent="Could not reach the control plane."}b.disabled=false});
-</script></body></html>`;

@@ -5,7 +5,7 @@ use autopilot_shared::present::{GroupKey, SidebarGroup};
 use autopilot_shared::surface::Screen;
 use std::collections::BTreeMap;
 
-/// The web workbench's views toggle, in its order and wording.
+/// The views toggle, in the former workbench's order and wording.
 pub const VIEWS: [(&str, Screen); 4] = [
     ("Engineering", Screen::Engineering),
     ("Design", Screen::Design),

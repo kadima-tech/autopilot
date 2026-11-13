@@ -1,7 +1,7 @@
-//! A project's harness assignment, as the web's Harnesses tab edits it:
+//! A project's harness assignment, as the native Harnesses tab edits it:
 //! `projectHarnessPolicy` / `normalizeHarnessModel` from
-//! `packages/contracts`, `modelSupport` from `apps/web/src/lib/models.ts`,
-//! and the draft, toggle and save rules of `ProjectDetail.tsx`.
+//! `packages/contracts`, the former workbench `modelSupport`, and the draft,
+//! toggle and save rules of `ProjectDetail.tsx`.
 
 use crate::api::{Harness, HarnessInstance, ModelCatalog};
 use serde_json::{json, Map, Value};

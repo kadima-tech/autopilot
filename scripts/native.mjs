@@ -1,5 +1,5 @@
-// Start the native app: attach to a running local stack (or start one with
-// scripts/dev.mjs), build the GPUI binary, and run it against that stack.
+// Start the native app: attach to a running local API (or start the stack with
+// scripts/dev.mjs), build the GPUI binary, and run it against that API.
 // On macOS the binary runs from a development app bundle, because
 // notifications are only delivered to a process with a bundle identifier.
 // Nothing here touches the Tauri shell.
@@ -14,7 +14,6 @@ import path from "node:path";
 const root = path.resolve(import.meta.dirname, "..");
 const manifest = path.join(root, "apps/native/Cargo.toml");
 const apiPort = Number(process.env.PORT ?? 3001);
-const webPort = Number(process.env.WEB_PORT ?? 5180);
 const STARTUP_TIMEOUT_MS = 60_000;
 
 const args = process.argv.slice(2).filter((arg) => arg !== "--");
@@ -22,7 +21,6 @@ const release = args.includes("--release");
 const passthrough = args.filter((arg) => arg !== "--release");
 const remote = process.env.AUTOPILOT_API_URL;
 const api = remote ?? `http://127.0.0.1:${apiPort}`;
-const web = process.env.AUTOPILOT_WEB_URL ?? remote ?? `http://127.0.0.1:${webPort}`;
 
 async function healthy(origin) {
   try {
@@ -37,7 +35,7 @@ let stack = null;
 
 function stopStack() {
   if (!stack || stack.exitCode !== null) return;
-  // The supervisor runs in its own process group so one signal stops api, worker and web.
+  // The supervisor runs in its own process group so one signal stops api and worker.
   try {
     process.kill(-stack.pid, "SIGTERM");
   } catch {
@@ -47,14 +45,9 @@ function stopStack() {
 
 async function ensureStack() {
   if (remote) return;
-  if (await healthy(web)) {
-    console.log(`[native] attached to the running stack (${web})`);
-    return;
-  }
   if (await healthy(api)) {
-    throw new Error(
-      `The API is running on port ${apiPort} but the workbench on ${webPort} is not. Start the full stack with "pnpm dev" or stop the stray API.`,
-    );
+    console.log(`[native] attached to the running API (${api})`);
+    return;
   }
   console.log("[native] starting the local stack (scripts/dev.mjs)…");
   stack = spawn(process.execPath, [path.join(root, "scripts/dev.mjs")], {
@@ -66,7 +59,7 @@ async function ensureStack() {
   const deadline = Date.now() + STARTUP_TIMEOUT_MS;
   while (Date.now() < deadline) {
     if (stack.exitCode !== null) throw new Error(`the stack exited with code ${stack.exitCode}`);
-    if (await healthy(web)) return;
+    if (await healthy(api)) return;
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
   throw new Error(`the stack did not become healthy within ${STARTUP_TIMEOUT_MS / 1000}s`);
@@ -118,7 +111,7 @@ function bundle(binary) {
 try {
   const binary = build();
   await ensureStack();
-  const app = spawn(binary, ["--api", api, "--web", web, ...passthrough], {
+  const app = spawn(binary, ["--api", api, ...passthrough], {
     cwd: root,
     env: process.env,
     stdio: "inherit",

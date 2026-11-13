@@ -731,7 +731,7 @@ pub struct UsageWindow {
 }
 
 impl HarnessUsage {
-    /// Port of the web's `needsSignIn` (`apps/web/src/lib/harness.ts`).
+    /// Port of the former workbench `needsSignIn`.
     pub fn needs_sign_in(&self) -> bool {
         if self.status == "ok" {
             return false;
@@ -958,7 +958,7 @@ pub struct ApiClient {
 }
 
 impl ApiClient {
-    /// `base` is the API origin (`http://127.0.0.1:3001`) or the workbench
+    /// `base` is the API origin (`http://127.0.0.1:3001`) or the product
     /// origin, which proxies `/api`.
     pub fn new(base: impl Into<String>) -> Self {
         Self::with_timeout(base, Duration::from_secs(15))

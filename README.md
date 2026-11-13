@@ -7,8 +7,6 @@ workstream, the git worktree, the branch, the lease and the event log; harnesses
 This is **M1 — the spine**, built to be tested, not demoed. Everything below runs
 locally with no cloud services and no Docker.
 
-![Workbench](docs/media/workbench.png)
-
 ---
 
 ## Run it
@@ -18,121 +16,65 @@ pnpm install
 pnpm dev
 ```
 
-Then open **http://127.0.0.1:5180**.
+Then run the client in another terminal:
 
-`pnpm dev` starts three processes and prints their URLs:
+```sh
+pnpm native
+```
+
+`pnpm dev` starts two processes:
 
 | Process | What it does |
 |---|---|
 | `api` | Fastify control plane, PGlite (embedded Postgres 17), event log, worktree manager |
 | `worker` | Runtime agent — enrolls, leases jobs, runs the harness adapter, streams events |
-| `web` | Vite + React workbench |
+
+`pnpm native` builds the native Rust app and attaches it to that API (or starts
+the stack itself when nothing is running). The native app is the only client;
+the API has no browser UI.
 
 First boot seeds a `Notes API` project with a real git repository and a local runtime.
 
 ### Run it on a server
 
 The control plane and a worker also run as containers, for an always-on install
-that the workbench, the desktop app and other machines connect to. Images, the
-Swarm/Portainer stack, authentication and how to connect are in
+that the native app and other machines connect to. Images, the Swarm/Portainer
+stack, authentication and how to connect are in
 [docs/deployment.md](docs/deployment.md). Locally nothing changes: without
 `AUTOPILOT_API_TOKEN` the API binds to `127.0.0.1` and needs no sign-in, and it
 refuses to bind anywhere else without a token.
 
-### Run it as a desktop app (Tauri)
+### The native app
 
-`pnpm app` opens the workbench in a native Tauri v2 window. The Rust shell starts
-the local stack for you, and the existing React workbench is loaded in the
-system webview — WKWebView on macOS, WebView2 on Windows, WebKitGTK on Linux.
+`pnpm native` builds the native Rust app (GPUI) with Cargo and runs it against
+the local API. It attaches to a running stack or starts `scripts/dev.mjs`
+itself. `AUTOPILOT_API_URL` (plus `AUTOPILOT_API_TOKEN`) points it at a remote
+control plane instead. Rust 1.90+ is required; the app is macOS-focused today.
 
-```sh
-pnpm install
-pnpm app
-```
+The native app is the only client. Engineering, Planning, Design and Projects,
+the chat, approvals, diffs, global note capture and bug reports all live there.
+The removed workbench's remaining gaps are listed in
+[docs/workbench-removal-parity.md](docs/workbench-removal-parity.md).
 
-Requirements: Rust 1.90+ (`rustup`) and the platform webview libraries. macOS
-and Windows ship one; on Linux install WebKitGTK.
-
-This is the **first iteration of the Rust port**: the shell, process supervisor,
-attention monitor, tray, menus, shortcuts and notifications are Rust. The API,
-worker and workbench are still the Node/React apps in this repository. The next
-iterations port the control plane and worker, then decide whether the workbench
-stays web-native or gets a native Rust GUI. Keeping the React workbench means
-the Tauri shell is a drop-in replacement for the Electron shell today.
-
-What the native shell adds:
-
-* **It stays available.** Closing the window parks Autopilot in the dock/tray;
-  the API, worker and any running agents keep going. Quit from the app menu or
-  the tray menu when you actually want to stop them.
-* **It comes back from anywhere.** `⌘⇧A` / `Ctrl+Shift+A` is a global shortcut that
-  shows or hides the window. The app menu and tray list the workstreams that
-  need attention, so you can jump straight to one.
-* **Attention reaches you outside the window.** The dock badge and menu-bar/tray
-  title show the number of open attention items, the window title says
-  `n need attention`, and a native notification is posted for items that appear
-  while Autopilot is not focused. Several items found in one poll collapse into
-  one notification; clicking it focuses the app and opens the right workstream.
-  Existing attention is established as a baseline on launch (badge yes, noisy
-  backlog notification no). While the window is focused, the in-app
-  **n need attention** chip is used instead of an OS notification.
-* **Native menu and shortcuts.** New task (`⌘N`), import projects (`⌘I`),
-  search (`⌘K`), sidebar (`⌘B`), Needs Attention (`⌘⇧U`).
-* **Less idle cost.** Tauri uses the OS webview instead of bundling Chromium,
-  which is the main reason this port exists.
-* **It attaches to a running stack.** If `pnpm dev` (or another Tauri instance)
-  already serves a complete API + workbench pair, the app uses it instead of
-  starting a second one.
-
-The Tauri app lives in `apps/tauri`; the Rust shell source is in
-`apps/tauri/src-tauri`. The bridge it injects is
-`window.autopilotDesktop`, the same interface the Electron preload exposed, so
-the web workbench needs no Tauri-specific build.
-
-Useful desktop environment variables:
-
-```sh
-AUTOPILOT_APP_URL=http://127.0.0.1:5180 pnpm app   # attach, don't start a stack
-AUTOPILOT_REMOTE_URL=https://autopilot.example AUTOPILOT_API_TOKEN=… pnpm app  # remote control plane
-AUTOPILOT_API_PORT=3002 AUTOPILOT_WEB_PORT=5181 pnpm app
-AUTOPILOT_NO_NOTIFICATIONS=1 pnpm app              # badge/tray only
-AUTOPILOT_ATTENTION_POLL_MS=2000 pnpm app          # faster attention checks
-AUTOPILOT_ROOT=/path/to/autopilot pnpm app         # explicit checkout root
-```
-
-**Native app.** Engineering, Planning, Design and Projects also have a native
-Rust implementation built with [GPUI](https://gpui.rs). It is a separate app
-that shares nothing with the Tauri shell at build time: `pnpm native` builds
-it, attaches to (or starts) the local stack and opens it. Its **Open in web**
-opens the browser on the same screen and workstream for anything it does not
-do yet. It has its own Dock badge, menu-bar item and notifications for what
-needs attention. Run `pnpm app` alongside it to compare with the web workbench. See
-[docs/architecture/03-native-surfaces.md](docs/architecture/03-native-surfaces.md).
-
-Tauri checks and builds:
+The Tauri and Electron shells remain in the tree as deprecated artifacts for a
+separate removal decision. They loaded the removed workbench and are not usable
+as clients; do not add client work there. Their existing checks still run:
 
 ```sh
 pnpm tauri:check       # cargo check
-pnpm tauri:test        # Rust unit tests (attention, monitor, bridge, backend)
+pnpm tauri:test        # Rust shell tests
 pnpm tauri:fmt         # cargo fmt --check
-pnpm app:tauri:build   # release binary, no .app/.dmg bundle yet
 ```
-
-**The Electron shell is still checked in** at `apps/desktop` and remains
-reachable with `pnpm app:electron` while the Rust shell reaches parity. It is no
-longer the default. `pnpm app:bundle` still builds the Electron `.app`; Tauri
-bundling needs the Tauri CLI and is a follow-up. The Electron app owns its
-Chromium profile inside `.data/desktop`; the Tauri app uses the system webview's
-data store for `tech.kadima.autopilot`.
 
 Other commands:
 
 ```sh
 pnpm reset        # wipe .data (database, repos, worktrees) and start fresh
 pnpm typecheck    # tsc across all packages
-pnpm test         # API domain tests + desktop attention-diff tests
-pnpm tauri:test   # Rust shell tests
-pnpm shot <url>   # headless screenshot, used for the image above
+pnpm test         # contracts, worker, API and deprecated desktop tests
+pnpm native:test  # native crate tests
+pnpm native:build # build the native binary
+pnpm native:clippy
 ```
 
 ---
@@ -163,15 +105,16 @@ Updating sends the `app.update` command. Both the automatic path and the button
 refuse while any run is queued, leased or running, then fast-forward the checkout
 with `git pull --ff-only origin main`. `pnpm install --frozen-lockfile` runs only
 when `pnpm-lock.yaml` changed, and a `.data/restart.request` file is written.
-`scripts/dev.mjs` watches that file and restarts the api, worker and web
-children. Command errors, including an active run, stay in the update panel.
+`scripts/dev.mjs` watches that file and restarts the api and worker children.
+Command errors, including an active run, stay in the update panel. The native
+app reads the new build on its next launch.
 
 Two instances can share one origin: the main instance tracks `origin/main`,
 while a preview instance runs from a separate checkout/worktree on another
 branch. Both see the same update notice, and a preview instance that is ahead
 of `origin/main` stays quiet rather than offering a downgrade. Give each
-instance its own `DATA_DIR` and `PORT` (the dev web port is fixed at 5180, so
-run one workbench at a time or start the preview's Vite separately).
+instance its own `DATA_DIR` and `PORT`, then point a second `pnpm native` at it
+with `AUTOPILOT_API_URL`.
 
 ---
 
@@ -211,11 +154,10 @@ run one workbench at a time or start the preview's Vite separately).
    `autopilot image add shot.png --caption "after"`. Each image appears inline in
    Activity and the run's screenshots are collected onto the completed-task card, so
    the visual result is reviewable without opening the app the run was working on.
-8. **Open a terminal.** The *Terminal* tab in the detail pane starts a shell in the
-   workstream's own checkout. Add more than one terminal per workspace, switch between
-   them, and run the commands or checks you want. The shell survives tab switches and
-   page reloads; closing a terminal or quitting the app ends it. This is also the way to
-   run `claude /login` when a harness sign-in needs a real TTY.
+8. **Run commands in your own terminal.** The removed workbench had a Terminal tab;
+   the native app does not. Find a workstream's checkout with
+   `git -C .data/repos/<repo>.git worktree list` and run the commands, checks or
+   `claude /login` there.
 
 ## Projects and repositories
 
@@ -371,14 +313,14 @@ harness, harness config and risk are still chosen per worker, and the objective 
 narrowed to split the task into sub-tasks. The card shows the status of each workstream,
 its latest completed summary, diffstat and published screenshots, so the result of a task
 is reviewable directly on the board. *Open* still jumps to that workstream in the
-engineering view for the full activity, terminal and diff.
+engineering view for the full activity and diff.
 
 The board filters by any combination of projects (empty means all) and by text across
-task titles, objectives and workstream titles. Filters are browser preferences; the
+task titles, objectives and workstream titles. Filters are client preferences; the
 server can also scope the read model with `GET /api/project-tasks?projectIds=a,b`.
 
 The same six columns can be viewed as **Everyone**, **My work** or **Ready to pick up**.
-The scope is a browser preference and persists with the other filters. My work matches a
+The scope is a client preference and persists with the other filters. My work matches a
 ticket's owner against a locally stored identity (tracker id, then email, then name),
 because this single-user install has no sign-in. Ready to pick up is unassigned, not
 blocked by an unapproved design and not already running; it composes with the project,
@@ -470,7 +412,7 @@ Both trackers are polled in the background (default every 60s; set
 and can be run on demand with **Sync now**. The commands are
 `project.integration.save`, `project.integration.delete` and
 `project.integration.sync`; `projectTask.assign` assigns a card directly. Credentials are
-stored on the project integration row and never returned to the browser.
+stored on the project integration row and never returned to the client.
 
 ### Ticket delivery state
 
@@ -619,7 +561,7 @@ apps/api/src/domain/
   repo-manager.ts         bare mirrors, per-run worktrees, explicit fetch + fast-forward integration
   worker-hub.ts           enrollment, leases, fencing, heartbeats, reconciliation
   views.ts                read models
-apps/web/src/             workbench shell (sidebar, detail, diff, activity)
+apps/native/              native GPUI client (Engineering, Planning, Design, Projects)
 packages/contracts/       zod schemas + the portable PR skill shared by api and worker
 workers/runtime-agent/    runtime daemon + adapters (scripted, opencode, …) + OpenShell backend
 skills/pull-request/      the checked-in agent contract for branches and PRs
@@ -634,8 +576,8 @@ Five rules hold the thing together:
 3. **Leases with fencing tokens.** Every write from a worker carries `(leaseId, epoch)`.
    A resurrected worker with a stale epoch is rejected — heartbeats alone cannot do this.
 4. **Idempotency.** Commands take an idempotency key; the response is replayed on retry.
-5. **Server-owned state.** The browser renders snapshots and deltas; sidebar grouping and
-   attention are computed server-side, so reconnect cannot produce a divergent view.
+5. **Server-owned state.** The native client renders snapshots and deltas; sidebar grouping
+   and attention are computed server-side, so reconnect cannot produce a divergent view.
 
 ### Worktrees and branches
 
@@ -1033,20 +975,11 @@ Honest list, so nothing here is mistaken for finished work.
 * **OpenShell is opt-in and image-based.** The sandbox runs an OCI image you build, not
   the host's harness install; the generated network allowlist is a starting point and
   private model endpoints need a custom policy. See [docs/openshell.md](docs/openshell.md).
-The desktop app uses the same defaults; override with `AUTOPILOT_API_PORT` /
-`AUTOPILOT_WEB_PORT` if another instance is already running.
-
-**Desktop app says Electron is missing.** The `electron` package's install script may be
-blocked by a restricted environment. `pnpm app` tries to repair from an already-downloaded
-Electron zip; otherwise run `pnpm rebuild electron` with network access.
+The native app uses the same defaults; override `AUTOPILOT_API_URL` to attach to
+another instance.
 
 **No native notifications.** Check macOS System Settings → Notifications → Autopilot.
 The dock/tray badge and the in-app attention chip work without notification permission.
-
-**The app cannot create its Chromium sandbox** (containers/CI). For a trusted local
-checkout only, pass extra Chromium flags with
-`AUTOPILOT_ELECTRON_ARGS="--no-sandbox" pnpm app`.
-
 
 **An agent says Bash is unavailable.** That is usually the harness's own sandbox
 failing to start, not Autopilot. Enable **Run inside OpenShell** on the profile (the

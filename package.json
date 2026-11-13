@@ -6,7 +6,6 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "dev:api": "pnpm --filter @autopilot/api dev",
-    "dev:web": "pnpm --filter @autopilot/web dev",
     "dev:worker": "pnpm --filter @autopilot/runtime-agent dev",
     "app": "pnpm app:tauri",
     "app:tauri": "cargo run --manifest-path apps/tauri/src-tauri/Cargo.toml",
@@ -15,7 +14,7 @@
     "app:build": "pnpm --filter @autopilot/desktop build",
     "app:bundle": "node apps/desktop/scripts/ensure-electron.mjs && node scripts/bundle-app.mjs",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm --filter @autopilot/contracts test && pnpm --filter @autopilot/runtime-agent test && pnpm --filter @autopilot/api test && pnpm --filter @autopilot/desktop test && pnpm --filter @autopilot/web test",
+    "test": "pnpm --filter @autopilot/contracts test && pnpm --filter @autopilot/runtime-agent test && pnpm --filter @autopilot/api test && pnpm --filter @autopilot/desktop test",
     "tauri:check": "cargo check --manifest-path apps/tauri/src-tauri/Cargo.toml",
     "tauri:test": "cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml",
     "tauri:fmt": "cargo fmt --manifest-path apps/tauri/src-tauri/Cargo.toml -- --check",
@@ -25,7 +24,6 @@
     "native:test": "cargo test --manifest-path apps/native/Cargo.toml -p autopilot-shared",
     "native:clippy": "cargo clippy --manifest-path apps/native/Cargo.toml --all-targets",
     "reset": "node scripts/reset.mjs",
-    "shot": "node scripts/shot.mjs",
     "harnesses": "pnpm --filter @autopilot/runtime-agent harnesses",
     "design:self-review": "pnpm --filter @autopilot/api design:self-review"
   },

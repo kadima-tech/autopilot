@@ -1,6 +1,6 @@
-//! The sidebar's search and the command palette behind it
-//! (`apps/web/src/components/CommandPalette.tsx`): actions, then projects,
-//! then workstreams, filtered by a case-insensitive substring of the label.
+//! The sidebar's search and the command palette behind it, a port of the
+//! former workbench `CommandPalette`: actions, then projects, then workstreams,
+//! filtered by a case-insensitive substring of the label.
 
 use crate::api::{Project, Workstream};
 

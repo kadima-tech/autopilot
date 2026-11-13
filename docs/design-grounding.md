@@ -37,10 +37,13 @@ replace the design system, the component source or the repository model.
 5. A named state with no route is reported as missing; it is never replaced by a
    screenshot of a different screen with the state's name attached.
 
-The running workbench is `AUTOPILOT_WORKBENCH_URL` (default
-`http://127.0.0.1:5180`). The API records its own commit at boot; the pack stores
-both the grounding commit and the running commit and marks a mismatch as missing
-evidence.
+The running product is `AUTOPILOT_WORKBENCH_URL`. It is unset by default; the
+same applies to `AUTOPILOT_GROUNDING_COMPONENT_DIR`,
+`AUTOPILOT_GROUNDING_TOKEN_SOURCE` and `AUTOPILOT_GROUNDING_APP_SOURCE`. Point
+them at the product a design pass is grounding. Without them, the pack records
+the missing evidence instead of assuming a client. The API records its own
+commit at boot; the pack stores both the grounding commit and the running
+commit and marks a mismatch as missing evidence.
 
 ## Artifact contract
 

@@ -1,7 +1,7 @@
 //! Which write actions a workstream offers, and the `/api/commands` payloads
-//! they send. Mirrors `workspaceAction` in `apps/web/src/lib/change.ts` and the
-//! readiness helpers in `packages/contracts`, so both views offer the same next
-//! step for the same state.
+//! they send. Mirrors the former workbench `workspaceAction` and the readiness
+//! helpers in `packages/contracts`, so the view offers the same next step for
+//! the same state.
 
 use crate::api::{Attention, ChangeRequest, Project, Provider, Workstream};
 use serde_json::{json, Value};

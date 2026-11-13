@@ -26,7 +26,7 @@ use autopilot_shared::chat::{ChatRef, ChatSurface, ChatView as ChatPage, Compose
 use autopilot_shared::design::{
     design_composer, design_groups, design_tasks, empty_note, message_payload, next_step,
     pick_command, row_meta, row_tone, stage_label, step_command, DesignGroup, DesignOption,
-    DesignReview, DesignTab, ProjectTask, OPEN_IN_WEB, OPEN_OPTIONS,
+    DesignReview, DesignTab, ProjectTask, OPEN_OPTIONS,
 };
 use autopilot_shared::present::palette::{NEW_DESIGN, SEARCH_PLACEHOLDER};
 use autopilot_shared::present::Tone;
@@ -143,7 +143,7 @@ impl ChatBackend for DesignBackend {
     }
 
     fn local(&self, _: &str, decision: &str) -> bool {
-        decision == OPEN_IN_WEB || decision == OPEN_OPTIONS
+        decision == OPEN_OPTIONS
     }
 }
 
@@ -397,7 +397,6 @@ impl DesignScreen {
         let source = cx.new(|cx| ApiChatSource::new(client, chat_backend, cx));
         let intents = cx.subscribe(&source, |this, _, intent: &ChatIntent, cx| {
             match intent.decision.as_str() {
-                OPEN_IN_WEB => cx.emit(ScreenEvent::OpenInWeb),
                 OPEN_OPTIONS => this.set_tab(DesignTab::Options, cx),
                 _ => {}
             }
@@ -652,11 +651,11 @@ impl DesignScreen {
                 .child(header(
                     task.design_title().to_owned(),
                     sub,
-                    vec![screen::open_in_web(cx)],
+                    vec![],
                     None,
                 ))
                 .child(EmptyNote::new(
-                    "No design review is attached yet. Start the design in the web workbench.",
+                    "No design review is attached yet. Start a design from the Design screen.",
                 ))
                 .into_any_element();
         };
@@ -682,7 +681,7 @@ impl DesignScreen {
             .child(header(
                 task.design_title().to_owned(),
                 sub,
-                vec![screen::open_in_web(cx)],
+                vec![],
                 Some(div().mb(px(-12.)).child(tabs).into_any_element()),
             ))
             .child(self.render_session(open.review.as_ref(), cx))

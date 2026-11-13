@@ -683,11 +683,6 @@ impl PlanningScreen {
                         }),
                     ),
             )
-            .child(
-                Button::new("board-web", "New task in web").on_click(
-                    cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ScreenEvent::OpenInWeb)),
-                ),
-            )
             .into_any_element()
     }
 

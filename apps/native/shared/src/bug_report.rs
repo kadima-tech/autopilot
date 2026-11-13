@@ -1,7 +1,6 @@
-//! Report a bug from the screen it happened on (`apps/web/src/lib/bugReport.ts`,
-//! `BugReportButton.tsx`): the context the report carries, the wording, and
-//! `POST /api/bug-reports`, which files a GitHub issue with the screenshot.
-//! The context mirrors `bugReportContextSchema` in
+//! Report a bug from the screen it happened on: the context the report
+//! carries, the wording, and `POST /api/bug-reports`, which files a GitHub
+//! issue with the screenshot. The context mirrors `bugReportContextSchema` in
 //! `packages/contracts/src/bug-report.ts`; its limits are the schema's.
 
 use crate::api::{ApiClient, ApiResult, Harness, Project, Runtime, Workstream};
@@ -490,7 +489,7 @@ mod tests {
             runtimes: &[],
             harnesses: &[],
             connection: "live",
-            url: "http://127.0.0.1:5180/?screen=engineering".into(),
+            url: "autopilot://engineering".into(),
             version: Some(Version {
                 sha: "abc123".into(),
                 branch: "main".into(),
@@ -503,7 +502,7 @@ mod tests {
     }
 
     #[test]
-    fn routes_follow_the_web() {
+    fn routes_name_the_native_screens() {
         let mut state = ViewState::default();
         assert_eq!(route(&state), "engineering");
         state.workstream_id = Some("ws_1".into());

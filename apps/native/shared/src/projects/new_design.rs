@@ -1,4 +1,4 @@
-//! The New design dialog (`apps/web/src/components/NewDesignDialog.tsx`):
+//! The New design dialog, a port of the former workbench `NewDesignDialog`:
 //! its wording, the starting project, and the `projectTask.create` payload
 //! that records a feature ticket with Needs design, which creates the design
 //! ticket the Design screen then opens.

@@ -2,14 +2,14 @@
 
 Autopilot normally runs entirely on one Mac. This guide runs an always-on
 **control plane and one runtime worker** on the home Docker Swarm (Raspberry Pi
-4B nodes, arm64, managed in Portainer), and connects the workbench, the Tauri
-desktop app and other machines to it.
+4B nodes, arm64, managed in Portainer), and connects the native app and other
+machines to it.
 
 ```
- browser / Tauri app ──https──► cloudflared ─┐
- LAN browser ─────────http───► Caddy :80 ────┤
+ native app ──────────https──► cloudflared ─┐
+ LAN native app ──────http───► Caddy :80 ────┤
                                              ▼
-                              autopilot-api  (Fastify, serves the built workbench)
+                              autopilot-api  (Fastify control plane)
                                 │   │
             DATABASE_URL ───────┘   └── ws /api/worker ── autopilot-worker (Claude Code, Codex, OpenCode)
             shared Postgres `db`                               │
@@ -53,19 +53,20 @@ Before this change the API was unauthenticated because it only listened on
 | `AUTOPILOT_HOST` is not loopback and no token | the API refuses to start |
 | `AUTOPILOT_API_TOKEN` set | every `/api` route needs `Authorization: Bearer <token>` or a session cookie |
 
-- **Workbench:** `/login` exchanges the token for an `HttpOnly`, `SameSite=Lax`
-  cookie (`Secure` behind HTTPS) derived from the token by HMAC, valid 30 days.
-  Rotating the token signs every browser out. Cookie-authenticated writes must
-  carry a same-origin `Origin`, and CORS is closed while auth is on.
-- **Desktop app and scripts:** send the bearer token (`AUTOPILOT_API_TOKEN`).
+- **Native app and scripts:** send the bearer token (`AUTOPILOT_API_TOKEN`).
+- **API clients that need cookies:** `POST /api/auth/login` exchanges the token
+  for an `HttpOnly`, `SameSite=Lax` session cookie (`Secure` behind HTTPS)
+  derived from the token by HMAC, valid 30 days. Rotating the token signs every
+  session out. Cookie-authenticated writes must carry a same-origin `Origin`,
+  and CORS is closed while auth is on.
 - **Workers:** a runtime enrolls with the shared secret `AUTOPILOT_WORKER_TOKEN`
   (defaults to the API token). An unknown `RUNTIME_ID` presenting it is
   registered on first hello. While auth is on, the seeded
   `rt_local`/`dev-local-token` credential is never accepted.
-- **Still public:** `/api/health`, `/api/auth/*`, the static workbench bundle,
-  and the endpoints that already check their own scoped bearer tokens
-  (`/api/agent/tools/*` run tokens, `POST /api/planning/tools`, `POST /api/mcp`
-  client tokens, `/api/git/*` lease tokens).
+- **Still public:** `/api/health`, `/api/auth/*`, and the endpoints that already
+  check their own scoped bearer tokens (`/api/agent/tools/*` run tokens,
+  `POST /api/planning/tools`, `POST /api/mcp` client tokens, `/api/git/*` lease
+  tokens).
 
 Tokens can be given as `NAME_FILE` pointing at a file (for Swarm secrets).
 Each must be at least 24 characters.
@@ -169,9 +170,9 @@ docker buildx build -f deploy/docker/Dockerfile --target worker --platform linux
 Pin harness versions with `--build-arg CLAUDE_CODE_VERSION=…`,
 `CODEX_VERSION=…`, `OPENCODE_VERSION=…` (default `latest`). Add
 `--platform linux/arm64,linux/amd64` for a multi-arch image. The API image
-serves the built workbench from `/app/apps/web/dist`, so no separate web
-container is needed. In-app updates (`git pull`) do not apply to containers;
-update by pushing a new image and redeploying.
+serves only the API; run the native app against its URL. In-app updates
+(`git pull`) do not apply to containers; update by pushing a new image and
+redeploying.
 
 ## Deploy (one time)
 
@@ -305,7 +306,7 @@ Steps:
 7. **Deploy** the stack (or scale the services back to 1).
 8. **Verify:** the API logs `reconciled N workstream projection(s)` with the
    Mac's workstream count, `/api/snapshot` lists the same projects and
-   workstreams, an attachment and a run diff open in the workbench, and
+   workstreams, an attachment and a run diff open in the native app, and
    `select max(seq) from events` matches the export report. Keep the Mac's
    `pgdata` backup until you have used the cluster for a while.
 
@@ -313,24 +314,20 @@ Steps:
 
 | Goal | Command |
 |---|---|
-| Desktop app against the cluster | `AUTOPILOT_REMOTE_URL=https://<host> AUTOPILOT_API_TOKEN=<token> pnpm app` |
-| Local Vite workbench against the cluster | `AUTOPILOT_REMOTE_URL=https://<host> AUTOPILOT_API_TOKEN=<token> pnpm dev` |
-| Same, plus this Mac's worker enrolled | add `AUTOPILOT_REMOTE_WORKER=1` (and `AUTOPILOT_WORKER_TOKEN` if it differs) |
-| Back to fully local | unset `AUTOPILOT_REMOTE_URL` |
+| Native app against the cluster | `AUTOPILOT_API_URL=https://<host> AUTOPILOT_API_TOKEN=<token> pnpm native` |
+| This Mac's worker enrolled remotely | `AUTOPILOT_REMOTE_URL=https://<host> AUTOPILOT_API_TOKEN=<token> AUTOPILOT_REMOTE_WORKER=1 pnpm dev` |
+| Back to fully local | unset `AUTOPILOT_API_URL` / `AUTOPILOT_REMOTE_URL` |
 
-- The desktop app loads the remote workbench and asks you to sign in once (the
-  cookie persists in the system webview). Its native attention poller uses
-  `AUTOPILOT_API_TOKEN` as a bearer token. `AUTOPILOT_APP_URL` still works for a
-  local stack.
-- In remote mode `pnpm dev` starts only Vite; its `/api` proxy adds the bearer
-  token, so the local workbench needs no sign-in.
+- `pnpm native` attaches to the API at `AUTOPILOT_API_URL` and sends
+  `AUTOPILOT_API_TOKEN` as a bearer token. There is no browser sign-in.
+- In remote mode `pnpm dev` starts only this machine's worker when
+  `AUTOPILOT_REMOTE_WORKER=1`; otherwise it prints the API and starts nothing.
 - A Mac worker enrolls as `rt_<hostname>` (override with `RUNTIME_ID`) and
   takes workstream, PM, breakout and design turns in git mode, keeping its
   clones under `~/.autopilot/runtimes/<id>` (see *Workspace transports*).
-- For `pnpm dev` the variables can live in the checkout's `.env`; `pnpm app`
-  (Cargo) only sees exported variables. A token in `.env` also switches a fully
-  local `pnpm dev` to authenticated mode; `scripts/dev.mjs` passes it to the
-  local worker and Vite, so that keeps working.
+- For `pnpm dev` the variables can live in the checkout's `.env`. A token in
+  `.env` also switches a fully local `pnpm dev` to authenticated mode;
+  `scripts/dev.mjs` passes it to the local worker.
 
 ## Operations
 
@@ -342,10 +339,10 @@ Steps:
   `docker run --rm -v autopilot_autopilot_data:/data -v $PWD:/out alpine tar czf /out/autopilot-data.tgz -C /data .`
   on the labelled node.
 - **Rotate a token:** change it in Portainer and redeploy. A new API token signs
-  out every browser; a new worker token must also be given to every worker.
+  out every session; a new worker token must also be given to every worker.
 - **Move a Mac install here:** see *Move an existing install to the cluster*.
 - **Idle connections:** Cloudflare drops idle streams after about 100 s. The
-  workbench's event stream and a remote worker reconnect on their own and
+  native app's event stream and a remote worker reconnect on their own and
   resume from their cursor.
 
 ## Environment reference
@@ -355,7 +352,6 @@ Steps:
 | `AUTOPILOT_HOST` | API | bind address, default `127.0.0.1` |
 | `AUTOPILOT_API_TOKEN` / `_FILE` | API, clients | operator token; enables auth |
 | `AUTOPILOT_WORKER_TOKEN` / `_FILE` | API, `dev.mjs` | runtime enrollment secret; defaults to the API token |
-| `AUTOPILOT_WEB_DIR` | API | serve a built workbench from this directory |
 | `AUTOPILOT_API_URL` | API | base URL agents use for tool callbacks |
 | `AUTOPILOT_COMMIT` | API image | commit shown by `/api/version` when there is no `.git` |
 | `DATABASE_URL` | API | use Postgres instead of embedded PGlite |
@@ -364,5 +360,5 @@ Steps:
 | `AUTOPILOT_MAX_CONCURRENT_RUNS` | worker | runs this runtime takes at once |
 | `AUTOPILOT_WORKER_DATA_DIR` | worker | clones and scratch directories for git mode |
 | `AUTOPILOT_WORKER_TRANSPORT=git` | worker | use git mode even when the API's data directory is visible |
-| `AUTOPILOT_REMOTE_URL` | `pnpm dev`, `pnpm app` | use a remote control plane instead of starting one |
-| `AUTOPILOT_REMOTE_WORKER=1` | `pnpm dev` | also enroll this machine's worker remotely |
+| `AUTOPILOT_REMOTE_URL` | `pnpm dev` | start this machine's worker against a remote control plane |
+| `AUTOPILOT_REMOTE_WORKER=1` | `pnpm dev` | enroll this machine's worker against a remote control plane |

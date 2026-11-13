@@ -1035,8 +1035,6 @@ impl PlanningScreen {
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_context(cx)))
             .into_any_element(),
         );
-        actions.push(screen::open_in_web(cx));
-
         let autonomy = self.overview.as_ref().and_then(|o| o.autonomy());
         let saving = self.busy == Some(Busy::Autonomy);
         let sub = div()

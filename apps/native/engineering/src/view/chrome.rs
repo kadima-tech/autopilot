@@ -282,7 +282,6 @@ impl EngineeringView {
     fn on_screen_event<E>(&mut self, _: Entity<E>, event: &ScreenEvent, cx: &mut Context<Self>) {
         match event {
             ScreenEvent::PickProject(id) => self.set_scope(ProjectScope::Project(id.clone()), cx),
-            ScreenEvent::OpenInWeb => cx.open_url(&Route::screen(self.screen).web_url(&self.web)),
             ScreenEvent::Changed => self.save_state(cx),
             ScreenEvent::Refresh => {
                 self.load_snapshot(cx);

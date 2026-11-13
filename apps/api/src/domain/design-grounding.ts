@@ -61,7 +61,7 @@ export interface DesignGroundingCollector {
 export interface DesignGroundingCollectorOptions {
   db: Db;
   repos: DesignGroundingRepoReader;
-  /** The running workbench; null disables screenshot capture honestly. */
+  /** The running product; null disables screenshot capture honestly. */
   runtimeUrl?: string | null;
   runtimeCommit?: string | null;
   capture?: DesignGroundingScreenCapture | null;
@@ -71,12 +71,13 @@ const SCREEN_WIDTH = 1440;
 const SCREEN_HEIGHT = 900;
 const MAX_TREE_FILES = 20000;
 
-// Default to this product's web app; another repository can point the same
-// projection at its own component/token sources instead of growing a second
-// inventory format.
-const TOKEN_SOURCE = process.env.AUTOPILOT_GROUNDING_TOKEN_SOURCE ?? "apps/web/src/styles.css";
-const APP_SHELL_SOURCE = process.env.AUTOPILOT_GROUNDING_APP_SOURCE ?? "apps/web/src/App.tsx";
-const COMPONENT_DIR = process.env.AUTOPILOT_GROUNDING_COMPONENT_DIR ?? "apps/web/src/components";
+// The projection is product-agnostic: set these to the product a design pass
+// is grounding. They are deliberately unset by default, so a pass with no
+// sources reports missing evidence instead of assuming a client that may have
+// been removed or may not be the product under design.
+function configuredSource(name: string): string {
+  return process.env[name]?.trim() ?? "";
+}
 
 const CONVENTION_SIGNALS: Array<{ name: string; test: (source: string) => string | null }> = [
   {
@@ -265,7 +266,7 @@ export function requestedGroundingScreens(context: DesignContext): RequestedGrou
   }
 
   if (out.length === 0) {
-    add("Workbench entry point", "/", [], null);
+    add("Product entry point", "/", [], null);
   }
   return out;
 }
@@ -311,7 +312,7 @@ function inventoryTokens(css: string): DesignGroundingToken[] {
     tokens.push({
       name,
       value: match[2]!.trim().slice(0, 500),
-      source: TOKEN_SOURCE,
+      source: configuredSource("AUTOPILOT_GROUNDING_TOKEN_SOURCE"),
     });
   }
   return tokens;
@@ -386,7 +387,12 @@ async function collectInventory(
   }
 
   const capped = tree.slice(0, MAX_TREE_FILES);
-  const componentFiles = capped.filter((file) => file.startsWith(`${COMPONENT_DIR}/`) && /\.tsx$/i.test(file));
+  const tokenSource = configuredSource("AUTOPILOT_GROUNDING_TOKEN_SOURCE");
+  const appShellSource = configuredSource("AUTOPILOT_GROUNDING_APP_SOURCE");
+  const componentDir = configuredSource("AUTOPILOT_GROUNDING_COMPONENT_DIR");
+  const componentFiles = componentDir
+    ? capped.filter((file) => file.startsWith(`${componentDir}/`) && /\.tsx$/i.test(file))
+    : [];
 
   const declared = new Set(context.components.map(normalizeName).filter(Boolean));
   const selected = new Set<string>();
@@ -396,10 +402,12 @@ async function collectInventory(
 
   if (selected.size === 0) {
     let appSource = "";
-    try {
-      appSource = await repos.readFileAt(repoPath, commit, APP_SHELL_SOURCE);
-    } catch {
-      /* reported below */
+    if (appShellSource) {
+      try {
+        appSource = await repos.readFileAt(repoPath, commit, appShellSource);
+      } catch {
+        /* reported below */
+      }
     }
     for (const name of appShellComponents(appSource)) {
       const file = componentFiles.find((candidate) => componentNameFromPath(candidate) === name);
@@ -440,24 +448,33 @@ async function collectInventory(
   if (components.length === 0) {
     missing.push({
       kind: "component",
-      detail: `No components could be inventoried at ${shortCommit(commit)}.`,
+      detail: componentDir
+        ? `No components could be inventoried under ${componentDir} at ${shortCommit(commit)}.`
+        : "No component directory is configured, so no component inventory was captured.",
     });
   }
 
-  try {
-    const css = await repos.readFileAt(repoPath, commit, TOKEN_SOURCE);
-    tokens.push(...inventoryTokens(css));
-  } catch {
+  if (!tokenSource) {
     missing.push({
       kind: "token",
-      detail: `The token source ${TOKEN_SOURCE} could not be read at ${shortCommit(commit)}.`,
+      detail: "No token source is configured, so no token inventory was captured.",
     });
-  }
-  if (tokens.length === 0 && !missing.some((entry) => entry.kind === "token")) {
-    missing.push({
-      kind: "token",
-      detail: `No design tokens were found in ${TOKEN_SOURCE} at ${shortCommit(commit)}.`,
-    });
+  } else {
+    try {
+      const css = await repos.readFileAt(repoPath, commit, tokenSource);
+      tokens.push(...inventoryTokens(css));
+    } catch {
+      missing.push({
+        kind: "token",
+        detail: `The token source ${tokenSource} could not be read at ${shortCommit(commit)}.`,
+      });
+    }
+    if (tokens.length === 0 && !missing.some((entry) => entry.kind === "token")) {
+      missing.push({
+        kind: "token",
+        detail: `No design tokens were found in ${tokenSource} at ${shortCommit(commit)}.`,
+      });
+    }
   }
 
   const dedupedConventions = new Map<string, DesignGroundingConvention>();
@@ -609,7 +626,7 @@ function missingCollectorGrounding(input: {
     ],
     provisional: true,
     notes: [
-      "This artifact names what is missing instead of inventing the current UI. Start the pass with a repository and a reachable workbench to ground it.",
+      "This artifact names what is missing instead of inventing the current UI. Start the pass with a repository and a reachable product URL to ground it.",
     ],
   };
 }
@@ -685,7 +702,7 @@ export function createDesignGroundingCollector(
         missing.push({
           kind: "runtime",
           detail:
-            "The running workbench URL is not configured, so no screenshots could be captured. Set AUTOPILOT_WORKBENCH_URL or provide the workbench URL.",
+            "The running product URL is not configured, so no screenshots could be captured. Set AUTOPILOT_WORKBENCH_URL or provide the product URL.",
         });
       } else if (!options.capture) {
         missing.push({
@@ -769,7 +786,7 @@ export function createDesignGroundingCollector(
           const detail =
             screen.missing?.detail ??
             (!runtimeUrl
-              ? `Screen "${screen.name}" could not be captured because the workbench URL is not configured.`
+              ? `Screen "${screen.name}" could not be captured because the product URL is not configured.`
               : `Screen "${screen.name}" could not be captured because no screenshot backend is available.`);
           if (!screen.missing) missing.push({ kind: "screen", detail, ...(screen.route ? { route: screen.route } : {}) });
           screens.push({
@@ -790,7 +807,7 @@ export function createDesignGroundingCollector(
         missing.push({
           kind: "scope",
           detail:
-            "No screens in scope were named on the design ticket; only the workbench entry point was requested. Name the screens or routes this feature touches.",
+            "No screens in scope were named on the design ticket; only the product entry point was requested. Name the screens or routes this feature touches.",
         });
       }
 
@@ -813,10 +830,10 @@ export function createDesignGroundingCollector(
         missing.push({
           kind: "runtime",
           detail:
-            "The running workbench did not report a commit, so the screenshots could not be verified against the named commit. Check GET /api/version on the running app before trusting them.",
+            "The running app did not report a commit, so the screenshots could not be verified against the named commit. Check GET /api/version on the running app before trusting them.",
         });
       } else if (runtimeCommit !== provenance.commit) {
-        const detail = `The running workbench reports ${runtimeCommit.slice(0, 7)}, but the grounding commit is ${provenance.shortCommit}. The screenshots may not match the named commit; verify the running build before trusting the pack.`;
+        const detail = `The running app reports ${runtimeCommit.slice(0, 7)}, but the grounding commit is ${provenance.shortCommit}. The screenshots may not match the named commit; verify the running build before trusting the pack.`;
         missing.push({ kind: "runtime", detail });
         notes.push(detail);
       }

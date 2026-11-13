@@ -1249,7 +1249,7 @@ pub fn preview_note(option: &DesignOption) -> &'static str {
         .as_deref()
         .is_some_and(|html| !html.trim().is_empty())
     {
-        "HTML preview · open it in web"
+        "HTML preview"
     } else if option
         .body
         .as_deref()
@@ -1304,7 +1304,6 @@ pub const NEXT_STEP: &str = "design.next";
 
 pub const START: &str = "start";
 pub const APPROVE: &str = "approve";
-pub const OPEN_IN_WEB: &str = "open-in-web";
 /// Switch the screen to its Options tab.
 pub const OPEN_OPTIONS: &str = "open-options";
 
@@ -1753,7 +1752,7 @@ mod tests {
             options.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(),
             ["a", "b", "c"]
         );
-        assert_eq!(preview_note(&options[0]), "HTML preview · open it in web");
+        assert_eq!(preview_note(&options[0]), "HTML preview");
         assert_eq!(preview_note(&options[1]), "Written direction · no visual");
         assert_eq!(preview_note(&options[2]), "No visual");
         assert!(review.can_pick());

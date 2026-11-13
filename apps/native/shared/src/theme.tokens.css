@@ -1,0 +1,21 @@
+:root {
+  --bg: #0c0d0f;
+  --panel: #121316;
+  --panel-2: #17191d;
+  --panel-3: #1d2025;
+  --line: #262930;
+  --line-soft: #1e2126;
+  --text: #e9eaed;
+  --dim: #9aa0a9;
+  --faint: #6a707a;
+  --accent: #6b96f5;
+  --accent-dim: #2a3a5e;
+  --green: #3fb950;
+  --amber: #d29922;
+  --red: #f2604a;
+  --violet: #a98bf5;
+  --radius: 6px;
+  --splitter-width: 7px;
+  --font: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+  --mono: "SF Mono", "JetBrains Mono", ui-monospace, "Menlo", monospace;
+}

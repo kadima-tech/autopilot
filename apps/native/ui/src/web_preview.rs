@@ -1,5 +1,5 @@
 //! [`WebPreview`]: a live HTML document in the layout, for previews the web
-//! workbench renders in a sandboxed `<iframe srcdoc>`.
+//! former workbench rendered in a sandboxed `<iframe srcdoc>`.
 //!
 //! GPUI cannot render HTML, so on macOS the element hosts the system WebKit
 //! (`WKWebView`) as a child NSView of the window, above GPUI's own view, and
@@ -15,7 +15,7 @@
 //! viewer) still show.
 //!
 //! Off macOS, [`SUPPORTED`] is false and the element paints nothing; callers
-//! offer the web workbench instead.
+//! report the preview as unavailable.
 
 use gpui::{
     App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId,

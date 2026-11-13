@@ -2,7 +2,7 @@
 //!
 //! The library is install-wide; this panel reads it with the project's secret
 //! availability and writes the same `/api/tools/*` requests as the web
-//! workbench. The toolbox shows only grants that apply to this project, the
+//! former workbench. The toolbox shows only grants that apply to this project, the
 //! library shows every definition, and both keep the definition version the
 //! grant pinned.
 

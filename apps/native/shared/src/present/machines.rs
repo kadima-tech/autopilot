@@ -1,6 +1,5 @@
 //! The sidebar's Runtimes and Harnesses sections: ports of
-//! `HarnessInstanceRow` in `apps/web/src/components/Sidebar.tsx` and
-//! `harnessLoginCommand` in `apps/web/src/lib/harness.ts`.
+//! `HarnessInstanceRow` and `harnessLoginCommand` from the former workbench.
 
 use crate::api::{Harness, Runtime};
 

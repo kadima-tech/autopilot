@@ -3,7 +3,7 @@
 //! shares nothing with the Tauri shell; `pnpm native` starts the local stack
 //! and this binary together.
 //!
-//!   autopilot-engineering --api http://127.0.0.1:3001 [--web http://127.0.0.1:5180] [--workstream <id>]
+//!   autopilot-engineering --api http://127.0.0.1:3001 [--workstream <id>]
 //!
 //! A control plane that requires a token reads it from `AUTOPILOT_API_TOKEN`.
 
@@ -35,8 +35,8 @@ use gpui::{
 use std::path::PathBuf;
 use std::time::Duration;
 use view::{
-    EngineeringView, FocusList, ImportProjects, OpenInWeb, Options, ShowActivity, ShowChanges,
-    ShowDesign, ShowEngineering, ShowPlanning, ShowProjects,
+    EngineeringView, FocusList, ImportProjects, Options, ShowActivity, ShowChanges, ShowDesign,
+    ShowEngineering, ShowPlanning, ShowProjects,
 };
 
 gpui::actions!(app, [Quit, CloseWindow]);
@@ -49,7 +49,6 @@ const USAGE: &str = "usage: autopilot-engineering [--api URL] [--web URL] \
 fn parse_args() -> Result<Options, String> {
     let mut api =
         std::env::var("AUTOPILOT_API_URL").unwrap_or_else(|_| "http://127.0.0.1:3001".to_owned());
-    let mut web = std::env::var("AUTOPILOT_WEB_URL").ok();
     let mut workstream = None;
     let mut control = false;
     let mut capture: Option<PathBuf> = None;
@@ -68,7 +67,6 @@ fn parse_args() -> Result<Options, String> {
         match arg.as_str() {
             "--api" => api = value("--api")?,
             "--workstream" => workstream = Some(value("--workstream")?),
-            "--web" => web = Some(value("--web")?),
             "--control" => control = true,
             "--capture" => capture = Some(PathBuf::from(value("--capture")?)),
             "--capture-delay-ms" => {
@@ -92,7 +90,6 @@ fn parse_args() -> Result<Options, String> {
     let token = std::env::var(API_TOKEN_ENV).ok();
     std::env::remove_var(API_TOKEN_ENV);
     Ok(Options {
-        web: web.unwrap_or_else(|| default_web(&api)),
         api,
         token,
         workstream,
@@ -102,18 +99,6 @@ fn parse_args() -> Result<Options, String> {
         state: state.or_else(default_state),
         screen,
     })
-}
-
-/// The local stack serves the workbench on 5180 and the API on 3001; a remote
-/// control plane serves both from one origin.
-fn default_web(api: &str) -> String {
-    let api = api.trim_end_matches('/');
-    match api.strip_suffix(":3001") {
-        Some(host) if host.ends_with("127.0.0.1") || host.ends_with("localhost") => {
-            format!("{host}:5180")
-        }
-        _ => api.to_owned(),
-    }
 }
 
 fn default_state() -> Option<PathBuf> {
@@ -172,7 +157,6 @@ fn main() {
                 KeyBinding::new("1", ShowActivity, list),
                 KeyBinding::new("2", ShowChanges, list),
                 KeyBinding::new("escape", FocusList, Some("Engineering")),
-                KeyBinding::new("cmd-o", OpenInWeb, Some("Engineering")),
                 KeyBinding::new("cmd-1", ShowEngineering, Some("Engineering")),
                 KeyBinding::new("cmd-2", ShowPlanning, Some("Engineering")),
                 KeyBinding::new("cmd-3", ShowProjects, Some("Engineering")),
@@ -215,8 +199,6 @@ fn main() {
                         MenuItem::action("Planning", ShowPlanning),
                         MenuItem::action("Projects", ShowProjects),
                         MenuItem::action("Design", ShowDesign),
-                        MenuItem::separator(),
-                        MenuItem::action("Open in Web", OpenInWeb),
                     ],
                 },
                 Menu {

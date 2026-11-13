@@ -36,7 +36,6 @@ import { assertSafeBind, loadAuthConfig, registerAuth } from "./domain/auth";
 import { ensureInstallId } from "./domain/install-id";
 import { GitHttpBackend } from "./domain/git-http";
 import { registerGitRoutes } from "./git-routes";
-import { registerWebApp } from "./domain/web-static";
 
 // `env-bootstrap` runs before the other imports, so OAuth/provider values from
 // the checkout's .env are visible on every launch path; exported variables win.
@@ -167,7 +166,7 @@ async function main() {
   // Image attachments are sent inline as base64 with the command; the command
   // layer enforces the per-image and total limits.
   const terminals = new TerminalManager(repos);
-  // The workbench always holds an /api/stream connection open; without forcing
+  // A client always holds an /api/stream connection open; without forcing
   // it closed, close() never resolves and the database is killed mid-write.
   const app = Fastify({ logger: false, bodyLimit: 24 * 1024 * 1024, forceCloseConnections: true });
   // With auth on, every legitimate browser client is same-origin; reflecting any origin would only widen exposure.
@@ -187,10 +186,6 @@ async function main() {
     fetch: (input, init) => fetch(input, init),
     resolveToken: () => github.token(),
   });
-  const webDir = process.env.AUTOPILOT_WEB_DIR?.trim();
-  const servingWeb = webDir ? registerWebApp(app, webDir) : false;
-  if (webDir && !servingWeb) console.warn(`[api] AUTOPILOT_WEB_DIR=${webDir} has no index.html; not serving the workbench`);
-
   await app.listen({ port: PORT, host: HOST });
   hub.attach(app.server);
 
@@ -237,7 +232,6 @@ async function main() {
   console.log(`[api] listening on http://${HOST}:${PORT}`);
   console.log(`[api] data dir ${DATA_DIR}`);
   console.log(`[api] auth ${auth.apiToken ? "required (operator token)" : "off (loopback only)"}`);
-  if (servingWeb) console.log(`[api] serving the workbench from ${webDir}`);
 
   let stopping = false;
   const shutdown = async () => {

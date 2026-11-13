@@ -4,15 +4,13 @@
 use autopilot_shared::api::{ApiClient, ApiResult};
 use autopilot_shared::surface::Screen;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{Button, Panel};
+use autopilot_ui::Panel;
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScreenEvent {
     /// Select this project tab (the planning project picker).
     PickProject(String),
-    /// Hand the current screen to the web workbench.
-    OpenInWeb,
     /// Show this workstream on the Engineering screen.
     OpenWorkstream(String),
     /// The selection changed; the host saves its state.
@@ -116,12 +114,6 @@ pub fn header(
                 .child(div().flex_none().flex().gap(px(6.)).children(actions)),
         )
         .children(below)
-}
-
-pub fn open_in_web<V: gpui::EventEmitter<ScreenEvent>>(cx: &mut Context<V>) -> AnyElement {
-    Button::new("screen-open-in-web", "Open in web")
-        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ScreenEvent::OpenInWeb)))
-        .into_any_element()
 }
 
 /// A tab's scrolling body between the header and the composer.

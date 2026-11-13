@@ -6,7 +6,7 @@ use crate::cards::{self, card, decide, hint, prose, row, speaker, title};
 use autopilot_chat::widgets::{tone_line, AttentionCard};
 use autopilot_chat::{ChatWidget, WidgetCx, WidgetRegistry};
 use autopilot_shared::chat::{ChatEntry, ChatWidgetData};
-use autopilot_shared::design::{stage_label, APPROVE, NEXT_STEP, OPEN_IN_WEB, OPEN_OPTIONS, START};
+use autopilot_shared::design::{stage_label, APPROVE, NEXT_STEP, OPEN_OPTIONS, START};
 use autopilot_shared::present::Tone;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::Button;
@@ -224,7 +224,7 @@ impl ChatWidget for Next {
             START => START,
             APPROVE => APPROVE,
             OPEN_OPTIONS => OPEN_OPTIONS,
-            _ => OPEN_IN_WEB,
+            _ => OPEN_OPTIONS,
         };
         let button = decide(ctx, &target, decision, &data.text("label"));
         AttentionCard::new("next step", data.text("text"))

@@ -73,15 +73,12 @@ impl Route {
         }
     }
 
-    /// The web workbench's deep link (`?screen=&workstream=`) for this route.
-    pub fn web_url(&self, web: &str) -> String {
-        let mut url = format!(
-            "{}/?screen={}",
-            web.trim_end_matches('/'),
-            self.screen.as_str()
-        );
+    /// A stable identifier for this route in the native app, used in bug
+    /// reports and diagnostics.
+    pub fn native_url(&self) -> String {
+        let mut url = format!("autopilot://{}", self.screen.as_str());
         if let Some(id) = &self.workstream_id {
-            url.push_str("&workstream=");
+            url.push_str("/workstream/");
             url.push_str(id);
         }
         url
@@ -293,14 +290,14 @@ mod tests {
     }
 
     #[test]
-    fn routes_become_web_deep_links() {
+    fn routes_become_native_identifiers() {
         assert_eq!(
-            Route::workstream("ws_1").web_url("http://127.0.0.1:5180/"),
-            "http://127.0.0.1:5180/?screen=engineering&workstream=ws_1"
+            Route::workstream("ws_1").native_url(),
+            "autopilot://engineering/workstream/ws_1"
         );
         assert_eq!(
-            Route::screen(Screen::Planning).web_url("https://autopilot.example"),
-            "https://autopilot.example/?screen=planning"
+            Route::screen(Screen::Planning).native_url(),
+            "autopilot://planning"
         );
     }
 }
