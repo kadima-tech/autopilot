@@ -887,7 +887,17 @@ export function chatEntriesFromDesign(review: DesignReviewView): ChatEntry[] {
         break;
       }
       case "question":
-        entries.push({ ...entry, widget: { type: "design.question", data: { ...meta, body: item.body } } });
+        entries.push({
+          ...entry,
+          widget: {
+            type: "design.question",
+            data: {
+              ...meta,
+              body: item.body,
+              ...(item.questions?.length ? { questions: item.questions, answered: Boolean(item.answered), turnId: item.turnId ?? null } : {}),
+            },
+          },
+        });
         break;
       case "gate":
       case "handoff":

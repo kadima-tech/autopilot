@@ -16,6 +16,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 pub mod preview;
+pub mod questions;
 
 pub use crate::harness::HARNESS_DEFAULT_MODEL;
 
@@ -805,6 +806,9 @@ pub struct DesignExecution {
     pub status: String,
     #[serde(deserialize_with = "de::string")]
     pub progress: String,
+    /// Set when the turn stopped to ask the reviewer instead of producing its stage.
+    #[serde(deserialize_with = "de::vec")]
+    pub questions: Vec<questions::DesignQuestion>,
 }
 
 /// One explicit keep/discard decision in a directions iteration.
@@ -937,6 +941,14 @@ impl DesignReview {
         self.executions
             .iter()
             .find(|job| matches!(job.status.as_str(), "queued" | "running"))
+    }
+
+    /// The newest turn, when it stopped on questions nobody has answered yet.
+    pub fn open_questions(&self) -> Option<&DesignExecution> {
+        self.executions
+            .last()
+            .filter(|job| job.status == "completed" && !job.questions.is_empty())
+            .filter(|_| !self.handed_off())
     }
 
     /// The options set the canvas shows: the newest directions version.
@@ -1307,7 +1319,7 @@ pub struct NextStep {
 }
 
 pub fn next_step(review: &DesignReview) -> Option<NextStep> {
-    if review.handed_off() || review.active().is_some() {
+    if review.handed_off() || review.active().is_some() || review.open_questions().is_some() {
         return None;
     }
     if review.versions.is_empty() {
@@ -1594,6 +1606,48 @@ mod tests {
         done.status = "handed_off".into();
         assert_eq!(next_step(&done), None);
         assert_eq!(step_command(&done, "gate:g1:"), None);
+    }
+
+    #[test]
+    fn open_questions_replace_the_next_step_until_a_later_turn() {
+        let asked = || DesignExecution {
+            id: "t1".into(),
+            status: "completed".into(),
+            questions: vec![questions::DesignQuestion {
+                id: "q1".into(),
+                prompt: "Which tier?".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut fresh = review(None);
+        fresh.versions.clear();
+        fresh.executions.push(asked());
+        assert_eq!(fresh.open_questions().map(|job| job.id.as_str()), Some("t1"));
+        assert_eq!(next_step(&fresh), None);
+
+        let mut answered = fresh.clone();
+        answered.executions.push(DesignExecution {
+            id: "t2".into(),
+            status: "running".into(),
+            ..Default::default()
+        });
+        assert_eq!(answered.open_questions(), None);
+
+        let mut failed = review(Some("g1"));
+        failed.executions.push(DesignExecution {
+            status: "failed".into(),
+            ..asked()
+        });
+        assert_eq!(failed.open_questions(), None);
+        assert!(next_step(&failed).is_some());
+
+        let parsed: DesignReview = serde_json::from_value(json!({
+            "executions": [{ "id": "t1", "status": "completed",
+                "questions": [{ "id": "q1", "prompt": "Which tier?", "options": ["Free", "Pro"] }] }],
+        }))
+        .unwrap();
+        assert_eq!(parsed.open_questions().unwrap().questions[0].options, vec!["Free", "Pro"]);
     }
 
     #[test]

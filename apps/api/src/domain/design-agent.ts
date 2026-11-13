@@ -1,12 +1,13 @@
 import path from "node:path";
-import { CHAT_AGENT_STREAM_TYPES, projectHarnessAccount, projectHarnessPolicy, type ChatStoredEvent, type ControlToWorker, type WorkerToControl, leaseChat } from "@autopilot/contracts";
+import { CHAT_AGENT_STREAM_TYPES, projectHarnessAccount, projectHarnessPolicy, type ChatStoredEvent, type ControlToWorker, type DesignQuestion, type WorkerToControl, leaseChat } from "@autopilot/contracts";
+import { parseHarnessQuestions } from "./design-artifact-errors";
 import type { Db } from "../db";
 import { checkHarnessAccess } from "./chat/harness-resolver";
 import { HARNESS_SPECS } from "./chat/specs";
 import { newId } from "./ids";
 import { ActiveTurns, DESIGN_TURN_COLUMNS, claimTurn, expiredTurns, fenceTurn, finishTurn, queuedTurns, runningTurns } from "./chat/turn-store";
 import { profilePayload } from "./harness-profiles";
-import { runDesignStage, type DesignStageExecution, type DesignStageRequest } from "./design-review";
+import { recordDesignQuestions, runDesignStage, type DesignStageExecution, type DesignStageRequest } from "./design-review";
 import type { EventStore } from "./store";
 
 const DESIGN = ["design"] as const;
@@ -122,9 +123,24 @@ export class DesignAgentService {
         await this.fail(job.id, msg.error ?? "The design agent stopped before producing an artifact.", db);
         return;
       }
+      let questions: DesignQuestion[] | null;
+      try {
+        questions = parseHarnessQuestions(msg.artifact, msg.summary);
+      } catch (err) {
+        await this.fail(job.id, err instanceof Error ? err.message : String(err), db);
+        return;
+      }
+      if (questions) {
+        await recordDesignQuestions(db, job.id, job.review_id, questions);
+        return;
+      }
+      if (msg.artifact === undefined || msg.artifact === null) {
+        await this.fail(job.id, "The design agent stopped without writing design-artifact.json or asking a question. Reply to run the stage again.", db);
+        return;
+      }
       const request = object(job.request) as DesignStageRequest;
       const result = await runDesignStage(db, { reviewId: job.review_id, stage: job.stage, harness: job.harness, ...(request.model ? { model: request.model } : {}), notes: job.notes }, {
-        artifact: msg.artifact ?? null, expectedVersion: request.expectedVersion,
+        artifact: msg.artifact, expectedVersion: request.expectedVersion,
       });
       if (!result.ok) {
         await this.fail(job.id, result.error ?? "The design artifact could not be saved.", db);

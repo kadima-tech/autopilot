@@ -11,6 +11,7 @@
 mod canvas;
 mod new_design;
 mod preview;
+mod questions;
 mod session;
 mod widgets;
 
@@ -23,6 +24,7 @@ use autopilot_chat::{
 use autopilot_shared::api::Project;
 use autopilot_shared::api::{run_command, ApiClient, ApiResult};
 use autopilot_shared::chat::{ChatRef, ChatSurface, ChatView as ChatPage, ComposerSpec};
+use autopilot_shared::design::questions::answer_entry;
 use autopilot_shared::design::{
     design_composer, design_groups, design_tasks, empty_note, message_payload, next_step,
     pick_command, row_meta, row_tone, stage_label, step_command, DesignGroup, DesignOption,
@@ -41,6 +43,7 @@ use gpui::{
     Window,
 };
 use new_design::{NewDesignDialog, NewDesignEvent};
+use questions::{QuestionForm, SendAnswers, Slot};
 use session::NextRequestDialog;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -96,10 +99,14 @@ impl ChatBackend for DesignBackend {
             };
             format!("Design agent · {stage} · {doing}")
         });
+        let questions = review.open_questions().map(|job| answer_entry(&job.id));
         let extras = Extras {
             locked: review.handed_off(),
             open_decisions: step.iter().map(|step| step.target.clone()).collect(),
-            pinned: step.iter().map(|step| step.entry()).collect(),
+            pinned: questions
+                .into_iter()
+                .chain(step.iter().map(|step| step.entry()))
+                .collect(),
             status,
             error: review.last_error.clone().filter(|e| !e.trim().is_empty()),
         };
@@ -188,6 +195,10 @@ pub struct DesignScreen {
     return_focus: Option<FocusHandle>,
     /// Image artifacts by URL, read once.
     images: HashMap<String, autopilot_ui::images::Picture>,
+    /// The answer form for the open review's unanswered questions, shared
+    /// with the pinned widget that renders it.
+    questions: Slot,
+    _answers: Option<Subscription>,
 }
 
 impl EventEmitter<ScreenEvent> for DesignScreen {}
@@ -218,10 +229,11 @@ impl DesignScreen {
         });
         static KEYS: std::sync::Once = std::sync::Once::new();
         KEYS.call_once(|| preview::bind_keys(cx));
+        let questions = Slot::default();
         let mut screen = Self {
             client,
             links,
-            registry: widgets::registry(),
+            registry: widgets::registry(questions.clone()),
             tasks: Vec::new(),
             loaded: false,
             loading: false,
@@ -247,6 +259,8 @@ impl DesignScreen {
             focus_overlay: false,
             return_focus: None,
             images: HashMap::new(),
+            questions,
+            _answers: None,
         };
         screen.load(cx);
         screen
@@ -407,13 +421,18 @@ impl DesignScreen {
         });
         let watched = review_id.clone();
         let reads = cx.observe(&source, move |this, _, cx| {
+            let mut changed = false;
             if let Some(open) = this.open.as_mut().filter(|open| open.id == watched) {
                 if let Some(review) = open.backend.latest() {
                     if open.review.as_ref() != Some(&review) {
                         open.review = Some(review);
-                        cx.notify();
+                        changed = true;
                     }
                 }
+            }
+            if changed {
+                this.sync_questions(cx);
+                cx.notify();
             }
         });
         let chat = chat_view(source, self.registry.clone(), self.links.clone(), cx);
@@ -428,7 +447,44 @@ impl DesignScreen {
             review: None,
             _subscriptions: [intents, reads],
         });
+        self.sync_questions(cx);
         self.sync_transcript(cx);
+    }
+
+    /// Keep one answer form per unanswered question turn. A new turn gets a
+    /// fresh form; the same turn keeps the reviewer's half-written answers.
+    fn sync_questions(&mut self, cx: &mut Context<Self>) {
+        let asked = self
+            .open
+            .as_ref()
+            .and_then(|open| open.review.as_ref())
+            .and_then(|review| review.open_questions())
+            .map(|job| (job.id.clone(), job.questions.clone()));
+        let shown = self
+            .questions
+            .borrow()
+            .as_ref()
+            .map(|form| form.read(cx).turn_id().to_owned());
+        match asked {
+            Some((turn, _)) if shown.as_deref() == Some(turn.as_str()) => {}
+            Some((turn, questions)) => {
+                let form = cx.new(|cx| QuestionForm::new(turn, questions, cx));
+                self._answers = Some(cx.subscribe(
+                    &form,
+                    |this, _, SendAnswers(text): &SendAnswers, cx| {
+                        if let Some(open) = &this.open {
+                            let text = text.clone();
+                            open.chat.update(cx, |chat, cx| chat.send_text(text, cx));
+                        }
+                    },
+                ));
+                *self.questions.borrow_mut() = Some(form);
+            }
+            None => {
+                *self.questions.borrow_mut() = None;
+                self._answers = None;
+            }
+        }
     }
 
     /// Select `task` for a task reference click, clearing a search that

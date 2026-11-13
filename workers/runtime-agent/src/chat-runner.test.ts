@@ -156,12 +156,24 @@ test("the declared output file is returned as v2 output", async (t) => {
   assert.equal("artifact" in complete, false);
 });
 
-test("a missing or oversized output file fails the turn", async (t) => {
-  const workspacePath = await tempDir(t, "autopilot-chat-output-fail-");
-  const missing = await runWith(lease({ workspacePath, chat: leaseChat("design") }), async () => ({ summary: "forgot" }));
-  assert.equal(missing.complete.status, "failed");
-  assert.match(missing.complete.error, /ENOENT/);
+test("a missing output file completes with the harness's own reply and no output", async (t) => {
+  const workspacePath = await tempDir(t, "autopilot-chat-output-missing-");
+  const asked = await runWith(lease({ workspacePath, chat: leaseChat("design") }), async () => ({
+    summary: "Which plan tier should this target?",
+    reply: "Which plan tier should this target?",
+  }));
+  assert.equal(asked.complete.status, "completed");
+  assert.equal(asked.complete.summary, "Which plan tier should this target?");
+  assert.equal("output" in asked.complete, false);
 
+  // A fallback summary is the adapter's words, not the agent's: it is not sent as a reply.
+  const silent = await runWith(lease({ workspacePath, chat: leaseChat("design") }), async () => ({ summary: "Claude Code finished without file changes.", reply: "" }));
+  assert.equal(silent.complete.status, "completed");
+  assert.equal(silent.complete.summary, "");
+});
+
+test("an oversized output file fails the turn", async (t) => {
+  const workspacePath = await tempDir(t, "autopilot-chat-output-fail-");
   const small: LeaseChat = { ...leaseChat("design"), output: { kind: "json-file", file: "out.json", maxBytes: 1024 * 1024 } };
   const oversized = await runWith(lease({ workspacePath, chat: small }), async (ctx) => {
     await writeFile(path.join(ctx.worktree, "out.json"), JSON.stringify({ body: "x".repeat(1024 * 1024) }));

@@ -10,6 +10,7 @@ import {
   HARNESS_CATALOG,
   designGateForStage,
   designModeLabel,
+  designQuestionsText,
   designSkillPack,
   normalizeDesignCount,
   projectAllowsHarness,
@@ -30,6 +31,7 @@ import {
   type DesignOutputMode,
   type DesignPackOffering,
   type DesignPrototypeLink,
+  type DesignQuestion,
   type DesignPrototypeState,
   type DesignPrototypeView,
   type DesignReviewSummary,
@@ -66,7 +68,7 @@ import {
 import { newId } from "./ids";
 import { checkHarnessAccess, harnessAvailability, resolveHarness } from "./chat/harness-resolver";
 import { profilePayload } from "./harness-profiles";
-import { DESIGN_TURN_COLUMNS } from "./chat/turn-store";
+import { DESIGN_TURN_COLUMNS, finishTurn } from "./chat/turn-store";
 import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { loadHarnessFallbackOrder } from "./app-settings";
 import { catalogForAdapter, catalogsFromRuntimes, safeModelCatalog } from "./model-selection";
@@ -616,6 +618,30 @@ function artifactSummary(version: DesignVersionView): string {
 
 type ConversationExecution = NonNullable<DesignReviewView["executions"]>[number];
 
+function turnQuestions(raw: unknown): { questions?: DesignQuestion[] } {
+  const value = typeof raw === "string" ? JSON.parse(raw) as unknown : raw;
+  return Array.isArray(value) && value.length ? { questions: value as DesignQuestion[] } : {};
+}
+
+/** One transcript row per turn that stopped on questions; a later turn answers them. */
+function questionEntries(executions: ConversationExecution[]): DesignConversationEntry[] {
+  return executions.flatMap((execution, ix) => {
+    if (execution.status !== "completed" || !execution.questions?.length) return [];
+    return [{
+      id: `questions-${execution.id}`,
+      role: "agent" as const,
+      kind: "question" as const,
+      body: designQuestionsText(execution.questions),
+      stage: execution.stage,
+      versionId: null,
+      turnId: execution.id,
+      questions: execution.questions,
+      answered: ix < executions.length - 1,
+      createdAt: execution.finishedAt ?? execution.createdAt,
+    }];
+  });
+}
+
 /**
  * The turn a version's notes came from. A message is sent before the run that
  * answers it finishes, so the turn's created time is the point in the
@@ -732,6 +758,7 @@ function buildConversation(
       createdAt: decision.createdAt,
     });
   }
+  entries.push(...questionEntries(executions));
   for (const execution of executions) {
     if (execution.status !== "failed" && execution.status !== "cancelled") continue;
     entries.push({
@@ -917,10 +944,12 @@ export async function loadDesignReviewView(db: Db, reviewId: string): Promise<De
   );
   const executions = await db.rows<Row>(`select ${DESIGN_TURN_COLUMNS} from chat_turns t where t.review_id = $1 order by t.created_at asc, t.id asc`, [reviewId]);
   view.executions = executions.map((job) => ({
+    ...turnQuestions(job.questions),
     id: String(job.id), stage: job.stage, status: job.status, harness: job.harness,
     model: String((typeof job.request === "string" ? JSON.parse(job.request) : job.request ?? {}).model ?? ""),
     notes: job.notes, progress: job.progress, error: job.error ?? null,
     createdAt: toIso(job.created_at)!,
+    finishedAt: toIso(job.finished_at),
   }));
   view.conversation = buildConversation(row, view.versions, view.gates, view.executions);
   return view;
@@ -1969,6 +1998,25 @@ export async function decideDesignGate(
  * the options without pretending an approval happened. The command refuses
  * while a stage is in flight so feedback cannot land on a version it never saw.
  */
+/**
+ * Finish a design turn that stopped to ask the reviewer. Nothing is versioned:
+ * the review waits for the answers, which the next reply carries as notes.
+ */
+export async function recordDesignQuestions(db: Db, turnId: string, reviewId: string, questions: DesignQuestion[]) {
+  await db.rows(`update chat_turns set data = data || jsonb_build_object('questions', $2::jsonb) where id = $1`, [
+    turnId,
+    JSON.stringify(questions),
+  ]);
+  await finishTurn(db, turnId, "completed", { progress: "Waiting for your answers" });
+  const review = await db.one<Row>(
+    `update design_reviews set status = 'in_progress', last_error = null, updated_at = now() where id = $1 returning project_task_id`,
+    [reviewId],
+  );
+  if (review?.project_task_id == null) return;
+  const task = await db.one<Row>(`select kind from project_tasks where id = $1`, [String(review.project_task_id)]);
+  if (task && String(task.kind) === "design") await setDesignTicketStatus(db, String(review.project_task_id), "in_review");
+}
+
 export async function sendDesignMessage(
   db: Db,
   payload: { reviewId: string; text: string; harness?: string; model?: string; profileId?: string },

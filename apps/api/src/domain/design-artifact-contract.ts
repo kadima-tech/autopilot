@@ -85,5 +85,6 @@ export function designOutputContract(stage: DesignStage, format: DesignArtifactF
     rules.push("- body holds the whole write-up in markdown; there are no other required keys.");
   }
   rules.push("- Do not write grounding or currentState: the platform attaches them from the grounding pack.");
+  rules.push("Only when you need the reviewer's decision before you can produce this stage, write the questions object the platform rules describe instead of this artifact.");
   return rules.join("\n");
 }

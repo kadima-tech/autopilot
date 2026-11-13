@@ -564,6 +564,51 @@ export interface DesignReviewView extends DesignReviewSummary {
   createdAt: string;
 }
 
+/**
+ * A question the design agent stopped to ask instead of guessing.
+ *
+ * The reviewer answers inline: by picking from `options` (one, or several when
+ * `multiple`), in their own words when `allowText` is not false, or both.
+ */
+export interface DesignQuestion {
+  id: string;
+  prompt: string;
+  options?: string[];
+  multiple?: boolean;
+  /** Defaults to true. */
+  allowText?: boolean;
+  /** What the agent will assume if the question goes unanswered. */
+  assumption?: string;
+}
+
+export const DESIGN_MAX_QUESTIONS = 8;
+
+export const DesignQuestionSchema = z.object({
+  id: z.string().trim().min(1).max(100),
+  prompt: z.string().trim().min(1).max(4000),
+  options: z.array(z.string().trim().min(1).max(500)).max(12).optional(),
+  multiple: z.boolean().optional(),
+  allowText: z.boolean().optional(),
+  assumption: z.string().max(2000).optional(),
+});
+
+/** design-artifact.json when the agent needs the reviewer before it can produce the stage. */
+export const DesignQuestionsOutputSchema = z.object({
+  questions: z.array(DesignQuestionSchema).min(1).max(DESIGN_MAX_QUESTIONS),
+});
+
+/** The questions as readable Markdown, for the transcript and older clients. */
+export function designQuestionsText(questions: readonly DesignQuestion[]): string {
+  return questions
+    .map((question, ix) => {
+      const lines = [`${ix + 1}. ${question.prompt}`];
+      if (question.options?.length) lines.push(`   Options: ${question.options.join(" · ")}`);
+      if (question.assumption?.trim()) lines.push(`   If unanswered: ${question.assumption.trim()}`);
+      return lines.join("\n");
+    })
+    .join("\n");
+}
+
 export type DesignConversationRole = "user" | "agent" | "system";
 export type DesignConversationKind =
   | "brief"
@@ -590,6 +635,10 @@ export interface DesignConversationEntry {
   versionId: string | null;
   /** The design turn this user message triggered, when the record still knows it. */
   turnId?: string | null;
+  /** Structured questions a turn stopped on; the reviewer answers them inline. */
+  questions?: DesignQuestion[];
+  /** Whether a later turn has already followed these questions. */
+  answered?: boolean;
   createdAt: string;
 }
 
@@ -740,7 +789,10 @@ export interface DesignExecutionView {
   notes: string;
   progress: string;
   error: string | null;
+  /** Set when the turn completed by asking the reviewer instead of producing an artifact. */
+  questions?: DesignQuestion[];
   createdAt: string;
+  finishedAt?: string | null;
 }
 
 const DesignGroundingRepositorySchema = z.object({

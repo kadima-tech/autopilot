@@ -81,6 +81,7 @@ client store. Deep links used `?screen=&project=&workstream=`.
 | --- | --- | --- |
 | Design ticket list, grouping, search, new design | `design/mod.rs`, `design/new_design.rs`, `shared/design.rs` | Covered |
 | Conversation, pinned next step, harness choice, approvals | `design/mod.rs`, `design/session.rs` | Covered |
+| Inline answers to the design agent's questions (options and free text) | `design/questions.rs` | Native only; new |
 | History of versions and gate decisions | `design/canvas.rs` history | Covered |
 | Options, live HTML preview, Reference, Choose, full screen, gallery | `design/canvas.rs`, `design/preview.rs`, `web_preview.rs` | Covered on macOS; unsupported platforms show a disabled preview |
 | Brief, Spec, image artifacts, zoom | `design/canvas.rs`, `design/preview.rs` | Covered |

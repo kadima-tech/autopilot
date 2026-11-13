@@ -9,7 +9,7 @@ import {
   formatElapsed,
   type ChatEntry,
 } from "./chat";
-import type { DesignReviewView, DesignVersionView } from "./design-review";
+import { designQuestionsText, type DesignReviewView, type DesignVersionView } from "./design-review";
 import type { StoredEvent } from "./index";
 import type { NoteRefinementSession, PlanningAction, PlanningBreakout, PlanningEvent } from "./planning";
 
@@ -298,6 +298,25 @@ test("a recorded design conversation is used as sent", () => {
     ["agent", "design.question"],
     ["system", "error"],
   ]);
+  assert.equal("questions" in (entries[2]!.widget!.data as object), false, "Markdown-only questions stay as they were");
+});
+
+test("structured design questions carry their choices, turn and answered state", () => {
+  const questions = [{ id: "tier", prompt: "Which tier?", options: ["Free", "Pro"], assumption: "Pro" }];
+  const entries = chatEntriesFromDesign({
+    ...review,
+    conversation: [
+      { id: "questions-t1", role: "agent", kind: "question", body: designQuestionsText(questions), stage: "brief", versionId: null, turnId: "t1", questions, answered: false, createdAt: at(1) },
+    ],
+  });
+  assert.deepEqual(entries[0]!.widget!.data, {
+    stage: "brief",
+    versionId: null,
+    body: "1. Which tier?\n   Options: Free · Pro\n   If unanswered: Pro",
+    questions,
+    answered: false,
+    turnId: "t1",
+  });
 });
 
 test("the planning transcript shows each turn's latest agent message once the full stream is stored", () => {

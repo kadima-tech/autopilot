@@ -19,5 +19,5 @@ test("design harness storage and completion need no git repository or PR finaliz
   assert.ok((await sessionHome(ctx, "claude")).startsWith(dir));
   const env = await applyProfile(dir, { configDirEnv: "CLAUDE_CONFIG_DIR", subdir: null, files: { "settings.json": "{}" } }, "scratch");
   assert.ok(env.CLAUDE_CONFIG_DIR.startsWith(dir));
-  assert.deepEqual(await finalizeRun(ctx, { lastText: "Output written", toolCalls: 1, fallbackSummary: "" }), { summary: "Output written" });
+  assert.deepEqual(await finalizeRun(ctx, { lastText: "Output written", toolCalls: 1, fallbackSummary: "" }), { summary: "Output written", reply: "Output written" });
 });

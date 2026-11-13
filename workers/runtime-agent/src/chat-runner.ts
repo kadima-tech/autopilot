@@ -142,14 +142,25 @@ export async function runChatLease(lease: Lease, controller: AbortController, de
     });
 
     let output: Record<string, unknown> = {};
+    let summary = result.summary;
     if (chat.output) {
       const outputPath = path.join(worktree, chat.output.file);
-      const info = await lstat(outputPath);
-      if (!info.isFile() || info.size > chat.output.maxBytes) {
-        throw new Error(`The ${chat.surface} artifact must be a JSON file under ${Math.round(chat.output.maxBytes / (1024 * 1024))} MB.`);
+      const info = await lstat(outputPath).catch((err: NodeJS.ErrnoException) => {
+        if (err.code === "ENOENT") return null;
+        throw err;
+      });
+      if (!info) {
+        // No output file: the harness stopped to say something instead, and the
+        // control plane decides what that reply means. Its own words only, never
+        // the adapter's fallback summary.
+        summary = result.reply ?? "";
+      } else {
+        if (!info.isFile() || info.size > chat.output.maxBytes) {
+          throw new Error(`The ${chat.surface} artifact must be a JSON file under ${Math.round(chat.output.maxBytes / (1024 * 1024))} MB.`);
+        }
+        const parsed: unknown = JSON.parse(await readFile(outputPath, "utf8"));
+        output = deps.protocol() >= 2 ? { output: parsed } : { artifact: parsed };
       }
-      const parsed: unknown = JSON.parse(await readFile(outputPath, "utf8"));
-      output = deps.protocol() >= 2 ? { output: parsed } : { artifact: parsed };
     }
     const head = await pushed();
     deps.send({
@@ -158,7 +169,7 @@ export async function runChatLease(lease: Lease, controller: AbortController, de
       leaseId,
       epoch,
       status: "completed",
-      summary: result.summary,
+      summary,
       ...output,
       ...head,
       usage: usage(),

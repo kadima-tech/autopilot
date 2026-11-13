@@ -1,4 +1,4 @@
-import { DesignArtifactSchema, type DesignArtifact } from "@autopilot/contracts";
+import { DesignArtifactSchema, DesignQuestionsOutputSchema, type DesignArtifact, type DesignQuestion } from "@autopilot/contracts";
 
 /** The fields of a zod issue this module reads; zod's own issue type satisfies it. */
 export interface ArtifactIssue {
@@ -79,6 +79,32 @@ export function summarizeArtifactIssues(issues: readonly ArtifactIssue[]): { sum
 export function artifactValidationMessage(issues: readonly ArtifactIssue[]): string {
   const { summary, details } = summarizeArtifactIssues(issues);
   return `${summary}\n\n${details.map((line) => `- ${line}`).join("\n")}`;
+}
+
+const REPLY_LIMIT = 4000;
+
+/**
+ * The questions a design turn stopped on, or null when it produced an artifact.
+ *
+ * Two shapes count: a `{ questions: [...] }` output file, and no output file at
+ * all with the agent's final reply, which becomes one free-text question. An
+ * invalid questions file throws the same readable message as an artifact.
+ */
+export function parseHarnessQuestions(raw: unknown, reply: string | undefined): DesignQuestion[] | null {
+  if (raw === undefined || raw === null) {
+    const text = String(reply ?? "").trim();
+    if (!text) return null;
+    return [{ id: "reply", prompt: text.length > REPLY_LIMIT ? `${text.slice(0, REPLY_LIMIT)}…` : text }];
+  }
+  if (typeof raw !== "object" || Array.isArray(raw) || !("questions" in raw) || "body" in raw) return null;
+  const parsed = DesignQuestionsOutputSchema.safeParse(raw);
+  if (!parsed.success) throw new Error(artifactValidationMessage(parsed.error.issues as readonly ArtifactIssue[]));
+  const ids = new Set<string>();
+  return parsed.data.questions.map((question, ix) => {
+    const id = ids.has(question.id) ? `${question.id}-${ix + 1}` : question.id;
+    ids.add(id);
+    return { ...question, id };
+  });
 }
 
 type Json = Record<string, unknown>;

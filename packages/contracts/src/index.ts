@@ -3449,7 +3449,7 @@ export type WorkerToControl =
   | WorkerLeaseMessageV2
   | { type: "design.heartbeat"; runId: string; leaseId: string; epoch: number }
   | { type: "design.event"; runId: string; leaseId: string; epoch: number; event: { type: string; payload: unknown } }
-  | { type: "design.complete"; runId: string; leaseId: string; epoch: number; status: "completed" | "failed" | "cancelled"; artifact?: unknown; error?: string }
+  | { type: "design.complete"; runId: string; leaseId: string; epoch: number; status: "completed" | "failed" | "cancelled"; artifact?: unknown; summary?: string; error?: string }
   | { type: "planning.heartbeat"; runId: string; leaseId: string; epoch: number }
   | { type: "planning.event"; runId: string; leaseId: string; epoch: number; event: { type: string; payload: unknown } }
   | { type: "planning.complete"; runId: string; leaseId: string; epoch: number; status: "completed" | "failed" | "cancelled"; summary?: string; error?: string }
