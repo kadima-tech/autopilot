@@ -528,6 +528,25 @@ pub struct DesignArtifact {
     pub image: Option<DesignImage>,
     #[serde(deserialize_with = "de::opt")]
     pub current_state: Option<DesignCurrentState>,
+    /// Present when this spec artifact is a clickable prototype for a direction.
+    #[serde(deserialize_with = "de::opt")]
+    pub prototype: Option<PrototypeLink>,
+}
+
+/// The immutable source recorded on a clickable prototype artifact.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PrototypeLink {
+    #[serde(deserialize_with = "de::string")]
+    pub direction_id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub direction_name: String,
+    #[serde(deserialize_with = "de::string")]
+    pub source_version_id: String,
+    #[serde(deserialize_with = "de::number")]
+    pub source_version: i64,
+    #[serde(deserialize_with = "de::number")]
+    pub iteration: i64,
 }
 
 /// One visual design option (`DesignVisualOption`).
@@ -799,6 +818,81 @@ pub struct DesignExecution {
     pub progress: String,
 }
 
+/// One explicit keep/discard decision in a directions iteration.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DirectionSelection {
+    #[serde(deserialize_with = "de::string")]
+    pub direction_id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub direction_name: String,
+    /// `keep` or `discard`.
+    #[serde(deserialize_with = "de::string")]
+    pub decision: String,
+    #[serde(deserialize_with = "de::string")]
+    pub note: String,
+    #[serde(deserialize_with = "de::string")]
+    pub version_id: String,
+    #[serde(deserialize_with = "de::number")]
+    pub version: i64,
+    #[serde(deserialize_with = "de::string")]
+    pub decided_at: String,
+}
+
+/// What the review can honestly say about its clickable prototype.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Prototype {
+    /// `none`, `available`, `unavailable` or `broken`.
+    #[serde(deserialize_with = "de::string")]
+    pub state: String,
+    #[serde(deserialize_with = "de::string")]
+    pub label: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub version_id: Option<String>,
+    #[serde(deserialize_with = "de::opt_number")]
+    pub version: Option<i64>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub title: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub format: Option<String>,
+    #[serde(deserialize_with = "de::flag")]
+    pub clickable: bool,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub direction_id: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub direction_name: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub source_version_id: Option<String>,
+    #[serde(deserialize_with = "de::opt_number")]
+    pub source_version: Option<i64>,
+    #[serde(deserialize_with = "de::opt_number")]
+    pub iteration: Option<i64>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub reason: Option<String>,
+}
+
+/// The session funnel and requested/produced count shown above the tabs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DesignSession {
+    /// `explore`, `select` or `prototype`.
+    #[serde(deserialize_with = "de::string")]
+    pub stage: String,
+    #[serde(deserialize_with = "de::number")]
+    pub requested_count: i64,
+    #[serde(deserialize_with = "de::number")]
+    pub produced_count: i64,
+    #[serde(deserialize_with = "de::number")]
+    pub iteration: i64,
+    #[serde(deserialize_with = "de::vec")]
+    pub selections: Vec<DirectionSelection>,
+    #[serde(deserialize_with = "de::vec")]
+    pub carried_forward: Vec<DirectionSelection>,
+    #[serde(deserialize_with = "de::opt")]
+    pub prototype: Option<Prototype>,
+}
+
 /// `DesignReviewView`, the fields the chat's header and next step read.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -809,6 +903,9 @@ pub struct DesignReview {
     pub project_id: String,
     #[serde(deserialize_with = "de::string")]
     pub title: String,
+    /// `annotated-spec`, `html-prototype` or `generated-image`.
+    #[serde(deserialize_with = "de::string")]
+    pub mode: String,
     #[serde(deserialize_with = "de::string")]
     pub mode_label: String,
     /// `in_progress`, `approved`, `handed_off` or `blocked`.
@@ -816,6 +913,10 @@ pub struct DesignReview {
     pub status: String,
     #[serde(deserialize_with = "de::string")]
     pub stage: String,
+    #[serde(deserialize_with = "de::number")]
+    pub design_count: i64,
+    #[serde(deserialize_with = "de::opt")]
+    pub session: Option<DesignSession>,
     #[serde(deserialize_with = "de::opt_string")]
     pub awaiting_gate: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
@@ -961,6 +1062,143 @@ impl DesignReview {
                     .then_with(|| a.created_at.cmp(&b.created_at))
             })
     }
+
+    /// The funnel strip's model. A record from an older control plane has no
+    /// session and reads as an unfilled exploration rather than an error.
+    pub fn session(&self) -> DesignSession {
+        self.session.clone().unwrap_or_default()
+    }
+
+    /// The prototype the review can honestly show, if any.
+    pub fn prototype(&self) -> Prototype {
+        self.session().prototype.unwrap_or_default()
+    }
+
+    pub fn selection(&self, direction_id: &str) -> Option<DirectionSelection> {
+        self.session()
+            .selections
+            .into_iter()
+            .find(|selection| selection.direction_id == direction_id)
+    }
+
+    /// Count edits apply to unstarted work only.
+    pub fn can_change_count(&self) -> bool {
+        !self.handed_off() && self.active().is_none()
+    }
+
+    /// Carry-forward decisions are frozen by G2 and by a run in flight.
+    pub fn can_select(&self) -> bool {
+        self.directions().is_some()
+            && self.chosen_direction_id.is_none()
+            && !self.handed_off()
+            && self.active().is_none()
+    }
+
+    /// A direction can be prototyped only when it was explicitly kept (or G2
+    /// already chose it), the mode can render one, and nothing is running.
+    pub fn can_prototype(&self, direction_id: &str) -> bool {
+        if self.handed_off() || self.active().is_some() || self.mode != "html-prototype" {
+            return false;
+        }
+        if self.chosen_direction_id.as_deref() == Some(direction_id) {
+            return true;
+        }
+        self.selection(direction_id)
+            .is_some_and(|selection| selection.decision == "keep")
+    }
+}
+
+/// The session stage label (`Explore`, `Select`, `Prototype`).
+pub fn session_stage_label(stage: &str) -> &'static str {
+    match stage {
+        "explore" => "Explore",
+        "select" => "Select",
+        "prototype" => "Prototype",
+        _ => "Explore",
+    }
+}
+
+/// The requested/produced pair, as the persistent session strip says it.
+pub fn count_label(review: &DesignReview) -> String {
+    let session = review.session();
+    let iteration = if session.iteration > 0 {
+        format!("Iteration {}", session.iteration)
+    } else {
+        "First iteration".to_owned()
+    };
+    format!(
+        "{iteration} · requested {} · produced {}",
+        session.requested_count, session.produced_count
+    )
+}
+
+/// The carry-forward sentence under the stage rail.
+pub fn carried_forward_label(review: &DesignReview) -> String {
+    let carried = review.session().carried_forward;
+    if carried.is_empty() {
+        return "Nothing carried forward yet.".to_owned();
+    }
+    let names = carried
+        .iter()
+        .map(|selection| selection.direction_name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "Carried forward: {names} — {} direction{} kept.",
+        carried.len(),
+        if carried.len() == 1 { "" } else { "s" }
+    )
+}
+
+/// One direction's explicit decision, for the option card's tag.
+pub fn selection_label(selection: Option<&DirectionSelection>) -> &'static str {
+    match selection.map(|entry| entry.decision.as_str()) {
+        Some("keep") => "Kept",
+        Some("discard") => "Discarded",
+        _ => "Not decided",
+    }
+}
+
+pub fn prototype_state_label(state: &str) -> &'static str {
+    match state {
+        "available" => "Prototype ready",
+        "broken" => "Prototype broken",
+        "unavailable" => "No clickable prototype",
+        _ => "No prototype yet",
+    }
+}
+
+pub fn prototype_tone(state: &str) -> Tone {
+    match state {
+        "available" => Tone::Green,
+        "broken" => Tone::Red,
+        "unavailable" => Tone::Amber,
+        _ => Tone::Faint,
+    }
+}
+
+/// `design.count.set` for the next-request dialog.
+pub fn count_payload(review_id: &str, count: i64) -> Value {
+    json!({ "reviewId": review_id, "count": count })
+}
+
+/// `design.direction.decide` for a keep/discard button.
+pub fn selection_payload(review_id: &str, direction_id: &str, decision: &str) -> Value {
+    json!({
+        "reviewId": review_id,
+        "directionId": direction_id,
+        "decision": decision,
+        "note": if decision == "keep" { "Kept for the next stage." } else { "Discarded in the session." },
+    })
+}
+
+/// `design.prototype.run` for a kept direction.
+pub fn prototype_payload(review_id: &str, direction_id: &str) -> Value {
+    json!({
+        "reviewId": review_id,
+        "directionId": direction_id,
+        "notes": "Clickable prototype for review.",
+    })
 }
 
 /// A port of the canvas's `visualOptions`: a set's options, else its
@@ -1531,6 +1769,82 @@ mod tests {
             visual_options(&plain)[0].summary,
             "This is the latest reviewed output."
         );
+    }
+
+    #[test]
+    fn the_session_funnel_carries_counts_selections_and_a_prototype() {
+        let review: DesignReview = serde_json::from_value(json!({
+            "id": "r1",
+            "mode": "html-prototype",
+            "modeLabel": "Interactive HTML prototype",
+            "status": "in_progress",
+            "designCount": 2,
+            "session": {
+                "stage": "select",
+                "requestedCount": 2,
+                "producedCount": 2,
+                "iteration": 2,
+                "selections": [
+                    { "directionId": "a", "directionName": "Alpha", "decision": "keep", "versionId": "d2", "version": 2, "decidedAt": "2" },
+                    { "directionId": "b", "directionName": "Beta", "decision": "discard", "versionId": "d2", "version": 2, "decidedAt": "3" }
+                ],
+                "carriedForward": [
+                    { "directionId": "a", "directionName": "Alpha", "decision": "keep", "versionId": "d2", "version": 2, "decidedAt": "2" }
+                ],
+                "prototype": {
+                    "state": "unavailable",
+                    "label": "Prototype",
+                    "clickable": false,
+                    "reason": "No prototype yet."
+                }
+            },
+            "versions": [
+                { "id": "d2", "stage": "directions", "version": 2, "createdAt": "1", "artifact": {
+                    "directions": [{ "id": "a", "name": "Alpha" }, { "id": "b", "name": "Beta" }],
+                    "options": [{ "id": "a", "name": "Alpha" }, { "id": "b", "name": "Beta" }]
+                } }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(review.session().stage, "select");
+        assert_eq!(session_stage_label(&review.session().stage), "Select");
+        assert_eq!(count_label(&review), "Iteration 2 · requested 2 · produced 2");
+        assert_eq!(carried_forward_label(&review), "Carried forward: Alpha — 1 direction kept.");
+        assert_eq!(selection_label(review.selection("a").as_ref()), "Kept");
+        assert_eq!(selection_label(review.selection("b").as_ref()), "Discarded");
+        assert!(review.can_select());
+        assert!(review.can_prototype("a"));
+        assert!(!review.can_prototype("b"));
+        assert_eq!(review.prototype().state, "unavailable");
+        assert_eq!(prototype_state_label("available"), "Prototype ready");
+        assert_eq!(prototype_tone("broken"), Tone::Red);
+        assert!(review.can_change_count());
+        assert_eq!(count_payload("r1", 3), json!({ "reviewId": "r1", "count": 3 }));
+        assert_eq!(
+            selection_payload("r1", "a", "keep")["decision"],
+            json!("keep")
+        );
+        assert_eq!(prototype_payload("r1", "a")["directionId"], json!("a"));
+    }
+
+    #[test]
+    fn a_prototype_link_is_parsed_from_the_artifact() {
+        let version: DesignVersion = serde_json::from_value(json!({
+            "id": "s1", "stage": "spec", "version": 1, "artifactId": "x",
+            "artifact": {
+                "format": "html", "title": "Interactive prototype", "body": "<html></html>",
+                "prototype": {
+                    "prototype": true, "label": "Prototype",
+                    "directionId": "a", "directionName": "Alpha",
+                    "sourceVersionId": "d2", "sourceVersion": 2, "iteration": 2
+                }
+            }
+        }))
+        .unwrap();
+        let link = version.artifact.prototype.unwrap();
+        assert_eq!(link.direction_id, "a");
+        assert_eq!(link.source_version, 2);
+        assert_eq!(link.iteration, 2);
     }
 
     #[test]

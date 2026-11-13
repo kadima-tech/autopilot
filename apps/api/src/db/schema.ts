@@ -726,6 +726,9 @@ create table if not exists design_reviews (
   pack_id                  text,
   status                   text not null default 'in_progress',
   stage                    text not null default 'brief',
+  -- How many directions the next/current iteration asks for. A per-review
+  -- setting, not a fixed workflow constant; earlier version rows are untouched.
+  design_count             integer not null default 4,
   chosen_direction_id      text,
   chosen_direction_version_id text,
   pinned_spec_version_id   text,
@@ -777,6 +780,23 @@ create table if not exists design_gate_decisions (
 create index if not exists design_gate_review_idx on design_gate_decisions (review_id, gate, created_at);
 create unique index if not exists design_gate_approved_idx
   on design_gate_decisions (review_id, gate) where decision = 'approved';
+
+-- A carry-forward decision is not a gate. A row says one direction in one
+-- directions version was kept or discarded; the version itself is immutable.
+create table if not exists design_direction_decisions (
+  id           text primary key,
+  review_id    text not null references design_reviews(id) on delete cascade,
+  version_id   text not null references design_versions(id) on delete cascade,
+  direction_id text not null,
+  decision     text not null,
+  note         text not null default '',
+  actor_id     text not null default 'local-user',
+  created_at   timestamptz not null default now(),
+  check (decision in ('keep','discard')),
+  unique (version_id, direction_id)
+);
+create index if not exists design_direction_review_idx
+  on design_direction_decisions (review_id, version_id, created_at);
 
 -- Model-routing policies authored in the native routing pane. A row is the
 -- whole graph (nodes and typed connections) plus the ordered project scope.
@@ -1224,6 +1244,21 @@ export const MIGRATIONS: string[] = [
   `alter table design_reviews add column if not exists intent text not null default 'new_feature'`,
   `alter table design_reviews add column if not exists context jsonb not null default '{}'::jsonb`,
   `alter table design_reviews add column if not exists grounding jsonb not null default '{}'::jsonb`,
+  `alter table design_reviews add column if not exists design_count integer not null default 4`,
+  `create table if not exists design_direction_decisions (
+     id           text primary key,
+     review_id    text not null references design_reviews(id) on delete cascade,
+     version_id   text not null references design_versions(id) on delete cascade,
+     direction_id text not null,
+     decision     text not null,
+     note         text not null default '',
+     actor_id     text not null default 'local-user',
+     created_at   timestamptz not null default now(),
+     check (decision in ('keep','discard')),
+     unique (version_id, direction_id)
+   )`,
+  `create index if not exists design_direction_review_idx
+     on design_direction_decisions (review_id, version_id, created_at)`,
   `create index if not exists design_reviews_feature_idx on design_reviews (design_for_task_id, updated_at desc)`,
   `create index if not exists project_tasks_kind_idx on project_tasks (project_id, kind, status)`,
   // Exactly one design ticket may serve a feature. The partial predicate keeps

@@ -80,6 +80,7 @@ insert into design_reviews (id, project_id, title, brief, mode) values ('dreview
 insert into design_versions (id, review_id, stage, version, artifact, mode, harness, harness_reason) values
   ('dver_1', 'dreview_1', 'spec', 1, '{"html": "<p>hi</p>"}', 'full', 'claude', 'default');
 insert into design_gate_decisions (id, review_id, gate, version_id, decision) values ('gate_1', 'dreview_1', 'spec', 'dver_1', 'approved');
+insert into design_direction_decisions (id, review_id, version_id, direction_id, decision) values ('ddir_1', 'dreview_1', 'dver_1', 'direction-a', 'keep');
 insert into chat_turns (id, surface, chat_id, conversation_id, review_id, adapter, status, data) values
   ('pturn_1', 'planning', 'pconv_1', 'pconv_1', null, 'claude', 'completed', '{}'),
   ('bturn_1', 'breakout', 'pconv_2', 'pconv_2', null, 'claude', 'completed', '{}'),

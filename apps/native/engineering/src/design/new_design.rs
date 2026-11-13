@@ -7,9 +7,10 @@ use crate::screen;
 use autopilot_shared::api::{ApiClient, Project};
 use autopilot_shared::design::ProjectTask;
 use autopilot_shared::projects::new_design::{
-    created_design, default_project, payload, FAILED, INTRO, LANDING_HINT, OBJECTIVE_LABEL,
-    OBJECTIVE_PLACEHOLDER, ROUTE_LABEL, ROUTE_PLACEHOLDER, SCREENS_HINT, SCREENS_LABEL,
-    SCREENS_PLACEHOLDER, SUBMIT, TITLE, TITLE_PLACEHOLDER,
+    count_choices, created_design, default_project, payload, COUNT_HINT, COUNT_LABEL,
+    DEFAULT_COUNT, FAILED, INTRO, LANDING_HINT, OBJECTIVE_LABEL, OBJECTIVE_PLACEHOLDER,
+    ROUTE_LABEL, ROUTE_PLACEHOLDER, SCREENS_HINT, SCREENS_LABEL, SCREENS_PLACEHOLDER, SUBMIT,
+    TITLE, TITLE_PLACEHOLDER,
 };
 use autopilot_ui::text_input::{Newline, Submit};
 use autopilot_ui::{hint_text, Button, Dialog, Field, InputEvent, Select, TextInput};
@@ -34,6 +35,7 @@ pub struct NewDesignDialog {
     objective: Entity<TextInput>,
     route: Entity<TextInput>,
     screens: Entity<TextInput>,
+    count: i64,
     status: WriteStatus,
     _inputs: Vec<Subscription>,
 }
@@ -75,6 +77,7 @@ impl NewDesignDialog {
             objective,
             route,
             screens,
+            count: DEFAULT_COUNT,
             status: WriteStatus::default(),
             _inputs: inputs,
         }
@@ -97,6 +100,7 @@ impl NewDesignDialog {
             &read(&self.objective),
             &read(&self.route),
             &read(&self.screens),
+            self.count,
         );
         let body = match body {
             Ok(body) => body,
@@ -189,12 +193,25 @@ impl Render for NewDesignDialog {
                     .min_w_0()
                     .child(Field::new(SCREENS_LABEL, self.textarea(&self.screens))),
             );
+        let counts: Vec<i64> = (1..=8).collect();
+        let selected_count = counts.iter().position(|count| *count == self.count);
+        let count = Select::new("design-count")
+            .options(count_choices())
+            .selected(selected_count)
+            .on_select(cx.listener(move |this, ix: &usize, _, cx| {
+                if let Some(value) = counts.get(*ix) {
+                    this.count = *value;
+                    cx.notify();
+                }
+            }));
         let mut dialog = Dialog::new("new-design-dialog", TITLE)
             .child(hint_text(INTRO))
             .child(Field::new("Project", project))
             .child(Field::new("Title", self.title.clone()))
             .child(Field::new(OBJECTIVE_LABEL, self.textarea(&self.objective)))
             .child(context)
+            .child(Field::new(COUNT_LABEL, count))
+            .child(hint_text(COUNT_HINT))
             .child(hint_text(SCREENS_HINT))
             .child(hint_text(LANDING_HINT))
             .children(self.status.banners());
