@@ -1,6 +1,7 @@
 //! A small round state marker: connection, runtime and harness health.
 
 use crate::theme::{color, theme};
+use autopilot_shared::present::Tone;
 use gpui::{div, prelude::*, px, App, Pixels, Window};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -16,6 +17,18 @@ pub enum DotTone {
     Error,
     /// Selected or in progress.
     Accent,
+}
+
+impl From<Tone> for DotTone {
+    fn from(tone: Tone) -> Self {
+        match tone {
+            Tone::Green => DotTone::Live,
+            Tone::Red => DotTone::Error,
+            Tone::Amber => DotTone::Warning,
+            Tone::Accent => DotTone::Accent,
+            Tone::Normal | Tone::Faint => DotTone::Idle,
+        }
+    }
 }
 
 #[derive(IntoElement)]
@@ -51,5 +64,20 @@ impl RenderOnce for StatusDot {
             .size(self.size)
             .rounded(self.size / 2.)
             .bg(color(fill))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tones_map_to_dots() {
+        assert_eq!(DotTone::from(Tone::Green), DotTone::Live);
+        assert_eq!(DotTone::from(Tone::Red), DotTone::Error);
+        assert_eq!(DotTone::from(Tone::Amber), DotTone::Warning);
+        assert_eq!(DotTone::from(Tone::Accent), DotTone::Accent);
+        assert_eq!(DotTone::from(Tone::Faint), DotTone::Idle);
+        assert_eq!(DotTone::from(Tone::Normal), DotTone::Idle);
     }
 }

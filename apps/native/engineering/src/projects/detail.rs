@@ -13,20 +13,10 @@ use autopilot_shared::projects::{
 use autopilot_shared::surface::Screen;
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{Button, DotTone, Keycap, Segmented, StageBadge, StatusDot, Tag};
+use autopilot_ui::{Button, Keycap, Segmented, StageBadge, StatusDot, Tag};
 use gpui::{
     div, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, SharedString, Window,
 };
-
-fn dot(tone: Tone) -> DotTone {
-    match tone {
-        Tone::Green => DotTone::Live,
-        Tone::Red => DotTone::Error,
-        Tone::Amber => DotTone::Warning,
-        Tone::Accent => DotTone::Accent,
-        _ => DotTone::Idle,
-    }
-}
 
 fn metric(value: String, label: &'static str) -> AnyElement {
     let base = theme().base;
@@ -101,7 +91,7 @@ fn row(
         .text_color(color(base.dim))
         .cursor_pointer()
         .hover(move |el| el.bg(color(base.panel_2)).text_color(color(base.text)))
-        .child(StatusDot::new(dot(tone)))
+        .child(StatusDot::new(tone.into()))
         .child(div().flex_1().min_w_0().truncate().child(title))
         .children(meta.into_iter().map(|m| {
             div()

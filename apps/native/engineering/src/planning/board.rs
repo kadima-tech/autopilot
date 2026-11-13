@@ -16,11 +16,9 @@ use autopilot_shared::planning::board::{
     move_status_title, reorder_payload, step, tracker_label, BoardFilters, BoardScope, BoardView,
     BoardViewer, DropPosition, TaskMove,
 };
-use autopilot_shared::present::{workstream_tone, Tone};
+use autopilot_shared::present::workstream_tone;
 use autopilot_ui::theme::{color, text, theme, translucent};
-use autopilot_ui::{
-    Banner, Button, Chip, Count, DotTone, EmptyNote, InputEvent, StatusDot, Tag, TextInput,
-};
+use autopilot_ui::{Banner, Button, Chip, Count, EmptyNote, InputEvent, StatusDot, Tag, TextInput};
 use gpui::{
     div, prelude::*, px, AnyElement, AnyView, App, ClickEvent, Context, DragMoveEvent, Entity,
     FontWeight, SharedString, Window,
@@ -56,16 +54,6 @@ fn board_columns(columns: Vec<AnyElement>) -> impl Styled + IntoElement {
             .pb(px(12.))
             .children(columns),
     )
-}
-
-fn dot(tone: Tone) -> DotTone {
-    match tone {
-        Tone::Green => DotTone::Live,
-        Tone::Red => DotTone::Error,
-        Tone::Amber => DotTone::Warning,
-        Tone::Accent => DotTone::Accent,
-        _ => DotTone::Idle,
-    }
 }
 
 /// `.board-column-dot.<status>`.
@@ -1218,7 +1206,7 @@ impl PlanningScreen {
                 .bg(color(base.panel_3))
                 .text_size(text::badge())
                 .text_color(color(base.dim))
-                .child(StatusDot::new(dot(workstream_tone(&ws.status))))
+                .child(StatusDot::new(workstream_tone(&ws.status).into()))
                 .child(ws.status.replace('_', " "))
         });
         let more = task.workstreams.len().saturating_sub(3);

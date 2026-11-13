@@ -10,7 +10,7 @@ use autopilot_shared::present::{now_seconds, relative_time, Tone};
 use autopilot_shared::projects::mcp::{self, McpCall, McpClient, Minted};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{
-    hint_text, mono, Button, Checkbox, DotTone, EmptyNote, InputEvent, StatusDot, Tag, TextInput,
+    hint_text, mono, Button, Checkbox, EmptyNote, InputEvent, StatusDot, Tag, TextInput,
 };
 use gpui::{
     div, prelude::*, px, AnyElement, ClickEvent, ClipboardItem, Context, Entity, FontWeight,
@@ -370,11 +370,7 @@ fn log_row(id: String, tone: Tone, title: String, meta: Vec<String>) -> AnyEleme
         .rounded(px(6.))
         .text_size(text::control())
         .text_color(color(base.dim))
-        .child(StatusDot::new(match tone {
-            Tone::Green => DotTone::Live,
-            Tone::Amber => DotTone::Warning,
-            _ => DotTone::Error,
-        }))
+        .child(StatusDot::new(tone.into()))
         .child(div().flex_1().min_w_0().truncate().child(title))
         .children(meta.into_iter().map(|m| {
             div()
