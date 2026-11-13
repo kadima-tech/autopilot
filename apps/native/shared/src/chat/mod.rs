@@ -312,7 +312,7 @@ impl Default for ChatWidgetData {
 impl ChatWidgetData {
     /// A string field of the widget's data, `""` when absent.
     pub fn text(&self, key: &str) -> String {
-        value_text(self.data.get(key))
+        de::text(self.data.get(key))
     }
 
     pub fn flag(&self, key: &str) -> bool {
@@ -369,16 +369,6 @@ pub struct ChatView {
     #[serde(deserialize_with = "de::vec")]
     pub entries: Vec<ChatEntry>,
     pub has_older: bool,
-}
-
-/// JavaScript's `String(value)` for the scalar payload fields chat reads.
-pub(crate) fn value_text(value: Option<&Value>) -> String {
-    match value {
-        Some(Value::String(text)) => text.clone(),
-        Some(Value::Number(number)) => number.to_string(),
-        Some(Value::Bool(flag)) => flag.to_string(),
-        _ => String::new(),
-    }
 }
 
 #[cfg(test)]

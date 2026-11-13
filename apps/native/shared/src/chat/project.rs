@@ -2,7 +2,7 @@
 //! `packages/contracts/src/chat.ts`: ordering, folding activity bursts into
 //! one entry, and the activity wording every surface shares.
 
-use super::{value_text, ChatActivity, ChatEntry, ChatEntryKind, ChatRole, ChatWidgetData};
+use super::{ChatActivity, ChatEntry, ChatEntryKind, ChatRole, ChatWidgetData};
 use crate::api::StoredEvent;
 use serde_json::{Map, Value};
 
@@ -18,7 +18,7 @@ pub struct ChatEventRow {
 
 impl ChatEventRow {
     pub fn text(&self, key: &str) -> String {
-        value_text(self.payload.get(key))
+        crate::de::text(self.payload.get(key))
     }
 }
 

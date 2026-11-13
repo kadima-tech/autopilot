@@ -806,12 +806,7 @@ pub struct StoredEvent {
 
 impl StoredEvent {
     pub fn text(&self, key: &str) -> String {
-        match self.payload.get(key) {
-            Some(Value::String(text)) => text.clone(),
-            Some(Value::Number(number)) => number.to_string(),
-            Some(Value::Bool(flag)) => flag.to_string(),
-            _ => String::new(),
-        }
+        de::text(self.payload.get(key))
     }
 
     pub fn number(&self, key: &str) -> Option<f64> {
@@ -1545,7 +1540,10 @@ mod tests {
         }))
         .expect("workstream");
         let usage = run.latest_run.expect("run").usage.expect("usage");
-        assert_eq!((usage.input_tokens, usage.output_tokens), (Some(10.0), Some(4.0)));
+        assert_eq!(
+            (usage.input_tokens, usage.output_tokens),
+            (Some(10.0), Some(4.0))
+        );
         assert_eq!(usage.cost_usd, Some(0.25));
 
         let legacy: Workstream = serde_json::from_value(json!({

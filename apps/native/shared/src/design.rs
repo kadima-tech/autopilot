@@ -57,7 +57,7 @@ pub struct ProjectTask {
     pub design_for_task_id: Option<String>,
     #[serde(deserialize_with = "de::opt")]
     pub design: Option<DesignTicket>,
-    #[serde(deserialize_with = "float")]
+    #[serde(deserialize_with = "de::float")]
     pub sort_order: f64,
     #[serde(deserialize_with = "de::string")]
     pub created_at: String,
@@ -157,10 +157,6 @@ pub struct TaskWorkstream {
     pub title: String,
     #[serde(deserialize_with = "de::string")]
     pub status: String,
-}
-
-fn float<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
-    Ok(Value::deserialize(deserializer)?.as_f64().unwrap_or(0.))
 }
 
 /// The planning board's columns, as the web's `COLUMNS` names them.

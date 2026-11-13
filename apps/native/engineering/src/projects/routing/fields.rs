@@ -38,12 +38,7 @@ pub(super) fn initial_text(node: &Node, field: &ConfigField) -> String {
                 .join("\n"),
             _ => String::new(),
         },
-        _ => match value {
-            Some(Value::String(text)) => text.clone(),
-            Some(Value::Number(number)) => number.to_string(),
-            Some(Value::Bool(flag)) => flag.to_string(),
-            _ => String::new(),
-        },
+        _ => autopilot_shared::de::text(value),
     }
 }
 

@@ -40,7 +40,7 @@ pub mod attention;
 pub mod bug_report;
 pub mod capture;
 pub mod chat;
-mod de;
+pub mod de;
 pub mod design;
 pub mod harness;
 pub mod images;

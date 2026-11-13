@@ -65,14 +65,6 @@ fn status<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Status, D::Error
     Ok(Status::parse(&de::string(deserializer)?))
 }
 
-fn float<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
-    Ok(match Value::deserialize(deserializer)? {
-        Value::Number(number) => number.as_f64().unwrap_or(0.0),
-        Value::String(text) => text.trim().parse().unwrap_or(0.0),
-        _ => 0.0,
-    })
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Basis {
     Shorthand,
@@ -95,7 +87,7 @@ fn basis<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Basis, D::Error> 
 pub struct Routing {
     #[serde(deserialize_with = "basis")]
     pub basis: Basis,
-    #[serde(deserialize_with = "float")]
+    #[serde(deserialize_with = "de::float")]
     pub confidence: f64,
     #[serde(deserialize_with = "de::opt_string")]
     pub shorthand: Option<String>,
@@ -109,7 +101,7 @@ pub struct Candidate {
     pub project_id: String,
     #[serde(deserialize_with = "de::string")]
     pub project_name: String,
-    #[serde(deserialize_with = "float")]
+    #[serde(deserialize_with = "de::float")]
     pub score: f64,
     #[serde(deserialize_with = "de::string")]
     pub reason: String,

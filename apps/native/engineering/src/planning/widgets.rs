@@ -5,6 +5,7 @@ use crate::cards::{self, card, decide, hint, row, title};
 use autopilot_chat::widgets::{detail, tone_line};
 use autopilot_chat::{ChatWidget, WidgetCx, WidgetRegistry};
 use autopilot_shared::chat::{ChatEntry, ChatWidgetData};
+use autopilot_shared::de::text_at;
 use autopilot_shared::planning::{
     action_kind, action_title, apply_label, outcome_title, pending_proposals, PlanningTarget,
     APPLY, DISMISS, OPEN,
@@ -31,14 +32,6 @@ fn data(entry: &ChatEntry) -> ChatWidgetData {
     entry.widget.clone().unwrap_or_default()
 }
 
-fn text(value: &Value, key: &str) -> String {
-    match value.get(key) {
-        Some(Value::String(text)) => text.clone(),
-        Some(Value::Number(number)) => number.to_string(),
-        _ => String::new(),
-    }
-}
-
 /// `planning.action`: a proposal with Apply / Dismiss while it is pending,
 /// or the one-line record of an outcome.
 struct Action;
@@ -61,13 +54,13 @@ impl ChatWidget for Action {
         }
         let action = &data.data["action"];
         let target = PlanningTarget::Action {
-            conversation_id: text(action, "conversationId"),
-            action_id: text(action, "id"),
+            conversation_id: text_at(action, "conversationId"),
+            action_id: text_at(action, "id"),
         }
         .key();
         let input = &action["action"];
-        let status = text(action, "status");
-        let error = Some(text(&action["result"], "error")).filter(|e| !e.is_empty());
+        let status = text_at(action, "status");
+        let error = Some(text_at(&action["result"], "error")).filter(|e| !e.is_empty());
         card()
             .child(
                 row()
@@ -76,25 +69,26 @@ impl ChatWidget for Action {
                     .child(hint(status.clone())),
             )
             .child(title(action_title(action)))
-            .when(!text(action, "reason").is_empty(), |el| {
-                el.child(cards::dim(text(action, "reason")))
+            .when(!text_at(action, "reason").is_empty(), |el| {
+                el.child(cards::dim(text_at(action, "reason")))
             })
-            .when(!text(input, "outcome").is_empty(), |el| {
-                el.child(cards::dim(text(input, "outcome")))
+            .when(!text_at(input, "outcome").is_empty(), |el| {
+                el.child(cards::dim(text_at(input, "outcome")))
             })
-            .when(text(input, "kind") == "refine_note", |el| {
+            .when(text_at(input, "kind") == "refine_note", |el| {
                 el.child(hint(
                     "Pending only: no ticket exists until you approve this proposal.",
                 ))
             })
             .when(
-                text(input, "kind") == "update_task" && text(input, "status") == "in_progress",
+                text_at(input, "kind") == "update_task"
+                    && text_at(input, "status") == "in_progress",
                 |el| el.child(hint("This board update does not start a worker.")),
             )
             .when_some(action["actor"].get("name").map(|_| ()), |el, _| {
                 el.child(hint(format!(
                     "Requested by {} · external MCP client",
-                    text(&action["actor"], "name")
+                    text_at(&action["actor"], "name")
                 )))
             })
             .when(status == "pending" && ctx.is_open(&target), |el| {
@@ -124,9 +118,9 @@ impl ChatWidget for Refinement {
     fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
         let data = data(entry);
         let session = &data.data["session"];
-        let session_id = text(session, "id");
+        let session_id = text_at(session, "id");
         let notes = session["notes"].as_array().cloned().unwrap_or_default();
-        let completed = text(session, "status") == "completed";
+        let completed = text_at(session, "status") == "completed";
         let pending = pending_proposals(session);
         let all = PlanningTarget::Refinement {
             session_id: session_id.clone(),
@@ -135,7 +129,7 @@ impl ChatWidget for Refinement {
         .key();
 
         let note_cards = notes.iter().map(|note| {
-            let state = text(note, "state");
+            let state = text_at(note, "state");
             let proposals = note["proposals"].as_array().cloned().unwrap_or_default();
             div()
                 .flex()
@@ -146,7 +140,7 @@ impl ChatWidget for Refinement {
                 .border_color(color(theme().base.line))
                 .child(
                     row()
-                        .child(title(match text(note, "title") {
+                        .child(title(match text_at(note, "title") {
                             t if t.is_empty() => "Untitled note".to_owned(),
                             t => t,
                         }))
@@ -155,7 +149,7 @@ impl ChatWidget for Refinement {
                 .when(state == "dismissed", |el| {
                     el.child(hint(format!(
                         "Dismissed from this session: {}. No ticket was created; the note is recoverable in Notes.",
-                        match text(note, "reason") {
+                        match text_at(note, "reason") {
                             r if r.is_empty() => "no reason recorded".to_owned(),
                             r => r,
                         }
@@ -165,21 +159,21 @@ impl ChatWidget for Refinement {
                     el.child(hint("No proposal yet for this note."))
                 })
                 .children(proposals.iter().map(|proposal| {
-                    let action_id = text(proposal, "actionId");
+                    let action_id = text_at(proposal, "actionId");
                     let target = PlanningTarget::Refinement {
                         session_id: session_id.clone(),
                         action_id: Some(action_id.clone()),
                     }
                     .key();
-                    let status = text(proposal, "status");
+                    let status = text_at(proposal, "status");
                     div()
                         .flex()
                         .flex_col()
                         .gap(px(4.))
                         .child(
                             row()
-                                .child(text(proposal, "title"))
-                                .child(Tag::new(if text(proposal, "intent") == "update" {
+                                .child(text_at(proposal, "title"))
+                                .child(Tag::new(if text_at(proposal, "intent") == "update" {
                                     "Update linked ticket"
                                 } else {
                                     "New ticket"
@@ -246,11 +240,11 @@ impl ChatWidget for Breakout {
         let data = data(entry);
         let linked = &data.data["breakout"];
         let payload = &data.data["payload"];
-        let pick = |key: &str| match text(linked, key) {
-            value if value.is_empty() => text(payload, key),
+        let pick = |key: &str| match text_at(linked, key) {
+            value if value.is_empty() => text_at(payload, key),
             value => value,
         };
-        let returned = match text(linked, "status") {
+        let returned = match text_at(linked, "status") {
             status if status.is_empty() => entry.event_type.as_deref() == Some("breakout.returned"),
             status => status == "returned",
         };
@@ -347,11 +341,11 @@ impl ChatWidget for Memory {
     fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
         let data = data(entry);
         let memory = &data.data["memory"];
-        let kind = text(&data.data, "kind");
-        let status = text(memory, "status");
+        let kind = text_at(&data.data, "kind");
+        let status = text_at(memory, "status");
         let correction = matches!(kind.as_str(), "created" | "corrected");
         let target = PlanningTarget::Memory {
-            memory_id: text(memory, "id"),
+            memory_id: text_at(memory, "id"),
         }
         .key();
         card()
@@ -373,25 +367,25 @@ impl ChatWidget for Memory {
                         },
                     ))
                     .child(div().flex_1())
-                    .child(hint(text(memory, "citation"))),
+                    .child(hint(text_at(memory, "citation"))),
             )
-            .when(!text(memory, "title").is_empty(), |el| {
-                el.child(title(text(memory, "title")))
+            .when(!text_at(memory, "title").is_empty(), |el| {
+                el.child(title(text_at(memory, "title")))
             })
-            .child(cards::dim(text(memory, "statement")))
-            .when(!text(&data.data, "previousStatement").is_empty(), |el| {
+            .child(cards::dim(text_at(memory, "statement")))
+            .when(!text_at(&data.data, "previousStatement").is_empty(), |el| {
                 el.child(hint(format!(
                     "Previous statement: {}",
-                    text(&data.data, "previousStatement")
+                    text_at(&data.data, "previousStatement")
                 )))
             })
-            .when(!text(&data.data, "reason").is_empty(), |el| {
-                el.child(hint(format!("Reason: {}", text(&data.data, "reason"))))
+            .when(!text_at(&data.data, "reason").is_empty(), |el| {
+                el.child(hint(format!("Reason: {}", text_at(&data.data, "reason"))))
             })
-            .when(!text(memory, "supersedesId").is_empty(), |el| {
+            .when(!text_at(memory, "supersedesId").is_empty(), |el| {
                 el.child(hint(format!(
                     "Supersedes {}; the earlier claim is kept as history.",
-                    text(memory, "supersedesId")
+                    text_at(memory, "supersedesId")
                 )))
             })
             .when(correction && status == "active", |el| {
@@ -418,7 +412,7 @@ impl ChatWidget for Focus {
 
     fn render(&self, entry: &ChatEntry, _: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
         let data = data(entry);
-        let reason = text(&data.data["focus"], "reason");
+        let reason = text_at(&data.data["focus"], "reason");
         tone_line(Tone::Accent)
             .child(format!(
                 "↗ {}",
@@ -428,13 +422,15 @@ impl ChatWidget for Focus {
                     reason
                 }
             ))
-            .child(detail(match text(&data.data["focus"], "panel").as_str() {
-                "plan" => "Plan tab",
-                "board" => "Board tab",
-                "workers" => "active work panel",
-                "decision" => "Decisions tab",
-                _ => "task detail in web",
-            }))
+            .child(detail(
+                match text_at(&data.data["focus"], "panel").as_str() {
+                    "plan" => "Plan tab",
+                    "board" => "Board tab",
+                    "workers" => "active work panel",
+                    "decision" => "Decisions tab",
+                    _ => "task detail in web",
+                },
+            ))
             .into_any_element()
     }
 }

@@ -8,7 +8,7 @@
 use crate::api::Workstream;
 use crate::api::{encode, ApiClient, ApiResult};
 use crate::chat::{ChatEntry, ChatSurface, ComposerPlaceholder, ComposerSpec, WidgetKind};
-use crate::de;
+use crate::de::{self, text_at};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -294,20 +294,20 @@ pub fn history_entry(
     tasks: &[(String, String)],
 ) -> Option<HistoryEntry> {
     let payload = &event.payload;
-    let action_id = text(payload, "actionId");
+    let action_id = text_at(payload, "actionId");
     let recorded = actions
         .iter()
         .find(|a| !action_id.is_empty() && a.id == action_id);
     let (input, reason) = match recorded {
         Some(action) => (Some(&action.action), action.reason.clone()),
         None => match payload.get("action") {
-            Some(input) if input.is_object() => (Some(input), text(payload, "reason")),
+            Some(input) if input.is_object() => (Some(input), text_at(payload, "reason")),
             _ => (None, String::new()),
         },
     };
     let operation = match input {
         Some(input) => {
-            let target = match (text(input, "title"), text(input, "taskId")) {
+            let target = match (text_at(input, "title"), text_at(input, "taskId")) {
                 (title, _) if !title.is_empty() => title,
                 (_, task) if !task.is_empty() => tasks
                     .iter()
@@ -316,14 +316,14 @@ pub fn history_entry(
                     .unwrap_or(task),
                 _ => "task".to_owned(),
             };
-            match text(input, "kind").as_str() {
+            match text_at(input, "kind").as_str() {
                 "create_task" => format!("Create task: {target}"),
-                "update_task" if text(input, "status") == "cancelled" => {
+                "update_task" if text_at(input, "status") == "cancelled" => {
                     format!("Cancel task: {target}")
                 }
                 "update_task" => format!("Update task: {target}"),
                 "delegate" => format!("Start worker for {target}"),
-                "refine_note" if text(input, "intent") == "update" => {
+                "refine_note" if text_at(input, "intent") == "update" => {
                     format!("Update ticket from note: {target}")
                 }
                 "refine_note" => format!("Create ticket from note: {target}"),
@@ -332,7 +332,7 @@ pub fn history_entry(
         }
         None => "Project change".to_owned(),
     };
-    let or = |key: &str, fallback: &str| match text(payload, key) {
+    let or = |key: &str, fallback: &str| match text_at(payload, key) {
         value if value.is_empty() => fallback.to_owned(),
         value => value,
     };
@@ -373,7 +373,7 @@ pub fn history_entry(
         "refinement.decided" => entry(
             format!(
                 "{} refinement proposals",
-                if text(payload, "decision") == "approve" {
+                if text_at(payload, "decision") == "approve" {
                     "Approved"
                 } else {
                     "Rejected"
@@ -387,23 +387,23 @@ pub fn history_entry(
         ),
         "plan.updated" => entry(
             "Updated the project plan".to_owned(),
-            text(payload, "summary"),
+            text_at(payload, "summary"),
         ),
         "breakout.opened" => entry(
             format!("Opened breakout: {}", or("title", "focused problem")),
-            text(payload, "problem"),
+            text_at(payload, "problem"),
         ),
         "breakout.returned" => entry(
             format!("Returned breakout findings: {}", or("title", "breakout")),
-            text(payload, "summary"),
+            text_at(payload, "summary"),
         ),
         "breakout.linked" => entry(
             "Linked to a PM thread".to_owned(),
             or("parentConversationTitle", "Breakout"),
         ),
-        "panel.focus" => entry("Highlighted context".to_owned(), text(payload, "reason")),
+        "panel.focus" => entry("Highlighted context".to_owned(), text_at(payload, "reason")),
         "turn.status" => entry(
-            match text(payload, "status").as_str() {
+            match text_at(payload, "status").as_str() {
                 "queued" => "Waiting for a PM runtime",
                 "running" => "Reviewing your request",
                 "completed" => "Finished responding",
@@ -412,10 +412,10 @@ pub fn history_entry(
                 _ => "PM status changed",
             }
             .to_owned(),
-            text(payload, "error"),
+            text_at(payload, "error"),
         ),
         "agent.progress" => {
-            let message = text(payload, "message").trim().to_owned();
+            let message = text_at(payload, "message").trim().to_owned();
             let noise = ["bash", "shell", "working", "agent progress", "tool"];
             if message.is_empty() || noise.contains(&message.to_lowercase().as_str()) {
                 None
@@ -597,11 +597,11 @@ pub fn open_decisions(entries: &[ChatEntry]) -> HashSet<String> {
         match &widget.kind {
             WidgetKind::PlanningAction => {
                 let action = &widget.data["action"];
-                if widget.text("kind") == "proposal" && text(action, "status") == "pending" {
+                if widget.text("kind") == "proposal" && text_at(action, "status") == "pending" {
                     open.insert(
                         PlanningTarget::Action {
-                            conversation_id: text(action, "conversationId"),
-                            action_id: text(action, "id"),
+                            conversation_id: text_at(action, "conversationId"),
+                            action_id: text_at(action, "id"),
                         }
                         .key(),
                     );
@@ -609,7 +609,7 @@ pub fn open_decisions(entries: &[ChatEntry]) -> HashSet<String> {
             }
             WidgetKind::PlanningRefinement => {
                 let session = &widget.data["session"];
-                let session_id = text(session, "id");
+                let session_id = text_at(session, "id");
                 let pending = pending_proposals(session);
                 if !pending.is_empty() {
                     open.insert(
@@ -641,8 +641,8 @@ pub fn pending_proposals(session: &Value) -> Vec<String> {
     array(session, "notes")
         .iter()
         .flat_map(|note| array(note, "proposals"))
-        .filter(|proposal| text(proposal, "status") == "pending")
-        .map(|proposal| text(proposal, "actionId"))
+        .filter(|proposal| text_at(proposal, "status") == "pending")
+        .map(|proposal| text_at(proposal, "actionId"))
         .filter(|id| !id.is_empty())
         .collect()
 }
@@ -650,7 +650,7 @@ pub fn pending_proposals(session: &Value) -> Vec<String> {
 /// A proposal card's title, as the web's `ActionList` picks it.
 pub fn action_title(action: &Value) -> String {
     let input = &action["action"];
-    match (text(input, "title"), text(input, "taskId")) {
+    match (text_at(input, "title"), text_at(input, "taskId")) {
         (title, _) if !title.is_empty() => title,
         (_, task) if !task.is_empty() => task,
         _ => "Project change".to_owned(),
@@ -659,15 +659,15 @@ pub fn action_title(action: &Value) -> String {
 
 /// The kind tag (`create task`, `delegate`…).
 pub fn action_kind(action: &Value) -> String {
-    text(&action["action"], "kind").replace('_', " ")
+    text_at(&action["action"], "kind").replace('_', " ")
 }
 
 /// The apply button's wording.
 pub fn apply_label(action: &Value) -> &'static str {
     let input = &action["action"];
-    match text(input, "kind").as_str() {
+    match text_at(input, "kind").as_str() {
         "delegate" => "Approve worker start",
-        "refine_note" if text(input, "intent") == "update" => "Update ticket",
+        "refine_note" if text_at(input, "intent") == "update" => "Update ticket",
         "refine_note" => "Create ticket",
         _ => "Apply change",
     }
@@ -678,19 +678,19 @@ pub fn apply_label(action: &Value) -> &'static str {
 pub fn outcome_title(event_type: &str, payload: &Value) -> String {
     let operation = match payload.get("action") {
         Some(input) if input.is_object() => {
-            let target = match (text(input, "title"), text(input, "taskId")) {
+            let target = match (text_at(input, "title"), text_at(input, "taskId")) {
                 (title, _) if !title.is_empty() => title,
                 (_, task) if !task.is_empty() => task,
                 _ => "task".to_owned(),
             };
-            match text(input, "kind").as_str() {
+            match text_at(input, "kind").as_str() {
                 "create_task" => format!("Create task: {target}"),
-                "update_task" if text(input, "status") == "cancelled" => {
+                "update_task" if text_at(input, "status") == "cancelled" => {
                     format!("Cancel task: {target}")
                 }
                 "update_task" => format!("Update task: {target}"),
                 "delegate" => format!("Start worker for {target}"),
-                "refine_note" if text(input, "intent") == "update" => {
+                "refine_note" if text_at(input, "intent") == "update" => {
                     format!("Update ticket from note: {target}")
                 }
                 "refine_note" => format!("Create ticket from note: {target}"),
@@ -707,14 +707,6 @@ pub fn outcome_title(event_type: &str, payload: &Value) -> String {
         "action.dismissed" => format!("Dismissed · {operation}"),
         "action.superseded" => format!("Superseded · {operation}"),
         _ => operation,
-    }
-}
-
-fn text(value: &Value, key: &str) -> String {
-    match value.get(key) {
-        Some(Value::String(text)) => text.clone(),
-        Some(Value::Number(number)) => number.to_string(),
-        _ => String::new(),
     }
 }
 
