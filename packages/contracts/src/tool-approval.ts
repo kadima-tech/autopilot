@@ -9,6 +9,9 @@
  * A rule is `bash:<words>` (a command whose leading words match) or
  * `tool:<Name>` (every call of one tool). Rules come from
  * `DEFAULT_TOOL_APPROVAL_RULES` plus what the user chose to "always allow".
+ *
+ * A project can also auto-approve: every tool call is allowed without asking,
+ * and turning it on releases the calls already waiting.
  */
 
 export type ToolApprovalDecision = "allow" | "deny" | "pending";
@@ -26,6 +29,15 @@ export interface ToolApprovalSubject {
   segments: string[][];
   /** The command does something no rule may cover (substitution, redirect to a file). */
   unsafe: boolean;
+}
+
+/** The `project.configuration` key that switches auto-approve on. */
+export const AUTO_APPROVE_TOOLS_KEY = "autoApproveTools";
+
+/** Whether a project allows every tool call without asking; off unless explicitly on. */
+export function projectAutoApprovesTools(configuration: unknown): boolean {
+  if (!configuration || typeof configuration !== "object" || Array.isArray(configuration)) return false;
+  return (configuration as Record<string, unknown>)[AUTO_APPROVE_TOOLS_KEY] === true;
 }
 
 const SHELL_TOOLS = new Set(["Bash", "bash", "shell", "Shell"]);

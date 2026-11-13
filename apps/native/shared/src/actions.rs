@@ -400,6 +400,16 @@ impl Command {
         )
     }
 
+    /// Approve a tool approval and switch its project to auto-approve, which
+    /// also releases every tool call already waiting there.
+    pub fn auto_approve(approval_id: &str) -> Self {
+        Self::new(
+            "approval.resolve",
+            json!({ "approvalId": approval_id, "decision": "approved", "autoApprove": true }),
+            "Could not resolve the approval.",
+        )
+    }
+
     pub fn message(
         workstream_id: &str,
         text: &str,
@@ -597,6 +607,10 @@ mod tests {
         assert_eq!(
             Command::always_allow("ap").payload,
             json!({ "approvalId": "ap", "decision": "approved", "remember": true })
+        );
+        assert_eq!(
+            Command::auto_approve("ap").payload,
+            json!({ "approvalId": "ap", "decision": "approved", "autoApprove": true })
         );
 
         let failed = ws(

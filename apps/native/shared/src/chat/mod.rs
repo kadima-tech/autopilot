@@ -326,7 +326,7 @@ impl ChatWidgetData {
     /// `WebFetch`), or `None` when the request cannot be remembered. Port of
     /// `toolApprovalRuleLabel` in `packages/contracts/src/tool-approval.ts`.
     pub fn always_allow_label(&self) -> Option<String> {
-        if self.text("action") != "tool" {
+        if !self.is_tool_approval() {
             return None;
         }
         let rule = self.data.get("scope")?.get("rule")?.as_str()?;
@@ -335,6 +335,12 @@ impl ChatWidgetData {
             .or_else(|| rule.strip_prefix("tool:"))
             .unwrap_or(rule);
         (!label.is_empty()).then(|| label.to_owned())
+    }
+
+    /// A harness asking before a tool call: the approval that "Always allow"
+    /// and "Auto-approve all" apply to.
+    pub fn is_tool_approval(&self) -> bool {
+        self.text("action") == "tool"
     }
 }
 
@@ -435,8 +441,11 @@ mod tests {
             Some("WebFetch".into())
         );
         assert_eq!(tool(Value::Null).always_allow_label(), None);
+        assert!(tool(Value::Null).is_tool_approval());
+        assert!(!data(json!({ "action": "execute" })).is_tool_approval());
         assert_eq!(
-            data(json!({ "action": "execute", "scope": { "rule": "bash:ls" } })).always_allow_label(),
+            data(json!({ "action": "execute", "scope": { "rule": "bash:ls" } }))
+                .always_allow_label(),
             None
         );
     }

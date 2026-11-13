@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   DEFAULT_TOOL_APPROVAL_RULES,
+  projectAutoApprovesTools,
   toolApprovalAllowed,
   toolApprovalRuleLabel,
   toolApprovalSubject,
@@ -57,4 +58,11 @@ test("non-shell tools are approved per tool", () => {
   assert.equal(subject.rule, "tool:WebFetch");
   assert.equal(toolApprovalAllowed(subject, DEFAULT_TOOL_APPROVAL_RULES), false);
   assert.equal(toolApprovalAllowed(subject, ["tool:WebFetch"]), true);
+});
+
+test("auto-approve is off unless the project explicitly switched it on", () => {
+  assert.equal(projectAutoApprovesTools({ autoApproveTools: true }), true);
+  for (const configuration of [undefined, null, {}, [], { autoApproveTools: "true" }, { autoApproveTools: false }]) {
+    assert.equal(projectAutoApprovesTools(configuration), false, JSON.stringify(configuration));
+  }
 });

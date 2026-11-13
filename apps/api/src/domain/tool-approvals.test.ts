@@ -88,3 +88,53 @@ test("a denied call reports the decision, and a finished run cannot be approved"
   assert.equal(refused.ok, false);
   assert.match(refused.error ?? "", /already finished/);
 });
+
+test("auto-approve allows every later call and releases the calls already waiting", async (t) => {
+  const { ask, status, commands, db, projection } = await runWithToken(t);
+  const first = (await ask("pnpm install")).result as { approvalId: string };
+  const second = (await ask("docker ps")).result as { approvalId: string };
+
+  const resolved = await commands.execute({
+    type: "approval.resolve",
+    payload: { approvalId: first.approvalId, decision: "approved", autoApprove: true },
+  });
+  assert.equal(resolved.ok, true, resolved.error);
+  assert.equal((await status(first.approvalId)).result?.decision, "allow");
+  assert.deepEqual((await status(second.approvalId)).result, { decision: "allow", note: "auto-approved" });
+  assert.equal((await projection()).attentions.length, 0);
+
+  const [project] = await db.rows<{ configuration: unknown }>(`select configuration from projects where id = 'proj_1'`);
+  const configuration = typeof project.configuration === "string" ? JSON.parse(project.configuration) : project.configuration;
+  assert.equal(configuration.autoApproveTools, true);
+  // Even a command no rule may cover runs without asking now.
+  assert.deepEqual((await ask("curl https://example.com > out.txt")).result, { decision: "allow" });
+  assert.equal((await db.rows(`select id from approvals where status = 'pending'`)).length, 0);
+});
+
+test("switching auto-approve on in the project settings releases waiting calls; off asks again", async (t) => {
+  const { ask, status, commands } = await runWithToken(t);
+  const waiting = (await ask("docker ps")).result as { approvalId: string };
+
+  const on = await commands.execute({
+    type: "project.update",
+    payload: { projectId: "proj_1", configuration: { autoApproveTools: true } },
+  });
+  assert.equal(on.ok, true, on.error);
+  assert.equal((await status(waiting.approvalId)).result?.decision, "allow");
+
+  await commands.execute({
+    type: "project.update",
+    payload: { projectId: "proj_1", configuration: { autoApproveTools: false } },
+  });
+  assert.equal(((await ask("docker ps")).result as { decision: string }).decision, "pending");
+});
+
+test("only an approved tool call can switch on auto-approve", async (t) => {
+  const { ask, commands } = await runWithToken(t);
+  const waiting = (await ask("docker ps")).result as { approvalId: string };
+  const refused = await commands.execute({
+    type: "approval.resolve",
+    payload: { approvalId: waiting.approvalId, decision: "denied", autoApprove: true },
+  });
+  assert.equal(refused.ok, false);
+});

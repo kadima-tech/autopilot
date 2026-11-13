@@ -442,6 +442,28 @@ impl ProjectsScreen {
                     "When a task has no model chosen, Jev picks one from the active harness's live list. Off keeps every saved model choice and uses the harness default where none is set.",
                 )),
         );
+        let approve_pid = pid.clone();
+        policy_box = policy_box.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .pt(px(9.))
+                .border_t_1()
+                .border_color(color(base.line_soft))
+                .child(
+                    Checkbox::new("project-auto-approve", "Auto-approve tool calls")
+                        .checked(draft.auto_approve_tools)
+                        .disabled(busy)
+                        .on_toggle(cx.listener(move |this, checked: &bool, _, cx| {
+                            let (pid, checked) = (approve_pid.clone(), *checked);
+                            this.edit_harness(&pid, move |d, _| d.auto_approve_tools = checked, cx)
+                        })),
+                )
+                .child(hint_text(
+                    "Agents run every shell command and tool without asking you first, and calls already waiting are approved on save. Off asks before anything outside the read-only checks and your \"Always allow\" rules.",
+                )),
+        );
         policy_box = policy_box.children(status.banners());
         let unsupported = match &catalog {
             Some(catalog) => {

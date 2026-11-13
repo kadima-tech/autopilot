@@ -3,6 +3,7 @@
 //! Instances, catalogs and labels come from [`crate::harness`].
 
 use crate::api::{Harness, Runtime};
+use crate::harness::policy::AUTO_APPROVE_TOOLS_KEY;
 use crate::harness::{
     catalog_for_adapter, model_support, normalize_model, HarnessInstanceOption, HarnessPolicy,
     ModelSupport,
@@ -23,6 +24,7 @@ pub struct HarnessDraft {
     pub accounts: BTreeMap<String, String>,
     pub models: BTreeMap<String, String>,
     pub auto_route_models: bool,
+    pub auto_approve_tools: bool,
 }
 
 impl Default for HarnessDraft {
@@ -33,6 +35,7 @@ impl Default for HarnessDraft {
             accounts: BTreeMap::new(),
             models: BTreeMap::new(),
             auto_route_models: true,
+            auto_approve_tools: false,
         }
     }
 }
@@ -81,6 +84,7 @@ impl HarnessDraft {
             accounts: policy.accounts.clone(),
             models: policy.models.clone(),
             auto_route_models: policy.auto_route_models,
+            auto_approve_tools: policy.auto_approve_tools,
         }
     }
 
@@ -155,6 +159,7 @@ impl HarnessDraft {
         initial != sorted(&self.allowed)
             || self.default_harness != policy.default_harness.clone().unwrap_or_default()
             || self.auto_route_models != policy.auto_route_models
+            || self.auto_approve_tools != policy.auto_approve_tools
             || visible_entries(&self.accounts, &initial)
                 != visible_entries(&policy.accounts, &initial)
             || visible_entries(&self.models, &initial) != visible_entries(&policy.models, &initial)
@@ -256,12 +261,17 @@ pub fn save(
     next.insert("harnessAccounts".into(), json!(accounts));
     next.insert("harnessModels".into(), json!(models));
     next.insert("autoRouteModels".into(), json!(draft.auto_route_models));
+    next.insert(
+        AUTO_APPROVE_TOOLS_KEY.into(),
+        json!(draft.auto_approve_tools),
+    );
     let saved = HarnessDraft {
         allowed,
         default_harness: default_harness.unwrap_or_default(),
         accounts,
         models,
         auto_route_models: draft.auto_route_models,
+        auto_approve_tools: draft.auto_approve_tools,
     };
     (next, saved)
 }
@@ -388,6 +398,7 @@ mod tests {
         assert_eq!(next["harnessModels"], json!({ "claude": "opus" }));
         assert_eq!(next["theme"], json!("dark"));
         assert!(!next.contains_key("defaultAdapter"));
+        assert_eq!(next["autoApproveTools"], json!(false));
         assert_eq!(saved.models.get("claude").map(String::as_str), Some("opus"));
 
         draft.default_harness.clear();
@@ -396,6 +407,27 @@ mod tests {
         assert_eq!(
             save_payload("proj-1", next.clone()),
             json!({ "projectId": "proj-1", "configuration": next })
+        );
+    }
+
+    #[test]
+    fn auto_approve_is_off_until_switched_on_and_saves_with_the_policy() {
+        let ready_list = [harness("claude-code", "claude", &[])];
+        let ready = ready_harnesses(&ready_list);
+        let configuration = config(json!({ "theme": "dark" }));
+        let policy = HarnessPolicy::read(&configuration);
+        assert!(!policy.auto_approve_tools);
+        let adapters = ready_adapters(&ready);
+        let mut draft = HarnessDraft::initial(&policy, &adapters);
+        assert!(!draft.dirty(&policy, &adapters));
+        draft.auto_approve_tools = true;
+        assert!(draft.dirty(&policy, &adapters));
+        let (next, saved) = save(&configuration, &policy, &draft, &ready);
+        assert_eq!(next["autoApproveTools"], json!(true));
+        assert!(saved.auto_approve_tools);
+        assert!(HarnessPolicy::read(&next).auto_approve_tools);
+        assert!(
+            !HarnessPolicy::read(&config(json!({ "autoApproveTools": "yes" }))).auto_approve_tools
         );
     }
 
@@ -436,6 +468,7 @@ mod tests {
             accounts: [("claude".to_owned(), "work".to_owned())].into(),
             models: BTreeMap::new(),
             auto_route_models: true,
+            auto_approve_tools: false,
         };
         draft.enable_all(&["claude".into(), "codex".into()]);
         assert_eq!(draft.allowed, ["claude", "codex"]);

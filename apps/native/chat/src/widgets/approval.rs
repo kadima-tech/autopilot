@@ -3,8 +3,9 @@
 //!
 //! Data is the `approval.requested` / `approval.resolved` payload
 //! (`approvalId`, `title`, `detail`, `severity`, `decision`). Decisions go
-//! through `ChatSource::decide(approvalId, "approve" | "always" | "deny")`;
-//! "always" is offered only on a tool approval that carries a rule.
+//! through `ChatSource::decide(approvalId, "approve" | "always" | "auto" | "deny")`;
+//! "always" is offered only on a tool approval that carries a rule, "auto"
+//! (approve every tool call in the project from now on) on any tool approval.
 
 use super::{detail, tone_line, AttentionCard};
 use crate::registry::{ChatWidget, WidgetCx};
@@ -18,6 +19,8 @@ pub const APPROVE: &str = "approve";
 pub const DENY: &str = "deny";
 /// Approve and remember the tool approval's rule for the project.
 pub const ALWAYS_ALLOW: &str = "always";
+/// Approve and switch the project to auto-approve every tool call.
+pub const AUTO_APPROVE: &str = "auto";
 
 pub struct Approval;
 
@@ -71,6 +74,16 @@ impl ChatWidget for Approval {
                 format!("Always allow {rule}"),
             )),
             None => card,
+        };
+        let card = if data.is_tool_approval() {
+            card.action(Self::button(
+                ctx,
+                &approval,
+                AUTO_APPROVE,
+                "Auto-approve all",
+            ))
+        } else {
+            card
         };
         card.action(Self::button(ctx, &approval, DENY, "Deny").danger())
             .into_any_element()
