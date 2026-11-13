@@ -566,18 +566,7 @@ impl EngineeringView {
         request: impl FnOnce(ApiClient) -> ApiResult<T> + Send + 'static,
         apply: impl FnOnce(&mut Self, ApiResult<T>, &mut Context<Self>) + 'static,
     ) {
-        let client = self.client.clone();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { request(client) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                apply(this, result, cx);
-                cx.notify();
-            });
-        })
-        .detach();
+        crate::screen::fetch(&self.client, cx, request, apply);
     }
 
     fn load_snapshot(&mut self, cx: &mut Context<Self>) {

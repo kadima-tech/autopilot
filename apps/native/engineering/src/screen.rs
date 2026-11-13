@@ -5,7 +5,7 @@ use autopilot_shared::api::{ApiClient, ApiResult};
 use autopilot_shared::surface::Screen;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::Panel;
-use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, SharedString, Window};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScreenEvent {
@@ -40,6 +40,28 @@ pub fn fetch<V: 'static, T: Send + 'static>(
             .await;
         let _ = this.update(cx, |this, cx| {
             apply(this, result, cx);
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// [`fetch`], with the window for moving focus once the result is applied.
+pub fn fetch_in<V: 'static, T: Send + 'static>(
+    client: &ApiClient,
+    window: &mut Window,
+    cx: &mut Context<V>,
+    request: impl FnOnce(ApiClient) -> ApiResult<T> + Send + 'static,
+    apply: impl FnOnce(&mut V, ApiResult<T>, &mut Window, &mut Context<V>) + 'static,
+) {
+    let client = client.clone();
+    cx.spawn_in(window, async move |this, cx| {
+        let result = cx
+            .background_executor()
+            .spawn(async move { request(client) })
+            .await;
+        let _ = this.update_in(cx, |this, window, cx| {
+            apply(this, result, window, cx);
             cx.notify();
         });
     })

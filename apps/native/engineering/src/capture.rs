@@ -5,7 +5,7 @@
 //! rules are `autopilot_shared::capture`.
 
 use crate::screen;
-use autopilot_shared::api::{ApiClient, ApiResult};
+use autopilot_shared::api::ApiClient;
 use autopilot_shared::capture::{self as rules, NoteCapture, Status};
 use autopilot_shared::stream::StreamMessage;
 use autopilot_ui::theme::{color, text, theme};
@@ -183,7 +183,8 @@ impl CaptureCenter {
         };
         self.saving = true;
         self.error = None;
-        self.run(
+        screen::fetch_in(
+            &self.client,
             window,
             cx,
             move |client| {
@@ -282,7 +283,8 @@ impl CaptureCenter {
         }
         self.busy = Some(capture_id);
         self.resolve_error = None;
-        self.run(
+        screen::fetch_in(
+            &self.client,
             window,
             cx,
             move |client| Ok(rules::command(&client, kind, payload, fallback)),
@@ -351,28 +353,6 @@ impl CaptureCenter {
             cx.emit(OpenNotes(project));
         }
         self.dismiss_notice(cx);
-    }
-
-    /// Like `screen::fetch`, with the window for moving focus afterwards.
-    fn run<T: Send + 'static>(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        request: impl FnOnce(ApiClient) -> ApiResult<T> + Send + 'static,
-        apply: impl FnOnce(&mut Self, ApiResult<T>, &mut Window, &mut Context<Self>) + 'static,
-    ) {
-        let client = self.client.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { request(client) })
-                .await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                apply(this, result, window, cx);
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /* Rendering -------------------------------------------------------- */

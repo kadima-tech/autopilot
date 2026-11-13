@@ -5,6 +5,7 @@
 //! `POST /api/bug-reports`. Wording, context and the request are
 //! `autopilot_shared::bug_report`.
 
+use crate::screen;
 use autopilot_shared::api::ApiClient;
 use autopilot_shared::bug_report::{self as rules, Context as Report, Filed};
 use autopilot_ui::theme::{color, text, theme, MONO_FONT};
@@ -158,15 +159,14 @@ impl BugReporter {
         self.details = false;
         self.take_shot(window);
         cx.notify();
-        let client = self.client.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let version = cx
-                .background_executor()
-                .spawn(async move { rules::version(&client).ok() })
-                .await;
-            let _ = this.update_in(cx, |this, window, cx| {
+        screen::fetch_in(
+            &self.client,
+            window,
+            cx,
+            |client| rules::version(&client),
+            move |this, version, window, cx| {
                 let mut report = report;
-                if let Some(version) = version {
+                if let Ok(version) = version {
                     report.app.commit = version.sha.chars().take(64).collect();
                     report.app.branch = version.branch.chars().take(300).collect();
                     report.app.started_at = version.started_at.chars().take(40).collect();
@@ -174,10 +174,8 @@ impl BugReporter {
                 this.report = Some(report);
                 this.phase = Phase::Open;
                 window.focus(&this.title.focus_handle(cx));
-                cx.notify();
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     fn take_shot(&mut self, window: &Window) {
@@ -243,22 +241,18 @@ impl BugReporter {
         self.busy = true;
         self.error = None;
         cx.notify();
-        let client = self.client.clone();
-        cx.spawn(async move |this, cx| {
-            let outcome = cx
-                .background_executor()
-                .spawn(async move { rules::submit(&client, body) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| rules::submit(&client, body),
+            |this, outcome, _| {
                 this.busy = false;
                 match outcome {
                     Ok(filed) => this.filed = Some(filed),
                     Err(error) => this.error = Some(error.to_string()),
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     fn on_close(&mut self, _: &CloseBugReport, window: &mut Window, cx: &mut Context<Self>) {
