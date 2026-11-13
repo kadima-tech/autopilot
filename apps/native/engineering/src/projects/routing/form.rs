@@ -408,9 +408,9 @@ impl RoutingPanel {
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.connect(cx))),
                     ),
             );
-        row = row.child(hint_text(format!(
-            "Typed ports only: an output can go to one matching input. The server rejects a mismatch with the reason."
-        )));
+        row = row.child(hint_text(
+            "Typed ports only: an output can go to one matching input. The server rejects a mismatch with the reason.",
+        ));
         let _ = port_ids;
         row.into_any_element()
     }
