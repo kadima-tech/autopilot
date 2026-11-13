@@ -169,17 +169,6 @@ impl ToolDefinition {
         self.versions.iter().find(|entry| entry.version == version)
     }
 
-    /// Versions that a grant still points at, oldest first.
-    pub fn pinned_versions(&self) -> Vec<i64> {
-        let mut pinned: Vec<i64> = self
-            .live_grants()
-            .map(|grant| grant.version)
-            .filter(|version| *version < self.current_version)
-            .collect();
-        pinned.sort_unstable();
-        pinned.dedup();
-        pinned
-    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -557,7 +546,6 @@ mod tests {
     fn stale_grants_show_which_grants_need_an_explicit_move() {
         let tool = sample();
         assert_eq!(stale_grants(&tool, "p1"), 1);
-        assert_eq!(tool.pinned_versions(), [1]);
         assert_eq!(tool.version(2).unwrap().name, "Open pull request");
     }
 

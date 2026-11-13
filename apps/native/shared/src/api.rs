@@ -908,16 +908,6 @@ pub struct CommandResponse {
     pub error: Option<String>,
 }
 
-impl CommandResponse {
-    pub fn result_flag(&self, key: &str) -> bool {
-        self.result
-            .as_ref()
-            .and_then(|result| result.get(key))
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-    }
-}
-
 /// A command's outcome as a screen shows it: the result when the server
 /// accepted it, else the server's refusal, else `fallback`.
 pub fn command_outcome(
@@ -1688,7 +1678,7 @@ mod tests {
             )
             .expect("command");
         assert!(response.ok);
-        assert!(response.result_flag("queued"));
+        assert_eq!(response.result, Some(json!({ "queued": true })));
         let request = requests.recv().expect("request");
         assert!(request.starts_with("POST /api/commands "), "{request}");
         assert!(request.contains("x-idempotency-key: native-"), "{request}");

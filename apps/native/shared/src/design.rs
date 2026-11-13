@@ -784,11 +784,6 @@ impl DesignTab {
         Self::ALL.iter().position(|tab| *tab == self).unwrap_or(0)
     }
 
-    /// The tabs that were the web's canvas rail, under its grounding banner.
-    pub fn is_canvas(self) -> bool {
-        !matches!(self, DesignTab::Conversation | DesignTab::History)
-    }
-
     /// Where a History row opens, as the web's history row does.
     pub fn for_stage(stage: &str) -> Self {
         match stage {
@@ -1706,18 +1701,12 @@ mod tests {
     }
 
     #[test]
-    fn design_tabs_round_trip_and_split_canvas_from_conversation() {
+    fn design_tabs_round_trip_and_open_from_history() {
         for tab in DesignTab::ALL {
             assert_eq!(DesignTab::parse(Some(tab.key())), tab);
             assert_eq!(DesignTab::ALL[tab.index()], tab);
         }
         assert_eq!(DesignTab::parse(None), DesignTab::Conversation);
-        let canvas: Vec<_> = DesignTab::ALL
-            .iter()
-            .filter(|t| t.is_canvas())
-            .map(|t| t.label())
-            .collect();
-        assert_eq!(canvas, ["Options", "Brief", "Current state", "Spec"]);
         assert_eq!(DesignTab::for_stage("directions"), DesignTab::Options);
         assert_eq!(DesignTab::for_stage("spec"), DesignTab::Spec);
         assert_eq!(DesignTab::for_stage("critique"), DesignTab::Brief);

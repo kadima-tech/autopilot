@@ -238,13 +238,6 @@ pub const MEMORY_FILTERS: [(&str, &str); 4] = [
     ("All", "all"),
 ];
 
-pub fn filter_index(status: &str) -> usize {
-    MEMORY_FILTERS
-        .iter()
-        .position(|(_, value)| *value == status)
-        .unwrap_or(0)
-}
-
 pub fn filter_value(index: usize) -> &'static str {
     MEMORY_FILTERS.get(index).map(|(_, value)| *value).unwrap_or("active")
 }
@@ -459,12 +452,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn filters_round_trip() {
+    fn filter_values_follow_the_filters() {
         for (index, (_, value)) in MEMORY_FILTERS.iter().enumerate() {
-            assert_eq!(filter_index(value), index);
             assert_eq!(filter_value(index), *value);
         }
-        assert_eq!(filter_index("unknown"), 0);
+        assert_eq!(filter_value(MEMORY_FILTERS.len()), "active");
     }
 
     #[test]

@@ -117,13 +117,6 @@ pub struct PlanningPlan {
 }
 
 impl PlanningOverview {
-    /// The web's autonomy wording for the header.
-    pub fn autonomy_label(&self) -> &'static str {
-        self.autonomy()
-            .and_then(|value| AUTONOMY.iter().find(|(key, _)| *key == value))
-            .map_or("Project settings", |(_, label)| label)
-    }
-
     pub fn autonomy(&self) -> Option<&str> {
         self.settings.get("autonomy").and_then(Value::as_str)
     }
@@ -1096,11 +1089,8 @@ mod tests {
             settings: json!({ "autonomy": "board" }),
             ..Default::default()
         };
-        assert_eq!(overview.autonomy_label(), "Manage board");
-        assert_eq!(
-            PlanningOverview::default().autonomy_label(),
-            "Project settings"
-        );
+        assert_eq!(overview.autonomy(), Some("board"));
+        assert_eq!(PlanningOverview::default().autonomy(), None);
     }
 
     #[test]
