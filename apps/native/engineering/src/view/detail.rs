@@ -377,11 +377,9 @@ impl EngineeringView {
                 !ws.objective.trim().is_empty() && ws.objective.trim() != ws.title.trim(),
                 |el| {
                     el.child(
-                        div()
+                        autopilot_ui::clamped(&present::summary_line(&ws.objective), 3)
                             .text_size(px(12.))
-                            .text_color(color(theme().base.dim))
-                            .line_clamp(3)
-                            .child(present::summary_line(&ws.objective)),
+                            .text_color(color(theme().base.dim)),
                     )
                 },
             )

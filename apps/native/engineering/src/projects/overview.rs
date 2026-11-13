@@ -240,17 +240,15 @@ impl ProjectsScreen {
                     .child(project.name.clone()),
             )
             .child(
-                div()
-                    .h(px(34.))
-                    .line_clamp(2)
-                    .text_size(text::mono())
-                    .line_height(px(17.))
-                    .text_color(color(base.dim))
-                    .child(
-                        description(project)
-                            .unwrap_or("No description yet — open the project to add one.")
-                            .to_owned(),
-                    ),
+                autopilot_ui::clamped(
+                    description(project)
+                        .unwrap_or("No description yet — open the project to add one."),
+                    2,
+                )
+                .h(px(34.))
+                .text_size(text::mono())
+                .line_height(px(17.))
+                .text_color(color(base.dim)),
             )
             .child(
                 div()

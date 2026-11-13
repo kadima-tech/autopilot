@@ -77,12 +77,7 @@ impl RenderOnce for AttentionCard {
                     .flex_col()
                     .child(self.title)
                     .when_some(self.detail, |el, detail| {
-                        el.child(
-                            div()
-                                .text_color(color(base.dim))
-                                .line_clamp(2)
-                                .child(detail),
-                        )
+                        el.child(autopilot_ui::clamped(&detail, 2).text_color(color(base.dim)))
                     }),
             )
             .when(!self.actions.is_empty(), |el| {
