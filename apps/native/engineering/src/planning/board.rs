@@ -47,14 +47,6 @@ pub struct BoardState {
     notice: Option<String>,
 }
 
-fn status_key(status: &str) -> &'static str {
-    autopilot_shared::design::BOARD_COLUMNS
-        .iter()
-        .find(|c| c.status == status)
-        .map(|c| c.status)
-        .unwrap_or("")
-}
-
 impl BoardState {
     pub fn new(cx: &mut Context<PlanningScreen>) -> Self {
         let search = cx.new(|cx| TextInput::new("Filter tasks…", cx));

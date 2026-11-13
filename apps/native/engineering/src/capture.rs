@@ -52,7 +52,7 @@ pub struct CaptureCenter {
     projects: Vec<(String, String)>,
     open: bool,
     resolve_open: bool,
-    notice: Option<NoteCapture>,
+    notice: rules::Toast,
     input: Entity<TextInput>,
     saving: bool,
     error: Option<String>,
@@ -94,7 +94,7 @@ impl CaptureCenter {
             projects: Vec::new(),
             open: false,
             resolve_open: false,
-            notice: None,
+            notice: rules::Toast::default(),
             input,
             saving: false,
             error: None,
@@ -132,8 +132,8 @@ impl CaptureCenter {
         match message {
             StreamMessage::NoteCapture(capture) => {
                 let capture = (**capture).clone();
-                if capture.status == Status::Filed {
-                    self.show_notice(capture.clone(), cx);
+                if let Some(id) = self.notice.offer(&capture) {
+                    self.expire_notice(id, cx);
                 }
                 rules::upsert(&mut self.captures, capture);
                 cx.notify();
@@ -309,16 +309,13 @@ impl CaptureCenter {
 
     /* Notice ----------------------------------------------------------- */
 
-    fn show_notice(&mut self, capture: NoteCapture, cx: &mut Context<Self>) {
-        let id = capture.id.clone();
-        self.notice = Some(capture);
+    fn expire_notice(&mut self, id: String, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_secs(rules::NOTICE_SECS))
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.notice.as_ref().is_some_and(|n| n.id == id) {
-                    this.notice = None;
+                if this.notice.expire(&id) {
                     cx.notify();
                 }
             });
@@ -343,7 +340,7 @@ impl CaptureCenter {
     fn open_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let project = self
             .notice
-            .as_ref()
+            .current()
             .and_then(|n| n.note_target())
             .map(|(project, _)| project.to_owned());
         if let Some(project) = project {
@@ -582,7 +579,7 @@ impl CaptureCenter {
     }
 
     fn render_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let notice = rules::notice(self.notice.as_ref()?)?;
+        let notice = rules::notice(self.notice.current()?)?;
         let base = theme().base;
         Some(
             toast(base.panel_2, theme().pill("running").border)

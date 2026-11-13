@@ -129,6 +129,80 @@ pub struct Environment {
     pub time_zone: String,
 }
 
+impl Environment {
+    /// What the web reads from `navigator` and `Intl`, read from the OS, `LANG`,
+    /// `TZ` and `/etc/localtime`; the window supplies its size and scale.
+    pub fn detect(app_version: &str, (width, height): (f32, f32), pixel_ratio: f32) -> Self {
+        let os = os_name(
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            macos_version().as_deref(),
+        );
+        let localtime = std::fs::read_link("/etc/localtime")
+            .ok()
+            .map(|path| path.to_string_lossy().into_owned());
+        Self {
+            user_agent: user_agent(app_version, &os),
+            platform: os,
+            language: language(std::env::var("LANG").ok().as_deref()),
+            viewport: viewport(width, height),
+            pixel_ratio,
+            time_zone: time_zone(std::env::var("TZ").ok().as_deref(), localtime.as_deref()),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_version() -> Option<String> {
+    let out = std::process::Command::new("sw_vers")
+        .arg("-productVersion")
+        .output()
+        .ok()?;
+    String::from_utf8(out.stdout)
+        .ok()
+        .map(|v| v.trim().to_owned())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn macos_version() -> Option<String> {
+    None
+}
+
+/// `1320x860`, the window's logical size in whole points.
+pub fn viewport(width: f32, height: f32) -> String {
+    format!("{}x{}", width.round(), height.round())
+}
+
+pub fn user_agent(app_version: &str, os: &str) -> String {
+    format!("Autopilot native/{app_version} (GPUI; {os})")
+}
+
+/// `macOS 15.1 arm64`, or `linux x86_64` elsewhere.
+pub fn os_name(os: &str, arch: &str, macos_version: Option<&str>) -> String {
+    if os == "macos" {
+        format!("macOS {} {arch}", macos_version.unwrap_or_default())
+    } else {
+        format!("{os} {arch}")
+    }
+}
+
+/// `en_GB.UTF-8` → `en-GB`, as `navigator.language` spells it.
+pub fn language(lang: Option<&str>) -> String {
+    lang.and_then(|lang| lang.split('.').next().map(|tag| tag.replace('_', "-")))
+        .filter(|tag| !tag.is_empty() && tag != "C" && tag != "POSIX")
+        .unwrap_or_else(|| "en".to_owned())
+}
+
+/// `TZ` when set, else the zone `/etc/localtime` links to.
+pub fn time_zone(tz: Option<&str>, localtime: Option<&str>) -> String {
+    if let Some(tz) = tz.filter(|tz| !tz.is_empty()) {
+        return tz.to_owned();
+    }
+    localtime
+        .and_then(|path| path.split("zoneinfo/").nth(1).map(str::to_owned))
+        .unwrap_or_default()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ClientError {
     pub at: String,
@@ -465,6 +539,37 @@ pub fn iso_from_millis(millis: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn environment_probes_spell_what_the_web_reports() {
+        assert_eq!(
+            os_name("macos", "aarch64", Some("15.1")),
+            "macOS 15.1 aarch64"
+        );
+        assert_eq!(os_name("macos", "aarch64", None), "macOS  aarch64");
+        assert_eq!(os_name("linux", "x86_64", None), "linux x86_64");
+        assert_eq!(viewport(1319.6, 860.0), "1320x860");
+        assert_eq!(
+            user_agent("0.1.0", "linux x86_64"),
+            "Autopilot native/0.1.0 (GPUI; linux x86_64)"
+        );
+        assert_eq!(language(Some("en_GB.UTF-8")), "en-GB");
+        assert_eq!(language(Some("nl_NL")), "nl-NL");
+        assert_eq!(language(Some("C")), "en");
+        assert_eq!(language(Some("POSIX.UTF-8")), "en");
+        assert_eq!(language(Some("")), "en");
+        assert_eq!(language(None), "en");
+        assert_eq!(
+            time_zone(Some("Europe/Amsterdam"), Some("/x/zoneinfo/UTC")),
+            "Europe/Amsterdam"
+        );
+        assert_eq!(
+            time_zone(Some(""), Some("/var/db/timezone/zoneinfo/Europe/London")),
+            "Europe/London"
+        );
+        assert_eq!(time_zone(None, Some("/etc/UTC")), "");
+        assert_eq!(time_zone(None, None), "");
+    }
 
     fn environment() -> Environment {
         Environment {

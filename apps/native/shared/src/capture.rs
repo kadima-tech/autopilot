@@ -241,6 +241,41 @@ pub fn notice(capture: &NoteCapture) -> Option<Notice> {
     })
 }
 
+/// The filed toast: the capture it shows until [`NOTICE_SECS`] pass, it is
+/// dismissed, or a newer filing replaces it.
+#[derive(Debug, Clone, Default)]
+pub struct Toast(Option<NoteCapture>);
+
+impl Toast {
+    /// Show `capture` if it was filed. Returns the id whose timer should expire
+    /// it after [`NOTICE_SECS`].
+    pub fn offer(&mut self, capture: &NoteCapture) -> Option<String> {
+        if capture.status != Status::Filed {
+            return None;
+        }
+        self.0 = Some(capture.clone());
+        Some(capture.id.clone())
+    }
+
+    /// The timer for `id` ran out: hide the toast unless a newer filing
+    /// replaced it. Returns whether it changed.
+    pub fn expire(&mut self, id: &str) -> bool {
+        if self.0.as_ref().is_some_and(|capture| capture.id == id) {
+            self.0 = None;
+            return true;
+        }
+        false
+    }
+
+    pub fn take(&mut self) -> Option<NoteCapture> {
+        self.0.take()
+    }
+
+    pub fn current(&self) -> Option<&NoteCapture> {
+        self.0.as_ref()
+    }
+}
+
 /// Notes Autopilot accepted but could not file on its own.
 pub fn unresolved(captures: &[NoteCapture]) -> Vec<&NoteCapture> {
     captures.iter().filter(|c| c.status.unresolved()).collect()
@@ -360,6 +395,28 @@ mod tests {
             "status": status, "createdAt": created, "candidates": [],
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn the_toast_shows_filings_and_an_old_timer_keeps_a_newer_one() {
+        let mut toast = Toast::default();
+        assert_eq!(toast.offer(&capture("a", "pending", "t1")), None);
+        assert!(toast.current().is_none());
+        assert_eq!(
+            toast.offer(&capture("a", "filed", "t1")).as_deref(),
+            Some("a")
+        );
+        assert_eq!(
+            toast.offer(&capture("b", "filed", "t2")).as_deref(),
+            Some("b")
+        );
+        assert!(!toast.expire("a"));
+        assert_eq!(toast.current().map(|c| c.id.as_str()), Some("b"));
+        assert!(toast.expire("b"));
+        assert!(toast.current().is_none());
+        toast.offer(&capture("c", "filed", "t3"));
+        assert_eq!(toast.take().map(|c| c.id), Some("c".to_owned()));
+        assert!(!toast.expire("c"));
     }
 
     #[test]

@@ -200,6 +200,16 @@ pub const BOARD_COLUMNS: [BoardColumn; 6] = [
     },
 ];
 
+/// The board column key for a task status, or `""` when the board has no
+/// column for it.
+pub fn column_status(status: &str) -> &'static str {
+    BOARD_COLUMNS
+        .iter()
+        .find(|c| c.status == status)
+        .map(|c| c.status)
+        .unwrap_or("")
+}
+
 /// Every board column with the project's tasks in it, ordered as the web
 /// orders a column (`sortOrder`, then creation time). Tasks with a status
 /// the board has no column for are left out, as on the web.

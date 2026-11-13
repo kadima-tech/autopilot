@@ -104,10 +104,32 @@ pub fn pill(status: &str, tokens: &Tokens) -> PillColors {
     }
 }
 
+/// Mirrors `.board-column-dot.<status>` in `styles.css`.
+pub fn board_column_dot(status: &str, tokens: &Tokens) -> u32 {
+    match status {
+        "backlog" => 0x71828c,
+        "planned" => 0x7f8fb8,
+        "in_progress" => tokens.accent,
+        "in_review" => tokens.violet,
+        "done" => tokens.green,
+        _ => tokens.faint,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn board_column_dots_follow_the_stylesheet() {
+        assert_eq!(board_column_dot("backlog", &DARK), 0x71828c);
+        assert_eq!(board_column_dot("planned", &DARK), 0x7f8fb8);
+        assert_eq!(board_column_dot("in_progress", &DARK), DARK.accent);
+        assert_eq!(board_column_dot("in_review", &DARK), DARK.violet);
+        assert_eq!(board_column_dot("done", &DARK), DARK.green);
+        assert_eq!(board_column_dot("cancelled", &DARK), DARK.faint);
+    }
     fn css_root_tokens() -> HashMap<String, String> {
         let css = include_str!("theme.tokens.css");
         let start = css.find(":root {").expect(":root block");

@@ -6,7 +6,8 @@ use crate::planning::PlanningScreen;
 use crate::screen;
 use autopilot_shared::api::command_outcome;
 use autopilot_shared::planning::board::{
-    apply_move, card_drop, move_outcome, reorder_payload, DropPosition, TaskMove,
+    apply_move, card_drop, move_error, move_outcome, reorder_payload, DropPosition, TaskMove,
+    MOVE_REFUSED,
 };
 use autopilot_ui::theme::{color, text, theme};
 use gpui::{div, prelude::*, px, Context, FontWeight, Window};
@@ -73,15 +74,11 @@ impl PlanningScreen {
             move |client| client.command("projectTask.reorder", payload),
             move |this, result, cx| {
                 let failed = result.is_err();
-                match command_outcome(result, "The board changed before the move was saved.") {
+                match command_outcome(result, MOVE_REFUSED) {
                     Ok(result) => this.board.notice = move_outcome(result.as_ref(), design),
                     Err(error) => {
                         this.tasks.value = Some(previous);
-                        this.board.error = Some(if failed {
-                            "Could not save the move. The board was restored.".to_owned()
-                        } else {
-                            format!("Could not move the card. {error}")
-                        });
+                        this.board.error = Some(move_error(&error, failed));
                     }
                 }
                 this.load_tasks(cx);

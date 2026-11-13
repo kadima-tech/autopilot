@@ -631,6 +631,19 @@ pub fn ignore_payload(task_id: &str, ignored: bool) -> Value {
     json!({ "taskId": task_id, "ignored": ignored })
 }
 
+/// The fallback for a refused move the server gives no reason for.
+pub const MOVE_REFUSED: &str = "The board changed before the move was saved.";
+
+/// The board's banner after a move that did not save: the refusal, or a
+/// request that never got an answer (`failed`).
+pub fn move_error(refusal: &str, failed: bool) -> String {
+    if failed {
+        "Could not save the move. The board was restored.".to_owned()
+    } else {
+        format!("Could not move the card. {refusal}")
+    }
+}
+
 /// What the web's banner says after a move that may have started work.
 pub fn move_outcome(result: Option<&Value>, design: bool) -> Option<String> {
     let result = result?;
@@ -977,6 +990,18 @@ mod tests {
             move_outcome(Some(&json!({ "requiresApproval": true })), false)
                 .unwrap()
                 .starts_with("Approval requested")
+        );
+    }
+
+    #[test]
+    fn move_errors_name_the_refusal_or_the_failed_request() {
+        assert_eq!(
+            move_error(MOVE_REFUSED, false),
+            "Could not move the card. The board changed before the move was saved."
+        );
+        assert_eq!(
+            move_error("unreachable", true),
+            "Could not save the move. The board was restored."
         );
     }
 }

@@ -38,72 +38,15 @@ impl EngineeringView {
             connection: self.connection.label(),
             url: route.native_url(),
             version: None,
-            environment: Environment {
-                user_agent: user_agent(),
-                platform: os_name(),
-                language: language(),
-                viewport: format!(
-                    "{}x{}",
-                    f32::from(size.width).round(),
-                    f32::from(size.height).round()
-                ),
-                pixel_ratio: window.scale_factor(),
-                time_zone: time_zone(),
-            },
+            environment: Environment::detect(
+                env!("CARGO_PKG_VERSION"),
+                (f32::from(size.width), f32::from(size.height)),
+                window.scale_factor(),
+            ),
             errors: rules::recent_errors(),
             now: rules::now_iso(),
         });
         self.bug_report
             .update(cx, |reporter, cx| reporter.open(report, window, cx));
     }
-}
-
-fn user_agent() -> String {
-    format!(
-        "Autopilot native/{} (GPUI; {})",
-        env!("CARGO_PKG_VERSION"),
-        os_name()
-    )
-}
-
-fn os_name() -> String {
-    #[cfg(target_os = "macos")]
-    {
-        let version = std::process::Command::new("sw_vers")
-            .arg("-productVersion")
-            .output()
-            .ok()
-            .and_then(|out| String::from_utf8(out.stdout).ok())
-            .map(|v| v.trim().to_owned())
-            .unwrap_or_default();
-        format!("macOS {version} {}", std::env::consts::ARCH)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)
-    }
-}
-
-/// `en_GB.UTF-8` → `en-GB`, as `navigator.language` spells it.
-fn language() -> String {
-    std::env::var("LANG")
-        .ok()
-        .and_then(|lang| lang.split('.').next().map(|tag| tag.replace('_', "-")))
-        .filter(|tag| !tag.is_empty() && tag != "C" && tag != "POSIX")
-        .unwrap_or_else(|| "en".to_owned())
-}
-
-fn time_zone() -> String {
-    if let Ok(tz) = std::env::var("TZ") {
-        if !tz.is_empty() {
-            return tz;
-        }
-    }
-    std::fs::read_link("/etc/localtime")
-        .ok()
-        .and_then(|path| {
-            let path = path.to_string_lossy().into_owned();
-            path.split("zoneinfo/").nth(1).map(str::to_owned)
-        })
-        .unwrap_or_default()
 }

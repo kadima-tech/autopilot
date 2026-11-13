@@ -6,6 +6,7 @@ use super::COLUMN_WIDTH;
 use crate::planning::PlanningScreen;
 use autopilot_shared::design::BoardColumn;
 use autopilot_shared::planning::board::{column_drop, column_empty, BoardFilters};
+use autopilot_shared::theme::board_column_dot;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{tooltip, Count};
 use gpui::{div, prelude::*, px, AnyElement, Context, DragMoveEvent, FontWeight, SharedString};
@@ -38,19 +39,6 @@ pub(super) fn board_columns(columns: Vec<AnyElement>) -> impl Styled + IntoEleme
             .pb(px(12.))
             .children(columns),
     )
-}
-
-/// `.board-column-dot.<status>`.
-pub(super) fn column_dot(status: &str) -> u32 {
-    let base = theme().base;
-    match status {
-        "backlog" => 0x71828c,
-        "planned" => 0x7f8fb8,
-        "in_progress" => base.accent,
-        "in_review" => base.violet,
-        "done" => base.green,
-        _ => base.faint,
-    }
 }
 
 impl PlanningScreen {
@@ -115,7 +103,7 @@ impl PlanningScreen {
                             .flex_none()
                             .size(px(7.))
                             .rounded(px(4.))
-                            .bg(color(column_dot(status))),
+                            .bg(color(board_column_dot(status, &theme().base))),
                     )
                     .child(
                         div()

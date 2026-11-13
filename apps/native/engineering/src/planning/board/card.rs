@@ -2,10 +2,10 @@
 //! inline owner editor.
 
 use super::drag::CardDrag;
-use super::{field, icon_button, read, set_text, status_key};
+use super::{field, icon_button, read, set_text};
 use crate::cards::hint;
 use crate::planning::PlanningScreen;
-use autopilot_shared::design::{ProjectTask, TaskAssignee};
+use autopilot_shared::design::{column_status, ProjectTask, TaskAssignee};
 use autopilot_shared::planning::board::{
     assign_payload, assignee_initials, assignee_title, blocked_label, ignorable, ignore_payload,
     move_status, move_status_title, step, tracker_label, BoardViewer, DropPosition, TaskMove,
@@ -110,7 +110,7 @@ impl PlanningScreen {
     ) -> AnyElement {
         let base = theme().base;
         let id = task.id.clone();
-        let status = status_key(&task.status);
+        let status = column_status(&task.status);
         let group = SharedString::from(format!("board-card-{id}"));
         let drag_active = cx.has_active_drag();
         let dragging = drag_active && self.board.dragging.as_deref() == Some(id.as_str());
