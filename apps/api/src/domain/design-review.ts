@@ -1467,6 +1467,19 @@ export async function runDesignStage(
       { title: String(reviewRow.title), context: designContext },
       [{ kind: "commit", detail: "No grounding pack could be attached to this design review." }],
     );
+  const previousDirections = latestVersion(versions, "directions");
+  const directionSelections = payload.stage === "directions" && previousDirections
+    ? (await loadSelectionRows(db, [payload.reviewId]))
+        .filter(row => String(row.version_id) === previousDirections.id)
+        .map(row => mapDirectionSelection(row, versions))
+        .filter((entry): entry is DesignDirectionSelectionView => entry !== null)
+    : [];
+  const keptIds = new Set(directionSelections.filter(entry => entry.decision === "keep").map(entry => entry.directionId));
+  const keptDirections = previousDirections?.artifact.directions?.filter(entry => keptIds.has(entry.id)) ?? [];
+  const keptOptions = previousDirections?.artifact.options?.filter(entry => keptIds.has(entry.id)) ?? [];
+  if (keptDirections.length > requestedCount) {
+    return { ok: false, error: "The requested count is smaller than the kept set. Increase the count or discard a kept direction first." };
+  }
   const context = {
     review: {
       id: String(reviewRow.id),
@@ -1487,6 +1500,7 @@ export async function runDesignStage(
     chosenDirection,
     notes: String(payload.notes ?? ""),
     grounding,
+    directionSelections,
     designCount: requestedCount,
     prototype: Boolean(payload.prototype),
   };
@@ -1559,7 +1573,7 @@ export async function runDesignStage(
 
   const countInstruction =
     payload.stage === "directions"
-      ? ` This Directions run asks for exactly ${requestedCount} design direction${requestedCount === 1 ? "" : "s"}. If the honest answer is fewer, produce fewer and say why; never pad the set with a recoloured duplicate.`
+      ? ` This Directions run asks for exactly ${requestedCount} design direction${requestedCount === 1 ? "" : "s"}. If the honest answer is fewer, produce fewer and say why; never pad the set with a recoloured duplicate. Preserve the kept directions and their HTML unchanged, including their ids. Replace discarded and undecided slots with new concepts informed by the selection notes and latest feedback. directionSelections records the reviewer decisions for the prior set. This is an iteration within the existing application: preserve its visual language, layout conventions, typography and tokens unless the brief explicitly requests a redesign; materially different directions should explore solutions to the requested problem, not unrelated application styles.`
       : "";
   const prototypeInstruction = payload.prototype
     ? " This is an explicit clickable prototype run: the HTML must let a reviewer click through the flow in scope with real buttons, links or script. A static picture is not a prototype."
@@ -1639,6 +1653,13 @@ export async function runDesignStage(
     return { ok: false, error: `Design review stopped before producing output: ${reason}` };
   }
 
+  if (payload.stage === "directions" && keptDirections.length) {
+    artifact.directions = [...keptDirections, ...(artifact.directions ?? []).filter(entry => !keptIds.has(entry.id)).slice(0, requestedCount - keptDirections.length)];
+    const ids = new Set(artifact.directions.map(entry => entry.id));
+    artifact.options = [...keptOptions, ...(artifact.options ?? []).filter(entry => !keptIds.has(entry.id) && ids.has(entry.id))];
+    artifact.meta = { ...artifact.meta, requestedCount, producedCount: artifact.directions.length };
+  }
+
   const versionId = newId("dver");
   const nextStage: DesignStage =
     payload.stage === "brief"
@@ -1670,6 +1691,14 @@ export async function runDesignStage(
         execution.artifact !== undefined ? "harness-v2" : "builtin-v1",
       ],
     );
+    for (const selection of directionSelections.filter(entry => keptIds.has(entry.directionId))) {
+      await tx.rows(
+        `insert into design_direction_decisions
+           (id, review_id, version_id, direction_id, decision, note, actor_id)
+         values ($1,$2,$3,$4,'keep',$5,'design-flow')`,
+        [newId("dsel"), payload.reviewId, versionId, selection.directionId, selection.note],
+      );
+    }
     await tx.rows(
       `update design_reviews
           set stage = $2, status = $3, last_error = null, updated_at = now()
