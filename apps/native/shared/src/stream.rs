@@ -1,4 +1,4 @@
-//! Live updates from `/api/stream`, the same SSE feed the web workbench uses.
+//! Live updates from `/api/stream`, the control plane's SSE feed.
 //!
 //! The server replays every event after `cursor`, then sends a `snapshot`
 //! message, then live `event` / `workstream` / other hint messages. A

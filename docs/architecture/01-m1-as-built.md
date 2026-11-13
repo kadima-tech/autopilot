@@ -63,12 +63,12 @@ policy. So the harnesses are started non-interactively (Codex and DeepSeek Harne
 `pending_approval` run into the queue. The gate follows a task through retries and
 follow-up runs, and a request cannot switch it off for high or critical risk.
 
-**The desktop shell supervises the dev stack, it does not fork the platform.**
-`pnpm app` starts `scripts/dev.mjs` as one child and loads the existing Vite
-workbench. That keeps the update flow, hot reload, and data directory identical
-between browser and app. Attention is polled from `/api/snapshot` in the main
-process (not the renderer), so hidden windows and background-tab throttling
-cannot suppress a notification. The diff is a pure function with `node:test`
+**The deprecated desktop shell supervised the dev stack, it did not fork the
+platform.** It started `scripts/dev.mjs` as one child and loaded the old Vite
+workbench; that client has since been removed, and the shell awaits a separate
+removal decision. The native app attaches to the same stack and data directory.
+Attention is polled from `/api/snapshot` outside the renderer, so hidden windows
+and background throttling cannot suppress a notification. The diff is a pure function with `node:test`
 coverage: baseline items only badge, genuinely new items notify once, and a
 resolved item can notify again if it returns.
 

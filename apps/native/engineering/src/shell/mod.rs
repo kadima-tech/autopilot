@@ -1,4 +1,4 @@
-//! The native app shell around a screen, mirroring the web workbench: the
+//! The native app shell around a screen, mirroring the former workbench: the
 //! top bar (project tabs, views toggle), the sidebar (status groups,
 //! runtimes, harnesses) and the status bar. Each part is a small component
 //! fed plain data; the screen owns the state and decides what to show.

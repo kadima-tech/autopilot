@@ -1,7 +1,7 @@
 //! The New task dialog's choices, defaults, validation and `task.create`
-//! payload (`apps/web/src/components/NewTaskDialog.tsx`), with the model
-//! picker's options and status lines (`ModelPicker.tsx`) and the account
-//! usage summary (`usageSummary` in `HarnessUsage.tsx`).
+//! payload, a port of the former workbench `NewTaskDialog`, with the model
+//! picker's options and status lines (`ModelPicker`) and the account usage
+//! summary (`usageSummary`).
 
 use super::harness::{
     model_support, normalize_model, ready_harnesses, HarnessPolicy, ModelOption, ModelSupport,

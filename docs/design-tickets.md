@@ -1,6 +1,6 @@
 # Design workspace
 
-Design has its own top-level workbench view alongside Engineering, Planning and
+Design has its own top-level native screen alongside Engineering, Planning and
 Projects. It reads like the engineering view: design tickets and their harnesses
 on the left, an agent conversation in the centre. The visual review lives in a
 separate **Designs** tab so conversation and pixels do not fight for the same

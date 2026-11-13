@@ -591,7 +591,7 @@ impl DesignScreen {
             })
             .when_some(state.inventory, |el, (components, tokens, conventions)| {
                 el.child(hint(format!(
-                    "Inventory: {components} components, {tokens} tokens, {conventions} conventions (listed in web)."
+                    "Inventory: {components} components, {tokens} tokens, {conventions} conventions from the grounding pack."
                 )))
             })
             .into_any_element()

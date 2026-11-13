@@ -263,7 +263,7 @@ export class CommandService {
    * The design execution carries both the queue and the current-product
    * collector. The collector is rebuilt per call so it always sees the running
    * commit (the app may have updated since the last design pass) and the latest
-   * workbench URL. An injected collector wins so tests can supply a fake.
+   * product URL. An injected collector wins so tests can supply a fake.
    */
   private designStageExecution(): DesignStageExecution {
     if (this.designExecution.grounding) return this.designExecution;
@@ -276,7 +276,7 @@ export class CommandService {
     const grounding: DesignGroundingCollector = createDesignGroundingCollector({
       db: this.db,
       repos: this.repos,
-      runtimeUrl: process.env.AUTOPILOT_WORKBENCH_URL ?? "http://127.0.0.1:5180",
+      runtimeUrl: process.env.AUTOPILOT_WORKBENCH_URL?.trim() || null,
       runtimeCommit,
       capture: createChromeScreenshotCapture(),
     });

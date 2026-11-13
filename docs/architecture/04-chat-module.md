@@ -112,13 +112,13 @@ trailing item and the turn is running), places `anchored` entries by
 `chatEntriesFromPlanning(events, detail, { breakouts, latestPage })` are thin
 wrappers. After S1 every surface projects stored chat rows through the same
 core. `chatEntriesFromDesign(review)` stays only for design conversations
-derived from the review record (and its web fallback), which cannot be
+derived from the review record (and its legacy fallback), which cannot be
 backfilled.
 
 Parity is tested: the workstream fixture's expected grouping
-(`packages/contracts/src/fixtures/workstream-events.json`) was produced by
-DetailPane's own functions, and `apps/web/test/chat-projection.test.tsx`
-checks planning order against `planningConversationEntries`.
+(`packages/contracts/src/fixtures/workstream-events.json`) is pinned to the
+former workbench's DetailPane functions, and the native projector is checked
+against it.
 
 ### Prompt parts (`packages/contracts/src/prompt-parts.ts`)
 
@@ -378,77 +378,19 @@ with `planning_events_legacy`.
   hasOlder }`, and since C7 also `spec`.
 - PM, breakout and design turns moved to `chat_turns` in C6.
 
-## Web (`apps/web/src/chat/`)
+## Client
 
-`Chat.tsx` (`<Chat source spec widgets header? aside? emptyState? />`),
-`ChatTimeline.tsx` + `useStickyScroll.ts` (from `DetailPane.tsx:183-317`),
-`entries/` (UserMessage :1527, AgentMessage :1656, ThinkingBlock :1075,
-ActivityGroup :1361, SystemNote, EventAttachments :1214,
-AttachmentMentionChip :1254), `ChatComposer.tsx` (from `ComposerSpec`, with
-the shared keymap), `HarnessModelChoice.tsx`, `widgets/registry.ts` with the
-existing cards moved (not rewritten), and
-`sources/use{Workstream,Planning,Design}Chat.ts` returning a `ChatSource`
-`{ view, send, stop, decide, loadOlder }`.
-
-### `<Chat>` and sources (W4–W6, built)
-
-```ts
-interface ChatSource {
-  view: { entries; turn; hasOlder; loading; loadingOlder; error; version };
-  send(text, { interrupt, attachments, adapter?, model? }): Promise<ComposerSendResult>;
-  stop?(): Promise<ComposerSendResult | void>;
-  decide(targetId, decision, ids?): unknown;
-  loadOlder(onPage?): Promise<boolean> | null;   // null: nothing to load
-}
-<Chat source spec={{ surface, composer }} widgets resetKey
-      header? footer? aside? emptyState? body? scroll? composer busy? onOpen? pinOnSend? />
-```
-
-- `spec` is the part of `ChatSpec` the client renders (`surface`,
-  `composer`; `chat/spec.ts` `*_CHAT`). When C7 adds `spec` to the view the
-  constants go.
-- Chat owns the render window (`useTimelineWindow`), sticky scroll and the
-  expanded activity bursts (keyed by the entry key, `activity:<turn>:<seq>`, as
-  before). `body` replaces the transcript for a surface's other tabs while
-  Chat stays mounted, so the draft, loaded pages and expanded bursts survive
-  tab switches. The row renderer is picked by `spec.surface`
-  (`entries/EntryRow.tsx` `PRESENTATIONS`); widgets go through the registry.
-- Rows are memoised on their entry. `stableEntries.ts` keeps the previous
-  object for every unchanged entry between projections, so a streamed event
-  re-renders only the new row or the live burst it joined
-  (`apps/web/test/chat.test.tsx` counts widget renders).
-- The sources are the only code that knows a surface's endpoints; switching
-  to `chat.send/stop/decide` (C7) changes them alone.
-
-| Source | Reads | Live | Sends |
-|---|---|---|---|
-| `useWorkstreamChat` | newest `/api/workstreams/:id/events` page + the live `eventLog`, projected client-side by `chatEntriesFromWorkstreamEvents` (system lines keep their payload for the rich line) | `kind: "event"` | `workstream.message`; decide → `approval.resolve` |
-| `usePlanningChat` | `GET /api/chat/planning\|breakout/:id` (server projection, 1000 rows a page) | refetch on `kind: "chat"` for the chat (150ms coalesced) and on the planning hint | messages endpoint with request key; `/stop`; action and refinement decisions |
-| `useDesignChat` | `GET /api/chat/design/:id`; until it lands, `chatEntriesFromDesign(review)` | refetch on `kind: "chat"` and on every review change | `design.message.send`; decide → `design.design.pick` |
-
-Decisions taken here:
-
-- The actionable approval card stays a header above every workstream tab, as
-  on main, rather than a pinned timeline widget: it must show on Changes and
-  Terminal too. The timeline keeps the `approval` record line.
-- Planning paging prepends older pages (the "Earlier messages" button and
-  scrolling up) instead of replacing the transcript with an older page and a
-  "Back to latest" bar. The History tab keeps its own page cursor.
-- Contracts (additive): a planning outcome entry carries `action`, and a
-  refinement entry `actions` (the session's proposals), so the cards render
-  from entry data. Task titles come from the surface (`planningWidgetsFor`).
-- A design reply is stored as a `user.message` event with its turn, so it
-  renders once at the point it was sent. Reviews recorded before that still
-  derive the note from their turn (or their version when no turn exists).
+The TypeScript workbench was removed. The native app is the only chat client;
+the section below describes its implementation.
 
 ## Native (`apps/native`)
 
 - `autopilot-shared` (no GPUI): `chat.rs` serde mirrors of the contract;
   `api.rs` `runtimes()`, `harnesses()`, `chat_view()`; `Snapshot.runtimes`;
   `stream.rs` parses planning, design and chat kinds (today `Other`, :21);
-  `present.rs` `sidebar_groups()` ported from web `Sidebar.tsx` (:137-175,
-  labels :15-23) with tests mirroring `apps/web/test/sidebar.test.tsx`;
-  `project_filter()`.
+  `present.rs` `sidebar_groups()` ported from the former workbench
+  `Sidebar.tsx` (:137-175, labels :15-23) with parity tests for the same
+  grouping; `project_filter()`.
 - `autopilot-ui` (new, GPUI): button, pill, tag, mono, status dot,
   collapsible, list (uniform_list with selection and j/k), panel, tabs,
   segmented, banner, empty note, keycap, text input (from

@@ -1,5 +1,5 @@
-//! The workbench sidebar's status groups, a port of
-//! `apps/web/src/components/Sidebar.tsx`.
+//! The native sidebar's status groups, a port of the former workbench
+//! `Sidebar`.
 //!
 //! The web groups the visible workstreams by status, lists one "needs action"
 //! row per attention item (not per workstream), and keeps archived work in a
@@ -266,7 +266,7 @@ mod tests {
         group.rows.iter().map(|r| r.workstream.id.clone()).collect()
     }
 
-    // apps/web/test/sidebar.test.tsx: "Review & Merge is the first sidebar group".
+    // The former workbench test: "Review & Merge is the first sidebar group".
     #[test]
     fn review_and_merge_is_the_first_group_above_needs_action() {
         let groups = sidebar_groups(&[], &[], None);

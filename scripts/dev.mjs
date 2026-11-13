@@ -5,10 +5,9 @@ import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
 const dataDir = path.resolve(root, process.env.DATA_DIR ?? ".data");
-// Ports are configurable so the desktop app — or a second preview instance —
-// can choose a free pair: PORT=3002 DATA_DIR=.data-test WEB_PORT=5181 pnpm dev
+// The port is configurable so a second instance can choose a free one:
+// PORT=3002 DATA_DIR=.data-test pnpm dev
 const apiPort = Number(process.env.PORT ?? 3001);
-const webPort = Number(process.env.WEB_PORT ?? 5180);
 const restartFile = path.join(dataDir, "restart.request");
 
 /**
@@ -60,7 +59,7 @@ const childEnv = {
   PATH: `${path.dirname(nodeBin)}:${process.env.PATH ?? ""}`,
 };
 const children = [];
-const COLORS = { api: "\u001b[36m", worker: "\u001b[35m", web: "\u001b[32m" };
+const COLORS = { api: "\u001b[36m", worker: "\u001b[35m" };
 const RESET = "\u001b[0m";
 let restarting = false;
 let shuttingDown = false;
@@ -95,7 +94,7 @@ function start({ name, args, cwd, env }) {
     // the terminal saying so. Name it, and restart it.
     console.error(`${prefix} stopped unexpectedly (${how})`);
     if (name === "api" || name === "worker") {
-      console.error(`${prefix} restarting in 2s — the workbench reconnects automatically`);
+      console.error(`${prefix} restarting in 2s — the native app reconnects automatically`);
       const index = children.indexOf(child);
       if (index >= 0) children.splice(index, 1);
       const timer = setTimeout(() => {
@@ -161,46 +160,36 @@ async function stopAll() {
 const remoteUrl = process.env.AUTOPILOT_REMOTE_URL?.trim().replace(/\/+$/, "") || null;
 const workerToken = process.env.AUTOPILOT_WORKER_TOKEN?.trim() || process.env.AUTOPILOT_API_TOKEN?.trim() || null;
 
-function startWeb(apiTarget) {
-  start({
-    name: "web",
-    args: [
-      path.join(root, "apps/web/node_modules/vite/bin/vite.js"),
-      "--port",
-      String(webPort),
-      "--strictPort",
-      "--host",
-      "127.0.0.1",
-    ],
-    cwd: path.join(root, "apps/web"),
-    env: { WEB_PORT: String(webPort), API_TARGET: apiTarget },
-  });
-}
-
-/** Workbench (and optionally a worker) against a control plane on another machine. */
+/** An optional local worker against a control plane on another machine. */
 async function startRemote() {
   const healthy = await waitForHealth(`${remoteUrl}/api/health`, 10000);
-  if (!healthy) console.error(`[dev] ${remoteUrl}/api/health did not answer; starting the workbench anyway`);
+  if (!healthy) console.error(`[dev] ${remoteUrl}/api/health did not answer; no worker was started`);
   if (!process.env.AUTOPILOT_API_TOKEN) {
     console.error("[dev] AUTOPILOT_API_TOKEN is not set; a remote control plane will refuse every request");
   }
-  startWeb(remoteUrl);
-  if (process.env.AUTOPILOT_REMOTE_WORKER === "1") {
-    start({
-      name: "worker",
-      args: [path.join(root, "node_modules/tsx/dist/cli.mjs"), "workers/runtime-agent/src/index.ts"],
-      cwd: root,
-      env: {
-        CONTROL_URL: `${remoteUrl.replace(/^http/, "ws")}/api/worker`,
-        RUNTIME_ID: process.env.RUNTIME_ID ?? `rt_${os.hostname().split(".")[0].replace(/[^A-Za-z0-9_-]/g, "-")}`,
-        ...(workerToken && !process.env.RUNTIME_TOKEN ? { RUNTIME_TOKEN: workerToken } : {}),
-      },
-    });
+  if (process.env.AUTOPILOT_REMOTE_WORKER !== "1") {
+    console.log();
+    console.log("  Autopilot (remote control plane)");
+    console.log("  ---------------------");
+    console.log(`  api        ${remoteUrl}`);
+    console.log("  nothing to start locally; run `pnpm native` to attach the native app.");
+    console.log("");
+    return false;
   }
+  start({
+    name: "worker",
+    args: [path.join(root, "node_modules/tsx/dist/cli.mjs"), "workers/runtime-agent/src/index.ts"],
+    cwd: root,
+    env: {
+      CONTROL_URL: `${remoteUrl.replace(/^http/, "ws")}/api/worker`,
+      RUNTIME_ID: process.env.RUNTIME_ID ?? `rt_${os.hostname().split(".")[0].replace(/[^A-Za-z0-9_-]/g, "-")}`,
+      ...(workerToken && !process.env.RUNTIME_TOKEN ? { RUNTIME_TOKEN: workerToken } : {}),
+    },
+  });
   console.log();
   console.log("  Autopilot (remote control plane)");
   console.log("  ---------------------");
-  console.log(`  workbench  http://127.0.0.1:${webPort}`);
+  console.log("  worker     this machine, in git transport mode");
   console.log(`  api        ${remoteUrl}`);
   console.log("");
   return true;
@@ -233,14 +222,12 @@ async function startAll() {
     },
   });
 
-  startWeb(`http://127.0.0.1:${apiPort}`);
-
   console.log(`[dev] node: ${nodeBin}`);
   console.log();
   console.log("  Autopilot");
   console.log("  ---------------------");
-  console.log(`  workbench  http://127.0.0.1:${webPort}`);
   console.log(`  api        http://127.0.0.1:${apiPort}`);
+  console.log("  client     pnpm native (attach to this stack)");
   console.log("");
   return true;
 }
@@ -260,7 +247,7 @@ process.on("SIGHUP", shutdown);
 const parentPid = process.ppid;
 setInterval(() => {
   if (!shuttingDown && process.ppid !== parentPid) {
-    console.error("[dev] parent process exited; stopping api, worker and web");
+    console.error("[dev] parent process exited; stopping api and worker");
     shutdown();
   }
 }, 2000).unref();
@@ -274,7 +261,7 @@ async function checkRestartRequest() {
     /* another event won the race */
   }
 
-  console.log("[dev] update requested; restarting api, worker and web");
+  console.log("[dev] update requested; restarting api and worker");
   await stopAll();
   const ready = await startAll();
   restarting = false;

@@ -1,10 +1,10 @@
-# The native app: GPUI, separate from the Tauri shell
+# The native app: GPUI
 
 Status: Engineering, Planning, Design and Projects are implemented natively
 in GPUI, in one window. The native app is its own process and command
-(`pnpm native`); the Tauri app (`pnpm app`) is the web workbench in a
-webview and no longer hosts or launches native screens. Run the Tauri app
-to compare against the web and find what the native app still lacks.
+(`pnpm native`) and is the only client. The TypeScript workbench has been
+removed; the Tauri and Electron shells remain checked in as deprecated
+artifacts for a separate removal decision and are not a usable client.
 
 ## The constraint
 
@@ -33,37 +33,34 @@ need a GPUI fork that both drops ownership of NSApplication and accepts a
 foreign view. That is a maintenance burden we should not take on for a first
 migration step.
 
-## Chosen model: two apps over one API
+## Chosen model: one native app over the API
 
 ```
- Tauri app (pnpm app)                    Native app (pnpm native)
- apps/tauri: menus · tray ·              apps/native: autopilot-engineering
- notifications · backend supervisor      GPUI window, menus, Dock badge,
- WKWebView (apps/web)                    menu-bar item, notifications
-                                         scripts/native.mjs starts the stack
-        │ HTTP + SSE /api                        │ HTTP + SSE /api
-        └──────────────► Fastify API (apps/api) ◄┘
+ Native app (pnpm native)
+ apps/native: autopilot-engineering
+ GPUI window, menus, Dock badge,
+ menu-bar item, notifications
+ scripts/native.mjs starts the stack
+        │ HTTP + SSE /api
+        ▼
+ Fastify API (apps/api)
 ```
 
-- **No shared code at build time.** `apps/tauri` does not depend on
-  `apps/native` (nor the reverse), so `pnpm native` never compiles Tauri,
-  tao or wry, and `pnpm app` never compiles GPUI.
 - **`pnpm native`** (`scripts/native.mjs`) builds `autopilot-engineering`,
-  attaches to a healthy local stack on `PORT`/`WEB_PORT` (3001/5180) or
-  starts one with `scripts/dev.mjs` (and stops it when the window closes),
-  then runs the binary with `--api` and `--web`. On macOS it first wraps the
-  binary in `target/<profile>/Autopilot.app` (bundle id
-  `tech.kadima.autopilot.native`, ad-hoc signed), because macOS delivers
-  notifications only to a process with a bundle identifier. `--release` builds the
-  release binary; other arguments pass through (`pnpm native -- --screen
-  projects`). `AUTOPILOT_API_URL` (plus `AUTOPILOT_API_TOKEN`) points it at a
-  remote control plane instead and starts nothing.
+  attaches to a healthy local API on `PORT` (3001) or starts the stack with
+  `scripts/dev.mjs` (and stops it when the window closes), then runs the
+  binary with `--api`. On macOS it first wraps the binary in
+  `target/<profile>/Autopilot.app` (bundle id `tech.kadima.autopilot.native`,
+  ad-hoc signed), because macOS delivers notifications only to a process with
+  a bundle identifier. `--release` builds the release binary; other arguments
+  pass through (`pnpm native -- --screen projects`). `AUTOPILOT_API_URL`
+  (plus `AUTOPILOT_API_TOKEN`) points it at a remote control plane instead and
+  starts nothing.
 - **A normal app.** The binary has a Dock icon, ⌘-Tab entry and its own menu
   bar (Autopilot → Quit, File → Capture a Note… (⌘⇧M, see Capture below) and
   Import Projects… (⌘I: the Projects screen's Conductor import, from any
-  screen), View → Engineering / Planning /
-  Projects / Design / Open in Web, Window → Close). Closing the last window
-  quits.
+  screen), View → Engineering / Planning / Projects / Design, Window → Close).
+  Closing the last window quits.
 - **Attention outside the window** (`engineering/src/desktop.rs`, rules in
   `autopilot_shared::attention`). The view recomputes what needs attention
   whenever the stream delivers a snapshot or a workstream; there is no extra
@@ -77,11 +74,6 @@ migration step.
   notification, and clicking it opens the first item's workstream.
   `AUTOPILOT_NO_NOTIFICATIONS=1` keeps the badge and menu-bar item only. A bare
   binary (not in a bundle) skips notifications and logs why.
-- **Open in web** opens the browser on the web workbench (`--web`, else
-  `AUTOPILOT_WEB_URL`, else 5180 for the local API or the API's own origin
-  for a remote one) with a deep link, `?screen=<screen>&workstream=<id>`
-  (`Route::web_url`; the web app reads it once in `lib/deepLink.ts` and drops
-  it from the URL). Links in the native app open in the browser.
 - **Control channel (tests only).** With `--control`, the binary reads
   newline-delimited JSON on stdin, each line prefixed `@autopilot `:
   `show {route}`, `hide`, `quit`, `capture {path}` and `test-input {input}`
@@ -117,7 +109,7 @@ data and decides what to show; it does not style primitives itself.
 | `attachments` | Image attachments before a command is sent: `MAX_ATTACHMENT*`, the accepted types, the web's refusal sentences (`useAttachments`), `formatSize` and the `{name, mimeType, data}` base64 payload |
 | `images` | Images already on the control plane: `AttachmentRef` / `ImageOutput` read from entries (`attachment_refs`, `image_outputs`, a port of `parseImageOutputs`), `attachment_path` (`attachmentUrl`), `ApiClient::image_bytes` / `attachment` (with the token, 32 MB cap), `parse_mentions` / `attachment_for_mention` (the contracts' `@⟦name⟧(attachment:id)` helpers), `prompt_layout` (`UserMessage`: mention chips inline outside code fences, the rest in the thumbnail row), the viewer's wrap-around `next_index` / `previous_index` (`ImagePreview`), and `image_dimensions` / `fit_within` for thumbnail sizes |
 | `surface` | `Screen`, `Route` and its web deep link, the `--state` file (`ViewState`), and the `--control` line protocol |
-| `theme` | The `:root` tokens and `.pill.<status>` colours. A test parses `apps/web/src/styles.css` and fails on drift |
+| `theme` | The `:root` tokens and `.pill.<status>` colours. A test parses `theme.tokens.css` and fails on drift |
 | `present` | Status labels, relative and local time, unified-diff parsing, the sidebar's status groups and row subtitles (`sidebar_groups`, `SidebarRow::sub`, ports of `Sidebar.tsx`), the project-tab filter (`filter_projects`, `project_filter`, `ProjectScope`, ports of `store.ts`), the explicit open-project set (`OpenProjects`, persisted tab order, switcher rows and search), the close guard (`close_guard`, `CloseGuard`) and overflow split (`tab_layout`), the Runtimes / Harnesses rows (`harness_rows`, `login_command`, `runtime_detail`, `runtimes_online`) and `palette`: the command palette's items, filter (trimmed, case-insensitive substring, twelve rows) and active row (`palette_items`, `filter_palette`, `step_active`, a port of `CommandPalette.tsx`) |
 | `markdown` | Agent Markdown as a block/span tree for native layout |
 | `actions` | Which write action a workstream offers (`workspaceAction`) and the `/api/commands` payloads |
@@ -265,12 +257,12 @@ expands the same way.
   `Authorization: Bearer <token>`. A 401 shows up as "the control plane
   requires a token" or "rejected the token" instead of a generic HTTP error.
 
-The Tauri app's own remote mode (`AUTOPILOT_REMOTE_URL`, bridge permissions
-for a remote workbench origin) is described in `apps/tauri/README.md`.
+The deprecated Tauri shell's own remote mode is described in
+`apps/tauri/README.md`; it is not part of the native app.
 
 ## What the native engineering view does today
 
-- **Shell**, mirroring the web workbench (`shell/top_bar.rs`, `shell/sidebar.rs`,
+- **Shell**, mirroring the former workbench (`shell/top_bar.rs`, `shell/sidebar.rs`,
   `shell/status_bar.rs`; their data and actions in `view/chrome.rs`):
   - Top bar: All Work plus the projects the user explicitly opened, in the
     persisted open order. The strip is not the catalog: a project appears
@@ -356,7 +348,7 @@ for a remote workbench origin) is described in `apps/tauri/README.md`.
   - the composer (`workstream.message` with its `attachments`; ⌘Enter /
     **Send now** sets `interrupt`), multi-line with Shift+Enter;
   - one primary next step, chosen by `actions::primary_action`, a port of
-    `workspaceAction` in `apps/web/src/lib/change.ts`: Approve, Retry, Cancel
+    `workspaceAction` in the former workbench: Approve, Retry, Cancel
     (`run.cancel`), Merge to main / Merge PR / Sync merged
     (`workstream.integrate`), Open PR (`workstream.openChange`), Set ready
     (`workstream.markReady`) and Fix conflicts (`workstream.fixConflicts`).
@@ -400,9 +392,10 @@ for a remote workbench origin) is described in `apps/tauri/README.md`.
   filed shows a 12 s toast whose "Open note" switches to that project's
   Planning → Notes, and whose ✕ sends `note.capture.ack`.
 
-Still on the web side (reached with **Open in web**, ⌘O): the terminal, the Plan and Details tabs,
-the project filter menu (organisations, active only, search), project
-reordering, and the harness detail panel.
+The removed workbench's remaining gaps are recorded in
+[`docs/workbench-removal-parity.md`](../workbench-removal-parity.md): the
+terminal, the Plan and Details tabs, the project filter menu, and the harness
+detail panel.
 
 ## What the native Planning and Design screens do today
 
@@ -487,15 +480,16 @@ reordering, and the harness detail panel.
   failed turn's error goes.
 - The selected tab of each screen and the hidden context panel are kept in
   the `--state` file (`planningTab`, `designTab`, `planningContextHidden`).
-- Still on the web side (**Open in web**): Return findings, the PM history
-  popover's per-conversation titles, project planning settings beyond the
-  autonomy policy, per-turn model choice (native picks a harness and sends its
-  default model), refinement "Approve selected", Follow PM and the task focus
-  panel, the board's new task, spawn, task page and all-projects board,
-  note editing and
-  refinement; for design, earlier option sets (the native gallery and
-  canvas show the newest set), grounding screenshots, start a design ticket that has no review,
-  ticket status and editing. A conversation's draft is not kept when switching
+- Gaps, recorded in
+  [`docs/workbench-removal-parity.md`](../workbench-removal-parity.md): Return
+  findings, the PM history popover's per-conversation titles, project planning
+  settings beyond the autonomy policy, per-turn model choice (native picks a
+  harness and sends its default model), refinement "Approve selected", Follow
+  PM and the task focus panel, the board's new task, spawn, task page and
+  all-projects board, note editing and refinement; for design, earlier option
+  sets (the native gallery and canvas show the newest set), grounding
+  screenshots, starting a design ticket that has no review, and ticket status
+  and editing. A conversation's draft is not kept when switching
   conversations.
 
 ## What the native Projects screen does today
@@ -607,9 +601,11 @@ screen loads `/api/project-tasks` itself.
 - Every write is pending until the server answers, shows the server's
   refusal inline, and changes nothing before the refreshed snapshot.
 
-The web workbench keeps its project filter menu (organisations, active only,
-search); native tabs are explicit open membership instead. Still on the web
-side: opening a planning task's detail (rows open the Planning screen).
+The removed workbench's project filter menu (organisations, active only,
+search) has no native equivalent; native tabs are explicit open membership
+instead. Opening a planning task's detail is also a recorded gap (rows open
+the Planning screen). See
+[`docs/workbench-removal-parity.md`](../workbench-removal-parity.md).
 
 ### End-to-end checks
 
@@ -654,9 +650,9 @@ on, and capture, a stale frame.
    them), which is the shape the next screen should take.
 2. Add any endpoints it reads to `autopilot_shared::api`, and pure
    formatting to `present`, with tests.
-3. Hand off what is not implemented yet with "Open in web"
-   (`ScreenEvent::OpenInWeb`, a deep link into the browser). The web screen
-   keeps working, so a screen can migrate one interaction at a time.
+3. Record any interaction that is not ported in
+   [`docs/workbench-removal-parity.md`](../workbench-removal-parity.md); there
+   is no browser fallback any more.
 4. Promote write actions by POSTing the existing `/api/commands`. No new
    server API is needed for parity.
 
@@ -707,7 +703,7 @@ pnpm native:build          # cargo build apps/native (debug)
 pnpm native:test           # autopilot-shared unit tests
 pnpm native:clippy
 cargo run -p autopilot-ui --example gallery   # in apps/native: every UI component
-pnpm native:run -- --api http://127.0.0.1:3001 [--web http://127.0.0.1:5180] [--screen planning|design] [--workstream ws_…] [--tab changes]
+pnpm native:run -- --api http://127.0.0.1:3001 [--screen planning|design] [--workstream ws_…] [--tab changes]
 
 # Against a remote or token-protected control plane, with the token in the
 # environment (never as an argument).

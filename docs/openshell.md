@@ -95,10 +95,12 @@ Requirements are OpenShell's, not Autopilot's: Linux or macOS on Apple Silicon,
 a container runtime (Docker 28+ or Podman 5+), and a working gateway. See the
 [OpenShell support matrix](https://docs.nvidia.com/openshell/latest/about/support-matrix).
 
-The workbench can install it for you. Open a harness in the sidebar; when its
-**OpenShell** row is `missing` or `broken`, click **Install OpenShell**. The
-runtime that reported the harness downloads NVIDIA's official installer,
-runs it on that machine, and reports the result. Autopilot filters the
+The removed workbench could install it from the harness panel; the native app
+does not expose that action yet (see
+[`docs/workbench-removal-parity.md`](workbench-removal-parity.md)). Until it
+does, run NVIDIA's installer on the runtime host. The runtime that reported the
+harness downloads the installer, runs it on that machine, and reports the
+result. Autopilot filters the
 installer's environment (it never sees the runtime's model keys), and it never
 installs OpenShell as a side effect of a probe or a run — someone has to press
 the button. The control plane waits up to 20 minutes for the runtime to finish
@@ -182,7 +184,7 @@ also come from the environment:
 ## Security notes
 
 * **Installation is explicit and runs with a filtered environment.** The
-  workbench never installs OpenShell as a side effect of a probe or a run. The
+  platform never installs OpenShell as a side effect of a probe or a run. The
   runtime executes NVIDIA's official installer with only the variables it needs
   (PATH, HOME, locale, OpenShell settings), never the model API keys in its own
   environment.

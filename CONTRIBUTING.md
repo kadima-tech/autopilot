@@ -7,8 +7,9 @@ pnpm install
 pnpm dev
 ```
 
-`pnpm dev` starts the API (`http://127.0.0.1:3001`), the web app
-(`http://127.0.0.1:5180`), and the runtime worker. Both ports must be free.
+`pnpm dev` starts the API (`http://127.0.0.1:3001`) and the runtime worker.
+Run `pnpm native` in another terminal for the native client; it attaches to the
+running API (or starts the stack itself). The API port must be free.
 
 ## .data
 

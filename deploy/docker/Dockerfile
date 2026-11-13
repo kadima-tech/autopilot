@@ -19,7 +19,6 @@ ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json apps/api/
 COPY apps/desktop/package.json apps/desktop/
-COPY apps/web/package.json apps/web/
 COPY packages/contracts/package.json packages/contracts/
 COPY workers/runtime-agent/package.json workers/runtime-agent/
 RUN --mount=type=cache,id=autopilot-pnpm,target=/pnpm/store \
@@ -29,10 +28,6 @@ COPY packages packages
 COPY apps/api apps/api
 COPY workers workers
 COPY skills skills
-
-FROM deps AS web-build
-COPY apps/web apps/web
-RUN pnpm --filter @autopilot/web build
 
 FROM base AS runtime
 RUN apt-get update \
@@ -51,10 +46,8 @@ ENV NODE_ENV=production \
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/autopilot-entrypoint"]
 
 FROM runtime AS api
-COPY --from=web-build /app/apps/web/dist /app/apps/web/dist
 ENV AUTOPILOT_HOST=0.0.0.0 \
-    PORT=3001 \
-    AUTOPILOT_WEB_DIR=/app/apps/web/dist
+    PORT=3001
 USER node
 EXPOSE 3001
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \

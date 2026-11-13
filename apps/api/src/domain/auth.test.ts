@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import Fastify from "fastify";
@@ -15,7 +15,6 @@ import {
   type AuthConfig,
 } from "./auth";
 import { ensureInstallId } from "./install-id";
-import { registerWebApp, resolveWebPath } from "./web-static";
 
 const TOKEN = "t".repeat(32);
 const WORKER = "w".repeat(32);
@@ -131,48 +130,8 @@ test("login sets a session cookie that then authorizes requests", async () => {
     assert.equal(ok.statusCode, 200);
     const session = await app.inject({ method: "GET", url: "/api/auth/session", headers: { cookie } });
     assert.deepEqual(session.json(), { required: true, authenticated: true });
-
-    const page = await app.inject({ method: "GET", url: "/login" });
-    assert.equal(page.statusCode, 200);
-    assert.match(page.body, /Access token/);
   } finally {
     await app.close();
-  }
-});
-
-test("static paths cannot escape the web root", () => {
-  const root = "/srv/web";
-  assert.deepEqual(resolveWebPath(root, "/"), { file: "/srv/web/index.html", spa: true });
-  assert.deepEqual(resolveWebPath(root, "/assets/a.js"), { file: "/srv/web/assets/a.js", spa: false });
-  assert.deepEqual(resolveWebPath(root, "/projects/x"), { file: "/srv/web/projects/x", spa: true });
-  assert.equal(resolveWebPath(root, "/../etc/passwd"), null);
-  assert.equal(resolveWebPath(root, "/%2e%2e/%2e%2e/etc/passwd"), null);
-  assert.equal(resolveWebPath(root, "/..%2fweb-other/x"), null);
-  assert.equal(resolveWebPath(root, "/%E0%A4%A"), null);
-  assert.equal(resolveWebPath(root, "/a%00b"), null);
-});
-
-test("the API serves the built workbench with a client-side route fallback", async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "autopilot-web-"));
-  const app = Fastify();
-  try {
-    await mkdir(path.join(dir, "assets"));
-    await writeFile(path.join(dir, "index.html"), "<!doctype html><title>wb</title>");
-    await writeFile(path.join(dir, "assets", "app.js"), "console.log(1)");
-    assert.ok(registerWebApp(app, dir));
-    app.get("/api/health", async () => ({ ok: true }));
-
-    const index = await app.inject({ method: "GET", url: "/workstreams/ws_1" });
-    assert.equal(index.statusCode, 200);
-    assert.match(String(index.headers["content-type"]), /text\/html/);
-    const asset = await app.inject({ method: "GET", url: "/assets/app.js" });
-    assert.equal(asset.statusCode, 200);
-    assert.match(String(asset.headers["cache-control"]), /immutable/);
-    assert.equal((await app.inject({ method: "GET", url: "/assets/missing.js" })).statusCode, 404);
-    assert.equal((await app.inject({ method: "GET", url: "/api/unknown" })).statusCode, 404);
-  } finally {
-    await app.close();
-    await rm(dir, { recursive: true, force: true });
   }
 });
 

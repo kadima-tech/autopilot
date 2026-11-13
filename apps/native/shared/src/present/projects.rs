@@ -1,6 +1,6 @@
-//! Project tabs as a filter, a port of `filterProjects` / `visibleProjects`
-//! / `visibleWorkstreams` in `apps/web/src/lib/store.ts` and the
-//! organisation list in `ProjectTabs.tsx`.
+//! Project tabs as a filter, a port of the former workbench `filterProjects`
+//! / `visibleProjects` / `visibleWorkstreams` and the organisation list in
+//! `ProjectTabs.tsx`.
 //!
 //! "Active" is the server's word (`Project::active`) or in-flight work; the
 //! UI never invents another definition.

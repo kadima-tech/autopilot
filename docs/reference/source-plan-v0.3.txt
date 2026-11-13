@@ -461,7 +461,7 @@ Monitor / Focus | Expand plan inline, inspect selected workstream, resize panes 
 
 
 ## [Heading 2] 10.2 Suggested repository structure
-[Code Small] apps/web/                   # React UI
+[Code Small] apps/native/                 # Native Rust client
 [Code Small] apps/api/                   # API, scheduler, events
 [Code Small] packages/contracts/         # Typed task, run, event schemas
 [Code Small] packages/router-jev/        # Jev classification + eligibility policy

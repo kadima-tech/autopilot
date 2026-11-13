@@ -16,7 +16,7 @@ import type { NoteRefinementSession, PlanningAction, PlanningBreakout, PlanningE
 /*
  * The expected grouping in this fixture was produced by running DetailPane's
  * own condenseActivity/firstTaskPromptSeq/runsWithAgentAnswer/summarizeActivity
- * (copied verbatim from apps/web at cdd0ca1) over the same events. Activity
+ * (copied verbatim from the former workbench at cdd0ca1) over the same events. Activity
  * durations now also include the in-turn event that ended a burst, so a run
  * that idled before completing reports the real span.
  */

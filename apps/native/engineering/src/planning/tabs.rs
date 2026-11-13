@@ -604,12 +604,7 @@ impl PlanningScreen {
                 el.child(Count::new(notes.iter().filter(|n| n.is_open()).count()))
             })
             .child(hint("Capture an idea before it becomes a ticket."))
-            .child(div().flex_1())
-            .child(
-                Button::new("notes-web", "Write and refine in web").on_click(
-                    cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ScreenEvent::OpenInWeb)),
-                ),
-            );
+            .child(div().flex_1());
         let body = tab_body("planning-notes").child(head);
         let Some(notes) = &self.notes.value else {
             return body
@@ -655,7 +650,7 @@ impl PlanningScreen {
         }))
         .when(closed > 0, |el| {
             el.child(hint(format!(
-                "{closed} archived or dismissed note{} are listed in web.",
+                "{closed} archived or dismissed note{} are not listed in the native app.",
                 if closed == 1 { "" } else { "s" }
             )))
         })

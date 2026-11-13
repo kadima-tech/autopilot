@@ -27,7 +27,7 @@ client secret is stored, and there is no callback URL to register.
 
 1. In GitHub, open **Settings → Developer settings → OAuth Apps → New OAuth
    App**. The homepage and callback URLs are not used by the device flow; set
-   them to the Autopilot URL you use (for example `http://127.0.0.1:5180`).
+   them to the Autopilot URL you use (for example `http://127.0.0.1:3001`).
 2. Open the new app and enable **Device Flow**.
 3. Put the app's client id in the checkout's `.env` (or export it):
 
@@ -93,7 +93,7 @@ next step (normally: confirm Device Flow is enabled and
 
 A rejected token is never deleted on the user's behalf. It is replaced only by a
 successful reconnect, and no credential is ever written to logs, error text,
-HTTP responses or the browser.
+HTTP responses or the client.
 
 ## Configuration
 
@@ -242,11 +242,11 @@ connection. The forge/change-request providers are separate from issue trackers.
 
 ## In-app bug reports
 
-The **Report bug** button in the workbench status bar files an issue on
+The **Report bug** button in the native status bar files an issue on
 `kadima-tech/autopilot` from any screen. The API (`POST /api/bug-reports`,
 `apps/api/src/domain/bug-report.ts`) creates the issue server-side with the
 install's own GitHub credential — `GITHUB_TOKEN`, `GH_TOKEN` or `gh auth token`,
-the same one used to open pull requests — so no token reaches the browser.
+the same one used to open pull requests — so no token reaches the client.
 
 The issue body carries an `<!-- autopilot:bug-report v1 -->` marker, the
 description, the screen context the dialog previews (view, selection, commit,
@@ -257,8 +257,8 @@ filed without it and the dialog says so.
 Screenshots: the issues API has no image upload, so the image is committed to
 the orphan branch `bug-report-assets` (`screenshots/<date>/…`) and linked by
 commit SHA. It stays inside the repository's access control, unlike a gist, and
-never touches `main`. The desktop app captures the window natively; in a browser
-the user can capture the tab through the browser's screen-share prompt.
+never touches `main`. The native app captures the window before the dialog
+opens; there is no browser capture path.
 
 | Variable | Meaning |
 | --- | --- |

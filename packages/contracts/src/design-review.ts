@@ -213,7 +213,7 @@ export interface DesignGroundingRepository {
  * Where a grounding pack came from.
  *
  * `commit` is the merged product commit the pack describes. `runtimeCommit` is
- * the commit the running workbench actually reported, when the platform can
+ * the commit the running app actually reported, when the platform can
  * read it; it lets a reviewer distinguish "captured at main" from "captured
  * from a stale local build". Null means unknown, never "matches".
  */
@@ -224,7 +224,7 @@ export interface DesignGroundingProvenance {
   commit: string;
   shortCommit: string;
   capturedAt: string;
-  /** The running workbench the screenshots were taken from, if any. */
+  /** The running app the screenshots were taken from, if any. */
   runtimeUrl: string | null;
   runtimeCommit: string | null;
   /** True only when both commits are known and equal. */

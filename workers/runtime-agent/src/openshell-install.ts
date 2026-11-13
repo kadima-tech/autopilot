@@ -7,7 +7,7 @@ import { detectOpenShell } from "./openshell";
 /**
  * Install NVIDIA OpenShell on the runtime host.
  *
- * The workbench can already detect and use OpenShell, but until now the only
+ * The native app can already detect and use OpenShell, but until now the only
  * way to get it was to leave Autopilot and run the installer in a terminal.
  * Agents that need `bash` do not care that the fix is documented; the machine
  * either has a usable sandbox or it does not. This module closes that gap by

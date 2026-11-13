@@ -17,7 +17,7 @@ const PNG = "data:image/png;base64," + Buffer.from("\x89PNG fake image bytes").t
 function context(overrides: Partial<BugReportContext> = {}): BugReportContext {
   return {
     reportedAt: "2026-11-11T10:00:00.000Z",
-    view: { name: "workspace", label: "Engineering", route: "engineering/workstream/ws_1", url: "http://127.0.0.1:5180/" },
+    view: { name: "workspace", label: "Engineering", route: "engineering/workstream/ws_1", url: "autopilot://engineering/workstream/ws_1" },
     selection: {
       projectFilter: "prj_1",
       project: { id: "prj_1", name: "Notes API" },
@@ -94,7 +94,7 @@ test("the body carries the marker, the description and the screen context", () =
   assert.match(body, /### Recent client errors \(1\)/);
   assert.match(body, /````text\n/, "a stack containing ``` needs a longer fence");
   assert.match(body, /Raw context \(JSON\)/);
-  assert.match(body, /Filed from the Autopilot workbench/);
+  assert.match(body, /Filed from the Autopilot app/);
 });
 
 test("an empty description, no screenshot and no errors still read cleanly", () => {
@@ -119,7 +119,7 @@ test("the body stays under GitHub's limit when the context is huge", () => {
   }));
   const body = buildBugReportBody({ description: "y".repeat(20_000), context: context({ errors }) });
   assert.ok(body.length <= 65_536, `body is ${body.length} chars`);
-  assert.match(body, /Filed from the Autopilot workbench/);
+  assert.match(body, /Filed from the Autopilot app/);
 });
 
 test("env options default to the Autopilot repository and no dry run", () => {

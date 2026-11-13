@@ -4,7 +4,7 @@
  *
  * This is intentionally a launcher, not a distribution artifact: the bundle
  * contains the Electron shell, while `Resources/app-config.json` points at the
- * checkout that owns the API, worker, Vite app, and data directory. That keeps
+ * checkout that owns the API, worker, native client, and data directory. That keeps
  * the desktop app and the terminal development loop on the same source tree
  * (and the same `.data`), which is the useful thing while Autopilot is still a
  * local tool.

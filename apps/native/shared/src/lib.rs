@@ -20,10 +20,10 @@
 //!   Design chats beside `/api/chat`, and their list and card wording.
 //! - [`projects`]: the Projects screen's portfolio grouping and filters, the
 //!   project page, the harness policy, and the project dialog's payloads.
-//! - [`stream`]: the `/api/stream` SSE feed the web workbench also uses.
+//! - [`stream`]: the `/api/stream` SSE feed the control plane serves.
 //! - [`surface`]: screens, routes, the window's state file and the
 //!   `--control` line protocol.
-//! - [`theme`]: the workbench colour tokens, checked against `apps/web`.
+//! - [`theme`]: the colour tokens, checked against `theme.tokens.css`.
 //! - [`usage`]: recorded run consumption and harness health, with honest
 //!   wording for unknown and stale values.
 //! - [`present`]: pure presentation helpers (labels, timeline rows, diff

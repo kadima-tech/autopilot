@@ -1,8 +1,7 @@
 //! Pure presentation helpers for native views.
 //!
-//! These mirror the wording in `apps/web/src/components` (WorkstreamList,
-//! DetailPane, DiffView) so a screen reads the same whichever implementation
-//! renders it.
+//! These mirror the former workbench wording (WorkstreamList, DetailPane,
+//! DiffView) so a screen reads the same as the implementation it replaced.
 
 use crate::api::{StoredEvent, Workstream};
 

@@ -1,7 +1,7 @@
 //! The one place colours, sizes and radii come from.
 //!
-//! [`Theme::base`] is `autopilot_shared::theme::DARK`, the `:root` tokens a
-//! test keeps in step with `apps/web/src/styles.css`. The rest are the
+//! [`Theme::base`] is `autopilot_shared::theme::DARK`, the tokens a test
+//! keeps in step with `theme.tokens.css`. The rest are the
 //! hand-mixed state tints and component colours the stylesheet spells out
 //! per rule (`.banner`, `.btn.danger`, `.markdown code`…). Components read
 //! [`theme()`]; nothing outside this module writes a colour literal.

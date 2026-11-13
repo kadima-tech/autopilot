@@ -257,7 +257,7 @@ impl Render for Gallery {
                 .border_1()
                 .rounded(theme().radius())
                 .child(EmptyNote::new(
-                    "No workstreams yet.\nCreate one from the web workbench (⌘N).",
+                    "No workstreams yet.\nCreate one with New task (⌘N).",
                 ))
                 .into_any_element(),
         ]);

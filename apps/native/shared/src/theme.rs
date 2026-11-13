@@ -1,7 +1,7 @@
-//! Workbench colour tokens for native surfaces.
+//! Colour tokens for native surfaces.
 //!
-//! `apps/web/src/styles.css` is the source of truth; the tests read its `:root`
-//! block and fail when a value here drifts from it. Colours are `0xRRGGBB`.
+//! `theme.tokens.css` pins the same `:root` values; the test reads it and
+//! fails when a value here drifts from it. Colours are `0xRRGGBB`.
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tokens {
@@ -108,11 +108,8 @@ pub fn pill(status: &str, tokens: &Tokens) -> PillColors {
 mod tests {
     use super::*;
     use std::collections::HashMap;
-    use std::path::Path;
-
     fn css_root_tokens() -> HashMap<String, String> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/src/styles.css");
-        let css = std::fs::read_to_string(&path).expect("read apps/web/src/styles.css");
+        let css = include_str!("theme.tokens.css");
         let start = css.find(":root {").expect(":root block");
         let end = start + css[start..].find('}').expect("end of :root");
         css[start..end]
@@ -133,7 +130,7 @@ mod tests {
     }
 
     #[test]
-    fn tokens_match_the_web_stylesheet() {
+    fn tokens_match_the_pinned_design_tokens() {
         let css = css_root_tokens();
         let expect = [
             ("bg", DARK.bg),
@@ -156,7 +153,7 @@ mod tests {
             let css_value = css
                 .get(name)
                 .unwrap_or_else(|| panic!("--{name} missing from styles.css"));
-            assert_eq!(hex(css_value), value, "--{name} drifted from styles.css");
+            assert_eq!(hex(css_value), value, "--{name} drifted from theme.tokens.css");
         }
         assert_eq!(css.get("radius").map(String::as_str), Some("6px"));
     }

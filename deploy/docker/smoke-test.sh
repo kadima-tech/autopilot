@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Smoke-test built images: auth refusal, health, auth enforcement, workbench,
-# worker enrollment and one scripted run end to end.
+# Smoke-test built images: auth refusal, health, auth enforcement, worker
+# enrollment and one scripted run end to end.
 #
 #   deploy/docker/smoke-test.sh <api-image> <worker-image>
 set -euo pipefail
@@ -45,10 +45,9 @@ for _ in $(seq 1 60); do
 done
 [ "$(status http://127.0.0.1:3001/api/health)" = 200 ] || fail "health never returned 200"
 
-echo "== auth is enforced and the workbench is served"
+echo "== auth is enforced"
 [ "$(status http://127.0.0.1:3001/api/snapshot)" = 401 ] || fail "unauthenticated snapshot was not 401"
 [ "$(status -H "Authorization: Bearer $TOKEN" http://127.0.0.1:3001/api/snapshot)" = 200 ] || fail "authenticated snapshot was not 200"
-[ "$(status http://127.0.0.1:3001/)" = 200 ] || fail "workbench was not served"
 
 echo "== the worker enrolls and shares the data directory"
 docker run -d --name "$RUN-worker" --network "$NET" -v "$VOL:/data" \

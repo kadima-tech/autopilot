@@ -1,6 +1,6 @@
 //! Images attached to a command before it is sent: the limits, wording and
-//! payload of the web's `useAttachments` (`apps/web/src/components/Attachments.tsx`)
-//! and `MAX_ATTACHMENT*` from `packages/contracts`.
+//! payload of the former workbench `useAttachments` and `MAX_ATTACHMENT*` from
+//! `packages/contracts`.
 
 use serde_json::{json, Value};
 use std::path::Path;

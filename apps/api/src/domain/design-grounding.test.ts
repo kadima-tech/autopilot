@@ -18,14 +18,18 @@ import { openMemoryDb } from "../db/testing";
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
+process.env.AUTOPILOT_GROUNDING_APP_SOURCE = "product/src/App.tsx";
+process.env.AUTOPILOT_GROUNDING_COMPONENT_DIR = "product/src/components";
+process.env.AUTOPILOT_GROUNDING_TOKEN_SOURCE = "product/src/styles.css";
+
 const FILES: Record<string, string> = {
-  "apps/web/src/App.tsx": `import { DesignWorkspace } from "./components/DesignWorkspace";
+  "product/src/App.tsx": `import { DesignWorkspace } from "./components/DesignWorkspace";
 import { ProjectTaskDetail } from "./components/ProjectTaskDetail";`,
-  "apps/web/src/components/DesignReview.tsx": `export function DesignReview() {
+  "product/src/components/DesignReview.tsx": `export function DesignReview() {
   return <div className="task-page-panel"><button className="btn primary">Send</button><span className="status-dot" /><span className="hint">hi</span></div>;
 }`,
-  "apps/web/src/components/ProjectTaskBoard.tsx": `export function ProjectTaskBoard() { return <div className="banner" role="alert" />; }`,
-  "apps/web/src/styles.css": `:root {
+  "product/src/components/ProjectTaskBoard.tsx": `export function ProjectTaskBoard() { return <div className="banner" role="alert" />; }`,
+  "product/src/styles.css": `:root {
   --bg: #0c0d0f;
   --accent: #6b96f5;
   --radius: 6px;
@@ -93,7 +97,7 @@ function collector(db: Db, overrides: { capture?: DesignGroundingScreenCapture |
   return createDesignGroundingCollector({
     db,
     repos: fakeRepos(),
-    runtimeUrl: "http://127.0.0.1:5180",
+    runtimeUrl: "http://127.0.0.1:3000",
     runtimeCommit: overrides.runtimeCommit === undefined ? COMMIT : overrides.runtimeCommit,
     capture: overrides.capture === undefined ? fakeCapture() : overrides.capture,
   });

@@ -36,7 +36,7 @@ impl EngineeringView {
             runtimes: &self.runtimes,
             harnesses: &self.harnesses,
             connection: self.connection.label(),
-            url: route.web_url(&self.web),
+            url: route.native_url(),
             version: None,
             environment: Environment {
                 user_agent: user_agent(),

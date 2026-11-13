@@ -1,6 +1,6 @@
 //! The engineering screen: workstream list + workstream detail.
 //!
-//! Data comes from the same endpoints and SSE stream the web workbench uses.
+//! Data comes from the same endpoints and SSE stream the control plane serves.
 //! Every network call runs on GPUI's background executor; results are applied
 //! on the UI thread through `WeakEntity::update`. Writes are `/api/commands`
 //! calls; their effect arrives through the stream, never optimistically.
@@ -65,7 +65,6 @@ actions!(
     [
         ShowActivity,
         ShowChanges,
-        OpenInWeb,
         FocusList,
         ShowEngineering,
         ShowPlanning,
@@ -81,8 +80,6 @@ pub struct Options {
     pub api: String,
     pub token: Option<String>,
     pub workstream: Option<String>,
-    /// The web workbench's origin, for "Open in web".
-    pub web: String,
     /// Read `--control` lines on stdin.
     pub control: bool,
     pub capture: Option<(PathBuf, Duration, bool)>,
@@ -164,7 +161,6 @@ enum Inbound {
 
 pub struct EngineeringView {
     client: ApiClient,
-    web: String,
     links: LinkHandler,
     test_input: bool,
     state_path: Option<PathBuf>,
@@ -188,8 +184,6 @@ pub struct EngineeringView {
     row_cursor: Option<usize>,
     /// The highest event seq seen, as the web's status bar shows it.
     cursor: i64,
-    /// A transient status-bar note, such as a hand-off to the web.
-    note: Option<String>,
     providers: Vec<Provider>,
     registry: Rc<WidgetRegistry>,
     loaded: bool,
@@ -314,7 +308,6 @@ impl EngineeringView {
         let usage_events = cx.subscribe(&usage, Self::on_usage_event);
         let mut view = Self {
             client,
-            web: options.web,
             links: link_handler(),
             test_input: options.control && std::env::var(TEST_INPUT_ENV).as_deref() == Ok("1"),
             state_path: options.state,
@@ -335,7 +328,6 @@ impl EngineeringView {
             groups: saved.groups.clone(),
             row_cursor: None,
             cursor: 0,
-            note: None,
             providers: Vec::new(),
             registry: widgets::registry(),
             loaded: false,
@@ -949,10 +941,6 @@ impl EngineeringView {
         self.set_tab(Tab::Changes, cx);
     }
 
-    fn open_in_web_action(&mut self, _: &OpenInWeb, _: &mut Window, cx: &mut Context<Self>) {
-        self.open_in_web(cx);
-    }
-
     fn focus_list(&mut self, _: &FocusList, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus);
         cx.notify();
@@ -979,16 +967,6 @@ impl EngineeringView {
             }
         }
         cx.notify();
-    }
-
-    /// Hand the selected workstream to the web workbench for interactions the
-    /// native view does not implement yet (approve, reply, terminal, merge…).
-    fn open_in_web(&self, cx: &mut App) {
-        let route = match &self.selected {
-            Some(id) => Route::workstream(id.clone()),
-            None => Route::screen(Screen::Engineering),
-        };
-        cx.open_url(&route.web_url(&self.web));
     }
 
     /* ---------------------------------------------------------------- */
@@ -1149,10 +1127,6 @@ impl EngineeringView {
                     })),
             )
             .children(self.render_fork_button(ws, cx))
-            .child(
-                Button::new("Open in web", "Open in web")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_in_web(cx))),
-            )
     }
 
     /// Pending, refused and confirmed writes, under the header.
@@ -1408,7 +1382,6 @@ impl Render for EngineeringView {
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::show_activity))
             .on_action(cx.listener(Self::show_changes))
-            .on_action(cx.listener(Self::open_in_web_action))
             .on_action(cx.listener(Self::focus_list))
             .on_action(cx.listener(Self::show_engineering))
             .on_action(cx.listener(Self::show_planning))

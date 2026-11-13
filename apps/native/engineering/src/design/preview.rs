@@ -3,7 +3,7 @@
 //! shown set at a larger size, and the full-screen viewer (the web's
 //! `DesignProposalViewer`) with previous/next across the set. Both overlays
 //! close with Escape. Without a native web view (off macOS) HTML hands off to
-//! the web workbench.
+//! the former workbench.
 
 use super::DesignScreen;
 use crate::cards::{self, hint, row, title};
@@ -133,7 +133,7 @@ impl DesignScreen {
             )
             .into_any_element()
         } else {
-            preview_well("HTML prototype · open it in web", 140.).into_any_element()
+            preview_well("HTML prototype · preview unavailable", 140.).into_any_element()
         }
     }
 
@@ -144,13 +144,13 @@ impl DesignScreen {
         open: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> Button {
-        Button::new(id, "Full screen").on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-            if web_preview::SUPPORTED {
-                open(this, cx)
-            } else {
-                cx.emit(ScreenEvent::OpenInWeb)
-            }
-        }))
+        Button::new(id, "Full screen")
+            .disabled(!web_preview::SUPPORTED)
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if web_preview::SUPPORTED {
+                    open(this, cx)
+                }
+            }))
     }
 
     pub(super) fn open_option(
@@ -190,8 +190,6 @@ impl DesignScreen {
             self.gallery = true;
             self.focus_overlay = true;
             cx.notify();
-        } else {
-            cx.emit(ScreenEvent::OpenInWeb);
         }
     }
 

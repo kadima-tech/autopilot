@@ -5,7 +5,6 @@ dist/
 *.log
 .env
 .DS_Store
-apps/web/dist/
 .pnpm-store/
 
 # Tauri build output and generated IDE schemas
