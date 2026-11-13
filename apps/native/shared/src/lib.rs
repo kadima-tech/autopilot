@@ -26,6 +26,7 @@
 //! - [`stream`]: the `/api/stream` SSE feed the control plane serves.
 //! - [`surface`]: screens, routes, the window's state file and the
 //!   `--control` line protocol.
+//! - [`task_refs`]: `ptask_…` ids in agent text and the titles they render as.
 //! - [`theme`]: the colour tokens, checked against `theme.tokens.css`.
 //! - [`usage`]: recorded run consumption and harness health, with honest
 //!   wording for unknown and stale values.
@@ -52,5 +53,6 @@ pub mod projects;
 pub mod routing;
 pub mod stream;
 pub mod surface;
+pub mod task_refs;
 pub mod theme;
 pub mod usage;

@@ -1,7 +1,10 @@
 //! Agent Markdown as a small block tree a native view can lay out: headings,
 //! paragraphs, lists, quotes, fenced code, tables and rules, with bold /
 //! italic / strikethrough / inline code / link spans. Raw HTML is kept as text.
+//! A task id in prose becomes its own span carrying the id; in code or in an
+//! existing link it stays literal.
 
+use crate::task_refs;
 use pulldown_cmark::{
     Alignment as CmarkAlignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
 };
@@ -14,6 +17,8 @@ pub struct Span {
     pub strike: bool,
     pub code: bool,
     pub link: Option<String>,
+    /// A task reference: `text` is the raw id, which the renderer resolves.
+    pub task: Option<String>,
 }
 
 impl Span {
@@ -23,6 +28,7 @@ impl Span {
             && self.strike == other.strike
             && self.code == other.code
             && self.link == other.link
+            && self.task == other.task
     }
 }
 
@@ -166,6 +172,7 @@ impl Builder {
             strike: self.style.strike > 0,
             code,
             link: self.style.links.last().cloned(),
+            task: None,
         };
         let (_, spans) = self.inline.get_or_insert_with(|| (None, Vec::new()));
         match spans.last_mut() {
@@ -181,7 +188,47 @@ fn trim_spans(mut spans: Vec<Span>) -> Vec<Span> {
         last.text.truncate(trimmed);
     }
     spans.retain(|span| !span.text.is_empty());
-    spans
+    split_task_refs(spans)
+}
+
+/// Give every task id in plain prose a span of its own. Runs on the merged
+/// spans, so an id the parser emitted in pieces is still found whole.
+fn split_task_refs(spans: Vec<Span>) -> Vec<Span> {
+    let mut out = Vec::with_capacity(spans.len());
+    for span in spans {
+        let found = if span.code || span.link.is_some() || span.task.is_some() {
+            Vec::new()
+        } else {
+            task_refs::find(&span.text)
+        };
+        if found.is_empty() {
+            out.push(span);
+            continue;
+        }
+        let mut at = 0;
+        for range in found {
+            if range.start > at {
+                out.push(Span {
+                    text: span.text[at..range.start].to_owned(),
+                    ..span.clone()
+                });
+            }
+            let id = span.text[range.clone()].to_owned();
+            out.push(Span {
+                text: id.clone(),
+                task: Some(id),
+                ..span.clone()
+            });
+            at = range.end;
+        }
+        if at < span.text.len() {
+            out.push(Span {
+                text: span.text[at..].to_owned(),
+                ..span
+            });
+        }
+    }
+    out
 }
 
 pub fn parse(markdown: &str) -> Vec<Block> {
@@ -529,6 +576,59 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["https://x.dev"]
         );
+    }
+
+    fn task_ids(spans: &[Span]) -> Vec<&str> {
+        spans.iter().filter_map(|s| s.task.as_deref()).collect()
+    }
+
+    #[test]
+    fn task_ids_in_prose_become_reference_spans() {
+        let blocks = parse("Done: ptask_92e782f4a3, then (ptask_ab12cd34ef). **ptask_b0**!");
+        let Block::Paragraph(spans) = &blocks[0] else {
+            panic!("{blocks:?}")
+        };
+        assert_eq!(
+            task_ids(spans),
+            ["ptask_92e782f4a3", "ptask_ab12cd34ef", "ptask_b0"]
+        );
+        assert_eq!(
+            plain(spans),
+            "Done: ptask_92e782f4a3, then (ptask_ab12cd34ef). ptask_b0!"
+        );
+        assert!(spans
+            .iter()
+            .any(|s| s.task.as_deref() == Some("ptask_b0") && s.bold));
+        assert!(spans
+            .iter()
+            .any(|s| s.task.is_none() && s.text == ", then ("));
+    }
+
+    #[test]
+    fn task_ids_in_code_and_links_stay_literal() {
+        let blocks = parse(
+            "Run `ptask_aa11` or [ptask_bb22](https://x.dev/ptask_cc33).\n\n```\nptask_dd44\n```\n\n| A |\n| --- |\n| ptask_ee55 |",
+        );
+        let Block::Paragraph(spans) = &blocks[0] else {
+            panic!("{blocks:?}")
+        };
+        assert!(task_ids(spans).is_empty());
+        assert_eq!(plain(spans), "Run ptask_aa11 or ptask_bb22.");
+        assert_eq!(
+            spans.iter().find_map(|s| s.link.as_deref()),
+            Some("https://x.dev/ptask_cc33")
+        );
+        assert_eq!(
+            blocks[1],
+            Block::Code {
+                lang: None,
+                text: "ptask_dd44".into()
+            }
+        );
+        let Block::Table { rows, .. } = &blocks[2] else {
+            panic!("{blocks:?}")
+        };
+        assert_eq!(task_ids(&rows[0][0]), ["ptask_ee55"]);
     }
 
     #[test]
