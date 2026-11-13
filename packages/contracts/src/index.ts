@@ -3585,5 +3585,6 @@ export * from "./harness-instances";
 
 export * from "./prompt-parts";
 export * from "./chat";
+export * from "./pm-reports";
 export * from "./worker-protocol";
 export * from "./tools";

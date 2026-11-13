@@ -21,6 +21,7 @@ import { registerRoutes } from "./routes";
 import { ensureSeed } from "./seed";
 import { DesignAgentService } from "./domain/design-agent";
 import { PlanningService } from "./domain/planning";
+import { PmReporter } from "./domain/pm-reports";
 import { MemoryService } from "./domain/memory";
 import { registerMemoryRoutes } from "./memory-routes";
 import { registerPlanningRoutes } from "./planning-routes";
@@ -98,6 +99,8 @@ async function main() {
   const apiBaseUrl = process.env.AUTOPILOT_API_URL ?? `http://127.0.0.1:${PORT}`;
   const memory = new MemoryService(db, store);
   const planning = new PlanningService(db, store, commands, DATA_DIR, apiBaseUrl, memory);
+  const pmReports = new PmReporter(db, store);
+  pmReports.start();
   const design = new DesignAgentService(db, store, DATA_DIR);
   commands.attachDesignExecution(design.execution);
   const hub = new WorkerHub(db, store, commands, repos, apiBaseUrl, planning, design, memory);
@@ -138,6 +141,8 @@ async function main() {
   const rebuilt = await rebuildAllWorkstreams(db);
   stage("start services");
   if (rebuilt > 0) console.log(`[api] reconciled ${rebuilt} workstream projection(s) from the event log`);
+  const caughtUp = await pmReports.catchUp();
+  if (caughtUp > 0) console.log(`[api] reported ${caughtUp} worker event(s) to PM conversations`);
 
   // Imported Conductor projects were previously stored with workspace counts
   // only. Reconcile their open workspaces into workstreams on every boot so an
@@ -241,8 +246,9 @@ async function main() {
     if (trackerSyncTimer) clearInterval(trackerSyncTimer);
     terminals.closeAll();
     hub.stop();
+    pmReports.stop();
     try {
-      await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 3000))]);
+      await Promise.race([app.close(),new Promise((resolve) => setTimeout(resolve, 3000))]);
     } catch (err) {
       console.error("[api] closing the HTTP server failed:", err instanceof Error ? err.message : err);
     }

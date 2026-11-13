@@ -244,7 +244,7 @@ export const CHAT_SPECS: Record<ChatSurface, ChatSpec> = {
     harness: { allowOpenShell: false, allowPerTurnOverride: true, inheritFromPreviousTurn: false },
     tools: ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note"],
     prompt: ["role.pm", "tool.planning.pm"],
-    widgets: ["planning.action", "planning.refinement", "planning.breakout", "planning.focus", "run.progress", "tool.call", "error"],
+    widgets: ["planning.action", "planning.refinement", "planning.breakout", "planning.focus", "pm.report", "run.progress", "tool.call", "error"],
     composer: planningComposer,
     workspace: "scratch",
     session: "transcript-replay",

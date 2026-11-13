@@ -676,6 +676,26 @@ create table if not exists planning_breakouts (
 create index if not exists planning_breakouts_project_idx on planning_breakouts (project_id, updated_at desc);
 create index if not exists planning_breakouts_parent_idx on planning_breakouts (parent_conversation_id, updated_at desc);
 
+-- One row per reported worker event; the primary key is the dedupe rule.
+-- The report itself is the pm.report row in the PM conversation.
+create table if not exists pm_reports (
+ dedupe_key text primary key,
+ project_id text not null references projects(id) on delete cascade,
+ conversation_id text not null references planning_conversations(id) on delete cascade,
+ workstream_id text not null,
+ source_seq bigint not null,
+ kind text not null,
+ disposition text not null,
+ created_at timestamptz not null default now()
+);
+create index if not exists pm_reports_conversation_idx on pm_reports (conversation_id, created_at desc);
+-- The last event seq the reporter has read, so a restart resumes instead of
+-- replaying history or dropping events emitted while the API was down.
+create table if not exists pm_report_cursor (
+ id text primary key,
+ seq bigint not null
+);
+
 -- A refinement session is the scope of one PM refinement run. Notes and their
 -- per-session state live here so the surface survives a reload; the proposals
 -- themselves stay in planning_actions rather than a second proposal store.

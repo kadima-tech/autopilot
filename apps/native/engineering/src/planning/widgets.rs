@@ -10,6 +10,7 @@ use autopilot_shared::planning::{
     action_kind, action_title, apply_label, outcome_title, pending_proposals, PlanningTarget,
     APPLY, DISMISS, OPEN,
 };
+use autopilot_shared::pm_report::pm_report;
 use autopilot_shared::present::Tone;
 use autopilot_ui::theme::{color, theme};
 use autopilot_ui::{Pill, Tag};
@@ -24,7 +25,8 @@ pub fn registry() -> Rc<WidgetRegistry> {
             .with(Refinement)
             .with(Breakout)
             .with(Focus)
-            .with(Memory),
+            .with(Memory)
+            .with(Report),
     )
 }
 
@@ -394,6 +396,41 @@ impl ChatWidget for Memory {
                     ),
                 )
             })
+            .into_any_element()
+    }
+}
+
+/// `pm.report`: what a worker's completion, failure, block or decision request
+/// means, and who has to act. A terse report stays one quiet line.
+struct Report;
+
+impl ChatWidget for Report {
+    fn kind(&self) -> &'static str {
+        "pm.report"
+    }
+
+    fn render(&self, entry: &ChatEntry, _: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
+        let report = pm_report(&entry.widget_data().data);
+        if report.terse && !report.decision_required {
+            return tone_line(Tone::Faint).child(report.line()).into_any_element();
+        }
+        card()
+            .child(
+                row()
+                    .child(Tag::new("PM report"))
+                    .child(Pill::new(report.pill_status(), report.pill_label()))
+                    .child(div().flex_1())
+                    .when(!report.workstream_title.is_empty(), |el| {
+                        el.child(hint(report.workstream_title.clone()))
+                    }),
+            )
+            .child(title(report.happened.clone()))
+            .when(!report.means.is_empty(), |el| el.child(cards::dim(report.means.clone())))
+            .when(!report.user_action.is_empty(), |el| {
+                el.child(title(report.user_action.clone()))
+            })
+            .when(!report.pm_handles.is_empty(), |el| el.child(hint(report.pm_handles.clone())))
+            .when(!report.escalated.is_empty(), |el| el.child(hint(report.escalated.clone())))
             .into_any_element()
     }
 }
