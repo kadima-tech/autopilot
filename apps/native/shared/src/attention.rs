@@ -7,6 +7,7 @@
 //! testable without a window.
 
 use crate::api::Workstream;
+use crate::present::short;
 use std::collections::{BTreeMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -136,16 +137,6 @@ pub struct NotificationCopy {
     pub body: String,
     /// The workstream a click opens.
     pub workstream_id: String,
-}
-
-pub fn short(value: &str, max: usize) -> String {
-    let clean = value.split_whitespace().collect::<Vec<_>>().join(" ");
-    if clean.chars().count() <= max {
-        return clean;
-    }
-    let mut truncated: String = clean.chars().take(max.saturating_sub(1)).collect();
-    truncated.push('…');
-    truncated
 }
 
 fn default_detail(kind: &str) -> &'static str {
@@ -343,6 +334,5 @@ mod tests {
         assert_eq!(summary(0), "Nothing needs attention");
         assert_eq!(summary(1), "1 needs attention");
         assert_eq!(summary(3), "3 need attention");
-        assert_eq!(short("a  long\ntitle", 6), "a lon…");
     }
 }

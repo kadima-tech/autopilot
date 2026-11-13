@@ -5,7 +5,7 @@
 use super::nav::{HARNESSES, RUNTIMES};
 use autopilot_shared::api::Runtime;
 use autopilot_shared::present::palette::{NEW_TASK, SEARCH_PLACEHOLDER};
-use autopilot_shared::present::{runtime_detail, GroupKey, HarnessRow};
+use autopilot_shared::present::{harness_tone, runtime_detail, GroupKey, HarnessRow};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{
     mono, Button, Collapsible, Count, CountTone, DotTone, EmptyNote, Panel, SearchField,
@@ -215,11 +215,7 @@ impl Sidebar {
             section = section.count(instances);
         }
         let body = div().flex().flex_col().children(rows.iter().map(|row| {
-            let tone = match row.status.as_str() {
-                "ready" => DotTone::Live,
-                "broken" => DotTone::Warning,
-                _ => DotTone::Idle,
-            };
+            let tone: DotTone = harness_tone(&row.status).into();
             let title = div()
                 .flex()
                 .items_center()

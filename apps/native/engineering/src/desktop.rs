@@ -59,7 +59,8 @@ fn notify(_: &autopilot_shared::attention::NotificationCopy) {}
 mod macos {
     use super::DesktopEvent;
     use autopilot_shared::attention::NotificationCopy;
-    use autopilot_shared::attention::{badge_text, short, summary, AttentionRecord, Severity};
+    use autopilot_shared::attention::{badge_text, summary, AttentionRecord, Severity};
+    use autopilot_shared::present::short;
     use block2::RcBlock;
     use futures::channel::mpsc::UnboundedSender;
     use objc2::rc::Retained;

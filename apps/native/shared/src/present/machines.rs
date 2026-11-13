@@ -2,7 +2,7 @@
 //! `HarnessInstanceRow` and `harnessLoginCommand` from the former workbench.
 
 use crate::api::{Harness, Runtime};
-use crate::present::plural;
+use crate::present::{plural, Tone};
 
 /// One harness instance row. A harness with several instances is grouped
 /// under its name (`grouped`), as the web does.
@@ -21,6 +21,15 @@ pub struct HarnessRow {
     pub models: Option<usize>,
     /// The first row of a harness with several instances carries its name.
     pub group: Option<(String, usize)>,
+}
+
+/// A harness's dot from its install status, as the web's harness rows colour it.
+pub fn harness_tone(status: &str) -> Tone {
+    match status {
+        "ready" => Tone::Green,
+        "broken" => Tone::Amber,
+        _ => Tone::Faint,
+    }
 }
 
 /// Rows for the installed harnesses, and (instances, needing sign-in).
@@ -127,6 +136,13 @@ pub fn runtimes_online(runtimes: &[Runtime]) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn harness_tone_follows_the_install_status() {
+        assert_eq!(harness_tone("ready"), Tone::Green);
+        assert_eq!(harness_tone("broken"), Tone::Amber);
+        assert_eq!(harness_tone("missing"), Tone::Faint);
+    }
 
     fn harnesses() -> Vec<Harness> {
         serde_json::from_value(json!([

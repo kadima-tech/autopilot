@@ -10,8 +10,8 @@ use crate::screen::{self, section_head};
 use crate::shell::status_bar::{HarnessSegment, UsageSegment};
 use autopilot_shared::api::{ApiClient, Harness, UsageReport};
 use autopilot_shared::harness::usage_summary as allowance_summary;
-use autopilot_shared::present::{self, now_seconds, plural};
-use autopilot_shared::usage::{self, ActiveHarness, HarnessHealth};
+use autopilot_shared::present::{self, harness_tone, now_seconds, plural, short};
+use autopilot_shared::usage::{self, ActiveHarness};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{
     hint_text, Banner, Button, ChoiceBuilder, Dialog, DotTone, EmptyNote, Segmented, StatusDot, Tag,
@@ -289,20 +289,9 @@ impl UsagePanel {
         let report = self.session.report.as_ref().expect("report checked above");
         let summary = usage::usage_summary(report);
         let stale = self.session.error.is_some() || self.session.stale();
-        let measured = usage::token_count(report.totals.input_tokens, report.totals.output_tokens)
-            .is_some()
-            || report.totals.cost_usd.is_some();
         UsageSegment {
             label: summary,
-            tone: if stale {
-                DotTone::Warning
-            } else if report.totals.runs == 0 {
-                DotTone::Idle
-            } else if measured {
-                DotTone::Live
-            } else {
-                DotTone::Warning
-            },
+            tone: usage::report_tone(report, stale).into(),
             stale,
             unavailable: false,
         }
@@ -316,11 +305,7 @@ impl UsagePanel {
 
     fn render_harness_section(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let status = self.active.status(&self.harnesses);
-        let (tone, health_color) = match status.health {
-            HarnessHealth::Healthy => (DotTone::Live, theme().base.green),
-            HarnessHealth::NeedsAttention => (DotTone::Warning, theme().base.amber),
-            HarnessHealth::Unavailable => (DotTone::Error, theme().base.red),
-        };
+        let health = status.health.tone();
         let base = theme().base;
         let mut elements: Vec<AnyElement> = Vec::new();
         let project_label = self.project_label();
@@ -331,7 +316,7 @@ impl UsagePanel {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(StatusDot::new(tone))
+                .child(StatusDot::new(health.into()))
                 .child(
                     div()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -341,7 +326,7 @@ impl UsagePanel {
                 .children(status.model.map(Tag::new))
                 .child(
                     div()
-                        .text_color(color(health_color))
+                        .text_color(color(theme().tone(health)))
                         .child(status.health.label()),
                 )
                 .into_any_element(),
@@ -391,11 +376,7 @@ impl UsagePanel {
                         .flex()
                         .items_start()
                         .gap(px(8.))
-                        .child(StatusDot::new(if harness.status == "ready" {
-                            DotTone::Live
-                        } else {
-                            DotTone::Warning
-                        }))
+                        .child(StatusDot::new(harness_tone(&harness.status).into()))
                         .child(
                             div()
                                 .flex_1()
@@ -417,15 +398,7 @@ impl UsagePanel {
             }
             for instance in &harness.instances {
                 let usage = &instance.usage;
-                let tone = if usage.needs_sign_in() || usage.stale {
-                    DotTone::Warning
-                } else if usage.status == "ok" {
-                    DotTone::Live
-                } else if usage.status == "error" {
-                    DotTone::Error
-                } else {
-                    DotTone::Idle
-                };
+                let tone: DotTone = usage::account_tone(usage).into();
                 let mut lines = vec![
                     div().child(instance.name.clone()).into_any_element(),
                     div()
@@ -825,12 +798,4 @@ fn harness_signature(harnesses: &[Harness]) -> String {
         })
         .collect::<Vec<_>>()
         .join("|")
-}
-
-fn short(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        text.to_owned()
-    } else {
-        format!("{}…", text.chars().take(max).collect::<String>())
-    }
 }

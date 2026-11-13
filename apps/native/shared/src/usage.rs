@@ -4,10 +4,10 @@
 //! the tests agree about the wording. A missing number is never rendered as
 //! zero: it is `—` in a compact line and an explicit sentence in the detail.
 
-use crate::api::{Harness, RunUsage, UsageReport, UsageTotals};
+use crate::api::{Harness, HarnessUsage, RunUsage, UsageReport, UsageTotals};
 use crate::harness::instances::run_label;
 use crate::harness::is_harness_default_model;
-use crate::present::plural;
+use crate::present::{plural, Tone};
 
 /// The three states the status bar distinguishes for a harness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +24,42 @@ impl HarnessHealth {
             HarnessHealth::NeedsAttention => "needs attention",
             HarnessHealth::Unavailable => "unavailable",
         }
+    }
+
+    pub fn tone(self) -> Tone {
+        match self {
+            HarnessHealth::Healthy => Tone::Green,
+            HarnessHealth::NeedsAttention => Tone::Amber,
+            HarnessHealth::Unavailable => Tone::Red,
+        }
+    }
+}
+
+/// The status bar's usage dot: stale or unmeasured runs warn; no runs is idle.
+pub fn report_tone(report: &UsageReport, stale: bool) -> Tone {
+    let measured = token_count(report.totals.input_tokens, report.totals.output_tokens).is_some()
+        || report.totals.cost_usd.is_some();
+    if stale {
+        Tone::Amber
+    } else if report.totals.runs == 0 {
+        Tone::Faint
+    } else if measured {
+        Tone::Green
+    } else {
+        Tone::Amber
+    }
+}
+
+/// An account's dot in the usage inspector, from its reported usage.
+pub fn account_tone(usage: &HarnessUsage) -> Tone {
+    if usage.needs_sign_in() || usage.stale {
+        Tone::Amber
+    } else if usage.status == "ok" {
+        Tone::Green
+    } else if usage.status == "error" {
+        Tone::Red
+    } else {
+        Tone::Faint
     }
 }
 
@@ -414,6 +450,31 @@ mod tests {
         let empty = UsageReport::default();
         assert_eq!(usage_summary(&empty), "no recorded runs");
         assert_eq!(missing_note(&UsageTotals::default()), None);
+    }
+
+    #[test]
+    fn tones_for_reports_accounts_and_health() {
+        let mut report = UsageReport::default();
+        assert_eq!(report_tone(&report, false), Tone::Faint);
+        assert_eq!(report_tone(&report, true), Tone::Amber);
+        report.totals.runs = 2;
+        assert_eq!(report_tone(&report, false), Tone::Amber);
+        report.totals.cost_usd = Some(0.1);
+        assert_eq!(report_tone(&report, false), Tone::Green);
+
+        let usage = |status: &str, stale: bool| HarnessUsage {
+            status: status.to_owned(),
+            stale,
+            ..Default::default()
+        };
+        assert_eq!(account_tone(&usage("ok", false)), Tone::Green);
+        assert_eq!(account_tone(&usage("ok", true)), Tone::Amber);
+        assert_eq!(account_tone(&usage("error", false)), Tone::Red);
+        assert_eq!(account_tone(&usage("unavailable", false)), Tone::Faint);
+
+        assert_eq!(HarnessHealth::Healthy.tone(), Tone::Green);
+        assert_eq!(HarnessHealth::NeedsAttention.tone(), Tone::Amber);
+        assert_eq!(HarnessHealth::Unavailable.tone(), Tone::Red);
     }
 
     #[test]

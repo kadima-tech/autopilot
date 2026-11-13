@@ -29,13 +29,12 @@ use autopilot_shared::design::{
     DesignReview, DesignTab, ProjectTask, OPEN_OPTIONS,
 };
 use autopilot_shared::present::palette::{NEW_DESIGN, SEARCH_PLACEHOLDER};
-use autopilot_shared::present::Tone;
 use autopilot_shared::projects::new_design::{EMPTY_ACTION, EMPTY_BODY, EMPTY_TITLE};
 use autopilot_shared::stream::StreamMessage;
 use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{Banner, DotTone, EmptyNote, Pill, Tabs, Tag};
+use autopilot_ui::{Banner, EmptyNote, Pill, Tabs, Tag};
 use autopilot_ui::{Button, SearchField, TextInput};
 use gpui::{
     div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, FocusHandle, Subscription,
@@ -519,13 +518,7 @@ impl DesignScreen {
                 .map(|task| Row {
                     title: task.design_title().to_owned().into(),
                     sub: row_meta(task).into(),
-                    dot: Some(match row_tone(task) {
-                        Tone::Amber => DotTone::Warning,
-                        Tone::Green => DotTone::Live,
-                        Tone::Accent => DotTone::Accent,
-                        Tone::Faint => DotTone::Idle,
-                        _ => DotTone::Accent,
-                    }),
+                    dot: Some(row_tone(task).into()),
                 })
                 .collect();
             let selected = self

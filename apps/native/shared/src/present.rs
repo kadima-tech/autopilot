@@ -12,7 +12,8 @@ mod projects;
 mod sidebar;
 
 pub use machines::{
-    harness_rows, login_command, runtime_detail, runtimes_online, shell_quote, HarnessRow,
+    harness_rows, harness_tone, login_command, runtime_detail, runtimes_online, shell_quote,
+    HarnessRow,
 };
 pub use open_projects::{close_guard, tab_layout, CloseGuard, OpenProjects, SwitcherItem};
 pub use projects::{filter_projects, organizations, project_filter, ProjectFilters, ProjectScope};
@@ -217,7 +218,7 @@ pub fn summary_line(markdown: &str) -> String {
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
-    first_line(&line, 300)
+    short(&line, 300)
 }
 
 /// The detail header's "sessionAdapter / model" line.
@@ -250,19 +251,16 @@ pub enum Tone {
     Accent,
 }
 
-fn first_line(text: &str, max: usize) -> String {
-    let line = text
-        .lines()
-        .find(|line| !line.trim().is_empty())
-        .unwrap_or("")
-        .trim();
-    if line.chars().count() <= max {
-        line.to_owned()
-    } else {
-        let mut cut: String = line.chars().take(max.saturating_sub(1)).collect();
-        cut.push('…');
-        cut
+/// `text` on one line (whitespace runs collapsed), at most `max` characters:
+/// a longer one keeps `max - 1` and ends in "…".
+pub fn short(text: &str, max: usize) -> String {
+    let clean = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if clean.chars().count() <= max {
+        return clean;
     }
+    let mut cut: String = clean.chars().take(max.saturating_sub(1)).collect();
+    cut.push('…');
+    cut
 }
 
 /// Merge fetched history with live events for one workstream: newest copy per
@@ -524,6 +522,14 @@ mod tests {
             ),
             "Add a helper. · Acceptance · trims padded · See docs. · Item · State · helper · ready"
         );
+    }
+
+    #[test]
+    fn short_collapses_whitespace_and_stays_within_max() {
+        assert_eq!(short("a  long\ntitle", 6), "a lon…");
+        assert_eq!(short("  fits  ", 4), "fits");
+        assert_eq!(short("exactly", 7), "exactly");
+        assert_eq!(short("éééé", 3), "éé…");
     }
 
     #[cfg(unix)]

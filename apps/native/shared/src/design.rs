@@ -444,7 +444,8 @@ pub fn row_meta(task: &ProjectTask) -> String {
     format!("{status} · {stage}")
 }
 
-/// Port of the web's row `statusTone`.
+/// Port of the web's row `statusTone`. The web's default is blue (the
+/// accent); its violet for `in_review` has no dot tone, so it shares the accent.
 pub fn row_tone(task: &ProjectTask) -> Tone {
     if task.awaiting().is_some() {
         Tone::Amber
@@ -452,8 +453,7 @@ pub fn row_tone(task: &ProjectTask) -> Tone {
         match task.status.as_str() {
             "done" => Tone::Green,
             "cancelled" => Tone::Faint,
-            "in_review" => Tone::Accent,
-            _ => Tone::Normal,
+            _ => Tone::Accent,
         }
     }
 }
@@ -1506,6 +1506,9 @@ mod tests {
         let gate = task("a", "backlog", Some("g2"), "");
         assert_eq!(row_meta(&gate), "Pick a design · Directions");
         assert_eq!(row_tone(&gate), Tone::Amber);
+        assert_eq!(row_tone(&task("d", "done", None, "")), Tone::Green);
+        assert_eq!(row_tone(&task("e", "cancelled", None, "")), Tone::Faint);
+        assert_eq!(row_tone(&task("f", "backlog", None, "")), Tone::Accent);
         assert_eq!(
             row_meta(&task("b", "backlog", Some("g1"), "")),
             "Needs your feedback · Directions"

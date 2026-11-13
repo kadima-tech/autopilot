@@ -24,11 +24,7 @@ pub struct HarnessSegment {
 
 impl HarnessSegment {
     fn tone(&self) -> DotTone {
-        match self.health {
-            HarnessHealth::Healthy => DotTone::Live,
-            HarnessHealth::NeedsAttention => DotTone::Warning,
-            HarnessHealth::Unavailable => DotTone::Error,
-        }
+        self.health.tone().into()
     }
 
     fn text(&self) -> String {
@@ -124,13 +120,11 @@ impl RenderOnce for StatusBar {
         let harness = self.harness.map(|harness| {
             let press = self.on_harness.clone();
             let detail = harness.detail.clone();
-            let (tone, word, word_color) = match harness.health {
-                HarnessHealth::Healthy => (harness.tone(), harness.health.label(), base.green),
-                HarnessHealth::NeedsAttention => {
-                    (harness.tone(), harness.health.label(), base.amber)
-                }
-                HarnessHealth::Unavailable => (harness.tone(), harness.health.label(), base.red),
-            };
+            let (tone, word, word_color) = (
+                harness.tone(),
+                harness.health.label(),
+                theme().tone(harness.health.tone()),
+            );
             let text_ = harness.text();
             div()
                 .id("status-harness")
