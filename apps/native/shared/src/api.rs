@@ -934,6 +934,29 @@ impl CommandResponse {
     }
 }
 
+/// A command's outcome as a screen shows it: the result when the server
+/// accepted it, else the server's refusal, else `fallback`.
+pub fn command_outcome(
+    reply: ApiResult<CommandResponse>,
+    fallback: &str,
+) -> Result<Option<Value>, String> {
+    match reply {
+        Ok(response) if response.ok => Ok(response.result),
+        Ok(response) => Err(response.error.unwrap_or_else(|| fallback.to_owned())),
+        Err(error) => Err(error.message()),
+    }
+}
+
+/// `POST /api/commands` read through [`command_outcome`].
+pub fn run_command(
+    client: &ApiClient,
+    kind: &str,
+    payload: Value,
+    fallback: &str,
+) -> Result<Option<Value>, String> {
+    command_outcome(client.command(kind, payload), fallback)
+}
+
 impl ApiError {
     /// The server's own wording for a refusal; the full description otherwise.
     pub fn message(&self) -> String {
@@ -1719,6 +1742,40 @@ mod tests {
             client.command("run.cancel", json!({ "runId": "run_1" })),
             Err(ApiError::Status { status: 500, .. })
         ));
+    }
+
+    #[test]
+    fn command_outcome_prefers_the_server_wording() {
+        let accepted = CommandResponse {
+            ok: true,
+            result: Some(json!({ "id": "x" })),
+            error: None,
+        };
+        assert_eq!(
+            command_outcome(Ok(accepted), "fallback"),
+            Ok(Some(json!({ "id": "x" })))
+        );
+        let refused = |error: Option<&str>| CommandResponse {
+            ok: false,
+            result: None,
+            error: error.map(str::to_owned),
+        };
+        assert_eq!(
+            command_outcome(Ok(refused(Some("no"))), "fallback"),
+            Err("no".to_owned())
+        );
+        assert_eq!(
+            command_outcome(Ok(refused(None)), "fallback"),
+            Err("fallback".to_owned())
+        );
+        let failed = ApiError::Status {
+            status: 502,
+            message: "bad gateway".into(),
+        };
+        assert_eq!(
+            command_outcome(Err(failed), "fallback"),
+            Err("bad gateway".to_owned())
+        );
     }
 
     #[test]

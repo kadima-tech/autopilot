@@ -34,7 +34,6 @@ use gpui::{
     MouseButton, MouseDownEvent, SharedString, Subscription, Window,
 };
 use new_task::{NewTaskDialog, NewTaskEvent};
-use serde_json::Value;
 
 /// One write's progress: pending, then the server's refusal or a note.
 #[derive(Debug, Clone, Default)]
@@ -64,19 +63,7 @@ impl WriteStatus {
     }
 }
 
-/// `POST /api/commands`: the result on success, the server's wording otherwise.
-pub fn run_command(
-    client: &ApiClient,
-    kind: &str,
-    payload: Value,
-    fallback: &str,
-) -> Result<Option<Value>, String> {
-    match client.command(kind, payload) {
-        Ok(response) if response.ok => Ok(response.result),
-        Ok(response) => Err(response.error.unwrap_or_else(|| fallback.to_owned())),
-        Err(error) => Err(error.message()),
-    }
-}
+pub use autopilot_shared::api::run_command;
 
 /// The harness tab's edit of one project's assignment.
 #[derive(Default)]

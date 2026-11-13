@@ -3,7 +3,7 @@
 //! `NoteCaptureView` contract, the `note.capture*` commands, the list from
 //! `GET /api/note-captures`, and the prompt, toast and resolve wording.
 
-use crate::api::{ApiClient, ApiResult};
+use crate::api::{run_command, ApiClient, ApiResult};
 use crate::de;
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
@@ -343,11 +343,7 @@ pub fn command(
     payload: Value,
     fallback: &str,
 ) -> Result<Option<NoteCapture>, String> {
-    match client.command(kind, payload) {
-        Ok(response) if response.ok => Ok(from_result(response.result.as_ref())),
-        Ok(response) => Err(response.error.unwrap_or_else(|| fallback.to_owned())),
-        Err(error) => Err(error.message()),
-    }
+    run_command(client, kind, payload, fallback).map(|result| from_result(result.as_ref()))
 }
 
 pub const CAPTURE_FAILED: &str = "The note could not be captured.";

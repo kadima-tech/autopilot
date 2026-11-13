@@ -21,7 +21,7 @@ use autopilot_chat::{
     Transcript, WidgetRegistry,
 };
 use autopilot_shared::api::Project;
-use autopilot_shared::api::{ApiClient, ApiResult};
+use autopilot_shared::api::{run_command, ApiClient, ApiResult};
 use autopilot_shared::chat::{ChatRef, ChatSurface, ChatView as ChatPage, ComposerSpec};
 use autopilot_shared::design::{
     design_composer, design_groups, design_tasks, empty_note, message_payload, next_step,
@@ -60,13 +60,7 @@ impl DesignBackend {
 }
 
 fn command(client: &ApiClient, kind: &str, payload: serde_json::Value) -> Outcome {
-    match client.command(kind, payload) {
-        Ok(response) if response.ok => Ok(None),
-        Ok(response) => Err(response
-            .error
-            .unwrap_or_else(|| "The design could not be updated.".to_owned())),
-        Err(error) => Err(error.message()),
-    }
+    run_command(client, kind, payload, "The design could not be updated.").map(|_| None)
 }
 
 impl ChatBackend for DesignBackend {

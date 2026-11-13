@@ -7,7 +7,7 @@ use super::DesignScreen;
 use crate::cards::hint;
 use crate::screen;
 use autopilot_chat::Outcome;
-use autopilot_shared::api::{ApiClient, ApiResult};
+use autopilot_shared::api::{run_command, ApiClient, ApiResult};
 use autopilot_shared::design::{
     carried_forward_label, count_label, count_payload, prototype_payload, prototype_state_label,
     prototype_tone, selection_payload, session_stage_label, DesignOption, DesignReview, DesignTab,
@@ -81,8 +81,12 @@ impl Render for NextRequestDialog {
                 }
             }));
         let iteration = if self.iteration > 0 {
-            format!("Iteration {} produced {} direction{}.", self.iteration, self.produced,
-                if self.produced == 1 { "" } else { "s" })
+            format!(
+                "Iteration {} produced {} direction{}.",
+                self.iteration,
+                self.produced,
+                if self.produced == 1 { "" } else { "s" }
+            )
         } else {
             "No directions have been produced yet.".to_owned()
         };
@@ -149,7 +153,8 @@ impl DesignScreen {
                 } else {
                     "idle"
                 };
-                let mut parts = vec![Pill::new(status, session_stage_label(stage)).into_any_element()];
+                let mut parts =
+                    vec![Pill::new(status, session_stage_label(stage)).into_any_element()];
                 if ix + 1 < stages.len() {
                     parts.push(
                         div()
@@ -170,10 +175,9 @@ impl DesignScreen {
             _ => "idle",
         };
         let can_count = review.can_change_count();
-        let change = cx.listener(|this, _: &ClickEvent, window, cx| {
-            this.show_request(window, cx)
-        });
-        let open_spec = cx.listener(|this, _: &ClickEvent, _, cx| this.set_tab(DesignTab::Spec, cx));
+        let change = cx.listener(|this, _: &ClickEvent, window, cx| this.show_request(window, cx));
+        let open_spec =
+            cx.listener(|this, _: &ClickEvent, _, cx| this.set_tab(DesignTab::Spec, cx));
         div()
             .flex_none()
             .flex()
@@ -192,7 +196,11 @@ impl DesignScreen {
                     .gap(px(6.))
                     .children(rail)
                     .child(div().flex_1())
-                    .child(Button::new("session-change-count", "Change count").disabled(!can_count).on_click(change))
+                    .child(
+                        Button::new("session-change-count", "Change count")
+                            .disabled(!can_count)
+                            .on_click(change),
+                    )
                     .child(
                         Button::new("session-open-prototype", "Open prototype")
                             .disabled(prototype.state != "available")
@@ -208,7 +216,10 @@ impl DesignScreen {
                     .child(Tag::new(count_label(review)))
                     .child(Pill::new(prototype_status, prototype_label))
                     .when_some(
-                        prototype.direction_name.clone().or(prototype.direction_id.clone()),
+                        prototype
+                            .direction_name
+                            .clone()
+                            .or(prototype.direction_id.clone()),
                         |el, direction| {
                             el.child(hint(format!(
                                 "for {direction}{}{}",
@@ -216,7 +227,11 @@ impl DesignScreen {
                                     .iteration
                                     .map(|iteration| format!(" · iteration {iteration}"))
                                     .unwrap_or_default(),
-                                if prototype.clickable { " · clickable" } else { "" }
+                                if prototype.clickable {
+                                    " · clickable"
+                                } else {
+                                    ""
+                                }
                             )))
                         },
                     )
@@ -302,7 +317,8 @@ impl DesignScreen {
         let Some(open) = &self.open else {
             return;
         };
-        if self.selection_pending.is_some() || !open.review.as_ref().is_some_and(|r| r.can_select()) {
+        if self.selection_pending.is_some() || !open.review.as_ref().is_some_and(|r| r.can_select())
+        {
             return;
         }
         let payload = selection_payload(&open.id, &option.id, decision);
@@ -358,13 +374,13 @@ impl DesignScreen {
 
 /// The command helper shared by the session actions.
 fn command(client: &ApiClient, kind: &str, payload: serde_json::Value) -> Outcome {
-    match client.command(kind, payload) {
-        Ok(response) if response.ok => Ok(None),
-        Ok(response) => Err(response
-            .error
-            .unwrap_or_else(|| "The design session could not be updated.".to_owned())),
-        Err(error) => Err(error.message()),
-    }
+    run_command(
+        client,
+        kind,
+        payload,
+        "The design session could not be updated.",
+    )
+    .map(|_| None)
 }
 
 fn flatten(result: ApiResult<Outcome>) -> Result<(), String> {
