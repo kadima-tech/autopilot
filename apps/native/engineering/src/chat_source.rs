@@ -212,7 +212,7 @@ impl WorkstreamChatSource {
         &self,
         command: Command,
         cx: &mut Context<Self>,
-        ok: impl FnOnce(&autopilot_shared::api::CommandResponse) -> Option<String> + Send + 'static,
+        ok: impl FnOnce(Option<&serde_json::Value>) -> Option<String> + Send + 'static,
     ) -> Task<Outcome> {
         let client = self.client.clone();
         cx.background_executor().spawn(async move {
@@ -221,11 +221,8 @@ impl WorkstreamChatSource {
                 payload,
                 fallback_error,
             } = command;
-            match client.command(kind, payload) {
-                Ok(response) if response.ok => Ok(ok(&response)),
-                Ok(response) => Err(response.error.unwrap_or(fallback_error)),
-                Err(error) => Err(error.to_string()),
-            }
+            autopilot_shared::api::run_command(&client, kind, payload, &fallback_error)
+                .map(|result| ok(result.as_ref()))
         })
     }
 }
@@ -275,15 +272,9 @@ impl ChatSource for WorkstreamChatSource {
     ) -> Task<Outcome> {
         let ws = self.chat.workstream().clone();
         let command = Command::message(&ws.id, &text, mode.interrupts(), &attachments);
-        self.command(command, cx, move |response| {
+        self.command(command, cx, move |result| {
             let noun = actions::change_noun(ws.pr_provider.as_deref());
-            actions::success_note(
-                "workstream.message",
-                response.result.as_ref(),
-                &ws,
-                noun,
-                false,
-            )
+            actions::success_note("workstream.message", result, &ws, noun, false)
         })
     }
 

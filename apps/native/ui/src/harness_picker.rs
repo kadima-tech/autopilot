@@ -13,7 +13,7 @@ use crate::form::{hint_text, Field};
 use crate::select::Select;
 use crate::theme::{color, text, theme};
 use crate::tooltip;
-use autopilot_shared::api::{ApiClient, Harness, Project, Runtime};
+use autopilot_shared::api::{run_command, ApiClient, Harness, Project, Runtime};
 use autopilot_shared::harness::catalog::refresh_payload;
 use autopilot_shared::harness::{
     HarnessPolicy, InstanceChoice, ModelPart, NoteTone, PickerContext, PickerSpec, PickerView,
@@ -163,13 +163,13 @@ impl HarnessCatalog {
             let outcome = cx
                 .background_executor()
                 .spawn(async move {
-                    match client.command("harness.models.refresh", payload) {
-                        Ok(response) if response.ok => Ok(()),
-                        Ok(response) => Err(response.error.unwrap_or_else(|| {
-                            "The model list could not be refreshed.".to_owned()
-                        })),
-                        Err(error) => Err(error.message()),
-                    }
+                    run_command(
+                        &client,
+                        "harness.models.refresh",
+                        payload,
+                        "The model list could not be refreshed.",
+                    )
+                    .map(|_| ())
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
