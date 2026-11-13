@@ -81,15 +81,69 @@ export function artifactValidationMessage(issues: readonly ArtifactIssue[]): str
   return `${summary}\n\n${details.map((line) => `- ${line}`).join("\n")}`;
 }
 
+type Json = Record<string, unknown>;
+
+const isRecord = (value: unknown): value is Json => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+/** The platform attaches these after validation. */
+const PLATFORM_KEYS = new Set(["grounding", "currentState"]);
+
+function noteText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value) && value.every((item) => typeof item === "string")) return value.join("\n");
+  return JSON.stringify(value);
+}
+
+/** `{ spec: "…", acceptance: ["…"] }` or `["…"]` become `{ id, target, note }` entries. */
+function normalizeAnnotations(value: unknown): unknown {
+  if (isRecord(value)) {
+    return Object.entries(value).map(([key, note]) => ({ id: key, target: key, note: noteText(note) }));
+  }
+  if (Array.isArray(value)) {
+    return value.map((entry, index) => (typeof entry === "string" ? { id: `a${index + 1}`, target: "spec", note: entry } : entry));
+  }
+  return value;
+}
+
+function normalizeImpact(value: unknown): unknown {
+  if (!isRecord(value)) return value;
+  const out: Json = { ...value };
+  for (const key of ["reuse", "change", "add"]) {
+    if (out[key] === undefined || out[key] === null) out[key] = [];
+    else if (typeof out[key] === "string") out[key] = [out[key]];
+  }
+  return out;
+}
+
+function normalizeEntry(entry: unknown, extra?: (out: Json) => void): unknown {
+  if (!isRecord(entry)) return entry;
+  const out: Json = { ...entry };
+  if ("annotations" in out) out.annotations = normalizeAnnotations(out.annotations);
+  if ("impact" in out) out.impact = normalizeImpact(out.impact);
+  extra?.(out);
+  return out;
+}
+
 /**
- * Parse a harness artifact. The platform attaches `grounding` itself after
- * validation, so an echoed copy is dropped instead of failing the run.
+ * Repairs the shape slips models make most often, where the intent is
+ * unambiguous, so they don't fail the run. Missing content is never invented.
  */
+export function normalizeHarnessArtifact(raw: unknown): unknown {
+  if (!isRecord(raw)) return raw;
+  const out = normalizeEntry(Object.fromEntries(Object.entries(raw).filter(([key]) => !PLATFORM_KEYS.has(key)))) as Json;
+  if (Array.isArray(out.directions)) {
+    out.directions = out.directions.map((direction) => normalizeEntry(direction, (entry) => {
+      if (entry.tradeoffs === undefined || entry.tradeoffs === null) entry.tradeoffs = [];
+      else if (typeof entry.tradeoffs === "string") entry.tradeoffs = [entry.tradeoffs];
+    }));
+  }
+  if (Array.isArray(out.options)) out.options = out.options.map((option) => normalizeEntry(option));
+  return out;
+}
+
+/** Parse a harness artifact after repairing unambiguous shape slips. */
 export function parseHarnessArtifact(raw: unknown): DesignArtifact {
-  const input = raw && typeof raw === "object" && !Array.isArray(raw)
-    ? Object.fromEntries(Object.entries(raw).filter(([key]) => key !== "grounding"))
-    : raw;
-  const parsed = DesignArtifactSchema.safeParse(input);
+  const parsed = DesignArtifactSchema.safeParse(normalizeHarnessArtifact(raw));
   if (!parsed.success) throw new Error(artifactValidationMessage(parsed.error.issues as readonly ArtifactIssue[]));
   return parsed.data;
 }

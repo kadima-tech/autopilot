@@ -69,7 +69,12 @@ is visibly incomplete.
    reply is stored as a `user.message` event with the turn it triggers, so the
    transcript shows it once at the time it was sent. Stage artifacts and gate
    decisions still project from the immutable review record.
-4. The worker writes `design-artifact.json`. The API checks its stage, format,
+4. The worker writes `design-artifact.json` from a stage-specific JSON template
+   in the objective (`design-artifact-contract.ts`; a test keeps it valid
+   against the schema). Unambiguous shape slips — annotations keyed by section,
+   a single-string `tradeoffs`, an `impact` missing a list, an echoed
+   `grounding`/`currentState` — are repaired before validation; missing
+   content is still an error. The API checks its stage, format,
    required content, direction ids and visual-option ids before inserting a
    version. Directions require four distinct designs in the default workflow;
    HTML specs include written design annotations. Invalid/missing artifacts fail
