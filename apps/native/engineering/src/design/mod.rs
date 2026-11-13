@@ -402,9 +402,8 @@ impl DesignScreen {
         let chat_backend: Arc<dyn ChatBackend> = backend.clone();
         let source = cx.new(|cx| ApiChatSource::new(client, chat_backend, cx));
         let intents = cx.subscribe(&source, |this, _, intent: &ChatIntent, cx| {
-            match intent.decision.as_str() {
-                OPEN_OPTIONS => this.set_tab(DesignTab::Options, cx),
-                _ => {}
+            if intent.decision == OPEN_OPTIONS {
+                this.set_tab(DesignTab::Options, cx);
             }
         });
         let watched = review_id.clone();

@@ -9,8 +9,8 @@
 use crate::screen::{self, section_head};
 use crate::shell::status_bar::{HarnessSegment, UsageSegment};
 use autopilot_shared::api::{ApiClient, Harness, UsageReport};
-use autopilot_shared::present::{self, now_seconds};
 use autopilot_shared::harness::usage_summary as allowance_summary;
+use autopilot_shared::present::{self, now_seconds, plural};
 use autopilot_shared::usage::{self, ActiveHarness, HarnessHealth};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{
@@ -41,11 +41,18 @@ pub enum UsagePeriod {
 }
 
 impl UsagePeriod {
-    pub const ALL: [UsagePeriod; 4] =
-        [UsagePeriod::Session, UsagePeriod::Week, UsagePeriod::Month, UsagePeriod::All];
+    pub const ALL: [UsagePeriod; 4] = [
+        UsagePeriod::Session,
+        UsagePeriod::Week,
+        UsagePeriod::Month,
+        UsagePeriod::All,
+    ];
 
     fn index(self) -> usize {
-        Self::ALL.iter().position(|period| *period == self).unwrap_or(0)
+        Self::ALL
+            .iter()
+            .position(|period| *period == self)
+            .unwrap_or(0)
     }
 
     fn key(self) -> &'static str {
@@ -282,9 +289,9 @@ impl UsagePanel {
         let report = self.session.report.as_ref().expect("report checked above");
         let summary = usage::usage_summary(report);
         let stale = self.session.error.is_some() || self.session.stale();
-        let measured =
-            usage::token_count(report.totals.input_tokens, report.totals.output_tokens).is_some()
-                || report.totals.cost_usd.is_some();
+        let measured = usage::token_count(report.totals.input_tokens, report.totals.output_tokens)
+            .is_some()
+            || report.totals.cost_usd.is_some();
         UsageSegment {
             label: summary,
             tone: if stale {
@@ -317,9 +324,8 @@ impl UsagePanel {
         let base = theme().base;
         let mut elements: Vec<AnyElement> = Vec::new();
         let project_label = self.project_label();
-        elements.push(
-            section_head("Active harness", Some(project_label.as_str())).into_any_element(),
-        );
+        elements
+            .push(section_head("Active harness", Some(project_label.as_str())).into_any_element());
         elements.push(
             div()
                 .flex()
@@ -332,7 +338,7 @@ impl UsagePanel {
                         .text_color(color(base.text))
                         .child(status.label),
                 )
-                .children(status.model.map(|model| Tag::new(model)))
+                .children(status.model.map(Tag::new))
                 .child(
                     div()
                         .text_color(color(health_color))
@@ -352,24 +358,24 @@ impl UsagePanel {
                 .flex()
                 .gap(px(6.))
                 .child(
-                    Button::new("usage-project-settings", "Project settings").on_click(cx.listener(
-                        |this, _: &ClickEvent, _, cx| {
+                    Button::new("usage-project-settings", "Project settings").on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
                             cx.emit(UsageEvent::Settings {
                                 project_id: this.project_id.clone(),
                             });
-                        },
-                    )),
+                        }),
+                    ),
                 )
                 .child(
-                    Button::new("usage-refresh-harnesses", "Refresh")
-                        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(UsageEvent::Refresh))),
+                    Button::new("usage-refresh-harnesses", "Refresh").on_click(
+                        cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(UsageEvent::Refresh)),
+                    ),
                 )
                 .into_any_element(),
         );
 
         elements.push(
-            section_head("Harness allowance", Some("Every detected account"))
-                .into_any_element(),
+            section_head("Harness allowance", Some("Every detected account")).into_any_element(),
         );
         let installed: Vec<&Harness> = self.harnesses.iter().filter(|h| h.installed).collect();
         if installed.is_empty() {
@@ -411,9 +417,7 @@ impl UsagePanel {
             }
             for instance in &harness.instances {
                 let usage = &instance.usage;
-                let tone = if usage.needs_sign_in() {
-                    DotTone::Warning
-                } else if usage.stale {
+                let tone = if usage.needs_sign_in() || usage.stale {
                     DotTone::Warning
                 } else if usage.status == "ok" {
                     DotTone::Live
@@ -459,7 +463,11 @@ impl UsagePanel {
                     lines.push(
                         div()
                             .text_size(text::small())
-                            .text_color(color(if usage.status == "error" { base.red } else { base.faint }))
+                            .text_color(color(if usage.status == "error" {
+                                base.red
+                            } else {
+                                base.faint
+                            }))
                             .child(detail.clone())
                             .into_any_element(),
                     );
@@ -549,7 +557,9 @@ impl UsagePanel {
             return elements;
         }
         if let Some(error) = &self.detail.error {
-            elements.push(Banner::error(format!("Usage could not be refreshed: {error}")).into_any_element());
+            elements.push(
+                Banner::error(format!("Usage could not be refreshed: {error}")).into_any_element(),
+            );
         }
         let Some(report) = self.detail.report.as_ref() else {
             elements.push(
@@ -581,7 +591,7 @@ impl UsagePanel {
                         .child(format!(
                             "{} run{} · {} measured · {} without reported usage",
                             report.totals.runs,
-                            if report.totals.runs == 1 { "" } else { "s" },
+                            plural(report.totals.runs),
                             report.totals.measured_runs,
                             report.totals.unavailable_runs
                         )),
@@ -602,9 +612,8 @@ impl UsagePanel {
                 .into_any_element(),
         );
         if report.runs.is_empty() {
-            elements.push(
-                EmptyNote::new("No runs were recorded in this period.").into_any_element(),
-            );
+            elements
+                .push(EmptyNote::new("No runs were recorded in this period.").into_any_element());
         } else {
             for run in report.runs.iter().take(50) {
                 elements.push(
@@ -631,7 +640,10 @@ impl UsagePanel {
                                         .text_color(color(base.faint))
                                         .child(format!(
                                             "{} · {} · {}",
-                                            usage::harness_model_label(&run.harness, run.model.as_deref()),
+                                            usage::harness_model_label(
+                                                &run.harness,
+                                                run.model.as_deref()
+                                            ),
                                             run.status,
                                             run.finished_at
                                                 .as_deref()
@@ -644,7 +656,11 @@ impl UsagePanel {
                             div()
                                 .flex_none()
                                 .text_size(text::small())
-                                .text_color(color(if run.source == "unavailable" { base.amber } else { base.dim }))
+                                .text_color(color(if run.source == "unavailable" {
+                                    base.amber
+                                } else {
+                                    base.dim
+                                }))
                                 .child(match run.source.as_str() {
                                     "unavailable" => "usage unavailable".to_owned(),
                                     _ => usage::meters_line(
@@ -667,7 +683,9 @@ impl UsagePanel {
                 .into_any_element(),
         );
         if report.by_harness.is_empty() {
-            elements.push(EmptyNote::new("No harness has recorded usage in this period.").into_any_element());
+            elements.push(
+                EmptyNote::new("No harness has recorded usage in this period.").into_any_element(),
+            );
         } else {
             for row in &report.by_harness {
                 elements.push(
@@ -683,7 +701,10 @@ impl UsagePanel {
                                 .flex()
                                 .flex_col()
                                 .gap(px(2.))
-                                .child(usage::harness_model_label(&row.harness, row.model.as_deref()))
+                                .child(usage::harness_model_label(
+                                    &row.harness,
+                                    row.model.as_deref(),
+                                ))
                                 .child(
                                     div()
                                         .text_size(text::small())
@@ -691,7 +712,7 @@ impl UsagePanel {
                                         .child(format!(
                                             "{} run{} · {} without reported usage",
                                             row.runs,
-                                            if row.runs == 1 { "" } else { "s" },
+                                            plural(row.runs),
                                             row.unavailable_runs
                                         )),
                                 ),
@@ -745,24 +766,22 @@ impl Render for UsagePanel {
         }
         let harness = self.render_harness_section(cx);
         let usage = self.render_usage_section(cx);
-        let mut dialog = Dialog::new("usage-inspector", "Harness & usage")
-            .wide()
-            .on_close(cx.listener(|this, _: &ClickEvent, window, cx| this.close(window, cx)))
-            .children(harness)
-            .child(div().h(px(1.)).bg(color(theme().base.line)))
-            .children(usage)
-            .footer(
-                Button::new("usage-retry", "Retry")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+        let mut dialog =
+            Dialog::new("usage-inspector", "Harness & usage")
+                .wide()
+                .on_close(cx.listener(|this, _: &ClickEvent, window, cx| this.close(window, cx)))
+                .children(harness)
+                .child(div().h(px(1.)).bg(color(theme().base.line)))
+                .children(usage)
+                .footer(Button::new("usage-retry", "Retry").on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
                         this.fetch_session(cx);
                         this.fetch_detail(cx);
-                    })),
-            )
-            .footer(
-                Button::new("usage-close", "Close")
-                    .primary()
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.close(window, cx))),
-            );
+                    },
+                )))
+                .footer(Button::new("usage-close", "Close").primary().on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| this.close(window, cx)),
+                ));
         if self.detail.loading {
             dialog = dialog.footer(hint_text("Refreshing…"));
         }
@@ -799,7 +818,10 @@ fn harness_signature(harnesses: &[Harness]) -> String {
                 })
                 .collect::<Vec<_>>()
                 .join(",");
-            format!("{}:{}:{}:{instances}", harness.id, harness.status, harness.name)
+            format!(
+                "{}:{}:{}:{instances}",
+                harness.id, harness.status, harness.name
+            )
         })
         .collect::<Vec<_>>()
         .join("|")

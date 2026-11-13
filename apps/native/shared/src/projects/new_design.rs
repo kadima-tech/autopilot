@@ -5,6 +5,7 @@
 
 use crate::api::Project;
 use crate::design::ProjectTask;
+use crate::present::plural;
 use serde_json::{json, Value};
 
 pub const TITLE: &str = "New design";
@@ -29,7 +30,7 @@ pub const DEFAULT_COUNT: i64 = 4;
 /// The count choices shared by the New design and Next request dialogs.
 pub fn count_choices() -> Vec<String> {
     (1..=8)
-        .map(|count| format!("{count} direction{}", if count == 1 { "" } else { "s" }))
+        .map(|count| format!("{count} direction{}", plural(count)))
         .collect()
 }
 pub const EMPTY_TITLE: &str = "Give the idea room to take shape.";
@@ -120,8 +121,14 @@ mod tests {
 
     #[test]
     fn payload_matches_the_web() {
-        assert_eq!(payload("p1", "  ", "", "", "", DEFAULT_COUNT), Err(REQUIRED));
-        assert_eq!(payload("", "Checkout", "", "", "", DEFAULT_COUNT), Err(REQUIRED));
+        assert_eq!(
+            payload("p1", "  ", "", "", "", DEFAULT_COUNT),
+            Err(REQUIRED)
+        );
+        assert_eq!(
+            payload("", "Checkout", "", "", "", DEFAULT_COUNT),
+            Err(REQUIRED)
+        );
         assert_eq!(
             payload("p1", " Checkout ", "Rough notes\n", "", "", 2).unwrap(),
             json!({

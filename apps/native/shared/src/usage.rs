@@ -7,6 +7,7 @@
 use crate::api::{Harness, RunUsage, UsageReport, UsageTotals};
 use crate::harness::instances::run_label;
 use crate::harness::is_harness_default_model;
+use crate::present::plural;
 
 /// The three states the status bar distinguishes for a harness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,7 +79,10 @@ pub fn harness_status(
         let (health, detail) = if ready > 0 {
             (
                 HarnessHealth::Healthy,
-                format!("{ready} harness{} ready; the next run picks one.", plural(ready)),
+                format!(
+                    "{ready} harness{} ready; the next run picks one.",
+                    plural(ready)
+                ),
             )
         } else if installed > 0 {
             (
@@ -108,10 +112,9 @@ pub fn harness_status(
         };
     }
 
-    let Some(harness) = harnesses
-        .iter()
-        .find(|harness| harness.installed && (harness.adapter.as_deref() == Some(adapter) || harness.id == adapter))
-    else {
+    let Some(harness) = harnesses.iter().find(|harness| {
+        harness.installed && (harness.adapter.as_deref() == Some(adapter) || harness.id == adapter)
+    }) else {
         return HarnessStatusView {
             label: adapter.to_owned(),
             model,
@@ -176,14 +179,6 @@ pub fn harness_status(
         } else {
             detail
         },
-    }
-}
-
-fn plural(count: usize) -> &'static str {
-    if count == 1 {
-        ""
-    } else {
-        "s"
     }
 }
 
@@ -254,7 +249,11 @@ pub fn usage_summary(report: &UsageReport) -> String {
         report.totals.cost_usd,
         report.totals.duration_ms,
     );
-    format!("{line} · {} run{}", report.totals.runs, plural(report.totals.runs as usize))
+    format!(
+        "{line} · {} run{}",
+        report.totals.runs,
+        plural(report.totals.runs as usize)
+    )
 }
 
 /// What is missing from a report, said plainly for the detail view.
@@ -283,7 +282,10 @@ pub fn missing_note(totals: &UsageTotals) -> Option<String> {
             missing.join(" or ")
         )
     } else {
-        format!("Not every run reported {}; missing values are shown as unavailable, not zero.", missing.join(" or "))
+        format!(
+            "Not every run reported {}; missing values are shown as unavailable, not zero.",
+            missing.join(" or ")
+        )
     })
 }
 
@@ -370,15 +372,29 @@ mod tests {
         assert_eq!(auto.label, "Auto-routing");
         assert_eq!(auto.health, HarnessHealth::Healthy);
 
-        let ambient = harness_status(&harnesses(), Some("claude"), Some(None), Some("claude/default"));
+        let ambient = harness_status(
+            &harnesses(),
+            Some("claude"),
+            Some(None),
+            Some("claude/default"),
+        );
         assert_eq!(ambient.label, "Claude Code · ambient config");
-        assert_eq!(ambient.model, None, "the default sentinel is not a model name");
+        assert_eq!(
+            ambient.model, None,
+            "the default sentinel is not a model name"
+        );
     }
 
     #[test]
     fn a_missing_number_is_never_rendered_as_zero() {
-        assert_eq!(meters_line(None, None, None, None), "tokens — · cost — · time —");
-        assert_eq!(meters_line(Some(1200.0), Some(300.0), None, Some(64_000.0)), "1.5k tok · cost — · 1m 4s");
+        assert_eq!(
+            meters_line(None, None, None, None),
+            "tokens — · cost — · time —"
+        );
+        assert_eq!(
+            meters_line(Some(1200.0), Some(300.0), None, Some(64_000.0)),
+            "1.5k tok · cost — · 1m 4s"
+        );
         assert_eq!(token_count(None, None), None);
         assert_eq!(token_count(Some(0.0), Some(0.0)), Some(0.0));
     }

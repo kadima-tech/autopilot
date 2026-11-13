@@ -9,7 +9,7 @@
 
 use super::{normalize_model, HARNESS_DEFAULT_MODEL};
 use crate::api::{Harness, HarnessModel, ModelCatalog, Runtime};
-use crate::present::relative_time;
+use crate::present::{plural, relative_time};
 use serde_json::{json, Map, Value};
 
 /// `emptyHarnessModelCatalog`.
@@ -428,7 +428,7 @@ pub fn status_notes(
             format!(
                 "{freshness} · {} model{}",
                 catalog.models.len(),
-                if catalog.models.len() == 1 { "" } else { "s" }
+                plural(catalog.models.len())
             ),
         ),
         CatalogState::Unusable => (
