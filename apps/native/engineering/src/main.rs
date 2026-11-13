@@ -14,11 +14,13 @@ mod chat_source;
 mod control;
 mod design;
 mod desktop;
+mod fork;
 mod palette;
 mod planning;
 mod projects;
 mod screen;
 mod shell;
+mod usage;
 mod view;
 mod widgets;
 

@@ -7,6 +7,7 @@
 
 mod capture;
 mod chrome;
+mod fork;
 mod report;
 mod search;
 mod switcher;
@@ -26,6 +27,7 @@ use crate::projects::ProjectsScreen;
 use crate::screen;
 use crate::screen::section_head;
 use crate::shell::Connection;
+use crate::usage::UsagePanel;
 use crate::widgets;
 use autopilot_chat::{chat_view, ChatView, WidgetRegistry};
 use autopilot_shared::actions::{self, ActionContext, ActionKind, Command};
@@ -212,6 +214,8 @@ pub struct EngineeringView {
     switcher: Entity<ProjectSwitcher>,
     capture: Entity<CaptureCenter>,
     bug_report: Entity<BugReporter>,
+    /// Harness health and recorded usage; also renders the shared inspector.
+    usage: Entity<UsagePanel>,
     _screens: Vec<Subscription>,
 }
 
@@ -302,6 +306,11 @@ impl EngineeringView {
                 window.focus(&this.focus);
             },
         );
+        let usage = {
+            let (client, focus) = (client.clone(), focus.clone());
+            cx.new(|cx| UsagePanel::new(client, focus, cx))
+        };
+        let usage_events = cx.subscribe(&usage, Self::on_usage_event);
         let mut view = Self {
             client,
             web: options.web,
@@ -349,7 +358,8 @@ impl EngineeringView {
             switcher,
             capture,
             bug_report,
-            _screens: vec![capture_events, switcher_events],
+            usage,
+            _screens: vec![capture_events, switcher_events, usage_events],
         };
         let screen = options
             .screen
@@ -1082,6 +1092,7 @@ impl EngineeringView {
                 },
             )
             .children(self.render_action_status())
+            .children(self.render_stopped_banner(ws, cx))
             .child(
                 Tabs::new("detail-tabs")
                     .items(["Activity", "Changes", "Memory"])
@@ -1136,6 +1147,7 @@ impl EngineeringView {
                         this.run_command("archive", Command::archive(&id, !archived), cx)
                     })),
             )
+            .children(self.render_fork_button(ws, cx))
             .child(
                 Button::new("Open in web", "Open in web")
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_in_web(cx))),
@@ -1431,6 +1443,7 @@ impl Render for EngineeringView {
             .children(self.render_overlays())
             .child(self.capture.clone())
             .child(self.bug_report.clone())
+            .child(self.usage.clone())
             .children(self.render_close_guard(cx))
     }
 }

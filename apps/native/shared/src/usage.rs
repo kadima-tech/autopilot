@@ -1,0 +1,375 @@
+//! Presentation of recorded run usage and harness health.
+//!
+//! These are pure data-to-text rules so the status bar, the detail dialog and
+//! the tests agree about the wording. A missing number is never rendered as
+//! zero: it is `—` in a compact line and an explicit sentence in the detail.
+
+use crate::api::{Harness, RunUsage, UsageReport, UsageTotals};
+
+/// The three states the status bar distinguishes for a harness.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HarnessHealth {
+    Healthy,
+    NeedsAttention,
+    Unavailable,
+}
+
+impl HarnessHealth {
+    pub fn label(self) -> &'static str {
+        match self {
+            HarnessHealth::Healthy => "healthy",
+            HarnessHealth::NeedsAttention => "needs attention",
+            HarnessHealth::Unavailable => "unavailable",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HarnessStatusView {
+    /// The harness name, or "Auto-routing" when the project lets routing pick.
+    pub label: String,
+    pub model: Option<String>,
+    pub health: HarnessHealth,
+    pub detail: String,
+}
+
+/// Describe the harness a run in the current context used.
+///
+/// `adapter` is the run's adapter (or the project's default). `None` means
+/// automatic routing, which is healthy while at least one harness is ready.
+pub fn harness_status(harnesses: &[Harness], adapter: Option<&str>, model: Option<&str>) -> HarnessStatusView {
+    let model = model_label(model);
+    let Some(adapter) = adapter.map(str::trim).filter(|adapter| !adapter.is_empty()) else {
+        let ready = harnesses
+            .iter()
+            .filter(|harness| harness.installed && harness.status == "ready")
+            .count();
+        let installed = harnesses.iter().filter(|harness| harness.installed).count();
+        let (health, detail) = if ready > 0 {
+            (
+                HarnessHealth::Healthy,
+                format!("{ready} harness{} ready; the next run picks one.", plural(ready)),
+            )
+        } else if installed > 0 {
+            (
+                HarnessHealth::NeedsAttention,
+                "No detected harness is ready.".to_owned(),
+            )
+        } else {
+            (
+                HarnessHealth::Unavailable,
+                "No harness is detected on a connected runtime.".to_owned(),
+            )
+        };
+        return HarnessStatusView {
+            label: "Auto-routing".to_owned(),
+            model,
+            health,
+            detail,
+        };
+    };
+
+    if adapter == "scripted" {
+        return HarnessStatusView {
+            label: "Scripted".to_owned(),
+            model: None,
+            health: HarnessHealth::Healthy,
+            detail: "Deterministic adapter; no model or provider limits.".to_owned(),
+        };
+    }
+
+    let Some(harness) = harnesses
+        .iter()
+        .find(|harness| harness.installed && (harness.adapter.as_deref() == Some(adapter) || harness.id == adapter))
+    else {
+        return HarnessStatusView {
+            label: adapter.to_owned(),
+            model,
+            health: HarnessHealth::Unavailable,
+            detail: "This harness is not detected on a connected runtime.".to_owned(),
+        };
+    };
+
+    let label = harness.name.clone();
+    if harness.status != "ready" {
+        let detail = if harness.detail.trim().is_empty() {
+            format!("The harness reports {}.", harness.status)
+        } else {
+            harness.detail.clone()
+        };
+        return HarnessStatusView {
+            label,
+            model,
+            health: HarnessHealth::NeedsAttention,
+            detail,
+        };
+    }
+
+    let sign_in: Vec<&str> = harness
+        .instances
+        .iter()
+        .filter(|instance| instance.usage.needs_sign_in())
+        .map(|instance| instance.name.as_str())
+        .collect();
+    if !sign_in.is_empty() {
+        return HarnessStatusView {
+            label,
+            model,
+            health: HarnessHealth::NeedsAttention,
+            detail: format!("Sign-in needed: {}.", sign_in.join(", ")),
+        };
+    }
+
+    let version = harness
+        .version
+        .as_ref()
+        .map(|version| format!("v{version}"))
+        .unwrap_or_default();
+    let accounts = harness.instances.len();
+    let detail = [
+        (!version.is_empty()).then_some(version),
+        (accounts > 0).then(|| format!("{accounts} account{}", plural(accounts))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ");
+    HarnessStatusView {
+        label,
+        model,
+        health: HarnessHealth::Healthy,
+        detail: if detail.is_empty() {
+            "Ready.".to_owned()
+        } else {
+            detail
+        },
+    }
+}
+
+fn plural(count: usize) -> &'static str {
+    if count == 1 {
+        ""
+    } else {
+        "s"
+    }
+}
+
+/// The short model name a status bar can carry: no adapter prefix, no sentinel.
+pub fn model_label(model: Option<&str>) -> Option<String> {
+    let raw = model?.trim();
+    if raw.is_empty() || raw == "default" || raw == "harness-default" {
+        return None;
+    }
+    let tail = raw.rsplit('/').next().unwrap_or(raw).trim();
+    (!tail.is_empty()).then(|| tail.to_owned())
+}
+
+/// 1.2k / 3.4M / 987, without a trailing `.0`.
+pub fn compact_count(value: f64) -> String {
+    let value = value.max(0.0);
+    if value < 1_000.0 {
+        return format!("{}", value.round() as i64);
+    }
+    if value < 1_000_000.0 {
+        return trim_zero(format!("{:.1}k", value / 1_000.0));
+    }
+    trim_zero(format!("{:.1}M", value / 1_000_000.0))
+}
+
+fn trim_zero(text: String) -> String {
+    text.strip_suffix(".0").map(str::to_owned).unwrap_or(text)
+}
+
+/// Input and output tokens together; `None` when neither was reported.
+pub fn token_count(input: Option<f64>, output: Option<f64>) -> Option<f64> {
+    match (input, output) {
+        (None, None) => None,
+        (input, output) => Some(input.unwrap_or(0.0) + output.unwrap_or(0.0)),
+    }
+}
+
+/// A compact tokens/cost/time line. Every missing value is labelled `—`.
+pub fn meters_line(
+    input: Option<f64>,
+    output: Option<f64>,
+    cost: Option<f64>,
+    duration_ms: Option<f64>,
+) -> String {
+    let tokens = match token_count(input, output) {
+        Some(total) => format!("{} tok", compact_count(total)),
+        None => "tokens —".to_owned(),
+    };
+    let cost = match cost {
+        Some(cost) => format!("${cost:.2}"),
+        None => "cost —".to_owned(),
+    };
+    let duration = match duration_ms {
+        Some(ms) => format_duration(ms),
+        None => "time —".to_owned(),
+    };
+    format!("{tokens} · {cost} · {duration}")
+}
+
+/// The compact status-bar sentence for one report.
+pub fn usage_summary(report: &UsageReport) -> String {
+    if report.totals.runs == 0 {
+        return "no recorded runs".to_owned();
+    }
+    let line = meters_line(
+        report.totals.input_tokens,
+        report.totals.output_tokens,
+        report.totals.cost_usd,
+        report.totals.duration_ms,
+    );
+    format!("{line} · {} run{}", report.totals.runs, plural(report.totals.runs as usize))
+}
+
+/// What is missing from a report, said plainly for the detail view.
+pub fn missing_note(totals: &UsageTotals) -> Option<String> {
+    if totals.runs == 0 {
+        return None;
+    }
+    let mut missing: Vec<&str> = Vec::new();
+    if token_count(totals.input_tokens, totals.output_tokens).is_none() {
+        missing.push("token usage");
+    }
+    if totals.cost_usd.is_none() {
+        missing.push("cost");
+    }
+    if totals.duration_ms.is_none() {
+        missing.push("duration");
+    }
+    if missing.is_empty() {
+        return None;
+    }
+    Some(if totals.unavailable_runs > 0 {
+        format!(
+            "{} run{} recorded no {}; those values are shown as unavailable, not zero.",
+            totals.unavailable_runs,
+            plural(totals.unavailable_runs as usize),
+            missing.join(" or ")
+        )
+    } else {
+        format!("Not every run reported {}; missing values are shown as unavailable, not zero.", missing.join(" or "))
+    })
+}
+
+/// One run's compact line, e.g. `1.2k tok · $0.02 · 1m 4s`.
+pub fn run_usage_line(usage: Option<&RunUsage>) -> String {
+    match usage {
+        Some(usage) => meters_line(
+            usage.input_tokens,
+            usage.output_tokens,
+            usage.cost_usd,
+            usage.duration_ms,
+        ),
+        None => "usage not recorded".to_owned(),
+    }
+}
+
+/// Milliseconds to `1s`, `2m 4s`, `3h 12m`.
+pub fn format_duration(ms: f64) -> String {
+    let seconds = (ms.max(0.0) / 1_000.0).round() as i64;
+    if seconds < 60 {
+        return format!("{seconds}s");
+    }
+    let (minutes, rest) = (seconds / 60, seconds % 60);
+    if minutes < 60 {
+        return if rest > 0 {
+            format!("{minutes}m {rest}s")
+        } else {
+            format!("{minutes}m")
+        };
+    }
+    format!("{}h {}m", minutes / 60, minutes % 60)
+}
+
+/// A run harness/model label: `Claude Code · opus` or just the harness.
+pub fn harness_model_label(harness: &str, model: Option<&str>) -> String {
+    match model_label(model) {
+        Some(model) => format!("{harness} · {model}"),
+        None => harness.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::UsageTotals;
+    use serde_json::json;
+
+    fn harnesses() -> Vec<Harness> {
+        serde_json::from_value(json!([
+            {
+                "id": "claude", "name": "Claude Code", "installed": true, "status": "ready",
+                "adapter": "claude", "version": "2.1",
+                "instances": [{ "id": "i1", "harnessId": "claude", "name": "Work",
+                                "usage": { "status": "ok", "plan": "Max" } }]
+            },
+            {
+                "id": "codex", "name": "Codex CLI", "installed": true, "status": "ready",
+                "adapter": "codex",
+                "instances": [{ "id": "i2", "harnessId": "codex", "name": "Default",
+                                "usage": { "status": "error", "detail": "sign in again" } }]
+            },
+            { "id": "grok", "name": "Grok", "installed": false, "adapter": "grok" }
+        ]))
+        .unwrap()
+    }
+
+    #[test]
+    fn health_is_derived_from_the_detected_harness() {
+        let status = harness_status(&harnesses(), Some("claude"), Some("claude/opus"));
+        assert_eq!(status.label, "Claude Code");
+        assert_eq!(status.model.as_deref(), Some("opus"));
+        assert_eq!(status.health, HarnessHealth::Healthy);
+        assert_eq!(status.detail, "v2.1 · 1 account");
+
+        let attention = harness_status(&harnesses(), Some("codex"), None);
+        assert_eq!(attention.health, HarnessHealth::NeedsAttention);
+        assert!(attention.detail.contains("Sign-in"));
+
+        let missing = harness_status(&harnesses(), Some("grok"), None);
+        assert_eq!(missing.health, HarnessHealth::Unavailable);
+        assert!(missing.detail.contains("not detected"));
+
+        let auto = harness_status(&harnesses(), None, None);
+        assert_eq!(auto.label, "Auto-routing");
+        assert_eq!(auto.health, HarnessHealth::Healthy);
+    }
+
+    #[test]
+    fn a_missing_number_is_never_rendered_as_zero() {
+        assert_eq!(meters_line(None, None, None, None), "tokens — · cost — · time —");
+        assert_eq!(meters_line(Some(1200.0), Some(300.0), None, Some(64_000.0)), "1.5k tok · cost — · 1m 4s");
+        assert_eq!(token_count(None, None), None);
+        assert_eq!(token_count(Some(0.0), Some(0.0)), Some(0.0));
+    }
+
+    #[test]
+    fn report_summary_counts_runs_and_names_what_is_missing() {
+        let report: UsageReport = serde_json::from_value(json!({
+            "totals": { "inputTokens": 1200, "outputTokens": 300, "costUsd": null,
+                        "durationMs": 64000, "runs": 2, "measuredRuns": 1, "unavailableRuns": 1 },
+            "runs": [], "byTask": [], "byHarness": []
+        }))
+        .unwrap();
+        assert_eq!(usage_summary(&report), "1.5k tok · cost — · 1m 4s · 2 runs");
+        let note = missing_note(&report.totals).unwrap();
+        assert!(note.contains("cost"));
+        assert!(note.contains("not zero"));
+        let empty = UsageReport::default();
+        assert_eq!(usage_summary(&empty), "no recorded runs");
+        assert_eq!(missing_note(&UsageTotals::default()), None);
+    }
+
+    #[test]
+    fn run_usage_line_labels_an_unrecorded_run() {
+        assert_eq!(run_usage_line(None), "usage not recorded");
+        let usage: RunUsage = serde_json::from_value(json!({
+            "inputTokens": 10, "outputTokens": 5, "costUsd": 0.25, "durationMs": 500
+        }))
+        .unwrap();
+        assert_eq!(run_usage_line(Some(&usage)), "15 tok · $0.25 · 1s");
+    }
+}

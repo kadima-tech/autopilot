@@ -106,7 +106,7 @@ fn tab_button(
     label: SharedString,
     active: bool,
     running: bool,
-    on_select: Rc<dyn Fn(&mut Window, &mut App)>,
+    on_select: OnPress,
     on_close: Option<(String, OnClose)>,
 ) -> Stateful<Div> {
     let base = theme().base;

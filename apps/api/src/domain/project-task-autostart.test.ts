@@ -533,3 +533,76 @@ test("project autonomy requiring approval creates exactly one pending approval",
     "a second drop does not create a second approval card",
   );
 });
+
+test("continuing on another harness drops the last run's account; the same harness keeps it", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-fork-account-"));
+  const repoPath = path.join(root, "repo");
+  const db = await openMemoryDb();
+  t.after(async () => {
+    await db.close();
+    await rm(root, { recursive: true, force: true });
+  });
+
+  await git(["init", "-b", "main", repoPath], root);
+  await writeFile(path.join(repoPath, "README.md"), "# test\n");
+  await git(["add", "."], repoPath);
+  await git(["commit", "-m", "init"], repoPath);
+
+  await db.rows(`insert into projects (id, name, slug) values ('proj_1','Checkout','checkout')`);
+  await db.rows(
+    `insert into repos (id, project_id, name, mirror_path, source_path, default_branch)
+     values ('repo_1','proj_1','local',$1,$2,'main')`,
+    [path.join(root, "mirror"), repoPath],
+  );
+  await db.rows(
+    `insert into harness_profiles (id, harness_id, name) values ('prof_codex','codex','work'), ('prof_scripted','scripted','alt')`,
+  );
+  for (const [ws, adapter, profile] of [
+    ["ws_codex", "codex", "prof_codex"],
+    ["ws_scripted", "scripted", "prof_scripted"],
+  ]) {
+    await db.rows(
+      `insert into workstreams (id, project_id, repo_id, title, objective, status, branch, base_branch)
+       values ($1,'proj_1','repo_1','Stuck','Finish it.','needs_action',$2,'main')`,
+      [ws, `agent/${ws}`],
+    );
+    await db.rows(`insert into tasks (id, workstream_id, title) values ($1,$2,'Stuck')`, [`task_${ws}`, ws]);
+    await db.rows(
+      `insert into runs (id, task_id, workstream_id, status, adapter, profile_id) values ($1,$2,$3,'failed',$4,$5)`,
+      [`run_${ws}`, `task_${ws}`, ws, adapter, profile],
+    );
+  }
+
+  const commands = new CommandService(
+    db,
+    new EventStore(db),
+    new RepoManager(path.join(root, "data")),
+    {} as AppUpdater,
+  );
+  const latestRun = async (workstreamId: unknown) =>
+    db.one<Record<string, any>>(
+      `select adapter, profile_id from runs where workstream_id = $1 order by created_at desc limit 1`,
+      [String(workstreamId)],
+    );
+
+  const switched = await commands.execute({
+    type: "workstream.forkTranscript",
+    payload: { workstreamId: "ws_codex", archiveSource: false, adapter: "scripted" },
+  });
+  assert.equal(switched.ok, true, switched.error);
+  assert.deepEqual(await latestRun(switched.result?.workstreamId), { adapter: "scripted", profile_id: null });
+
+  const same = await commands.execute({
+    type: "workstream.forkTranscript",
+    payload: { workstreamId: "ws_scripted", archiveSource: false },
+  });
+  assert.equal(same.ok, true, same.error);
+  assert.deepEqual(await latestRun(same.result?.workstreamId), { adapter: "scripted", profile_id: "prof_scripted" });
+
+  const ambient = await commands.execute({
+    type: "workstream.forkTranscript",
+    payload: { workstreamId: "ws_scripted", archiveSource: false, adapter: "scripted", profileId: "" },
+  });
+  assert.equal(ambient.ok, true, ambient.error);
+  assert.deepEqual(await latestRun(ambient.result?.workstreamId), { adapter: "scripted", profile_id: null });
+});

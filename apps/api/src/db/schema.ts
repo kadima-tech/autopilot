@@ -345,6 +345,15 @@ create table if not exists runs (
   error          text,
   started_at     timestamptz,
   finished_at    timestamptz,
+  -- Consumption recorded when the run ends. Null means "not measured", never
+  -- zero: the status bar must be able to say which numbers are unavailable.
+  input_tokens      bigint,
+  output_tokens     bigint,
+  cost_usd          numeric(14, 6),
+  duration_ms       bigint,
+  usage_source      text,
+  usage_detail      text,
+  usage_recorded_at timestamptz,
   created_at     timestamptz not null default now()
 );
 
@@ -1009,6 +1018,15 @@ export const MIGRATIONS: string[] = [
   `alter table workstreams add column if not exists pr_provider text`,
   `alter table repos add column if not exists provider text`,
   `alter table runs add column if not exists profile_id text`,
+  // Consumption is additive so an existing install keeps its runs; null is
+  // "not measured" and is labelled in the UI rather than rendered as zero.
+  `alter table runs add column if not exists input_tokens bigint`,
+  `alter table runs add column if not exists output_tokens bigint`,
+  `alter table runs add column if not exists cost_usd numeric(14,6)`,
+  `alter table runs add column if not exists duration_ms bigint`,
+  `alter table runs add column if not exists usage_source text`,
+  `alter table runs add column if not exists usage_detail text`,
+  `alter table runs add column if not exists usage_recorded_at timestamptz`,
   `alter table harness_profiles add column if not exists settings jsonb not null default '{}'::jsonb`,
   `alter table projects add column if not exists organization text`,
   `alter table projects add column if not exists sort_order integer not null default 0`,

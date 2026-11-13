@@ -14,6 +14,7 @@ import type {
   ProjectRepositoryView,
   ProjectStage,
   ProjectView,
+  RunUsage,
   RunView,
   RuntimeView,
   Snapshot,
@@ -80,6 +81,32 @@ export function parseStoredChange(value: unknown): ChangeRequestStatus | null {
   return { ...record, draft: record.draft === true } as unknown as ChangeRequestStatus;
 }
 
+/**
+ * The stored consumption of one run, or null for a run that predates tracking.
+ *
+ * A row is "recorded" once the usage columns were written, even when every
+ * number is null: that is how a harness that cannot report usage is
+ * distinguished from a run nobody measured.
+ */
+export function mapRunUsage(row: Row): RunUsage | null {
+  if (row.usage_source == null) return null;
+  const value = (raw: unknown): number | null => {
+    if (raw == null || raw === "") return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+  const source = row.usage_source === "harness" || row.usage_source === "platform" ? row.usage_source : "unavailable";
+  return {
+    inputTokens: value(row.input_tokens),
+    outputTokens: value(row.output_tokens),
+    costUsd: value(row.cost_usd),
+    durationMs: value(row.duration_ms),
+    source,
+    detail: row.usage_detail ?? null,
+    recordedAt: toIso(row.usage_recorded_at),
+  };
+}
+
 export function mapRun(row: Row): RunView {
   return {
     id: row.id,
@@ -89,6 +116,7 @@ export function mapRun(row: Row): RunView {
     status: row.status,
     adapter: row.adapter,
     model: row.model ?? null,
+    profileId: row.profile_id ?? null,
     runtimeId: row.runtime_id ?? null,
     branch: row.branch ?? null,
     worktreePath: row.worktree_path ?? null,
@@ -97,6 +125,7 @@ export function mapRun(row: Row): RunView {
     startedAt: toIso(row.started_at),
     finishedAt: toIso(row.finished_at),
     createdAt: toIso(row.created_at) ?? new Date().toISOString(),
+    usage: mapRunUsage(row),
   };
 }
 
@@ -128,6 +157,7 @@ const LATEST_RUN_COLUMNS = /* sql */ `
   r.status as latest_run_status,
   r.adapter as latest_run_adapter,
   r.model as latest_run_model,
+  r.profile_id as latest_run_profile_id,
   r.runtime_id as latest_run_runtime_id,
   r.branch as latest_run_branch,
   r.worktree_path as latest_run_worktree_path,
@@ -135,6 +165,13 @@ const LATEST_RUN_COLUMNS = /* sql */ `
   r.error as latest_run_error,
   r.started_at as latest_run_started_at,
   r.finished_at as latest_run_finished_at,
+  r.input_tokens as latest_run_input_tokens,
+  r.output_tokens as latest_run_output_tokens,
+  r.cost_usd as latest_run_cost_usd,
+  r.duration_ms as latest_run_duration_ms,
+  r.usage_source as latest_run_usage_source,
+  r.usage_detail as latest_run_usage_detail,
+  r.usage_recorded_at as latest_run_usage_recorded_at,
   r.created_at as latest_run_created_at
 `;
 
@@ -160,6 +197,7 @@ function mapLatestRun(row: Row): RunView | null {
     status: row.latest_run_status,
     adapter: row.latest_run_adapter,
     model: row.latest_run_model,
+    profile_id: row.latest_run_profile_id,
     runtime_id: row.latest_run_runtime_id,
     branch: row.latest_run_branch,
     worktree_path: row.latest_run_worktree_path,
@@ -167,6 +205,13 @@ function mapLatestRun(row: Row): RunView | null {
     error: row.latest_run_error,
     started_at: row.latest_run_started_at,
     finished_at: row.latest_run_finished_at,
+    input_tokens: row.latest_run_input_tokens,
+    output_tokens: row.latest_run_output_tokens,
+    cost_usd: row.latest_run_cost_usd,
+    duration_ms: row.latest_run_duration_ms,
+    usage_source: row.latest_run_usage_source,
+    usage_detail: row.latest_run_usage_detail,
+    usage_recorded_at: row.latest_run_usage_recorded_at,
     created_at: row.latest_run_created_at,
   });
 }

@@ -228,8 +228,13 @@ impl ProjectsScreen {
     }
 
     pub fn open_project(&mut self, id: String, cx: &mut Context<Self>) {
+        self.open_project_tab(id, DetailTab::Overview, cx);
+    }
+
+    /// Open a project directly on one tab (the status bar's "Project settings").
+    pub fn open_project_tab(&mut self, id: String, tab: DetailTab, cx: &mut Context<Self>) {
         self.open = Some(id);
-        self.tab = DetailTab::Overview;
+        self.tab = tab;
         self.reorder = WriteStatus::default();
         self.focus_requested = true;
         cx.emit(ScreenEvent::Changed);

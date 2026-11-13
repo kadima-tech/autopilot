@@ -1,4 +1,11 @@
-import type { AgentToolAccess, AttachmentData, ComposedPrompt, DesignHandoffReference, LeaseChat } from "@autopilot/contracts";
+import type {
+  AgentToolAccess,
+  AttachmentData,
+  ComposedPrompt,
+  DesignHandoffReference,
+  LeaseChat,
+  ReportedRunUsage,
+} from "@autopilot/contracts";
 
 /** An attachment as the worker sees it: bytes plus the path it was written to. */
 export interface TaskAttachment extends AttachmentData {
@@ -47,6 +54,12 @@ export interface AdapterContext {
     design?: DesignHandoffReference;
   };
   emit: (type: string, payload: Record<string, unknown>) => void;
+  /**
+   * Report a partial consumption reading as the harness emits it. The runner
+   * merges these and adds the measured duration; an adapter that cannot report
+   * usage simply never calls it.
+   */
+  reportUsage?: (usage: ReportedRunUsage) => void;
   signal: AbortSignal;
   log: (msg: string) => void;
 }

@@ -10,7 +10,7 @@ use autopilot_shared::present::palette::step_active;
 use autopilot_shared::present::{OpenProjects, SwitcherItem};
 use autopilot_ui::text_input::{Down, Up};
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{Button, InputEvent, Tag, TextInput};
+use autopilot_ui::{tooltip, Button, InputEvent, Tag, TextInput};
 use gpui::{
     actions, anchored, deferred, div, point, prelude::*, px, ClickEvent, Context, ElementId,
     Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseButton, SharedString,
@@ -207,7 +207,9 @@ impl Render for ProjectSwitcher {
                 .into_any_element()
         };
 
-        let trigger = Button::new("project-switcher-toggle", "Open project")
+        // A compact label keeps the switcher visible beside a full tab strip;
+        // the empty strip still spells out its own open action.
+        let trigger = Button::new("project-switcher-toggle", "Open")
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.open_panel(window, cx)));
 
         let panel = self.expanded.then(|| {
@@ -267,7 +269,12 @@ impl Render for ProjectSwitcher {
             .capture_action(cx.listener(|this, _: &Down, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &CloseSwitcher, window, cx| this.collapse(window, cx)))
             .pb(px(4.))
-            .child(trigger)
+            .child(
+                div()
+                    .id("project-switcher-trigger")
+                    .tooltip(tooltip("Open a project"))
+                    .child(trigger),
+            )
             .children(panel.into_iter().flatten())
     }
 }
