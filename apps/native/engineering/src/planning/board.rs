@@ -28,6 +28,36 @@ use gpui::{
 
 const COLUMN_WIDTH: f32 = 250.;
 
+/// Keep a scroll container on the axis it actually scrolls.
+///
+/// GPUI otherwise moves a horizontal-only container sideways from a vertical
+/// wheel delta (and a vertical-only one down from a sideways swipe). The board
+/// nests the two, so without this a trackpad scroll down a column also slid the
+/// whole board sideways. Matching the web, each container now only consumes its
+/// own axis.
+fn scroll_on_own_axis<E: Styled>(mut element: E) -> E {
+    element.style().restrict_scroll_to_axis = Some(true);
+    element
+}
+
+/// The board's horizontal strip of columns.
+fn board_columns(columns: Vec<AnyElement>) -> impl Styled + IntoElement {
+    scroll_on_own_axis(
+        div()
+            .id("planning-board-columns")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .min_w_0()
+            .overflow_x_scroll()
+            .flex()
+            .gap(px(8.))
+            .px(px(20.))
+            .pb(px(12.))
+            .children(columns),
+    )
+}
+
 fn dot(tone: Tone) -> DotTone {
     match tone {
         Tone::Green => DotTone::Live,
@@ -587,20 +617,7 @@ impl PlanningScreen {
             .when(view.shown == 0, |el| {
                 el.child(self.render_empty(&view, &filters, cx))
             })
-            .child(
-                div()
-                    .id("planning-board-columns")
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .min_w_0()
-                    .overflow_x_scroll()
-                    .flex()
-                    .gap(px(8.))
-                    .px(px(20.))
-                    .pb(px(12.))
-                    .children(columns),
-            )
+            .child(board_columns(columns))
             .into_any_element()
     }
 
@@ -971,7 +988,7 @@ impl PlanningScreen {
                         )
                     }),
             )
-            .child(
+            .child(scroll_on_own_axis(
                 div()
                     .id(SharedString::from(format!("board-body-{status}")))
                     .flex_1()
@@ -1000,7 +1017,7 @@ impl PlanningScreen {
                         )
                     })
                     .children(cards),
-            )
+            ))
             .into_any_element()
     }
 
@@ -1487,5 +1504,32 @@ impl PlanningScreen {
                 el.child(div().text_color(color(base.red)).child(error))
             })
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Overflow, Styled};
+
+    #[test]
+    fn board_scroll_containers_stay_on_their_own_axis() {
+        let mut board = board_columns(Vec::new());
+        let style = board.style();
+        assert_eq!(style.overflow.x, Some(Overflow::Scroll));
+        assert_eq!(
+            style.restrict_scroll_to_axis,
+            Some(true),
+            "a vertical wheel delta must not slide the horizontal board"
+        );
+
+        let mut column = scroll_on_own_axis(div().id("column").overflow_y_scroll());
+        let style = column.style();
+        assert_eq!(style.overflow.y, Some(Overflow::Scroll));
+        assert_eq!(
+            style.restrict_scroll_to_axis,
+            Some(true),
+            "a sideways swipe must not scroll a column vertically"
+        );
     }
 }
