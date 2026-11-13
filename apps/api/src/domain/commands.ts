@@ -12,6 +12,7 @@ import {
   MAX_PROJECT_NOTE_BODY,
   MAX_PROJECT_NOTE_TITLE,
   MAX_RUN_IMAGES,
+  DEFAULT_TOOL_APPROVAL_RULES,
   PlanningSettingsSchema,
   changeRequestNumber,
   changeRequestReadiness,
@@ -20,6 +21,9 @@ import {
   projectHarnessPolicy,
   refinementTicketObjective,
   routingSampleFromTask,
+  toolApprovalAllowed,
+  toolApprovalSubject,
+  type ToolApprovalDecision,
   type AttachmentRef,
   type ChangeRequestStatus,
   type CommandInput,
@@ -181,6 +185,11 @@ export interface ModelRoutingContext {
   objective?: string;
   prompt?: string;
   risk?: string;
+}
+
+/** A harness is attached to the run and can still call run-scoped tools. */
+function runIsLive(status: unknown): boolean {
+  return status === "leased" || status === "running";
 }
 
 function workerCapMessage(active: number, maxWorkers: number): string {
@@ -367,7 +376,13 @@ export class CommandService {
           return await this.viaChat((engine) => engine.decide(ref, { ...decision, actorId }));
         }
         case "approval.resolve":
-          return await this.resolveApproval(input.payload.approvalId, input.payload.decision, input.payload.note, actorId);
+          return await this.resolveApproval(
+            input.payload.approvalId,
+            input.payload.decision,
+            input.payload.note,
+            actorId,
+            input.payload.remember === true,
+          );
         case "workstream.integrate":
           return await this.integrate(input.payload.workstreamId, actorId);
         case "workstream.markReady":
@@ -672,6 +687,106 @@ export class CommandService {
     }
   }
 
+  /** The active lease, run and workstream a run-scoped tool token belongs to. */
+  private async activeRunForToken(
+    rawToken: string | undefined,
+    finishedError: string,
+  ): Promise<{ ok: true; lease: Row; run: Row; ws: Row } | { ok: false; error: string }> {
+    const token = String(rawToken ?? "").trim();
+    if (!token) return { ok: false, error: "Missing run token" };
+
+    const lease = await this.db.one<Row>(
+      `select * from leases
+        where tool_token = $1 and status = 'active' and expires_at > now()
+        order by created_at desc limit 1`,
+      [token],
+    );
+    if (!lease) return { ok: false, error: "This run token is invalid or expired" };
+
+    const run = await this.db.one<Row>(`select * from runs where id = $1`, [lease.run_id]);
+    if (!run) return { ok: false, error: "The run for this token no longer exists" };
+    if (!runIsLive(run.status)) return { ok: false, error: finishedError };
+
+    const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [run.workstream_id]);
+    if (!ws) return { ok: false, error: "Unknown workstream" };
+    return { ok: true, lease, run, ws };
+  }
+
+  /**
+   * A harness asks whether it may run a tool call (a shell command, a fetch).
+   *
+   * Calls covered by the default rules or the project's "always allow" rules
+   * are allowed at once. Anything else becomes a `tool` approval the user
+   * decides in the app; the harness hook polls `toolApprovalStatus` meanwhile.
+   */
+  async requestToolApproval(input: {
+    token?: string;
+    tool?: unknown;
+    input?: unknown;
+  }): Promise<CommandResult> {
+    const access = await this.activeRunForToken(input.token, "The run has already finished; it cannot run tools");
+    if (!access.ok) return access;
+    const { run, ws } = access;
+
+    const tool = typeof input.tool === "string" ? input.tool.trim().slice(0, 120) : "";
+    if (!tool) return { ok: false, error: "A tool name is required" };
+    const toolInput =
+      input.input && typeof input.input === "object" && !Array.isArray(input.input)
+        ? (input.input as Record<string, unknown>)
+        : {};
+    const subject = toolApprovalSubject(tool, toolInput);
+
+    const remembered = await this.db.rows<{ rule: string }>(
+      `select rule from tool_approval_rules where project_id = $1`,
+      [String(ws.project_id)],
+    );
+    const rules = [...DEFAULT_TOOL_APPROVAL_RULES, ...remembered.map((row) => row.rule)];
+    if (toolApprovalAllowed(subject, rules)) {
+      return { ok: true, result: { decision: "allow" satisfies ToolApprovalDecision } };
+    }
+
+    const approvalId = newId("apv");
+    const scope = { tool, rule: subject.rule, input: toolInput };
+    await this.db.rows(
+      `insert into approvals (id, workstream_id, task_id, run_id, action, scope, status)
+       values ($1,$2,$3,$4,'tool',$5::jsonb,'pending')`,
+      [approvalId, ws.id, run.task_id ?? null, run.id, JSON.stringify(scope)],
+    );
+    await this.store.append(
+      String(ws.id),
+      [
+        {
+          type: "approval.requested",
+          payload: {
+            approvalId,
+            runId: String(run.id),
+            action: "tool",
+            title: subject.summary,
+            detail: subject.detail,
+            severity: "normal",
+            scope,
+          },
+        },
+      ],
+      "worker",
+    );
+    return { ok: true, result: { decision: "pending" satisfies ToolApprovalDecision, approvalId } };
+  }
+
+  /** The decision on a tool approval, for the harness hook that is waiting on it. */
+  async toolApprovalStatus(input: { token?: string; approvalId?: string }): Promise<CommandResult> {
+    const access = await this.activeRunForToken(input.token, "The run has already finished");
+    if (!access.ok) return access;
+    const approval = await this.db.one<Row>(
+      `select status, note from approvals where id = $1 and run_id = $2 and action = 'tool'`,
+      [String(input.approvalId ?? ""), access.run.id],
+    );
+    if (!approval) return { ok: false, error: "Unknown approval" };
+    const decision: ToolApprovalDecision =
+      approval.status === "approved" ? "allow" : approval.status === "denied" ? "deny" : "pending";
+    return { ok: true, result: { decision, note: approval.note ?? undefined } };
+  }
+
   /**
    * A run-scoped tool call is allowed only while the shared library still
    * grants it. The version is the lease pin, but revocation is live: taking
@@ -710,25 +825,12 @@ export class CommandService {
     description?: string;
     draft?: boolean;
   }): Promise<CommandResult> {
-    const token = String(input.token ?? "").trim();
-    if (!token) return { ok: false, error: "Missing run token" };
-
-    const lease = await this.db.one<Row>(
-      `select * from leases
-        where tool_token = $1 and status = 'active' and expires_at > now()
-        order by created_at desc limit 1`,
-      [token],
+    const access = await this.activeRunForToken(
+      input.token,
+      "The run has already finished; it cannot accept a pull request request",
     );
-    if (!lease) return { ok: false, error: "This run token is invalid or expired" };
-
-    const run = await this.db.one<Row>(`select * from runs where id = $1`, [lease.run_id]);
-    if (!run) return { ok: false, error: "The run for this token no longer exists" };
-    if (!["leased", "running"].includes(String(run.status))) {
-      return { ok: false, error: "The run has already finished; it cannot accept a pull request request" };
-    }
-
-    const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [run.workstream_id]);
-    if (!ws) return { ok: false, error: "Unknown workstream" };
+    if (!access.ok) return access;
+    const { lease, run, ws } = access;
     const denied = await this.verifyRunToolAccess(lease, "pr.open", String(ws.project_id));
     if (denied) return denied;
     if (ws.pr_url) {
@@ -813,25 +915,9 @@ export class CommandService {
     caption?: string;
     source?: string;
   }): Promise<CommandResult> {
-    const token = String(input.token ?? "").trim();
-    if (!token) return { ok: false, error: "Missing run token" };
-
-    const lease = await this.db.one<Row>(
-      `select * from leases
-        where tool_token = $1 and status = 'active' and expires_at > now()
-        order by created_at desc limit 1`,
-      [token],
-    );
-    if (!lease) return { ok: false, error: "This run token is invalid or expired" };
-
-    const run = await this.db.one<Row>(`select * from runs where id = $1`, [lease.run_id]);
-    if (!run) return { ok: false, error: "The run for this token no longer exists" };
-    if (!["leased", "running"].includes(String(run.status))) {
-      return { ok: false, error: "The run has already finished; it cannot publish an image" };
-    }
-
-    const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [run.workstream_id]);
-    if (!ws) return { ok: false, error: "Unknown workstream" };
+    const access = await this.activeRunForToken(input.token, "The run has already finished; it cannot publish an image");
+    if (!access.ok) return access;
+    const { lease, run, ws } = access;
     const denied = await this.verifyRunToolAccess(lease, "image.add", String(ws.project_id));
     if (denied) return denied;
 
@@ -1958,10 +2044,33 @@ export class CommandService {
     decision: "approved" | "denied",
     note: string | undefined,
     actorId: string,
+    remember = false,
   ): Promise<CommandResult> {
     const approval = await this.db.one<Row>(`select * from approvals where id = $1`, [approvalId]);
     if (!approval) return { ok: false, error: "Unknown approval" };
     if (approval.status !== "pending") return { ok: false, error: "Approval already resolved" };
+
+    if (approval.action === "tool") {
+      const toolRun = await this.db.one<Row>(`select status from runs where id = $1`, [approval.run_id]);
+      if (!toolRun || !runIsLive(toolRun.status)) {
+        return { ok: false, error: "The run that asked has already finished" };
+      }
+    }
+    const scope = (typeof approval.scope === "string" ? JSON.parse(approval.scope) : approval.scope) ?? {};
+    const rule = remember && decision === "approved" && approval.action === "tool" && typeof scope.rule === "string"
+      ? scope.rule
+      : undefined;
+    if (remember && decision === "approved" && !rule) {
+      return { ok: false, error: "This approval cannot be remembered" };
+    }
+    if (rule) {
+      await this.db.rows(
+        `insert into tool_approval_rules (project_id, rule, created_by)
+         select project_id, $2, $3 from workstreams where id = $1
+         on conflict (project_id, rule) do nothing`,
+        [approval.workstream_id, rule, actorId],
+      );
+    }
 
     // Only execution approvals own a run. Other approval scopes record their
     // decision here without queueing or cancelling unrelated work.
@@ -1980,7 +2089,7 @@ export class CommandService {
     );
 
     const events: EventInput[] = [
-      { type: "approval.resolved", payload: { approvalId, decision, note } },
+      { type: "approval.resolved", payload: { approvalId, decision, note, ...(rule ? { rule } : {}) } },
     ];
 
     if (gatesRun && run) {

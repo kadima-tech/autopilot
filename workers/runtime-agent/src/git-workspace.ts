@@ -61,6 +61,7 @@ export function rebaseTools(base: string, tools: AgentToolAccess | null | undefi
     imageUrl: rebaseControlUrl(base, tools.imageUrl) ?? "",
     ...(tools.planningUrl ? { planningUrl: rebaseControlUrl(base, tools.planningUrl) ?? undefined } : {}),
     ...(tools.memoryUrl ? { memoryUrl: rebaseControlUrl(base, tools.memoryUrl) ?? undefined } : {}),
+    ...(tools.approvalUrl ? { approvalUrl: rebaseControlUrl(base, tools.approvalUrl) ?? undefined } : {}),
   };
 }
 
