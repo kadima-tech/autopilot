@@ -5,6 +5,7 @@ import { openMemoryDb } from "../db/testing";
 import { PlanningService } from "./planning";
 import { EventStore } from "./store";
 import { CommandService } from "./commands";
+import { MemoryService } from "./memory";
 
 async function fixture() {
   const db = await openMemoryDb();
@@ -448,4 +449,59 @@ test('PM turns keep the full agent stream while the PM transcript reads one answ
  const objective=(await f.service.lease('rt',['codex']))!.task.objective;
  assert.ok(objective.includes('Draft, finished'));
  assert.ok(!/Draft(?!, finished)/.test(objective),'the prompt transcript carries only the latest answer of a turn');
+});
+
+
+test("planning context reads the whole project without a task id and stays scoped with one",async t=>{
+  const db=await openMemoryDb();t.after(()=>db.close());
+  await db.rows(`insert into projects(id,name,slug) values('p1','One','one')`);
+  await db.rows(`insert into project_tasks(id,project_id,title,status) values('task1','p1','Ship onboarding','planned')`);
+  await db.rows(`insert into project_notes(id,project_id,title,body,status) values('note1','p1','Onboarding note','First-run setup is too long.','raw')`);
+  await db.rows(`insert into workstreams(id,project_id,project_task_id,title,branch,status) values('ws1','p1','task1','Onboarding worker','agent/onboarding','running')`);
+  await db.rows(`insert into planning_plans(project_id,body,revision) values('p1','## Plan\nShip the onboarding flow.',4)`);
+  await db.rows(`insert into planning_conversations(id,project_id,title,kind) values('pconv_ctx','p1','Project manager','pm')`);
+  await db.rows(
+    `insert into chat_turns(id,surface,chat_id,conversation_id,request_key,status,adapter,model,token,expires_at)
+     values('pturn_ctx','planning','pconv_ctx','pconv_ctx','context','running','codex','codex/default','ctx-token',now()+interval '1 hour')`,
+  );
+  const store=new EventStore(db),commands=new CommandService(db,store,{} as any,{} as any);
+  const service=new PlanningService(db,store,commands,"/tmp/autopilot-pm-context-tests","http://localhost",new MemoryService(db,store));
+
+  const unscoped=await service.tool('ctx-token',{tool:'context'});
+  assert.equal(unscoped.ok,true);
+  const context=unscoped.result as any;
+  assert.equal(context.plan.body,'## Plan\nShip the onboarding flow.');
+  assert.equal(context.plan.revision,4,'the current plan revision is part of the snapshot');
+  assert.deepEqual(context.tasks.map((task:any)=>task.id),['task1']);
+  assert.equal(context.tasks[0].status,'planned');
+  assert.deepEqual(context.notes.map((note:any)=>note.id),['note1']);
+  assert.deepEqual(context.workstreams.map((workstream:any)=>workstream.id),['ws1']);
+  assert.ok(context.settings,'the PM settings are present');
+  assert.ok(Array.isArray(context.pendingActions),'pending decisions are part of the snapshot');
+
+  const scoped=await service.tool('ctx-token',{tool:'context',input:{taskId:'task1'}});
+  assert.equal(scoped.ok,true);
+  assert.deepEqual(Object.keys(scoped).sort(),Object.keys(unscoped).sort(),'both reads use the same envelope');
+  const task=(scoped.result as any).task;
+  assert.equal(task.id,'task1');
+  assert.deepEqual(task.workstreams.map((workstream:any)=>workstream.id),['ws1'],'the scoped read keeps the linked workstream');
+  assert.equal('plan' in (scoped.result as any),false,'a scoped read only returns the selected task');
+
+  await assert.rejects(
+    service.tool('ctx-token',{tool:'context',input:{status:'planned'}}),
+    /Invalid planning context filter "status"/,
+    'an unsupported filter is named instead of silently widening the read',
+  );
+
+  const rows=db.rows;
+  (db as any).rows=async()=>{throw new Error('could not determine data type of parameter $6')};
+  try {
+    await assert.rejects(
+      service.tool('ctx-token',{tool:'context'}),
+      err=>err instanceof Error&&/Could not read the project planning context/.test(err.message)&&!/parameter|\$6|sql/i.test(err.message),
+      'a driver failure is replaced by a readable message, not surfaced verbatim',
+    );
+  } finally {
+    (db as any).rows=rows;
+  }
 });

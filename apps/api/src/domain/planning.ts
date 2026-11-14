@@ -34,6 +34,12 @@ import { checkToolAccess, leaseHasPinnedTools, pinLeaseTools, resolveLeaseToolGr
 type Row = Record<string, any>;
 const object = (v: any) => typeof v === "string" ? JSON.parse(v) : v ?? {};
 const keySchema = z.string().trim().min(1).max(120);
+const CONTEXT_READ_FAILED = "Could not read the project planning context. Retry the read; if it keeps failing, report this to the project owner.";
+/** Keep intentional domain errors; never pass a driver/query message through. */
+function contextReadError(err: unknown): Error {
+  if (err instanceof Error && (err.message === "Project not found" || err.message === "Task does not belong to this project")) return err;
+  return new Error(CONTEXT_READ_FAILED);
+}
 /**
  * One PM message.
  *
@@ -50,6 +56,13 @@ export const messageSchema = z.object({
   profileId: z.string().trim().min(1).max(200).optional(),
 });
 export const toolSchema = z.object({ tool: z.enum(["context", "focus", "action", "plan", "refine", "note", "memory", "config"]), input: z.unknown().optional() });
+/**
+ * The context read is either unscoped or narrowed to one task in this project.
+ *
+ * Strict parsing matters here: an unsupported filter must be named rather than
+ * silently ignored and turned into a whole-project read.
+ */
+const planningContextRequest = z.object({ taskId: z.string().trim().min(1).max(120).optional() }).strict();
 const actionRequest = z.object({ requestKey: keySchema, reason: z.string().trim().min(1).max(2000), action: PlanningActionSchema });
 const noteDraft = z.object({
   // Bounds here only keep the tool payload finite. The note's own limits are
@@ -680,7 +693,19 @@ export class PlanningService {
     this.changed(c.project_id,id);
     return {turnId:queuedId};
   }
+  /**
+   * The read-only project snapshot. A binding/query failure is a platform
+   * fault, so callers get a readable retry message instead of the driver's
+   * SQL text. Domain errors such as an unknown project keep their own message.
+   */
   async context(projectId: string, selectedMemory?: MemorySelection) {
+    try {
+      return await this.readContext(projectId, selectedMemory);
+    } catch (err) {
+      throw contextReadError(err);
+    }
+  }
+  private async readContext(projectId: string, selectedMemory?: MemorySelection) {
     const project = await loadProjectView(this.db,projectId);
     if (!project) throw new Error("Project not found");
     await this.reconcileDelegations(projectId);
@@ -863,12 +888,23 @@ export class PlanningService {
       }
     }
     if(request.tool==="context") {
-      const query=z.object({taskId:z.string().optional()}).parse(request.input??{});
-      if(query.taskId) { await this.taskInProject(query.taskId,t.project_id); return {ok:true,result:{task:await getProjectTaskView(this.db,query.taskId)}}; }
-      const memorySelection=this.memory?(await this.memory.selectForTask(t.project_id,"", "pm")).selection:undefined;
-      const context=await this.context(t.project_id, memorySelection);
-      const breakout=c.kind==="breakout"?await this.breakoutForConversation(String(c.id)):null;
-      return {ok:true,result:breakout?{...context,breakout}:context};
+      const parsed=planningContextRequest.safeParse(request.input??{});
+      if(!parsed.success) {
+        const issue=parsed.error.issues[0];
+        const unsupported=issue&&"keys" in issue?issue.keys.join(", "):null;
+        const field=unsupported??(issue?.path.length?issue.path.join("."):"input");
+        throw new Error(`Invalid planning context filter "${field}": ${issue?.message??"unsupported input"}`);
+      }
+      const query=parsed.data;
+      try {
+        if(query.taskId) { await this.taskInProject(query.taskId,t.project_id); return {ok:true,result:{task:await getProjectTaskView(this.db,query.taskId)}}; }
+        const memorySelection=this.memory?(await this.memory.selectForTask(t.project_id,"", "pm")).selection:undefined;
+        const context=await this.context(t.project_id, memorySelection);
+        const breakout=c.kind==="breakout"?await this.breakoutForConversation(String(c.id)):null;
+        return {ok:true,result:breakout?{...context,breakout}:context};
+      } catch(err) {
+        throw contextReadError(err);
+      }
     }
     if(request.tool==="plan") {
       const input=z.object({body:z.string().trim().min(1).max(30000),expectedRevision:z.number().int().min(0),summary:z.string().trim().min(1).max(500)}).parse(request.input);

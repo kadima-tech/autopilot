@@ -216,7 +216,11 @@ export class MemoryService {
     const offset = Math.max(0, Math.trunc(query.offset ?? 0));
     const like = `%${text.replace(/[%_\\]/g, " ")}%`;
 
-    const params: unknown[] = [projectId, text, status, tag, author, like];
+    // Optional filters are appended with their placeholders. Adding a value to
+    // the array without referencing it would leave PostgreSQL unable to infer
+    // the parameter's type, which fails the whole read (for example an empty
+    // query that otherwise skips the LIKE filter).
+    const params: unknown[] = [projectId, text, status, tag, author];
     const conditions = [
       VISIBILITY,
       `($3 = 'all' or m.status = $3)`,
@@ -224,15 +228,19 @@ export class MemoryService {
       `($5 = '' or m.author_id = $5)`,
     ];
     if (text) {
+      params.push(like);
+      const likeParam = `$${params.length}`;
       conditions.push(`(
         (m.search_vector @@ websearch_to_tsquery('english', $2))
-        or m.title ilike $6 or m.statement ilike $6 or m.tags::text ilike $6
+        or m.title ilike ${likeParam} or m.statement ilike ${likeParam} or m.tags::text ilike ${likeParam}
       )`);
     }
     const where = conditions.join(" and ");
     const order = text
       ? `lexical_rank desc, m.importance desc, m.updated_at desc`
       : `m.importance desc, m.updated_at desc`;
+    const limitParam = `$${params.length + 1}`;
+    const offsetParam = `$${params.length + 2}`;
     const rows = await this.db.rows<Row>(
       `with q as (select websearch_to_tsquery('english', $2) as tsq)
        select m.*, ${SHARED_COLUMNS},
@@ -243,7 +251,7 @@ export class MemoryService {
          from memories m cross join q
         where ${where}
         order by ${order}
-        limit $7 offset $8`,
+        limit ${limitParam} offset ${offsetParam}`,
       [...params, limit, offset],
     );
     const totalRow = await this.db.one<Row>(
