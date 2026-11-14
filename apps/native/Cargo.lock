@@ -467,10 +467,12 @@ dependencies = [
 name = "autopilot-shared"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "libc",
  "pulldown-cmark",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "unicode-segmentation",
  "ureq",
 ]

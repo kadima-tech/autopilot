@@ -8,6 +8,7 @@
 use crate::chat::{ChatSurface, ChatView};
 use crate::de;
 use crate::routing;
+use crate::runtime_identity::RuntimeApprovalState;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -594,11 +595,50 @@ pub struct Runtime {
     /// Free-form in the contract (adapters, models, harnesses, sandbox).
     #[serde(deserialize_with = "de::object")]
     pub capabilities: Map<String, Value>,
+    /// Derived from the presented public key; `None` until one is presented.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub fingerprint: Option<String>,
+    /// `pending`, `approved`, `rejected` or `removed`.
+    #[serde(deserialize_with = "de::string")]
+    pub approval_state: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub approved_by: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub approved_at: Option<String>,
+    /// Set when a known id returned with a different public key.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub key_changed_at: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub rejected_at: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub removed_at: Option<String>,
 }
 
 impl Runtime {
     pub fn is_online(&self) -> bool {
         self.status == "online"
+    }
+
+    /// The display name, falling back to the id when a worker sent none.
+    pub fn name_or_id(&self) -> &str {
+        if self.name.is_empty() {
+            &self.id
+        } else {
+            &self.name
+        }
+    }
+
+    /// The approval state, defaulting to pending for an older control plane.
+    pub fn approval(&self) -> RuntimeApprovalState {
+        RuntimeApprovalState::parse(&self.approval_state).unwrap_or_default()
+    }
+
+    pub fn is_pending(&self) -> bool {
+        self.approval().needs_decision()
+    }
+
+    pub fn key_changed(&self) -> bool {
+        self.key_changed_at.is_some()
     }
 
     /// `capabilities.adapters`: the harness adapters this machine can run.
@@ -1177,6 +1217,31 @@ impl ApiClient {
         }
         self.get_json::<Body>("/api/runtimes")
             .map(|body| body.runtimes)
+    }
+
+    /// Approve this runtime's key and, when it is still connected, admit it to
+    /// lease dispatch. The server records who and when.
+    pub fn approve_runtime(&self, id: &str) -> ApiResult<()> {
+        self.runtime_action(id, "approve")
+    }
+
+    /// Refuse this runtime's key; the server disconnects it.
+    pub fn reject_runtime(&self, id: &str) -> ApiResult<()> {
+        self.runtime_action(id, "reject")
+    }
+
+    /// Remove an approved runtime; it must be approved again to return.
+    pub fn remove_runtime(&self, id: &str) -> ApiResult<()> {
+        self.runtime_action(id, "remove")
+    }
+
+    fn runtime_action(&self, id: &str, action: &str) -> ApiResult<()> {
+        self.send_json(
+            "POST",
+            &format!("/api/runtimes/{}/{action}", encode(id)),
+            serde_json::json!({}),
+        )
+        .map(|_| ())
     }
 
     pub fn harnesses(&self) -> ApiResult<Vec<Harness>> {

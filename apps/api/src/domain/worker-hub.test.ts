@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import { WebSocket } from "ws";
-import type { ControlToWorker } from "@autopilot/contracts";
+import { runtimeFingerprint, type ControlToWorker } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { openMemoryDb } from "../db/testing";
 import { CommandService } from "./commands";
@@ -15,13 +16,40 @@ import { WorkerHub } from "./worker-hub";
 
 type LeaseMessage = Extract<ControlToWorker, { type: "lease" }>;
 
+interface TestIdentity {
+  publicKey: string;
+  fingerprint: string;
+}
+
 interface Fixture {
   db: Db;
   hub: WorkerHub;
   planning: PlanningService;
   design: DesignAgentService;
   completed: Array<{ runId: string; status: string }>;
-  connect(runtimeId: string, options?: { protocol?: 1 | 2; maxConcurrent?: number }): Promise<FakeWorker>;
+  connect(runtimeId: string, options?: ConnectOptions): Promise<FakeWorker>;
+  open(): Promise<{ ws: WebSocket; worker: FakeWorker }>;
+  hello(ws: WebSocket, runtimeId: string, options?: ConnectOptions, token?: string): FakeWorker;
+}
+
+interface ConnectOptions {
+  protocol?: 1 | 2;
+  maxConcurrent?: number;
+  /** A known row's state before this hello; defaults to an approved device. */
+  approvalState?: "approved" | "pending" | "removed" | "rejected";
+  /** Omit to simulate a row that predates per-device keys. */
+  publicKey?: string | null;
+  fingerprint?: string | null;
+  legacyUnclaimed?: boolean;
+  /** Do not pre-insert a runtime row (a genuinely unknown device). */
+  unknown?: boolean;
+}
+
+function newIdentity(): TestIdentity {
+  const { publicKey } = generateKeyPairSync("x25519");
+  const spki = publicKey.export({ type: "spki", format: "der" });
+  const wire = `x25519:${spki.subarray(spki.length - 32).toString("base64url")}`;
+  return { publicKey: wire, fingerprint: runtimeFingerprint(wire)! };
 }
 
 class FakeWorker {
@@ -29,7 +57,11 @@ class FakeWorker {
   private waiters: Array<() => void> = [];
   helloOk: Extract<ControlToWorker, { type: "hello.ok" }> | null = null;
 
-  constructor(readonly ws: WebSocket, readonly protocol: 1 | 2 = 1) {
+  constructor(
+    readonly ws: WebSocket,
+    readonly protocol: 1 | 2 = 1,
+    readonly identity: TestIdentity | null = null,
+  ) {
     ws.on("message", (raw) => {
       this.received.push(JSON.parse(String(raw)) as ControlToWorker);
       for (const wake of this.waiters.splice(0)) wake();
@@ -118,27 +150,37 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }): Promise
     planning,
     design,
     completed,
-    async connect(runtimeId: string, options: { protocol?: 1 | 2; maxConcurrent?: number } = {}) {
-      const protocol = options.protocol ?? 1;
-      await db.rows(
-        `insert into runtimes (id, name, token) values ($1, $1, 'secret') on conflict (id) do nothing`,
-        [runtimeId],
-      );
+    async open() {
       const ws = new WebSocket(`ws://127.0.0.1:${port}/api/worker`);
       sockets.push(ws);
       await new Promise<void>((resolve, reject) => {
         ws.once("open", () => resolve());
         ws.once("error", reject);
       });
-      const worker = new FakeWorker(ws, protocol);
+      return { ws, worker: new FakeWorker(ws) };
+    },
+    hello(ws: WebSocket, runtimeId: string, options: ConnectOptions = {}, token = "secret") {
+      const protocol = options.protocol ?? 1;
+      const identity =
+        options.publicKey === null
+          ? null
+          : {
+              publicKey: options.publicKey ?? newIdentity().publicKey,
+              fingerprint: options.fingerprint ?? "",
+            };
+      if (identity && !identity.fingerprint) {
+        identity.fingerprint = runtimeFingerprint(identity.publicKey)!;
+      }
+      const worker = new FakeWorker(ws, protocol, identity);
       worker.send({
         type: "hello",
         runtimeId,
-        token: "secret",
+        token,
         name: runtimeId,
         host: "test-host",
         os: "linux",
         arch: "x64",
+        ...(identity ? { publicKey: identity.publicKey, fingerprint: identity.fingerprint } : {}),
         capabilities: {
           adapters: ["scripted", "codex", "claude"],
           models: [],
@@ -147,6 +189,37 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }): Promise
           ...(protocol === 2 ? { protocol: 2 } : {}),
         },
       });
+      return worker;
+    },
+    async connect(runtimeId: string, options: ConnectOptions = {}) {
+      const protocol = options.protocol ?? 1;
+      const identity = newIdentity();
+      const publicKey = options.publicKey === undefined ? identity.publicKey : options.publicKey;
+      const fingerprint =
+        options.fingerprint === undefined
+          ? publicKey === null
+            ? null
+            : runtimeFingerprint(publicKey)
+          : options.fingerprint;
+      if (!options.unknown) {
+        await db.rows(
+          `insert into runtimes
+             (id, name, token, public_key, fingerprint, approval_state, legacy_unclaimed)
+           values ($1, $1, 'secret', $2, $3, $4, $5) on conflict (id) do nothing`,
+          [
+            runtimeId,
+            publicKey,
+            fingerprint,
+            options.approvalState ?? "approved",
+            options.legacyUnclaimed ?? false,
+          ],
+        );
+      }
+      const { ws, worker: opened } = await (this as Fixture).open();
+      const worker = (this as Fixture).hello(ws, runtimeId, { ...options, protocol, publicKey, fingerprint });
+      // The raw socket already has a listener; hand the same message stream to
+      // the identity-aware wrapper without creating a second socket.
+      worker.received.push(...opened.received.splice(0));
       worker.helloOk = await worker.next(isHelloOk);
       return worker;
     },
@@ -608,4 +681,219 @@ test("a full PM queue does not hold back a workstream run (the old dispatcher se
     await completeLease(worker, lease);
   }
   assert.ok(seen.includes(run.runId), `the workstream run is one of the first two grants (got ${seen.join(", ")})`);
+});
+
+/* ------------------------------------------------------------------ */
+/* Per-device identity and approval                                    */
+/* ------------------------------------------------------------------ */
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function captureConsole(t: { after: (fn: () => void) => void }): string[] {
+  const lines: string[] = [];
+  const original = { log: console.log, warn: console.warn };
+  console.log = (...args: unknown[]) => lines.push(args.map(String).join(" "));
+  console.warn = (...args: unknown[]) => lines.push(args.map(String).join(" "));
+  t.after(() => {
+    console.log = original.log;
+    console.warn = original.warn;
+  });
+  return lines;
+}
+
+async function runtimeRow(db: Db, id: string) {
+  return db.one<{
+    approval_state: string;
+    public_key: string | null;
+    fingerprint: string | null;
+    approved_by: string | null;
+    approved_at: Date | null;
+    key_changed_at: Date | null;
+    legacy_unclaimed: boolean;
+  }>(`select approval_state, public_key, fingerprint, approved_by, approved_at, key_changed_at, legacy_unclaimed from runtimes where id = $1`, [id]);
+}
+
+test("an unknown runtime with only the shared worker token stays connected but pending", async (t) => {
+  const f = await fixture(t);
+  f.hub.configureAccess({ apiToken: "api-token-for-tests", workerToken: "secret" }, null);
+  const logs = captureConsole(t);
+  const worker = await f.connect("rt_pending", { unknown: true });
+  assert.equal(worker.helloOk?.approval?.state, "pending");
+  assert.equal(worker.helloOk?.approval?.keyChanged, false);
+  const pending = await runtimeRow(f.db, "rt_pending");
+  assert.equal(pending?.approval_state, "pending");
+  assert.ok(pending?.fingerprint?.startsWith("rtfp-"));
+  assert.ok(logs.some((line) => /pending approval/.test(line) && line.includes("rt_pending")));
+
+  await queueRun(f.db, "run_pending");
+  f.hub.wake();
+  await sleep(300);
+  assert.equal(worker.leases().length, 0, "a pending runtime receives no leases");
+  assert.equal(await runStatus(f.db, "run_pending"), "queued");
+
+  const { approveRuntime } = await import("./runtime-identity");
+  assert.ok(await approveRuntime(f.db, "rt_pending", "test-user"));
+  f.hub.runtimeApproved("rt_pending");
+  f.hub.wake();
+  const lease = await worker.next(isLease);
+  assert.equal(lease.runId, "run_pending");
+});
+
+test("a known id with a different key returns to pending and never inherits approval", async (t) => {
+  const f = await fixture(t);
+  const first = await f.connect("rt_changed");
+  assert.equal(first.helloOk?.approval?.state, "approved");
+  first.ws.close();
+
+  const newKey = newIdentity();
+  const second = await f.connect("rt_changed", { publicKey: newKey.publicKey, fingerprint: newKey.fingerprint });
+  assert.equal(second.helloOk?.approval?.state, "pending");
+  assert.equal(second.helloOk?.approval?.keyChanged, true);
+  const changed = await runtimeRow(f.db, "rt_changed");
+  assert.equal(changed?.approval_state, "pending");
+  assert.equal(changed?.fingerprint, newKey.fingerprint);
+  assert.ok(changed?.key_changed_at, "the key-changed notice has a timestamp");
+  assert.equal(changed?.approved_by, null);
+  assert.equal(changed?.approved_at, null);
+
+  await queueRun(f.db, "run_changed");
+  f.hub.wake();
+  await sleep(300);
+  assert.equal(second.leases().length, 0);
+  assert.equal(await runStatus(f.db, "run_changed"), "queued");
+});
+
+test("an existing pre-key runtime is grandfathered once onto its first key", async (t) => {
+  const f = await fixture(t);
+  const logs = captureConsole(t);
+  const identity = newIdentity();
+  await f.db.rows(
+    `insert into runtimes (id, name, token, approval_state, legacy_unclaimed)
+     values ('rt_legacy', 'rt_legacy', 'secret', 'approved', true)`,
+  );
+  const worker = await f.connect("rt_legacy", {
+    approvalState: "approved",
+    legacyUnclaimed: true,
+    publicKey: identity.publicKey,
+    fingerprint: identity.fingerprint,
+  });
+  assert.equal(worker.helloOk?.approval?.state, "approved");
+  const row = await runtimeRow(f.db, "rt_legacy");
+  assert.equal(row?.approval_state, "approved");
+  assert.equal(row?.approved_by, "grandfathered");
+  assert.equal(row?.fingerprint, identity.fingerprint);
+  assert.equal(row?.legacy_unclaimed, false);
+  assert.ok(logs.some((line) => /grandfathering/.test(line)));
+
+  await queueRun(f.db, "run_legacy");
+  f.hub.wake();
+  const lease = await worker.next(isLease);
+  assert.equal(lease.runId, "run_legacy");
+});
+
+test("rejecting a runtime disconnects it and refuses its key on reconnect", async (t) => {
+  const f = await fixture(t);
+  const { rejectRuntime } = await import("./runtime-identity");
+  const worker = await f.connect("rt_reject");
+  assert.ok(worker.identity);
+  assert.ok(await rejectRuntime(f.db, "rt_reject", "test-user"));
+  f.hub.disconnectRuntime("rt_reject", 4003, "runtime rejected");
+  await until(async () => (await runtimeRow(f.db, "rt_reject"))?.approval_state === "rejected");
+
+  const { ws, worker: observed } = await f.open();
+  observed.received.length = 0;
+  const reconnected = f.hello(ws, "rt_reject", {
+    publicKey: worker.identity!.publicKey,
+    fingerprint: worker.identity!.fingerprint,
+  });
+  const error = await reconnected.next(isError);
+  assert.match(error.message, /rejected/);
+  await until(async () => ws.readyState === WebSocket.CLOSED);
+});
+
+test("removing an approved runtime disconnects it and it returns pending until approved again", async (t) => {
+  const f = await fixture(t);
+  const { approveRuntime, removeRuntime } = await import("./runtime-identity");
+  const worker = await f.connect("rt_remove");
+  assert.ok(worker.identity);
+  assert.ok(await removeRuntime(f.db, "rt_remove"));
+  f.hub.disconnectRuntime("rt_remove", 4004, "runtime removed");
+  await until(async () => (await runtimeRow(f.db, "rt_remove"))?.approval_state === "removed");
+
+  const { ws } = await f.open();
+  const reconnected = f.hello(ws, "rt_remove", {
+    publicKey: worker.identity!.publicKey,
+    fingerprint: worker.identity!.fingerprint,
+  });
+  const hello = await reconnected.next(isHelloOk);
+  assert.equal(hello.approval?.state, "pending");
+
+  await queueRun(f.db, "run_removed");
+  f.hub.wake();
+  await sleep(300);
+  assert.equal(reconnected.leases().length, 0);
+
+  assert.ok(await approveRuntime(f.db, "rt_remove", "test-user"));
+  f.hub.runtimeApproved("rt_remove");
+  f.hub.wake();
+  const lease = await reconnected.next(isLease);
+  assert.equal(lease.runId, "run_removed");
+});
+
+test("a hello whose fingerprint disagrees with its public key is refused before any row is written", async (t) => {
+  const f = await fixture(t);
+  f.hub.configureAccess({ apiToken: "api-token-for-tests", workerToken: "secret" }, null);
+  const { ws } = await f.open();
+  const identity = newIdentity();
+  const worker = f.hello(ws, "rt_bad_fingerprint", {
+    publicKey: identity.publicKey,
+    fingerprint: "rtfp-0000-0000-0000-0000-0000",
+  });
+  const error = await worker.next(isError);
+  assert.match(error.message, /fingerprint/);
+  await until(async () => ws.readyState === WebSocket.CLOSED);
+  assert.equal(await runtimeRow(f.db, "rt_bad_fingerprint"), null);
+});
+
+test("the private key never appears in a request, log, error or database row", async (t) => {
+  const f = await fixture(t);
+  f.hub.configureAccess({ apiToken: "api-token-for-tests", workerToken: "secret" }, null);
+  const logs = captureConsole(t);
+  const { publicKey, privateKey } = generateKeyPairSync("x25519");
+  const spki = publicKey.export({ type: "spki", format: "der" });
+  const key = `x25519:${spki.subarray(spki.length - 32).toString("base64url")}`;
+  const fingerprint = runtimeFingerprint(key)!;
+  const privateKeyPem = privateKey.export({ type: "pkcs8", format: "der" }).toString("base64");
+
+  const { ws } = await f.open();
+  const requests: string[] = [];
+  const send = ws.send.bind(ws);
+  ws.send = ((data: string | Buffer, ...args: unknown[]) => {
+    requests.push(String(data));
+    return (send as (...inner: unknown[]) => void)(data, ...args);
+  }) as typeof ws.send;
+
+  const worker = f.hello(ws, "rt_secret", { publicKey: key, fingerprint });
+  const hello = await worker.next(isHelloOk);
+  assert.equal(hello.approval?.state, "pending");
+
+  await queueRun(f.db, "run_secret");
+  f.hub.wake();
+  await sleep(250);
+  // An error path too: a mismatched fingerprint must not echo key material.
+  f.hello(ws, "rt_secret", { publicKey: key, fingerprint: "rtfp-0000-0000-0000-0000-0000" });
+  await worker.next(isError);
+
+  const rows = await f.db.rows(`select * from runtimes`);
+  const everyRow = JSON.stringify(rows);
+  const everyRequest = requests.join("\n");
+  const everyMessage = JSON.stringify(worker.received);
+  assert.ok(!everyRequest.includes(privateKeyPem), "the private key is not in any websocket request");
+  assert.ok(!everyRow.includes(privateKeyPem), "the private key is not in any database row");
+  assert.ok(!everyMessage.includes(privateKeyPem), "the private key is not in any response or error");
+  assert.ok(!logs.join("\n").includes(privateKeyPem), "the private key is not in any API log");
+  assert.ok(everyRow.includes(key), "the public key is what the row stores");
+  assert.ok(everyRow.includes(fingerprint));
 });

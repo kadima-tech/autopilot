@@ -13,14 +13,16 @@ pub enum Screen {
     Planning,
     Projects,
     Design,
+    Runtimes,
 }
 
 impl Screen {
-    pub const ALL: [Screen; 4] = [
+    pub const ALL: [Screen; 5] = [
         Screen::Engineering,
         Screen::Planning,
         Screen::Projects,
         Screen::Design,
+        Screen::Runtimes,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -29,6 +31,7 @@ impl Screen {
             Screen::Planning => "planning",
             Screen::Projects => "projects",
             Screen::Design => "design",
+            Screen::Runtimes => "runtimes",
         }
     }
 
@@ -38,6 +41,7 @@ impl Screen {
             "planning" | "board" => Some(Screen::Planning),
             "projects" => Some(Screen::Projects),
             "design" => Some(Screen::Design),
+            "runtimes" | "machines" => Some(Screen::Runtimes),
             _ => None,
         }
     }

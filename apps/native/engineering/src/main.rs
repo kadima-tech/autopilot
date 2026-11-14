@@ -1,5 +1,5 @@
-//! The Autopilot native app (GPUI): Engineering, Planning, Design and
-//! Projects in one window, against any Autopilot API. It is its own app and
+//! The Autopilot native app (GPUI): Engineering, Planning, Design, Projects
+//! and Runtimes in one window, against any Autopilot API. It is its own app and
 //! shares nothing with the Tauri shell; `pnpm native` starts the local stack
 //! and this binary together.
 //!
@@ -18,6 +18,7 @@ mod fork;
 mod palette;
 mod planning;
 mod projects;
+mod runtimes;
 mod screen;
 mod shell;
 mod usage;
@@ -42,7 +43,7 @@ use view::{
 gpui::actions!(app, [Quit, CloseWindow]);
 
 const USAGE: &str = "usage: autopilot-engineering [--api URL] [--web URL] \
-[--screen engineering|planning|design|projects] [--workstream ID] [--tab activity|changes] \
+[--screen engineering|planning|design|projects|runtimes] [--workstream ID] [--tab activity|changes] \
 [--state PATH] [--control] \
 [--capture PATH [--capture-delay-ms N] [--exit-after-capture]]";
 

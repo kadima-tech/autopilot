@@ -17,6 +17,7 @@ import type {
 import { WORKER_PROTOCOL_VERSION, readLeaseMessage } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { type AuthConfig, workerAuthorized } from "./auth";
+import { claimRuntimeIdentity } from "./runtime-identity";
 import { DesignTurnSource } from "./chat/sources/design";
 import { PlanningTurnSource } from "./chat/sources/planning";
 import { WORKSTREAM_LEASE_TTL_MS, WorkstreamTurnSource } from "./chat/sources/workstream";
@@ -120,6 +121,8 @@ interface SocketEntry {
   /** What the runtime advertised in `capabilities.workspaces`. */
   transports: WorkspaceTransport[];
   protocol: number;
+  /** Only an approved device key is admitted to lease dispatch. */
+  approved: boolean;
 }
 
 function advertisedTransports(capabilities: Record<string, unknown> | null | undefined): WorkspaceTransport[] {
@@ -447,14 +450,26 @@ export class WorkerHub {
             ws.close(4001, "unauthorized");
             return;
           }
-          if (!runtime) {
-            // Enrolled by the shared secret. The stored token is never accepted while auth is on.
-            await this.db.rows(
-              `insert into runtimes (id, name, host, os, arch, capabilities, status, token)
-               values ($1,$2,$3,$4,$5,'{}'::jsonb,'offline',$6) on conflict (id) do nothing`,
-              [msg.runtimeId, msg.name, msg.host, msg.os, msg.arch, randomUUID()],
-            );
-            console.log(`[api] enrolled runtime ${msg.runtimeId} (${msg.host})`);
+          const identity = await claimRuntimeIdentity(this.db, runtime, {
+            runtimeId: msg.runtimeId,
+            name: String(msg.name ?? msg.runtimeId),
+            host: String(msg.host ?? ""),
+            os: String(msg.os ?? ""),
+            arch: String(msg.arch ?? ""),
+            publicKey: msg.publicKey,
+            fingerprint: msg.fingerprint,
+          });
+          if (!identity.ok) {
+            // The shared token was valid, but this device has no acceptable
+            // identity: never enroll it, and never let a rejected key back in.
+            console.warn(`[api] refused runtime ${msg.runtimeId}: ${identity.reason}`);
+            this.send(ws, { type: "error", message: identity.reason });
+            ws.close(4003, "runtime not approved");
+            return;
+          }
+          if (identity.log) {
+            if (identity.state === "pending" || identity.keyChanged) console.warn(identity.log);
+            else console.log(identity.log);
           }
           runtimeId = msg.runtimeId;
           // A runtime restart loses its in-process catalog cache. Keep the
@@ -477,6 +492,7 @@ export class WorkerHub {
             mode: existing?.ws === ws ? existing.mode : this.workspaceProbe === null ? "shared" : null,
             transports: advertisedTransports(msg.capabilities as Record<string, unknown>),
             protocol,
+            approved: identity.approved,
           });
           if (protocol < WORKER_PROTOCOL_VERSION && existing?.protocol !== protocol) {
             console.log(`[api] runtime ${msg.runtimeId} speaks worker protocol v${protocol}; upgrade it before protocol v1 support is removed`);
@@ -487,10 +503,17 @@ export class WorkerHub {
             heartbeatMs: HEARTBEAT_MS,
             protocol: WORKER_PROTOCOL_VERSION,
             ...(this.workspaceProbe ? { workspaceProbe: this.workspaceProbe.path } : {}),
+            approval: {
+              state: identity.state,
+              fingerprint: identity.fingerprint,
+              keyChanged: identity.keyChanged,
+            },
           });
 
           let adopted = 0;
-          for (const source of this.sources) adopted += (await source.adopt?.(msg.runtimeId)) ?? 0;
+          if (identity.approved) {
+            for (const source of this.sources) adopted += (await source.adopt?.(msg.runtimeId)) ?? 0;
+          }
           if (adopted > 0) {
             console.warn(`[api] worker ${msg.runtimeId} re-adopted ${adopted} in-flight run(s)`);
           }
@@ -671,6 +694,28 @@ export class WorkerHub {
     ]);
   }
 
+  /** An operator approved this runtime; let its live socket take leases. */
+  runtimeApproved(runtimeId: string): void {
+    const entry = this.sockets.get(runtimeId);
+    if (entry) {
+      entry.approved = true;
+      this.wake();
+    }
+  }
+
+  /** An operator rejected or removed this runtime; disconnect it immediately. */
+  disconnectRuntime(runtimeId: string, code: number, reason: string): void {
+    const entry = this.sockets.get(runtimeId);
+    if (!entry) return;
+    entry.approved = false;
+    try {
+      entry.ws.close(code, reason);
+    } catch {
+      /* already closing */
+    }
+    this.wake();
+  }
+
   private async tick() {
     if (this.ticking) {
       this.schedule(10);
@@ -725,7 +770,10 @@ export class WorkerHub {
   private async dispatch(): Promise<boolean> {
     const open = [...this.sockets.values()].filter(
       (entry) =>
-        entry.ws.readyState === WebSocket.OPEN && (entry.mode === "shared" || entry.mode === "git") && entry.active < entry.max,
+        entry.approved &&
+        entry.ws.readyState === WebSocket.OPEN &&
+        (entry.mode === "shared" || entry.mode === "git") &&
+        entry.active < entry.max,
     );
     if (open.length === 0) return false;
 

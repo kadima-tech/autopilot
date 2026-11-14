@@ -19,6 +19,7 @@ import { ConfigurationScope, MAX_CONFIGURATION_VALUE } from "./configuration";
 import type { ChatSurface } from "./chat";
 import type { LeasePurpose } from "./worker-protocol";
 import type { LeaseChat, LeaseGit, WorkspaceTransport } from "./worker-protocol";
+import type { RuntimeApprovalState } from "./runtime-identity";
 
 export const Risk = z.enum(["low", "medium", "high", "critical"]);
 export type Risk = z.infer<typeof Risk>;
@@ -3354,6 +3355,15 @@ export interface RuntimeView {
   lastSeen: string | null;
   capabilities: Record<string, unknown>;
   activeRuns: number;
+  /** Derived from the presented public key; null until the runtime presents one. */
+  fingerprint: string | null;
+  approvalState: RuntimeApprovalState;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  /** Set when a known id returned with a different key; the approval does not carry over. */
+  keyChangedAt: string | null;
+  rejectedAt: string | null;
+  removedAt: string | null;
 }
 
 export interface Snapshot {
@@ -3401,6 +3411,14 @@ export type WorkerHello = {
   host: string;
   os: string;
   arch: string;
+  /**
+   * Canonical `x25519:` public key. Required by a control plane that speaks
+   * per-device approval; a worker older than this field is refused like any
+   * other machine that cannot prove its own identity.
+   */
+  publicKey?: string;
+  /** Fingerprint derived by `runtimeFingerprint`; the control plane re-derives it. */
+  fingerprint?: string;
   capabilities: {
     adapters: string[];
     models: string[];
@@ -3502,6 +3520,15 @@ export type ControlToWorker =
       protocol?: number;
       /** File the runtime reads and echoes back to prove it shares the control plane's data directory. */
       workspaceProbe?: string;
+      /**
+       * This runtime's approval state after the hello. Pending runtimes stay
+       * connected but receive no leases; the worker says so in its own log.
+       */
+      approval?: {
+        state: RuntimeApprovalState;
+        fingerprint: string | null;
+        keyChanged: boolean;
+      };
     }
   | {
       /**
@@ -3609,6 +3636,7 @@ export * from "./chat";
 export * from "./pm-reports";
 export * from "./visual-evidence";
 export * from "./worker-protocol";
+export * from "./runtime-identity";
 export * from "./tools";
 
 export * from "./supervisor";

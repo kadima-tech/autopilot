@@ -24,6 +24,7 @@ use crate::control;
 use crate::design::DesignScreen;
 use crate::planning::PlanningScreen;
 use crate::projects::ProjectsScreen;
+use crate::runtimes::RuntimesScreen;
 use crate::shell::Connection;
 use crate::usage::UsagePanel;
 use crate::widgets;
@@ -142,6 +143,7 @@ pub struct EngineeringView {
     planning: Option<Entity<PlanningScreen>>,
     design: Option<Entity<DesignScreen>>,
     portfolio: Option<Entity<ProjectsScreen>>,
+    runtimes_screen: Option<Entity<RuntimesScreen>>,
     /// What the state file said, for screens not opened yet.
     saved: ViewState,
     attention: attention::Tracker,
@@ -302,6 +304,7 @@ impl EngineeringView {
             planning: None,
             design: None,
             portfolio: None,
+            runtimes_screen: None,
             saved,
             attention: attention::Tracker::default(),
             overlays: search::Overlays::default(),
@@ -405,6 +408,11 @@ impl Render for EngineeringView {
                     (Screen::Planning, Some(planning), _, _) => planning.clone().into_any_element(),
                     (Screen::Design, _, Some(design), _) => design.clone().into_any_element(),
                     (Screen::Projects, _, _, Some(screen)) => screen.clone().into_any_element(),
+                    (Screen::Runtimes, _, _, _) => self
+                        .runtimes_screen
+                        .as_ref()
+                        .map(|screen| screen.clone().into_any_element())
+                        .unwrap_or_else(|| div().into_any_element()),
                     _ => div()
                         .flex_1()
                         .min_h_0()

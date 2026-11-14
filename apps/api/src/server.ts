@@ -185,7 +185,7 @@ async function main() {
   // With auth on, every legitimate browser client is same-origin; reflecting any origin would only widen exposure.
   await app.register(cors, { origin: auth.apiToken ? false : true, exposedHeaders: ["x-idempotency-key"] });
   registerAuth(app, auth);
-  registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, noteCaptures });
+  registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, noteCaptures, hub });
   registerMemoryRoutes(app, memory);
   registerPlanningRoutes(app, planning, chat);
   registerSupervisorRoutes(app, supervisor, chat);

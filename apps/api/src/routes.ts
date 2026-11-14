@@ -19,6 +19,8 @@ import { loadUsageReport } from "./domain/usage";
 import { getProjectNoteViewWithTransfers } from "./domain/note-transfer";
 import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
 import type { NoteCaptureService } from "./domain/note-capture";
+import type { WorkerHub } from "./domain/worker-hub";
+import { approveRuntime, rejectRuntime, removeRuntime } from "./domain/runtime-identity";
 import { GithubOAuthService, parseGithubOAuthSettings } from "./domain/github-oauth";
 import { integrationDriver } from "./domain/integration-providers";
 import { listProjectIntegrationViews } from "./domain/project-integrations";
@@ -48,6 +50,7 @@ interface Deps {
   changes: ChangeRequestSync;
   terminals: TerminalManager;
   noteCaptures: NoteCaptureService;
+  hub: WorkerHub;
 }
 
 function sseWrite(reply: FastifyReply, payload: string) {
@@ -55,7 +58,7 @@ function sseWrite(reply: FastifyReply, payload: string) {
 }
 
 export function registerRoutes(app: FastifyInstance, deps: Deps) {
-  const { db, store, commands, repos, updates, changes, terminals, noteCaptures } = deps;
+  const { db, store, commands, repos, updates, changes, terminals, noteCaptures, hub } = deps;
   registerRoutingRoutes(app, db);
   const githubOAuth = new GithubOAuthService(db);
 
@@ -456,6 +459,46 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.get("/api/import/conductor", async () => loadConductorImportStatus(db));
 
   app.get("/api/runtimes", async () => ({ runtimes: await listRuntimeViews(db) }));
+
+  /**
+   * Approve, reject or remove one runtime.
+   *
+   * Approval records the operator and time; rejection and removal disconnect
+   * the live socket so no further lease is handed to that device. The native
+   * app is the only surface for these decisions.
+   */
+  app.post(
+    "/api/runtimes/:id/approve",
+    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+      if (!(await approveRuntime(db, req.params.id, "local-user"))) {
+        return reply.code(404).send({ ok: false, error: "Unknown runtime" });
+      }
+      hub.runtimeApproved(req.params.id);
+      return { ok: true, runtimes: await listRuntimeViews(db) };
+    },
+  );
+
+  app.post(
+    "/api/runtimes/:id/reject",
+    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+      if (!(await rejectRuntime(db, req.params.id, "local-user"))) {
+        return reply.code(404).send({ ok: false, error: "Unknown runtime" });
+      }
+      hub.disconnectRuntime(req.params.id, 4003, "runtime rejected");
+      return { ok: true, runtimes: await listRuntimeViews(db) };
+    },
+  );
+
+  app.post(
+    "/api/runtimes/:id/remove",
+    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+      if (!(await removeRuntime(db, req.params.id))) {
+        return reply.code(404).send({ ok: false, error: "Unknown runtime" });
+      }
+      hub.disconnectRuntime(req.params.id, 4004, "runtime removed");
+      return { ok: true, runtimes: await listRuntimeViews(db) };
+    },
+  );
 
   // Harnesses are detected on each runtime and overlaid onto the platform's
   // catalogue, so "not installed" is a first-class state rather than a 404.
