@@ -17,11 +17,13 @@ import type {
   ProjectTaskSummary,
   ProjectTaskView,
   ProjectTaskWorkstreamView,
+  VisualEvidence,
   WorkstreamView,
 } from "@autopilot/contracts";
 import {
   PROJECT_TASK_STATUSES,
   parseImageOutputs,
+  parseVisualEvidence,
   projectTaskDelivery,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
@@ -49,6 +51,7 @@ function parseJson(value: unknown): any {
 interface RunResult {
   summary: string | null;
   images: ImageOutput[];
+  visualEvidence: VisualEvidence | null;
   diffstat: { files: number; additions: number; deletions: number } | null;
 }
 
@@ -68,7 +71,7 @@ function parseRunResult(payload: unknown): RunResult {
       diffstat = { files: stats.files, additions: stats.additions, deletions: stats.deletions };
     }
   }
-  return { summary: summary || null, images, diffstat };
+  return { summary: summary || null, images, visualEvidence: parseVisualEvidence(value.visualEvidence), diffstat };
 }
 
 /**
@@ -111,6 +114,7 @@ function mapWorkstream(ws: WorkstreamView, result?: RunResult): ProjectTaskWorks
     stats: ws.stats,
     resultSummary: result?.summary ?? (ws.latestRun?.status === "completed" ? ws.latestRun.summary : null),
     resultImages: result?.images ?? [],
+    resultVisualEvidence: result?.visualEvidence ?? null,
     resultDiffstat: result?.diffstat ?? null,
   };
 }

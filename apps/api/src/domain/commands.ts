@@ -12,6 +12,9 @@ import {
   MAX_PROJECT_NOTE_BODY,
   MAX_PROJECT_NOTE_TITLE,
   MAX_RUN_IMAGES,
+  MAX_CAPTURE_NOTE,
+  visualEvidenceFor,
+  type VisualEvidence,
   AUTO_APPROVE_TOOLS_KEY,
   DEFAULT_TOOL_APPROVAL_RULES,
   PlanningSettingsSchema,
@@ -51,6 +54,7 @@ import {
 import {
   attachmentRefs,
   insertAttachments,
+  attachmentDigest,
   linkAttachments,
   prepareAttachments,
   type PreparedAttachment,
@@ -961,6 +965,23 @@ export class CommandService {
     const attachment = prepared[0];
     if (!attachment) return { ok: false, error: "No image data was provided" };
 
+    // The same bytes published twice in one run are one screenshot: return the
+    // first copy rather than attaching a duplicate to the report and task.
+    const duplicate = await this.db.one<Row>(
+      `select id from attachments where run_id = $1 and sha256 = $2 order by created_at asc limit 1`,
+      [run.id, attachmentDigest(attachment.data)],
+    );
+    if (duplicate) {
+      return {
+        ok: true,
+        result: {
+          duplicate: true,
+          url: `/api/attachments/${encodeURIComponent(String(duplicate.id))}`,
+          message: "This image was already published in this run; it was not attached again.",
+        },
+      };
+    }
+
     const caption = String(input.caption ?? "").trim().slice(0, 300);
     const image: ImageOutput = {
       id: attachment.id,
@@ -997,6 +1018,35 @@ export class CommandService {
         url: `/api/attachments/${encodeURIComponent(image.id)}`,
         message: "Image published. It appears in the run activity and on the completed task.",
       },
+    };
+  }
+
+  /**
+   * Record that the agent could not capture a screenshot of its change.
+   *
+   * This is the honest-failure half of `autopilot image`: when there is no
+   * runnable app, no display, or the capture failed, the agent says so and
+   * completion reports the missing visual evidence with that reason instead of
+   * a placeholder image or silence. It never blocks the run from completing.
+   */
+  async reportImageUnavailable(input: { token?: string; reason?: string }): Promise<CommandResult> {
+    const access = await this.activeRunForToken(input.token, "The run has already finished; it cannot report a missing screenshot");
+    if (!access.ok) return access;
+    const { lease, run, ws } = access;
+    const denied = await this.verifyRunToolAccess(lease, "image.add", String(ws.project_id));
+    if (denied) return denied;
+
+    const reason = String(input.reason ?? "").trim().slice(0, MAX_CAPTURE_NOTE);
+    if (!reason) return { ok: false, error: "Say why the screenshot could not be captured (--reason)" };
+
+    await this.store.append(
+      run.workstream_id,
+      [{ type: "agent.image.missing", payload: { runId: run.id, reason } }],
+      "worker",
+    );
+    return {
+      ok: true,
+      result: { message: "Recorded. The completion report will say the visual evidence is missing and why." },
     };
   }
 
@@ -5211,6 +5261,8 @@ export class CommandService {
     let integrated = false;
     let integrationError: string | null = null;
     let diffstat: { files: number; additions: number; deletions: number } | undefined;
+    // The run's changed paths; null when there is no repository diff to judge.
+    let changedPaths: string[] | null = null;
     let finalStatus: "completed" | "failed" | "cancelled" = status;
 
     // A conflict-fix run is only successful if the branch is actually mergeable
@@ -5246,6 +5298,7 @@ export class CommandService {
         try {
           const diff = await this.repos.diff(repoPath, run.base_sha ?? ws.base_branch, run.branch);
           diffstat = { files: diff.files, additions: diff.additions, deletions: diff.deletions };
+          changedPaths = await this.repos.diffNames(repoPath, run.base_sha ?? ws.base_branch, run.branch);
         } catch {
           /* diff is advisory */
         }
@@ -5286,13 +5339,17 @@ export class CommandService {
         order by seq asc`,
       [runId],
     );
-    const images = imagesFromEvents(
+    const published = imagesFromEvents(
       imageRows.map((row) => ({ type: String(row.type ?? ""), payload: row.payload })),
     );
+    const { images, visualEvidence } = await this.completionVisuals(runId, published, changedPaths);
 
     const events: EventInput[] = [];
     if (finalStatus === "completed") {
-      events.push({ type: "run.completed", payload: { runId, summary: summary ?? "", diffstat, images } });
+      events.push({
+        type: "run.completed",
+        payload: { runId, summary: summary ?? "", diffstat, images, ...(visualEvidence ? { visualEvidence } : {}) },
+      });
     } else if (finalStatus === "failed") {
       events.push({ type: "run.failed", payload: { runId, error: error ?? integrationError ?? "Unknown failure" } });
     } else {
@@ -5342,6 +5399,34 @@ export class CommandService {
     // Messages sent while the agent was working become the next turn, so a
     // steering comment is never silently dropped.
     await this.applyQueuedMessages(run);
+  }
+
+  /**
+   * The screenshots a completed run attaches, and its visual-evidence record.
+   *
+   * A run without a repository diff (scratch, research, or a diff that could
+   * not be read) keeps whatever it published and records no decision: there is
+   * nothing to judge. A run that changed nothing attaches nothing.
+   */
+  private async completionVisuals(
+    runId: string,
+    published: ImageOutput[],
+    changedPaths: string[] | null,
+  ): Promise<{ images: ImageOutput[]; visualEvidence: VisualEvidence | null }> {
+    if (changedPaths === null) return { images: published, visualEvidence: null };
+    const images = changedPaths.length === 0 ? [] : published;
+    const missing = await this.db.one<Row>(
+      `select payload from events where run_id = $1 and type = 'agent.image.missing'
+        order by seq desc limit 1`,
+      [runId],
+    );
+    const payload = typeof missing?.payload === "string" ? JSON.parse(missing.payload) : missing?.payload;
+    const visualEvidence = visualEvidenceFor({
+      changedPaths,
+      images: images.length,
+      captureNote: typeof payload?.reason === "string" ? payload.reason : "",
+    });
+    return { images, visualEvidence };
   }
 
   /** Start a follow-up turn for messages recorded after the run began. */

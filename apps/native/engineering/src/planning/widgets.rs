@@ -2,6 +2,7 @@
 //! sessions, breakout cards and focus links, over the shared chat registry.
 
 use crate::cards::{self, card, decide, hint, row, title};
+use autopilot_chat::widgets::images::gallery;
 use autopilot_chat::widgets::{detail, tone_line};
 use autopilot_chat::{ChatWidget, WidgetCx, WidgetRegistry};
 use autopilot_shared::chat::ChatEntry;
@@ -409,7 +410,13 @@ impl ChatWidget for Report {
         "pm.report"
     }
 
-    fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
+    fn render(
+        &self,
+        entry: &ChatEntry,
+        ctx: &WidgetCx,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
         let data = entry.widget_data();
         let report = pm_report(&data.data);
         let project_id = data.text("supervisorProjectId");
@@ -439,6 +446,19 @@ impl ChatWidget for Report {
             .child(title(report.happened.clone()))
             .when(!report.means.is_empty(), |el| {
                 el.child(cards::dim(report.means.clone()))
+            })
+            // The run's screenshots, at the transcript's full gallery size;
+            // each opens the chat's viewer.
+            .when(!report.visuals.images.is_empty(), |el| {
+                el.child(gallery(&entry.key, &report.visuals.images, false, ctx, cx))
+            })
+            .when_some(report.visuals.evidence.clone(), |el, evidence| {
+                // A block, not a `tone_line` row: the sentence must wrap.
+                el.child(
+                    div()
+                        .text_color(color(theme().tone(evidence.tone())))
+                        .child(evidence.text),
+                )
             })
             .when(!report.user_action.is_empty(), |el| {
                 el.child(title(report.user_action.clone()))

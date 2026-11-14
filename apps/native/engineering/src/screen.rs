@@ -13,6 +13,8 @@ pub enum ScreenEvent {
     PickProject(String),
     /// Reuse Planning's existing board for a portfolio drill-down.
     OpenBoard(String),
+    /// Show the Head of Product (Planning, all projects).
+    OpenSupervisor,
     /// Open the originating PM, including when its project is already selected.
     OpenPm {
         project: String,

@@ -94,7 +94,13 @@ If the task changes a user interface, capture a screenshot and publish it so the
 
     autopilot image add /absolute/path/to/screenshot.png --caption "What this shows"
 
-Publish one image per state worth reviewing (before/after, desktop/mobile). It appears in the run activity and on the completed task.`;
+Publish one image per state worth reviewing (before/after, desktop/mobile). It appears in the run activity and on the completed task.
+
+A change to anything the user can see (UI, layout, rendering, styles, the desktop or native surface) is expected to end with at least one screenshot captured from the running app after your change. If you cannot capture one (no runnable app, no display, the capture failed), do not attach a placeholder, an old image or an unrelated one; say why instead:
+
+    autopilot image unavailable --reason "Why no screenshot could be captured"
+
+The completion report then states that the visual evidence is missing. Documentation, tests and backend-only changes need no screenshot. A screenshot is evidence of the result, not a substitute for tests.`;
 
 /** The `autopilot pr open` hand-off, advertised in the task prompt when the repository has a review remote. */
 export const PULL_REQUEST_TOOL_PROMPT = `## Open the pull request

@@ -64,7 +64,6 @@ impl<T> Default for Loaded<T> {
 pub struct PlanningScreen {
     supervisor: Entity<supervisor::SupervisorScreen>,
     supervisor_open: bool,
-    pm_group_open: bool,
     client: ApiClient,
     links: LinkHandler,
     registry: Rc<WidgetRegistry>,
@@ -163,7 +162,6 @@ impl PlanningScreen {
         Self {
             supervisor,
             supervisor_open: true,
-            pm_group_open: true,
             client,
             links,
             registry: widgets::registry(),
@@ -597,75 +595,8 @@ impl Render for PlanningScreen {
                 })
                 .into_any_element()
         };
-        let rows = self
-            .projects
-            .iter()
-            .map(|(_, name)| crate::shell::sidebar::Row {
-                title: name.clone().into(),
-                sub: "Project manager".into(),
-                dot: None,
-            })
-            .collect();
-        let ids: Vec<String> = self.projects.iter().map(|(id, _)| id.clone()).collect();
-        let owner = cx.entity().downgrade();
-        let toggle = owner.clone();
-        let managers = crate::shell::sidebar::RowGroup {
-            key: "supervisor-project-managers".into(),
-            label: "Project managers".into(),
-            rows: Rc::new(rows),
-            open: self.pm_group_open,
-            first: true,
-            attention: false,
-            selected: (!self.supervisor_open)
-                .then(|| {
-                    self.projects
-                        .iter()
-                        .position(|(id, _)| Some(id) == self.project.as_ref())
-                })
-                .flatten(),
-            empty: "No projects yet".into(),
-        }
-        .render(
-            move |open, _, cx| {
-                let _ = toggle.update(cx, |this, cx| {
-                    this.pm_group_open = open;
-                    cx.notify();
-                });
-            },
-            move |ix, _, cx| {
-                if let Some(id) = ids.get(ix) {
-                    let _ = owner.update(cx, |this, cx| {
-                        this.supervisor_open = false;
-                        this.tab = PlanningTab::Conversation;
-                        if this.project.as_ref() == Some(id) {
-                            this.sync_transcript(cx);
-                            cx.notify();
-                        } else {
-                            cx.emit(ScreenEvent::PickProject(id.clone()));
-                        }
-                    });
-                }
-            },
-        );
-        let head = div()
-            .p(px(12.))
-            .child(
-                autopilot_ui::Button::new("head-of-product", "Head of Product · All projects")
-                    .when(self.supervisor_open, |button| button.primary())
-                    .full_width()
-                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                        this.supervisor_open = true;
-                        cx.notify();
-                    })),
-            )
-            .into_any_element();
-        let sidebar = screen::list_column(head, vec![managers]);
-        div()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .flex()
-            .child(sidebar)
-            .child(body)
+        // The Head of Product and project-manager list lives on the Projects
+        // screen; here the All Work tab is the Head of Product.
+        div().flex_1().min_h_0().min_w_0().flex().child(body)
     }
 }

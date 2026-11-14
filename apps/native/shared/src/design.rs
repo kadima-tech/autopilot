@@ -11,7 +11,9 @@ use crate::chat::{
     WidgetKind,
 };
 use crate::de;
+use crate::images::AttachmentRef;
 use crate::present::{plural, Tone};
+use crate::visual_evidence::{self, RunVisuals, VisualEvidenceView};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -158,6 +160,12 @@ pub struct TaskWorkstream {
     pub title: String,
     #[serde(deserialize_with = "de::string")]
     pub status: String,
+    /// Screenshots the last completed run attached.
+    #[serde(deserialize_with = "visual_evidence::de_image_outputs")]
+    pub result_images: Vec<AttachmentRef>,
+    /// That run's visual-evidence decision, when it recorded one.
+    #[serde(deserialize_with = "visual_evidence::de_visual_evidence")]
+    pub result_visual_evidence: Option<VisualEvidenceView>,
 }
 
 /// The planning board's columns, as the web's `COLUMNS` names them.
@@ -236,6 +244,20 @@ pub fn board_columns<'a>(
 }
 
 impl ProjectTask {
+    /// The newest workstream result with something to look at: its
+    /// screenshots, or a warning that a visual change came without one.
+    /// Workstreams arrive newest first.
+    pub fn result_visuals(&self) -> RunVisuals {
+        self.workstreams
+            .iter()
+            .map(|ws| RunVisuals {
+                images: ws.result_images.clone(),
+                evidence: ws.result_visual_evidence.clone(),
+            })
+            .find(|visuals| !visuals.is_quiet())
+            .unwrap_or_default()
+    }
+
     /// The row title: the ticket title without its `Design:` prefix.
     pub fn design_title(&self) -> &str {
         self.title
@@ -1722,6 +1744,48 @@ mod tests {
         assert_eq!(ids(3), ["r"]);
         assert!(ids(1).is_empty());
         assert_eq!(columns.iter().map(|(_, t)| t.len()).sum::<usize>(), 4);
+    }
+
+    #[test]
+    fn a_task_shows_the_newest_run_screenshots_or_its_missing_evidence() {
+        let shot = |id: &str| json!({ "id": id, "name": "s.png", "mimeType": "image/png", "size": 1, "caption": "" });
+        let task: ProjectTask = serde_json::from_value(json!({
+            "id": "t", "kind": "feature",
+            "workstreams": [
+                { "id": "w3", "status": "done", "resultImages": [],
+                  "resultVisualEvidence": { "status": "not_visual", "text": "Not a visual change." } },
+                { "id": "w2", "status": "done", "resultImages": [shot("a"), { "id": "" }],
+                  "resultVisualEvidence": { "status": "attached", "text": "Visual change." } },
+                { "id": "w1", "status": "done", "resultImages": [shot("old")] }
+            ]
+        }))
+        .unwrap();
+        let visuals = task.result_visuals();
+        assert_eq!(
+            visuals
+                .images
+                .iter()
+                .map(|i| i.id.as_str())
+                .collect::<Vec<_>>(),
+            ["a"]
+        );
+        assert_eq!(visuals.evidence.unwrap().status, "attached");
+
+        let missing: ProjectTask = serde_json::from_value(json!({
+            "id": "t", "kind": "feature",
+            "workstreams": [{ "id": "w1", "status": "done", "resultImages": "junk",
+              "resultVisualEvidence": { "status": "missing", "text": "Visual evidence missing." } }]
+        }))
+        .unwrap();
+        let visuals = missing.result_visuals();
+        assert!(visuals.images.is_empty());
+        assert!(visuals.evidence.unwrap().missing());
+
+        let legacy: ProjectTask = serde_json::from_value(
+            json!({ "id": "t", "workstreams": [{ "id": "w1", "status": "done" }] }),
+        )
+        .unwrap();
+        assert!(legacy.result_visuals().is_quiet());
     }
 
     #[test]

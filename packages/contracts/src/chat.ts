@@ -519,6 +519,8 @@ function workstreamEntries(row: ChatEventRow, state: WorkstreamState): ChatEntry
       return [{ ...base(row, "agent", "thinking"), text: str(p.text) }];
     case "agent.image":
       return [widgetEntry(row, "agent", "image", { image: parseImageOutput(p.image) })];
+    case "agent.image.missing":
+      return [textEntry(row, "system", `Screenshot not captured: ${str(p.reason).trim() || "no reason given"}`)];
     case "tool.call":
       return [widgetEntry(row, "agent", "tool.call", p)];
     case "run.progress":
