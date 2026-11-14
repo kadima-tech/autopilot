@@ -376,6 +376,7 @@ impl RenderOnce for Composer {
                 base.line
             }))
             .bg(color(base.panel_2))
+            .text_color(color(base.text))
             .when(accepts_drop, |el| {
                 el.group_drag_over::<ExternalPaths>(DROP_GROUP, move |style| {
                     style
