@@ -13,7 +13,7 @@ pub enum Screen {
     Planning,
     Projects,
     Design,
-    Runtimes,
+    Settings,
 }
 
 impl Screen {
@@ -22,7 +22,7 @@ impl Screen {
         Screen::Planning,
         Screen::Projects,
         Screen::Design,
-        Screen::Runtimes,
+        Screen::Settings,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -31,7 +31,7 @@ impl Screen {
             Screen::Planning => "planning",
             Screen::Projects => "projects",
             Screen::Design => "design",
-            Screen::Runtimes => "runtimes",
+            Screen::Settings => "settings",
         }
     }
 
@@ -41,7 +41,7 @@ impl Screen {
             "planning" | "board" => Some(Screen::Planning),
             "projects" => Some(Screen::Projects),
             "design" => Some(Screen::Design),
-            "runtimes" | "machines" => Some(Screen::Runtimes),
+            "settings" | "runtimes" | "machines" => Some(Screen::Settings),
             _ => None,
         }
     }

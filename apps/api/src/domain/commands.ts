@@ -71,9 +71,11 @@ import { createProfile, deleteProfile, importProfile, listProfiles, profilePaylo
 import {
   getVault,
   rewrapVault,
+  rotateVault,
   saveCredential,
   saveVault,
 } from "./harness-credentials";
+import { registerClientDevice } from "./client-devices";
 import {
   checkHarnessAccess,
   harnessAvailability,
@@ -729,6 +731,30 @@ export class CommandService {
           return saved.ok
             ? { ok: true, result: { credential: saved.credential } }
             : { ok: false, error: saved.error };
+        }
+        case "harness.vault.rotate": {
+          const rotated = await rotateVault(this.db, {
+            recoveryWrap: input.payload.recoveryWrap,
+            recipients: input.payload.recipients,
+            credentials: input.payload.credentials,
+          });
+          if (rotated.ok) void this.hub?.pushVault().catch(() => undefined);
+          return rotated.ok
+            ? { ok: true, result: { vault: rotated.vault } }
+            : { ok: false, error: rotated.error };
+        }
+        case "device.register": {
+          const registered = await registerClientDevice(this.db, {
+            name: input.payload.name,
+            host: input.payload.host,
+            os: input.payload.os,
+            arch: input.payload.arch,
+            publicKey: input.payload.publicKey,
+            actorId: "local-user",
+          });
+          return registered.ok
+            ? { ok: true, result: { device: registered.device } }
+            : { ok: false, error: registered.error };
         }
         case "harness.models.refresh": {
           if (!this.hub) return { ok: false, error: "No runtime is attached to refresh harness models" };

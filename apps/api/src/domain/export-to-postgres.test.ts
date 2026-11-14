@@ -56,6 +56,15 @@ insert into attention_items (id, workstream_id, run_id, dedupe_key, kind, title,
   ('att_item_1', 'ws_1', 'run_1', 'ws_1:review', 'review', 'Review', 'open');
 insert into approvals (id, workstream_id, action, scope) values ('appr_1', 'ws_1', 'push', '{"branch": "agent/build-it"}');
 insert into runtimes (id, name, token, capabilities) values ('rt_local', 'local', 'dev-local-token', '{"protocol": 2}');
+insert into credential_vaults (id, recovery_wrap) values ('vault_install', '{"v": 1, "alg": "x"}');
+insert into credential_vault_recipients (vault_id, recipient_kind, recipient_id, recipient_fingerprint, envelope) values
+  ('vault_install', 'runtime', 'rt_local', 'rtfp-0000-0000-0000-0000-0000', '{"v": 1, "alg": "x"}');
+insert into harness_credentials (id, profile_id, harness_id, kind, vault_id, ciphertext) values
+  ('cred_1', 'hp_1', 'claude', 'claude_code_oauth_token', 'vault_install', '{"v": 1, "alg": "x"}');
+insert into client_devices (id, name, public_key, fingerprint) values
+  ('cdev_1', 'Studio Mac', 'x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8', 'rtfp-1111-2222-3333-4444-5555');
+insert into settings_audit (id, action, subject_kind, subject_id, subject_label, actor_id) values
+  ('audit_1', 'vault.rotate', 'vault', 'vault_install', 'Credential vault', 'local-user');
 insert into leases (id, run_id, runtime_id, epoch, expires_at) values ('lease_1', 'run_1', 'rt_local', 3, '2026-11-11 10:10:00+00');
 insert into tool_leases (lease_id, tool_key, tool_id, version, scope_kind, scope_id) values
   ('lease_1', 'pr.open', 'tool_pr_open', 1, 'role', 'engineering');

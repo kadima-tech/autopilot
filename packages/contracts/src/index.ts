@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export * from "./harness-credentials";
+export * from "./vault-settings";
 export * from "./pr-skill";
 export * from "./routing";
 export * from "./tool-approval";
@@ -1038,6 +1039,34 @@ export const CommandPayloads = {
     profileId: Id,
     kind: HarnessCredentialKindSchema,
     ciphertext: CredentialCiphertextSchema,
+  }),
+  /**
+   * Rotate the vault key in one atomic write.
+   *
+   * The native app decrypts every credential under the old key, generates a new
+   * vault key, re-encrypts every credential, seals the new key to every
+   * remaining approved device and re-wraps it for recovery. Only envelopes
+   * travel here; neither key nor plaintext ever reaches the control plane.
+   */
+  "harness.vault.rotate": z.object({
+    recoveryWrap: RecoveryWrapSchema,
+    recipients: z.array(VaultRecipientSchema).max(200),
+    credentials: z
+      .array(
+        z.object({
+          id: Id,
+          ciphertext: CredentialCiphertextSchema,
+        }),
+      )
+      .max(500),
+  }),
+  /** Register this native app as a trusted client device (idempotent by key). */
+  "device.register": z.object({
+    name: z.string().trim().max(120).default(""),
+    host: z.string().trim().max(200).optional(),
+    os: z.string().trim().max(80).optional(),
+    arch: z.string().trim().max(80).optional(),
+    publicKey: z.string().min(1),
   }),
   "project.create": z.object({
     name: z.string().min(1),
@@ -3424,6 +3453,7 @@ export interface RuntimeView {
   arch: string | null;
   status: "online" | "offline";
   lastSeen: string | null;
+  createdAt: string;
   capabilities: Record<string, unknown>;
   activeRuns: number;
   /** Canonical X25519 public key; null until the runtime presents one. */

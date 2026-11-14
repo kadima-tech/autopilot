@@ -13,6 +13,7 @@
  */
 
 import {
+  HARNESS_CATALOG,
   credentialSpecForKind,
   isCredentialCiphertext,
   isRecoveryWrap,
@@ -22,18 +23,26 @@ import {
   type HarnessCredentialSummary,
   type LeaseCredential,
   type RecoveryWrap,
+  type RotatedCredential,
   type SealedBoxEnvelope,
   type VaultRecipient,
+  type VaultRotationCredential,
   type VaultView,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { newId } from "./ids";
+import { recordAudit } from "./settings-audit";
 
 type Row = Record<string, any>;
 
 /** Credential scope is the install today; #250 can add a profile dimension. */
 export const INSTALL_VAULT_ID = "vault_install";
+
+/** The catalogue name, for a Settings row; the id is the fallback. */
+function harnessName(harnessId: string): string {
+  return HARNESS_CATALOG.find((harness) => harness.id === harnessId)?.name ?? harnessId;
+}
 
 export type CredentialResult<T> = ({ ok: true } & T) | { ok: false; error: string };
 
@@ -122,10 +131,26 @@ async function validateRecipients(
           error: `the wrapped copy for runtime ${id} does not match its approved fingerprint`,
         };
       }
-    } else if (!candidate.fingerprint) {
-      // Device trust is #264; until then a device copy must still say which
-      // public key it was sealed to, so a later mismatch is visible.
-      return { ok: false, error: `the wrapped copy for device ${id} must name its fingerprint` };
+    } else {
+      // A client device is trusted only while its row says so, and only for the
+      // key it enrolled with. A changed key is a new device.
+      const device = await db.one<Row>(
+        `select id, public_key, fingerprint, approval_state from client_devices where id = $1`,
+        [id],
+      );
+      if (!device) return { ok: false, error: `unknown client device ${id}` };
+      if (device.approval_state !== "approved" || !device.public_key) {
+        return { ok: false, error: `client device ${id} is not an approved device with a key` };
+      }
+      if (!candidate.fingerprint) {
+        return { ok: false, error: `the wrapped copy for device ${id} must name its fingerprint` };
+      }
+      if (device.fingerprint !== candidate.fingerprint) {
+        return {
+          ok: false,
+          error: `the wrapped copy for device ${id} does not match its approved fingerprint`,
+        };
+      }
     }
 
     checked.push({ ...candidate, id, fingerprint: candidate.fingerprint ?? null });
@@ -195,12 +220,29 @@ export async function rewrapVault(
  * Legacy approved rows without a public key are skipped: there is no key to
  * seal to until the worker upgrades and presents one.
  */
-async function approvedRecipients(db: Db): Promise<Array<{ id: string; fingerprint: string }>> {
-  const rows = await db.rows<Row>(
+async function approvedRecipients(
+  db: Db,
+): Promise<Array<{ kind: "runtime" | "device"; id: string; fingerprint: string }>> {
+  const runtimes = await db.rows<Row>(
     `select id, fingerprint from runtimes
       where approval_state = 'approved' and public_key is not null`,
   );
-  return rows.map((row) => ({ id: String(row.id), fingerprint: String(row.fingerprint ?? "") }));
+  const devices = await db.rows<Row>(
+    `select id, fingerprint from client_devices
+      where approval_state = 'approved' and public_key is not null`,
+  );
+  return [
+    ...runtimes.map((row) => ({
+      kind: "runtime" as const,
+      id: String(row.id),
+      fingerprint: String(row.fingerprint ?? ""),
+    })),
+    ...devices.map((row) => ({
+      kind: "device" as const,
+      id: String(row.id),
+      fingerprint: String(row.fingerprint ?? ""),
+    })),
+  ];
 }
 
 /** Attach one encrypted credential to a harness profile. */
@@ -216,7 +258,7 @@ export async function saveCredential(
     return { ok: false, error: "The credential must be the native app's ciphertext envelope" };
   }
 
-  const profile = await db.one<Row>(`select id, harness_id from harness_profiles where id = $1`, [profileId]);
+  const profile = await db.one<Row>(`select id, harness_id, name from harness_profiles where id = $1`, [profileId]);
   if (!profile) return { ok: false, error: "Unknown harness profile" };
   if (profile.harness_id !== spec.harnessId) {
     return {
@@ -229,29 +271,45 @@ export async function saveCredential(
     return { ok: false, error: "Create the vault in the native app before attaching a credential" };
   }
 
-  // One wrapped copy per approved runtime. If an approved runtime is missing,
-  // the credential would be undeliverable there, so refuse instead of storing
-  // a half-usable secret.
+  // One wrapped copy per approved device. If an approved device is missing, the
+  // credential would be undeliverable there, so refuse instead of storing a
+  // half-usable secret.
   const approved = await approvedRecipients(db);
-  const wrapped = new Set(vault.recipients.filter((r) => r.kind === "runtime").map((r) => r.id));
-  const missing = approved.filter((runtime) => !wrapped.has(runtime.id));
+  const wrapped = new Set(vault.recipients.map((r) => `${r.kind}:${r.id}`));
+  const missing = approved.filter((recipient) => !wrapped.has(`${recipient.kind}:${recipient.id}`));
   if (missing.length > 0) {
     return {
       ok: false,
-      error: `The vault key is not wrapped for approved runtime${missing.length === 1 ? "" : "s"} ${missing
-        .map((runtime) => runtime.id)
-        .join(", ")}`,
+      error: `The vault key is not wrapped for approved ${missing
+        .map((recipient) => recipient.kind)
+        .filter((kind, index, all) => all.indexOf(kind) === index)
+        .join(" and ")} ${missing.map((recipient) => recipient.id).join(", ")}`,
     };
   }
 
-  const id = newId("cred");
-  await db.rows(
-    `insert into harness_credentials (id, profile_id, harness_id, kind, vault_id, ciphertext)
-     values ($1,$2,$3,$4,$5,$6::jsonb)
-     on conflict (profile_id, kind) do update
-       set ciphertext = excluded.ciphertext, vault_id = excluded.vault_id, updated_at = now()`,
-    [id, profileId, spec.harnessId, spec.kind, INSTALL_VAULT_ID, JSON.stringify(input.ciphertext)],
+  const existing = await db.one<Row>(
+    `select id from harness_credentials where profile_id = $1 and kind = $2`,
+    [profileId, spec.kind],
   );
+  const id = existing?.id ? String(existing.id) : newId("cred");
+  const action = existing ? "credential.rotate" : "credential.create";
+  const label = `${spec.label} · ${profile.name ?? profileId}`;
+  await db.tx(async (inner) => {
+    await inner.rows(
+      `insert into harness_credentials (id, profile_id, harness_id, kind, vault_id, ciphertext)
+       values ($1,$2,$3,$4,$5,$6::jsonb)
+       on conflict (profile_id, kind) do update
+         set ciphertext = excluded.ciphertext, vault_id = excluded.vault_id, updated_at = now()`,
+      [id, profileId, spec.harnessId, spec.kind, INSTALL_VAULT_ID, JSON.stringify(input.ciphertext)],
+    );
+    await recordAudit(inner, {
+      action,
+      subjectKind: "credential",
+      subjectId: id,
+      subjectLabel: label,
+      detail: { profileId, harnessId: spec.harnessId, kind: spec.kind },
+    });
+  });
   const row = await db.one<Row>(
     `select created_at from harness_credentials where profile_id = $1 and kind = $2`,
     [profileId, spec.kind],
@@ -264,6 +322,156 @@ export async function saveCredential(
       createdAt: toIso(row?.created_at) ?? new Date().toISOString(),
     },
   };
+}
+
+/** Every stored credential with the metadata Settings shows. Never ciphertext. */
+export async function listCredentialViews(db: Db): Promise<
+  import("@autopilot/contracts").HarnessCredentialView[]
+> {
+  const rows = await db.rows<Row>(
+    `select hc.id, hc.profile_id, hp.name as profile_name, hc.harness_id, hc.kind,
+            hc.created_at, hc.updated_at, hc.last_used_at
+       from harness_credentials hc
+       join harness_profiles hp on hp.id = hc.profile_id
+      order by hc.harness_id, hc.kind, hp.name`,
+  );
+  const views = new Map<string, import("@autopilot/contracts").HarnessCredentialView>();
+  for (const row of rows) {
+    const spec = credentialSpecForKind(row.kind);
+    if (!spec) continue;
+    const id = String(row.id);
+    const profile = {
+      id: String(row.profile_id),
+      name: typeof row.profile_name === "string" && row.profile_name ? row.profile_name : String(row.profile_id),
+    };
+    // One row per profile+kind today (#250 may add a profile dimension), so a
+    // credential id normally has exactly one profile. Grouping by id keeps the
+    // wire shape correct if a future row is shared.
+    const existing = views.get(id);
+    if (existing) {
+      if (!existing.profiles.some((ref) => ref.id === profile.id)) existing.profiles.push(profile);
+      continue;
+    }
+    views.set(id, {
+      id,
+      kind: spec.kind,
+      envVar: spec.envVar,
+      label: spec.label,
+      harnessId: spec.harnessId,
+      harnessName: harnessName(spec.harnessId),
+      profiles: [profile],
+      createdAt: toIso(row.created_at) ?? new Date().toISOString(),
+      updatedAt: toIso(row.updated_at) ?? new Date().toISOString(),
+      lastUsedAt: toIso(row.last_used_at),
+    });
+  }
+  return [...views.values()];
+}
+
+/** Ciphertext only, for the one client action that re-encrypts the vault. */
+export async function listRotationCredentials(db: Db): Promise<VaultRotationCredential[]> {
+  const rows = await db.rows<Row>(
+    `select hc.id, hc.profile_id, hp.name as profile_name, hc.harness_id, hc.kind, hc.ciphertext
+       from harness_credentials hc
+       join harness_profiles hp on hp.id = hc.profile_id
+      order by hc.harness_id, hc.kind, hp.name`,
+  );
+  const out: VaultRotationCredential[] = [];
+  for (const row of rows) {
+    const spec = credentialSpecForKind(row.kind);
+    if (!spec || !isCredentialCiphertext(row.ciphertext)) continue;
+    out.push({
+      id: String(row.id),
+      profileId: String(row.profile_id),
+      profileName: typeof row.profile_name === "string" ? row.profile_name : String(row.profile_id),
+      harnessId: spec.harnessId,
+      harnessName: harnessName(spec.harnessId),
+      kind: spec.kind,
+      ciphertext: row.ciphertext,
+    });
+  }
+  return out;
+}
+
+/**
+ * Re-encrypt every credential and re-wrap the vault key in one transaction.
+ *
+ * The native app has already done the cryptography: it opened every credential
+ * under the old key, generated a new one, re-encrypted each value and sealed
+ * the new key to every remaining approved device. Here we only validate that
+ * the replacement set covers exactly the stored rows, then swap all of it at
+ * once. A partial rotation would leave rows under a key the new wrap does not
+ * open, so any mismatch refuses the whole write.
+ */
+export async function rotateVault(
+  db: Db,
+  input: { recoveryWrap: unknown; recipients: unknown; credentials: unknown },
+): Promise<CredentialResult<{ vault: VaultView }>> {
+  if (!isRecoveryWrap(input.recoveryWrap)) {
+    return { ok: false, error: "the recovery wrap must be the app's new vault-key ciphertext" };
+  }
+  const checked = await validateRecipients(db, input.recipients ?? []);
+  if (!checked.ok) return checked;
+  if (!Array.isArray(input.credentials)) {
+    return { ok: false, error: "the rotated credentials must be a list" };
+  }
+
+  const stored = await db.rows<Row>(`select id from harness_credentials order by id`);
+  const expected = new Set(stored.map((row) => String(row.id)));
+  const replacements = new Map<string, RotatedCredential>();
+  for (const candidate of input.credentials) {
+    if (!candidate || typeof candidate !== "object") {
+      return { ok: false, error: "a rotated credential is malformed" };
+    }
+    const row = candidate as Partial<RotatedCredential>;
+    if (typeof row.id !== "string" || !row.id.trim()) {
+      return { ok: false, error: "a rotated credential has no id" };
+    }
+    const id = row.id.trim();
+    if (replacements.has(id)) return { ok: false, error: `duplicate rotated credential ${id}` };
+    if (!expected.has(id)) return { ok: false, error: `unknown credential ${id}` };
+    if (!isCredentialCiphertext(row.ciphertext)) {
+      return { ok: false, error: `rotated credential ${id} is not a valid ciphertext envelope` };
+    }
+    replacements.set(id, { id, ciphertext: row.ciphertext });
+  }
+  const missing = [...expected].filter((id) => !replacements.has(id));
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      error: `the vault rotation is missing credential${missing.length === 1 ? "" : "s"} ${missing.join(", ")}`,
+    };
+  }
+
+  await db.tx(async (inner) => {
+    await inner.rows(
+      `insert into credential_vaults (id, recovery_wrap)
+       values ($1,$2::jsonb)
+       on conflict (id) do update set recovery_wrap = excluded.recovery_wrap, updated_at = now()`,
+      [INSTALL_VAULT_ID, JSON.stringify(input.recoveryWrap)],
+    );
+    await replaceRecipients(inner, checked.recipients);
+    for (const replacement of replacements.values()) {
+      await inner.rows(
+        `update harness_credentials set ciphertext = $2::jsonb, updated_at = now() where id = $1`,
+        [replacement.id, JSON.stringify(replacement.ciphertext)],
+      );
+    }
+    await recordAudit(inner, {
+      action: "vault.rotate",
+      subjectKind: "vault",
+      subjectId: INSTALL_VAULT_ID,
+      subjectLabel: "Credential vault",
+      detail: {
+        credentials: replacements.size,
+        recipients: checked.recipients.length,
+      },
+    });
+  });
+
+  const vault = await getVault(db);
+  if (!vault) return { ok: false, error: "the vault could not be read after rotating" };
+  return { ok: true, vault };
 }
 
 /* ------------------------------------------------------------------ */
@@ -371,6 +579,10 @@ export async function leaseCredentialFor(
       error: `the vault key is not wrapped for runtime ${runtimeId}; approve it and rewrap the vault before it can run this credential`,
     };
   }
+  // The value is copied into the lease above, so a later rotation cannot change
+  // an in-flight run. Record that this stored credential was actually used; a
+  // timestamp is the only thing Settings adds, never the value.
+  await db.rows(`update harness_credentials set last_used_at = now() where id = $1`, [row.id]);
   return {
     ok: true,
     credential: {

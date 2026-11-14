@@ -23,6 +23,7 @@ import {
   type RuntimeIdentityRecord,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
+import { recordAudit, SETTINGS_ACTOR } from "./settings-audit";
 
 type Row = Record<string, any>;
 
@@ -205,40 +206,102 @@ export async function claimRuntimeIdentity(
 }
 
 /** Record the operator's approval; returns false when the runtime is unknown. */
-export async function approveRuntime(db: Db, runtimeId: string, actorId: string): Promise<boolean> {
-  const row = await db.one<Row>(`select id from runtimes where id = $1`, [runtimeId]);
+export async function approveRuntime(
+  db: Db,
+  runtimeId: string,
+  actorId = SETTINGS_ACTOR,
+): Promise<boolean> {
+  const row = await db.one<Row>(`select id, name, fingerprint from runtimes where id = $1`, [runtimeId]);
   if (!row) return false;
-  await db.rows(
-    `update runtimes set approval_state='approved', approved_by=$2, approved_at=now(),
-       rejected_at=null, removed_at=null, key_changed_at=null, legacy_unclaimed=false
-     where id=$1`,
-    [runtimeId, actorId],
-  );
+  await db.tx(async (inner) => {
+    await inner.rows(
+      `update runtimes set approval_state='approved', approved_by=$2, approved_at=now(),
+         rejected_at=null, removed_at=null, key_changed_at=null, legacy_unclaimed=false
+       where id=$1`,
+      [runtimeId, actorId],
+    );
+    await recordAudit(inner, {
+      action: "runtime.approve",
+      subjectKind: "runtime",
+      subjectId: runtimeId,
+      subjectLabel: typeof row.name === "string" ? row.name : runtimeId,
+      actorId,
+      detail: { fingerprint: row.fingerprint ?? null },
+    });
+  });
   return true;
 }
 
-/** Refuse this runtime's key and record who did it. */
-export async function rejectRuntime(db: Db, runtimeId: string, actorId: string): Promise<boolean> {
-  const row = await db.one<Row>(`select id from runtimes where id = $1`, [runtimeId]);
+/**
+ * Refuse this runtime's key and record who did it.
+ *
+ * A rejected key is no longer trusted with the vault, so its wrapped copy is
+ * deleted at the same time. Re-approving it later requires a fresh wrap.
+ */
+export async function rejectRuntime(
+  db: Db,
+  runtimeId: string,
+  actorId = SETTINGS_ACTOR,
+): Promise<boolean> {
+  const row = await db.one<Row>(`select id, name, fingerprint from runtimes where id = $1`, [runtimeId]);
   if (!row) return false;
-  await db.rows(
-    `update runtimes set approval_state='rejected', approved_by=null, approved_at=null,
-       rejected_at=now(), legacy_unclaimed=false
-     where id=$1`,
-    [runtimeId],
-  );
+  await db.tx(async (inner) => {
+    await inner.rows(
+      `update runtimes set approval_state='rejected', approved_by=null, approved_at=null,
+         rejected_at=now(), legacy_unclaimed=false
+       where id=$1`,
+      [runtimeId],
+    );
+    await inner.rows(
+      `delete from credential_vault_recipients where recipient_kind='runtime' and recipient_id=$1`,
+      [runtimeId],
+    );
+    await recordAudit(inner, {
+      action: "runtime.reject",
+      subjectKind: "runtime",
+      subjectId: runtimeId,
+      subjectLabel: typeof row.name === "string" ? row.name : runtimeId,
+      actorId,
+      detail: { fingerprint: row.fingerprint ?? null },
+    });
+  });
   return true;
 }
 
-/** Remove an approved runtime; it must be approved again to return. */
-export async function removeRuntime(db: Db, runtimeId: string): Promise<boolean> {
-  const row = await db.one<Row>(`select id from runtimes where id = $1`, [runtimeId]);
+/**
+ * Revoke an approved runtime.
+ *
+ * The operator's remove action is the device revocation: the row leaves the
+ * approved set so the scheduler stops issuing leases, the live socket is
+ * disconnected by the route, and the wrapped vault key is deleted so the device
+ * cannot open anything stored or rotated after this point.
+ */
+export async function removeRuntime(
+  db: Db,
+  runtimeId: string,
+  actorId = SETTINGS_ACTOR,
+): Promise<boolean> {
+  const row = await db.one<Row>(`select id, name, fingerprint from runtimes where id = $1`, [runtimeId]);
   if (!row) return false;
-  await db.rows(
-    `update runtimes set approval_state='removed', approved_by=null, approved_at=null,
-       removed_at=now(), legacy_unclaimed=false
-     where id=$1`,
-    [runtimeId],
-  );
+  await db.tx(async (inner) => {
+    await inner.rows(
+      `update runtimes set approval_state='removed', approved_by=null, approved_at=null,
+         removed_at=now(), legacy_unclaimed=false
+       where id=$1`,
+      [runtimeId],
+    );
+    await inner.rows(
+      `delete from credential_vault_recipients where recipient_kind='runtime' and recipient_id=$1`,
+      [runtimeId],
+    );
+    await recordAudit(inner, {
+      action: "runtime.revoke",
+      subjectKind: "runtime",
+      subjectId: runtimeId,
+      subjectLabel: typeof row.name === "string" ? row.name : runtimeId,
+      actorId,
+      detail: { fingerprint: row.fingerprint ?? null },
+    });
+  });
   return true;
 }

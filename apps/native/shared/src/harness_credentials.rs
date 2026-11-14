@@ -271,6 +271,180 @@ pub struct HarnessCredentialSummary {
 }
 
 /* ------------------------------------------------------------------ */
+/* Settings: the vault's credential, device and audit views            */
+/* ------------------------------------------------------------------ */
+
+/// One stored credential as Settings lists it. Never the value or ciphertext.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessCredentialView {
+    pub id: String,
+    pub kind: String,
+    pub env_var: String,
+    pub label: String,
+    pub harness_id: String,
+    pub harness_name: String,
+    pub profiles: Vec<CredentialProfileRef>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub last_used_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CredentialProfileRef {
+    pub id: String,
+    pub name: String,
+}
+
+/// One runtime or trusted client device that may hold a wrapped vault key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultDeviceView {
+    pub kind: String,
+    pub id: String,
+    pub name: String,
+    pub host: Option<String>,
+    pub os: Option<String>,
+    pub arch: Option<String>,
+    pub public_key: Option<String>,
+    pub fingerprint: Option<String>,
+    pub approval_state: String,
+    pub approved_by: Option<String>,
+    pub approved_at: Option<String>,
+    pub removed_at: Option<String>,
+    pub online: bool,
+    pub last_seen: Option<String>,
+    pub created_at: String,
+    pub wrapped: bool,
+}
+
+/// One approval, revocation or rotation in the Settings ledger.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultAuditEntry {
+    pub id: String,
+    pub action: String,
+    pub subject_kind: String,
+    pub subject_id: String,
+    pub subject_label: String,
+    pub actor_id: String,
+    pub detail: serde_json::Value,
+    pub created_at: String,
+}
+
+/// The whole Settings read: metadata only.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultSettingsView {
+    pub vault: Option<VaultView>,
+    #[serde(default)]
+    pub credentials: Vec<HarnessCredentialView>,
+    #[serde(default)]
+    pub devices: Vec<VaultDeviceView>,
+    #[serde(default)]
+    pub audit: Vec<VaultAuditEntry>,
+}
+
+/// A credential's ciphertext, read only for a vault-key rotation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultRotationCredential {
+    pub id: String,
+    pub profile_id: String,
+    pub profile_name: String,
+    pub harness_id: String,
+    pub harness_name: String,
+    pub kind: String,
+    pub ciphertext: CredentialCiphertext,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultRotationView {
+    #[serde(default)]
+    pub credentials: Vec<VaultRotationCredential>,
+    #[serde(default)]
+    pub recipients: Vec<VaultRecipientSummary>,
+}
+
+/// One replacement ciphertext keyed by its stable row id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RotatedCredential {
+    pub id: String,
+    pub ciphertext: CredentialCiphertext,
+}
+
+/* ------------------------------------------------------------------ */
+/* Vault-key rotation                                                  */
+/* ------------------------------------------------------------------ */
+
+/// One credential to re-encrypt, with its stable row id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CredentialToRotate {
+    pub id: String,
+    pub ciphertext: CredentialCiphertext,
+}
+
+/// One device that should receive the new vault key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RotationRecipient {
+    pub kind: String,
+    pub id: String,
+    pub fingerprint: Option<String>,
+    pub public_key: String,
+}
+
+/// The result of a local rotation, ready for the one command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedRotation {
+    /// The new key; the caller persists it only after the command succeeds.
+    pub vault_key: String,
+    pub recovery_wrap: RecoveryWrap,
+    pub recipients: Vec<VaultRecipient>,
+    pub credentials: Vec<RotatedCredential>,
+}
+
+/// Re-encrypt every credential under a fresh vault key and re-wrap it for every
+/// remaining approved device. No plaintext or key leaves this function.
+pub fn prepare_vault_rotation(
+    old_vault_key: &str,
+    recovery_key: &str,
+    credentials: &[CredentialToRotate],
+    recipients: &[RotationRecipient],
+) -> Result<PreparedRotation, String> {
+    let new_vault_key = create_vault_key()?;
+    let recovery_wrap = wrap_vault_key_for_recovery(&new_vault_key, recovery_key, None, None)?;
+    let mut sealed = Vec::with_capacity(recipients.len());
+    for recipient in recipients {
+        let envelope = seal_vault_key_for_recipient(&new_vault_key, &recipient.public_key, None)?;
+        sealed.push(VaultRecipient {
+            kind: recipient.kind.clone(),
+            id: recipient.id.clone(),
+            fingerprint: recipient.fingerprint.clone(),
+            envelope,
+        });
+    }
+    let mut rotated = Vec::with_capacity(credentials.len());
+    for credential in credentials {
+        let mut plaintext = decrypt_harness_credential(old_vault_key, &credential.ciphertext)?;
+        let ciphertext = encrypt_harness_credential(&new_vault_key, &plaintext, None);
+        plaintext.zeroize();
+        rotated.push(RotatedCredential {
+            id: credential.id.clone(),
+            ciphertext: ciphertext?,
+        });
+    }
+    Ok(PreparedRotation {
+        vault_key: new_vault_key,
+        recovery_wrap,
+        recipients: sealed,
+        credentials: rotated,
+    })
+}
+
+/* ------------------------------------------------------------------ */
 /* Encoding                                                            */
 /* ------------------------------------------------------------------ */
 
@@ -754,6 +928,64 @@ mod tests {
             assert_eq!(credential_spec_for_kind(spec.kind), Some(spec));
         }
         assert_eq!(credential_spec_for_harness("antigravity"), None);
+    }
+
+    #[test]
+    fn vault_rotation_re_encrypts_every_credential_and_rewraps_the_remaining_devices() {
+        let v = vectors();
+        let prepared = prepare_vault_rotation(
+            &v.vault_key,
+            &v.recovery.key,
+            &[CredentialToRotate {
+                id: "cred_1".into(),
+                ciphertext: v.credential.envelope.clone(),
+            }],
+            &[RotationRecipient {
+                kind: "runtime".into(),
+                id: "rt_a".into(),
+                fingerprint: Some("rtfp-1111-2222-3333-4444-5555".into()),
+                public_key: v.recipient_a.public_key.clone(),
+            }],
+        )
+        .expect("rotation prepares");
+
+        assert_ne!(prepared.vault_key, v.vault_key);
+        assert_eq!(prepared.credentials.len(), 1);
+        assert_eq!(prepared.recipients.len(), 1);
+
+        // The remaining device opens the new key and reads the new ciphertext.
+        let opened = open_sealed_vault_key(&prepared.recipients[0].envelope, &v.recipient_a.secret_key)
+            .expect("the new key opens on the remaining device");
+        assert_eq!(opened, prepared.vault_key);
+        assert_eq!(
+            decrypt_harness_credential(&opened, &prepared.credentials[0].ciphertext).unwrap(),
+            v.credential.plaintext
+        );
+
+        // The old key cannot read the rotated value, and the recovery key still
+        // restores the new vault key.
+        assert!(decrypt_harness_credential(&v.vault_key, &prepared.credentials[0].ciphertext).is_err());
+        assert_eq!(
+            restore_vault_key(&prepared.recovery_wrap, &v.recovery.key).unwrap(),
+            prepared.vault_key
+        );
+    }
+
+    #[test]
+    fn a_rotation_that_cannot_open_one_credential_changes_nothing() {
+        let v = vectors();
+        let mut broken = v.credential.envelope.clone();
+        broken.ciphertext = v.sealed_for_b.ciphertext.clone();
+        let error = prepare_vault_rotation(
+            &v.vault_key,
+            &v.recovery.key,
+            &[CredentialToRotate {
+                id: "cred_1".into(),
+                ciphertext: broken,
+            }],
+            &[],
+        );
+        assert!(error.is_err());
     }
 
     #[test]

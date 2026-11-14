@@ -22,6 +22,13 @@ import type { NoteCaptureService } from "./domain/note-capture";
 import type { WorkerHub } from "./domain/worker-hub";
 import { approveRuntime, rejectRuntime, removeRuntime } from "./domain/runtime-identity";
 import { getVault } from "./domain/harness-credentials";
+import { getVaultRotation, getVaultSettings } from "./domain/vault-settings";
+import {
+  approveClientDevice,
+  listClientDeviceViews,
+  rejectClientDevice,
+  removeClientDevice,
+} from "./domain/client-devices";
 import { GithubOAuthService, parseGithubOAuthSettings } from "./domain/github-oauth";
 import { integrationDriver } from "./domain/integration-providers";
 import { listProjectIntegrationViews } from "./domain/project-integrations";
@@ -471,6 +478,53 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.get("/api/vault", async () => ({ vault: await getVault(db) }));
 
   /**
+   * The Settings screen: credential metadata, devices, the vault and its audit
+   * ledger. No credential value or ciphertext is returned here.
+   */
+  app.get("/api/vault/settings", async () => getVaultSettings(db));
+
+  /**
+   * Ciphertext for the one client action that rotates the vault key.
+   *
+   * The native app opens each value locally, generates a new key, re-encrypts
+   * and sends the result back as one atomic command. The control plane never
+   * sees a key or a plaintext value on this path.
+   */
+  app.get("/api/vault/rotation", async () => getVaultRotation(db));
+
+  app.get("/api/client-devices", async () => ({ devices: await listClientDeviceViews(db) }));
+
+  app.post(
+    "/api/client-devices/:id/approve",
+    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+      if (!(await approveClientDevice(db, req.params.id, "local-user"))) {
+        return reply.code(404).send({ ok: false, error: "Unknown client device" });
+      }
+      return { ok: true, devices: await listClientDeviceViews(db) };
+    },
+  );
+
+  app.post(
+    "/api/client-devices/:id/reject",
+    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+      if (!(await rejectClientDevice(db, req.params.id, "local-user"))) {
+        return reply.code(404).send({ ok: false, error: "Unknown client device" });
+      }
+      return { ok: true, devices: await listClientDeviceViews(db) };
+    },
+  );
+
+  app.post(
+    "/api/client-devices/:id/remove",
+    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+      if (!(await removeClientDevice(db, req.params.id, "local-user"))) {
+        return reply.code(404).send({ ok: false, error: "Unknown client device" });
+      }
+      return { ok: true, devices: await listClientDeviceViews(db) };
+    },
+  );
+
+  /**
    * Approve, reject or remove one runtime.
    *
    * Approval records the operator and time; rejection and removal disconnect
@@ -502,7 +556,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.post(
     "/api/runtimes/:id/remove",
     async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      if (!(await removeRuntime(db, req.params.id))) {
+      if (!(await removeRuntime(db, req.params.id, "local-user"))) {
         return reply.code(404).send({ ok: false, error: "Unknown runtime" });
       }
       hub.disconnectRuntime(req.params.id, 4004, "runtime removed");

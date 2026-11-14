@@ -491,6 +491,7 @@ export async function listRuntimeViews(db: Db): Promise<RuntimeView[]> {
     arch: r.arch ?? null,
     status: r.status === "online" ? "online" : "offline",
     lastSeen: toIso(r.last_seen),
+    createdAt: toIso(r.created_at) ?? new Date().toISOString(),
     capabilities: parseJson(r.capabilities),
     activeRuns: Number(r.active_runs ?? 0),
     publicKey: typeof r.public_key === "string" ? r.public_key : null,

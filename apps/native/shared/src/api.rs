@@ -8,7 +8,8 @@
 use crate::chat::{ChatSurface, ChatView};
 use crate::de;
 use crate::harness_credentials::{
-    CredentialCiphertext, HarnessCredentialSummary, RecoveryWrap, VaultRecipient, VaultView,
+    CredentialCiphertext, HarnessCredentialSummary, RecoveryWrap, RotatedCredential,
+    VaultDeviceView, VaultRecipient, VaultRotationView, VaultSettingsView, VaultView,
 };
 use crate::routing;
 use crate::runtime_identity::RuntimeApprovalState;
@@ -1321,6 +1322,86 @@ impl ApiClient {
             serde_json::json!({ "recipients": recipients }),
         )
         .map(|body| body.vault)
+    }
+
+    /// The Settings read: credential metadata, devices, vault and audit.
+    pub fn vault_settings(&self) -> ApiResult<VaultSettingsView> {
+        self.get_json("/api/vault/settings")
+    }
+
+    /// Ciphertext for the one client action that rotates the vault key.
+    pub fn vault_rotation(&self) -> ApiResult<VaultRotationView> {
+        self.get_json("/api/vault/rotation")
+    }
+
+    /// Rotate the vault key in one atomic command. Only envelopes travel.
+    pub fn rotate_vault(
+        &self,
+        recovery_wrap: &RecoveryWrap,
+        recipients: &[VaultRecipient],
+        credentials: &[RotatedCredential],
+    ) -> ApiResult<VaultView> {
+        #[derive(Deserialize)]
+        struct Body {
+            vault: VaultView,
+        }
+        self.command_json::<Body>(
+            "harness.vault.rotate",
+            serde_json::json!({
+                "recoveryWrap": recovery_wrap,
+                "recipients": recipients,
+                "credentials": credentials,
+            }),
+        )
+        .map(|body| body.vault)
+    }
+
+    /// Register this native install as a client device. Idempotent by key.
+    pub fn register_client_device(
+        &self,
+        name: &str,
+        host: Option<&str>,
+        os: &str,
+        arch: &str,
+        public_key: &str,
+    ) -> ApiResult<VaultDeviceView> {
+        #[derive(Deserialize)]
+        struct Body {
+            device: VaultDeviceView,
+        }
+        self.command_json::<Body>(
+            "device.register",
+            serde_json::json!({
+                "name": name,
+                "host": host,
+                "os": os,
+                "arch": arch,
+                "publicKey": public_key,
+            }),
+        )
+        .map(|body| body.device)
+    }
+
+    pub fn approve_client_device(&self, id: &str) -> ApiResult<()> {
+        self.client_device_action(id, "approve")
+    }
+
+    pub fn reject_client_device(&self, id: &str) -> ApiResult<()> {
+        self.client_device_action(id, "reject")
+    }
+
+    /// Revoke a trusted client device and delete its wrapped vault key.
+    pub fn remove_client_device(&self, id: &str) -> ApiResult<()> {
+        self.client_device_action(id, "remove")
+    }
+
+    fn client_device_action(&self, id: &str, action: &str) -> ApiResult<()> {
+        self.send_json(
+            "POST",
+            &format!("/api/client-devices/{}/{action}", encode(id)),
+            serde_json::json!({}),
+        )
+        .map(|_| ())
     }
 
     /// Attach an encrypted credential to a harness profile.
