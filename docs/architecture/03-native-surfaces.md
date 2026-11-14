@@ -452,22 +452,29 @@ detail panel.
 ## What the native Planning and Design screens do today
 
 - **Planning**: under All Work, the web's project picker. With a project,
-  there is no list column: one main panel with a header and the tabs
-  Conversation, Decisions, History, Breakouts, Notes, Board and Plan, and a
-  hideable right panel of active work. The newest PM thread opens first, or
-  the one last open in that project.
-  - Conversation is the chat (see the chat module); Decisions is the same
-    chat filtered to pending proposals and refinement sessions, with the
-    pending count on the tab; History reads `/api/planning/conversations/:id`
-    and renders `history_entry` lines (Earlier history / Back to latest);
-    Breakouts lists the PM threads (+ New conversation) and the project's
-    breakouts, and opens a new breakout from the PM thread (`POST
-    …/:id/breakouts`, then switches to it); Notes lists the project's open
-    notes (writing and refining stay in web); Board is the web's
-    `ProjectTaskBoard` for the project (`planning/board.rs` and
-    `planning/board/`, rules in `autopilot_shared::planning::board`); Plan is the project plan from the
-    overview. Every tab but Notes keeps the composer and its draft, as the
-    web's Chat body slot does.
+  there is no list column: one main panel with a header and the five-tab row
+  Conversation, Breakouts, Board, Notes and Memory, and a hideable right
+  panel of active work. The row scrolls sideways and reveals the selected tab
+  when the window is narrow. The newest PM thread opens first, or the one
+  last open in that project.
+  - Conversation is the chat (see the chat module); Breakouts lists the PM
+    threads (+ New conversation) and the project's breakouts, and opens a new
+    breakout from the PM thread (`POST …/:id/breakouts`, then switches to
+    it); Board is the web's `ProjectTaskBoard` for the project
+    (`planning/board.rs` and `planning/board/`, rules in
+    `autopilot_shared::planning::board`); Notes lists the project's open notes
+    (writing and refining stay in web); Memory is the project-memory page
+    (`planning/memory.rs`). Every tab but Notes and Memory keeps the composer
+    and its draft, as the web's Chat body slot does.
+  - Decisions, History and Plan are no longer in the primary row. Their
+    records and view code stay: Decisions is the Conversation transcript
+    filtered to pending proposals and refinement sessions, History reads
+    `/api/planning/conversations/:id` and renders `history_entry` lines
+    (Earlier history / Back to latest), and Plan renders the overview's plan
+    body. Only Conversation is still reachable from the row, so a state file
+    that selected one of the three restores Conversation instead of a blank
+    pane. The current plan body and the History event lines have no other
+    native surface; their records are untouched.
   - Breakout cards, the Breakouts tab and the header's "+ Breakout" switch
     conversations in place; a breakout's header has "← PM thread". With no
     conversation yet, "Start a PM conversation" creates one. An MCP

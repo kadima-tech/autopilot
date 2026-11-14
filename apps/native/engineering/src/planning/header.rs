@@ -87,13 +87,13 @@ impl PlanningScreen {
                 ))
             });
 
-        let pending = self.pending_count(cx);
         let tabs = Tabs::new("planning-tabs")
-            .items(PlanningTab::ALL.iter().map(|tab| tab.label()))
-            .count(PlanningTab::Decisions.index(), pending)
-            .selected(self.tab.index())
+            .scrollable(self.tabs_scroll.clone())
+            .items(PlanningTab::PRIMARY.iter().map(|tab| tab.label()))
+            .keyboard_focus(self.tab_focus.to_vec())
+            .selected(self.tab.row_index().unwrap_or(0))
             .on_select(cx.listener(|this, ix: &usize, _, cx| {
-                if let Some(tab) = PlanningTab::ALL.get(*ix) {
+                if let Some(tab) = PlanningTab::PRIMARY.get(*ix) {
                     this.set_tab(*tab, cx);
                 }
             }));
