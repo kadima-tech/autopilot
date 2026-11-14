@@ -221,6 +221,16 @@ const planningComposer: ChatSpec["composer"] = {
 
 /** What each chat surface is: its harness policy, tools, prompt, widgets and composer. */
 export const CHAT_SPECS: Record<ChatSurface, ChatSpec> = {
+  supervisor: {
+    surface: "supervisor",
+    harness: { allowOpenShell: false, allowPerTurnOverride: false, inheritFromPreviousTurn: false },
+    tools: [], prompt: ["role.supervisor"], widgets: ["pm.report"],
+    composer: {
+      attachments: false, queueWhileRunning: false, interrupt: false, stop: true, harnessPicker: false,
+      placeholder: placeholder("Ask for a portfolio report, or choose a PM destination", "Routing…", "Portfolio unavailable"),
+    },
+    workspace: "scratch", session: "none", activity: "intent-only",
+  },
   workstream: {
     surface: "workstream",
     harness: { allowOpenShell: true, allowPerTurnOverride: false, inheritFromPreviousTurn: true },

@@ -1,3 +1,4 @@
+import type { SupervisorAgent } from "./supervisor-agent";
 import type { DesignAgentService } from "./design-agent";
 import type { Server } from "node:http";
 import { randomUUID } from "node:crypto";
@@ -190,12 +191,14 @@ export class WorkerHub {
     planning?: PlanningService,
     design?: DesignAgentService,
     memory?: MemoryService,
+    supervisor?: SupervisorAgent,
   ) {
     this.workstream = new WorkstreamTurnSource(db, store, commands, repos, apiBaseUrl, memory);
     this.sources = [
       this.workstream,
       ...(planning ? [new PlanningTurnSource(db, planning)] : []),
       ...(design ? [new DesignTurnSource(db, design)] : []),
+      ...(supervisor ? [supervisor] : []),
     ];
   }
 

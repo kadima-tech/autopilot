@@ -28,6 +28,7 @@ test("each surface is granted its own prompt parts", () => {
   assert.deepEqual(parts("planning"), ["role.pm", "tool.planning.pm"]);
   assert.deepEqual(parts("breakout"), ["role.breakout", "tool.planning.breakout"]);
   assert.deepEqual(parts("design"), ["role.design"]);
+  assert.deepEqual(parts("supervisor"), ["role.supervisor"]);
 });
 
 test("a two-channel harness gets the role rules once", () => {
@@ -212,4 +213,15 @@ test("every surface renders byte-identical system, task and combined prompts", (
       assert.equal(rendered[name]![channel], expected[channel], `${name}.${channel} changed`);
     }
   }
+});
+
+
+test("the supervisor prompt has no engineering rules or project tools", () => {
+  const chat = leaseChat("supervisor", {});
+  assert.deepEqual(chat.toolGrants, []);
+  assert.equal(chat.workspace, "scratch");
+  const prompt = buildPrompt({surface:"supervisor",task:{title:"Head of Product",objective:"Report status",risk:"low"}});
+  assert.match(prompt,/You are the Head of Product/);
+  assert.match(prompt,/Do not run commands/);
+  assert.doesNotMatch(prompt,/# Pull request skill/);
 });

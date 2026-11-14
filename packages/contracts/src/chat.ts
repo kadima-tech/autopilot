@@ -18,7 +18,7 @@ import { PM_REPORT_EVENT } from "./pm-reports";
  * transcript.
  */
 
-export const ChatSurface = z.enum(["workstream", "planning", "breakout", "design"]);
+export const ChatSurface = z.enum(["workstream", "planning", "breakout", "design", "supervisor"]);
 export type ChatSurface = z.infer<typeof ChatSurface>;
 
 export const ChatRef = z.object({ surface: ChatSurface, id: z.string().min(1) });

@@ -597,3 +597,30 @@ mod tests {
         assert_eq!(parsed.files[1].first_line, 8);
     }
 }
+
+/// Standard tab-strip keyboard navigation. The UI supplies focus handles.
+pub fn tab_key_index(current: usize, count: usize, key: &str) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    match key {
+        "left" => Some((current + count - 1) % count),
+        "right" => Some((current + 1) % count),
+        "home" => Some(0),
+        "end" => Some(count - 1),
+        _ => None,
+    }
+}
+#[cfg(test)]
+mod tab_navigation_tests {
+    use super::tab_key_index;
+    #[test]
+    fn tab_keys_wrap_and_support_home_end() {
+        assert_eq!(tab_key_index(0, 3, "left"), Some(2));
+        assert_eq!(tab_key_index(2, 3, "right"), Some(0));
+        assert_eq!(tab_key_index(1, 3, "home"), Some(0));
+        assert_eq!(tab_key_index(1, 3, "end"), Some(2));
+        assert_eq!(tab_key_index(0, 0, "end"), None);
+        assert_eq!(tab_key_index(0, 3, "a"), None);
+    }
+}

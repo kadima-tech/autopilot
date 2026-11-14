@@ -34,6 +34,7 @@ pub enum ChatSurface {
     Planning,
     Breakout,
     Design,
+    Supervisor,
     #[serde(other)]
     Unknown,
 }
@@ -456,6 +457,17 @@ pub struct ChatView {
     pub has_older: bool,
 }
 
+/// Add referenced context without discarding an unfinished user message.
+pub fn append_draft_context(draft: &str, context: &str) -> String {
+    if draft.trim().is_empty() {
+        context.to_owned()
+    } else if context.trim().is_empty() || draft.ends_with(context) {
+        draft.to_owned()
+    } else {
+        format!("{draft}\n\n{context}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -648,5 +660,26 @@ mod tests {
             (WidgetKind::Approval, "apv_1".into())
         );
         assert!(view.has_older);
+    }
+}
+
+#[cfg(test)]
+mod draft_context_tests {
+    use super::append_draft_context;
+    #[test]
+    fn a_source_reference_preserves_the_draft_and_is_not_duplicated() {
+        let combined = append_draft_context(
+            "Please explain the options",
+            "PM source: credentials are missing",
+        );
+        assert_eq!(
+            combined,
+            "Please explain the options\n\nPM source: credentials are missing"
+        );
+        assert_eq!(
+            append_draft_context(&combined, "PM source: credentials are missing"),
+            combined
+        );
+        assert_eq!(append_draft_context("", "PM source"), "PM source");
     }
 }

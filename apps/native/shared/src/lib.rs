@@ -58,3 +58,5 @@ pub mod surface;
 pub mod task_refs;
 pub mod theme;
 pub mod usage;
+
+pub mod supervisor;

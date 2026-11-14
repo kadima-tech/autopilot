@@ -6,7 +6,10 @@
 use crate::badge::{Count, CountTone};
 use crate::events::SelectHandler;
 use crate::theme::{color, text, theme};
-use gpui::{div, prelude::*, px, App, ClickEvent, Div, ElementId, SharedString, Stateful, Window};
+use gpui::{
+    div, prelude::*, px, App, ClickEvent, Div, ElementId, FocusHandle, SharedString, Stateful,
+    Window,
+};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -16,6 +19,7 @@ pub struct Choices {
     labels: Vec<SharedString>,
     selected: Option<usize>,
     counts: BTreeMap<usize, usize>,
+    focus: Vec<FocusHandle>,
     on_select: Option<SelectHandler>,
 }
 
@@ -26,6 +30,7 @@ impl Choices {
             labels: Vec::new(),
             selected: None,
             counts: BTreeMap::new(),
+            focus: Vec::new(),
             on_select: None,
         }
     }
@@ -40,8 +45,10 @@ impl Choices {
             labels,
             selected,
             counts,
+            focus,
             on_select,
         } = self;
+        let count = labels.len();
         labels.into_iter().enumerate().map(move |(ix, label)| {
             let active = selected == Some(ix);
             let item = div()
@@ -57,7 +64,28 @@ impl Choices {
                 .when_some(counts.get(&ix).copied().filter(|n| *n > 0), |el, n| {
                     el.child(Count::new(n).tone(CountTone::Attention))
                 });
-            let item = style(item, active);
+            let key_handler = on_select.clone();
+            let handles = focus.clone();
+            let item = style(item, active).when_some(focus.get(ix), |el, handle| {
+                el.track_focus(handle)
+                    .tab_index(ix as isize)
+                    .tab_stop(active)
+                    .focus(|style| style.border_color(color(theme().base.accent)))
+                    .on_key_down(move |event, window, cx| {
+                        if let Some(next) = autopilot_shared::present::tab_key_index(
+                            ix,
+                            count,
+                            &event.keystroke.key,
+                        ) {
+                            if let (Some(handler), Some(handle)) = (&key_handler, handles.get(next))
+                            {
+                                window.focus(handle);
+                                handler(&next, window, cx);
+                                cx.stop_propagation();
+                            }
+                        }
+                    })
+            });
             match on_select.clone() {
                 Some(handler) if !active => {
                     item.on_click(move |_: &ClickEvent, window, cx| handler(&ix, window, cx))
@@ -93,6 +121,12 @@ pub trait ChoiceBuilder: Sized {
 
     fn selected(mut self, ix: usize) -> Self {
         self.choices().selected = Some(ix);
+        self
+    }
+
+    /// Persistent focus handles for a keyboard-accessible tab strip.
+    fn keyboard_focus(mut self, handles: Vec<FocusHandle>) -> Self {
+        self.choices().focus = handles;
         self
     }
 

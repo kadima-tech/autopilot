@@ -14,6 +14,8 @@ export class ChatError extends Error {
 }
 
 export interface ChatSendInput {
+  /** Only the supervisor handler consumes this explicit, project-scoped destination. */
+  supervisorTarget?: { projectId: string; sourceSeq?: number };
   text: string;
   attachments?: unknown[];
   interrupt?: boolean;

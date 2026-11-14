@@ -1,3 +1,5 @@
+import { registerSupervisorRoutes } from "./supervisor-routes";
+import { SupervisorService } from "./domain/supervisor";
 import "./env-bootstrap";
 import path from "node:path";
 import Fastify from "fastify";
@@ -103,12 +105,14 @@ async function main() {
   pmReports.start();
   const design = new DesignAgentService(db, store, DATA_DIR);
   commands.attachDesignExecution(design.execution);
-  const hub = new WorkerHub(db, store, commands, repos, apiBaseUrl, planning, design, memory);
+  const supervisor = new SupervisorService(db, store, planning, () => chat, DATA_DIR,
+    (turnId,runtimeId) => hub.cancelPlanningRun(turnId,runtimeId));
+  const hub = new WorkerHub(db, store, commands, repos, apiBaseUrl, planning, design, memory, supervisor.agent);
   const gitBackend = await GitHttpBackend.create(DATA_DIR, (token, repoId) => hub.authorizeGit(token, repoId));
   if (!gitBackend) console.warn("[api] git http-backend not found; runtimes that cannot see this data directory get no leases");
   hub.configureAccess(auth, await ensureInstallId(DATA_DIR), { gitTransport: gitBackend !== null });
   commands.attachHub(hub);
-  const chat = createChatEngine({ db, store, commands, planning, design, runtime: hub });
+  const chat = createChatEngine({ db, store, commands, planning, design, runtime: hub, supervisor });
 
   // No worker can survive a platform restart: every lease was in memory. Close
   // out turns the previous process left open before anything reads the snapshot.
@@ -180,6 +184,7 @@ async function main() {
   registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, noteCaptures });
   registerMemoryRoutes(app, memory);
   registerPlanningRoutes(app, planning, chat);
+  registerSupervisorRoutes(app, supervisor, chat);
   registerChatRoutes(app, { engine: chat });
   if (gitBackend) registerGitRoutes(app, gitBackend);
   // External agents authenticate with a per-client token and act only through

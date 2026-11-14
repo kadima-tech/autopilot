@@ -409,10 +409,19 @@ impl ChatWidget for Report {
         "pm.report"
     }
 
-    fn render(&self, entry: &ChatEntry, _: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
-        let report = pm_report(&entry.widget_data().data);
+    fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
+        let data = entry.widget_data();
+        let report = pm_report(&data.data);
+        let project_id = data.text("supervisorProjectId");
+        let project_name = data.text("supervisorProjectName");
+        let reply = data.data["supervisorSourceSeq"]
+            .as_i64()
+            .filter(|seq| *seq > 0 && !project_id.is_empty())
+            .map(|seq| autopilot_shared::supervisor::reply_target(&project_id, seq));
         if report.terse && !report.decision_required {
-            return tone_line(Tone::Faint).child(report.line()).into_any_element();
+            return tone_line(Tone::Faint)
+                .child(report.line())
+                .into_any_element();
         }
         card()
             .child(
@@ -424,13 +433,25 @@ impl ChatWidget for Report {
                         el.child(hint(report.workstream_title.clone()))
                     }),
             )
+            .when(!project_name.is_empty(), |el| {
+                el.child(title(format!("{project_name} · Project manager")))
+            })
             .child(title(report.happened.clone()))
-            .when(!report.means.is_empty(), |el| el.child(cards::dim(report.means.clone())))
+            .when(!report.means.is_empty(), |el| {
+                el.child(cards::dim(report.means.clone()))
+            })
             .when(!report.user_action.is_empty(), |el| {
                 el.child(title(report.user_action.clone()))
             })
-            .when(!report.pm_handles.is_empty(), |el| el.child(hint(report.pm_handles.clone())))
-            .when(!report.escalated.is_empty(), |el| el.child(hint(report.escalated.clone())))
+            .when(!report.pm_handles.is_empty(), |el| {
+                el.child(hint(report.pm_handles.clone()))
+            })
+            .when(!report.escalated.is_empty(), |el| {
+                el.child(hint(report.escalated.clone()))
+            })
+            .when_some(reply, |el, target| {
+                el.child(decide(ctx, &target, "reply", "Reply to PM"))
+            })
             .into_any_element()
     }
 }

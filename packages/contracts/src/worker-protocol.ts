@@ -17,7 +17,7 @@ import type { LeaseToolGrant } from "./tools";
 export const WORKER_PROTOCOL_VERSION = 2;
 
 /** The lease purposes protocol v1 knew; a workstream run has none. */
-export type LeasePurpose = "planning" | "breakout" | "design";
+export type LeasePurpose = "planning" | "breakout" | "design" | "supervisor";
 
 /** What a worker needs to run one chat turn, independent of the surface it belongs to. */
 export interface LeaseChat {
@@ -103,6 +103,11 @@ const TOOL_URL: Record<ToolGrantId, keyof LeaseToolUrls> = {
 };
 
 const SURFACE_LEASES: Record<ChatSurface, Omit<LeaseChat, "toolGrants" | "promptParts"> & { tools: ToolGrantId[]; promptParts: PromptPartId[] }> = {
+  supervisor: {
+    surface: "supervisor", promptParts: ["role.supervisor"], tools: [],
+    workspace: "scratch", activity: "intent-only",
+    contextFile: { file: "portfolio-context.txt", objective: "Answer the user's question using only the authorized portfolio context and transcript below." },
+  },
   workstream: {
     surface: "workstream",
     promptParts: ["rules.worktree", "design.handoff", "tool.pr", "tool.image"],
@@ -210,7 +215,7 @@ export function chatForLease(lease: {
 
 export type LeaseMessageKind = "heartbeat" | "event" | "complete";
 
-const LEGACY_PREFIX: Record<ChatSurface, string> = { workstream: "", planning: "planning.", breakout: "planning.", design: "design." };
+const LEGACY_PREFIX: Record<ChatSurface, string> = { workstream: "", planning: "planning.", breakout: "planning.", design: "design.", supervisor: "supervisor." };
 
 /** The `type` (and, for v2, `surface`) a worker puts on a lease message for a control plane speaking `protocol`. */
 export function leaseMessageHeader(kind: LeaseMessageKind, surface: ChatSurface, protocol: number): { type: string; surface?: ChatSurface } {
@@ -227,11 +232,11 @@ export function leaseMessageHeader(kind: LeaseMessageKind, surface: ChatSurface,
  * this control plane does not know.
  */
 export function readLeaseMessage(msg: { type?: unknown; surface?: unknown }): { kind: LeaseMessageKind; surface: ChatSurface | null; protocol: 1 | 2 } | null {
-  const match = /^(?:(planning|design)\.)?(heartbeat|event|complete)$/.exec(String(msg.type ?? ""));
+  const match = /^(?:(planning|design|supervisor)\.)?(heartbeat|event|complete)$/.exec(String(msg.type ?? ""));
   if (!match) return null;
   const kind = match[2] as LeaseMessageKind;
   if (match[1]) return { kind, surface: match[1] as ChatSurface, protocol: 1 };
   if (msg.surface === undefined) return { kind, surface: "workstream", protocol: 1 };
-  const surface = ["workstream", "planning", "breakout", "design"].includes(String(msg.surface)) ? (msg.surface as ChatSurface) : null;
+  const surface = ["workstream", "planning", "breakout", "design", "supervisor"].includes(String(msg.surface)) ? (msg.surface as ChatSurface) : null;
   return { kind, surface, protocol: 2 };
 }

@@ -73,3 +73,12 @@ test("lease messages of both protocols read back to one kind and surface", () =>
   assert.equal(readLeaseMessage({ type: "hello" }), null);
   assert.equal(readLeaseMessage({ type: "planning.hello" }), null);
 });
+
+test("supervisor leases carry only their read-only role and round-trip their surface", () => {
+  const chat = leaseChat("supervisor", {tools:{openChangeUrl:"http://api/pr",imageUrl:"http://api/image",planningUrl:"http://api/planning/tools"}});
+  assert.deepEqual(chat.toolGrants, []);
+  assert.deepEqual(chat.promptParts, ["role.supervisor"]);
+  assert.equal(chat.workspace, "scratch");
+  assert.equal(chat.contextFile?.file, "portfolio-context.txt");
+  assert.deepEqual(readLeaseMessage(leaseMessageHeader("complete","supervisor",2)), {kind:"complete",surface:"supervisor",protocol:2});
+});

@@ -9,7 +9,7 @@
 use crate::keymap::SendMode;
 use crate::source::{ChatSource, ChatViewModel, HarnessChoice};
 use crate::write::Outcome;
-use autopilot_shared::api::{idempotency_key, ApiClient, ApiResult};
+use autopilot_shared::api::{idempotency_key, ApiClient, ApiError, ApiResult};
 use autopilot_shared::attachments::Attachment;
 use autopilot_shared::chat::{
     ChatEntry, ChatRef, ChatTurnState, ChatView, ComposerSpec, ConfigurationScope,
@@ -44,6 +44,8 @@ pub struct SendRequest {
 /// open.
 #[derive(Debug, Clone, Default)]
 pub struct Extras {
+    /// A feature's authorized scope. Changing it drops cached older pages.
+    pub scope_key: Option<String>,
     pub locked: bool,
     pub pinned: Vec<ChatEntry>,
     pub open_decisions: HashSet<String>,
@@ -296,12 +298,29 @@ impl ApiChatSource {
         self.view.loading = false;
         match result {
             Ok((view, extras)) => {
+                if extras.scope_key != self.extras.scope_key {
+                    self.pages = Pages::default();
+                }
                 self.pages.set_latest(view.entries, view.has_older);
                 self.view.turn = view.turn;
                 self.extras = extras;
                 self.view.error = None;
             }
-            Err(error) => self.view.error = Some(error.to_string()),
+            Err(error) => {
+                if matches!(
+                    error,
+                    ApiError::Unauthorized { .. }
+                        | ApiError::Status {
+                            status: 403 | 404,
+                            ..
+                        }
+                ) {
+                    self.pages = Pages::default();
+                    self.extras = Extras::default();
+                    self.view.turn = None;
+                }
+                self.view.error = Some(error.to_string());
+            }
         }
         self.rebuild();
         self.sync_choice_from_turn(cx);
@@ -549,6 +568,7 @@ impl ChatSource for ApiChatSource {
         cx.notify();
         let client = self.client.clone();
         let chat = self.backend.chat();
+        let scope_key = self.extras.scope_key.clone();
         cx.spawn(async move |this, cx| {
             let page = cx
                 .background_executor()
@@ -556,6 +576,10 @@ impl ChatSource for ApiChatSource {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.view.loading = false;
+                if this.extras.scope_key != scope_key {
+                    cx.notify();
+                    return;
+                }
                 match page {
                     Ok(page) => this.pages.push_older(page.entries, page.has_older),
                     Err(error) => this.view.error = Some(error.to_string()),
