@@ -600,7 +600,9 @@ mod tests {
 
 /// Standard tab-strip keyboard navigation. The UI supplies focus handles.
 pub fn tab_key_index(current: usize, count: usize, key: &str) -> Option<usize> {
-    if count == 0 { return None; }
+    if count == 0 {
+        return None;
+    }
     match key {
         "left" => Some((current + count - 1) % count),
         "right" => Some((current + 1) % count),

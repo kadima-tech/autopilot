@@ -17,7 +17,7 @@ import type { LeaseToolGrant } from "./tools";
 export const WORKER_PROTOCOL_VERSION = 2;
 
 /** The lease purposes protocol v1 knew; a workstream run has none. */
-export type LeasePurpose = "planning" | "breakout" | "design";
+export type LeasePurpose = "planning" | "breakout" | "design" | "supervisor";
 
 /** What a worker needs to run one chat turn, independent of the surface it belongs to. */
 export interface LeaseChat {
@@ -101,10 +101,12 @@ const TOOL_URL: Record<ToolGrantId, keyof LeaseToolUrls> = {
   "memory.propose": "memoryUrl",
 };
 
-/** The supervisor routes PM turns; it never receives a worker lease or engineering tools. */
-export type WorkerChatSurface = Exclude<ChatSurface, "supervisor">;
-
-const SURFACE_LEASES: Record<WorkerChatSurface, Omit<LeaseChat, "toolGrants" | "promptParts"> & { tools: ToolGrantId[]; promptParts: PromptPartId[] }> = {
+const SURFACE_LEASES: Record<ChatSurface, Omit<LeaseChat, "toolGrants" | "promptParts"> & { tools: ToolGrantId[]; promptParts: PromptPartId[] }> = {
+  supervisor: {
+    surface: "supervisor", promptParts: ["role.supervisor"], tools: [],
+    workspace: "scratch", activity: "intent-only",
+    contextFile: { file: "portfolio-context.txt", objective: "Answer the user's question using only the authorized portfolio context and transcript below." },
+  },
   workstream: {
     surface: "workstream",
     promptParts: ["rules.worktree", "design.handoff", "tool.pr", "tool.image"],
@@ -146,7 +148,7 @@ const SURFACE_LEASES: Record<WorkerChatSurface, Omit<LeaseChat, "toolGrants" | "
  * without a review remote gets no `pr.open`.
  */
 export function leaseChat(
-  surface: WorkerChatSurface,
+  surface: ChatSurface,
   options: {
     conflictFix?: boolean;
     tools?: LeaseToolUrls | null;
@@ -192,11 +194,11 @@ export function leaseChat(
   return { ...rest, promptParts: visibleParts, toolGrants };
 }
 
-export function surfaceForPurpose(purpose: LeasePurpose | undefined): WorkerChatSurface {
+export function surfaceForPurpose(purpose: LeasePurpose | undefined): ChatSurface {
   return purpose ?? "workstream";
 }
 
-export function purposeForSurface(surface: WorkerChatSurface): LeasePurpose | undefined {
+export function purposeForSurface(surface: ChatSurface): LeasePurpose | undefined {
   return surface === "workstream" ? undefined : surface;
 }
 
@@ -229,11 +231,11 @@ export function leaseMessageHeader(kind: LeaseMessageKind, surface: ChatSurface,
  * this control plane does not know.
  */
 export function readLeaseMessage(msg: { type?: unknown; surface?: unknown }): { kind: LeaseMessageKind; surface: ChatSurface | null; protocol: 1 | 2 } | null {
-  const match = /^(?:(planning|design)\.)?(heartbeat|event|complete)$/.exec(String(msg.type ?? ""));
+  const match = /^(?:(planning|design|supervisor)\.)?(heartbeat|event|complete)$/.exec(String(msg.type ?? ""));
   if (!match) return null;
   const kind = match[2] as LeaseMessageKind;
   if (match[1]) return { kind, surface: match[1] as ChatSurface, protocol: 1 };
   if (msg.surface === undefined) return { kind, surface: "workstream", protocol: 1 };
-  const surface = ["workstream", "planning", "breakout", "design"].includes(String(msg.surface)) ? (msg.surface as ChatSurface) : null;
+  const surface = ["workstream", "planning", "breakout", "design", "supervisor"].includes(String(msg.surface)) ? (msg.surface as ChatSurface) : null;
   return { kind, surface, protocol: 2 };
 }

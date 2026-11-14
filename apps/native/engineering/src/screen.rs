@@ -13,6 +13,11 @@ pub enum ScreenEvent {
     PickProject(String),
     /// Reuse Planning's existing board for a portfolio drill-down.
     OpenBoard(String),
+    /// Open the originating PM, including when its project is already selected.
+    OpenPm {
+        project: String,
+        conversation: Option<String>,
+    },
     /// Show this workstream on the Engineering screen.
     OpenWorkstream(String),
     /// The selection changed; the host saves its state.

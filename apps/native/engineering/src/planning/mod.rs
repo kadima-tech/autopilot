@@ -10,8 +10,8 @@ mod board;
 mod conversations;
 mod header;
 mod memory;
-mod tabs;
 mod supervisor;
+mod tabs;
 mod widgets;
 
 pub use widgets::breakout_card;
@@ -64,6 +64,7 @@ impl<T> Default for Loaded<T> {
 pub struct PlanningScreen {
     supervisor: Entity<supervisor::SupervisorScreen>,
     supervisor_open: bool,
+    pm_group_open: bool,
     client: ApiClient,
     links: LinkHandler,
     registry: Rc<WidgetRegistry>,
@@ -110,6 +111,9 @@ impl EventEmitter<ScreenEvent> for PlanningScreen {}
 impl PlanningScreen {
     /// The open conversation's last turn, for the status bar.
     pub fn chat_turn(&self, cx: &gpui::App) -> Option<autopilot_shared::chat::ChatTurnState> {
+        if self.supervisor_open || self.project.is_none() {
+            return self.supervisor.read(cx).turn(cx);
+        }
         let (_, chat) = self.chat.as_ref()?;
         chat.read(cx).source().read(cx).view().turn.clone()
     }
@@ -138,7 +142,8 @@ impl PlanningScreen {
             .detach();
         }
         let memory_query = cx.new(|cx| TextInput::new("Search project memory…", cx));
-        let memory_correction = cx.new(|cx| TextInput::new("Correct the statement…", cx).multiline(4));
+        let memory_correction =
+            cx.new(|cx| TextInput::new("Correct the statement…", cx).multiline(4));
         let memory_reason = cx.new(|cx| TextInput::new("Why is this correction needed?", cx));
         let memory_share = cx.new(|cx| TextInput::new("Project id to share with", cx));
         cx.subscribe(&memory_query, |this, _, event: &InputEvent, cx| {
@@ -147,12 +152,17 @@ impl PlanningScreen {
             }
         })
         .detach();
-        let supervisor = cx.new(|cx| supervisor::SupervisorScreen::new(client.clone(), links.clone(), cx));
-        cx.subscribe(&supervisor, |_, _, event: &ScreenEvent, cx| cx.emit(event.clone())).detach();
+        let supervisor =
+            cx.new(|cx| supervisor::SupervisorScreen::new(client.clone(), links.clone(), cx));
+        cx.subscribe(&supervisor, |_, _, event: &ScreenEvent, cx| {
+            cx.emit(event.clone())
+        })
+        .detach();
         let board = board::BoardState::new(cx);
         Self {
             supervisor,
             supervisor_open: true,
+            pm_group_open: true,
             client,
             links,
             registry: widgets::registry(),
@@ -239,7 +249,8 @@ impl PlanningScreen {
     }
 
     pub fn on_stream(&mut self, message: &StreamMessage, cx: &mut Context<Self>) {
-        self.supervisor.update(cx, |screen, cx| screen.on_stream(message, cx));
+        self.supervisor
+            .update(cx, |screen, cx| screen.on_stream(message, cx));
         if let Some((_, chat)) = &self.chat {
             let source = chat.read(cx).source().clone();
             source.update(cx, |source, cx| source.on_stream(message, cx));
@@ -439,6 +450,18 @@ impl PlanningScreen {
     }
 
     /// The Notes tab, where a filed capture lands.
+    pub fn show_pm(&mut self, conversation: Option<String>, cx: &mut Context<Self>) {
+        self.supervisor_open = false;
+        self.want = conversation.clone();
+        self.set_tab(PlanningTab::Conversation, cx);
+        if let Some(id) = conversation.filter(|id| self.conversation(id).is_some()) {
+            self.open_conversation(id, cx);
+            self.want = None;
+        } else {
+            self.load(cx);
+        }
+    }
+
     pub fn show_board(&mut self, cx: &mut Context<Self>) {
         self.supervisor_open = false;
         self.set_tab(PlanningTab::Board, cx);
@@ -571,29 +594,75 @@ impl Render for PlanningScreen {
                 })
                 .into_any_element()
         };
-        let rows = self.projects.iter().map(|(_, name)| crate::shell::sidebar::Row {
-            title: name.clone().into(), sub: "Project manager".into(), dot: None,
-        }).collect();
+        let rows = self
+            .projects
+            .iter()
+            .map(|(_, name)| crate::shell::sidebar::Row {
+                title: name.clone().into(),
+                sub: "Project manager".into(),
+                dot: None,
+            })
+            .collect();
         let ids: Vec<String> = self.projects.iter().map(|(id, _)| id.clone()).collect();
         let owner = cx.entity().downgrade();
+        let toggle = owner.clone();
         let managers = crate::shell::sidebar::RowGroup {
-            key: "supervisor-project-managers".into(), label: "Project managers".into(),
-            rows: Rc::new(rows), open: true, first: true, attention: false,
-            selected: (!self.supervisor_open).then(|| self.projects.iter().position(|(id, _)| Some(id) == self.project.as_ref())).flatten(),
+            key: "supervisor-project-managers".into(),
+            label: "Project managers".into(),
+            rows: Rc::new(rows),
+            open: self.pm_group_open,
+            first: true,
+            attention: false,
+            selected: (!self.supervisor_open)
+                .then(|| {
+                    self.projects
+                        .iter()
+                        .position(|(id, _)| Some(id) == self.project.as_ref())
+                })
+                .flatten(),
             empty: "No projects yet".into(),
-        }.render(|_, _, _| {}, move |ix, _, cx| {
-            if let Some(id) = ids.get(ix) {
-                let _ = owner.update(cx, |this, cx| {
-                    this.supervisor_open = false;
-                    this.tab = PlanningTab::Conversation;
-                    if this.project.as_ref() == Some(id) { this.sync_transcript(cx); cx.notify(); }
-                    else { cx.emit(ScreenEvent::PickProject(id.clone())); }
+        }
+        .render(
+            move |open, _, cx| {
+                let _ = toggle.update(cx, |this, cx| {
+                    this.pm_group_open = open;
+                    cx.notify();
                 });
-            }
-        });
-        let head = div().p(px(12.)).child(autopilot_ui::Button::new("head-of-product", "Head of Product · All projects").full_width()
-            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| { this.supervisor_open = true; cx.notify(); }))).into_any_element();
+            },
+            move |ix, _, cx| {
+                if let Some(id) = ids.get(ix) {
+                    let _ = owner.update(cx, |this, cx| {
+                        this.supervisor_open = false;
+                        this.tab = PlanningTab::Conversation;
+                        if this.project.as_ref() == Some(id) {
+                            this.sync_transcript(cx);
+                            cx.notify();
+                        } else {
+                            cx.emit(ScreenEvent::PickProject(id.clone()));
+                        }
+                    });
+                }
+            },
+        );
+        let head = div()
+            .p(px(12.))
+            .child(
+                autopilot_ui::Button::new("head-of-product", "Head of Product · All projects")
+                    .when(self.supervisor_open, |button| button.primary())
+                    .full_width()
+                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                        this.supervisor_open = true;
+                        cx.notify();
+                    })),
+            )
+            .into_any_element();
         let sidebar = screen::list_column(head, vec![managers]);
-        div().flex_1().min_h_0().min_w_0().flex().child(sidebar).child(body)
+        div()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .flex()
+            .child(sidebar)
+            .child(body)
     }
 }

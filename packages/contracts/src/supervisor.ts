@@ -28,7 +28,7 @@ export interface SupervisorProject {
   reports: SupervisorReport[];
   activeWork: number;
   sourceAt: string | null;
-  coverage: "current" | "older" | "missing";
+  coverage: "current" | "older" | "missing" | "partial";
 }
 export interface SupervisorDelegation {
   seq: number;

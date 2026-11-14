@@ -8,6 +8,7 @@ import { toIso } from "../db";
 import type { EventStore } from "./store";
 import type { PlanningService } from "./planning";
 import { ensurePmConversation } from "./pm-reports";
+import { SupervisorAgent } from "./supervisor-agent";
 import { ChatError, type ChatHandler, type ChatSendInput, type ChatEngine } from "./chat/engine";
 
 type Row = Record<string, any>;
@@ -23,14 +24,19 @@ const REF: ChatRef = { surface: "supervisor", id: SUPERVISOR_ID };
 export class SupervisorService implements ChatHandler {
   readonly surfaces = ["supervisor"] as const;
   readonly busyMessage = "The supervisor is routing your message.";
+  readonly agent: SupervisorAgent;
   constructor(private db: Db, private store: EventStore, private planning: PlanningService,
-    private engine: () => ChatEngine) {}
+    private engine: () => ChatEngine, dataDir = ".data", private cancelRuntime?: (turn: string, runtime: string | null) => void) {
+    this.agent = new SupervisorAgent(db,store,()=>this.overview(),dataDir);
+  }
 
   async assertExists(ref: ChatRef) {
     if (ref.id !== SUPERVISOR_ID) throw new ChatError("Supervisor not found", 404);
   }
 
   async existing(_ref: ChatRef, requestKey: string) {
+    const turn = await this.db.one<Row>(`select id from chat_turns where surface='supervisor' and chat_id=$1 and request_key=$2`, [SUPERVISOR_ID,requestKey]);
+    if (turn) return {turnId:String(turn.id)};
     const row = await this.db.one<Row>(
       `select payload from events where chat_surface='supervisor' and chat_id=$1
         and type='supervisor.receipt' and payload->>'requestKey'=$2 order by seq limit 1`, [SUPERVISOR_ID, requestKey]);
@@ -59,11 +65,14 @@ export class SupervisorService implements ChatHandler {
         const parsed = PmReportSchema.safeParse(row.payload);
         return parsed.success ? [{ seq: Number(row.seq), conversationId: String(row.chat_id), report: parsed.data, unresolved: !!row.unresolved }] : [];
       }).sort((a,b) => b.seq-a.seq);
-      const work = await this.db.rows<Row>(`select status from workstreams where project_id=$1 and not archived`, [project.id]);
+      const work = await this.db.rows<Row>(`select id,status from workstreams where project_id=$1 and not archived`, [project.id]);
       const attention = await this.db.one<Row>(`select count(*)::int as n from attention_items a join workstreams w on w.id=a.workstream_id where w.project_id=$1 and not w.archived`, [project.id]);
       const newestAt = reports[0]?.report.occurredAt ?? null;
       // Older reports remain inspectable, but never certify current health.
-      const coverage = !newestAt ? "missing" : Date.now()-Date.parse(newestAt) > 24*60*60*1000 ? "older" : "current";
+      const coveredWork = new Set(reports.map(r=>r.report.workstreamId));
+      const coverage = !newestAt || !Number.isFinite(Date.parse(newestAt)) ? "missing"
+        : Date.now()-Date.parse(newestAt) > 24*60*60*1000 ? "older"
+        : work.some(w=>!coveredWork.has(w.id)) ? "partial" : "current";
       const conditions = projectConditions({ reports, coverageKnown: coverage === "current",
         blocked: reports.some(r => r.unresolved && ["blocked", "needs_decision"].includes(r.report.kind)),
         failed: work.some(w => w.status === "failed") || reports.some(r => r.unresolved && r.report.kind === "failed"),
@@ -99,8 +108,12 @@ export class SupervisorService implements ChatHandler {
   async enqueue(_ref: ChatRef, input: ChatSendInput) {
     const overview = await this.overview();
     const projectIds = overview.projects.map(p => p.id);
+    if (!input.supervisorTarget) {
+      const queued = await this.agent.enqueue(input,overview);
+      if (queued) return queued;
+    }
     let result: Record<string, unknown> = {};
-    let answer = supervisorStatusText(overview);
+    let answer = `No usable supervisor agent is available. Showing the sourced portfolio report instead.\n\n${supervisorStatusText(overview)}`;
     let payload: Record<string, unknown> | null = null;
     if (input.supervisorTarget) {
       const { projectId, sourceSeq } = input.supervisorTarget;
@@ -145,12 +158,15 @@ export class SupervisorService implements ChatHandler {
     return result;
   }
 
-  async stop() { throw new ChatError("The supervisor has no engineering run. Stop the originating PM turn in Planning."); }
+  async stop(_ref: ChatRef, active: Row) {
+    const ended = await this.agent.cancel(String(active.id));
+    if (ended) this.cancelRuntime?.(String(active.id),ended.runtimeId);
+  }
   async decide(): Promise<never> { throw new ChatError("Use the originating project's existing approval controls."); }
 
   async project(_ref: ChatRef, page: { before?: number; limit: number }) {
     const rows = await this.db.rows<Row>(
-      `select e.seq,e.type,e.payload,e.created_at from events e
+      `select e.seq,e.turn_id,e.type,e.payload,e.created_at from events e
        where e.chat_surface='supervisor' and e.chat_id=$1 and ($2::bigint is null or e.seq<$2)
          and e.type in ('user.message','agent.message')
          and not exists (select 1 from jsonb_array_elements_text(e.payload->'projectIds') as scoped(project_id)
@@ -158,9 +174,21 @@ export class SupervisorService implements ChatHandler {
        order by e.seq desc limit $3`, [SUPERVISOR_ID, page.before ?? null, page.limit+1]);
     const hasOlder = rows.length > page.limit;
     const entries: ChatEntry[] = rows.slice(0,page.limit).reverse().map(row => ({ key: `supervisor:${row.seq}`,
-      seq: Number(row.seq), turnId: null, createdAt: toIso(row.created_at)!,
+      seq: Number(row.seq), turnId: row.turn_id??null, createdAt: toIso(row.created_at)!,
       role: row.type === "user.message" ? "user" : "agent", kind: "text", text: String(row.payload.text),
     }));
+    if (page.before === undefined) {
+      // Escalations arrive as live views of the originating PM reports, not
+      // copied notifications or a second source of approval state.
+      for (const project of (await this.overview()).projects) {
+        for (const source of project.reports.filter(r=>r.unresolved)) {
+          entries.push({key:`supervisor-source:${project.id}:${source.seq}`,seq:null,turnId:null,
+            createdAt:source.report.occurredAt,role:"system",kind:"widget",eventType:"pm.report",
+            widget:{type:"pm.report",data:{...source.report,supervisorProjectId:project.id,
+              supervisorProjectName:project.name,supervisorSourceSeq:source.seq}}});
+        }
+      }
+    }
     return { entries, hasOlder };
   }
 }

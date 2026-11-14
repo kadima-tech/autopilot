@@ -6,6 +6,7 @@ import { ChatError, type ChatEngine } from "./domain/chat/engine";
 /** Operator authentication is mandatory whenever the control plane is remote. */
 export function registerSupervisorRoutes(app: FastifyInstance, supervisor: SupervisorService, engine: ChatEngine) {
   app.get("/api/supervisor", () => supervisor.overview());
+  app.post("/api/supervisor/stop", () => engine.stop({surface:"supervisor",id:SUPERVISOR_ID}));
   app.post("/api/supervisor/messages", async (req, reply) => {
     const parsed = SupervisorMessage.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0]?.message });

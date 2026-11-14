@@ -224,9 +224,9 @@ export const CHAT_SPECS: Record<ChatSurface, ChatSpec> = {
   supervisor: {
     surface: "supervisor",
     harness: { allowOpenShell: false, allowPerTurnOverride: false, inheritFromPreviousTurn: false },
-    tools: [], prompt: [], widgets: [],
+    tools: [], prompt: ["role.supervisor"], widgets: ["pm.report"],
     composer: {
-      attachments: false, queueWhileRunning: false, interrupt: false, stop: false, harnessPicker: false,
+      attachments: false, queueWhileRunning: false, interrupt: false, stop: true, harnessPicker: false,
       placeholder: placeholder("Ask for a portfolio report, or choose a PM destination", "Routing…", "Portfolio unavailable"),
     },
     workspace: "scratch", session: "none", activity: "intent-only",

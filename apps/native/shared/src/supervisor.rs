@@ -69,13 +69,17 @@ pub struct Routing {
 }
 impl Routing {
     pub fn bind(&mut self, destination: Option<Destination>) -> Result<(), String> {
-        if self.pending.is_some() { return Err("Delivery is not confirmed. Retry the original message before changing its destination.".into()); }
+        if self.pending.is_some() {
+            return Err("Delivery is not confirmed. Retry the original message before changing its destination.".into());
+        }
         self.destination = destination;
         Ok(())
     }
     pub fn request(&mut self, text: &str, key: &str) -> Result<Value, String> {
         if let Some((_, prior, _)) = &self.pending {
-            if prior != text { return Err("Delivery is not confirmed. Restore and retry the original message; a second operation has not been sent.".into()); }
+            if prior != text {
+                return Err("Delivery is not confirmed. Restore and retry the original message; a second operation has not been sent.".into());
+            }
         } else {
             self.pending = Some((key.to_owned(), text.to_owned(), self.destination.clone()));
         }
@@ -83,49 +87,117 @@ impl Routing {
         let mut body = json!({ "text": text, "requestKey": key });
         if let Some(target) = destination {
             body["projectId"] = json!(target.project_id);
-            if let Some(seq) = target.source_seq { body["sourceSeq"] = json!(seq); }
+            if let Some(seq) = target.source_seq {
+                body["sourceSeq"] = json!(seq);
+            }
         }
         Ok(body)
     }
-    pub fn settled(&mut self) { self.pending = None; }
-    pub fn uncertain(&self) -> bool { self.pending.is_some() }
+    pub fn can_discuss(&self, project: &str) -> bool {
+        self.pending.is_none()
+            && self
+                .destination
+                .as_ref()
+                .is_none_or(|d| d.project_id == project)
+    }
+    pub fn settled(&mut self) {
+        self.pending = None;
+    }
+    pub fn uncertain(&self) -> bool {
+        self.pending.is_some()
+    }
     pub fn label(&self) -> String {
         match &self.destination {
-            Some(d) => format!("To: {} · PM{}", d.project_name, if d.source_seq.is_some() { " · escalation reply" } else { "" }),
+            Some(d) => format!(
+                "To: {} · PM{}",
+                d.project_name,
+                if d.source_seq.is_some() {
+                    " · escalation reply"
+                } else {
+                    ""
+                }
+            ),
             None => "Portfolio report · no instruction will be broadcast".into(),
         }
     }
     pub fn access_changed(&mut self, projects: &[Project]) {
-        if self.destination.as_ref().is_some_and(|d| !projects.iter().any(|p| p.id == d.project_id)) {
+        if self
+            .destination
+            .as_ref()
+            .is_some_and(|d| !projects.iter().any(|p| p.id == d.project_id))
+        {
             // Keep an uncertain dispatch frozen; server rechecks authorization.
-            if self.pending.is_none() { self.destination = None; }
+            if self.pending.is_none() {
+                self.destination = None;
+            }
         }
     }
 }
 
 pub fn condition_label(condition: &str) -> &str {
-    match condition { "healthy" => "Healthy", "at_risk" => "At risk", "blocked" => "Blocked",
-        "needs_decision" => "Needs decision", _ => "No PM report" }
+    match condition {
+        "healthy" => "Healthy",
+        "at_risk" => "At risk",
+        "blocked" => "Blocked",
+        "needs_decision" => "Needs decision",
+        _ => "Unknown",
+    }
 }
 pub fn condition_status(condition: &str) -> &'static str {
-    match condition { "healthy" => "done", "blocked" | "at_risk" => "failed", "needs_decision" => "needs_action", _ => "unknown" }
+    match condition {
+        "healthy" => "done",
+        "blocked" => "failed",
+        "at_risk" => "needs_action",
+        "needs_decision" => "needs_action",
+        _ => "unknown",
+    }
 }
 pub fn delivery_label(state: &str) -> &str {
-    match state { "acknowledged" => "PM acknowledged · in progress", "responded" => "PM responded · verify outcome in source reports",
-        "failed" => "PM turn failed", "cancelled" => "PM turn cancelled", _ => "Queued · awaiting PM acknowledgement" }
+    match state {
+        "acknowledged" => "PM acknowledged · in progress",
+        "responded" => "PM responded · verify outcome in source reports",
+        "failed" => "PM turn failed",
+        "cancelled" => "PM turn cancelled",
+        _ => "Queued · awaiting PM acknowledgement",
+    }
 }
 pub fn composer() -> ComposerSpec {
-    ComposerSpec { placeholder: ComposerPlaceholder { idle: "Ask for a portfolio report, or choose a PM destination".into(),
-        running: "Routing…".into(), locked: "Portfolio unavailable".into() }, ..Default::default() }
+    ComposerSpec {
+        stop: true,
+        placeholder: ComposerPlaceholder {
+            idle: "Ask for a portfolio report, or choose a PM destination".into(),
+            running: "Routing…".into(),
+            locked: "Portfolio unavailable".into(),
+        },
+        ..Default::default()
+    }
 }
 impl ApiClient {
-    pub fn supervisor(&self) -> ApiResult<Overview> { self.get_json("/api/supervisor") }
+    pub fn supervisor(&self) -> ApiResult<Overview> {
+        self.get_json("/api/supervisor")
+    }
+}
+
+/// Local navigation target; this does not authorize a reply on the server.
+pub fn reply_target(project: &str, seq: i64) -> String {
+    format!("supervisor-reply:{project}:{seq}")
+}
+pub fn parse_reply_target(target: &str) -> Option<(String, i64)> {
+    let (project, seq) = target.strip_prefix("supervisor-reply:")?.rsplit_once(':')?;
+    let seq = seq.parse::<i64>().ok()?;
+    (!project.is_empty() && seq > 0).then(|| (project.to_owned(), seq))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn destination(id: &str) -> Destination { Destination { project_id: id.into(), project_name: id.into(), source_seq: Some(42) } }
+    fn destination(id: &str) -> Destination {
+        Destination {
+            project_id: id.into(),
+            project_name: id.into(),
+            source_seq: Some(42),
+        }
+    }
     #[test]
     fn uncertain_delivery_freezes_text_key_and_project_until_acknowledged() {
         let mut r = Routing::default();
@@ -136,14 +208,21 @@ mod tests {
         assert_eq!(r.request("Please investigate", "key-two").unwrap(), first);
         assert_eq!(first["projectId"], "one");
         assert_eq!(first["sourceSeq"], 42);
+        assert!(!r.can_discuss("two"));
         r.settled();
+        assert!(!r.can_discuss("two"));
+        assert!(r.can_discuss("one"));
         r.bind(Some(destination("two"))).unwrap();
         assert_eq!(r.request("Next", "next-key").unwrap()["projectId"], "two");
     }
     #[test]
     fn portfolio_never_silently_broadcasts_and_access_changes_clear_binding() {
         let mut r = Routing::default();
-        assert!(r.request("Status?", "one").unwrap().get("projectId").is_none());
+        assert!(r
+            .request("Status?", "one")
+            .unwrap()
+            .get("projectId")
+            .is_none());
         r.settled();
         r.bind(Some(destination("removed"))).unwrap();
         r.access_changed(&[]);
@@ -153,6 +232,9 @@ mod tests {
     fn pm_response_never_claims_completion() {
         assert!(delivery_label("responded").contains("verify outcome"));
         assert!(delivery_label("queued").contains("awaiting"));
-        assert_eq!(condition_label("unknown"), "No PM report");
+        assert_eq!(condition_label("unknown"), "Unknown");
+        let target = reply_target("one", 42);
+        assert_eq!(parse_reply_target(&target), Some(("one".into(), 42)));
+        assert!(parse_reply_target("supervisor-reply:one:-1").is_none());
     }
 }

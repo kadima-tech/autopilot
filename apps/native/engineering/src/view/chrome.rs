@@ -310,6 +310,16 @@ impl EngineeringView {
     fn on_screen_event<E>(&mut self, _: Entity<E>, event: &ScreenEvent, cx: &mut Context<Self>) {
         match event {
             ScreenEvent::PickProject(id) => self.set_scope(ProjectScope::Project(id.clone()), cx),
+            ScreenEvent::OpenPm {
+                project,
+                conversation,
+            } => {
+                self.set_scope(ProjectScope::Project(project.clone()), cx);
+                self.navigate(Screen::Planning, cx);
+                if let Some(planning) = &self.planning {
+                    planning.update(cx, |screen, cx| screen.show_pm(conversation.clone(), cx));
+                }
+            }
             ScreenEvent::OpenBoard(id) => {
                 self.set_scope(ProjectScope::Project(id.clone()), cx);
                 self.navigate(Screen::Planning, cx);

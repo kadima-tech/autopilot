@@ -62,8 +62,8 @@ test("portfolio conversation never executes or broadcasts an unscoped instructio
   const f = await fixture(t);
   await f.engine.send(f.ref, {text: "Merge all projects", requestKey: "portfolio"});
   const view = await f.engine.view(f.ref);
-  assert.equal(view.entries.length, 2);
-  assert.match(view.entries[1]!.text!, /do not broadcast instructions/);
+  assert.equal(view.entries.filter(e=>e.kind==="text").length, 2);
+  assert.match(view.entries.find(e=>e.role==="agent")!.text!, /do not broadcast instructions/);
   assert.equal((await f.db.rows(`select id from chat_turns`)).length, 0);
   assert.equal((await f.supervisor.overview()).delegations.length, 0);
 });
@@ -108,7 +108,7 @@ test("deleted projects disappear from portfolio, retained history and dispatch",
   const overview = await f.supervisor.overview();
   assert.ok(!overview.projects.some(p=>p.id==="two"));
   assert.equal(overview.delegations.length, 0);
-  assert.equal((await f.engine.view(f.ref)).entries.length, 0);
+  assert.equal((await f.engine.view(f.ref)).entries.filter(e=>e.kind==="text").length, 0);
   await assert.rejects(f.engine.send(f.ref, {text:"Investigate",requestKey:"new",supervisorTarget:{projectId:"two"}}), /no longer available/);
   await assert.rejects(f.engine.view({surface:"supervisor",id:"other-user"}), /not found/);
 });
@@ -127,4 +127,67 @@ test("portfolio routes require the operator, not an agent tool token", async t =
   }
   const response = await app.inject({method:"POST",url:"/api/supervisor/messages",headers:{authorization:"Bearer operator-token-at-least-24-characters"},payload:{text:"Reply",requestKey:"bad",sourceSeq:42}});
   assert.equal(response.statusCode, 400);
+});
+
+test("a supervisor-capable runtime answers portfolio questions without project tools", async t => {
+  const f = await fixture(t);
+  await f.db.rows(`update runtimes set capabilities=capabilities || '{"supervisorChat":true}'::jsonb where id='runtime'`);
+  const queued = await f.engine.send(f.ref, {text:"Which projects need my attention and why?",requestKey:"agent-question"});
+  assert.ok(queued.turnId);
+  assert.equal((await f.db.one<any>(`select count(*)::int as n from chat_turns where surface='planning'`))!.n,0);
+  const lease = await f.supervisor.agent.claimNext("runtime",["codex"]);
+  assert.ok(lease);
+  assert.equal(lease.purpose,"supervisor");
+  assert.deepEqual(lease.chat!.promptParts,["role.supervisor"]);
+  assert.deepEqual(lease.chat!.toolGrants,[]);
+  assert.equal(lease.tools,null);
+  assert.equal(lease.workspace.repoPath,"");
+  assert.match(lease.task.objective,/Atlas/);
+  assert.match(lease.task.objective,/Which projects need my attention/);
+  const fence = {runId:lease.runId,leaseId:lease.leaseId,epoch:lease.epoch};
+  await assert.rejects(f.supervisor.agent.onHeartbeat("other-runtime",fence),/Stale lease/);
+  await f.supervisor.agent.onEvent("runtime",{...fence,event:{type:"action.proposed",payload:{action:{type:"merge"}}}});
+  assert.equal((await f.db.rows(`select id from planning_actions`)).length,0);
+  await f.supervisor.agent.onComplete("runtime",{...fence,status:"completed",summary:"Atlas is blocked; its PM reports missing credentials. Beacon needs a decision about failed tests."});
+  const view = await f.engine.view(f.ref);
+  assert.match(view.entries.find(e=>e.role==="agent")!.text!,/Atlas is blocked/);
+  assert.equal(view.turn?.status,"completed");
+});
+
+test("supervisor answer is withheld when its project visibility changes mid-turn", async t => {
+  const f = await fixture(t);
+  await f.db.rows(`update runtimes set capabilities=capabilities || '{"supervisorChat":true}'::jsonb where id='runtime'`);
+  await f.engine.send(f.ref, {text:"What is Beacon doing?",requestKey:"visibility"});
+  const lease = (await f.supervisor.agent.claimNext("runtime",["codex"]))!;
+  await f.db.rows(`delete from projects where id='two'`);
+  await f.supervisor.agent.onComplete("runtime",{runId:lease.runId,leaseId:lease.leaseId,epoch:lease.epoch,status:"completed",summary:"Private Beacon details"});
+  const view = await f.engine.view(f.ref);
+  assert.doesNotMatch(JSON.stringify(view.entries),/Private Beacon/);
+  assert.equal(view.turn?.status,"failed");
+});
+
+test("crash after PM enqueue reconciles one operation even when the escalation was resolved", async t => {
+  const f = await fixture(t);
+  const source = (await f.supervisor.overview()).projects.find(p=>p.id==="one")!.reports[0]!;
+  const append = f.store.appendChat.bind(f.store);
+  let fail = true;
+  f.store.appendChat = async (...args) => {
+    if (args[0].surface === "supervisor" && fail) { fail=false; throw new Error("simulated receipt failure"); }
+    return append(...args);
+  };
+  const request = {text:"Explain my options",requestKey:"crash-retry",supervisorTarget:{projectId:"one",sourceSeq:source.seq}};
+  await assert.rejects(f.engine.send(f.ref,request),/simulated receipt failure/);
+  await f.db.rows(`delete from attention_items where workstream_id='w1'`);
+  await f.engine.send(f.ref,request);
+  assert.equal((await f.db.one<any>(`select count(*)::int as n from chat_turns where surface='planning'`))!.n,1);
+  assert.equal((await f.supervisor.overview()).delegations.length,1);
+});
+
+test("older sources remain inspectable but do not certify current health", async t => {
+  const f = await fixture(t);
+  await f.db.rows(`update events set payload=jsonb_set(payload,'{occurredAt}','"2020-01-01T00:00:00Z"') where type='pm.report' and payload->>'workstreamId'='w3'`);
+  const cedar = (await f.supervisor.overview()).projects.find(p=>p.id==="three")!;
+  assert.equal(cedar.coverage,"older");
+  assert.deepEqual(cedar.conditions,["unknown"]);
+  assert.equal(cedar.reports.length,1);
 });

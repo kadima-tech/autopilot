@@ -6,7 +6,10 @@
 use crate::badge::{Count, CountTone};
 use crate::events::SelectHandler;
 use crate::theme::{color, text, theme};
-use gpui::{div, prelude::*, px, App, ClickEvent, Div, ElementId, FocusHandle, SharedString, Stateful, Window};
+use gpui::{
+    div, prelude::*, px, App, ClickEvent, Div, ElementId, FocusHandle, SharedString, Stateful,
+    Window,
+};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -63,20 +66,26 @@ impl Choices {
                 });
             let key_handler = on_select.clone();
             let handles = focus.clone();
-            let item = style(item, active)
-                .when_some(focus.get(ix), |el, handle| {
-                    el.track_focus(handle).tab_index(ix as isize).tab_stop(active)
-                        .focus(|style| style.border_color(color(theme().base.accent)))
-                        .on_key_down(move |event, window, cx| {
-                            if let Some(next) = autopilot_shared::present::tab_key_index(ix, count, &event.keystroke.key) {
-                                if let (Some(handler), Some(handle)) = (&key_handler, handles.get(next)) {
-                                    window.focus(handle);
-                                    handler(&next, window, cx);
-                                    cx.stop_propagation();
-                                }
+            let item = style(item, active).when_some(focus.get(ix), |el, handle| {
+                el.track_focus(handle)
+                    .tab_index(ix as isize)
+                    .tab_stop(active)
+                    .focus(|style| style.border_color(color(theme().base.accent)))
+                    .on_key_down(move |event, window, cx| {
+                        if let Some(next) = autopilot_shared::present::tab_key_index(
+                            ix,
+                            count,
+                            &event.keystroke.key,
+                        ) {
+                            if let (Some(handler), Some(handle)) = (&key_handler, handles.get(next))
+                            {
+                                window.focus(handle);
+                                handler(&next, window, cx);
+                                cx.stop_propagation();
                             }
-                        })
-                });
+                        }
+                    })
+            });
             match on_select.clone() {
                 Some(handler) if !active => {
                     item.on_click(move |_: &ClickEvent, window, cx| handler(&ix, window, cx))

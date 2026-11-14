@@ -101,6 +101,7 @@ impl ChatBackend for DesignBackend {
         });
         let questions = review.open_questions().map(|job| answer_entry(&job.id));
         let extras = Extras {
+            scope_key: None,
             locked: review.handed_off(),
             open_decisions: step.iter().map(|step| step.target.clone()).collect(),
             pinned: questions

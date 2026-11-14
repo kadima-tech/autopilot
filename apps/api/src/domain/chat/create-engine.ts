@@ -20,11 +20,12 @@ export function createChatEngine(deps: {
   commands: CommandService;
   planning: PlanningService;
   design?: DesignAgentService | null;
+  supervisor?: SupervisorService;
   runtime?: ChatRuntime | null;
 }): ChatEngine {
   const { db, store, commands, planning } = deps;
   const runtime = () => deps.runtime ?? null;
-  const supervisor = new SupervisorService(db, store, planning, () => engine);
+  const supervisor = deps.supervisor ?? new SupervisorService(db, store, planning, () => engine);
   const engine: ChatEngine = new ChatEngine(
     db,
     store,

@@ -50,7 +50,7 @@ export interface EndedTurn {
  */
 export interface TurnSource {
   /** The source's name, also its fairness slot. */
-  readonly surface: "workstream" | "planning" | "design";
+  readonly surface: "workstream" | "planning" | "design" | "supervisor";
   /** Surfaces whose lease messages this source handles. */
   readonly handles: readonly ChatSurface[];
   /** Lease the oldest queued turn this runtime can run, or null. */

@@ -13,6 +13,7 @@ import {
 } from "./design-review";
 import { DESIGN_DECISION_MAX_REASON, DesignDecisionSchema } from "./planning";
 import type { ChatSurface } from "./chat";
+import type { LeasePurpose } from "./worker-protocol";
 import type { LeaseChat, LeaseGit, WorkspaceTransport } from "./worker-protocol";
 
 export const Id = z.string().min(1);
@@ -3419,6 +3420,8 @@ export type WorkerHello = {
     instances?: HarnessInstance[];
     /** Worker protocol version (`WORKER_PROTOCOL_VERSION`); absent means 1. */
     protocol?: number;
+    /** Supports the read-only portfolio role; older workers must not receive it. */
+    supervisorChat?: boolean;
     /** Workspace transports this runtime can run leases with; absent means `["shared"]`. */
     workspaces?: WorkspaceTransport[];
   };
@@ -3526,7 +3529,7 @@ export type ControlToWorker =
   | {
       type: "lease";
       /** Protocol v1 surface marker, still sent beside `chat` for workers that predate v2. */
-      purpose?: "planning" | "breakout" | "design";
+      purpose?: LeasePurpose;
       /** Protocol v2: how to run this turn. Always sent; v1 workers ignore it. */
       chat?: LeaseChat;
       leaseId: string;

@@ -2,54 +2,14 @@
 //! autonomy policy and the tabs, and the note when there is no conversation.
 
 use super::{Busy, PlanningScreen};
-use crate::screen::{header, ScreenEvent};
+use crate::screen::header;
 use autopilot_shared::planning::{PlanningTab, AUTONOMY};
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Button, EmptyNote, Segmented, Tabs, Tag};
-use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Focusable, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Focusable};
 
 impl PlanningScreen {
-    pub(super) fn render_picker(&self, cx: &mut Context<Self>) -> AnyElement {
-        let base = theme().base;
-        div()
-            .flex_1()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(10.))
-            .child(
-                div()
-                    .text_size(px(16.))
-                    .text_color(color(base.text))
-                    .child("Plan with your project manager"),
-            )
-            .child(div().text_color(color(base.dim)).child(
-                "Choose a project to discuss priorities, organize tasks, and coordinate workers.",
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .justify_center()
-                    .gap(px(6.))
-                    .children(self.projects.iter().map(|(id, name)| {
-                        let id = id.clone();
-                        Button::new(
-                            SharedString::from(format!("pick-{id}")),
-                            format!("{name} ›"),
-                        )
-                        .on_click(cx.listener(
-                            move |_, _: &ClickEvent, _, cx| {
-                                cx.emit(ScreenEvent::PickProject(id.clone()))
-                            },
-                        ))
-                    })),
-            )
-            .into_any_element()
-    }
-
     pub(super) fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let conversation = self.chat.as_ref().map(|(c, _)| c);
         let breakout = conversation.and_then(|conversation| {

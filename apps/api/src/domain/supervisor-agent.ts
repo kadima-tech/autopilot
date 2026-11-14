@@ -1,0 +1,120 @@
+import path from "node:path";
+import { leaseChat, projectHarnessPolicy, SUPERVISOR_ID, type ChatRef, type SupervisorOverview } from "@autopilot/contracts";
+import type { Db } from "../db";
+import { newId } from "./ids";
+import type { EventStore } from "./store";
+import { loadHarnessFallbackOrder } from "./app-settings";
+import { harnessAvailability, resolveHarness } from "./chat/harness-resolver";
+import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
+import { ActiveTurns, claimTurn, fenceTurn, finishTurn, queuedTurns, runningTurns, expiredTurns } from "./chat/turn-store";
+import type { TurnSource, LeaseFence, LeaseEventMessage, LeaseCompleteMessage, LeaseGrant } from "./chat/turn-source";
+import { ChatError, type ChatSendInput } from "./chat/engine";
+
+type Row = Record<string, any>;
+const REF: ChatRef = { surface: "supervisor", id: SUPERVISOR_ID };
+const SURFACES = ["supervisor"] as const;
+
+/** Read-only conversation turns, using the shared harness resolver, runner,
+ * turn store and lease fence. No project or engineering tool token is granted. */
+export class SupervisorAgent implements TurnSource {
+  readonly surface = "supervisor" as const;
+  readonly handles = SURFACES;
+  private active = new ActiveTurns();
+  constructor(private db: Db, private store: EventStore, private overview: () => Promise<SupervisorOverview>, private dataDir: string) {}
+  get activeCount() { return this.active.size; }
+  activeForRuntime(id: string) { return this.active.forRuntime(id); }
+
+  async enqueue(input: ChatSendInput, overview: SupervisorOverview): Promise<{turnId: string} | null> {
+    const runtimes = await this.db.rows<Row>(`select name,capabilities from runtimes where status='online' and capabilities->>'supervisorChat'='true' order by last_seen desc`);
+    const resolved = resolveHarness(withFallbackOrder(HARNESS_SPECS.planning, await loadHarnessFallbackOrder(this.db)),
+      projectHarnessPolicy({}), {}, harnessAvailability(runtimes));
+    // Still offer sourced reporting without an online agent. Never pretend the
+    // fallback is an AI response, and never send the new role to an old worker.
+    if ("error" in resolved) return null;
+    const turnId = newId("sturn");
+    const projectIds = overview.projects.map(p=>p.id);
+    const events = await this.db.tx(async db => {
+      const inserted = await db.one(`insert into chat_turns(id,surface,chat_id,request_key,adapter,model,data)
+        values($1,'supervisor',$2,$3,$4,$5,$6::jsonb) on conflict do nothing returning id`,
+        [turnId,SUPERVISOR_ID,input.requestKey,resolved.adapter,resolved.model??"",JSON.stringify({projectIds})]);
+      if (!inserted) throw new ChatError("The Head of Product is still responding. Wait or stop this turn before sending.",409);
+      return [await this.store.appendChat(REF,turnId,"user.message",{text:input.text,projectIds},{db}),
+        await this.store.appendChat(REF,turnId,"turn.status",{status:"queued",projectIds},{db})];
+    });
+    this.store.publishChat(events);
+    return {turnId};
+  }
+  async claimNext(runtimeId: string, adapters: string[]): Promise<LeaseGrant | null> {
+    const runtime = await this.db.one<Row>(`select capabilities from runtimes where id=$1`,[runtimeId]);
+    if (runtime?.capabilities?.supervisorChat !== true) return null;
+    for (const turn of await queuedTurns(this.db,SURFACES)) {
+      if (!adapters.includes(turn.adapter)) continue;
+      const leaseId = newId("slease");
+      const claimed = await claimTurn(this.db,turn.id,runtimeId,leaseId);
+      if (!claimed) continue;
+      this.active.set(turn.id,runtimeId);
+      try {
+        const overview = await this.overview();
+        // Context is resolved fresh at lease time. Historical messages are
+        // retained only while every project they concern is still visible.
+        const ids = overview.projects.map(p=>p.id);
+        if ((turn.data?.projectIds??[]).some((id:string)=>!ids.includes(id))) {
+          throw new Error("Project access changed while this question was queued. Ask again.");
+        }
+        const transcript = await this.db.rows<Row>(`select type,payload->>'text' as text from events e
+          where e.chat_surface='supervisor' and e.chat_id=$1 and e.type in ('user.message','agent.message')
+            and not exists(select 1 from jsonb_array_elements_text(e.payload->'projectIds') as scope(id) where not (scope.id=any($2::text[])))
+          order by e.seq desc limit 80`,[SUPERVISOR_ID,ids]);
+        await this.db.rows(`update chat_turns set data=$2::jsonb where id=$1`,[turn.id,JSON.stringify({projectIds:ids})]);
+        await this.event(turn.id,"turn.status",{status:"running"});
+        return {type:"lease",purpose:"supervisor",chat:leaseChat("supervisor",{}),runId:turn.id,
+          workstreamId:SUPERVISOR_ID,leaseId,epoch:claimed.epoch,adapter:turn.adapter,model:turn.model,
+          resumeSessionId:null,profile:null,tools:null,
+          task:{title:"Head of Product",risk:"low",objective:JSON.stringify({portfolio:overview,transcript:transcript.reverse()})},
+          workspace:{path:path.resolve(this.dataDir,"supervisor",turn.id),branch:"",baseBranch:"",baseRef:"",repoPath:""}};
+      } catch(error) { await this.finish(turn.id,"failed","",String(error)); throw error; }
+    }
+    return null;
+  }
+  private async event(turnId: string, type: string, payload: Record<string,unknown>) {
+    const turn = await this.db.one<Row>(`select data from chat_turns where id=$1 and surface='supervisor'`,[turnId]);
+    return this.store.appendChat(REF,turnId,type,{...payload,projectIds:turn?.data?.projectIds??[]});
+  }
+  async onHeartbeat(runtime: string, message: LeaseFence) { await fenceTurn(this.db,SURFACES,runtime,message); }
+  async onEvent(runtime: string, message: LeaseEventMessage) {
+    await fenceTurn(this.db,SURFACES,runtime,message);
+    // No action proposals, tool calls or engineering output are accepted here.
+    // Publish the final answer atomically at completion after rechecking scope.
+  }
+  async onComplete(runtime: string, message: LeaseCompleteMessage) {
+    const turn = await fenceTurn(this.db,SURFACES,runtime,message);
+    const visible = (await this.overview()).projects.map(p=>p.id);
+    if ((turn.data?.projectIds??[]).some((id:string)=>!visible.includes(id))) {
+      await this.finish(turn.id,"failed","","Project access changed while this answer was prepared. Ask again for a current report.");
+    } else await this.finish(turn.id,message.status,message.summary??"",message.error);
+    return REF;
+  }
+  private async finish(id: string, status: "completed"|"failed"|"cancelled", summary: string, error?: string) {
+    const turn = await finishTurn(this.db,id,status,{summary:summary||null,error:error??null});
+    this.active.delete(id);
+    if (!turn) return;
+    if (summary && status === "completed") await this.event(id,"agent.message",{text:summary,final:true});
+    await this.event(id,"turn.status",{status,error:error??null});
+  }
+  async cancel(id: string) {
+    const turn = await this.db.one<Row>(`select runtime_id from chat_turns where id=$1 and surface='supervisor' and status in ('queued','running')`,[id]);
+    if (!turn) return null;
+    await this.finish(id,"cancelled","","Stopped by user");
+    return {runtimeId:turn.runtime_id??null,released:true};
+  }
+  async recover() {
+    const turns = await runningTurns(this.db,SURFACES);
+    for (const t of turns) await this.finish(t.id,"failed","","The platform restarted while the supervisor was responding. Ask again.");
+    return turns.length;
+  }
+  async expire() {
+    const turns = await expiredTurns(this.db,SURFACES);
+    for (const t of turns) await this.finish(t.id,"failed","","Supervisor runtime stopped heartbeating. Ask again.");
+    return turns.map(t=>({runtimeId:String(t.runtime_id),ref:REF}));
+  }
+}

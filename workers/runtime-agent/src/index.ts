@@ -193,6 +193,7 @@ function hello(
       models: ["scripted/deterministic", process.env.OPENCODE_MODEL ?? "opencode/big-pickle"],
       cwdWorktrees: true,
       protocol: WORKER_PROTOCOL_VERSION,
+      supervisorChat: true,
       workspaces: ["shared", "git"],
       ...(MAX_CONCURRENT > 0 ? { maxConcurrent: MAX_CONCURRENT } : {}),
       harnesses,

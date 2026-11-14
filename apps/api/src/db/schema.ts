@@ -1027,8 +1027,8 @@ create table if not exists chat_turns (
   started_at       timestamptz,
   finished_at      timestamptz,
   unique (surface, chat_id, request_key),
-  check (surface in ('planning','breakout','design')),
-  check ((surface = 'design' and review_id = chat_id) or (surface <> 'design' and conversation_id = chat_id))
+  check (surface in ('planning','breakout','design','supervisor')),
+  check ((surface = 'supervisor' and conversation_id is null and review_id is null) or (surface = 'design' and review_id = chat_id) or (surface in ('planning','breakout') and conversation_id = chat_id))
 );
 create unique index if not exists chat_turns_one_active_idx on chat_turns (surface, chat_id) where status in ('queued','running');
 create index if not exists chat_turns_queue_idx on chat_turns (status, created_at);
@@ -1705,6 +1705,15 @@ export const MIGRATIONS: string[] = [
      updated_at timestamptz not null default now(),
      check (status in ('ready','building','unavailable'))
    )`,
+  // Supervisor answers share the unified turn store but belong to the
+  // authenticated operator's portfolio, rather than an invented project.
+  `alter table chat_turns drop constraint if exists chat_turns_surface_check`,
+  `alter table chat_turns drop constraint if exists chat_turns_check`,
+  `alter table chat_turns add constraint chat_turns_surface_check check (surface in ('planning','breakout','design','supervisor'))`,
+  `alter table chat_turns add constraint chat_turns_check check (
+     (surface='supervisor' and conversation_id is null and review_id is null) or
+     (surface='design' and review_id=chat_id) or
+     (surface in ('planning','breakout') and conversation_id=chat_id))`,
   // Every turn of every chat, for readers that do not care which surface
   // stored it. Workstream turns are runs; their lease is fenced in memory.
   `create or replace view chat_turns_all as
