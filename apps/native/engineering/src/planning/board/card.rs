@@ -11,11 +11,16 @@ use autopilot_shared::planning::board::{
     move_status, move_status_title, step, tracker_label, BoardViewer, DropPosition, TaskMove,
 };
 use autopilot_shared::present::workstream_tone;
+use autopilot_ui::images::{self, thumbnail};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{tooltip, Button, StatusDot, Tag};
 use gpui::{
     div, prelude::*, px, AnyElement, ClickEvent, Context, DragMoveEvent, FontWeight, SharedString,
 };
+
+/// The card's screenshot box: the column's inner width, a readable height.
+const CARD_SHOT_W: f32 = 216.;
+const CARD_SHOT_H: f32 = 140.;
 
 impl PlanningScreen {
     pub(super) fn toggle_ignored(&mut self, id: String, ignored: bool, cx: &mut Context<Self>) {
@@ -437,6 +442,7 @@ impl PlanningScreen {
                         .child(tracker_label(task)),
                 )
             })
+            .children(self.render_visuals(task, cx))
             .child(meta)
             .when_some(owner_open, |el, form| {
                 el.child(self.render_owner(task, form, cx))
@@ -464,6 +470,52 @@ impl PlanningScreen {
                     .child(task.stats_label()),
             )
             .into_any_element()
+    }
+
+    /// The latest run's visual result on the card: its first screenshot at a
+    /// readable size, opening the planning chat's viewer on all of them, or
+    /// the warning that a visual change came without one.
+    fn render_visuals(&self, task: &ProjectTask, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let visuals = task.result_visuals();
+        if visuals.is_quiet() {
+            return None;
+        }
+        let shown = visuals.images.len().min(1);
+        let chat = self.chat.as_ref().map(|(_, chat)| chat.downgrade());
+        let thumb = visuals.images.first().map(|image| {
+            let picture = images::attachment(&image.id, cx);
+            let all = visuals.images.clone();
+            thumbnail(
+                SharedString::from(format!("board-shot-{}", task.id)),
+                &picture,
+                CARD_SHOT_W,
+                CARD_SHOT_H,
+                move |_: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    if let Some(chat) = chat.as_ref() {
+                        let _ = chat.update(cx, |chat, cx| chat.open_images(all.clone(), 0, cx));
+                    }
+                },
+            )
+            .when(!image.caption.is_empty(), |el| {
+                el.tooltip(tooltip(image.caption.clone()))
+            })
+        });
+        let note = visuals.note(shown).map(|(tone, line)| {
+            div()
+                .text_size(text::small())
+                .text_color(color(theme().tone(tone)))
+                .child(line)
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .children(thumb)
+                .children(note)
+                .into_any_element(),
+        )
     }
 
     /// The task page's owner editor (`TaskAssigneeEditor`), inline on the card.

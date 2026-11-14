@@ -160,6 +160,22 @@ test("granted verbs and their aliases post to the granted URL with the run token
   assert.equal(cp.received[2]!.body.caption, "After");
 });
 
+test("image unavailable reports why no screenshot was captured, and needs a reason", async (t) => {
+  const cp = await controlPlane(t);
+  const { call } = await shim(t, [{ id: "image.add", url: `${cp.base}/image` }]);
+
+  const missing = await call("image", "unavailable");
+  assert.equal(missing.code, 2);
+  assert.match(missing.stderr, /image unavailable needs --reason/);
+
+  const ok = await call("image", "unavailable", "--reason", "no display in the sandbox");
+  assert.equal(ok.code, 0, ok.stderr);
+  assert.deepEqual(
+    cp.received.map((entry) => [entry.url, entry.body]),
+    [["/image", { unavailable: "no display in the sandbox" }]],
+  );
+});
+
 test("a breakout's planning grants refuse plan and refine but serve the rest", async (t) => {
   const cp = await controlPlane(t);
   const url = `${cp.base}/planning`;

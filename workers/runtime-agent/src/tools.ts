@@ -19,6 +19,7 @@ const run = promisify(execFile);
  *
  *   autopilot pr open …               — pr.open: describe the pull request the platform will open
  *   autopilot image add …             — image.add: publish a screenshot so the user can see the change
+ *   autopilot image unavailable …     — image.add: say why a screenshot of a visual change could not be captured
  *   autopilot memory propose …        — memory.propose: surface a candidate learning for PM assessment
  *   autopilot planning <tool> …       — planning.<tool>: PM and breakout project tools
  *
@@ -33,6 +34,7 @@ const TOOL_SCRIPT = String.raw`#!/usr/bin/env node
  *   autopilot pr open --title "..." --body "..." [--draft]
  *   autopilot pr open --title "..." --body-file notes.md
  *   autopilot image add <file> [--caption "..."]
+ *   autopilot image unavailable --reason "..."
  *   autopilot screenshot <file> [--caption "..."]
  *   autopilot memory propose --input JSON | --input-file FILE
  */
@@ -62,6 +64,7 @@ function usage(message) {
   console.error("usage:");
   console.error('  autopilot pr open --title "..." [--body "..."] [--body-file FILE] [--draft]');
   console.error('  autopilot image add <file> [--caption "..."]');
+  console.error('  autopilot image unavailable --reason "..."');
   console.error('  autopilot screenshot <file> [--caption "..."]');
   console.error('  autopilot planning context|focus|action|plan|refine|note|config [--input JSON | --input-file FILE]');
   process.exit(2);
@@ -139,6 +142,26 @@ function publishImage(argv, url) {
       else if (result.image && result.image.id) console.log(result.image.id);
     },
   );
+}
+
+function reportImageUnavailable(argv, url) {
+  let reason = "";
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--reason" || arg === "-r") {
+      reason = takeValue(argv, i, arg);
+      i += 1;
+    } else if (arg === "--help" || arg === "-h") {
+      usage();
+    } else {
+      usage("unknown option " + arg);
+    }
+  }
+  if (!reason.trim()) usage("image unavailable needs --reason");
+  post(url, { unavailable: reason }, (response) => {
+    const result = response.result || {};
+    console.log(result.message || "Recorded.");
+  });
 }
 
 function openPullRequest(argv, url) {
@@ -258,6 +281,7 @@ const VERBS = [
   { words: ["open-pr"], grant: () => "pr.open", run: openPullRequest },
   { words: ["open_pull_request"], grant: () => "pr.open", run: openPullRequest },
   { words: ["image", "add"], grant: () => "image.add", run: publishImage },
+  { words: ["image", "unavailable"], grant: () => "image.add", run: reportImageUnavailable },
   { words: ["screenshot"], grant: () => "image.add", run: publishImage },
   {
     words: ["memory"],

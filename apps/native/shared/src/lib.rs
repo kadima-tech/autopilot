@@ -19,6 +19,8 @@
 //! - [`planning`] / [`design`]: the reads and writes of the Planning and
 //!   Design chats beside `/api/chat`, and their list and card wording.
 //! - [`pm_report`]: the PM's status reports (`pm.report`) as the card reads them.
+//! - [`visual_evidence`]: a completed run's screenshots and whether its change
+//!   was visual, as the report and the board card show them.
 //! - [`harness`]: harness instances (harness × account), the live model
 //!   catalog and the one harness/model selection every picker uses.
 //! - [`projects`]: the Projects screen's portfolio grouping and filters, the
@@ -58,5 +60,6 @@ pub mod surface;
 pub mod task_refs;
 pub mod theme;
 pub mod usage;
+pub mod visual_evidence;
 
 pub mod supervisor;

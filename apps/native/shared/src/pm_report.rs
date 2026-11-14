@@ -6,6 +6,8 @@
 //! the contract's plain-text form say the same thing.
 
 use crate::de::text_at;
+use crate::images::image_outputs;
+use crate::visual_evidence::{RunVisuals, VisualEvidenceView};
 use serde_json::Value;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -22,6 +24,8 @@ pub struct PmReportView {
     pub workstream_title: String,
     pub decision_required: bool,
     pub terse: bool,
+    /// A completed run's screenshots and visual-evidence decision.
+    pub visuals: RunVisuals,
 }
 
 impl PmReportView {
@@ -90,6 +94,10 @@ pub fn pm_report(data: &Value) -> PmReportView {
         workstream_title: text_at(report, "workstreamTitle"),
         decision_required: text_at(report, "disposition") == "decision_required",
         terse: report.get("terse") == Some(&Value::Bool(true)),
+        visuals: RunVisuals {
+            images: image_outputs(report.get("images")),
+            evidence: VisualEvidenceView::from_value(report.get("visualEvidence")),
+        },
     }
 }
 
@@ -139,6 +147,23 @@ mod tests {
         assert_eq!(
             view.line(),
             "For your information · Completed: “Docs” finished with no changes."
+        );
+    }
+
+    #[test]
+    fn a_completion_report_carries_its_screenshots_and_evidence() {
+        let view = pm_report(&json!({ "report": {
+            "title": "For your information · Completed",
+            "disposition": "informational",
+            "happened": "“Checkout” finished: 1 file changed, 1 screenshot.",
+            "images": [{ "id": "att_1", "name": "after.png", "mimeType": "image/png", "size": 9, "caption": "After" }],
+            "visualEvidence": { "status": "attached", "visual": true, "text": "Visual change: 1 screenshot of the result attached." }
+        }}));
+        assert_eq!(view.visuals.images.len(), 1);
+        assert_eq!(view.visuals.images[0].caption, "After");
+        assert_eq!(
+            view.visuals.evidence.unwrap().text,
+            "Visual change: 1 screenshot of the result attached."
         );
     }
 

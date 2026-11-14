@@ -976,6 +976,14 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
    */
   const publishImageTool = async (req: FastifyRequest, reply: FastifyReply) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
+    // `autopilot image unavailable --reason …` uses the same grant and URL.
+    if (typeof body.unavailable === "string") {
+      const result = await commands.reportImageUnavailable({
+        token: runToken(req.headers as Record<string, unknown>, body),
+        reason: body.unavailable,
+      });
+      return reply.code(toolResultStatus(result)).send(result);
+    }
     const result = await commands.attachImage({
       token: runToken(req.headers as Record<string, unknown>, body),
       name: typeof body.name === "string" ? body.name : undefined,
@@ -1012,12 +1020,16 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
         endpoint: "/api/agent/tools/attach-image",
         input: {
           type: "object",
-          required: ["data"],
+          // Either `data` (an image) or `unavailable` (why none was captured).
           properties: {
             name: { type: "string", description: "File name, e.g. checkout-after.png." },
             mimeType: { type: "string", description: "image/png, image/jpeg, image/gif, image/webp, or image/avif." },
             data: { type: "string", description: "Base64 payload, optionally as a data URL." },
             caption: { type: "string", description: "What this image shows, e.g. 'after' or 'mobile checkout'." },
+            unavailable: {
+              type: "string",
+              description: "Instead of data: why a screenshot of the visual change could not be captured. Reported as missing visual evidence.",
+            },
           },
         },
       },

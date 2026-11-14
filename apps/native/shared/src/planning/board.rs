@@ -754,6 +754,7 @@ mod tests {
             id: "w".into(),
             title: "Wire payments".into(),
             status: "running".into(),
+            ..Default::default()
         }];
         let mut elsewhere = task("elsewhere", "backlog", 1.);
         elsewhere.project_id = "q".into();

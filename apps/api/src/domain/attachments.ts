@@ -102,10 +102,15 @@ export function attachmentBlobPath(sha256: string): string {
   return path.join(storeRoot(), sha256.slice(0, 2), sha256);
 }
 
+/** The content digest a blob is stored under; equal bytes give equal digests. */
+export function attachmentDigest(base64: string): string {
+  return createHash("sha256").update(Buffer.from(base64, "base64")).digest("hex");
+}
+
 /** Write base64 bytes and return their digest and size. */
 export async function storeAttachmentBlob(base64: string): Promise<{ sha256: string; size: number }> {
   const bytes = Buffer.from(base64, "base64");
-  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const sha256 = attachmentDigest(base64);
   const target = attachmentBlobPath(sha256);
   await mkdir(path.dirname(target), { recursive: true });
   try {

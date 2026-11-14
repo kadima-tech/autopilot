@@ -12,6 +12,7 @@ import {
   type PmReportSource,
 } from "./pm-reports";
 import { composePrompt } from "./prompt-parts";
+import { visualEvidenceFor } from "./visual-evidence";
 
 const subject = { workstreamId: "ws1", workstreamTitle: "Checkout flow", projectTaskId: "t1" };
 const at = "2026-11-13T10:00:00.000Z";
@@ -133,4 +134,46 @@ test("a stored pm.report row renders as one report widget in the PM transcript",
   assert.equal(entries.length, 1);
   assert.equal(entries[0]!.widget?.type, "pm.report");
   assert.equal((entries[0]!.widget?.data as any).report.dedupeKey, "run:r1");
+});
+
+test("a visual completion carries its screenshots and evidence line to the PM", () => {
+  const shot = { id: "att_1", name: "after.png", mimeType: "image/png", size: 10, caption: "After" };
+  const visualEvidence = visualEvidenceFor({ changedPaths: ["src/components/Checkout.tsx"], images: 1 });
+  const report = pmReportForEvent(
+    source("run.completed", {
+      runId: "r9",
+      diffstat: { files: 1, additions: 4, deletions: 1 },
+      images: [shot, shot, { id: "" }],
+      visualEvidence,
+    }),
+    subject,
+  )!;
+  assert.deepEqual(report.images, [shot]);
+  assert.equal(report.visualEvidence?.status, "attached");
+  assert.match(report.happened, /1 screenshot/);
+  assert.match(report.text, /Visual change: 1 screenshot of the result attached\./);
+  PmReportSchema.parse(report);
+});
+
+test("a visual completion without a screenshot reports the missing evidence plainly", () => {
+  const visualEvidence = visualEvidenceFor({
+    changedPaths: ["src/styles/app.css"],
+    images: 0,
+    captureNote: "no display in the sandbox",
+  });
+  const report = pmReportForEvent(
+    source("run.completed", { runId: "r10", diffstat: { files: 1, additions: 2, deletions: 0 }, visualEvidence }),
+    subject,
+  )!;
+  assert.deepEqual(report.images, []);
+  assert.equal(report.visualEvidence?.status, "missing");
+  assert.match(report.text, /Visual evidence missing: .*no screenshot was captured \(no display in the sandbox\)\./);
+  assert.equal(report.kind, "completed");
+});
+
+test("a report without a recorded decision stays valid and says nothing about visuals", () => {
+  const report = pmReportForEvent(source("run.completed", { runId: "r11", diffstat: { files: 1, additions: 1, deletions: 0 } }), subject)!;
+  assert.equal(report.visualEvidence, null);
+  assert.doesNotMatch(report.text, /screenshot|Visual/);
+  assert.equal(PmReportSchema.parse({ ...report, images: undefined, visualEvidence: undefined }).visualEvidence, null);
 });

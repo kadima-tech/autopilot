@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { ImageOutput, parseImageOutputs } from "./index";
+import { VisualEvidence, parseVisualEvidence } from "./visual-evidence";
 
 /*
  * What the project manager tells the user about work it does not run itself.
@@ -102,6 +104,14 @@ export const PmReportSchema = z.object({
   attentionKey: z.string().nullable().default(null),
   sourceSeq: z.number(),
   occurredAt: z.string(),
+  /**
+   * The screenshots a completed run attached, so the report shows the result
+   * without opening the branch. Lazy because `index` re-exports this module and
+   * is still evaluating when it loads.
+   */
+  images: z.array(z.lazy(() => ImageOutput)).default([]),
+  /** Whether a completed run's change was visual and whether evidence came with it. */
+  visualEvidence: VisualEvidence.nullable().default(null),
   /** The whole report as plain text, for the PM transcript and plain clients. */
   text: z.string(),
 });
@@ -187,6 +197,8 @@ export function pmReportDedupeKey(source: Pick<PmReportSource, "type" | "payload
 
 interface Draft {
   kind: PmReportKind;
+  images?: ImageOutput[];
+  visualEvidence?: VisualEvidence | null;
   terse?: boolean;
   happened: string;
   means: string;
@@ -203,7 +215,9 @@ function draftFor(source: PmReportSource, subject: PmReportSubject): Draft | nul
     case "run.completed": {
       const diffstat = p.diffstat as { files?: unknown; additions?: unknown; deletions?: unknown } | undefined;
       const files = typeof diffstat?.files === "number" ? diffstat.files : subject.changedFiles ?? 0;
-      const images = Array.isArray(p.images) ? p.images.length : 0;
+      const shots = parseImageOutputs(p.images);
+      const images = shots.length;
+      const visualEvidence = parseVisualEvidence(p.visualEvidence);
       if (files === 0 && images === 0) {
         return {
           kind: "completed",
@@ -230,6 +244,8 @@ function draftFor(source: PmReportSource, subject: PmReportSubject): Draft | nul
         userAction: null,
         operations: ["report", "update_plan", "review_change", "merge"],
         attentionKey: null,
+        images: shots,
+        visualEvidence,
       };
     }
     case "run.failed":
@@ -288,6 +304,7 @@ export function pmReportTitle(kind: PmReportKind, disposition: PmReportDispositi
 export function pmReportText(report: Omit<PmReport, "text">): string {
   if (report.terse) return `${report.title}: ${report.happened}`;
   const lines = [`${report.title}`, report.happened, report.means];
+  if (report.visualEvidence) lines.push(report.visualEvidence.text);
   if (report.userAction) lines.push(`Your action: ${report.userAction}`);
   if (report.pmHandles.some((item) => item.operation !== "report")) {
     lines.push(`I can: ${report.pmHandles.filter((item) => item.operation !== "report").map((item) => item.label).join("; ")}.`);
@@ -330,6 +347,8 @@ export function pmReportForEvent(source: PmReportSource, subject: PmReportSubjec
     attentionKey: draft.attentionKey,
     sourceSeq: source.seq,
     occurredAt: source.createdAt,
+    images: draft.images ?? [],
+    visualEvidence: draft.visualEvidence ?? null,
   };
   return { ...report, text: pmReportText(report) };
 }

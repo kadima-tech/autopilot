@@ -3,6 +3,7 @@ import { z } from "zod";
 export * from "./pr-skill";
 export * from "./routing";
 export * from "./tool-approval";
+import { VisualEvidence } from "./visual-evidence";
 import {
   DesignGate,
   DesignHandoffReference,
@@ -686,6 +687,14 @@ export const EventPayloads = {
     /** Where it came from: the run tool, or a harness-specific capture. */
     source: z.string().default("agent"),
   }),
+  // The agent could not capture a screenshot of a visual change (no runnable
+  // app, a headless environment, a capture failure). Recorded instead of an
+  // image, so completion reports missing visual evidence with the reason
+  // rather than attaching a placeholder or saying nothing.
+  "agent.image.missing": z.object({
+    runId: Id,
+    reason: z.string(),
+  }),
   "tool.call": z.object({
     runId: Id,
     name: z.string(),
@@ -717,6 +726,11 @@ export const EventPayloads = {
     diffstat: diffstat.optional(),
     /** Screenshots the run published, shown as the task's visual output. */
     images: z.array(ImageOutput).default([]),
+    /**
+     * Whether the change was visual and whether a screenshot came with it.
+     * Absent for runs without a repository diff (scratch or research runs).
+     */
+    visualEvidence: VisualEvidence.optional(),
   }),
   "run.failed": z.object({ runId: Id, error: z.string() }),
   "run.stalled": z.object({ runId: Id, reason: z.string().default("lease expired") }),
@@ -1850,6 +1864,8 @@ export interface ProjectTaskWorkstreamView {
   resultSummary: string | null;
   /** Screenshots published by that run. */
   resultImages: ImageOutput[];
+  /** That run's visual-evidence decision; null when it recorded none. */
+  resultVisualEvidence: VisualEvidence | null;
   resultDiffstat: { files: number; additions: number; deletions: number } | null;
 }
 
@@ -3626,6 +3642,7 @@ export * from "./harness-instances";
 export * from "./prompt-parts";
 export * from "./chat";
 export * from "./pm-reports";
+export * from "./visual-evidence";
 export * from "./worker-protocol";
 export * from "./tools";
 
