@@ -44,7 +44,7 @@ gpui::actions!(app, [Quit, CloseWindow]);
 
 const USAGE: &str = "usage: autopilot-engineering [--api URL] [--web URL] \
 [--screen engineering|planning|design|projects|runtimes] [--workstream ID] [--tab activity|changes] \
-[--state PATH] [--control] \
+[--state PATH] [--control] [--open-usage] \
 [--capture PATH [--capture-delay-ms N] [--exit-after-capture]]";
 
 fn parse_args() -> Result<Options, String> {
@@ -55,6 +55,7 @@ fn parse_args() -> Result<Options, String> {
     let mut capture: Option<PathBuf> = None;
     let mut delay = Duration::from_secs(5);
     let mut exit_after_capture = false;
+    let mut open_usage = false;
     let mut show_changes = None;
     let mut state = None;
     let mut screen = None;
@@ -75,6 +76,9 @@ fn parse_args() -> Result<Options, String> {
                 delay = Duration::from_millis(ms.parse().map_err(|_| format!("bad delay {ms}"))?);
             }
             "--exit-after-capture" => exit_after_capture = true,
+            // Development harness: open the usage inspector for a screenshot
+            // without requiring a synthetic click on the status bar.
+            "--open-usage" => open_usage = true,
             "--tab" => show_changes = Some(value("--tab")? == "changes"),
             "--state" => state = Some(PathBuf::from(value("--state")?)),
             "--screen" => {
@@ -96,6 +100,7 @@ fn parse_args() -> Result<Options, String> {
         workstream,
         control,
         capture: capture.map(|path| (path, delay, exit_after_capture)),
+        open_usage,
         show_changes,
         state: state.or_else(default_state),
         screen,
@@ -142,6 +147,7 @@ fn main() {
         }
     };
     let control = options.control;
+    let open_usage = options.open_usage;
     Application::new()
         .with_assets(Assets)
         .run(move |cx: &mut App| {
@@ -232,6 +238,9 @@ fn main() {
                 }
             };
             cx.activate(true);
+            if open_usage {
+                let _ = window.update(cx, |view, window, cx| view.open_usage(window, cx));
+            }
 
             let (events, mut received) = futures::channel::mpsc::unbounded();
             desktop::init(events);

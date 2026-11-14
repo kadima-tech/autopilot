@@ -48,10 +48,15 @@ export interface RuntimeIdentity {
   /** The contract fingerprint, also printed in the worker log. */
   fingerprint: string;
   /**
-   * PKCS#8 DER, base64. Used to unseal credentials in #262/#263 and to derive
-   * the public half; never serialized into a request, log or database row.
+   * PKCS#8 DER, base64. Used to derive the public half; never serialized into
+   * a request, log or database row.
    */
   privateKey: string;
+  /**
+   * Raw 32-byte X25519 secret, base64url, for libsodium's sealed-box open.
+   * Never serialized into a request, log or database row.
+   */
+  secretKey: string;
   /** Which store held the private key. */
   store: string;
 }
@@ -348,6 +353,24 @@ function rawPublicKey(privateKeyPem: string): string {
   return normalized;
 }
 
+/**
+ * The raw X25519 secret key from a PKCS#8 X25519 private key.
+ *
+ * libsodium's sealed-box open takes the 32 raw bytes; the JWK `d` member is
+ * exactly that, while the PKCS#8 DER wraps it in curve metadata. The value is
+ * only used to construct the contract's `openSealedVaultKey` argument.
+ */
+function rawSecretKey(privateKeyPem: string): string {
+  const key = createPrivateKey({ key: Buffer.from(privateKeyPem, "base64"), format: "der", type: "pkcs8" });
+  const jwk = key.export({ format: "jwk" }) as { kty?: string; d?: string };
+  if (jwk.kty !== "OKP" || !jwk.d) {
+    throw new Error("the stored runtime identity is not an X25519 private key");
+  }
+  const raw = Buffer.from(jwk.d, "base64url");
+  if (raw.length !== 32) throw new Error("the stored runtime identity has an invalid X25519 secret key");
+  return raw.toString("base64url");
+}
+
 function decodeStoredIdentity(runtimeId: string, secret: string, store: string): RuntimeIdentity {
   if (!secret.startsWith(STORED_IDENTITY_PREFIX)) {
     throw new Error(`the stored runtime identity for ${runtimeId} in ${store} is not a supported format`);
@@ -357,7 +380,7 @@ function decodeStoredIdentity(runtimeId: string, secret: string, store: string):
     const publicKey = rawPublicKey(encoded);
     const fingerprint = runtimeFingerprint(publicKey);
     if (!fingerprint) throw new Error("fingerprint");
-    return { runtimeId, publicKey, fingerprint, privateKey: encoded, store };
+    return { runtimeId, publicKey, fingerprint, privateKey: encoded, secretKey: rawSecretKey(encoded), store };
   } catch {
     throw new Error(
       `the stored runtime identity for ${runtimeId} in ${store} is corrupt; remove the item and restart to generate a new key`,
@@ -371,7 +394,7 @@ function generateIdentity(runtimeId: string, store: string): RuntimeIdentity {
   const publicKey = rawPublicKey(encoded);
   const fingerprint = runtimeFingerprint(publicKey);
   if (!fingerprint) throw new Error("the contract rejected the generated runtime key");
-  return { runtimeId, publicKey, fingerprint, privateKey: encoded, store };
+  return { runtimeId, publicKey, fingerprint, privateKey: encoded, secretKey: rawSecretKey(encoded), store };
 }
 
 export interface LoadIdentityOptions {

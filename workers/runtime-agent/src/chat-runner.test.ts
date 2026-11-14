@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { AUTOPILOT_RULES, DESIGN_RULES, PLANNING_RULES, leaseChat, type LeaseChat } from "@autopilot/contracts";
+import { AUTOPILOT_RULES, DESIGN_RULES, PLANNING_RULES, createVaultKey, encryptHarnessCredential, leaseChat, type LeaseChat } from "@autopilot/contracts";
 import type { AdapterContext, AdapterResult } from "./adapters/types";
 import { runChatLease, type Lease } from "./chat-runner";
 
@@ -39,7 +39,7 @@ function lease(overrides: Partial<Lease> & { workspacePath: string }): Lease {
 async function runWith(
   msg: Lease,
   adapter: (ctx: AdapterContext) => Promise<AdapterResult>,
-  options: { protocol?: number; heartbeatMs?: number; controller?: AbortController } = {},
+  options: { protocol?: number; heartbeatMs?: number; controller?: AbortController; vaultKey?: string | null; logs?: string[] } = {},
 ) {
   const sent: Array<Record<string, any>> = [];
   let seen: AdapterContext | null = null;
@@ -52,8 +52,10 @@ async function runWith(
     },
     send: (m) => sent.push(m),
     protocol: () => options.protocol ?? 2,
-    log: () => {},
+    log: (line) => options.logs?.push(line),
     heartbeatMs: options.heartbeatMs ?? 60_000,
+    vaultKey: () => options.vaultKey ?? null,
+    vaultError: () => null,
   });
   return { sent, seen: seen as AdapterContext | null, complete: sent.find((m) => /complete$/.test(m.type))! };
 }
@@ -212,4 +214,94 @@ test("an unknown adapter or a lease without a workspace fails before anything ru
   assert.equal(existsSync(workspacePath), false);
   const noPath = await runWith(lease({ workspacePath: "" }), async () => ({ summary: "" }));
   assert.equal(noPath.complete.error, "control plane did not provide a worktree");
+});
+
+test("a lease credential is decrypted in memory, handed to the adapter, and redacted everywhere", async (t) => {
+  const workspacePath = await tempDir(t, "autopilot-chat-credential-");
+  const vaultKey = await createVaultKey();
+  const secret = "sk-ant-oat01-very-secret-value";
+  const ciphertext = await encryptHarnessCredential(vaultKey, secret);
+  const msg = lease({
+    workspacePath,
+    chat: leaseChat("workstream", { tools: null }),
+    credential: {
+      profileId: "prof_work",
+      kind: "claude_code_oauth_token",
+      envVar: "CLAUDE_CODE_OAUTH_TOKEN",
+      ciphertext,
+    },
+  });
+  const logs: string[] = [];
+  const { sent, seen, complete } = await runWith(
+    msg,
+    async (ctx) => {
+      // A harness transcript can echo its own environment. The runner redacts
+      // it before forwarding, and before the summary leaves the process.
+      ctx.emit("agent.message", { text: `token=${secret}`, nested: { token: secret } });
+      ctx.log(`adapter saw ${secret}`);
+      return { summary: `finished with ${secret}` };
+    },
+    { vaultKey, logs },
+  );
+
+  assert.ok(seen?.credential);
+  assert.equal(seen.credential.envVar, "CLAUDE_CODE_OAUTH_TOKEN");
+  assert.equal(seen.credential.value, secret);
+  assert.equal(complete.status, "completed");
+  assert.equal(complete.summary, "finished with [redacted]");
+  const event = sent.find((m) => m.event?.type === "agent.message");
+  assert.ok(event);
+  assert.equal(JSON.stringify(event).includes(secret), false);
+  assert.equal(JSON.stringify(sent).includes(secret), false);
+  assert.equal(logs.join("\n").includes(secret), false);
+  assert.match(logs.join("\n"), /\[redacted\]/);
+});
+
+test("a harness that rejects the credential fails explicitly and never falls back", async (t) => {
+  const workspacePath = await tempDir(t, "autopilot-chat-credential-rejected-");
+  const vaultKey = await createVaultKey();
+  const secret = "sk-ant-oat01-rejected";
+  const ciphertext = await encryptHarnessCredential(vaultKey, secret);
+  const logs: string[] = [];
+  const { complete } = await runWith(
+    lease({
+      workspacePath,
+      chat: leaseChat("workstream", { tools: null }),
+      credential: {
+        profileId: "prof_work",
+        kind: "claude_code_oauth_token",
+        envVar: "CLAUDE_CODE_OAUTH_TOKEN",
+        ciphertext,
+      },
+    }),
+    async () => {
+      throw new Error(`401 Unauthorized: invalid api key ${secret}`);
+    },
+    { vaultKey, logs },
+  );
+  assert.equal(complete.status, "failed");
+  assert.equal(complete.error, "credential rejected: fake refused CLAUDE_CODE_OAUTH_TOKEN. Rotate it in Settings.");
+  assert.equal(JSON.stringify(complete).includes(secret), false);
+});
+
+test("a credential that cannot be opened fails instead of using a machine login", async (t) => {
+  const workspacePath = await tempDir(t, "autopilot-chat-credential-unopenable-");
+  const vaultKey = await createVaultKey();
+  const ciphertext = await encryptHarnessCredential(vaultKey, "sk-ant-oat01-real");
+  const { complete } = await runWith(
+    lease({
+      workspacePath,
+      chat: leaseChat("workstream", { tools: null }),
+      credential: {
+        profileId: "prof_work",
+        kind: "claude_code_oauth_token",
+        envVar: "CLAUDE_CODE_OAUTH_TOKEN",
+        ciphertext,
+      },
+    }),
+    async () => ({ summary: "must not run" }),
+    { vaultKey: null },
+  );
+  assert.equal(complete.status, "failed");
+  assert.match(complete.error, /no wrapped vault key/);
 });

@@ -23,6 +23,10 @@ pub struct HarnessInstanceOption {
     pub account: String,
     pub config_path: Option<String>,
     pub usage: Option<HarnessUsage>,
+    /// `none`, `ready`, `unreadable` or `unavailable` for the profile's vault credential.
+    pub credential_status: Option<String>,
+    /// The account/credential this allowance belongs to, shared across runtimes.
+    pub usage_key: Option<String>,
     /// The project assigns this account to the harness.
     pub project_account: bool,
 }
@@ -55,10 +59,28 @@ impl HarnessInstanceOption {
 
     /// Where the account's credentials come from.
     pub fn identity(&self) -> &str {
+        if self.credential_ready() {
+            return "Profile credential (vault)";
+        }
         match (&self.profile_id, self.config_path.as_deref()) {
             (_, Some(path)) if !path.trim().is_empty() => path,
             (None, _) => "Uses the ambient sign-in",
             (Some(_), _) => "Imported config",
+        }
+    }
+
+    /// Whether this account is ready from the profile's credential, not a login.
+    pub fn credential_ready(&self) -> bool {
+        self.credential_status.as_deref() == Some("ready")
+    }
+
+    /// The short readiness label for a picker/inspector row, if any.
+    pub fn credential_note(&self) -> Option<&'static str> {
+        match self.credential_status.as_deref() {
+            Some("ready") => Some("credential ready"),
+            Some("unreadable") => Some("credential cannot be decrypted"),
+            Some("unavailable") => Some("credential not checked"),
+            _ => None,
         }
     }
 
@@ -104,6 +126,8 @@ pub fn harness_instance_options(
         let option = |profile_id: Option<&str>,
                       account: String,
                       instance: Option<&crate::api::HarnessInstance>,
+                      credential_status: Option<String>,
+                      usage_key: Option<String>,
                       project_account| HarnessInstanceOption {
             key: harness_instance_key(adapter, profile_id),
             adapter: adapter.to_owned(),
@@ -117,6 +141,10 @@ pub fn harness_instance_options(
             account,
             config_path: instance.and_then(|i| i.config_path.clone()),
             usage: instance.map(|i| i.usage.clone()),
+            credential_status: instance
+                .and_then(|i| i.credential_status.clone())
+                .or(credential_status),
+            usage_key: instance.and_then(|i| i.usage_key.clone()).or(usage_key),
             project_account,
         };
 
@@ -133,6 +161,8 @@ pub fn harness_instance_options(
                     non_empty(instance.and_then(|i| i.account.as_deref()))
                         .map_or_else(|| profile.name.clone(), str::to_owned),
                     instance,
+                    profile.credential_status.clone(),
+                    None,
                     pinned == Some(profile.id.as_str()),
                 )
             })
@@ -151,6 +181,8 @@ pub fn harness_instance_options(
                     .unwrap_or("ambient config")
                     .to_owned(),
                 ambient,
+                None,
+                None,
                 false,
             ));
         }
@@ -274,6 +306,153 @@ pub fn usage_summary(usage: &HarnessUsage) -> String {
         .join(" · ")
 }
 
+/// One account/credential's allowance, however many runtimes report it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SharedUsageGroup {
+    /// `usage_key` from the control plane, or the local fallback that names the account.
+    pub key: String,
+    /// The account label the harness reports.
+    pub account: String,
+    pub usage: HarnessUsage,
+    /// Runtimes that reported this same account/credential.
+    pub runtimes: Vec<String>,
+    pub credential_ready: bool,
+    pub credential_status: Option<String>,
+    /// The first config directory behind this account, for a login hint.
+    pub config_path: Option<String>,
+    /// A local sign-in is still missing and no credential covers it.
+    pub needs_sign_in: bool,
+}
+
+impl SharedUsageGroup {
+    /// One row can stand for several workers on the same provider window.
+    pub fn shared(&self) -> bool {
+        self.runtimes.len() > 1
+    }
+
+    /// "Shared by 3 runtimes" or "One runtime".
+    pub fn runtime_note(&self) -> String {
+        match self.runtimes.len() {
+            0 => "No runtime reported".to_owned(),
+            1 => self.runtimes[0].clone(),
+            count => format!("Shared by {count} runtimes"),
+        }
+    }
+
+    /// The plan followed by up to two meters, the same wording as a picker row.
+    pub fn summary(&self) -> String {
+        usage_summary(&self.usage)
+    }
+}
+
+fn instance_usage_key(instance: &crate::api::HarnessInstance) -> String {
+    if let Some(key) = non_empty(instance.usage_key.as_deref()) {
+        return key.to_owned();
+    }
+    if let Some(account) = non_empty(instance.account.as_deref()) {
+        return format!("account:{}:{}", instance.harness_id, account.to_lowercase());
+    }
+    if let Some(path) = non_empty(instance.config_path.as_deref()) {
+        return format!("config:{}:{}", instance.harness_id, path.to_lowercase());
+    }
+    format!("runtime:{}", instance.runtime_id.as_deref().unwrap_or("unknown"))
+}
+
+fn merge_window(left: &mut UsageWindow, right: &UsageWindow) {
+    left.used_percent = match (left.used_percent, right.used_percent) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    };
+    left.remaining = match (left.remaining, right.remaining) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
+    left.limit = left.limit.or(right.limit);
+    left.resets_at = left.resets_at.clone().or_else(|| right.resets_at.clone());
+    left.window_seconds = left.window_seconds.or(right.window_seconds);
+    left.unit = left.unit.clone().or_else(|| right.unit.clone());
+    left.unlimited |= right.unlimited;
+}
+
+fn merge_usage(left: &HarnessUsage, right: &HarnessUsage) -> HarnessUsage {
+    let mut merged = left.clone();
+    merged.status = if left.status == "ok" || right.status == "ok" {
+        "ok".into()
+    } else if left.status == "error" || right.status == "error" {
+        "error".into()
+    } else {
+        "unavailable".into()
+    };
+    merged.stale |= right.stale;
+    if merged.plan.is_none() {
+        merged.plan = right.plan.clone();
+    }
+    if merged.subscription.is_none() {
+        merged.subscription = right.subscription.clone();
+    }
+    if merged.detail.is_none() {
+        merged.detail = right.detail.clone();
+    }
+    if merged.fetched_at.is_none() {
+        merged.fetched_at = right.fetched_at.clone();
+    }
+    for window in &right.windows {
+        match merged.windows.iter_mut().find(|existing| existing.key == window.key) {
+            Some(existing) => merge_window(existing, window),
+            None => merged.windows.push(window.clone()),
+        }
+    }
+    merged
+}
+
+/// One shared allowance window per account/credential, not one per runtime.
+///
+/// The control plane supplies `usage_key` (a credential id when the profile has
+/// a vault credential, otherwise the signed-in account). Two workers using the
+/// same key therefore render one row and one meter, which is what the provider
+/// actually meters.
+pub fn shared_usage_groups(harness: &Harness) -> Vec<SharedUsageGroup> {
+    let mut groups: Vec<SharedUsageGroup> = Vec::new();
+    for instance in &harness.instances {
+        let key = instance_usage_key(instance);
+        let account = non_empty(instance.account.as_deref())
+            .map(str::to_owned)
+            .unwrap_or_else(|| instance.name.clone());
+        let ready = instance.credential_status.as_deref() == Some("ready");
+        if let Some(group) = groups.iter_mut().find(|group| group.key == key) {
+            group.usage = merge_usage(&group.usage, &instance.usage);
+            group.credential_ready |= ready;
+            group.needs_sign_in |= instance.usage.needs_sign_in() && !ready;
+            if group.config_path.is_none() {
+                group.config_path = instance.config_path.clone();
+            }
+            if group.credential_status.as_deref() != Some("ready") {
+                group.credential_status = group
+                    .credential_status
+                    .clone()
+                    .or_else(|| instance.credential_status.clone());
+            }
+            let runtime = instance.runtime_id.clone().unwrap_or_else(|| "unknown".into());
+            if !group.runtimes.contains(&runtime) {
+                group.runtimes.push(runtime);
+            }
+            continue;
+        }
+        groups.push(SharedUsageGroup {
+            key,
+            account,
+            usage: instance.usage.clone(),
+            runtimes: vec![instance.runtime_id.clone().unwrap_or_else(|| "unknown".into())],
+            credential_ready: ready,
+            credential_status: instance.credential_status.clone(),
+            config_path: instance.config_path.clone(),
+            needs_sign_in: instance.usage.needs_sign_in() && !ready,
+        });
+    }
+    groups.sort_by(|left, right| left.account.cmp(&right.account).then_with(|| left.key.cmp(&right.key)));
+    groups
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -308,6 +487,7 @@ pub(crate) mod tests {
             name: name.into(),
             file_count: 3,
             credentials: Vec::new(),
+            ..Default::default()
         };
         Harness {
             profiles: vec![profile("prof_work", "work"), profile("prof_home", "home")],
@@ -321,6 +501,7 @@ pub(crate) mod tests {
                     config_path: Some("~/.claude-work".into()),
                     profile_id: Some("prof_work".into()),
                     usage: usage(),
+                    ..Default::default()
                 },
                 HarnessInstance {
                     id: "i0".into(),
@@ -452,5 +633,51 @@ pub(crate) mod tests {
         };
         assert_eq!(usage_summary(&balance), "bal 3 credits · mont —");
         assert_eq!(usage_summary(&HarnessUsage::default()), "");
+    }
+
+    #[test]
+    fn usage_is_one_shared_window_per_account_or_credential() {
+        let window = |key: &str, used: f64| UsageWindow {
+            key: key.into(),
+            label: key.into(),
+            used_percent: Some(used),
+            window_seconds: Some(18000.),
+            ..Default::default()
+        };
+        let mut harness = claude();
+        harness.instances[0].usage_key = Some("credential:prof_work".into());
+        harness.instances[0].credential_status = Some("ready".into());
+        harness.instances[0].usage = HarnessUsage {
+            plan: Some("Claude Max".into()),
+            windows: vec![window("five_hour", 41.)],
+            ..Default::default()
+        };
+        harness.instances[1].usage_key = Some("credential:prof_work".into());
+        harness.instances[1].credential_status = Some("ready".into());
+        harness.instances[1].runtime_id = Some("rt_2".into());
+        harness.instances[1].usage = HarnessUsage {
+            plan: Some("Claude Max".into()),
+            windows: vec![window("five_hour", 67.)],
+            ..Default::default()
+        };
+        let groups = shared_usage_groups(&harness);
+        assert_eq!(groups.len(), 1, "two runtimes on one credential are one account");
+        assert_eq!(groups[0].runtimes.len(), 2);
+        assert_eq!(groups[0].runtime_note(), "Shared by 2 runtimes");
+        assert_eq!(groups[0].usage.windows[0].used_percent, Some(67.), "the worst reading wins");
+        assert!(groups[0].credential_ready);
+        assert_eq!(groups[0].summary(), "Claude Max · 5h 67%");
+    }
+
+    #[test]
+    fn a_credential_ready_account_is_not_an_ambient_login() {
+        let mut harness = claude();
+        harness.instances[0].credential_status = Some("ready".into());
+        harness.instances[0].config_path = None;
+        let options = harness_instance_options(&[harness], &policy(json!({})));
+        let work = options.iter().find(|o| o.profile_id.as_deref() == Some("prof_work")).unwrap();
+        assert!(work.credential_ready());
+        assert_eq!(work.identity(), "Profile credential (vault)");
+        assert_eq!(work.credential_note(), Some("credential ready"));
     }
 }

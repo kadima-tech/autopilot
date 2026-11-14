@@ -225,6 +225,7 @@ mod tests {
                     name: format!("{p} account"),
                     file_count: 3,
                     credentials: Vec::new(),
+                    ..Default::default()
                 })
                 .collect(),
             models: Some(ModelCatalog {

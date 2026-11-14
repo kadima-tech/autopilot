@@ -19,8 +19,17 @@ import { runChatLease, type Lease } from "./chat-runner";
 import { controlBaseFromUrl, type GitTransportConfig } from "./git-workspace";
 import { attachUsage, detectInstances, instanceSignature } from "./usage";
 import { loadOrCreateRuntimeIdentity, type RuntimeIdentity } from "./identity";
+import { credentialProbeResult, unsealVaultKey } from "./run-credential";
 import { WORKER_PROTOCOL_VERSION } from "@autopilot/contracts";
-import type { DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessInstance, HarnessModelCatalog } from "@autopilot/contracts";
+import type {
+  DetectedHarness,
+  DetectedSandbox,
+  HarnessConfigCandidate,
+  HarnessCredentialProbe,
+  HarnessInstance,
+  HarnessModelCatalog,
+  SealedBoxEnvelope,
+} from "@autopilot/contracts";
 
 const CONTROL_URL = process.env.CONTROL_URL ?? "ws://127.0.0.1:3001/api/worker";
 const RUNTIME_ID = process.env.RUNTIME_ID ?? "rt_local";
@@ -64,6 +73,11 @@ let lastSandboxSignature = "";
 let sandboxInstalling = false;
 /** Loaded once before the first connection; its private half never leaves this process. */
 let runtimeIdentity: RuntimeIdentity | null = null;
+/** The vault key unwrapped from the last hello.ok, for this connection only. */
+let vaultKey: string | null = null;
+let vaultError: string | null = null;
+/** A lease waits for this so a hello.ok and the first lease cannot race. */
+let vaultReady: Promise<void> = Promise.resolve();
 
 function candidatesSignature(candidates: HarnessConfigCandidate[]): string {
   return candidates.map((c) => `${c.harnessId}:${c.path}:${c.files}`).sort().join("|");
@@ -78,6 +92,42 @@ function requireIdentity(): RuntimeIdentity {
   return runtimeIdentity;
 }
 
+/**
+ * Unwrap the sealed vault key and prove which profile credentials this runtime
+ * can open.
+ *
+ * The probe decrypts and discards each plaintext; nothing from this path is
+ * retained, logged or sent. Only the ready/unreadable verdict travels back.
+ */
+async function installVaultKey(msg: {
+  vaultKey?: unknown;
+  credentials?: unknown;
+}): Promise<void> {
+  vaultKey = null;
+  vaultError = null;
+  if (!msg.vaultKey) return;
+  try {
+    vaultKey = await unsealVaultKey(msg.vaultKey as SealedBoxEnvelope, requireIdentity());
+  } catch (err) {
+    vaultError = err instanceof Error ? err.message : String(err);
+    log(`vault key unavailable: ${vaultError}`);
+    return;
+  }
+  const probes = Array.isArray(msg.credentials) ? msg.credentials : [];
+  if (probes.length === 0) return;
+  const profiles: Array<{ profileId: string; ready: boolean; detail?: string | null }> = [];
+  for (const probe of probes) {
+    if (!probe || typeof probe !== "object") continue;
+    const row = probe as { profileId?: unknown };
+    if (typeof row.profileId !== "string") continue;
+    profiles.push(await credentialProbeResult(vaultKey, probe as HarnessCredentialProbe));
+  }
+  if (profiles.length === 0) return;
+  send({ type: "credentials.report", profiles });
+  const ready = profiles.filter((profile) => profile.ready).length;
+  log(`credential readiness: ${ready}/${profiles.length} profile credential${profiles.length === 1 ? "" : "s"} decrypt`);
+}
+
 function send(msg: Record<string, unknown>) {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
 }
@@ -86,6 +136,7 @@ async function handleLease(lease: Lease) {
   const controller = new AbortController();
   active.set(lease.runId, controller);
   try {
+    await vaultReady;
     await runChatLease(lease, controller, {
       adapters,
       send,
@@ -93,6 +144,8 @@ async function handleLease(lease: Lease) {
       protocol: () => controlProtocol,
       heartbeatMs: HEARTBEAT_MS,
       git: gitTransport,
+      vaultKey: () => vaultKey,
+      vaultError: () => vaultError,
     });
   } finally {
     active.delete(lease.runId);
@@ -299,6 +352,22 @@ function connect() {
           }
         }
         if (typeof msg.workspaceProbe === "string") void answerWorkspaceProbe(msg.workspaceProbe);
+        // Unwrap and probe before a lease can arrive; handleLease awaits this.
+        vaultReady = installVaultKey(msg).catch((err) => {
+          vaultKey = null;
+          vaultError = err instanceof Error ? err.message : String(err);
+          log(`vault key setup failed: ${vaultError}`);
+        });
+        break;
+      case "vault.update":
+        // The vault or a credential changed while this runtime was connected.
+        // Replace the key before the next lease; a lease already in flight
+        // keeps the credential it decrypted for its own run.
+        vaultReady = installVaultKey(msg).catch((err) => {
+          vaultKey = null;
+          vaultError = err instanceof Error ? err.message : String(err);
+          log(`vault key update failed: ${vaultError}`);
+        });
         break;
       case "lease":
         void handleLease(msg);

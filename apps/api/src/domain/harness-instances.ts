@@ -1,9 +1,11 @@
 import type {
+  HarnessCredentialStatus,
   HarnessInstance,
   HarnessProfile,
   HarnessUsage,
   HarnessUsageWindow,
 } from "@autopilot/contracts";
+import { credentialKeyForProfile } from "./harness-credentials";
 
 /**
  * Merge three sources of truth into the rows the sidebar renders:
@@ -96,6 +98,102 @@ interface HarnessRef {
   name: string;
   installed: boolean;
   runtimeId: string | null;
+}
+
+/** What one runtime reported about decrypting one profile's credential. */
+export interface CredentialReadinessReport {
+  ready: boolean;
+  detail?: string | null;
+}
+
+function normalizeKeyPart(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/**
+ * The account/credential a reported allowance belongs to.
+ *
+ * A profile with a vault credential is the unit the scheduler serialises, so
+ * several runtimes using it must present one window. A local sign-in is keyed
+ * by the account the harness reports, not by the machine, for the same reason.
+ */
+export function usageKeyForInstance(
+  instance: HarnessInstance,
+  profile: HarnessProfile | undefined,
+): string {
+  if (profile?.credentials.length) return credentialKeyForProfile(profile.id) ?? `credential:${profile.id}`;
+  const account = instance.account?.trim();
+  if (account) return `account:${instance.harnessId}:${normalizeKeyPart(account)}`;
+  const configPath = instance.configPath?.trim();
+  if (configPath) return `config:${instance.harnessId}:${normalizeKeyPart(configPath)}`;
+  return `runtime:${instance.runtimeId ?? "unknown"}`;
+}
+
+/**
+ * Mark every instance with where its profile credential stands on its runtime,
+ * and with the account/credential key its allowance belongs to.
+ */
+export function annotateCredentialReadiness(
+  instances: HarnessInstance[],
+  profiles: HarnessProfile[],
+  reports: Map<string, Record<string, CredentialReadinessReport>>,
+): HarnessInstance[] {
+  const byId = new Map(profiles.map((profile) => [profile.id, profile]));
+  return instances.map((instance) => {
+    const profile = instance.profileId ? byId.get(instance.profileId) : undefined;
+    if (!profile || profile.credentials.length === 0) {
+      return { ...instance, credentialStatus: "none", credentialDetail: null, usageKey: usageKeyForInstance(instance, profile) };
+    }
+    const report = instance.runtimeId ? reports.get(instance.runtimeId)?.[profile.id] : undefined;
+    const status: HarnessCredentialStatus = report ? (report.ready ? "ready" : "unreadable") : "unavailable";
+    return {
+      ...instance,
+      credentialStatus: status,
+      credentialDetail:
+        report?.detail ??
+        (status === "unavailable"
+          ? "No approved runtime has checked this credential yet."
+          : status === "ready"
+            ? "A runtime decrypted this credential and will receive it for the run."
+            : "A runtime could not decrypt this credential."),
+      usageKey: usageKeyForInstance(instance, profile),
+    };
+  });
+}
+
+/** Roll per-runtime instance readiness up to the profile the user selects. */
+export function annotateProfileCredentialStatus(
+  profiles: HarnessProfile[],
+  instances: HarnessInstance[],
+): HarnessProfile[] {
+  return profiles.map((profile) => {
+    if (profile.credentials.length === 0) {
+      return { ...profile, credentialStatus: "none", credentialDetail: null };
+    }
+    const mine = instances.filter((instance) => instance.profileId === profile.id);
+    const ready = mine.find((instance) => instance.credentialStatus === "ready");
+    if (ready) {
+      return {
+        ...profile,
+        credentialStatus: "ready",
+        credentialDetail: ready.credentialDetail ?? "A runtime decrypted this credential.",
+      };
+    }
+    const unreadable = mine.find((instance) => instance.credentialStatus === "unreadable");
+    if (unreadable) {
+      return {
+        ...profile,
+        credentialStatus: "unreadable",
+        credentialDetail: unreadable.credentialDetail ?? "A runtime could not decrypt this credential.",
+      };
+    }
+    return {
+      ...profile,
+      credentialStatus: "unavailable",
+      credentialDetail:
+        "No approved runtime has checked this credential yet. Approve a runtime and rewrap the vault key for it.",
+    };
+  });
 }
 
 function safeInstance(value: unknown, harness: HarnessRef): HarnessInstance | null {

@@ -19,7 +19,7 @@ import {
   harnessBinary,
   harnessModel,
 } from "./shared";
-import { isolatedHome, linkInto } from "./shared";
+import { credentialEnv, isolatedHome, linkInto, vaultCredential } from "./shared";
 import path from "node:path";
 import type { Adapter, AdapterContext } from "./types";
 
@@ -77,6 +77,11 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
   // must use the sign-in that belongs to the directory it was imported from,
   // not the machine's ambient `~/.claude` login — otherwise selecting a work
   // profile silently runs as the personal account.
+  //
+  // When the profile carries a vault credential, the token is the account. No
+  // ambient credential file is linked and no keychain store is named, so the
+  // machine's login cannot silently replace the profile.
+  const usingVault = vaultCredential(ctx);
   const ambient = claudeAmbientConfigDir();
   // A profile imported on another machine has no local source directory; fall
   // back to the ambient login rather than starting a run with no sign-in.
@@ -84,12 +89,14 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
   const credentialSource = path.resolve(
     profileSource && existsSync(profileSource) ? profileSource : ambient,
   );
-  const credentials = [
-    { from: claudeAppStateFile(credentialSource) },
-    // The snapshot already carries settings.json when it came from a profile;
-    // only a settings-only (or no-profile) run inherits the ambient one.
-    ...(ctx.profile?.sourcePath ? [] : [{ from: path.join(credentialSource, "settings.json") }]),
-  ];
+  const credentials = usingVault
+    ? []
+    : [
+        { from: claudeAppStateFile(credentialSource) },
+        // The snapshot already carries settings.json when it came from a profile;
+        // only a settings-only (or no-profile) run inherits the ambient one.
+        ...(ctx.profile?.sourcePath ? [] : [{ from: path.join(credentialSource, "settings.json") }]),
+      ];
   const { home } = await isolatedHome(ctx, "claude-home", credentials);
   const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile, ctx.workspaceKind) : {};
   const toolEnv = await agentToolEnv(ctx);
@@ -102,17 +109,24 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
     args.push("--settings", settingsFile);
   }
   const configDir = profileEnv.CLAUDE_CONFIG_DIR ?? home;
-  const linked = await linkInto(configDir, credentials);
+  const linked = usingVault ? [] : await linkInto(configDir, credentials);
   if (linked.length) ctx.emit("run.progress", { message: `Claude credentials linked: ${linked.join(", ")}` });
+  if (usingVault) {
+    ctx.emit("run.progress", {
+      message: `Using the profile credential ${ctx.credential!.envVar}; no local Claude sign-in is read.`,
+    });
+  }
 
   // The snapshot holds the run's config; the credential store stays on the
   // account directory it was imported from, so a profile uses the right login
-  // without copying the secret into the worktree.
+  // without copying the secret into the worktree. In credential mode the
+  // token env var is the only account input.
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ...profileEnv,
     ...toolEnv,
-    ...claudeRunConfigEnv(configDir, credentialSource),
+    ...credentialEnv(ctx),
+    ...claudeRunConfigEnv(configDir, usingVault ? configDir : credentialSource),
     XDG_CACHE_HOME: env_or(process.env.XDG_CACHE_HOME, home),
     NO_COLOR: "1",
     CI: "1",

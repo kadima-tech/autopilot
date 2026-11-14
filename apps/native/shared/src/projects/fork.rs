@@ -133,6 +133,7 @@ mod tests {
                 name: "work".into(),
                 file_count: 3,
                 credentials: Vec::new(),
+                ..Default::default()
             }],
             instances: vec![
                 HarnessInstance {

@@ -657,3 +657,51 @@ export interface VaultView {
   createdAt: string;
   updatedAt: string;
 }
+
+/* ------------------------------------------------------------------ */
+/* Lease delivery and readiness                                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The one credential a lease carries.
+ *
+ * Only the ciphertext travels on the wire. The vault key that opens it is
+ * sealed separately to the runtime's approved public key, so the control plane
+ * never sees either plaintext. `envVar` is contract data (see
+ * `HARNESS_CREDENTIAL_SPECS`) so the worker and the API cannot disagree about
+ * where the harness reads the secret.
+ */
+export interface LeaseCredential {
+  profileId: string;
+  kind: HarnessCredentialKind;
+  envVar: string;
+  ciphertext: CredentialCiphertext;
+}
+
+/**
+ * One credential the runtime may probe after unwrapping the vault key.
+ *
+ * This is how a harness becomes ready from the profile rather than from a
+ * local login: the runtime decrypts the ciphertext in memory, reports whether
+ * it worked, names the profile and discards the plaintext. The lease later
+ * carries only ciphertext again, so readiness never becomes a second copy.
+ */
+export interface HarnessCredentialProbe extends LeaseCredential {
+  harnessId: string;
+}
+
+/** Where a profile's credential stands for the app's readiness display. */
+export type HarnessCredentialStatus = "none" | "ready" | "unreadable" | "unavailable";
+
+export function harnessCredentialStatusLabel(status: HarnessCredentialStatus): string {
+  switch (status) {
+    case "none":
+      return "No credential";
+    case "ready":
+      return "Credential ready";
+    case "unreadable":
+      return "Credential cannot be decrypted";
+    case "unavailable":
+      return "Credential not checked on a runtime";
+  }
+}

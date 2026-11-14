@@ -9,6 +9,7 @@ import type { EventStore } from "./store";
 import { newId } from "./ids";
 import { ActiveTurns, claimTurn, expiredTurns, fenceTurn, finishTurn, queuedTurns, runningTurns } from "./chat/turn-store";
 import { profilePayload } from "./harness-profiles";
+import { credentialHasCapacity, leaseCredentialFor, withCredentialSlot } from "./harness-credentials";
 import { checkHarnessAccess, harnessAvailability, resolveHarness } from "./chat/harness-resolver";
 import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { loadHarnessFallbackOrder } from "./app-settings";
@@ -751,17 +752,28 @@ export class PlanningService {
     const rows = await queuedTurns(this.db, PLANNING_SURFACES);
     for (const t of rows) {
       if (!adapters.includes(t.adapter)) continue;
+      // Resolve the account before claiming: a credential only travels to an
+      // approved runtime whose vault wrap matches its key, and a turn must stay
+      // queued for another runtime rather than fail on the wrong one.
+      const c = await this.conversation(t.conversation_id);
+      const projectRow=await this.db.one<Row>(`select configuration from projects where id=$1`,[c.project_id]);
+      const policy=projectHarnessPolicy(object(projectRow?.configuration));
+      const account=await checkHarnessAccess(HARNESS_SPECS.planning,policy,{adapter:t.adapter,profileId:t.profile_id?String(t.profile_id):projectHarnessAccount(policy,t.adapter)},id=>profilePayload(this.db,id));
+      if("error" in account){const failure=new Error(account.error);await this.finish(t.id,"failed","",String(failure));throw failure;}
+      const {profile,profileId}=account;
+      const delivered=await leaseCredentialFor(this.db,runtimeId,profileId);
+      if(!delivered.ok)continue;
       const leaseId = newId("please"), token = randomBytes(32).toString("hex");
-      const claimed = await claimTurn(this.db, t.id, runtimeId, leaseId, { token });
+      // A planning turn consumes the same provider window as a workstream run
+      // on that credential. Check and claim under one lock so two runtimes
+      // cannot both take the single slot.
+      const claimed = await withCredentialSlot(profileId, async () => {
+        if (profileId && !(await credentialHasCapacity(this.db, profileId))) return null;
+        return await claimTurn(this.db, t.id, runtimeId, leaseId, { token });
+      });
       if (!claimed) continue;
       this.active.set(t.id,runtimeId);
       try {
-        const c = await this.conversation(t.conversation_id);
-        const projectRow=await this.db.one<Row>(`select configuration from projects where id=$1`,[c.project_id]);
-        const policy=projectHarnessPolicy(object(projectRow?.configuration));
-        const account=await checkHarnessAccess(HARNESS_SPECS.planning,policy,{adapter:t.adapter,profileId:t.profile_id?String(t.profile_id):projectHarnessAccount(policy,t.adapter)},id=>profilePayload(this.db,id));
-        if("error" in account)throw new Error(account.error);
-        const {profile}=account;
         const transcript = (await this.transcript(planningChatRef(String(c.id), c.kind), { limit: 80, types: ["user.message","agent.message","action.proposed","action.result"] })).reverse().map(e=>({type:e.type,payload:e.payload}));
         const memory = await this.selectMemoryForTurn(c.project_id, t.id, transcript);
         const snapshot = await this.context(c.project_id, memory ?? undefined);
@@ -786,7 +798,7 @@ export class PlanningService {
           },
         });
         await pinLeaseTools(this.db, String(t.id), resolvedTools);
-        return {type:"lease",purpose:breakout?"breakout":"planning",chat:leaseChat(breakout?"breakout":"planning",{tools,toolGrants:resolvedTools.grants}),runId:t.id,workstreamId:c.id,leaseId,epoch:claimed.epoch,adapter:t.adapter,model:t.model,profile,resumeSessionId:null,
+        return {type:"lease",purpose:breakout?"breakout":"planning",chat:leaseChat(breakout?"breakout":"planning",{tools,toolGrants:resolvedTools.grants}),runId:t.id,workstreamId:c.id,leaseId,epoch:claimed.epoch,adapter:t.adapter,model:t.model,profile,credential:delivered.credential,resumeSessionId:null,
           tools,
           task:breakout
             ? {title:`Breakout: ${breakout.title}`,risk:"low",objective:breakoutObjective(breakout,String(parent?.title??"Project manager"),snapshot,transcript)}

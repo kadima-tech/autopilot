@@ -711,6 +711,11 @@ pub struct HarnessProfile {
     /// Attached headless credentials; metadata only.
     #[serde(deserialize_with = "de::vec")]
     pub credentials: Vec<HarnessCredentialSummary>,
+    /// `none`, `ready`, `unreadable` or `unavailable`; None on older servers.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub credential_status: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub credential_detail: Option<String>,
 }
 
 /// One account/config of a harness on one machine.
@@ -731,10 +736,18 @@ pub struct HarnessInstance {
     pub config_path: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub profile_id: Option<String>,
+    /// Where this instance's profile credential stands on its runtime.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub credential_status: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub credential_detail: Option<String>,
+    /// The account/credential this allowance belongs to, shared across runtimes.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub usage_key: Option<String>,
     pub usage: HarnessUsage,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HarnessUsage {
     /// `ok`, `unavailable` or `error`.
@@ -755,7 +768,7 @@ pub struct HarnessUsage {
 }
 
 /// One meter of a harness's usage (`HarnessUsageWindow`).
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct UsageWindow {
     #[serde(deserialize_with = "de::string")]

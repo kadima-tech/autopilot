@@ -6,6 +6,7 @@ import { attachmentPayloads } from "../../attachments";
 import type { CommandService } from "../../commands";
 import { buildWorkerKickoffTask } from "../../design-handoff";
 import { profilePayload } from "../../harness-profiles";
+import { credentialHasCapacity, leaseCredentialFor, withCredentialSlot } from "../../harness-credentials";
 import { newId } from "../../ids";
 import { StaleLeaseError } from "../../lease-fence";
 import { providerForRemote } from "../../providers";
@@ -274,10 +275,29 @@ export class WorkstreamTurnSource implements TurnSource {
       if (this.inFlight.has(run.id) || this.leases.has(run.id)) continue;
       if (busy.has(String(run.workstream_id))) continue;
       if (adapters.length > 0 && !adapters.includes(run.adapter)) continue;
-      busy.add(String(run.workstream_id));
+      // Reserve the run before the first await: two dispatch passes must never
+      // both validate and grant the same candidate.
       this.inFlight.add(run.id);
       try {
-        return await this.grant(runtimeId, run, options);
+        // A profile credential only travels to an approved runtime whose vault
+        // wrap matches its key. When this runtime cannot open it, leave the run
+        // queued for another runtime instead of failing it here.
+        const profileId = run.profile_id ? String(run.profile_id) : null;
+        const resolved = await leaseCredentialFor(this.db, runtimeId, profileId);
+        if (!resolved.ok) continue;
+        busy.add(String(run.workstream_id));
+        if (resolved.credential) {
+          // One provider window belongs to the credential, not the machine.
+          // The lock makes the check and the claim one reservation, so two
+          // runtimes cannot both pass before either run is marked leased.
+          const claimed = await withCredentialSlot(profileId, async () => {
+            if (!(await credentialHasCapacity(this.db, profileId!, { runId: String(run.id) }))) return null;
+            return await this.grant(runtimeId, run, options, resolved.credential);
+          });
+          if (claimed) return claimed;
+          continue;
+        }
+        return await this.grant(runtimeId, run, options, null);
       } catch (err) {
         this.leases.delete(run.id);
         await this.db.rows(`update runs set status = 'failed', error = $2, finished_at = now() where id = $1`, [
@@ -373,7 +393,12 @@ export class WorkstreamTurnSource implements TurnSource {
     };
   }
 
-  private async grant(runtimeId: string, run: Row, options: ClaimOptions): Promise<LeaseGrant> {
+  private async grant(
+    runtimeId: string,
+    run: Row,
+    options: ClaimOptions,
+    credential: LeaseGrant["credential"] = null,
+  ): Promise<LeaseGrant> {
     await this.assertStillRunnable(run);
     const wsId = run.workstream_id;
     // Every run in a workstream works in that workstream's own worktree, on its
@@ -583,6 +608,9 @@ export class WorkstreamTurnSource implements TurnSource {
             sourcePath: profile.sourcePath,
           }
         : null,
+      // Ciphertext only: the worker unwraps the vault key it received at hello
+      // and decrypts this for the harness child process alone.
+      credential: credential ?? null,
       ...(gitLease ? { git: gitLease } : {}),
       workspace: {
         path: worktreePath ?? "",

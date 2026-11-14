@@ -75,6 +75,8 @@ pub struct Options {
     /// Read `--control` lines on stdin.
     pub control: bool,
     pub capture: Option<(PathBuf, Duration, bool)>,
+    /// Development harness: start with the usage inspector open.
+    pub open_usage: bool,
     pub show_changes: Option<bool>,
     pub state: Option<PathBuf>,
     pub screen: Option<Screen>,

@@ -4,7 +4,15 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import { WebSocket } from "ws";
-import { runtimeFingerprint, type ControlToWorker } from "@autopilot/contracts";
+import {
+  createRecoveryKey,
+  createVaultKey,
+  encryptHarnessCredential,
+  runtimeFingerprint,
+  sealVaultKeyForRecipient,
+  wrapVaultKeyForRecovery,
+  type ControlToWorker,
+} from "@autopilot/contracts";
 import type { Db } from "../db";
 import { openMemoryDb } from "../db/testing";
 import { CommandService } from "./commands";
@@ -13,6 +21,7 @@ import { PlanningService } from "./planning";
 import type { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
 import { WorkerHub } from "./worker-hub";
+import { saveCredential, saveVault } from "./harness-credentials";
 
 type LeaseMessage = Extract<ControlToWorker, { type: "lease" }>;
 
@@ -100,6 +109,8 @@ const isLease = (msg: ControlToWorker): msg is LeaseMessage => msg.type === "lea
 const isError = (msg: ControlToWorker): msg is Extract<ControlToWorker, { type: "error" }> => msg.type === "error";
 const isHelloOk = (msg: ControlToWorker): msg is Extract<ControlToWorker, { type: "hello.ok" }> =>
   msg.type === "hello.ok";
+const isVaultUpdate = (msg: ControlToWorker): msg is Extract<ControlToWorker, { type: "vault.update" }> =>
+  msg.type === "vault.update";
 
 async function until(check: () => Promise<boolean>, timeoutMs = 5000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -896,4 +907,52 @@ test("the private key never appears in a request, log, error or database row", a
   assert.ok(!logs.join("\n").includes(privateKeyPem), "the private key is not in any API log");
   assert.ok(everyRow.includes(key), "the public key is what the row stores");
   assert.ok(everyRow.includes(fingerprint));
+});
+
+test("a vault change reaches an already connected approved runtime", async (t) => {
+  const f = await fixture(t);
+  const worker = await f.connect("rt_live");
+  assert.equal(worker.helloOk?.vaultKey ?? null, null, "no vault exists yet");
+
+  const identity = worker.identity!;
+  const vaultKey = await createVaultKey();
+  const recoveryWrap = await wrapVaultKeyForRecovery(vaultKey, await createRecoveryKey());
+  const envelope = await sealVaultKeyForRecipient(vaultKey, identity.publicKey);
+  const saved = await saveVault(f.db, {
+    recoveryWrap,
+    recipients: [{ kind: "runtime", id: "rt_live", fingerprint: identity.fingerprint, envelope }],
+  });
+  assert.equal(saved.ok, true, saved.ok ? "" : saved.error);
+  await f.db.rows(
+    `insert into harness_profiles (id, harness_id, name, config, settings)
+     values ('prof_live','claude','Live','{"files":{}}'::jsonb,'{}'::jsonb)`,
+  );
+  const ciphertext = await encryptHarnessCredential(vaultKey, "sk-ant-oat01-live-secret");
+  const attached = await saveCredential(f.db, {
+    profileId: "prof_live",
+    kind: "claude_code_oauth_token",
+    ciphertext,
+  });
+  assert.equal(attached.ok, true, attached.ok ? "" : attached.error);
+
+  await f.hub.pushVault();
+  const update = await worker.next(isVaultUpdate);
+  assert.deepEqual(update.vaultKey, envelope);
+  assert.equal(update.credentials?.[0]?.profileId, "prof_live");
+  assert.deepEqual(update.credentials?.[0]?.ciphertext, ciphertext);
+  assert.equal(JSON.stringify(update).includes("sk-ant-oat01-live-secret"), false);
+});
+
+test("a pending runtime never receives a vault copy", async (t) => {
+  const f = await fixture(t);
+  const worker = await f.connect("rt_pending", { approvalState: "pending" });
+  const vaultKey = await createVaultKey();
+  const saved = await saveVault(f.db, {
+    recoveryWrap: await wrapVaultKeyForRecovery(vaultKey, await createRecoveryKey()),
+    recipients: [],
+  });
+  assert.equal(saved.ok, true);
+  await f.hub.pushVault();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal(worker.received.some((msg) => msg.type === "vault.update"), false);
 });

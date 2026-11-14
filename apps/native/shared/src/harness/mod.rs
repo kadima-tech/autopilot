@@ -20,7 +20,8 @@ pub use catalog::{
     catalog_for_adapter, model_support, CatalogState, ModelOption, ModelSupport, NoteTone,
 };
 pub use instances::{
-    harness_instance_key, harness_instance_options, usage_summary, HarnessInstanceOption,
+    harness_instance_key, harness_instance_options, shared_usage_groups, usage_summary,
+    HarnessInstanceOption, SharedUsageGroup,
 };
 pub use policy::HarnessPolicy;
 pub use selection::{

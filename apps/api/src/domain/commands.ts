@@ -221,6 +221,8 @@ interface RuntimeSink {
   cancelRun(runId: string): void;
   installSandbox(runtimeId?: string): Promise<{ ok: boolean; detail: string }>;
   refreshModels(harnessId?: string, runtimeId?: string): Promise<{ ok: boolean; detail: string }>;
+  /** Push a fresh sealed vault copy and credential probes to approved connections. */
+  pushVault(): Promise<void>;
 }
 
 type Row = Record<string, any>;
@@ -709,10 +711,12 @@ export class CommandService {
             recoveryWrap: input.payload.recoveryWrap,
             recipients: input.payload.recipients,
           });
+          if (saved.ok) void this.hub?.pushVault().catch(() => undefined);
           return saved.ok ? { ok: true, result: { vault: saved.vault } } : { ok: false, error: saved.error };
         }
         case "harness.vault.rewrap": {
           const saved = await rewrapVault(this.db, { recipients: input.payload.recipients });
+          if (saved.ok) void this.hub?.pushVault().catch(() => undefined);
           return saved.ok ? { ok: true, result: { vault: saved.vault } } : { ok: false, error: saved.error };
         }
         case "harness.credential.save": {
@@ -721,6 +725,7 @@ export class CommandService {
             kind: input.payload.kind,
             ciphertext: input.payload.ciphertext,
           });
+          if (saved.ok) void this.hub?.pushVault().catch(() => undefined);
           return saved.ok
             ? { ok: true, result: { credential: saved.credential } }
             : { ok: false, error: saved.error };

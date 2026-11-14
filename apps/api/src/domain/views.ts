@@ -1,5 +1,5 @@
 import { HARNESS_CATALOG, PROJECT_STAGES, emptyHarnessModelCatalog } from "@autopilot/contracts";
-import { buildHarnessInstances } from "./harness-instances";
+import { annotateCredentialReadiness, annotateProfileCredentialStatus, buildHarnessInstances, type CredentialReadinessReport } from "./harness-instances";
 import { listProfiles, settingFields } from "./harness-profiles";
 import { safeModelCatalog } from "./model-selection";
 import { providerForRemote } from "./providers";
@@ -504,13 +504,17 @@ const STATUS_RANK: Record<string, number> = { ready: 3, broken: 2, missing: 1 };
  * Harnesses are reported by runtimes, but the UI also needs to show harnesses
  * this platform supports yet nothing has installed. So the catalogue is the
  * spine and runtime reports are overlaid onto it, preferring the healthiest
- * report when several machines disagree.
+ * report for the installation. Instances are different: several runtimes can
+ * run the same account, so every reported instance is kept and its allowance is
+ * keyed by account/credential instead of by machine.
  */
 export async function listHarnessViews(db: Db): Promise<HarnessView[]> {
   const [runtimes, profiles] = await Promise.all([listRuntimeViews(db), listProfiles(db)]);
   const byId = new Map<string, HarnessView>();
   const candidatesById = new Map<string, HarnessConfigCandidate[]>();
   const importedPaths = new Set(profiles.map((p) => p.sourcePath).filter(Boolean) as string[]);
+  const instancesById = new Map<string, HarnessInstance[]>();
+  const readiness = new Map<string, Record<string, CredentialReadinessReport>>();
 
   for (const spec of HARNESS_CATALOG) {
     byId.set(spec.id, {
@@ -541,6 +545,37 @@ export async function listHarnessViews(db: Db): Promise<HarnessView[]> {
     const sandbox = (runtime.capabilities?.sandbox as HarnessView["sandbox"]) ?? null;
     const rawInstances = runtime.capabilities?.instances;
     const detectedInstances = Array.isArray(rawInstances) ? (rawInstances as HarnessInstance[]) : [];
+    const rawReadiness = runtime.capabilities?.credentialProfiles;
+    if (rawReadiness && typeof rawReadiness === "object" && !Array.isArray(rawReadiness)) {
+      const reports: Record<string, CredentialReadinessReport> = {};
+      for (const [profileId, value] of Object.entries(rawReadiness as Record<string, unknown>)) {
+        if (!value || typeof value !== "object") continue;
+        const row = value as Record<string, unknown>;
+        reports[profileId] = {
+          ready: row.ready === true,
+          detail: typeof row.detail === "string" ? row.detail : null,
+        };
+      }
+      readiness.set(runtime.id, reports);
+    }
+    for (const instance of detectedInstances) {
+      if (!instance || typeof instance.harnessId !== "string") continue;
+      const marked =
+        runtime.status !== "online" && instance.usage?.status === "ok"
+          ? {
+              ...instance,
+              usage: {
+                ...instance.usage,
+                stale: true,
+                detail:
+                  instance.usage.detail ?? "The runtime is offline; showing the last reported allowance.",
+              },
+            }
+          : instance;
+      const list = instancesById.get(marked.harnessId) ?? [];
+      if (!list.some((existing) => existing.id === marked.id)) list.push(marked);
+      instancesById.set(marked.harnessId, list);
+    }
     for (const candidate of found) {
       const list = candidatesById.get(candidate.harnessId) ?? [];
       if (!list.some((existing) => existing.path === candidate.path)) list.push(candidate);
@@ -549,21 +584,7 @@ export async function listHarnessViews(db: Db): Promise<HarnessView[]> {
     for (const harness of reported) {
       const existing = byId.get(harness.id);
       const currentRank = existing && existing.runtimeId ? (STATUS_RANK[existing.status] ?? 0) : 0;
-      const instances = detectedInstances
-        .filter((instance) => instance && instance.harnessId === harness.id)
-        .map((instance) =>
-          runtime.status !== "online" && instance.usage?.status === "ok"
-            ? {
-                ...instance,
-                usage: {
-                  ...instance.usage,
-                  stale: true,
-                  detail:
-                    instance.usage.detail ?? "The runtime is offline; showing the last reported allowance.",
-                },
-              }
-            : instance,
-        );
+      const instances = instancesById.get(harness.id) ?? [];
       const reportedModels = safeModelCatalog(harness.models);
       // An offline runtime is exactly the "may be stale" case: keep the last
       // reported set so saved choices stay visible, but never present it as
@@ -608,10 +629,14 @@ export async function listHarnessViews(db: Db): Promise<HarnessView[]> {
 
   for (const [id, view] of byId) {
     const harnessProfiles = profiles.filter((profile) => profile.harnessId === id);
+    const built = buildHarnessInstances(view, instancesById.get(id) ?? view.instances, harnessProfiles);
+    // Readiness and usage keys are control-plane annotations, never worker
+    // claims: a runtime can only report whether decryption worked.
+    const instances = annotateCredentialReadiness(built, harnessProfiles, readiness);
     byId.set(id, {
       ...view,
-      profiles: harnessProfiles,
-      instances: buildHarnessInstances(view, view.instances, harnessProfiles),
+      profiles: annotateProfileCredentialStatus(harnessProfiles, instances),
+      instances,
       configCandidates: (candidatesById.get(id) ?? []).map((candidate) => ({
         ...candidate,
         alreadyImported: importedPaths.has(candidate.path),

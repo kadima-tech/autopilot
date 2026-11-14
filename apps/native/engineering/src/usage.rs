@@ -9,7 +9,7 @@
 use crate::screen::{self, section_head};
 use crate::shell::status_bar::{HarnessSegment, UsageSegment};
 use autopilot_shared::api::{ApiClient, Harness, UsageReport};
-use autopilot_shared::harness::usage_summary as allowance_summary;
+use autopilot_shared::harness::shared_usage_groups;
 use autopilot_shared::present::{self, harness_tone, now_seconds, plural, short};
 use autopilot_shared::usage::{self, ActiveHarness};
 use autopilot_ui::theme::{color, text, theme};
@@ -396,18 +396,27 @@ impl UsagePanel {
                 );
                 continue;
             }
-            for instance in &harness.instances {
-                let usage = &instance.usage;
+            for group in shared_usage_groups(harness) {
+                let usage = &group.usage;
                 let tone: DotTone = usage::account_tone(usage).into();
                 let mut lines = vec![
-                    div().child(instance.name.clone()).into_any_element(),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(group.account.clone())
+                        .when(group.credential_ready, |el| el.child(Tag::new("credential ready")))
+                        .when(group.credential_status.as_deref() == Some("unreadable"), |el| {
+                            el.child(Tag::new("cannot decrypt"))
+                        })
+                        .into_any_element(),
                     div()
                         .text_size(text::small())
                         .text_color(color(base.faint))
                         .child(
                             [
                                 Some(harness.name.clone()),
-                                instance.account.clone(),
+                                Some(group.runtime_note()),
                                 usage.plan_label().map(str::to_owned),
                             ]
                             .into_iter()
@@ -417,7 +426,7 @@ impl UsagePanel {
                         )
                         .into_any_element(),
                 ];
-                let allowance = allowance_summary(usage);
+                let allowance = group.summary();
                 lines.push(
                     div()
                         .text_size(text::small())
@@ -466,10 +475,10 @@ impl UsagePanel {
                             .into_any_element(),
                     );
                 }
-                if usage.needs_sign_in() {
+                if group.needs_sign_in {
                     if let Some(command) = autopilot_shared::present::login_command(
                         &harness.id,
-                        instance.config_path.as_deref(),
+                        group.config_path.as_deref(),
                     ) {
                         lines.push(
                             div()
@@ -782,11 +791,13 @@ fn harness_signature(harnesses: &[Harness]) -> String {
                 .iter()
                 .map(|instance| {
                     format!(
-                        "{}:{}:{}:{}",
+                        "{}:{}:{}:{}:{}:{}",
                         instance.id,
                         instance.usage.status,
                         instance.usage.stale as u8,
-                        instance.usage.windows.len()
+                        instance.usage.windows.len(),
+                        instance.usage_key.as_deref().unwrap_or(""),
+                        instance.credential_status.as_deref().unwrap_or("")
                     )
                 })
                 .collect::<Vec<_>>()

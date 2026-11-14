@@ -7,6 +7,7 @@ import { HARNESS_SPECS } from "./chat/specs";
 import { newId } from "./ids";
 import { ActiveTurns, DESIGN_TURN_COLUMNS, claimTurn, expiredTurns, fenceTurn, finishTurn, queuedTurns, runningTurns } from "./chat/turn-store";
 import { profilePayload } from "./harness-profiles";
+import { credentialHasCapacity, leaseCredentialFor, withCredentialSlot } from "./harness-credentials";
 import { recordDesignQuestions, runDesignStage, type DesignStageExecution, type DesignStageRequest } from "./design-review";
 import type { EventStore } from "./store";
 
@@ -70,26 +71,37 @@ export class DesignAgentService {
         await this.fail(job.id, "The design ticket was closed before this stage started.");
         continue;
       }
+      // Resolve the account before claiming, so a credential without a wrap
+      // on this runtime leaves the stage queued for a runtime that can open it.
+      const project = await this.db.one<Row>(`select configuration from projects where id=$1`, [job.project_id]);
+      const policy = projectHarnessPolicy(object(project?.configuration));
+      const account = await checkHarnessAccess(
+        HARNESS_SPECS.design,
+        policy,
+        { adapter: job.harness, profileId: job.profile_id ? String(job.profile_id) : projectHarnessAccount(policy, job.harness) },
+        (id) => profilePayload(this.db, id),
+      );
+      if ("error" in account) {
+        await this.fail(job.id, account.error);
+        continue;
+      }
+      const { profile, profileId } = account;
+      const delivered = await leaseCredentialFor(this.db, runtimeId, profileId);
+      if (!delivered.ok) continue;
       const leaseId = newId("designlease");
-      const claimed = await claimTurn(this.db, job.id, runtimeId, leaseId, { progress: "Designing…" });
+      // Design shares the account window with every other surface.
+      const claimed = await withCredentialSlot(profileId, async () => {
+        if (profileId && !(await credentialHasCapacity(this.db, profileId))) return null;
+        return await claimTurn(this.db, job.id, runtimeId, leaseId, { progress: "Designing…" });
+      });
       if (!claimed) continue;
       this.active.set(job.id, runtimeId);
       try {
-        const project = await this.db.one<Row>(`select configuration from projects where id=$1`, [job.project_id]);
-        const policy = projectHarnessPolicy(object(project?.configuration));
-        const account = await checkHarnessAccess(
-          HARNESS_SPECS.design,
-          policy,
-          { adapter: job.harness, profileId: job.profile_id ? String(job.profile_id) : projectHarnessAccount(policy, job.harness) },
-          (id) => profilePayload(this.db, id),
-        );
-        if ("error" in account) throw new Error(account.error);
-        const { profile } = account;
         this.changed();
         return {
           type: "lease", purpose: "design", chat: leaseChat("design"), runId: job.id, workstreamId: job.review_id,
           leaseId, epoch: Number(claimed.epoch), adapter: job.harness, model: String(object(job.request).model ?? ""),
-          profile, resumeSessionId: null,
+          profile, credential: delivered.credential, resumeSessionId: null,
           task: { title: `Design: ${job.stage}`, objective: object(job.request).objective, risk: "low" },
           workspace: { path: path.resolve(this.dataDir, "design", job.review_id, job.id), branch: "", baseBranch: "", baseRef: "", repoPath: "" },
         };

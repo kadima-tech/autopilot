@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { applyProfile } from "../profile";
 import { agentToolEnv } from "../tools";
-import { finalizeRun, harnessBinary, runHarness, sessionHome } from "./shared";
+import { credentialEnv, finalizeRun, harnessBinary, runHarness, sessionHome } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
 /**
@@ -77,6 +77,7 @@ export const runOpenCode: Adapter = async (ctx: AdapterContext) => {
     ...process.env,
     ...profileEnv,
     ...toolEnv,
+    ...credentialEnv(ctx),
     // Isolate harness state per run; see stateHome().
     XDG_DATA_HOME: path.join(home, "data"),
     XDG_CACHE_HOME: path.join(home, "cache"),

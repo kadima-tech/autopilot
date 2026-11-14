@@ -12,6 +12,13 @@ import { mergeReportedUsage, reportableUsage } from "./usage-events";
 import { composeRunPrompt } from "./adapters/prompt";
 import type { Adapter, AdapterContext } from "./adapters/types";
 import {
+  credentialRejectedMessage,
+  decryptLeaseCredential,
+  looksLikeCredentialRejection,
+  Redactor,
+  type RunCredential,
+} from "./run-credential";
+import {
   materialiseDesign,
   prepareGitWorktree,
   pushGitWorktree,
@@ -33,6 +40,14 @@ export interface ChatRunnerDeps {
   heartbeatMs: number;
   /** Where `git` transport leases keep their clones and scratch directories. Without it they fail. */
   git?: GitTransportConfig;
+  /**
+   * The vault key this connection unwrapped from `hello.ok`, or null when the
+   * control plane did not wrap one for this runtime. Read on every lease so a
+   * reconnect can replace it.
+   */
+  vaultKey?: () => string | null;
+  /** Why the last unwrap failed, for an actionable lease error. */
+  vaultError?: () => string | null;
 }
 
 /**
@@ -54,6 +69,11 @@ export async function runChatLease(lease: Lease, controller: AbortController, de
   const header = (kind: LeaseMessageKind) => leaseMessageHeader(kind, chat.surface, deps.protocol());
   const transport = workspace?.transport ?? "shared";
   const startedAt = Date.now();
+  // One run, one redaction scope. The credential is added here before the
+  // adapter starts, so every log, event, summary and failure below is filtered.
+  const redactor = new Redactor();
+  const log = (msg: string) => deps.log(redactor.text(msg));
+  let credential: RunCredential | null = null;
   let reported: ReportedRunUsage = {};
   const reportUsage = (usage: ReportedRunUsage) => {
     reported = mergeReportedUsage(reported, usage);
@@ -65,7 +85,13 @@ export async function runChatLease(lease: Lease, controller: AbortController, de
   }, deps.heartbeatMs);
 
   const emit = (type: string, payload: Record<string, unknown>) => {
-    deps.send({ ...header("event"), runId, leaseId, epoch, event: { type, payload: capEventPayload(type, payload) } });
+    deps.send({
+      ...header("event"),
+      runId,
+      leaseId,
+      epoch,
+      event: { type, payload: redactor.value(capEventPayload(type, payload)) },
+    });
   };
 
   let gitWorktree: string | null = null;
@@ -77,6 +103,21 @@ export async function runChatLease(lease: Lease, controller: AbortController, de
   try {
     const adapterFn = deps.adapters[adapter];
     if (!adapterFn) throw new Error(`unsupported adapter: ${adapter}`);
+
+    // Decrypt before touching the workspace: a credential that cannot be
+    // opened must fail the run with a clear reason, not fall back to a login or
+    // be retried on another machine.
+    if (lease.credential) {
+      const vaultKey = deps.vaultKey?.() ?? null;
+      if (!vaultKey) {
+        throw new Error(
+          deps.vaultError?.() ??
+            "credential unavailable: this runtime has no wrapped vault key. Approve it and rewrap the vault.",
+        );
+      }
+      credential = await decryptLeaseCredential(vaultKey, lease.credential);
+      redactor.add(credential.value);
+    }
 
     let worktree = workspace?.path ?? "";
     let task = lease.task;
@@ -98,7 +139,7 @@ export async function runChatLease(lease: Lease, controller: AbortController, de
     }
     if (!worktree) throw new Error("control plane did not provide a worktree");
 
-    deps.log(`lease ${runId} adapter=${adapter} worktree=${worktree} transport=${transport}`);
+    log(`lease ${runId} adapter=${adapter} worktree=${worktree} transport=${transport}`);
 
     if (chat.workspace === "scratch") await mkdir(worktree, { recursive: true });
 
@@ -130,6 +171,7 @@ export async function runChatLease(lease: Lease, controller: AbortController, de
       toolGrants,
       resumeSessionId: resumeSessionId ?? null,
       profile: (profile ?? null) as AdapterContext["profile"],
+      credential,
       branch: workspace.branch,
       baseBranch: workspace.baseBranch,
       workstreamBranch: workspace.baseRef,
@@ -138,7 +180,7 @@ export async function runChatLease(lease: Lease, controller: AbortController, de
       emit,
       reportUsage,
       signal: controller.signal,
-      log: deps.log,
+      log,
     });
 
     let output: Record<string, unknown> = {};
@@ -169,19 +211,25 @@ export async function runChatLease(lease: Lease, controller: AbortController, de
       leaseId,
       epoch,
       status: "completed",
-      summary,
-      ...output,
+      summary: redactor.text(summary),
+      ...redactor.value(output),
       ...head,
       usage: usage(),
     });
-    deps.log(`completed ${runId}`);
+    log(`completed ${runId}`);
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    let message = err instanceof Error ? err.message : String(err);
+    // A harness that rejects the token gets the one actionable failure. It is
+    // never retried on another runtime, because the run is already failed here.
+    if (credential && looksLikeCredentialRejection(message)) {
+      message = credentialRejectedMessage(adapter, credential.envVar);
+    }
+    message = redactor.text(message);
     const aborted = controller.signal.aborted;
     // Whatever the harness committed reaches the branch, as it does in a
     // shared worktree; the control plane decides whether to integrate it.
     const head = await pushed(aborted ? `Interrupted: ${lease.task.title}` : undefined).catch((pushError: unknown) => {
-      deps.log(`could not push ${runId}: ${pushError instanceof Error ? pushError.message : String(pushError)}`);
+      log(`could not push ${runId}: ${pushError instanceof Error ? pushError.message : String(pushError)}`);
       return {};
     });
     deps.send({
@@ -194,7 +242,7 @@ export async function runChatLease(lease: Lease, controller: AbortController, de
       ...head,
       usage: usage(),
     });
-    deps.log(`failed ${runId}: ${message}`);
+    log(`failed ${runId}: ${message}`);
   } finally {
     clearInterval(heartbeat);
   }
