@@ -31,11 +31,15 @@ pub fn gallery(
             let picture = images::attachment(&image.id, cx);
             let open = ctx.actions.open_images.clone();
             let all = gallery.to_vec();
+            // A definite width, not just a maximum: GPUI measures a `max_w`
+            // flex item at its unwrapped caption height, so a caption that
+            // wraps paints over the next transcript row. Reserving the tile's
+            // full column width makes the wrapped lines part of its height.
             div()
                 .flex()
                 .flex_col()
                 .gap(px(3.))
-                .max_w(px(260.))
+                .w(px(max_w))
                 .child(thumbnail(
                     SharedString::from(format!("{id}-image-{ix}")),
                     &picture,
@@ -46,6 +50,7 @@ pub fn gallery(
                 .when(!image.caption.is_empty(), |el| {
                     el.child(
                         div()
+                            .w_full()
                             .text_size(text::small())
                             .line_height(px(15.))
                             .text_color(color(theme().base.faint))
@@ -194,5 +199,89 @@ impl ChatWidget for Image {
                 .child("An image was published, but its reference is unreadable.")
                 .into_any_element(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registry::{ChatActions, WidgetCx, WidgetRegistry};
+    use crate::widgets::Fallback;
+    use crate::write::WriteState;
+    use autopilot_ui::markdown::LinkHandler;
+    use gpui::{
+        div, px, Bounds, Context, IntoElement, Pixels, Render, Styled, TestAppContext, Window,
+    };
+    use std::cell::RefCell;
+    use std::collections::{HashMap, HashSet};
+    use std::rc::Rc;
+
+    const CAPTION: &str =
+        "Three consecutive PM decision logs now collapse into one expandable 'Decision logs' card";
+
+    struct Probe {
+        tile: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    }
+
+    impl Render for Probe {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let images = vec![AttachmentRef {
+                id: "missing".into(),
+                name: "screenshot.png".into(),
+                mime_type: "image/png".into(),
+                caption: CAPTION.repeat(4),
+                ..Default::default()
+            }];
+            let registry = WidgetRegistry::new(Fallback);
+            let links = LinkHandler::new(|_, _| {});
+            let write = WriteState::default();
+            let open_decisions = HashSet::new();
+            let expanded = HashSet::new();
+            let actions = ChatActions {
+                decide: Rc::new(|_, _, _, _| {}),
+                toggle: Rc::new(|_, _, _| {}),
+                answer: Rc::new(|_, _, _| {}),
+                open_images: Rc::new(|_, _, _, _| {}),
+                begin_config: Rc::new(|_, _, _| {}),
+            };
+            let clocks = HashMap::new();
+            let ctx = WidgetCx {
+                registry: &registry,
+                links: &links,
+                write: &write,
+                open_decisions: &open_decisions,
+                expanded: &expanded,
+                actions: &actions,
+                nested: false,
+                pinned: false,
+                clocks: &clocks,
+            };
+            let tile = self.tile.clone();
+            div().w(px(400.)).flex().flex_col().child(
+                gallery("probe", &images, false, &ctx, cx).on_children_prepainted(
+                    move |bounds, _, _| {
+                        *tile.borrow_mut() = bounds.first().copied();
+                    },
+                ),
+            )
+        }
+    }
+
+    /// A wrapped caption must make its tile taller, not paint over the next
+    /// transcript row. The failed-image placeholder is 160×100 and one 15px
+    /// caption line puts the old `max_w` tile at about 118px; a caption that
+    /// wraps several times has to reserve those lines.
+    #[gpui::test]
+    fn a_wrapped_caption_is_part_of_the_gallery_tile(cx: &mut TestAppContext) {
+        cx.update(|cx| autopilot_ui::init(cx));
+        let tile = Rc::new(RefCell::new(None));
+        let (_, cx) = cx.add_window_view(|_, _| Probe { tile: tile.clone() });
+        cx.run_until_parked();
+        let bounds = tile.borrow().expect("the gallery tile was laid out");
+        assert!(
+            bounds.size.height > px(130.),
+            "a wrapped caption left the tile {} high",
+            bounds.size.height
+        );
     }
 }
