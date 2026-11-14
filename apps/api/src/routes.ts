@@ -241,13 +241,18 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
    * An unconnected project has no integration row to carry the flag, so the
    * integrations panel asks here instead of guessing from the build. Only the
    * boolean and default scope are public; the client id stays on the server.
+   *
+   * `account` is the install's already-authorized GitHub account (login and
+   * scopes, never the token): a project without a connection can then go
+   * straight to the repository picker instead of authorizing again.
    */
   app.get("/api/integrations/github/oauth/status", async () => {
+    const account = await githubOAuth.account().catch(() => null);
     try {
       const settings = parseGithubOAuthSettings();
-      return { available: true, scope: settings.scope };
+      return { available: true, scope: settings.scope, account };
     } catch {
-      return { available: false, scope: null };
+      return { available: false, scope: null, account };
     }
   });
 
@@ -285,8 +290,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
    *
    * The browser receives only the short user code and the verification URL; the
    * device code and the eventual access token stay on the server. The flow is
-   * bound to this project (and integration, when one already exists), so a
-   * token cannot be attached to another project's board.
+   * bound to this project (and integration, when one already exists); the
+   * approved token becomes the install's GitHub account, shared by every
+   * project that has no token of its own.
    */
   app.post(
     "/api/projects/:id/integrations/github/oauth/start",

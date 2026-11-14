@@ -5,6 +5,7 @@
 
 use crate::api::{encode, ApiClient, ApiError};
 use crate::de;
+use crate::projects::integrations::GithubAccount;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -261,11 +262,31 @@ fn refusal(error: ApiError) -> String {
     }
 }
 
-/// `GET /api/integrations/github/oauth/status`; unreachable reads as unavailable.
-pub fn oauth_available(client: &ApiClient) -> bool {
+/// What `GET /api/integrations/github/oauth/status` reports.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OAuthStatus {
+    /// Whether the server can start the device flow.
+    pub available: bool,
+    /// The install's already-authorized GitHub account, if any.
+    pub account: Option<GithubAccount>,
+}
+
+impl OAuthStatus {
+    pub fn parse(body: &Value) -> Self {
+        Self {
+            available: body.get("available") == Some(&Value::Bool(true)),
+            account: GithubAccount::shared(body),
+        }
+    }
+}
+
+/// `GET /api/integrations/github/oauth/status`; unreachable reads as
+/// unavailable with no account.
+pub fn oauth_status(client: &ApiClient) -> OAuthStatus {
     client
         .get_json::<Value>("/api/integrations/github/oauth/status")
-        .is_ok_and(|body| body.get("available") == Some(&Value::Bool(true)))
+        .map(|body| OAuthStatus::parse(&body))
+        .unwrap_or_default()
 }
 
 pub fn repositories(

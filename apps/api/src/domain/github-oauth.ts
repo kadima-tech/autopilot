@@ -1,9 +1,8 @@
 import type { Db } from "../db";
 import {
-  GITHUB_API_URL,
+  githubIntegrationDriver,
   isGithubAuthError,
   listGithubRepositories,
-  mapGithubIntegration,
   markGithubNeedsReauthorization,
   parseGithubConfig,
   redactGithubSecrets,
@@ -12,11 +11,21 @@ import {
   type GithubRepositoryList,
 } from "./github";
 import {
+  GITHUB_API_URL,
+  loadGithubAccount,
+  saveGithubAccount,
+  withoutGithubCredential,
+} from "./github-account";
+import {
   parseGithubOAuthSettings,
   type GithubOAuthSettings,
 } from "./github-oauth-settings";
 import { newId } from "./ids";
-import { mergeIntegrationConfig, parseJson } from "./project-integrations";
+import {
+  loadProjectIntegrationView,
+  mergeIntegrationConfig,
+  parseJson,
+} from "./project-integrations";
 
 export { githubOAuthBaseUrl, parseGithubOAuthSettings } from "./github-oauth-settings";
 export type { GithubOAuthSettings } from "./github-oauth-settings";
@@ -30,7 +39,9 @@ type Row = Record<string, any>;
  * stable public callback URL. GitHub's device authorization grant is the OAuth
  * flow built for that case: the server needs only the public client id, the
  * user approves a short code in the browser, and the resulting access token is
- * stored on the project integration exactly like a manually entered token was.
+ * stored as the install's GitHub account (`github-account.ts`), so every
+ * project can list and link repositories without authorizing again. The
+ * project integration that started the flow keeps only its repository settings.
  *
  * The existing `token` config field stays the single credential the REST
  * client reads. OAuth adds provenance (`tokenSource`, `oauthLogin`,
@@ -61,7 +72,7 @@ export type GithubOAuthPollView =
       state: "complete";
       login: string | null;
       scopes: string[];
-      integration: ReturnType<typeof mapGithubIntegration>;
+      integration: Awaited<ReturnType<typeof loadProjectIntegrationView>>;
     }
   | { state: "error"; error: string };
 
@@ -463,7 +474,7 @@ export class GithubOAuthService {
       state: "complete",
       login,
       scopes: token.scopes,
-      integration: mapGithubIntegration(integration),
+      integration: await loadProjectIntegrationView(this.db, integration, githubIntegrationDriver),
     };
   }
 
@@ -486,23 +497,40 @@ export class GithubOAuthService {
             order by created_at asc limit 1`,
           [projectId],
         );
-    if (!integration) {
-      throw new Error("Connect GitHub before choosing a repository.");
+    if (options.integrationId && !integration) {
+      throw new Error("Unknown integration for this project");
     }
-    if (String(integration.provider) !== "github") {
+    if (integration && String(integration.provider) !== "github") {
       throw new Error("This integration is not a GitHub Issues connection");
     }
+    // A project without its own connection still lists repositories through
+    // the install's shared GitHub account.
     const config = await resolveGithubCredential(this.db, integration, this.fetchImpl(), {
       env: this.env(),
     });
+    if (!config.token) {
+      throw new Error("Connect GitHub before choosing a repository.");
+    }
     try {
       return await listGithubRepositories(config, this.fetchImpl(), { query: options.query });
     } catch (err) {
-      if (isGithubAuthError(err)) {
+      if (isGithubAuthError(err) && integration) {
         await markGithubNeedsReauthorization(this.db, String(integration.id), err.message);
       }
       throw err;
     }
+  }
+
+  /**
+   * The install's connected GitHub account, without its token. An unconnected
+   * project reads this to offer the repository picker instead of a new
+   * authorization.
+   */
+  async account(): Promise<{ login: string | null; scopes: string[] } | null> {
+    const account = await loadGithubAccount(this.db, GITHUB_API_URL);
+    if (!account) return null;
+    const config = parseGithubConfig(account, this.env());
+    return { login: config.oauthLogin, scopes: config.oauthScopes };
   }
 
   private async storeToken(
@@ -511,10 +539,10 @@ export class GithubOAuthService {
     login: string | null,
   ): Promise<Row> {
     const now = this.now();
-    const config = {
-      ...flow.config,
-      ...oauthTokenConfig(token, login, now),
-    };
+    // The credential belongs to the GitHub account, not to this project; the
+    // project row keeps its repository settings and uses the shared account.
+    await saveGithubAccount(this.db, flow.apiBaseUrl, oauthTokenConfig(token, login, now));
+    const config = withoutGithubCredential(flow.config);
     const status = JSON.stringify(CONNECTED_STATUS);
 
     if (flow.integrationId) {
@@ -551,7 +579,7 @@ export class GithubOAuthService {
         [
           String(raced.id),
           flow.projectId,
-          JSON.stringify({ ...parseJson(raced.config), ...config }),
+          JSON.stringify(withoutGithubCredential({ ...parseJson(raced.config), ...config })),
           status,
         ],
       );

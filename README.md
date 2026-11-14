@@ -392,7 +392,9 @@ a public `GITHUB_OAUTH_CLIENT_ID` from an OAuth App with Device Flow enabled, an
 no client secret is stored. Put the value in the checkout's `.env`; the API
 loads that file itself, so `pnpm dev`, `pnpm dev:api` and desktop launches all
 see it. The polling cap, scopes, excluded labels and branch/PR pairing rules are
-documented in [docs/github-issues.md](docs/github-issues.md). Existing
+documented in [docs/github-issues.md](docs/github-issues.md). The authorized
+GitHub account belongs to the install, not to one project: after connecting
+once, every other project opens straight to the repository picker. Existing
 token-based connections keep working. Pull requests returned by the issues API
 are skipped, as are issues carrying an excluded label. An expired or revoked
 OAuth credential is renewed automatically when GitHub supplied a refresh token;
@@ -886,7 +888,7 @@ GET /api/providers     # github · gitlab · local, with who is authenticated
 
 * **GitHub** — `GITHUB_TOKEN` / `GH_TOKEN`, or the `gh` CLI's stored credentials.
   This is the forge credential for pushing and opening pull requests; the
-  project issue-tracker connection above uses its own GitHub OAuth token.
+  project issue-tracker connection above uses the install's GitHub OAuth account.
 * **GitLab** — `GITLAB_TOKEN`, or `glab`.
 * **Local mirror** — no remote; integrates by fast-forward. Modelled as a provider so
   "unconfigured" always has a defined behaviour.

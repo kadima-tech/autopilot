@@ -442,6 +442,9 @@ pub struct GithubAccount {
     pub scopes: Vec<String>,
     pub needs_reauth: bool,
     pub auth_message: Option<String>,
+    /// The credential is the install's GitHub account, shared by every
+    /// project, rather than one saved on this connection.
+    pub shared: bool,
 }
 
 pub const REAUTH_FALLBACK: &str =
@@ -467,33 +470,43 @@ impl GithubAccount {
             has_token,
             token_source: text("tokenSource"),
             oauth_login: text("oauthLogin"),
-            scopes: config
-                .get("oauthScopes")
-                .and_then(Value::as_array)
-                .map(|scopes| {
-                    scopes
-                        .iter()
-                        .map(|s| match s {
-                            Value::String(text) => text.clone(),
-                            other => other.to_string(),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
+            scopes: string_list(config.get("oauthScopes")),
             needs_reauth: state == "needs_reauth",
             auth_message: integration.auth.message.clone(),
+            shared: config.get("sharedCredential") == Some(&Value::Bool(true)),
         }
+    }
+
+    /// The install's already-authorized account from
+    /// `GET /api/integrations/github/oauth/status`, for a project that has no
+    /// connection of its own yet: it can pick a repository straight away.
+    pub fn shared(status: &Value) -> Option<Self> {
+        let account = status.get("account")?.as_object()?;
+        Some(Self {
+            has_token: true,
+            token_source: Some("oauth".to_owned()),
+            oauth_login: account
+                .get("login")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            scopes: string_list(account.get("scopes")),
+            shared: true,
+            ..Self::default()
+        })
     }
 
     /// The account line under "GitHub account".
     pub fn summary(&self) -> String {
         match (&self.token_source, &self.oauth_login) {
             (Some(source), Some(login)) if source == "oauth" => {
-                if self.scopes.is_empty() {
-                    format!("Connected as @{login}")
-                } else {
-                    format!("Connected as @{login} · scopes: {}", self.scopes.join(", "))
+                let mut line = format!("Connected as @{login}");
+                if !self.scopes.is_empty() {
+                    line.push_str(&format!(" · scopes: {}", self.scopes.join(", ")));
                 }
+                if self.shared {
+                    line.push_str(" · shared by every project");
+                }
+                line
             }
             _ if self.has_token => "This connection uses a saved access token. Reconnect with GitHub to replace it with an OAuth token.".to_owned(),
             _ => "Authorize Autopilot in the browser. No personal access token needs to be copied here.".to_owned(),
@@ -533,6 +546,22 @@ impl GithubAccount {
             "Authorize Autopilot first; the repository picker appears after the connection completes."
         }
     }
+}
+
+/// A JSON array as strings; non-string entries keep their JSON text.
+fn string_list(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .map(|item| match item {
+                    Value::String(text) => text.clone(),
+                    other => other.to_string(),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// `oauthAvailable` as an unconnected project's row carries it, if it does.
@@ -747,5 +776,30 @@ mod tests {
             "Connect GitHub to choose one"
         );
         assert!(none.summary().starts_with("Authorize Autopilot"));
+    }
+
+    #[test]
+    fn shared_github_account() {
+        let github = integration(
+            "github",
+            json!({ "hasToken": true, "tokenSource": "oauth", "oauthLogin": "octo", "sharedCredential": true }),
+        );
+        let account = GithubAccount::read(Some(&github));
+        assert!(account.shared);
+        assert_eq!(account.summary(), "Connected as @octo · shared by every project");
+
+        let status = json!({ "available": true, "account": { "login": "octo", "scopes": ["repo"] } });
+        let shared = GithubAccount::shared(&status).expect("an authorized account");
+        assert!(shared.has_token && shared.shared && !shared.needs_reauth);
+        assert_eq!(shared.reconnect_label(), "Reconnect with GitHub");
+        assert_eq!(shared.repository_placeholder(), "No repository linked yet");
+        assert_eq!(
+            shared.summary(),
+            "Connected as @octo · scopes: repo · shared by every project"
+        );
+        assert_eq!(
+            GithubAccount::shared(&json!({ "available": true, "account": null })),
+            None
+        );
     }
 }

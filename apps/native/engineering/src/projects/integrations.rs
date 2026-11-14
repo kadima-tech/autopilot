@@ -15,7 +15,7 @@ use autopilot_shared::api::{run_command, ApiClient, Project, ProjectIntegration}
 use autopilot_shared::projects::github::{self, Reconnect, Repository};
 use autopilot_shared::projects::integrations::{
     delete_payload, linear_key_placeholder, oauth_available_flag, remove_question, sync_note,
-    sync_payload, GithubDraft, LinearDraft, SyncToggles, GITHUB, LINEAR,
+    sync_payload, GithubAccount, GithubDraft, LinearDraft, SyncToggles, GITHUB, LINEAR,
 };
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{hint_text, Banner, Button, Checkbox, Tag, TextInput};
@@ -66,6 +66,8 @@ pub struct IntegrationsPanel {
     linear: LinearForm,
     github: GithubForm,
     oauth_available: Option<bool>,
+    /// The install's GitHub account, for a project with no connection yet.
+    shared_account: Option<GithubAccount>,
     _query: Subscription,
 }
 
@@ -132,6 +134,7 @@ impl IntegrationsPanel {
             linear_id: linear_row.map(|i| i.id.clone()),
             github_id: github_row.map(|i| i.id.clone()),
             oauth_available: oauth_available_flag(github_row),
+            shared_account: None,
             project,
             linear,
             github,
@@ -140,8 +143,16 @@ impl IntegrationsPanel {
         screen::fetch(
             &panel.client,
             cx,
-            |client| Ok(github::oauth_available(&client)),
-            |this: &mut Self, result, _| this.oauth_available = Some(result.unwrap_or(false)),
+            |client| Ok(github::oauth_status(&client)),
+            |this: &mut Self, result, cx| {
+                let status = result.unwrap_or_default();
+                this.oauth_available = Some(status.available);
+                this.shared_account = status.account;
+                // An account authorized in another project lists repositories
+                // here without a new authorization.
+                this.pick_repository_once(cx);
+                cx.notify();
+            },
         );
         panel.pick_repository_once(cx);
         panel

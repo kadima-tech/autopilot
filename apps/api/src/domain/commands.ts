@@ -127,7 +127,7 @@ import {
 } from "./project-task-start";
 import {
   deleteProjectIntegration,
-  mapProjectIntegrationView,
+  loadProjectIntegrationView,
   parseJson,
   saveProjectIntegration as persistProjectIntegration,
 } from "./project-integrations";
@@ -4269,7 +4269,7 @@ export class CommandService {
     return {
       ok: true,
       result: {
-        integration: mapProjectIntegrationView(saved.integration, driver),
+        integration: await loadProjectIntegrationView(this.db, saved.integration, driver),
         project: await loadProjectView(this.db, String(payload.projectId)),
       },
     };

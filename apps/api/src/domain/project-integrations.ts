@@ -43,6 +43,12 @@ export interface ProjectIntegrationDriver<Config = any> {
       authMessage: string | null;
     },
   ): ProjectIntegrationAuth;
+  /**
+   * Fill in a credential the provider keeps outside the project row (the
+   * install's shared GitHub account), so the view reports the connection the
+   * project will actually use.
+   */
+  withSharedCredential?(db: Db, row: Row): Promise<Row>;
 }
 
 const SECRET_FIELDS = new Set([
@@ -218,6 +224,16 @@ export function mapProjectIntegrationView(
   };
 }
 
+/** `mapProjectIntegrationView`, after resolving any credential shared across projects. */
+export async function loadProjectIntegrationView(
+  db: Db,
+  row: Row,
+  driver?: ProjectIntegrationDriver,
+): Promise<ProjectIntegrationView> {
+  const resolved = driver?.withSharedCredential ? await driver.withSharedCredential(db, row) : row;
+  return mapProjectIntegrationView(resolved, driver);
+}
+
 export async function listProjectIntegrationViews(
   db: Db,
   projectId: string,
@@ -227,9 +243,11 @@ export async function listProjectIntegrationViews(
   // A Jev credential and a requested configuration value are project-scoped
   // like an integration but are not tracker connections. They are read by
   // their own modules and never listed as connections.
-  return rows
-    .filter((row) => !INTERNAL_PROVIDERS.has(String(row.provider)))
-    .map((row) => mapProjectIntegrationView(row, driverFor(String(row.provider))));
+  return Promise.all(
+    rows
+      .filter((row) => !INTERNAL_PROVIDERS.has(String(row.provider)))
+      .map((row) => loadProjectIntegrationView(db, row, driverFor(String(row.provider)))),
+  );
 }
 
 export interface SaveIntegrationInput {
