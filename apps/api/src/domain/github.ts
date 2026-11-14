@@ -1,6 +1,15 @@
 import type { ProjectTaskStatus } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { deliveryClosingPhrase } from "./delivery";
+import {
+  GITHUB_API_URL,
+  GITHUB_SHARED_CREDENTIAL_MARKER,
+  githubApiBaseUrl,
+  hasOwnGithubToken,
+  loadGithubAccount,
+  patchGithubAccount,
+  withGithubAccount,
+} from "./github-account";
 import { parseGithubOAuthSettings } from "./github-oauth-settings";
 import { newId } from "./ids";
 import {
@@ -63,9 +72,14 @@ export interface GithubConfig {
   /** Secret: used to renew an expiring token. Never sent to the browser. */
   refreshToken: string | null;
   oauthRefreshTokenExpiresAt: string | null;
+  /**
+   * True when the token is the install's shared GitHub account rather than
+   * one saved on this project (see `github-account.ts`).
+   */
+  sharedCredential: boolean;
 }
 
-export const GITHUB_API_URL = "https://api.github.com";
+export { GITHUB_API_URL } from "./github-account";
 export const GITHUB_DEFAULT_MAX_ISSUES = 1_000;
 export const GITHUB_MAX_ISSUES = 5_000;
 const GITHUB_PAGE_SIZE = 100;
@@ -235,7 +249,7 @@ export function parseGithubConfig(
     token: text(raw.token) || text(env.GITHUB_TOKEN),
     owner,
     repo,
-    apiBaseUrl: (text(raw.apiBaseUrl) || GITHUB_API_URL).replace(/\/+$/, ""),
+    apiBaseUrl: githubApiBaseUrl(raw),
     assigneeLogin: text(raw.assigneeLogin) || null,
     importIssues: bool(raw.importIssues, true),
     exportTasks: bool(raw.exportTasks, true),
@@ -254,6 +268,7 @@ export function parseGithubConfig(
     oauthExpiresAt: text(raw.oauthExpiresAt) || null,
     refreshToken: text(raw.oauthRefreshToken) || null,
     oauthRefreshTokenExpiresAt: text(raw.oauthRefreshTokenExpiresAt) || null,
+    sharedCredential: raw[GITHUB_SHARED_CREDENTIAL_MARKER] === true,
   };
 }
 
@@ -271,6 +286,7 @@ export const githubIntegrationDriver: ProjectIntegrationDriver<GithubConfig> = {
     oauthConnectedAt: config.oauthConnectedAt,
     oauthExpiresAt: config.oauthExpiresAt,
     oauthAvailable: config.oauthAvailable,
+    sharedCredential: config.sharedCredential,
     owner: config.owner,
     repo: config.repo,
     repository: config.owner && config.repo ? `${config.owner}/${config.repo}` : "",
@@ -283,6 +299,12 @@ export const githubIntegrationDriver: ProjectIntegrationDriver<GithubConfig> = {
     conflictPolicy: config.conflictPolicy,
   }),
   auth: mapGithubAuth,
+  withSharedCredential: async (db, row) => {
+    const raw = parseJson(row.config) as Record<string, unknown>;
+    if (hasOwnGithubToken(raw)) return row;
+    const account = await loadGithubAccount(db, githubApiBaseUrl(raw));
+    return account ? { ...row, config: withGithubAccount(raw, account) } : row;
+  },
 };
 
 /* ------------------------------------------------------------------ */
@@ -813,17 +835,26 @@ export async function refreshGithubOAuthAccessToken(
  */
 export async function resolveGithubCredential(
   db: Db,
-  integration: Row,
+  integration: Row | null,
   fetchImpl: GithubFetchLike,
   options: { env?: NodeJS.ProcessEnv; now?: number } = {},
 ): Promise<GithubConfig> {
   const now = options.now ?? Date.now();
-  const config = parseGithubConfig(integration.config, options.env);
+  // A project without a token of its own authenticates as the install's shared
+  // GitHub account; `null` means the project has no connection row yet.
+  const raw = integration ? (parseJson(integration.config) as Record<string, unknown>) : {};
+  const apiBaseUrl = githubApiBaseUrl(raw);
+  const account = hasOwnGithubToken(raw) ? null : await loadGithubAccount(db, apiBaseUrl);
+  const effective = withGithubAccount(raw, account);
+  const config = parseGithubConfig(effective, options.env);
   if (!config.token || !githubTokenExpiresSoon(config, now)) return config;
+  const markNeedsReauthorization = async (message: string) => {
+    if (integration) await markGithubNeedsReauthorization(db, String(integration.id), message);
+  };
   if (!githubRefreshTokenUsable(config, now)) {
     const message =
       "The GitHub authorization has expired. Reconnect GitHub to authorize this project again.";
-    await markGithubNeedsReauthorization(db, String(integration.id), message);
+    await markNeedsReauthorization(message);
     throw new GithubAuthError(message);
   }
 
@@ -837,7 +868,7 @@ export async function resolveGithubCredential(
     const message = isGithubAuthError(err)
       ? err.message
       : `GitHub could not renew the authorization: ${detail} Reconnect GitHub to authorize this project again.`;
-    await markGithubNeedsReauthorization(db, String(integration.id), message);
+    await markNeedsReauthorization(message);
     throw new GithubAuthError(message);
   }
   const patch = {
@@ -847,17 +878,23 @@ export async function resolveGithubCredential(
     oauthExpiresAt: refreshed.expiresAt,
     oauthRefreshTokenExpiresAt: refreshed.refreshTokenExpiresAt,
   };
-  const nextRaw = { ...(parseJson(integration.config) as Record<string, unknown>), ...patch };
-  await db.rows(
-    `update project_integrations
-        set config = config || $2::jsonb,
-            status = coalesce(status, '{}'::jsonb) ||
-                     '{"auth":"connected","authMessage":null}'::jsonb,
-            updated_at = now()
-      where id = $1`,
-    [String(integration.id), JSON.stringify(patch)],
-  );
-  return parseGithubConfig(nextRaw, options.env);
+  // Persist the renewal where the credential lives: refresh tokens rotate, so a
+  // stale copy would be rejected on the next renewal.
+  if (account) {
+    await patchGithubAccount(db, apiBaseUrl, patch);
+  }
+  if (integration) {
+    await db.rows(
+      `update project_integrations
+          set config = case when $3::boolean then config else config || $2::jsonb end,
+              status = coalesce(status, '{}'::jsonb) ||
+                       '{"auth":"connected","authMessage":null}'::jsonb,
+              updated_at = now()
+        where id = $1`,
+      [String(integration.id), JSON.stringify(patch), Boolean(account)],
+    );
+  }
+  return parseGithubConfig({ ...effective, ...patch }, options.env);
 }
 
 /* ------------------------------------------------------------------ */

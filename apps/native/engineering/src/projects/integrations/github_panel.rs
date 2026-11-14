@@ -25,16 +25,20 @@ impl IntegrationsPanel {
         }
     }
 
+    /// The connection's credential; a project without a connection uses the
+    /// install's shared GitHub account when one is authorized.
     pub(super) fn account(&self) -> GithubAccount {
-        GithubAccount::read(self.github_row())
+        match self.github_row() {
+            Some(row) => GithubAccount::read(Some(row)),
+            None => self.shared_account.clone().unwrap_or_default(),
+        }
     }
 
-    /// Once authorization stores a token but no repository is linked, open
-    /// the picker and read the account's repositories.
+    /// Once a token is available but no repository is linked, open the picker
+    /// and read the account's repositories.
     pub(super) fn pick_repository_once(&mut self, cx: &mut Context<Self>) {
         let g = &self.github;
-        if self.github_row().is_some()
-            && self.account().has_token
+        if self.account().has_token
             && g.repository.is_empty()
             && !g.loaded
             && !g.loading
@@ -98,7 +102,7 @@ impl IntegrationsPanel {
     }
 
     pub(super) fn choose_repository(&mut self, full_name: String, cx: &mut Context<Self>) {
-        if self.github_row().is_none() {
+        if !self.account().has_token {
             self.github.status.error = Some("Connect GitHub before choosing a repository.".into());
             cx.notify();
             return;

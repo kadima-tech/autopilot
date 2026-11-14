@@ -29,7 +29,7 @@ import { toIso } from "../db";
 import { normalizeDesignIntent, normalizeDesignMode, ensureLegacyDesignReviewsMigrated } from "./design-tickets";
 import { integrationDriver } from "./integration-providers";
 import { getProjectTaskOriginNote } from "./project-notes";
-import { mapProjectIntegrationView } from "./project-integrations";
+import { loadProjectIntegrationView } from "./project-integrations";
 import { listWorkstreamsForProjectTasks } from "./views";
 
 type Row = Record<string, any>;
@@ -181,7 +181,7 @@ async function loadIntegrationsForProjects(
   );
   for (const row of rows) {
     const projectId = String(row.project_id);
-    const view = mapProjectIntegrationView(row, integrationDriver(String(row.provider)));
+    const view = await loadProjectIntegrationView(db, row, integrationDriver(String(row.provider)));
     const list = byProject.get(projectId) ?? [];
     list.push(view);
     byProject.set(projectId, list);
