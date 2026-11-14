@@ -7,8 +7,8 @@ use crate::badge::{Count, CountTone};
 use crate::events::SelectHandler;
 use crate::theme::{color, text, theme};
 use gpui::{
-    div, prelude::*, px, App, ClickEvent, Div, ElementId, FocusHandle, SharedString, Stateful,
-    Window,
+    div, prelude::*, px, App, ClickEvent, Div, ElementId, FocusHandle, ScrollHandle, SharedString,
+    Stateful, Window,
 };
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -139,31 +139,59 @@ pub trait ChoiceBuilder: Sized {
 
 /// `.tabs-strip`: an accent underline marks the active tab.
 #[derive(IntoElement)]
-pub struct Tabs(Choices);
+pub struct Tabs {
+    choices: Choices,
+    /// Present when the strip scrolls horizontally; the selected tab is kept
+    /// in view.
+    scroll: Option<ScrollHandle>,
+}
 
 impl Tabs {
     pub fn new(id: impl Into<ElementId>) -> Self {
-        Self(Choices::new(id))
+        Self {
+            choices: Choices::new(id),
+            scroll: None,
+        }
+    }
+
+    /// Make a narrow strip scroll sideways and keep the selected tab visible,
+    /// so a long label or a narrow window cannot hide it. The caller owns the
+    /// handle so the offset survives renders.
+    pub fn scrollable(mut self, handle: ScrollHandle) -> Self {
+        self.scroll = Some(handle);
+        self
     }
 }
 
 impl ChoiceBuilder for Tabs {
     fn choices(&mut self) -> &mut Choices {
-        &mut self.0
+        &mut self.choices
     }
 }
 
 impl RenderOnce for Tabs {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let base = theme().base;
+        let Tabs { choices, scroll } = self;
+        let root = choices.id.clone();
+        let scrollable = scroll.is_some();
+        if let (Some(scroll), Some(selected)) = (scroll.as_ref(), choices.selected) {
+            scroll.scroll_to_item(selected);
+        }
         div()
+            .id(root)
             .flex()
             .gap(px(4.))
-            .children(self.0.items(move |item, active| {
-                item.px(px(10.))
+            .when_some(scroll, |el, scroll| {
+                el.min_w_0().overflow_x_scroll().track_scroll(&scroll)
+            })
+            .children(choices.items(move |item, active| {
+                let item = item
+                    .px(px(10.))
                     .py(px(7.))
                     .text_size(text::control())
-                    .border_b_2()
+                    .when(scrollable, |el| el.flex_none().whitespace_nowrap());
+                item.border_b_2()
                     .when(active, |el| {
                         el.border_color(color(base.accent))
                             .text_color(color(base.text))

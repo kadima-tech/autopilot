@@ -1,7 +1,8 @@
 //! The Planning screen: one tabbed main panel for the project's PM and
-//! breakout conversations (Conversation, Decisions, History, Breakouts,
-//! Notes, the full Board and the Plan), and a hideable panel of the work in
-//! progress or waiting for review. The conversation is the shared chat over
+//! breakout conversations (the primary row is Conversation, Breakouts,
+//! Board, Notes and Memory; Decisions, History and Plan keep their records
+//! and views but are no longer in the row), and a hideable panel of the work
+//! in progress or waiting for review. The conversation is the shared chat over
 //! `/api/chat/{planning|breakout}/:id`; sends, decisions, breakouts and the
 //! autonomy policy use the routes the web's `PlanningWorkspace` uses.
 
@@ -23,7 +24,7 @@ use autopilot_shared::design::ProjectTask;
 use autopilot_shared::memory::{MemoryDetail, MemorySearchResponse, WorkerMemoryContext};
 use autopilot_shared::planning::{
     open_decisions, PlanningConversation, PlanningDetail, PlanningOverview, PlanningTab,
-    PlanningTarget, ProjectNote,
+    ProjectNote,
 };
 use autopilot_shared::stream::StreamMessage;
 use autopilot_ui::markdown::LinkHandler;
@@ -81,6 +82,10 @@ pub struct PlanningScreen {
     creating: bool,
     _intents: Option<Subscription>,
     tab: PlanningTab,
+    /// One focus handle per primary tab, so the strip is keyboard-navigable.
+    tab_focus: [gpui::FocusHandle; 5],
+    /// The tab strip's horizontal scroll; the selected tab is kept in view.
+    tabs_scroll: gpui::ScrollHandle,
     context_hidden: bool,
     workstreams: Vec<Workstream>,
     tasks: Loaded<Vec<ProjectTask>>,
@@ -159,6 +164,8 @@ impl PlanningScreen {
         })
         .detach();
         let board = board::BoardState::new(cx);
+        let tab_focus = std::array::from_fn(|_| cx.focus_handle());
+        let tabs_scroll = gpui::ScrollHandle::new();
         Self {
             supervisor,
             supervisor_open: true,
@@ -176,6 +183,8 @@ impl PlanningScreen {
             creating: false,
             _intents: None,
             tab,
+            tab_focus,
+            tabs_scroll,
             context_hidden,
             workstreams: Vec::new(),
             tasks: Loaded::default(),
@@ -508,30 +517,6 @@ impl PlanningScreen {
         self.context_hidden = !self.context_hidden;
         cx.emit(ScreenEvent::Changed);
         cx.notify();
-    }
-
-    /// Pending decisions in the open conversation, for the tab's count: one
-    /// per proposal, as the web counts `pending`.
-    fn pending_count(&self, cx: &Context<Self>) -> usize {
-        let Some((_, chat)) = &self.chat else {
-            return 0;
-        };
-        let source = chat.read(cx).source().read(cx);
-        source
-            .view()
-            .open_decisions
-            .iter()
-            .filter(|key| {
-                matches!(
-                    PlanningTarget::parse(key),
-                    Some(PlanningTarget::Action { .. })
-                        | Some(PlanningTarget::Refinement {
-                            action_id: Some(_),
-                            ..
-                        })
-                )
-            })
-            .count()
     }
 
     fn project_name(&self) -> String {

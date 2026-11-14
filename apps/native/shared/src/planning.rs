@@ -140,8 +140,13 @@ pub fn autonomy_settings(settings: &Value, autonomy: &str) -> Value {
     next
 }
 
-/// The Planning screen's tabs: the web's five, then the full board (the
-/// web's "Full board" overlay) and the plan (its context panel's Plan tab).
+/// The Planning screen's tabs.
+///
+/// [`PlanningTab::PRIMARY`] is the project tab row, left to right. The three
+/// [`PlanningTab::HIDDEN`] tabs left that row but not the app: their records
+/// and views stay, and their keys still round-trip so a state file written
+/// before the change is recognised. A hidden key restores as Conversation
+/// rather than a blank pane.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PlanningTab {
     #[default]
@@ -156,14 +161,33 @@ pub enum PlanningTab {
 }
 
 impl PlanningTab {
-    pub const ALL: [PlanningTab; 8] = [
+    /// The project tab row, in the order the user reads it.
+    pub const PRIMARY: [PlanningTab; 5] = [
         PlanningTab::Conversation,
-        PlanningTab::Decisions,
-        PlanningTab::History,
         PlanningTab::Breakouts,
+        PlanningTab::Board,
         PlanningTab::Notes,
         PlanningTab::Memory,
+    ];
+
+    /// Tabs that are no longer in the primary row. Their data and views are
+    /// kept; a saved selection of one redirects to Conversation.
+    pub const HIDDEN: [PlanningTab; 3] = [
+        PlanningTab::Decisions,
+        PlanningTab::History,
+        PlanningTab::Plan,
+    ];
+
+    /// Every tab, primary row first. This is not the row; use
+    /// [`PlanningTab::PRIMARY`] for that.
+    pub const ALL: [PlanningTab; 8] = [
+        PlanningTab::Conversation,
+        PlanningTab::Breakouts,
         PlanningTab::Board,
+        PlanningTab::Notes,
+        PlanningTab::Memory,
+        PlanningTab::Decisions,
+        PlanningTab::History,
         PlanningTab::Plan,
     ];
 
@@ -194,15 +218,19 @@ impl PlanningTab {
         }
     }
 
+    /// The saved selection from the `--state` file. Only the primary row is
+    /// selectable; an old hidden key redirects to Conversation so restoring a
+    /// removed tab opens a real page instead of a blank one.
     pub fn parse(key: Option<&str>) -> Self {
-        Self::ALL
+        Self::PRIMARY
             .into_iter()
             .find(|tab| Some(tab.key()) == key)
             .unwrap_or_default()
     }
 
-    pub fn index(self) -> usize {
-        Self::ALL.iter().position(|tab| *tab == self).unwrap_or(0)
+    /// This tab's position in the primary row, or `None` for a hidden tab.
+    pub fn row_index(self) -> Option<usize> {
+        Self::PRIMARY.iter().position(|tab| *tab == self)
     }
 
     /// Whether the conversation's composer stays under this tab. Notes and
@@ -1027,26 +1055,33 @@ mod tests {
 
     #[test]
     fn tabs_round_trip_through_the_state_file_and_default_to_the_conversation() {
-        for tab in PlanningTab::ALL {
+        for tab in PlanningTab::PRIMARY {
             assert_eq!(PlanningTab::parse(Some(tab.key())), tab);
-            assert_eq!(PlanningTab::ALL[tab.index()], tab);
+            assert_eq!(
+                tab.row_index().map(|ix| PlanningTab::PRIMARY[ix]),
+                Some(tab)
+            );
+        }
+        for tab in PlanningTab::HIDDEN {
+            // The key still round-trips as text, but restoring it opens the
+            // default page instead of a removed tab with no row entry.
+            assert!(PlanningTab::ALL.contains(&tab));
+            assert_eq!(
+                PlanningTab::parse(Some(tab.key())),
+                PlanningTab::Conversation
+            );
+            assert_eq!(tab.row_index(), None);
         }
         assert_eq!(PlanningTab::parse(None), PlanningTab::Conversation);
         assert_eq!(PlanningTab::parse(Some("bogus")), PlanningTab::Conversation);
-        let labels: Vec<_> = PlanningTab::ALL.iter().map(|t| t.label()).collect();
+        assert_eq!(PlanningTab::Conversation.row_index(), Some(0));
+        let labels: Vec<_> = PlanningTab::PRIMARY.iter().map(|t| t.label()).collect();
         assert_eq!(
             labels,
-            [
-                "Conversation",
-                "Decisions",
-                "History",
-                "Breakouts",
-                "Notes",
-                "Memory",
-                "Board",
-                "Plan"
-            ]
+            ["Conversation", "Breakouts", "Board", "Notes", "Memory"]
         );
+        let hidden: Vec<_> = PlanningTab::HIDDEN.iter().map(|t| t.label()).collect();
+        assert_eq!(hidden, ["Decisions", "History", "Plan"]);
         assert!(!PlanningTab::Notes.keeps_composer() && !PlanningTab::Memory.keeps_composer());
         assert!(PlanningTab::Board.keeps_composer() && PlanningTab::Plan.keeps_composer());
     }
