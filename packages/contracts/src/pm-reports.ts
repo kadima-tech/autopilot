@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ImageOutput, parseImageOutputs } from "./index";
+import { ImageOutput, parseImageOutputs } from "./attachments";
 import { VisualEvidence, parseVisualEvidence } from "./visual-evidence";
 
 /*
@@ -104,12 +104,8 @@ export const PmReportSchema = z.object({
   attentionKey: z.string().nullable().default(null),
   sourceSeq: z.number(),
   occurredAt: z.string(),
-  /**
-   * The screenshots a completed run attached, so the report shows the result
-   * without opening the branch. Lazy because `index` re-exports this module and
-   * is still evaluating when it loads.
-   */
-  images: z.array(z.lazy(() => ImageOutput)).default([]),
+  /** The screenshots a completed run attached, so the report shows the result without opening the branch. */
+  images: z.array(ImageOutput).default([]),
   /** Whether a completed run's change was visual and whether evidence came with it. */
   visualEvidence: VisualEvidence.nullable().default(null),
   /** The whole report as plain text, for the PM transcript and plain clients. */

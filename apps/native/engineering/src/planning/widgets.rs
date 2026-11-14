@@ -453,7 +453,12 @@ impl ChatWidget for Report {
                 el.child(gallery(&entry.key, &report.visuals.images, false, ctx, cx))
             })
             .when_some(report.visuals.evidence.clone(), |el, evidence| {
-                el.child(tone_line(evidence.tone()).child(evidence.text))
+                // A block, not a `tone_line` row: the sentence must wrap.
+                el.child(
+                    div()
+                        .text_color(color(theme().tone(evidence.tone())))
+                        .child(evidence.text),
+                )
             })
             .when(!report.user_action.is_empty(), |el| {
                 el.child(title(report.user_action.clone()))
