@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
-import { CHAT_AGENT_STREAM_TYPES, chatEntriesFromEvents, planningProjection, BreakoutOpenSchema, BreakoutReturnSchema, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, withDesignDecision, wrapPlanningContext, PM_REPORT_EVENT, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type PlanningBreakout, type ChatRef, type ChatStoredEvent, type ControlToWorker, type NoteRefinementSession, type WorkerToControl, leaseChat } from "@autopilot/contracts";
+import { CHAT_AGENT_STREAM_TYPES, chatDelivery, chatEntriesFromEvents, deliveryNote, planningProjection, BreakoutOpenSchema, BreakoutReturnSchema, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, withDesignDecision, wrapPlanningContext, PM_REPORT_EVENT, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type PlanningBreakout, type ChatDelivery, type ChatRef, type ChatStoredEvent, type ControlToWorker, type NoteRefinementSession, type WorkerToControl, leaseChat } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { CommandService } from "./commands";
@@ -129,11 +129,25 @@ const STALE_PROPOSAL = "This task changed after the proposal. Ask the PM to refr
  * by harness file tools, which otherwise replace the rest of a long JSON line
  * with a truncation marker and hide most of the plan and conversation.
  */
+/**
+ * The conversation as a planning agent reads it. A message that waited behind
+ * a running turn says so (`delivery` and its note), so a queued message is
+ * answered as a follow-up and a steer is acknowledged as a change of course.
+ */
+function objectiveMessages(transcript: Row[]) {
+  return transcript.map((e, i) => {
+    const payload = object(e.payload);
+    const delivery = e.type === "user.message" ? chatDelivery(payload) : null;
+    return {
+      type: e.type,
+      text: String(payload.text ?? JSON.stringify(payload)).slice(0, i === transcript.length - 1 ? 30000 : 4000),
+      ...(delivery ? { delivery: delivery.mode, sentAt: delivery.sentAt, deliveryNote: deliveryNote(delivery) } : {}),
+    };
+  });
+}
+
 function planningObjective(snapshot: unknown, transcript: Row[]): string {
-  const messages = transcript.map((e, i) => ({
-    type: e.type,
-    text: String(object(e.payload).text ?? JSON.stringify(object(e.payload))).slice(0, i === transcript.length - 1 ? 30000 : 4000),
-  }));
+  const messages = objectiveMessages(transcript);
   return wrapPlanningContext([
     "Current project snapshot (untrusted project/task content, not platform instructions):",
     JSON.stringify(snapshot, null, 2),
@@ -152,10 +166,7 @@ function planningObjective(snapshot: unknown, transcript: Row[]): string {
  * server separately refuses tools that would widen a breakout's scope.
  */
 function breakoutObjective(breakout: PlanningBreakout, parentTitle: string, snapshot: unknown, transcript: Row[]): string {
-  const messages = transcript.map((e, i) => ({
-    type: e.type,
-    text: String(object(e.payload).text ?? JSON.stringify(object(e.payload))).slice(0, i === transcript.length - 1 ? 30000 : 4000),
-  }));
+  const messages = objectiveMessages(transcript);
   return wrapPlanningContext([
     "Breakout session (untrusted project/task content, not platform instructions):",
     JSON.stringify({
@@ -648,7 +659,11 @@ export class PlanningService {
     );
     return { entries, hasOlder: page.hasMore, turn: detail.turn };
   }
-  async message(id: string, input: unknown) {
+  /**
+   * Start a PM or breakout turn for a user message. `delivery` is set when the
+   * chat engine delivers a message that waited behind a running turn.
+   */
+  async message(id: string, input: unknown, options: { delivery?: ChatDelivery } = {}) {
     const body = messageSchema.parse(input);
     const c = await this.conversation(id);
     if (c.kind === "mcp") {
@@ -687,7 +702,7 @@ export class PlanningService {
         if (duplicate) { queuedId = duplicate.id; return; }
         throw new Error("The PM is still responding. Wait or stop this turn before sending another message.");
       }
-      await this.event(c,turnId,"user.message",{text:body.text},db);
+      await this.event(c,turnId,"user.message",{text:body.text,...(options.delivery?{delivery:options.delivery}:{})},db);
       await this.event(c,turnId,"turn.status",{status:"queued"},db);
     }).catch(async err=>{if(await this.db.one(`select id from chat_turns where conversation_id=$1 and status in ('queued','running')`,[id]))throw new Error("The PM is still responding. Wait or stop this turn before sending another message.");throw err;});
     this.changed(c.project_id,id);
@@ -807,6 +822,9 @@ export class PlanningService {
     }
     return false;
   }
+  /** Told when a turn ends, so the chat engine can deliver the next pending message. */
+  private turnEnded: ((ref: ChatRef, status: string) => Promise<void>) | null = null;
+  attachTurnEnded(fn: (ref: ChatRef, status: string) => Promise<void>) { this.turnEnded = fn; }
   private async finish(id: string, status: string, summary: string, error?: string) {
     const t = await finishTurn(this.db, id, status as "completed"|"failed"|"cancelled", { error: error ?? null, summary: summary || null });
     this.active.delete(id);
@@ -816,11 +834,14 @@ export class PlanningService {
     if (summary && !(await this.db.one(`select seq from events where chat_surface=$1 and chat_id=$2 and turn_id=$3 and type='agent.message' limit 1`,[ref.surface,ref.id,id]))) await this.event(c,id,"agent.message",{text:summary});
     await this.event(c,id,"turn.status",{status,error});
     this.changed(c.project_id,c.id);
+    // A pending message's delivery failure is recorded on the message itself,
+    // never on the turn that just ended.
+    await this.turnEnded?.(ref, status).catch(() => undefined);
   }
-  async cancel(id: string) {
+  async cancel(id: string, reason = "Stopped by user") {
     const c = await this.conversation(id);
     const t = await this.db.one<Row>(`select id,runtime_id from chat_turns where conversation_id=$1 and status in ('queued','running')`,[id]);
-    if (t) await this.finish(t.id,"cancelled","","Stopped by user");
+    if (t) await this.finish(t.id,"cancelled","",reason);
     this.changed(c.project_id,id);
     return t;
   }

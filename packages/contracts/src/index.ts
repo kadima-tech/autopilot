@@ -381,6 +381,12 @@ export function parseImageOutputs(value: unknown): ImageOutput[] {
 const ChatRefInput = z.object({ surface: z.enum(["workstream", "planning", "breakout", "design"]), id: Id });
 
 /** Widgets a person can decide through `chat.decide`. */
+/**
+ * How a message sent while a turn is running is delivered. `queue` waits for
+ * the turn to end; `steer` stops the running turn and is delivered next.
+ */
+export const ChatDeliveryMode = z.enum(["queue", "steer"]);
+export type ChatDeliveryMode = z.infer<typeof ChatDeliveryMode>;
 export const ChatDecisionWidget = z.enum(["approval", "planning.action", "planning.refinement", "design.gate", "design.options"]);
 export type ChatDecisionWidget = z.infer<typeof ChatDecisionWidget>;
 
@@ -1553,9 +1559,32 @@ export const CommandPayloads = {
     /** An imported account of `adapter`; the project's assigned account when omitted. */
     profileId: z.string().trim().min(1).max(200).optional(),
     requestKey: z.string().trim().min(1).max(200),
+    /**
+     * For a chat whose engine keeps pending messages (PM, breakout): `queue`
+     * (the default) waits for the running turn, `steer` stops it and is
+     * delivered next. `interrupt: true` means `steer`.
+     */
+    mode: ChatDeliveryMode.optional(),
   }),
   /** Stop the chat's queued or running turn. */
   "chat.stop": z.object({ ref: ChatRefInput }),
+  /**
+   * Change a message that is still pending: its text, or whether it queues or
+   * steers. Refused once delivery has started.
+   */
+  "chat.pending.update": z.object({
+    ref: ChatRefInput,
+    id: Id,
+    text: z.string().trim().min(1).max(30000).optional(),
+    mode: ChatDeliveryMode.optional(),
+  }),
+  /** Remove a message that is still pending. Refused once delivery has started. */
+  "chat.pending.remove": z.object({ ref: ChatRefInput, id: Id }),
+  /**
+   * Deliver held pending messages now (after a failed or stopped turn). With
+   * `id`, a message whose delivery failed is retried first.
+   */
+  "chat.pending.deliver": z.object({ ref: ChatRefInput, id: Id.optional() }),
   /**
    * Decide a widget in a chat: an approval, a PM action or refinement, a
    * design gate or a design option. `targetId` is the approval, action,

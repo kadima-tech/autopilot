@@ -1079,6 +1079,32 @@ create table if not exists chat_requests (
   created_at   timestamptz not null default now(),
   primary key (surface, chat_id, request_key)
 );
+
+-- Messages a chat accepted while a turn was running, waiting to be delivered
+-- (chat/pending.ts). Delivery order is steer before queue, then position.
+-- A delivered row keeps the turn it became; a failed one keeps its reason.
+create table if not exists chat_pending_messages (
+  id            text primary key,
+  surface       text not null,
+  chat_id       text not null,
+  request_key   text not null,
+  position      bigint not null,
+  text          text not null,
+  mode          text not null default 'queue',
+  status        text not null default 'pending',
+  error         text,
+  adapter       text,
+  model         text,
+  profile_id    text,
+  turn_id       text,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now(),
+  delivered_at  timestamptz,
+  unique (surface, chat_id, request_key),
+  check (mode in ('queue','steer')),
+  check (status in ('pending','delivering','delivered','failed','removed'))
+);
+create index if not exists chat_pending_messages_chat_idx on chat_pending_messages (surface, chat_id, status, position);
 `;
 
 /**

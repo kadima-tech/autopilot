@@ -379,6 +379,14 @@ export class CommandService {
         }
         case "chat.stop":
           return await this.viaChat((engine) => engine.stop(input.payload.ref));
+        case "chat.pending.update": {
+          const { ref, id, text, mode } = input.payload;
+          return await this.viaChat((engine) => engine.updatePending(ref, id, { text, mode }));
+        }
+        case "chat.pending.remove":
+          return await this.viaChat((engine) => engine.removePending(input.payload.ref, input.payload.id));
+        case "chat.pending.deliver":
+          return await this.viaChat((engine) => engine.deliverPending(input.payload.ref, input.payload.id));
         case "chat.decide": {
           const { ref, ...decision } = input.payload;
           return await this.viaChat((engine) => engine.decide(ref, { ...decision, actorId }));

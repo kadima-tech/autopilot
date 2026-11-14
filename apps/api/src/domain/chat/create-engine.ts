@@ -38,5 +38,6 @@ export function createChatEngine(deps: {
     { wake: () => deps.runtime?.wake() },
   );
   commands.attachChatEngine(engine);
+  planning.attachTurnEnded((ref, status) => engine.turnEnded(ref, status));
   return engine;
 }
