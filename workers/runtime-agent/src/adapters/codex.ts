@@ -1,5 +1,9 @@
 import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import path from "node:path";
+import { CODEX_REFRESH_BUDGET_MS } from "@autopilot/contracts";
+import { mintAccessToken } from "../broker-client";
+import { runCodexAppServer } from "../codex-app-server";
 import { openshellEnabled } from "../openshell";
 import { applyProfile } from "../profile";
 import { agentToolEnv } from "../tools";
@@ -86,6 +90,14 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
     ctx.log(`codex: ignoring configured approval policy "${approval}"; approvals are decided by Autopilot`);
   }
   const model = harnessModel(ctx, "codex");
+  // A subscription run is the app-server path, never `codex exec`: exec
+  // refreshes ChatGPT auth itself and would become a second refresher.
+  const usingBroker = ctx.billing?.mode === "subscription";
+  if (usingBroker && (!ctx.broker || !ctx.controlBase)) {
+    throw new Error(
+      "subscription usage is selected but the control plane did not issue a broker capability; start a new run or switch the run to API credits",
+    );
+  }
 
   const args = codexArgs({
     resumeSessionId: ctx.resumeSessionId ?? null,
@@ -102,11 +114,11 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
   // the auth from the directory it snapshotted, not the ambient one. A profile
   // with a vault credential instead supplies OPENAI_API_KEY to this one child;
   // no auth.json is linked, so the machine login cannot take over.
-  const usingVault = vaultCredential(ctx);
+  const usingVault = !usingBroker && vaultCredential(ctx);
   const ambient = process.env.CODEX_HOME || path.join(process.env.HOME ?? "", ".codex");
   const profileSource = ctx.profile?.sourcePath;
   const credentialSource = profileSource && existsSync(profileSource) ? profileSource : ambient;
-  const credentials = usingVault
+  const credentials = usingVault || usingBroker
     ? []
     : ctx.profile
       ? [{ from: path.join(credentialSource, "auth.json") }]
@@ -120,11 +132,20 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
   // A settings-only profile supplies an empty directory; the login still has to
   // come from the machine.
   const codexHome = profileEnv.CODEX_HOME ?? home;
-  const linked = usingVault ? [] : await linkInto(codexHome, credentials);
+  const linked = usingVault || usingBroker ? [] : await linkInto(codexHome, credentials);
   if (linked.length) ctx.emit("run.progress", { message: `Codex credentials linked: ${linked.join(", ")}` });
   if (usingVault) {
     ctx.emit("run.progress", {
       message: `Using the profile credential ${ctx.credential!.envVar}; no local Codex auth.json is read.`,
+    });
+  }
+  if (usingBroker) {
+    // A machine login or an ambient API key would defeat the broker: the first
+    // would refresh the lineage locally, the second would silently switch the
+    // run to credits.
+    await rm(path.join(codexHome, "auth.json"), { force: true }).catch(() => undefined);
+    ctx.emit("run.progress", {
+      message: `Billing: ${ctx.billing!.label}. Codex runs through the app-server chatgptAuthTokens mode; no local auth.json is read.`,
     });
   }
 
@@ -132,11 +153,66 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
     ...process.env,
     ...profileEnv,
     ...toolEnv,
-    ...credentialEnv(ctx),
+    ...(usingBroker ? {} : credentialEnv(ctx)),
     CODEX_HOME: codexHome,
     XDG_CACHE_HOME: process.env.XDG_CACHE_HOME || home,
     NO_COLOR: "1",
   };
+  if (usingBroker) {
+    delete env.OPENAI_API_KEY;
+    delete env.CODEX_API_KEY;
+    delete env.CODEX_ACCESS_TOKEN;
+  }
+
+  if (usingBroker) {
+    ctx.emit("run.progress", { message: `Starting Codex app-server (sandbox: ${sandbox})`, step: 1, total: 3 });
+    const result = await runCodexAppServer({
+      binary,
+      cwd: ctx.worktree,
+      env,
+      model: model ?? null,
+      sandbox,
+      prompt,
+      images: (ctx.task.attachments ?? []).map((attachment) => attachment.path).filter(Boolean) as string[],
+      resumeSessionId: ctx.resumeSessionId ?? null,
+      signal: ctx.signal,
+      mint: () =>
+        mintAccessToken({
+          controlBase: ctx.controlBase,
+          capability: ctx.broker!,
+          timeoutMs: CODEX_REFRESH_BUDGET_MS,
+        }),
+      onEvent: (event) => {
+        if (event.type === "message" && event.text) ctx.emit("agent.message", { text: event.text });
+        else if (event.type === "thinking" && event.text) ctx.emit("agent.thinking", { text: event.text });
+        else if (event.type === "tool") {
+          ctx.emit("tool.call", {
+            name: event.name ?? "tool",
+            args: event.args ?? {},
+            ok: event.ok !== false,
+            output: event.output ?? "",
+          });
+        } else if (event.type === "progress" && event.text) {
+          ctx.emit("run.progress", { message: event.text });
+        } else if (event.type === "error" && event.text) {
+          ctx.emit("agent.message", { text: `Error: ${event.text}` });
+        }
+      },
+      log: (line) => ctx.log(line),
+    });
+    if (result.sessionId) {
+      ctx.emit("session.started", {
+        sessionId: result.sessionId,
+        resumable: true,
+        resumed: Boolean(ctx.resumeSessionId),
+      });
+    }
+    return finalizeRun(ctx, {
+      lastText: result.lastText,
+      toolCalls: result.toolCalls,
+      fallbackSummary: "Codex finished without file changes.",
+    });
+  }
 
   ctx.emit("run.progress", { message: `Starting Codex (sandbox: ${sandbox})`, step: 1, total: 3 });
 

@@ -318,6 +318,7 @@ impl ProjectsScreen {
             .map(|h| h.adapter.clone().unwrap_or_default())
             .collect();
         let default_pid = pid.clone();
+        let billing_pid = pid.clone();
         let mut policy_box = div()
             .flex()
             .flex_col()
@@ -341,6 +342,27 @@ impl ProjectsScreen {
                         })),
                 )
                 .hint("New tasks start here when the project is auto-routed; the selected instance for that harness supplies its account. A worker can still pick another for one task."),
+            )
+            .child(
+                Field::new(
+                    "How runs pay",
+                    Select::new("project-billing-mode")
+                        .options(vec![
+                            "API credits (default)".to_owned(),
+                            "Subscription usage".to_owned(),
+                        ])
+                        .selected(Some(if draft.billing_mode == "subscription" { 1 } else { 0 }))
+                        .disabled(busy)
+                        .on_select(cx.listener(move |this, ix: &usize, _, cx| {
+                            let value = if *ix == 1 { "subscription" } else { "" };
+                            this.edit_harness(
+                                &billing_pid,
+                                move |d, _| d.billing_mode = value.to_owned(),
+                                cx,
+                            )
+                        })),
+                )
+                .hint("Stated on every run before it spends. “Subscription usage” needs a connected broker account and is labelled unverified until a live billing test is recorded. A failed refresh never switches to API credits; that is a separate choice you make here."),
             );
 
         if !allowed.is_empty() {

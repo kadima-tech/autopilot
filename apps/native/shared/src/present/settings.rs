@@ -156,6 +156,13 @@ pub fn audit_action_label(action: &str) -> &'static str {
         "credential.create" => "Stored credential",
         "credential.rotate" => "Rotated credential",
         "vault.rotate" => "Rotated vault key",
+        "broker.account.create" => "Connected subscription account",
+        "broker.account.reconnect" => "Reconnected subscription account",
+        "broker.account.revoke" => "Revoked subscription account",
+        "broker.account.billing-evidence" => "Recorded live billing test",
+        "broker.refresh" => "Refreshed subscription token",
+        "broker.mint" => "Issued a subscription token",
+        "broker.vault.seal" => "Sealed vault key to broker",
         _ => "Settings change",
     }
 }
@@ -171,7 +178,12 @@ pub fn audit_subject(entry: &VaultAuditEntry) -> String {
         "vault.rotate" => {
             let credentials = entry.detail.get("credentials").and_then(|value| value.as_u64()).unwrap_or(0);
             let recipients = entry.detail.get("recipients").and_then(|value| value.as_u64()).unwrap_or(0);
-            format!("{label} · {credentials} credential{}, {recipients} device{}", plural(credentials as usize), plural(recipients as usize))
+            let broker = entry.detail.get("brokerAccounts").and_then(|value| value.as_u64()).unwrap_or(0);
+            if broker > 0 {
+                format!("{label} · {credentials} credential{}, {broker} subscription account{}, {recipients} device{}", plural(credentials as usize), plural(broker as usize), plural(recipients as usize))
+            } else {
+                format!("{label} · {credentials} credential{}, {recipients} device{}", plural(credentials as usize), plural(recipients as usize))
+            }
         }
         _ => label.to_owned(),
     }

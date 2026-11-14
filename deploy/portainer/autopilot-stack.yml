@@ -26,6 +26,9 @@ services:
       PORT: "3001"
       AUTOPILOT_API_TOKEN: ${AUTOPILOT_API_TOKEN:?Set AUTOPILOT_API_TOKEN}
       AUTOPILOT_WORKER_TOKEN: ${AUTOPILOT_WORKER_TOKEN:?Set AUTOPILOT_WORKER_TOKEN}
+      # Owns the only refresh lineage for subscription accounts. Keep it out of
+      # Postgres backups: the sealed vault-key row is useless without it.
+      AUTOPILOT_BROKER_SECRET_KEY: ${AUTOPILOT_BROKER_SECRET_KEY:-}
       # Address the worker's agents use to call back into the control plane.
       AUTOPILOT_API_URL: http://autopilot-api:3001
       AUTOPILOT_GIT_NAME: ${AUTOPILOT_GIT_NAME:-Autopilot}

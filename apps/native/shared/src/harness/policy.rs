@@ -17,6 +17,10 @@ pub struct HarnessPolicy {
     /// Every tool call is allowed without asking. Off unless explicitly on;
     /// port of `projectAutoApprovesTools` in `packages/contracts`.
     pub auto_approve_tools: bool,
+    /// How a run on this project pays: `Some("subscription")`,
+    /// `Some("credits")` or `None` when the project has not chosen. The run
+    /// records the resolved choice before it spends.
+    pub billing_mode: Option<String>,
 }
 
 /// `AUTO_APPROVE_TOOLS_KEY` in `packages/contracts/src/tool-approval.ts`.
@@ -31,6 +35,7 @@ impl Default for HarnessPolicy {
             models: BTreeMap::new(),
             auto_route_models: true,
             auto_approve_tools: false,
+            billing_mode: None,
         }
     }
 }
@@ -83,6 +88,11 @@ impl HarnessPolicy {
             auto_route_models,
             auto_approve_tools: configuration.get(AUTO_APPROVE_TOOLS_KEY)
                 == Some(&Value::Bool(true)),
+            billing_mode: pick(&["billingMode", "billing"])
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| *value == "subscription" || *value == "credits")
+                .map(str::to_owned),
         }
     }
 

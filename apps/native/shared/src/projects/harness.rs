@@ -25,6 +25,9 @@ pub struct HarnessDraft {
     pub models: BTreeMap<String, String>,
     pub auto_route_models: bool,
     pub auto_approve_tools: bool,
+    /// `""` is the explicit API-credits default; the other value is
+    /// `subscription`. The saved label is shown beside the select.
+    pub billing_mode: String,
 }
 
 impl Default for HarnessDraft {
@@ -36,6 +39,7 @@ impl Default for HarnessDraft {
             models: BTreeMap::new(),
             auto_route_models: true,
             auto_approve_tools: false,
+            billing_mode: String::new(),
         }
     }
 }
@@ -85,6 +89,7 @@ impl HarnessDraft {
             models: policy.models.clone(),
             auto_route_models: policy.auto_route_models,
             auto_approve_tools: policy.auto_approve_tools,
+            billing_mode: policy.billing_mode.clone().unwrap_or_default(),
         }
     }
 
@@ -265,6 +270,14 @@ pub fn save(
         AUTO_APPROVE_TOOLS_KEY.into(),
         json!(draft.auto_approve_tools),
     );
+    // An empty choice means "API credits" and is stored by removing the key,
+    // so a project never carries an ambiguous billing value.
+    next.remove("billing");
+    if draft.billing_mode == "subscription" || draft.billing_mode == "credits" {
+        next.insert("billingMode".into(), json!(draft.billing_mode));
+    } else {
+        next.remove("billingMode");
+    }
     let saved = HarnessDraft {
         allowed,
         default_harness: default_harness.unwrap_or_default(),
@@ -272,6 +285,7 @@ pub fn save(
         models,
         auto_route_models: draft.auto_route_models,
         auto_approve_tools: draft.auto_approve_tools,
+        billing_mode: draft.billing_mode.clone(),
     };
     (next, saved)
 }
@@ -469,6 +483,7 @@ mod tests {
             models: BTreeMap::new(),
             auto_route_models: true,
             auto_approve_tools: false,
+            billing_mode: String::new(),
         };
         draft.enable_all(&["claude".into(), "codex".into()]);
         assert_eq!(draft.allowed, ["claude", "codex"]);

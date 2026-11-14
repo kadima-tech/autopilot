@@ -345,6 +345,31 @@ Steps:
   native app's event stream and a remote worker reconnect on their own and
   resume from their cursor.
 
+## Credential broker
+
+Subscription-backed Codex and Grok runs use one broker inside the always-on API
+process. It owns the only refresh token lineage per account, takes a durable
+Postgres refresh lease, and mints short-lived access tokens for workers. Workers
+still call the vendor directly; the broker is not an inference proxy.
+
+Set `AUTOPILOT_BROKER_SECRET_KEY` to a 32-byte base64url value before the first
+subscription run:
+
+```sh
+node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+```
+
+Keep it with the other secrets, outside Postgres. The native app seals the
+install vault key to the broker's public key; the sealed envelope is stored in
+the database, but only this secret opens it. Rotating the vault key re-seals it
+automatically when the app performs the rotation.
+
+Until a recorded live billing test exists for a harness, Settings labels its
+subscription path **unverified** and the harness stays credit-backed. Record the
+test only after confirming the vendor billed the run as subscription usage. The
+crash/reuse test needs a disposable live account; no automated test can prove
+vendor billing.
+
 ## Environment reference
 
 | Variable | Where | Meaning |
@@ -352,6 +377,7 @@ Steps:
 | `AUTOPILOT_HOST` | API | bind address, default `127.0.0.1` |
 | `AUTOPILOT_API_TOKEN` / `_FILE` | API, clients | operator token; enables auth |
 | `AUTOPILOT_WORKER_TOKEN` / `_FILE` | API, `dev.mjs` | runtime enrollment secret; defaults to the API token |
+| `AUTOPILOT_BROKER_SECRET_KEY` / `_FILE` | API | 32-byte base64url X25519 secret that opens the broker's sealed vault key; required for subscription Codex/Grok |
 | `AUTOPILOT_API_URL` | API | base URL agents use for tool callbacks |
 | `AUTOPILOT_COMMIT` | API image | commit shown by `/api/version` when there is no `.git` |
 | `DATABASE_URL` | API | use Postgres instead of embedded PGlite |
