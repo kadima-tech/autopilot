@@ -213,6 +213,10 @@ impl RuntimesScreen {
         let name = runtime.name_or_id().to_owned();
         let id_for_request = id.clone();
         let verb = action.verb();
+        // Approval makes this key eligible for a vault copy. Keep it beside the
+        // request so the wrap is computed even before the refreshed list sees
+        // the new approval state.
+        let approved_runtime = runtime.clone();
         self.busy = Some(id);
         self.error = None;
         screen::fetch(
@@ -226,6 +230,12 @@ impl RuntimesScreen {
                         this.note = Some(format!("{verb} {name}"));
                         this.refresh(cx);
                         this.refresh_vault(cx);
+                        if action == Action::Approve {
+                            // A newly approved runtime must receive the sealed
+                            // vault key now; otherwise it stays credential-less
+                            // until the next credential save or a reconnect.
+                            this.rewrap_after_approval(approved_runtime, cx);
+                        }
                         // The sidebar/status-bar runtime list and harness rows
                         // read the same approval state; ask the shell to reload.
                         cx.emit(ScreenEvent::Refresh);
@@ -238,6 +248,47 @@ impl RuntimesScreen {
     }
 
     /* Credential vault ------------------------------------------------ */
+
+    /// Re-wrap the vault key for a runtime the operator just approved.
+    ///
+    /// The vault key lives on this device, so the control plane cannot do this
+    /// itself. When this device has no vault key (another device owns it),
+    /// there is nothing to send; the vault panel already explains the restore.
+    fn rewrap_after_approval(&mut self, approved: Runtime, cx: &mut Context<Self>) {
+        if self.vault.is_none() {
+            return;
+        }
+        let Some(state) = self.local_vault.as_ref() else {
+            return;
+        };
+        let recipients = match seal_recipients_with_approved(&self.runtimes, &state.vault_key, Some(&approved)) {
+            Ok(recipients) => recipients,
+            Err(error) => {
+                self.vault_error = Some(error);
+                cx.notify();
+                return;
+            }
+        };
+        let name = approved.name_or_id().to_owned();
+        let wraps = recipients.len();
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.rewrap_vault(&recipients),
+            move |this, result, _cx| match result {
+                Ok(vault) => {
+                    this.vault = Some(vault);
+                    this.vault_error = None;
+                    this.note = Some(format!(
+                        "Vault key wrapped for {name} ({wraps} approved runtime{})",
+                        if wraps == 1 { "" } else { "s" }
+                    ));
+                }
+                Err(error) => this.vault_error = Some(error.message()),
+            },
+        );
+    }
+
 
     /// Create the vault on first use and upload its recovery wrap and runtime
     /// copies. Refused when the control plane already has a vault this device
@@ -745,6 +796,9 @@ impl RuntimesScreen {
             .child(section_head(
                 "Harness credentials".to_owned(),
                 Some("Headless only. A refresh-token login is refused."),
+            ))
+            .child(hint_text(
+                "A profile is ready on a runtime when its CLI is installed and this credential decrypts there; nobody has to log in on that machine. A local login still works for profiles without a vault credential.",
             ));
         if profiles.is_empty() {
             panel = panel.child(EmptyNote::new(
@@ -775,7 +829,7 @@ impl RuntimesScreen {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(profile.title()),
                         )
-                        .child(Tag::new(if attached { "credential stored" } else { "no credential" }))
+                        .child(Tag::new(profile.status()))
                         .child(div().flex_1())
                         .child(
                             Button::new(
@@ -800,7 +854,15 @@ impl RuntimesScreen {
                         .text_color(color(base.dim))
                         .child(format!("{} · {}", profile.spec.label, profile.spec.env_var)),
                 )
-                .child(hint_text(profile.spec.help));
+                .child(hint_text(profile.spec.help))
+                .when_some(profile.credential_detail.clone(), |el, detail| {
+                    el.child(
+                        div()
+                            .text_size(text::small())
+                            .text_color(color(if profile.unreadable() { base.red } else { base.faint }))
+                            .child(detail),
+                    )
+                });
             panel = panel.child(row);
         }
         panel.into_any_element()
@@ -920,6 +982,28 @@ fn status_label(state: RuntimeVaultState) -> &'static str {
         RuntimeVaultState::NoKey => "Runtime has not presented a key yet",
         RuntimeVaultState::NotApproved => "Vault key not shared until approved",
     }
+}
+
+/// Seal to every approved runtime, treating `approved_now` as approved even
+/// when the cached list still shows it pending (the approval request has just
+/// succeeded but the refreshed list has not arrived).
+fn seal_recipients_with_approved(
+    runtimes: &[Runtime],
+    vault_key: &str,
+    approved_now: Option<&Runtime>,
+) -> Result<Vec<VaultRecipient>, String> {
+    let mut all = runtimes.to_vec();
+    if let Some(runtime) = approved_now {
+        // The approval request has succeeded, so this row is approved even if
+        // the cached list still says pending.
+        let mut approved = runtime.clone();
+        approved.approval_state = "approved".to_owned();
+        match all.iter_mut().find(|row| row.id == runtime.id) {
+            Some(row) => *row = approved,
+            None => all.push(approved),
+        }
+    }
+    seal_recipients(&all, vault_key)
 }
 
 fn seal_recipients(runtimes: &[Runtime], vault_key: &str) -> Result<Vec<VaultRecipient>, String> {
@@ -1161,6 +1245,7 @@ mod tests {
                 name: "work".into(),
                 file_count: 2,
                 credentials: Vec::new(),
+                ..Default::default()
             }],
             ..Default::default()
         };
@@ -1189,6 +1274,21 @@ mod tests {
         assert_eq!(recipients[0].id, "rt_1");
         assert_eq!(recipients[0].kind, "runtime");
         assert!(recipients[0].fingerprint.is_some());
+    }
+
+    #[test]
+    fn a_just_approved_runtime_is_wrapped_without_waiting_for_the_refreshed_list() {
+        let pending = runtime("pending");
+        // The cached list still shows the old state; the approval request has
+        // already succeeded.
+        let recipients = seal_recipients_with_approved(
+            std::slice::from_ref(&pending),
+            "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+            Some(&pending),
+        )
+        .unwrap();
+        assert_eq!(recipients.len(), 1);
+        assert_eq!(recipients[0].id, "rt_1");
     }
 
     #[test]

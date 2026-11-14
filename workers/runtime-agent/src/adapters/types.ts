@@ -6,6 +6,7 @@ import type {
   LeaseChat,
   ReportedRunUsage,
 } from "@autopilot/contracts";
+import type { RunCredential } from "../run-credential";
 
 /** An attachment as the worker sees it: bytes plus the path it was written to. */
 export interface TaskAttachment extends AttachmentData {
@@ -39,6 +40,14 @@ export interface AdapterContext {
     /** Live config directory this profile was imported from, when known. */
     sourcePath: string | null;
   } | null;
+  /**
+   * The profile's vault credential, decrypted for this run only.
+   *
+   * Adapters put `envVar=value` in the harness child's environment and must
+   * not link an ambient login when it is present: the profile wins over the
+   * machine. The value must never be logged, emitted or written to disk.
+   */
+  credential?: RunCredential | null;
   branch: string;
   /** Branch the workstream will merge into (main, master, …). */
   baseBranch?: string;

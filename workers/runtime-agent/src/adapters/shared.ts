@@ -429,6 +429,22 @@ export async function finalizeRun(
   };
 }
 
+/**
+ * The harness child's credential environment.
+ *
+ * One entry, named by the contract's credential spec. It is merged only into
+ * the env object passed to the harness process, never into `process.env`, so
+ * the worker's own probes and other children do not inherit it.
+ */
+export function credentialEnv(ctx: AdapterContext): NodeJS.ProcessEnv {
+  return ctx.credential ? { [ctx.credential.envVar]: ctx.credential.value } : {};
+}
+
+/** Whether this run's account comes from the vault rather than the machine. */
+export function vaultCredential(ctx: AdapterContext): boolean {
+  return Boolean(ctx.credential);
+}
+
 /** Settings come from the profile; adapters read them with sane fallbacks. */
 export function setting(ctx: AdapterContext, key: string): string | undefined {
   const value = ctx.profile?.settings?.[key];

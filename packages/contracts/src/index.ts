@@ -27,6 +27,10 @@ import {
   RecoveryWrapSchema,
   VaultRecipientSchema,
   type HarnessCredentialKind,
+  type HarnessCredentialProbe,
+  type HarnessCredentialStatus,
+  type LeaseCredential,
+  type SealedBoxEnvelope,
 } from "./harness-credentials";
 
 export const Risk = z.enum(["low", "medium", "high", "critical"]);
@@ -3198,6 +3202,22 @@ export interface HarnessInstance {
   configPath: string | null;
   /** Imported profile pointed at this config, filled by the control plane. */
   profileId: string | null;
+  /**
+   * How this instance's profile credential stands on this runtime.
+   *
+   * `none` when the profile carries no vault credential; `ready` when the
+   * runtime decrypted it; `unreadable` when it could not; `unavailable` while
+   * no approved runtime has reported yet. Older control planes omit it.
+   */
+  credentialStatus?: HarnessCredentialStatus;
+  credentialDetail?: string | null;
+  /**
+   * The account/credential this instance's allowance belongs to.
+   *
+   * Several runtimes using one credential share this key, so the UI shows one
+   * window instead of one per machine. Older control planes omit it.
+   */
+  usageKey?: string | null;
   usage: HarnessUsage;
 }
 
@@ -3362,6 +3382,14 @@ export interface HarnessProfile {
   settings: Record<string, unknown>;
   /** Attached headless credentials; metadata only, never ciphertext or a value. */
   credentials: HarnessCredentialSummary[];
+  /**
+   * Where this profile's credential stands across the fleet. `none` when no
+   * credential is attached; `ready` when at least one runtime decrypted it;
+   * `unreadable` when a runtime reported a failure; `unavailable` until an
+   * approved runtime has checked.
+   */
+  credentialStatus?: HarnessCredentialStatus;
+  credentialDetail?: string | null;
   createdAt: string;
 }
 
@@ -3516,6 +3544,19 @@ export type WorkerToControl =
   | { type: "planning.heartbeat"; runId: string; leaseId: string; epoch: number }
   | { type: "planning.event"; runId: string; leaseId: string; epoch: number; event: { type: string; payload: unknown } }
   | { type: "planning.complete"; runId: string; leaseId: string; epoch: number; status: "completed" | "failed" | "cancelled"; summary?: string; error?: string }
+  | {
+      /**
+       * Which profile credentials this runtime could decrypt after receiving
+       * the sealed vault key. Never carries a plaintext or a ciphertext.
+       */
+      type: "credentials.report";
+      profiles: Array<{
+        profileId: string;
+        ready: boolean;
+        /** Safe, plaintext-free reason when `ready` is false. */
+        detail?: string | null;
+      }>;
+    }
   | WorkerHello
   | { type: "workspace.probe"; installId: string | null }
   | { type: "heartbeat"; runId: string; leaseId: string; epoch: number }
@@ -3556,8 +3597,30 @@ export type WorkerToControl =
       usage?: ReportedRunUsage;
     };
 
+/**
+ * The encrypted material an approved runtime receives on connect and again
+ * whenever the vault changes. It carries one sealed copy of the vault key and
+ * the credential ciphertexts whose profiles may run there; never a plaintext
+ * or the vault key itself.
+ */
+export interface VaultDelivery {
+  /**
+   * One sealed copy of the install's vault key for this exact approved
+   * runtime key. Only ciphertext; the runtime opens it with the private half
+   * it never sends. Absent when the runtime is not approved, has no key, or
+   * the vault has no matching wrap.
+   */
+  vaultKey?: SealedBoxEnvelope | null;
+  /**
+   * Credentials whose profile may run on this runtime, as ciphertext only.
+   * The runtime decrypts each once in memory to report readiness and discards
+   * the plaintext; a lease carries the ciphertext again.
+   */
+  credentials?: HarnessCredentialProbe[];
+}
+
 export type ControlToWorker =
-  | {
+  | ({
       type: "hello.ok";
       runtimeId: string;
       heartbeatMs: number;
@@ -3574,7 +3637,17 @@ export type ControlToWorker =
         fingerprint: string | null;
         keyChanged: boolean;
       };
-    }
+    } & VaultDelivery)
+  | ({
+      /**
+       * A vault copy or credential set changed after this runtime connected.
+       *
+       * Not a lease and carries no plaintext: the runtime unwraps the sealed
+       * vault key, re-probes readiness, and discards the plaintext. Sent to
+       * approved connections only, so an unwrapped runtime keeps waiting.
+       */
+      type: "vault.update";
+    } & VaultDelivery)
   | {
       /**
        * Ask a runtime to install the sandbox runtime on its host.
@@ -3644,6 +3717,14 @@ export type ControlToWorker =
         /** The config directory the profile was imported from; its sign-in is the run's credential store. */
         sourcePath?: string | null;
       } | null;
+      /**
+       * The profile's vault credential for this one run.
+       *
+       * Ciphertext only: the runtime already holds the sealed vault key from
+       * `hello.ok`, unwraps it in memory, and hands the plaintext to this
+       * harness child process alone. Absent for profiles without a credential.
+       */
+      credential?: LeaseCredential | null;
       /** Sent only with `workspace.transport: "git"`. */
       git?: LeaseGit;
       workspace: {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { HarnessInstance, HarnessProfile, HarnessUsage } from "@autopilot/contracts";
-import { buildHarnessInstances, safeUsage } from "./harness-instances";
+import { annotateCredentialReadiness, annotateProfileCredentialStatus, buildHarnessInstances, safeUsage, usageKeyForInstance } from "./harness-instances";
 
 const harness = { id: "claude", name: "Claude Code", installed: true, runtimeId: "rt_local" };
 
@@ -209,4 +209,41 @@ test("safeUsage falls back rather than trusting arbitrary JSON", () => {
   assert.equal(result.status, "unavailable");
   assert.equal(result.allowance, "unknown");
   assert.deepEqual(result.windows, []);
+});
+
+test("a credential profile keys its allowance by profile across runtimes and reports readiness", () => {
+  const attached = profile({
+    credentials: [{ kind: "claude_code_oauth_token", envVar: "CLAUDE_CODE_OAUTH_TOKEN", createdAt: "2026-06-01T00:00:00.000Z" }],
+  });
+  const rows = [
+    instance({ profileId: "prof_work" }),
+    instance({ id: "rt_2:claude:/Users/me/.claude-work", runtimeId: "rt_2", account: "work@example.com", profileId: "prof_work" }),
+  ];
+  const annotated = annotateCredentialReadiness(
+    rows,
+    [attached],
+    new Map([["rt_2", { prof_work: { ready: true, detail: "decrypted" } }]]),
+  );
+  assert.equal(annotated[0]?.credentialStatus, "unavailable");
+  assert.equal(annotated[1]?.credentialStatus, "ready");
+  assert.equal(annotated[0]?.usageKey, "credential:prof_work");
+  assert.equal(annotated[1]?.usageKey, "credential:prof_work");
+
+  const profiles = annotateProfileCredentialStatus([attached], annotated);
+  assert.equal(profiles[0]?.credentialStatus, "ready");
+  assert.equal(usageKeyForInstance(instance(), undefined), "account:claude:work@example.com");
+});
+
+test("a credential a runtime cannot decrypt is unreadable, not silently unavailable", () => {
+  const attached = profile({
+    credentials: [{ kind: "claude_code_oauth_token", envVar: "CLAUDE_CODE_OAUTH_TOKEN", createdAt: "2026-06-01T00:00:00.000Z" }],
+  });
+  const annotated = annotateCredentialReadiness(
+    [instance({ profileId: "prof_work" })],
+    [attached],
+    new Map([["rt_local", { prof_work: { ready: false, detail: "rewrap the vault" } }]]),
+  );
+  assert.equal(annotated[0]?.credentialStatus, "unreadable");
+  assert.equal(annotated[0]?.credentialDetail, "rewrap the vault");
+  assert.equal(annotateProfileCredentialStatus([attached], annotated)[0]?.credentialStatus, "unreadable");
 });

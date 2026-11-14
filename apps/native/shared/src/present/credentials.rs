@@ -19,6 +19,9 @@ pub struct CredentialProfile {
     /// `None` until a ciphertext is attached.
     pub attached_kind: Option<String>,
     pub attached_env: Option<String>,
+    /// The fleet readiness the control plane computed for this profile.
+    pub credential_status: Option<String>,
+    pub credential_detail: Option<String>,
 }
 
 /// Every profile of a harness that has a headless credential kind.
@@ -60,6 +63,8 @@ fn profile_row(harness: &Harness, profile: &HarnessProfile, spec: &'static Crede
         spec,
         attached_kind: attached.map(|credential| credential.kind.clone()),
         attached_env: attached.map(|credential| credential.env_var.clone()),
+        credential_status: profile.credential_status.clone(),
+        credential_detail: profile.credential_detail.clone(),
     }
 }
 
@@ -69,12 +74,30 @@ impl CredentialProfile {
         self.attached_kind.is_some()
     }
 
-    /// The status tag: `Stored` with the env var, or `Missing`.
+    /// The status tag: ready, stored-but-unchecked, unreadable, or missing.
+    ///
+    /// A profile is ready on a runtime when the CLI is installed there and this
+    /// credential decrypts; a local login is not required.
     pub fn status(&self) -> String {
-        match self.attached_env.as_deref() {
-            Some(env) => format!("Stored · {env}"),
-            None => "No credential".to_owned(),
+        let Some(env) = self.attached_env.as_deref() else {
+            return "No credential".to_owned();
+        };
+        match self.credential_status.as_deref() {
+            Some("ready") => format!("Ready · {env}"),
+            Some("unreadable") => "Cannot decrypt · rewrap vault".to_owned(),
+            Some("unavailable") => format!("Stored · waiting for a runtime · {env}"),
+            _ => format!("Stored · {env}"),
         }
+    }
+
+    /// Whether an approved runtime has proved it can decrypt this credential.
+    pub fn ready(&self) -> bool {
+        self.credential_status.as_deref() == Some("ready")
+    }
+
+    /// Whether the last fleet check failed for a reason the user can fix.
+    pub fn unreadable(&self) -> bool {
+        self.credential_status.as_deref() == Some("unreadable")
     }
 
     /// `Claude Code · work`, for the form's title.
@@ -182,6 +205,7 @@ mod tests {
             name: name.into(),
             file_count: 2,
             credentials,
+            ..Default::default()
         }
     }
 
@@ -298,5 +322,38 @@ mod tests {
         );
         assert!(vault_ready(Some(&vault(Some(fingerprint)))));
         assert!(!vault_ready(None));
+    }
+
+    #[test]
+    fn a_profile_reports_ready_only_when_a_runtime_decrypted_it() {
+        let attached = crate::harness_credentials::HarnessCredentialSummary {
+            kind: "claude_code_oauth_token".into(),
+            env_var: "CLAUDE_CODE_OAUTH_TOKEN".into(),
+            created_at: "2026-01-01T00:00:00.000Z".into(),
+        };
+        let mut profile = profile("prof_work", "work", vec![attached]);
+        profile.credential_status = Some("ready".into());
+        profile.credential_detail = Some("A runtime decrypted this credential.".into());
+        let harness = harness("claude", "Claude Code", vec![profile]);
+        let row = credential_profiles(&[harness]).remove(0);
+        assert!(row.attached());
+        assert!(row.ready());
+        assert_eq!(row.status(), "Ready · CLAUDE_CODE_OAUTH_TOKEN");
+
+        let mut unreadable = profile_row_for("unreadable");
+        unreadable.credential_status = Some("unreadable".into());
+        assert!(unreadable.unreadable());
+        assert_eq!(unreadable.status(), "Cannot decrypt · rewrap vault");
+    }
+
+    fn profile_row_for(status: &str) -> CredentialProfile {
+        let attached = crate::harness_credentials::HarnessCredentialSummary {
+            kind: "claude_code_oauth_token".into(),
+            env_var: "CLAUDE_CODE_OAUTH_TOKEN".into(),
+            created_at: "2026-01-01T00:00:00.000Z".into(),
+        };
+        let mut profile = profile("prof_work", "work", vec![attached]);
+        profile.credential_status = Some(status.into());
+        credential_profiles(&[harness("claude", "Claude Code", vec![profile])]).remove(0)
     }
 }

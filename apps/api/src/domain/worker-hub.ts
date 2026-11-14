@@ -9,8 +9,10 @@ import type {
   ChatSurface,
   ControlToWorker,
   DetectedSandbox,
+  HarnessCredentialProbe as ControlToWorkerProbe,
   HarnessModelCatalog,
   ReportedRunUsage,
+  SealedBoxEnvelope as ControlToWorkerVaultKey,
   WorkerToControl,
   WorkspaceTransport,
 } from "@autopilot/contracts";
@@ -18,6 +20,7 @@ import { WORKER_PROTOCOL_VERSION, readLeaseMessage } from "@autopilot/contracts"
 import type { Db } from "../db";
 import { type AuthConfig, workerAuthorized } from "./auth";
 import { claimRuntimeIdentity } from "./runtime-identity";
+import { credentialProbesForRuntime, vaultEnvelopeForRuntime } from "./harness-credentials";
 import { DesignTurnSource } from "./chat/sources/design";
 import { PlanningTurnSource } from "./chat/sources/planning";
 import { WORKSTREAM_LEASE_TTL_MS, WorkstreamTurnSource } from "./chat/sources/workstream";
@@ -497,6 +500,9 @@ export class WorkerHub {
           if (protocol < WORKER_PROTOCOL_VERSION && existing?.protocol !== protocol) {
             console.log(`[api] runtime ${msg.runtimeId} speaks worker protocol v${protocol}; upgrade it before protocol v1 support is removed`);
           }
+          const delivery = identity.approved
+            ? await this.vaultDeliveryFor(msg.runtimeId, identity.fingerprint)
+            : {};
           this.send(ws, {
             type: "hello.ok",
             runtimeId: msg.runtimeId,
@@ -508,6 +514,7 @@ export class WorkerHub {
               fingerprint: identity.fingerprint,
               keyChanged: identity.keyChanged,
             },
+            ...delivery,
           });
 
           let adopted = 0;
@@ -574,6 +581,12 @@ export class WorkerHub {
             this.store.bus.emit("message", { kind: "runtime" });
           }
           pending.resolve({ ok: Boolean(msg.ok), detail: String(msg.detail ?? "") });
+          return;
+        }
+
+        if (msg.type === "credentials.report") {
+          await this.recordCredentialReadiness(runtimeId, msg.profiles ?? []);
+          this.store.bus.emit("message", { kind: "runtime" });
           return;
         }
 
@@ -661,6 +674,35 @@ export class WorkerHub {
     this.store.bus.emit("message", { kind: "chat", surface: ref.surface, id: ref.id } satisfies StreamMessage);
   }
 
+  /** Persist which profile credentials this runtime could decrypt, never their values. */
+  private async recordCredentialReadiness(
+    runtimeId: string,
+    reports: Array<{ profileId?: unknown; ready?: unknown; detail?: unknown }>,
+  ) {
+    if (reports.length === 0) return;
+    const row = await this.db.one<Row>(`select capabilities from runtimes where id = $1`, [runtimeId]);
+    const reported = row?.capabilities;
+    const capabilities = (typeof reported === "string" ? JSON.parse(reported) : reported) ?? {};
+    const current =
+      capabilities.credentialProfiles && typeof capabilities.credentialProfiles === "object"
+        ? (capabilities.credentialProfiles as Record<string, unknown>)
+        : {};
+    const checkedAt = new Date().toISOString();
+    const next = { ...current };
+    for (const report of reports) {
+      if (typeof report.profileId !== "string" || !report.profileId) continue;
+      next[report.profileId] = {
+        ready: report.ready === true,
+        detail: typeof report.detail === "string" ? report.detail.slice(0, 500) : null,
+        checkedAt,
+      };
+    }
+    await this.db.rows(`update runtimes set capabilities = $2::jsonb where id = $1`, [
+      runtimeId,
+      JSON.stringify({ ...capabilities, credentialProfiles: next }),
+    ]);
+  }
+
   /** Replace just the reported sandbox capability, preserving the rest. */
   /** Replace just the reported model catalogs, preserving every other capability. */
   private async recordModelCatalogs(
@@ -700,6 +742,35 @@ export class WorkerHub {
     if (entry) {
       entry.approved = true;
       this.wake();
+    }
+  }
+
+  /** The sealed vault key and credential ciphertexts for one approved runtime. */
+  private async vaultDeliveryFor(
+    runtimeId: string,
+    fingerprint: string | null,
+  ): Promise<{ vaultKey: ControlToWorkerVaultKey | null; credentials: ControlToWorkerProbe[] }> {
+    const [vaultKey, credentials] = await Promise.all([
+      vaultEnvelopeForRuntime(this.db, runtimeId, fingerprint),
+      credentialProbesForRuntime(this.db, runtimeId, fingerprint),
+    ]);
+    return { vaultKey, credentials };
+  }
+
+  /**
+   * Send a fresh vault copy to every approved connection.
+   *
+   * A runtime that connected before the vault (or a new credential) existed
+   * must not wait for a reconnect: the next lease would fail without the key.
+   * Pending and rejected sockets get nothing. A runtime whose wrap is missing
+   * receives an explicit null so a stale key cannot outlive its approval.
+   */
+  async pushVault(): Promise<void> {
+    for (const entry of [...this.sockets.values()]) {
+      if (!entry.approved || entry.ws.readyState !== WebSocket.OPEN) continue;
+      const row = await this.db.one<Row>(`select fingerprint from runtimes where id = $1`, [entry.runtimeId]);
+      const delivery = await this.vaultDeliveryFor(entry.runtimeId, row?.fingerprint ? String(row.fingerprint) : null);
+      this.send(entry.ws, { type: "vault.update", ...delivery });
     }
   }
 

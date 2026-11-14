@@ -18,8 +18,11 @@ import {
   isRecoveryWrap,
   isSealedBoxEnvelope,
   type HarnessCredentialKind,
+  type HarnessCredentialProbe,
   type HarnessCredentialSummary,
+  type LeaseCredential,
   type RecoveryWrap,
+  type SealedBoxEnvelope,
   type VaultRecipient,
   type VaultView,
 } from "@autopilot/contracts";
@@ -261,6 +264,206 @@ export async function saveCredential(
       createdAt: toIso(row?.created_at) ?? new Date().toISOString(),
     },
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* Delivery to a runtime                                               */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The vault key sealed to this exact runtime key, or null.
+ *
+ * The fingerprint is compared as well as the id: a runtime that presented a
+ * new key must not inherit the old key's wrap. Only an approved runtime with a
+ * matching wrap can open a lease credential, so this is the delivery gate.
+ */
+export async function vaultEnvelopeForRuntime(
+  db: Db,
+  runtimeId: string,
+  fingerprint: string | null,
+): Promise<SealedBoxEnvelope | null> {
+  if (!fingerprint) return null;
+  const row = await db.one<Row>(
+    `select envelope from credential_vault_recipients
+      where vault_id = $1 and recipient_kind = 'runtime' and recipient_id = $2
+        and recipient_fingerprint = $3
+      limit 1`,
+    [INSTALL_VAULT_ID, runtimeId, fingerprint],
+  );
+  return isSealedBoxEnvelope(row?.envelope) ? row.envelope : null;
+}
+
+/**
+ * The credentials this approved runtime may probe after unwrapping the vault.
+ *
+ * Ciphertext only. A profile whose wrap is missing is deliberately excluded:
+ * the runtime could not open it, and offering it a lease would fail later.
+ */
+export async function credentialProbesForRuntime(
+  db: Db,
+  runtimeId: string,
+  fingerprint: string | null,
+): Promise<HarnessCredentialProbe[]> {
+  if (!fingerprint) return [];
+  const rows = await db.rows<Row>(
+    `select hc.profile_id, hc.harness_id, hc.kind, hc.ciphertext
+       from harness_credentials hc
+       join credential_vault_recipients r
+         on r.vault_id = hc.vault_id
+        and r.recipient_kind = 'runtime'
+        and r.recipient_id = $1
+        and r.recipient_fingerprint = $2
+      order by hc.profile_id`,
+    [runtimeId, fingerprint],
+  );
+  const probes: HarnessCredentialProbe[] = [];
+  for (const row of rows) {
+    const spec = credentialSpecForKind(row.kind);
+    if (!spec || !isCredentialCiphertext(row.ciphertext)) continue;
+    probes.push({
+      profileId: String(row.profile_id),
+      harnessId: String(row.harness_id),
+      kind: spec.kind,
+      envVar: spec.envVar,
+      ciphertext: row.ciphertext,
+    });
+  }
+  return probes;
+}
+
+/**
+ * Resolve one profile's credential for a lease, or explain why it cannot be
+ * delivered. A profile without a credential is a success with `null`.
+ */
+export async function leaseCredentialFor(
+  db: Db,
+  runtimeId: string,
+  profileId: string | null,
+): Promise<{ ok: true; credential: LeaseCredential | null } | { ok: false; error: string }> {
+  if (!profileId) return { ok: true, credential: null };
+  const row = await db.one<Row>(
+    `select id, kind, vault_id, ciphertext from harness_credentials where profile_id = $1 order by created_at asc limit 1`,
+    [profileId],
+  );
+  if (!row) return { ok: true, credential: null };
+  const spec = credentialSpecForKind(row.kind);
+  if (!spec) return { ok: false, error: `the credential attached to profile ${profileId} has an unknown kind` };
+  if (!isCredentialCiphertext(row.ciphertext)) {
+    return { ok: false, error: `the credential attached to profile ${profileId} is not a valid ciphertext envelope` };
+  }
+  const runtime = await db.one<Row>(
+    `select id, approval_state, fingerprint from runtimes where id = $1`,
+    [runtimeId],
+  );
+  if (!runtime || runtime.approval_state !== "approved" || !runtime.fingerprint) {
+    return { ok: false, error: `runtime ${runtimeId} is not approved to receive credentials` };
+  }
+  const wrapped = await db.one<Row>(
+    `select 1 as present from credential_vault_recipients
+      where vault_id = $1 and recipient_kind = 'runtime' and recipient_id = $2
+        and recipient_fingerprint = $3
+      limit 1`,
+    [row.vault_id, runtimeId, runtime.fingerprint],
+  );
+  if (!wrapped) {
+    return {
+      ok: false,
+      error: `the vault key is not wrapped for runtime ${runtimeId}; approve it and rewrap the vault before it can run this credential`,
+    };
+  }
+  return {
+    ok: true,
+    credential: {
+      profileId,
+      kind: spec.kind,
+      envVar: spec.envVar,
+      ciphertext: row.ciphertext,
+    },
+  };
+}
+
+/**
+ * How many runs one credential may have in flight.
+ *
+ * Several runtimes sharing a credential consume one provider window, so the
+ * default is one. The control plane cannot see the provider's remaining
+ * allowance from the lease alone; serialising the account is the safe default,
+ * and an operator can raise it once the provider's window is known.
+ */
+export function maxRunsPerCredential(): number {
+  const configured = Number(process.env.AUTOPILOT_MAX_RUNS_PER_CREDENTIAL);
+  return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : 1;
+}
+
+/**
+ * The stable key for the unit an allowance belongs to.
+ *
+ * A profile is the credential the API stores, so every runtime that runs that
+ * profile shares one key. The usage display and the scheduler use the same
+ * value; keying either by runtime would let four workers over-commit one window.
+ */
+export function credentialKeyForProfile(profileId: string | null | undefined): string | null {
+  return profileId ? `credential:${profileId}` : null;
+}
+
+/**
+ * In-process mutex per credential, so the capacity check and the claim that
+ * fills the slot cannot interleave between two runtimes.
+ *
+ * The control plane is one process today (one replica, `stop-first`), which is
+ * the same scope as its in-memory lease table. A future multi-process control
+ * plane needs the same reservation in the database; until then this closes the
+ * async gap between `credentialHasCapacity` and `grant`.
+ */
+const credentialSlotLocks = new Map<string, Promise<void>>();
+
+export async function withCredentialSlot<T>(
+  profileId: string | null,
+  work: () => Promise<T>,
+): Promise<T> {
+  const key = credentialKeyForProfile(profileId);
+  if (!key) return work();
+  const previous = credentialSlotLocks.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const queued = previous.then(() => gate);
+  credentialSlotLocks.set(key, queued);
+  await previous;
+  try {
+    return await work();
+  } finally {
+    release();
+    if (credentialSlotLocks.get(key) === queued) credentialSlotLocks.delete(key);
+  }
+}
+
+/**
+ * Whether this credential has a free in-flight slot.
+ *
+ * Workstream runs and chat turns (planning/design) share the same account
+ * window, so both are counted. Passing the caller's own id keeps a turn from
+ * blocking itself after it was claimed.
+ */
+export async function credentialHasCapacity(
+  db: Db,
+  profileId: string,
+  except: { runId?: string; turnId?: string } = {},
+): Promise<boolean> {
+  const attached = await db.one<Row>(`select 1 as present from harness_credentials where profile_id = $1 limit 1`, [profileId]);
+  if (!attached) return true;
+  const runs = await db.one<Row>(
+    `select count(*)::int as active from runs
+      where profile_id = $1 and id <> $2 and status in ('leased','running')`,
+    [profileId, except.runId ?? ""],
+  );
+  const turns = await db.one<Row>(
+    `select count(*)::int as active from chat_turns
+      where profile_id = $1 and id <> $2 and status = 'running'`,
+    [profileId, except.turnId ?? ""],
+  );
+  return Number(runs?.active ?? 0) + Number(turns?.active ?? 0) < maxRunsPerCredential();
 }
 
 /** Credential metadata for the harness views, grouped by profile. */

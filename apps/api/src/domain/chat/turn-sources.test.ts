@@ -12,6 +12,9 @@ import { DesignTurnSource } from "./sources/design";
 import { PlanningTurnSource } from "./sources/planning";
 import { WorkstreamTurnSource } from "./sources/workstream";
 import { claimFairly, type LeaseGrant, type TurnSource } from "./turn-source";
+import { generateKeyPairSync } from "node:crypto";
+import { createVaultKey, encryptHarnessCredential, runtimeFingerprint, sealVaultKeyForRecipient, wrapVaultKeyForRecovery, createRecoveryKey } from "@autopilot/contracts";
+import { saveCredential, saveVault } from "../harness-credentials";
 
 /* ------------------------------------------------------------------ */
 /* claimFairly                                                         */
@@ -264,4 +267,102 @@ test("workstream source: a run's profile reaches the worker with its source dire
   assert.equal(profile?.sourcePath, "/Users/me/.claude-work");
   assert.equal(profile?.configDirEnv, "CLAUDE_CONFIG_DIR");
   assert.deepEqual(profile?.files, { "settings.json": "{}" });
+});
+
+async function credentialFixture(t: { after: (fn: () => Promise<void>) => void }) {
+  const f = await fixture(t);
+  const { publicKey, privateKey } = generateKeyPairSync("x25519");
+  const spki = publicKey.export({ type: "spki", format: "der" });
+  const wire = `x25519:${spki.subarray(spki.length - 32).toString("base64url")}`;
+  const fingerprint = runtimeFingerprint(wire)!;
+  await f.db.rows(
+    `insert into runtimes (id, name, token, status, public_key, fingerprint, approval_state, legacy_unclaimed)
+     values ('rt_c','Credential runtime','token','online',$1,$2,'approved',false)`,
+    [wire, fingerprint],
+  );
+  await f.db.rows(
+    `insert into harness_profiles (id, harness_id, name, config, settings)
+     values ('prof_cred','claude','Credential profile','{"files":{}}'::jsonb,'{}'::jsonb)`,
+  );
+  const vaultKey = await createVaultKey();
+  const recoveryWrap = await wrapVaultKeyForRecovery(vaultKey, await createRecoveryKey());
+  const envelope = await sealVaultKeyForRecipient(vaultKey, wire);
+  assert.equal(
+    (await saveVault(f.db, {
+      recoveryWrap,
+      recipients: [{ kind: "runtime", id: "rt_c", fingerprint, envelope }],
+    })).ok,
+    true,
+  );
+  const plaintext = "sk-ant-oat01-turn-source-secret";
+  const ciphertext = await encryptHarnessCredential(vaultKey, plaintext);
+  assert.equal(
+    (await saveCredential(f.db, { profileId: "prof_cred", kind: "claude_code_oauth_token", ciphertext })).ok,
+    true,
+  );
+  return { ...f, plaintext, ciphertext, fingerprint };
+}
+
+async function queueCredentialRun(db: Db, id: string, workstreamId: string) {
+  await db.rows(`insert into workstreams (id, project_id, title, branch) values ($1,'proj_1',$1,$1)`, [workstreamId]);
+  await db.rows(`insert into tasks (id, workstream_id, title) values ($1,$2,'Task')`, [`task_${id}`, workstreamId]);
+  await db.rows(
+    `insert into runs (id, task_id, workstream_id, adapter, status, profile_id)
+     values ($1,$2,$3,'claude','queued','prof_cred')`,
+    [id, `task_${id}`, workstreamId],
+  );
+}
+
+test("a credential lease carries ciphertext and is never offered to an unwrapped runtime", async (t) => {
+  const f = await credentialFixture(t);
+  const source = new WorkstreamTurnSource(f.db, f.store, {} as CommandService, {} as RepoManager, "http://127.0.0.1:0");
+  await queueCredentialRun(f.db, "r1", "ws1");
+
+  const lease = (await source.claimNext("rt_c", ["claude"]))!;
+  assert.equal(lease.credential?.envVar, "CLAUDE_CODE_OAUTH_TOKEN");
+  assert.deepEqual(lease.credential?.ciphertext, f.ciphertext);
+  assert.equal(JSON.stringify(lease).includes(f.plaintext), false);
+  assert.equal(JSON.stringify(lease).includes("vaultKey"), false);
+
+  const other = generateKeyPairSync("x25519");
+  const otherSpki = other.publicKey.export({ type: "spki", format: "der" });
+  const otherWire = `x25519:${otherSpki.subarray(otherSpki.length - 32).toString("base64url")}`;
+  await f.db.rows(
+    `insert into runtimes (id, name, token, status, public_key, fingerprint, approval_state, legacy_unclaimed)
+     values ('rt_no_wrap','No wrap','t2','online',$1,$2,'approved',false)`,
+    [otherWire, runtimeFingerprint(otherWire)],
+  );
+  await queueCredentialRun(f.db, "r2", "ws2");
+  assert.equal(await source.claimNext("rt_no_wrap", ["claude"]), null);
+  assert.equal((await f.db.one<{ status: string }>(`select status from runs where id='r2'`))?.status, "queued");
+});
+
+test("one credential is one account slot even across runtimes", async (t) => {
+  const f = await credentialFixture(t);
+  const source = new WorkstreamTurnSource(f.db, f.store, {} as CommandService, {} as RepoManager, "http://127.0.0.1:0");
+  await queueCredentialRun(f.db, "r1", "ws1");
+  await queueCredentialRun(f.db, "r2", "ws2");
+
+  const first = (await source.claimNext("rt_c", ["claude"]))!;
+  assert.equal(first.runId, "r1");
+  assert.equal(await source.claimNext("rt_c", ["claude"]), null, "the same credential has no second slot");
+
+  await f.db.rows(`update runs set status='completed' where id='r1'`);
+  const second = (await source.claimNext("rt_c", ["claude"]))!;
+  assert.equal(second.runId, "r2");
+});
+
+test("concurrent claims on one credential cannot both take the shared window", async (t) => {
+  const f = await credentialFixture(t);
+  const source = new WorkstreamTurnSource(f.db, f.store, {} as CommandService, {} as RepoManager, "http://127.0.0.1:0");
+  await queueCredentialRun(f.db, "r1", "ws1");
+  await queueCredentialRun(f.db, "r2", "ws2");
+
+  const [first, second] = await Promise.all([
+    source.claimNext("rt_c", ["claude"]),
+    source.claimNext("rt_c", ["claude"]),
+  ]);
+  const granted = [first, second].filter(Boolean);
+  assert.equal(granted.length, 1, "one credential has one in-flight slot");
+  assert.equal((await f.db.rows<{ status: string }>(`select status from runs where status = 'leased'`)).length, 1);
 });

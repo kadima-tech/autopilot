@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { openshellEnabled } from "../openshell";
 import { agentToolEnv } from "../tools";import { probeSandboxBackend, sandboxFallbackAllowed } from "../sandbox";
-import { extraArgs, failMessage, finalizeRun, harnessBinary, runHarness, sessionHome, setting, writableGitDirs } from "./shared";
+import { credentialEnv, extraArgs, failMessage, finalizeRun, harnessBinary, runHarness, sessionHome, setting, vaultCredential, writableGitDirs } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
 /**
@@ -112,14 +112,15 @@ export const runDsh: Adapter = async (ctx: AdapterContext) => {
   // DeepSeek…"), which was verified the hard way. So it runs against its real
   // home, and the requirement is simply that the home be writable.
   // Two viable homes, and the choice is forced by how authentication works:
-  //  * with DEEPSEEK_API_KEY, a per-run home inside the workstream's git dir —
-  //    isolated, writable anywhere, and independent of the desktop app;
+  //  * with a vault credential (or an ambient DEEPSEEK_API_KEY), a per-run home
+  //    inside the workstream's git dir — isolated, writable anywhere, and
+  //    independent of the desktop app;
   //  * without one, the app's own home, because the account route authenticates
   //    through the credential service that lives there.
-  const hasApiKey = Boolean(process.env.DEEPSEEK_API_KEY);
+  const usingVault = vaultCredential(ctx);
+  const hasApiKey = usingVault || Boolean(process.env.DEEPSEEK_API_KEY);
   let home: string;
   if (hasApiKey) {
-    const { stateHome } = await import("./shared");
     home = await sessionHome(ctx, "dsh-home");
   } else {
     home = process.env.DSH_HOME || path.join(process.env.HOME ?? "", ".dsh");
@@ -127,11 +128,17 @@ export const runDsh: Adapter = async (ctx: AdapterContext) => {
 
   const provider = setting(ctx, "provider") ?? (hasApiKey ? "deepseek-official" : "deepseek-account");
   await ensureRoute(home, profile, provider, setting(ctx, "effort"), ctx.log);
+  if (usingVault) {
+    ctx.emit("run.progress", {
+      message: `Using the profile credential ${ctx.credential!.envVar}; running the isolated ${provider} route.`,
+    });
+  }
 
   const toolEnv = await agentToolEnv(ctx);
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ...toolEnv,
+    ...credentialEnv(ctx),
     DSH_HOME: home,
     NO_COLOR: "1",
   };

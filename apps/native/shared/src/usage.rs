@@ -177,10 +177,36 @@ pub fn harness_status(
         };
     }
 
+    let selected = profile
+        .flatten()
+        .and_then(|profile_id| harness.instances.iter().find(|row| row.profile_id.as_deref() == Some(profile_id)));
+    if selected.and_then(|row| row.credential_status.as_deref()) == Some("unreadable") {
+        return HarnessStatusView {
+            label,
+            model,
+            health: HarnessHealth::NeedsAttention,
+            detail: selected
+                .and_then(|row| row.credential_detail.clone())
+                .unwrap_or_else(|| "The profile credential cannot be decrypted; rewrap the vault for this runtime.".to_owned()),
+        };
+    }
+    // A credential-ready profile is ready even when no local login exists: the
+    // vault is the account, and the machine does not have to be signed in.
+    let credential_ready = selected
+        .map(|row| row.credential_status.as_deref() == Some("ready"))
+        .unwrap_or_else(|| {
+            harness
+                .instances
+                .iter()
+                .any(|row| row.credential_status.as_deref() == Some("ready"))
+        });
     let sign_in: Vec<&str> = harness
         .instances
         .iter()
-        .filter(|instance| instance.usage.needs_sign_in())
+        .filter(|instance| {
+            instance.usage.needs_sign_in()
+                && !(credential_ready && instance.credential_status.as_deref() == Some("ready"))
+        })
         .map(|instance| instance.name.as_str())
         .collect();
     if !sign_in.is_empty() {
@@ -200,6 +226,7 @@ pub fn harness_status(
     let accounts = harness.instances.len();
     let detail = [
         (!version.is_empty()).then_some(version),
+        credential_ready.then(|| "profile credential ready".to_owned()),
         (accounts > 0).then(|| format!("{accounts} account{}", plural(accounts))),
     ]
     .into_iter()
@@ -419,6 +446,37 @@ mod tests {
             ambient.model, None,
             "the default sentinel is not a model name"
         );
+    }
+
+    #[test]
+    fn a_credential_ready_profile_is_healthy_without_a_local_login() {
+        let mut harnesses = harnesses();
+        harnesses[0].instances[0].credential_status = Some("ready".into());
+        harnesses[0].instances[0].usage = crate::api::HarnessUsage {
+            status: "unavailable".into(),
+            detail: Some("No Claude sign-in found — run `claude /login` to enable usage.".into()),
+            ..Default::default()
+        };
+        let status = harness_status(
+            &harnesses,
+            Some("claude"),
+            Some(Some("prof_work")),
+            None,
+        );
+        assert_eq!(status.health, HarnessHealth::Healthy);
+        assert!(status.detail.contains("profile credential ready"));
+
+        harnesses[0].instances[0].profile_id = Some("prof_work".into());
+        harnesses[0].instances[0].credential_status = Some("unreadable".into());
+        harnesses[0].instances[0].credential_detail = Some("Rewrap the vault for this runtime.".into());
+        let attention = harness_status(
+            &harnesses,
+            Some("claude"),
+            Some(Some("prof_work")),
+            None,
+        );
+        assert_eq!(attention.health, HarnessHealth::NeedsAttention);
+        assert_eq!(attention.detail, "Rewrap the vault for this runtime.");
     }
 
     #[test]

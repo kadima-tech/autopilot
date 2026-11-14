@@ -222,7 +222,7 @@ impl EngineeringView {
         ActiveHarness::default()
     }
 
-    pub(super) fn open_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_screens(cx);
         self.usage.update(cx, |usage, cx| usage.open(window, cx));
     }

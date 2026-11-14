@@ -14,11 +14,15 @@ import {
 import type { Db } from "../db";
 import { openMemoryDb } from "../db/testing";
 import {
+  credentialHasCapacity,
+  credentialProbesForRuntime,
+  credentialSummaries,
   getVault,
+  leaseCredentialFor,
   rewrapVault,
   saveCredential,
   saveVault,
-  credentialSummaries,
+  vaultEnvelopeForRuntime,
 } from "./harness-credentials";
 import { importProfile, listProfiles } from "./harness-profiles";
 
@@ -248,4 +252,98 @@ test("importing a Claude keychain file or a Codex auth.json points at the headle
     await rm(dir, { recursive: true, force: true });
     await db.close();
   }
+});
+
+test("an approved runtime receives only the sealed vault key and encrypted credentials", async () => {
+  const db = await openMemoryDb();
+  const key = await seed(db);
+  await seedProfile(db);
+  const vaultKey = await createVaultKey();
+  const recoveryWrap = await wrapVaultKeyForRecovery(vaultKey, await createRecoveryKey());
+  const envelope = await sealVaultKeyForRecipient(vaultKey, key.publicKey);
+  assert.equal(
+    (await saveVault(db, {
+      recoveryWrap,
+      recipients: [{ kind: "runtime", id: "rt_test", fingerprint: key.fingerprint, envelope }],
+    })).ok,
+    true,
+  );
+  const plaintext = "sk-ant-oat01-delivery-secret";
+  const ciphertext = await encryptHarnessCredential(vaultKey, plaintext);
+  assert.equal(
+    (await saveCredential(db, { profileId: "prof_test", kind: "claude_code_oauth_token", ciphertext })).ok,
+    true,
+  );
+
+  assert.deepEqual(await vaultEnvelopeForRuntime(db, "rt_test", key.fingerprint), envelope);
+  assert.equal(await vaultEnvelopeForRuntime(db, "rt_test", "rtfp-0000-0000-0000-0000-0000"), null);
+
+  const probes = await credentialProbesForRuntime(db, "rt_test", key.fingerprint);
+  assert.equal(probes.length, 1);
+  assert.equal(probes[0]?.profileId, "prof_test");
+  assert.equal(probes[0]?.envVar, "CLAUDE_CODE_OAUTH_TOKEN");
+  assert.deepEqual(probes[0]?.ciphertext, ciphertext);
+  assert.equal(JSON.stringify(probes).includes(plaintext), false);
+  assert.equal(JSON.stringify(probes).includes(vaultKey), false);
+
+  const delivered = await leaseCredentialFor(db, "rt_test", "prof_test");
+  assert.equal(delivered.ok, true);
+  if (!delivered.ok) return;
+  assert.equal(delivered.credential?.envVar, "CLAUDE_CODE_OAUTH_TOKEN");
+  assert.deepEqual(delivered.credential?.ciphertext, ciphertext);
+  assert.equal(JSON.stringify(delivered).includes(plaintext), false);
+
+  await db.close();
+});
+
+test("a runtime without a matching wrap is refused a credential lease", async () => {
+  const db = await openMemoryDb();
+  const key = await seed(db);
+  await seedProfile(db);
+  const vaultKey = await createVaultKey();
+  const recoveryWrap = await wrapVaultKeyForRecovery(vaultKey, await createRecoveryKey());
+  assert.equal(
+    (await saveVault(db, {
+      recoveryWrap,
+      recipients: [{ kind: "runtime", id: "rt_test", fingerprint: key.fingerprint, envelope: await sealVaultKeyForRecipient(vaultKey, key.publicKey) }],
+    })).ok,
+    true,
+  );
+  const ciphertext = await encryptHarnessCredential(vaultKey, "sk-ant-oat01-value");
+  assert.equal((await saveCredential(db, { profileId: "prof_test", kind: "claude_code_oauth_token", ciphertext })).ok, true);
+
+  // Another approved runtime has a key but no wrap for this vault.
+  const other = recipient();
+  await db.rows(
+    `insert into runtimes (id, name, token, public_key, fingerprint, approval_state, legacy_unclaimed)
+     values ('rt_other','Other','token2',$1,$2,'approved',false)`,
+    [other.publicKey, other.fingerprint],
+  );
+  const refused = await leaseCredentialFor(db, "rt_other", "prof_test");
+  assert.equal(refused.ok, false);
+  if (!refused.ok) assert.match(refused.error, /not wrapped for runtime rt_other/);
+  assert.deepEqual(await credentialProbesForRuntime(db, "rt_other", other.fingerprint), []);
+  await db.close();
+});
+
+test("one credential has one shared in-flight slot across runtimes", async () => {
+  const db = await openMemoryDb();
+  await seedProfile(db);
+  await db.rows(`insert into credential_vaults (id, recovery_wrap) values ('vault_test','{}'::jsonb)`);
+  await db.rows(
+    `insert into harness_credentials (id, profile_id, harness_id, kind, vault_id, ciphertext)
+     values ('cred_test','prof_test','claude','claude_code_oauth_token','vault_test','{}'::jsonb)`,
+  );
+  await db.rows(`insert into projects (id, name, slug) values ('proj_cred','Cred','cred')`);
+  await db.rows(`insert into workstreams (id, project_id, title, branch) values ('ws1','proj_cred','ws1','ws1')`);
+  await db.rows(`insert into tasks (id, workstream_id, title) values ('task1','ws1','Task')`);
+  await db.rows(
+    `insert into runs (id, task_id, workstream_id, adapter, status, profile_id)
+     values ('r1','task1','ws1','claude','leased','prof_test')`,
+  );
+  assert.equal(await credentialHasCapacity(db, "prof_test", { runId: "r2" }), false, "a leased run holds the window");
+  assert.equal(await credentialHasCapacity(db, "prof_test", { runId: "r1" }), true, "the same run does not block itself");
+  await db.rows(`update runs set status='completed' where id='r1'`);
+  assert.equal(await credentialHasCapacity(db, "prof_test", { runId: "r2" }), true);
+  await db.close();
 });

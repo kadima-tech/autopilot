@@ -4,7 +4,7 @@ import { openshellEnabled } from "../openshell";
 import { applyProfile } from "../profile";
 import { agentToolEnv } from "../tools";
 import { probeSandboxBackend, sandboxFallbackAllowed } from "../sandbox";
-import { extraArgs, failMessage, finalizeRun, harnessBinary, harnessModel, isolatedHome, linkInto, runHarness, setting } from "./shared";
+import { credentialEnv, extraArgs, failMessage, finalizeRun, harnessBinary, harnessModel, isolatedHome, linkInto, runHarness, setting, vaultCredential } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
 /**
@@ -99,29 +99,40 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
 
   // Codex keeps auth in CODEX_HOME, so the per-run home links the real one's
   // credentials through rather than copying them. An imported profile must use
-  // the auth from the directory it snapshotted, not the ambient one.
+  // the auth from the directory it snapshotted, not the ambient one. A profile
+  // with a vault credential instead supplies OPENAI_API_KEY to this one child;
+  // no auth.json is linked, so the machine login cannot take over.
+  const usingVault = vaultCredential(ctx);
   const ambient = process.env.CODEX_HOME || path.join(process.env.HOME ?? "", ".codex");
   const profileSource = ctx.profile?.sourcePath;
   const credentialSource = profileSource && existsSync(profileSource) ? profileSource : ambient;
-  const credentials = ctx.profile
-    ? [{ from: path.join(credentialSource, "auth.json") }]
-    : [
-        { from: path.join(credentialSource, "auth.json") },
-        { from: path.join(credentialSource, "config.toml") },
-      ];
+  const credentials = usingVault
+    ? []
+    : ctx.profile
+      ? [{ from: path.join(credentialSource, "auth.json") }]
+      : [
+          { from: path.join(credentialSource, "auth.json") },
+          { from: path.join(credentialSource, "config.toml") },
+        ];
   const { home } = await isolatedHome(ctx, "codex-home", credentials);
   const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile, ctx.workspaceKind) : {};
   const toolEnv = await agentToolEnv(ctx);
   // A settings-only profile supplies an empty directory; the login still has to
   // come from the machine.
   const codexHome = profileEnv.CODEX_HOME ?? home;
-  const linked = await linkInto(codexHome, credentials);
+  const linked = usingVault ? [] : await linkInto(codexHome, credentials);
   if (linked.length) ctx.emit("run.progress", { message: `Codex credentials linked: ${linked.join(", ")}` });
+  if (usingVault) {
+    ctx.emit("run.progress", {
+      message: `Using the profile credential ${ctx.credential!.envVar}; no local Codex auth.json is read.`,
+    });
+  }
 
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ...profileEnv,
     ...toolEnv,
+    ...credentialEnv(ctx),
     CODEX_HOME: codexHome,
     XDG_CACHE_HOME: process.env.XDG_CACHE_HOME || home,
     NO_COLOR: "1",

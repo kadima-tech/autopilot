@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { applyProfile } from "../profile";
 import { agentToolEnv } from "../tools";
-import { extraArgs, failMessage, finalizeRun, harnessBinary, harnessModel, isolatedHome, linkInto, listSetting, runHarness, setting } from "./shared";
+import { credentialEnv, extraArgs, failMessage, finalizeRun, harnessBinary, harnessModel, isolatedHome, linkInto, listSetting, runHarness, setting, vaultCredential } from "./shared";
 import type { Adapter, AdapterContext } from "./types";
 
 /**
@@ -28,27 +28,36 @@ export const runGrok: Adapter = async (ctx: AdapterContext) => {
   for (const rule of allow) args.push("--allow", rule);
   args.push(...extraArgs(ctx));
 
+  const usingVault = vaultCredential(ctx);
   const ambient = process.env.GROK_HOME || path.join(process.env.HOME ?? "", ".grok");
   // A profile runs as the identity of the directory it was imported from.
   const profileSource = ctx.profile?.sourcePath;
   const credentialSource = profileSource && existsSync(profileSource) ? profileSource : ambient;
-  const credentials = ctx.profile
-    ? [{ from: path.join(credentialSource, "auth.json") }]
-    : [
-        { from: path.join(credentialSource, "auth.json") },
-        { from: path.join(credentialSource, "config.toml") },
-      ];
+  const credentials = usingVault
+    ? []
+    : ctx.profile
+      ? [{ from: path.join(credentialSource, "auth.json") }]
+      : [
+          { from: path.join(credentialSource, "auth.json") },
+          { from: path.join(credentialSource, "config.toml") },
+        ];
   const { home } = await isolatedHome(ctx, "grok-home", credentials);
   const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile, ctx.workspaceKind) : {};
   const toolEnv = await agentToolEnv(ctx);
   const grokHome = profileEnv.GROK_HOME ?? home;
-  const linked = await linkInto(grokHome, credentials);
+  const linked = usingVault ? [] : await linkInto(grokHome, credentials);
   if (linked.length) ctx.emit("run.progress", { message: `Grok credentials linked: ${linked.join(", ")}` });
+  if (usingVault) {
+    ctx.emit("run.progress", {
+      message: `Using the profile credential ${ctx.credential!.envVar}; no local Grok auth.json is read.`,
+    });
+  }
 
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ...profileEnv,
     ...toolEnv,
+    ...credentialEnv(ctx),
     GROK_HOME: grokHome,
     XDG_CACHE_HOME: process.env.XDG_CACHE_HOME || home,
     NO_COLOR: "1",

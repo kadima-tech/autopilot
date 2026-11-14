@@ -7,6 +7,7 @@ function service(hub: {
   cancelRun(runId: string): void;
   installSandbox(runtimeId?: string): Promise<{ ok: boolean; detail: string }>;
   refreshModels(harnessId?: string, runtimeId?: string): Promise<{ ok: boolean; detail: string }>;
+  pushVault(): Promise<void>;
 }) {
   const commands = new CommandService({} as any, {} as any, {} as any, {} as any);
   commands.attachHub(hub);
@@ -33,6 +34,7 @@ test("the command asks the requested runtime and reports its outcome", async () 
       return { ok: true, detail: "OpenShell v0.1.7 is installed and its gateway is reachable." };
     },
     refreshModels: async () => ({ ok: true, detail: "refreshed" }),
+    pushVault: async () => {},
   });
 
   const result = await commands.execute({ type: "sandbox.install", payload: { runtimeId: "rt_remote" } }, "test");
@@ -49,6 +51,7 @@ test("a failed install surfaces the runtime's explanation", async () => {
     cancelRun() {},
     installSandbox: async () => ({ ok: false, detail: "The runtime disconnected while installing OpenShell." }),
     refreshModels: async () => ({ ok: false, detail: "no runtime" }),
+    pushVault: async () => {},
   });
 
   const result = await commands.execute({ type: "sandbox.install", payload: {} }, "test");
