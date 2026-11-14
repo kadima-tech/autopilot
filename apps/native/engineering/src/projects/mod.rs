@@ -34,6 +34,7 @@ use gpui::{
     MouseButton, MouseDownEvent, SharedString, Subscription, Window,
 };
 use new_task::{NewTaskDialog, NewTaskEvent};
+use std::rc::Rc;
 
 /// One write's progress: pending, then the server's refusal or a note.
 #[derive(Debug, Clone, Default)]
@@ -73,6 +74,8 @@ struct HarnessEdit {
 
 pub struct ProjectsScreen {
     client: ApiClient,
+    /// The sidebar's "Project managers" group is expanded.
+    pm_group_open: bool,
     projects: Vec<Project>,
     workstreams: Vec<Workstream>,
     harnesses: Vec<Harness>,
@@ -118,6 +121,7 @@ impl ProjectsScreen {
         let routing_key = cx.new(|cx| TextInput::new("Jev API key", cx).secret());
         let mut screen = Self {
             client,
+            pm_group_open: true,
             projects: Vec::new(),
             workstreams: Vec::new(),
             harnesses: Vec::new(),
@@ -307,6 +311,68 @@ impl ProjectsScreen {
     }
 }
 
+impl ProjectsScreen {
+    /// The Head of Product and one project manager per project. Both open in
+    /// Planning: the Head of Product across all projects, a manager on its
+    /// project's conversation. The open project page's manager is selected.
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let rows = self
+            .projects
+            .iter()
+            .map(|project| crate::shell::sidebar::Row {
+                title: project.name.clone().into(),
+                sub: "Project manager".into(),
+                dot: None,
+            })
+            .collect();
+        let ids: Vec<String> = self.projects.iter().map(|p| p.id.clone()).collect();
+        let owner = cx.entity().downgrade();
+        let toggle = owner.clone();
+        let managers = crate::shell::sidebar::RowGroup {
+            key: "supervisor-project-managers".into(),
+            label: "Project managers".into(),
+            rows: Rc::new(rows),
+            open: self.pm_group_open,
+            first: true,
+            attention: false,
+            selected: self
+                .open
+                .as_ref()
+                .and_then(|open| self.projects.iter().position(|p| &p.id == open)),
+            empty: "No projects yet".into(),
+        }
+        .render(
+            move |open, _, cx| {
+                let _ = toggle.update(cx, |this, cx| {
+                    this.pm_group_open = open;
+                    cx.notify();
+                });
+            },
+            move |ix, _, cx| {
+                if let Some(id) = ids.get(ix) {
+                    let _ = owner.update(cx, |_, cx| {
+                        cx.emit(ScreenEvent::OpenPm {
+                            project: id.clone(),
+                            conversation: None,
+                        })
+                    });
+                }
+            },
+        );
+        let head = div()
+            .p(px(12.))
+            .child(
+                autopilot_ui::Button::new("head-of-product", "Head of Product · All projects")
+                    .full_width()
+                    .on_click(cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
+                        cx.emit(ScreenEvent::OpenSupervisor)
+                    })),
+            )
+            .into_any_element();
+        screen::list_column(head, vec![managers]).into_any_element()
+    }
+}
+
 impl Render for ProjectsScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.open.is_none() || self.tab != DetailTab::Integrations {
@@ -343,14 +409,23 @@ impl Render for ProjectsScreen {
             .flex_col()
             .child(
                 div()
-                    .id("projects-screen")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .min_w_0()
                     .flex()
-                    .flex_col()
-                    .bg(color(theme().base.bg))
-                    .child(div().flex_none().child(page)),
+                    .child(self.render_sidebar(cx))
+                    .child(
+                        div()
+                            .id("projects-screen")
+                            .flex_1()
+                            .min_h_0()
+                            .min_w_0()
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .bg(color(theme().base.bg))
+                            .child(div().flex_none().child(page)),
+                    ),
             )
             .children(self.dialog.as_ref().map(|(dialog, _)| dialog.clone()))
             .children(self.import.as_ref().map(|(dialog, _)| dialog.clone()))

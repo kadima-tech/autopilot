@@ -320,6 +320,10 @@ impl EngineeringView {
                     planning.update(cx, |screen, cx| screen.show_pm(conversation.clone(), cx));
                 }
             }
+            ScreenEvent::OpenSupervisor => {
+                self.set_scope(ProjectScope::All, cx);
+                self.navigate(Screen::Planning, cx);
+            }
             ScreenEvent::OpenBoard(id) => {
                 self.set_scope(ProjectScope::Project(id.clone()), cx);
                 self.navigate(Screen::Planning, cx);
