@@ -2,8 +2,10 @@
 //! composer, sends, stop and decisions over `/api/planning/conversations`.
 
 use autopilot_chat::{ChatBackend, Extras, Outcome, SendRequest};
-use autopilot_shared::api::{ApiClient, ApiResult};
-use autopilot_shared::chat::{ChatRef, ChatView as ChatPage, ComposerSpec};
+use autopilot_shared::api::{run_command, ApiClient, ApiResult};
+use autopilot_shared::chat::{
+    revoke_payload, save_payload, ChatRef, ChatView as ChatPage, ComposerSpec, ConfigurationScope,
+};
 use autopilot_shared::planning::{
     message_body, open_decisions, PlanningConversation, PlanningTarget,
 };
@@ -84,6 +86,32 @@ impl ChatBackend for PlanningBackend {
             _ => return Err("This item can no longer be decided here.".to_owned()),
         };
         result.map(|_| None).map_err(|error| error.message())
+    }
+
+    fn save_config(
+        &self,
+        client: &ApiClient,
+        request_id: &str,
+        value: &str,
+        scope: ConfigurationScope,
+    ) -> Outcome {
+        run_command(
+            client,
+            "config.value.save",
+            save_payload(request_id, value, scope),
+            "Could not store the value.",
+        )
+        .map(|_| None)
+    }
+
+    fn revoke_config(&self, client: &ApiClient, request_id: &str) -> Outcome {
+        run_command(
+            client,
+            "config.value.revoke",
+            revoke_payload(request_id),
+            "Could not revoke the value.",
+        )
+        .map(|_| None)
     }
 
     fn changed(&self, message: &StreamMessage) -> bool {

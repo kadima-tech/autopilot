@@ -10,6 +10,7 @@
 //! - [`workstream`]: the workstream projection, a port of
 //!   `chatEntriesFromWorkstreamEvents`, and the workstream [`ComposerSpec`].
 
+pub mod config;
 pub mod project;
 pub mod workstream;
 
@@ -18,6 +19,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 use std::fmt;
 
+pub use config::{
+    revoke_payload, save_payload, ConfigurationRequestView, ConfigurationScope,
+    CONFIGURATION_MASK, MAX_CONFIGURATION_VALUE,
+};
 pub use project::{latest_thinking_line, ChatEventRow};
 pub use workstream::{workstream_composer, workstream_entries};
 
@@ -59,6 +64,7 @@ pub enum WidgetKind {
     PlanningRefinement,
     PlanningBreakout,
     PlanningFocus,
+    ConfigRequest,
     PlanningMemory,
     PmReport,
     DesignBrief,
@@ -71,7 +77,7 @@ pub enum WidgetKind {
 }
 
 impl WidgetKind {
-    const KNOWN: [WidgetKind; 22] = [
+    const KNOWN: [WidgetKind; 23] = [
         WidgetKind::Approval,
         WidgetKind::RunStatus,
         WidgetKind::RunProgress,
@@ -86,6 +92,7 @@ impl WidgetKind {
         WidgetKind::PlanningRefinement,
         WidgetKind::PlanningBreakout,
         WidgetKind::PlanningFocus,
+        WidgetKind::ConfigRequest,
         WidgetKind::PlanningMemory,
         WidgetKind::PmReport,
         WidgetKind::DesignBrief,
@@ -112,6 +119,7 @@ impl WidgetKind {
             WidgetKind::PlanningRefinement => "planning.refinement",
             WidgetKind::PlanningBreakout => "planning.breakout",
             WidgetKind::PlanningFocus => "planning.focus",
+            WidgetKind::ConfigRequest => "config.request",
             WidgetKind::PlanningMemory => "planning.memory",
             WidgetKind::PmReport => "pm.report",
             WidgetKind::DesignBrief => "design.brief",

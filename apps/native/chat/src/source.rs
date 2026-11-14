@@ -9,7 +9,9 @@
 use crate::keymap::SendMode;
 use crate::write::Outcome;
 use autopilot_shared::attachments::Attachment;
-use autopilot_shared::chat::{ChatEntry, ChatSpec, ChatTurnState, ComposerSpec};
+use autopilot_shared::chat::{
+    ChatEntry, ChatSpec, ChatTurnState, ComposerSpec, ConfigurationScope,
+};
 use autopilot_shared::harness::{InstanceChoice, PickerView};
 use gpui::{App, Context, Task};
 use std::collections::HashSet;
@@ -113,6 +115,24 @@ pub trait ChatSource: Sized + 'static {
     /// Resolve `target` (an approval, a failed run…) with `decision`, one of
     /// the decisions its widget offers (`approve`, `deny`, `retry`…).
     fn decide(&mut self, target: &str, decision: &str, cx: &mut Context<Self>) -> Task<Outcome>;
+
+    /// Store a value entered in the protected reply. The surface's backend
+    /// sends it straight to the control plane; the value is never put in the
+    /// transcript or the model context.
+    fn save_config(
+        &mut self,
+        _request_id: &str,
+        _value: String,
+        _scope: ConfigurationScope,
+        _cx: &mut Context<Self>,
+    ) -> Task<Outcome> {
+        Task::ready(Err("This chat cannot store configuration.".to_owned()))
+    }
+
+    /// Delete a stored value and let the transcript report the missing state.
+    fn revoke_config(&mut self, _request_id: &str, _cx: &mut Context<Self>) -> Task<Outcome> {
+        Task::ready(Err("This chat cannot revoke configuration.".to_owned()))
+    }
 
     fn load_older(&mut self, cx: &mut Context<Self>);
 }

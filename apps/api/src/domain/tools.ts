@@ -41,6 +41,7 @@ export const TOOL_HANDLERS: Record<string, string> = {
   "planning.plan": "planning.plan",
   "planning.refine": "planning.refine",
   "planning.note": "planning.note",
+  "planning.config": "planning.config",
   "memory.propose": "memory.propose",
 };
 
@@ -145,6 +146,23 @@ const BUILTIN_TOOLS: BuildinTool[] = [
     roles: ["pm", "breakout"],
   },
   {
+    key: "planning.config",
+    name: "Request configuration",
+    description:
+      "Ask the user for one named credential or configuration value in the conversation. The value is entered in a protected reply, written to the existing credential store and never returned to the agent.",
+    permission: "planning:write",
+    parameters: [
+      param("requestKey", "string", "Stable storage key for this value.", true),
+      param("name", "string", "What the value is called.", true),
+      param("purpose", "string", "What the value is for and what it unblocks."),
+      param("destination", "string", "Where the platform will use it."),
+      param("scope", "string", "project, or account when the user deliberately shares it."),
+      param("secret", "boolean", "Mask the input. True for keys and tokens."),
+      param("required", "boolean", "True when work is blocked until it is set."),
+    ],
+    roles: ["pm"],
+  },
+  {
     key: "memory.propose",
     name: "Propose project learning",
     description:
@@ -159,7 +177,7 @@ const BUILTIN_TOOLS: BuildinTool[] = [
   },
 ];
 
-const SEED_VERSION = 2;
+const SEED_VERSION = 3;
 const SEED_KEY = "toolCatalogSeedVersion";
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -727,7 +745,8 @@ export async function toolSecretRefs(db: Db, projectId: string | null): Promise<
   }));
   if (!projectId) return refs;
   const rows = await db.rows<Row>(
-    `select provider, name, config from project_integrations where project_id = $1 order by created_at asc`,
+    `select provider, name, config from project_integrations
+      where project_id = $1 and provider not in ('jev','config') order by created_at asc`,
     [projectId],
   );
   for (const row of rows) {

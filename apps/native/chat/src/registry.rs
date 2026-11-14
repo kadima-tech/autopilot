@@ -8,7 +8,7 @@
 
 use crate::clock::ActivityClock;
 use crate::write::WriteState;
-use autopilot_shared::chat::{ChatEntry, ChatEntryKind, ChatRole};
+use autopilot_shared::chat::{ChatEntry, ChatEntryKind, ChatRole, ConfigurationRequestView};
 use autopilot_shared::images::AttachmentRef;
 use autopilot_ui::markdown::LinkHandler;
 use gpui::{AnyElement, App, Entity, Window};
@@ -55,7 +55,12 @@ pub struct ChatActions {
     pub answer: KeyAction,
     /// Open the image viewer on a gallery at an index.
     pub open_images: OpenImages,
+    /// Open the protected reply for one configuration request. Only an
+    /// explicit click takes this path; a new request never changes the input.
+    pub begin_config: BeginConfig,
 }
+
+pub type BeginConfig = Rc<dyn Fn(ConfigurationRequestView, &mut Window, &mut App)>;
 
 /// Everything a widget needs to render one entry.
 pub struct WidgetCx<'a> {

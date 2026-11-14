@@ -9,14 +9,18 @@ use crate::source::ChatSource;
 use crate::timeline;
 use crate::write::{decide_key, Outcome, WriteState};
 use autopilot_shared::attachments::Attachment;
-use autopilot_shared::chat::ChatEntry;
+use autopilot_shared::chat::{
+    ChatEntry, ConfigurationRequestView, ConfigurationScope,
+};
 use autopilot_shared::images::AttachmentRef;
 use autopilot_ui::attachments::{clipboard_images, picker_options, read_files, DraftImages};
 use autopilot_ui::markdown::LinkHandler;
-use autopilot_ui::{EmptyNote, ImageViewer, InputEvent, TextInput};
+use autopilot_ui::prelude::*;
+use autopilot_ui::theme::{color, text, theme};
+use autopilot_ui::{Button, EmptyNote, ImageViewer, InputEvent, Segmented, TextInput};
 use gpui::{
-    div, prelude::*, px, App, Context, Entity, FocusHandle, Focusable, ScrollHandle, SharedString,
-    Task, WeakEntity, Window,
+    div, prelude::*, px, AnyElement, App, Context, Entity, FocusHandle, Focusable, ScrollHandle,
+    SharedString, Task, WeakEntity, Window,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -68,6 +72,21 @@ pub struct ChatView<S: ChatSource> {
     /// The composer's controls share these stable focus handles so Tab keeps
     /// working across renders.
     composer_focus: ComposerFocus,
+    /// The configuration request whose protected reply is open. Entry only
+    /// starts from an explicit click, never from a new incoming request.
+    config: Option<ConfigurationRequestView>,
+    config_secret: Entity<TextInput>,
+    config_plain: Entity<TextInput>,
+    config_scope: ConfigurationScope,
+}
+
+/// The write key for storing a value; one protected reply at a time.
+fn save_config_key(request_id: &str) -> String {
+    format!("config-save:{request_id}")
+}
+
+fn revoke_config_key(request_id: &str) -> String {
+    format!("config-revoke:{request_id}")
 }
 
 impl<S: ChatSource> ChatView<S> {
@@ -84,6 +103,21 @@ impl<S: ChatSource> ChatView<S> {
                 .tab_index(0)
         });
         let composer_focus = ComposerFocus::new(cx);
+        let config_secret = cx.new(|cx| TextInput::new("Value", cx).secret().tab_index(0));
+        let config_plain = cx.new(|cx| TextInput::new("Value", cx).tab_index(0));
+        for field in [&config_secret, &config_plain] {
+            cx.subscribe(field, |this, _, event: &InputEvent, cx| match event {
+                InputEvent::Submit { .. } => this.config_submit(cx),
+            })
+            .detach();
+            cx.observe(field, |this, _, cx| {
+                if this.config.is_some() && this.write.error().is_some() {
+                    this.write.clear_error();
+                }
+                cx.notify();
+            })
+            .detach();
+        }
         cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
             InputEvent::Submit { now } => this.submit(*now, cx),
         })
@@ -119,6 +153,10 @@ impl<S: ChatSource> ChatView<S> {
             focus_viewer: false,
             return_focus: None,
             composer_focus,
+            config: None,
+            config_secret,
+            config_plain,
+            config_scope: ConfigurationScope::Project,
         };
         view.source_changed(cx);
         view
@@ -212,6 +250,266 @@ impl<S: ChatSource> ChatView<S> {
     fn has_content(&self, cx: &App) -> bool {
         let spec = self.source.read(cx).composer();
         has_content(self.input.read(cx).text(), spec, self.images.items().len())
+    }
+
+    /// Open the protected reply for `request`, starting at the scope the
+    /// agent asked for. Only an explicit click reaches this.
+    fn begin_config(
+        &mut self,
+        request: ConfigurationRequestView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let secret = request.secret;
+        self.config_scope = request.default_scope();
+        self.config = Some(request);
+        for field in [&self.config_secret, &self.config_plain] {
+            field.update(cx, |field, cx| field.clear(cx));
+        }
+        self.write.clear_error();
+        let handle = if secret {
+            self.config_secret.read(cx).focus_handle(cx)
+        } else {
+            self.config_plain.read(cx).focus_handle(cx)
+        };
+        window.focus(&handle);
+        cx.notify();
+    }
+
+    fn config_field(&self) -> &Entity<TextInput> {
+        if self.config.as_ref().is_some_and(|request| !request.secret) {
+            &self.config_plain
+        } else {
+            &self.config_secret
+        }
+    }
+
+    fn close_config(&mut self, cx: &mut Context<Self>) {
+        self.config = None;
+        for field in [&self.config_secret, &self.config_plain] {
+            field.update(cx, |field, cx| field.clear(cx));
+        }
+        self.write.clear_error();
+        cx.notify();
+    }
+
+    fn cancel_config(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_config(cx);
+        self.focus_composer(window, cx);
+    }
+
+    /// Submit the masked field. The value exists only in this local string and
+    /// the request body; it is never put on the transcript.
+    fn config_submit(&mut self, cx: &mut Context<Self>) {
+        let Some(request) = self.config.clone() else {
+            return;
+        };
+        if self.write.busy() {
+            return;
+        }
+        let value = self.config_field().read(cx).text().to_owned();
+        if let Some(error) = request.validate(&value) {
+            self.write.refuse(error);
+            cx.notify();
+            return;
+        }
+        let scope = self.config_scope;
+        let task = self
+            .source
+            .update(cx, |source, cx| source.save_config(&request.id, value, scope, cx));
+        self.run(
+            save_config_key(&request.id),
+            task,
+            |this, cx| this.close_config(cx),
+            cx,
+        );
+    }
+
+    fn config_revoke(&mut self, cx: &mut Context<Self>) {
+        let Some(request) = self.config.clone() else {
+            return;
+        };
+        if self.write.busy() {
+            return;
+        }
+        let task = self
+            .source
+            .update(cx, |source, cx| source.revoke_config(&request.id, cx));
+        self.run(
+            revoke_config_key(&request.id),
+            task,
+            |this, cx| this.close_config(cx),
+            cx,
+        );
+    }
+
+    /// The protected reply, in the conversation input area: destination and
+    /// scope first, a masked field, then Save / Replace / Revoke / Cancel.
+    fn render_config(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(request) = self.config.clone() else {
+            return div().into_any_element();
+        };
+        let base = theme().base;
+        let field = self.config_field().clone();
+        let focused = field.read(cx).focus_handle(cx).is_focused(window);
+        let value = field.read(cx).text().to_owned();
+        let saving = self.write.is_pending(&save_config_key(&request.id));
+        let revoking = self.write.is_pending(&revoke_config_key(&request.id));
+        let busy = self.write.busy();
+        let error = self.write.error().map(str::to_owned);
+        let can_save = !value.trim().is_empty() && !busy;
+        let scope = self.config_scope;
+
+        let entity = cx.entity().downgrade();
+        let (save_to, cancel_to, revoke_to, scope_to) = (
+            entity.clone(),
+            entity.clone(),
+            entity.clone(),
+            entity,
+        );
+        let on_save = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+            let _ = save_to.update(cx, |this, cx| this.config_submit(cx));
+        };
+        let on_cancel = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+            let _ = cancel_to.update(cx, |this, cx| this.cancel_config(window, cx));
+        };
+        let on_revoke = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+            let _ = revoke_to.update(cx, |this, cx| this.config_revoke(cx));
+        };
+        let on_scope = move |ix: &usize, _: &mut Window, cx: &mut App| {
+            let picked = if *ix == 1 {
+                ConfigurationScope::Account
+            } else {
+                ConfigurationScope::Project
+            };
+            let _ = scope_to.update(cx, |this, cx| {
+                this.config_scope = picked;
+                cx.notify();
+            });
+        };
+
+        let scope_control = Segmented::new("config-scope")
+            .items(ConfigurationScope::ALL.iter().map(|scope| scope.label().to_owned()))
+            .selected(match scope {
+                ConfigurationScope::Project => 0,
+                ConfigurationScope::Account => 1,
+            })
+            .on_select(on_scope);
+
+        let title = if request.is_set() {
+            format!("Replace {}", request.name)
+        } else {
+            format!("Set {}", request.name)
+        };
+        let save_label = if request.is_set() { "Replace" } else { "Save value" };
+
+        div()
+            .id("chat-config")
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .px(px(16.))
+            .py(px(10.))
+            .border_t_1()
+            .border_color(color(base.line))
+            .bg(color(base.panel))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(text::body())
+                            .text_color(color(base.text))
+                            .child(title),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .text_size(text::small())
+                            .text_color(color(base.faint))
+                            .child("Protected reply"),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(text::small())
+                    .text_color(color(base.dim))
+                    .child(format!(
+                        "Destination: {} — the value is not added to the chat, model context or logs.",
+                        request.destination_line()
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(text::small())
+                            .text_color(color(base.faint))
+                            .child("Scope"),
+                    )
+                    .child(scope_control)
+                    .child(
+                        div()
+                            .text_size(text::small())
+                            .text_color(color(base.faint))
+                            .child(request.submit_line(scope)),
+                    ),
+            )
+            .child(
+                div()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(color(if focused { base.accent } else { base.line }))
+                    .bg(color(base.panel_2))
+                    .px(px(8.))
+                    .py(px(6.))
+                    .child(field),
+            )
+            .when_some(error, |el, error| {
+                el.child(
+                    div()
+                        .text_size(text::small())
+                        .text_color(color(base.red))
+                        .child(error),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .when(request.is_set(), |el| {
+                        el.child(
+                            Button::new("config-revoke", "Revoke")
+                                .danger()
+                                .pending(revoking)
+                                .pending_label("Revoking…")
+                                .disabled(busy && !revoking)
+                                .on_click(on_revoke),
+                        )
+                    })
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("config-cancel", "Cancel")
+                            .disabled(busy)
+                            .on_click(on_cancel),
+                    )
+                    .child(
+                        Button::new("config-save", save_label)
+                            .primary()
+                            .pending(saving)
+                            .pending_label("Saving…")
+                            .disabled(!can_save && !saving)
+                            .on_click(on_save),
+                    ),
+            )
+            .into_any_element()
     }
 
     fn submit(&mut self, now: bool, cx: &mut Context<Self>) {
@@ -445,8 +743,13 @@ impl<S: ChatSource> ChatView<S> {
 
     fn actions(&self, cx: &mut Context<Self>) -> ChatActions {
         let entity = cx.entity().downgrade();
-        let (decide, toggle, answer, open) =
-            (entity.clone(), entity.clone(), entity.clone(), entity);
+        let (decide, toggle, answer, open, config) = (
+            entity.clone(),
+            entity.clone(),
+            entity.clone(),
+            entity.clone(),
+            entity,
+        );
         ChatActions {
             open_images: Rc::new(move |images, index, _, cx| {
                 let _ = open.update(cx, |this, cx| this.open_images(images, index, cx));
@@ -464,6 +767,9 @@ impl<S: ChatSource> ChatView<S> {
             }),
             answer: Rc::new(move |question, window, cx| {
                 let _ = answer.update(cx, |this, cx| this.answer(question.to_owned(), window, cx));
+            }),
+            begin_config: Rc::new(move |request, window, cx| {
+                let _ = config.update(cx, |this, cx| this.begin_config(request, window, cx));
             }),
         }
     }
@@ -533,13 +839,19 @@ impl<S: ChatSource> Render for ChatView<S> {
             move |model, _, cx| model_picker.update(cx, |source, cx| source.pick_model(model, cx)),
         );
         let viewer = self.render_viewer(window, cx);
+        let config_open = self.config.is_some();
         let (keep, empty) = match &self.transcript {
             Transcript::Hidden => {
+                let bottom = if config_open {
+                    self.render_config(window, cx)
+                } else {
+                    composer.into_any_element()
+                };
                 return div()
                     .flex_none()
                     .flex()
                     .flex_col()
-                    .child(composer)
+                    .child(bottom)
                     .children(viewer)
             }
             Transcript::Full => (None, SharedString::default()),
@@ -583,6 +895,11 @@ impl<S: ChatSource> Render for ChatView<S> {
             .iter()
             .map(|entry| pinned_ctx.render(entry, window, cx))
             .collect();
+        let bottom = if config_open {
+            self.render_config(window, cx)
+        } else {
+            composer.into_any_element()
+        };
 
         div()
             .flex_1()
@@ -602,7 +919,7 @@ impl<S: ChatSource> Render for ChatView<S> {
                         .children(pinned),
                 )
             })
-            .child(composer)
+            .child(bottom)
             .children(viewer)
     }
 }

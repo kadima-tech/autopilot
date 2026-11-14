@@ -393,3 +393,44 @@ test("a design review with a stored stream places the record entries among the a
     ["activity:exec_1:1", "event-3"],
   );
 });
+
+test("a configuration request shows masked presence and folds later writes", () => {
+  const request = {
+    id: "cfg_1",
+    projectId: "proj_1",
+    conversationId: "conv_1",
+    key: "jev-api-key",
+    name: "Jev API key",
+    purpose: "Automatic model routing needs it.",
+    destination: "Jev model routing",
+    secret: true,
+    required: true,
+    requestedScope: "project",
+    status: "pending",
+    valueScope: null,
+    setBy: null,
+    setAt: null,
+    createdAt: at(1),
+    updatedAt: at(1),
+  };
+  const events = [
+    planningEvent(1, "config.requested", { request }, 1),
+    planningEvent(2, "config.updated", { requestId: "cfg_1", status: "set", scope: "project", setBy: "local-user", setAt: at(2) }, 2),
+  ];
+  const entries = chatEntriesFromPlanning(events, {
+    actions: [],
+    refinements: [],
+    breakout: null,
+    breakouts: [],
+  });
+  assert.equal(entries.length, 1, "the update folds into the request card");
+  const widget = entries[0]!.widget!;
+  assert.equal(widget.type, "config.request");
+  const data = widget.data as { request: Record<string, unknown> };
+  assert.equal(data.request.status, "set");
+  assert.equal(data.request.valueScope, "project");
+  assert.equal(data.request.setBy, "local-user");
+  // Only presence metadata is projected; no event ever carries a value.
+  assert.equal("value" in data.request, false);
+  assert.equal(JSON.stringify(entries).includes("super-secret"), false);
+});

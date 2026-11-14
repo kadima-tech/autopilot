@@ -5,6 +5,7 @@ import type { NoteRefinementSession, PlanningAction, PlanningBreakout, PlanningD
 import type { DesignConversationEntry, DesignReviewView, DesignVersionView, DesignVisualOption } from "./design-review";
 import { DESIGN_GATES, DESIGN_STAGE_LABELS } from "./design-review";
 import type { PromptPartId } from "./prompt-parts";
+import type { ConfigurationRequestView } from "./configuration";
 import { PM_REPORT_EVENT } from "./pm-reports";
 
 /*
@@ -32,6 +33,7 @@ export type ToolGrantId =
   | "planning.plan"
   | "planning.refine"
   | "planning.note"
+  | "planning.config"
   | "memory.propose";
 
 export type { PromptPartId };
@@ -52,6 +54,7 @@ export type WidgetKind =
   | "planning.refinement"
   | "planning.breakout"
   | "planning.focus"
+  | "config.request"
   | "pm.report"
   | "design.brief"
   | "design.stage"
@@ -574,6 +577,8 @@ export const PLANNING_TRANSCRIPT_TYPES: ReadonlySet<string> = new Set([
   "action.proposed",
   "action.result",
   "panel.focus",
+  "config.requested",
+  "config.updated",
   "refinement.started",
   "memory.created",
   "memory.corrected",
@@ -601,6 +606,44 @@ interface PlanningState {
   started: Set<string>;
   proposed: Set<string>;
   superseded: Set<number>;
+  /** The latest known state of each configuration request, by id. */
+  configurations: Map<string, ConfigurationRequestView>;
+}
+
+/**
+ * Fold `config.requested` and later `config.updated` rows into one state per
+ * request. Only presence metadata is ever stored in these events.
+ */
+function configurationStates(rows: ChatEventRow[]): Map<string, ConfigurationRequestView> {
+  const states = new Map<string, ConfigurationRequestView>();
+  for (const row of rows) {
+    if (row.type === "config.requested") {
+      const request = (row.payload as { request?: unknown }).request;
+      if (request && typeof request === "object" && !Array.isArray(request)) {
+        const view = request as ConfigurationRequestView;
+        states.set(view.id, { ...view });
+      }
+    }
+  }
+  for (const row of rows) {
+    if (row.type !== "config.updated") continue;
+    const payload = row.payload as Record<string, unknown>;
+    const id = str(payload.requestId);
+    const existing = states.get(id);
+    if (!existing) continue;
+    const status = payload.status;
+    states.set(id, {
+      ...existing,
+      status: status === "pending" || status === "set" || status === "revoked" ? status : existing.status,
+      valueScope:
+        payload.scope === "project" || payload.scope === "account"
+          ? payload.scope
+          : null,
+      setBy: payload.setBy == null ? null : str(payload.setBy),
+      setAt: payload.setAt == null ? null : str(payload.setAt),
+    });
+  }
+  return states;
 }
 
 /**
@@ -624,7 +667,7 @@ function isLiveAction(action: PlanningAction): boolean {
   return action.status === "pending" || action.status === "applying";
 }
 
-function planningEntries(row: ChatEventRow, { context, superseded }: PlanningState): ChatEntry[] {
+function planningEntries(row: ChatEventRow, { context, superseded, configurations }: PlanningState): ChatEntry[] {
   const p = row.payload;
   switch (row.type) {
     case "user.message":
@@ -633,6 +676,16 @@ function planningEntries(row: ChatEventRow, { context, superseded }: PlanningSta
       return superseded.has(row.seq) ? [] : [textEntry(row, "agent", str(p.text))];
     case "panel.focus":
       return [widgetEntry(row, "agent", "planning.focus", { focus: p })];
+    case "config.requested": {
+      const request = configurations.get(str((p as { request?: { id?: unknown } }).request?.id));
+      // One card per request, kept at the point it was asked for while later
+      // updates fold into it.
+      return request
+        ? [widgetEntry(row, "agent", "config.request", { request }, `config-${request.id}`)]
+        : [];
+    }
+    case "config.updated":
+      return [];
     case "memory.created":
     case "memory.corrected":
       return [widgetEntry(row, "system", "planning.memory", {
@@ -696,6 +749,7 @@ export function planningProjection(context: PlanningProjectionContext): ChatProj
       started: new Set(rows.filter((row) => row.type === "refinement.started").map((row) => str(row.payload.sessionId))),
       proposed: new Set(rows.filter((row) => row.type === "action.proposed").map((row) => str(row.payload.actionId))),
       superseded: supersededAgentMessages(rows),
+      configurations: configurationStates(rows),
     }),
     entries: planningEntries,
     anchored: ({ started }) =>

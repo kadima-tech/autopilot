@@ -25,7 +25,7 @@ test("a conflict-fix run adds its rules right after the worktree rules", () => {
 test("a breakout is not granted plan or refine; the PM is", () => {
   const tools = { openChangeUrl: null, imageUrl: "", planningUrl: "http://api/planning/tools" };
   const ids = (surface: "planning" | "breakout") => leaseChat(surface, { tools }).toolGrants.map((grant) => grant.id);
-  assert.deepEqual(ids("planning"), ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note"]);
+  assert.deepEqual(ids("planning"), ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config"]);
   assert.deepEqual(ids("breakout"), ["planning.context", "planning.focus", "planning.action", "planning.note"]);
   assert.equal(leaseChat("planning", { tools }).contextFile?.file, "project-context.txt");
 });

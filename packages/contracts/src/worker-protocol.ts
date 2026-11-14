@@ -98,6 +98,7 @@ const TOOL_URL: Record<ToolGrantId, keyof LeaseToolUrls> = {
   "planning.plan": "planningUrl",
   "planning.refine": "planningUrl",
   "planning.note": "planningUrl",
+  "planning.config": "planningUrl",
   "memory.propose": "memoryUrl",
 };
 
@@ -112,7 +113,7 @@ const SURFACE_LEASES: Record<ChatSurface, Omit<LeaseChat, "toolGrants" | "prompt
   planning: {
     surface: "planning",
     promptParts: ["role.pm", "tool.planning.pm"],
-    tools: ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note"],
+    tools: ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config"],
     workspace: "scratch",
     contextFile: { file: "project-context.txt", objective: PLANNING_CONTEXT_OBJECTIVE },
     activity: "intent-only",

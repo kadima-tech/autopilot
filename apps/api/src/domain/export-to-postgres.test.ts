@@ -63,6 +63,7 @@ insert into worktrees (id, workstream_id, run_id, path, branch, base_ref) values
   ('wt_1', 'ws_1', 'run_1', '${FROM}/worktrees/ws_1/home', 'agent/build-it', 'origin/main');
 insert into command_log (idempotency_key, command, response) values ('cmd_1', 'workstream.create', '{"ok": true}');
 insert into app_settings (key, value) values ('theme', '"dark"');
+insert into tool_approval_rules (project_id, rule, created_by) values ('proj_1', 'npm test', 'local-user');
 insert into mcp_clients (id, name, token_hash, token_prefix) values ('mcp_1', 'cli', 'hash', 'ap_');
 insert into mcp_grants (id, client_id, project_id) values ('grant_1', 'mcp_1', 'proj_1');
 insert into mcp_calls (id, client_id, client_name, tool, outcome) values ('call_1', 'mcp_1', 'cli', 'list_tasks', 'ok');
@@ -72,10 +73,15 @@ insert into planning_conversations (id, project_id, title, kind) values
   ('pconv_2', 'proj_1', 'Breakout', 'breakout');
 insert into planning_actions (id, conversation_id, turn_id, request_key, action, reason) values
   ('pact_1', 'pconv_1', 'pturn_1', 'req_1', '{"type": "create_task"}', 'asked');
+insert into configuration_requests (id, project_id, conversation_id, turn_id, request_key, name, purpose, destination, secret, required, requested_scope, status, value_scope, set_by, set_at) values
+  ('cfg_1', 'proj_1', 'pconv_1', 'pturn_1', 'jev-api-key', 'Jev API key', 'Routing', 'Jev model routing', true, true, 'project', 'set', 'project', 'local-user', now());
 insert into planning_breakouts (id, project_id, parent_conversation_id, conversation_id, title, problem) values
   ('brk_1', 'proj_1', 'pconv_1', 'pconv_2', 'Focus', 'A problem');
 insert into note_refinement_sessions (id, project_id, conversation_id) values ('nrs_1', 'proj_1', 'pconv_1');
 insert into note_refinement_items (id, session_id, note_id) values ('nri_1', 'nrs_1', 'note_1');
+insert into pm_reports (dedupe_key, project_id, conversation_id, workstream_id, source_seq, kind, disposition) values
+  ('pmr_1', 'proj_1', 'pconv_1', 'ws_1', 1, 'run_completed', 'noted');
+insert into pm_report_cursor (id, seq) values ('default', 1);
 insert into design_reviews (id, project_id, title, brief, mode) values ('dreview_1', 'proj_1', 'Look', 'Make it nice', 'full');
 insert into design_versions (id, review_id, stage, version, artifact, mode, harness, harness_reason) values
   ('dver_1', 'dreview_1', 'spec', 1, '{"html": "<p>hi</p>"}', 'full', 'claude', 'default');

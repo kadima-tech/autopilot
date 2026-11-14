@@ -176,7 +176,7 @@ test("a breakout's planning grants refuse plan and refine but serve the rest", a
     { url: "/planning", authorization: "Bearer run-token", body: { tool: "note", input: { operation: "create", notes: [] } } },
   ]);
   const unknown = await call("planning", "delete");
-  assert.match(unknown.stderr, /planning supports context, focus, action, plan, refine and note/);
+  assert.match(unknown.stderr, /planning supports context, focus, action, plan, refine, note and config/);
 });
 
 test("the shim environment exposes only granted URLs", async (t) => {

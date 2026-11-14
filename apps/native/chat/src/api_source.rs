@@ -11,7 +11,9 @@ use crate::source::{ChatSource, ChatViewModel, HarnessChoice};
 use crate::write::Outcome;
 use autopilot_shared::api::{idempotency_key, ApiClient, ApiResult};
 use autopilot_shared::attachments::Attachment;
-use autopilot_shared::chat::{ChatEntry, ChatRef, ChatTurnState, ChatView, ComposerSpec};
+use autopilot_shared::chat::{
+    ChatEntry, ChatRef, ChatTurnState, ChatView, ComposerSpec, ConfigurationScope,
+};
 use autopilot_shared::harness::{HarnessSelection, InstanceChoice, PickerSpec, RequestFields};
 use autopilot_shared::stream::StreamMessage;
 use autopilot_ui::harness_picker;
@@ -80,6 +82,22 @@ pub trait ChatBackend: Send + Sync + 'static {
     }
 
     fn decide(&self, client: &ApiClient, target: &str, decision: &str) -> Outcome;
+
+    /// Write a value from the protected reply. A surface that has no
+    /// credential store leaves the default refusal.
+    fn save_config(
+        &self,
+        _client: &ApiClient,
+        _request_id: &str,
+        _value: &str,
+        _scope: ConfigurationScope,
+    ) -> Outcome {
+        Err("This chat cannot store configuration.".to_owned())
+    }
+
+    fn revoke_config(&self, _client: &ApiClient, _request_id: &str) -> Outcome {
+        Err("This chat cannot revoke configuration.".to_owned())
+    }
 
     /// Whether `message` means this chat changed.
     fn changed(&self, message: &StreamMessage) -> bool;
@@ -478,6 +496,30 @@ impl ChatSource for ApiChatSource {
         self.composer
             .stop
             .then(|| self.write(cx, |backend, client| backend.stop(client), |_| {}))
+    }
+
+    fn save_config(
+        &mut self,
+        request_id: &str,
+        value: String,
+        scope: ConfigurationScope,
+        cx: &mut Context<Self>,
+    ) -> Task<Outcome> {
+        let request_id = request_id.to_owned();
+        self.write(
+            cx,
+            move |backend, client| backend.save_config(client, &request_id, &value, scope),
+            |_| {},
+        )
+    }
+
+    fn revoke_config(&mut self, request_id: &str, cx: &mut Context<Self>) -> Task<Outcome> {
+        let request_id = request_id.to_owned();
+        self.write(
+            cx,
+            move |backend, client| backend.revoke_config(client, &request_id),
+            |_| {},
+        )
     }
 
     fn decide(&mut self, target: &str, decision: &str, cx: &mut Context<Self>) -> Task<Outcome> {

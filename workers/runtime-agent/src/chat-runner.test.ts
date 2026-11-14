@@ -81,7 +81,7 @@ test("a scratch lease gets its directory, its context file and a prompt from its
   assert.equal(seen.prompt.task.includes(PLANNING_RULES), false, "the rules are sent once, as the system prompt");
   assert.equal(seen.prompt.combined.startsWith(PLANNING_RULES), true);
   assert.match(seen.prompt.task, /autopilot planning plan/);
-  assert.deepEqual(seen.toolGrants?.map((grant) => grant.id), ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note"]);
+  assert.deepEqual(seen.toolGrants?.map((grant) => grant.id), ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config"]);
   assert.deepEqual(complete, { type: "complete", surface: "planning", runId: "run_1", leaseId: "lease_1", epoch: 3, status: "completed", summary: "Planned" });
 });
 
