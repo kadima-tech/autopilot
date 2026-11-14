@@ -85,6 +85,7 @@ pub struct PlanningScreen {
     context_hidden: bool,
     workstreams: Vec<Workstream>,
     tasks: Loaded<Vec<ProjectTask>>,
+    tasks_read: screen::Coalesced,
     history: Loaded<PlanningDetail>,
     history_before: Option<i64>,
     notes: Loaded<Vec<ProjectNote>>,
@@ -180,6 +181,7 @@ impl PlanningScreen {
             context_hidden,
             workstreams: Vec::new(),
             tasks: Loaded::default(),
+            tasks_read: screen::Coalesced::default(),
             history: Loaded::default(),
             history_before: None,
             notes: Loaded::default(),
@@ -360,16 +362,17 @@ impl PlanningScreen {
     }
 
     fn load_tasks(&mut self, cx: &mut Context<Self>) {
-        if self.tasks.loading {
+        if !self.tasks_read.start() {
             return;
         }
-        self.tasks.loading = true;
         screen::fetch(
             &self.client,
             cx,
             |client| client.project_tasks(),
-            |this, result, _| {
-                this.tasks.loading = false;
+            |this, result, cx| {
+                if this.tasks_read.finish() {
+                    this.load_tasks(cx);
+                }
                 match result {
                     Ok(tasks) => {
                         this.tasks.value = Some(tasks);

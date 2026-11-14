@@ -80,7 +80,7 @@ pub struct ProjectsScreen {
     /// The host has sent a snapshot; until then nothing is "empty".
     loaded: bool,
     tasks: Option<Vec<ProjectTask>>,
-    tasks_loading: bool,
+    tasks_read: screen::Coalesced,
     tasks_error: Option<String>,
     query: Entity<TextInput>,
     stage: Option<Stage>,
@@ -124,7 +124,7 @@ impl ProjectsScreen {
             providers: Vec::new(),
             loaded: false,
             tasks: None,
-            tasks_loading: false,
+            tasks_read: screen::Coalesced::default(),
             tasks_error: None,
             query,
             stage: None,
@@ -186,16 +186,17 @@ impl ProjectsScreen {
     }
 
     fn load_tasks(&mut self, cx: &mut Context<Self>) {
-        if self.tasks_loading {
+        if !self.tasks_read.start() {
             return;
         }
-        self.tasks_loading = true;
         screen::fetch(
             &self.client,
             cx,
             |client| client.project_tasks(),
-            |this, result, _| {
-                this.tasks_loading = false;
+            |this, result, cx| {
+                if this.tasks_read.finish() {
+                    this.load_tasks(cx);
+                }
                 match result {
                     Ok(tasks) => {
                         this.tasks = Some(tasks);

@@ -32,6 +32,29 @@ pub enum ScreenEvent {
     Refresh,
 }
 
+/// A re-read that keeps one request in flight. A refresh asked for while one
+/// runs is queued rather than dropped or sent alongside, so a burst of change
+/// hints costs at most two requests and the latest state still lands.
+#[derive(Debug, Default)]
+pub struct Coalesced {
+    busy: bool,
+    again: bool,
+}
+
+impl Coalesced {
+    /// Whether to send the request now; otherwise one more is queued.
+    pub fn start(&mut self) -> bool {
+        self.again = self.busy;
+        !std::mem::replace(&mut self.busy, true)
+    }
+
+    /// The request landed; whether to send the queued one.
+    pub fn finish(&mut self) -> bool {
+        self.busy = false;
+        std::mem::take(&mut self.again)
+    }
+}
+
 /// Run `request` off the UI thread and apply its result to the screen.
 pub fn fetch<V: 'static, T: Send + 'static>(
     client: &ApiClient,
@@ -192,4 +215,21 @@ pub fn list_note(text_: impl Into<SharedString>) -> AnyElement {
         .text_color(color(theme().base.faint))
         .child(text_.into())
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Coalesced;
+
+    #[test]
+    fn a_burst_of_refreshes_sends_one_more_request() {
+        let mut read = Coalesced::default();
+        assert!(read.start());
+        assert!(!read.start());
+        assert!(!read.start());
+        assert!(read.finish(), "the refreshes asked for meanwhile run once");
+        assert!(read.start());
+        assert!(!read.finish(), "nothing was asked for meanwhile");
+        assert!(read.start());
+    }
 }

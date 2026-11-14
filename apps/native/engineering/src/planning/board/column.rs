@@ -1,15 +1,17 @@
-//! A board column: its head, count and drop target, and the scroll
-//! containers that keep to their own axis.
+//! A board column: its head, count and drop target, and a virtualized card
+//! list, so a board with hundreds of tickets only builds the cards in view.
 
 use super::drag::CardDrag;
 use super::COLUMN_WIDTH;
 use crate::planning::PlanningScreen;
-use autopilot_shared::design::BoardColumn;
+use autopilot_shared::design::{BoardColumn, ProjectTask};
 use autopilot_shared::planning::board::{column_drop, column_empty, BoardFilters};
 use autopilot_shared::theme::board_column_dot;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{tooltip, Count};
 use gpui::{div, prelude::*, px, AnyElement, Context, DragMoveEvent, FontWeight, SharedString};
+use std::collections::HashMap;
+use std::rc::Rc;
 
 /// Keep a scroll container on the axis it actually scrolls.
 ///
@@ -17,7 +19,7 @@ use gpui::{div, prelude::*, px, AnyElement, Context, DragMoveEvent, FontWeight, 
 /// wheel delta (and a vertical-only one down from a sideways swipe). The board
 /// nests the two, so without this a trackpad scroll down a column also slid the
 /// whole board sideways. Matching the web, each container now only consumes its
-/// own axis.
+/// own axis; a column's card list only ever scrolls vertically.
 pub(super) fn scroll_on_own_axis<E: Styled>(mut element: E) -> E {
     element.style().restrict_scroll_to_axis = Some(true);
     element
@@ -45,6 +47,7 @@ impl PlanningScreen {
     pub(super) fn render_column(
         &self,
         column: &autopilot_shared::planning::board::ColumnView,
+        positions: &HashMap<&str, usize>,
         filters: &BoardFilters,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -62,11 +65,26 @@ impl PlanningScreen {
         } else {
             format!("{count} in {label}")
         };
-        let cards: Vec<AnyElement> = column
+        let indices: Rc<[usize]> = column
             .tasks
             .iter()
-            .map(|task| self.render_card(task, &column.tasks, cx))
+            .filter_map(|task| positions.get(task.id.as_str()).copied())
             .collect();
+        let cards = self
+            .board
+            .lists
+            .borrow_mut()
+            .entry(status)
+            .or_default()
+            .render(
+                column.tasks.iter().map(|task| task.id.as_str()),
+                cx.processor(move |this, ix: usize, _, cx| {
+                    this.render_column_card(&indices, ix, cx)
+                }),
+            )
+            .flex_1()
+            .min_h_0()
+            .p(px(8.));
         div()
             .id(SharedString::from(format!("board-column-{status}")))
             .w(px(COLUMN_WIDTH))
@@ -131,18 +149,10 @@ impl PlanningScreen {
                         )
                     }),
             )
-            .child(scroll_on_own_axis(
-                div()
-                    .id(SharedString::from(format!("board-body-{status}")))
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .p(px(8.))
-                    .when(count == 0, |el| {
-                        el.child(
+            .map(|el| {
+                if count == 0 {
+                    el.child(
+                        div().p(px(8.)).child(
                             div()
                                 .mx(px(2.))
                                 .my(px(4.))
@@ -157,10 +167,38 @@ impl PlanningScreen {
                                 .flex()
                                 .justify_center()
                                 .child(column_empty(filters, &column.column)),
-                        )
-                    })
-                    .children(cards),
-            ))
+                        ),
+                    )
+                } else {
+                    el.child(cards)
+                }
+            })
+            .into_any_element()
+    }
+
+    /// One row of a column's virtualized list: the card, with the gap below
+    /// it, and only the neighbours its ↑ ↓ buttons step past.
+    fn render_column_card(
+        &self,
+        indices: &[usize],
+        ix: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(tasks) = self.tasks.value.as_ref() else {
+            return div().into_any_element();
+        };
+        let at = |ix: usize| indices.get(ix).and_then(|&index| tasks.get(index));
+        let Some(task) = at(ix) else {
+            return div().into_any_element();
+        };
+        let neighbours: Vec<&ProjectTask> =
+            [ix.checked_sub(1).and_then(at), Some(task), at(ix + 1)]
+                .into_iter()
+                .flatten()
+                .collect();
+        div()
+            .when(ix + 1 < indices.len(), |el| el.pb(px(8.)))
+            .child(self.render_card(task, &neighbours, cx))
             .into_any_element()
     }
 }

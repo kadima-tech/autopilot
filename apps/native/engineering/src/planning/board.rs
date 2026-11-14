@@ -16,11 +16,13 @@ use autopilot_shared::api::command_outcome;
 use autopilot_shared::design::ProjectTask;
 use autopilot_shared::planning::board::{board_view, BoardFilters, DropPosition};
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{tooltip, Banner, Button, EmptyNote, InputEvent, TextInput};
+use autopilot_ui::{tooltip, Banner, Button, EmptyNote, InputEvent, KeyedList, TextInput};
 use column::board_columns;
 use gpui::{
     div, prelude::*, px, AnyElement, App, ClickEvent, Context, Entity, SharedString, Window,
 };
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 const COLUMN_WIDTH: f32 = 250.;
 
@@ -47,6 +49,8 @@ pub struct BoardState {
     notice: Option<String>,
     /// The card a task reference opened.
     focused: Option<String>,
+    /// Each column's virtualized card list, by status.
+    lists: RefCell<HashMap<&'static str, KeyedList>>,
 }
 
 impl BoardState {
@@ -98,6 +102,7 @@ impl BoardState {
             error: None,
             notice: None,
             focused: None,
+            lists: RefCell::default(),
         }
     }
 
@@ -247,10 +252,15 @@ impl PlanningScreen {
                     )
                 })
             });
+        let positions: HashMap<&str, usize> = tasks
+            .iter()
+            .enumerate()
+            .map(|(index, task)| (task.id.as_str(), index))
+            .collect();
         let columns: Vec<AnyElement> = view
             .columns
             .iter()
-            .map(|column| self.render_column(column, &filters, cx))
+            .map(|column| self.render_column(column, &positions, &filters, cx))
             .collect();
         div()
             .flex_1()

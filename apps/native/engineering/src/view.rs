@@ -98,8 +98,7 @@ pub struct EngineeringView {
     links: LinkHandler,
     /// What task references in every chat resolve against.
     tasks: Rc<RefCell<TaskDirectory>>,
-    /// Bumped per tasks read so only the latest one lands.
-    task_reads: u64,
+    task_read: crate::screen::Coalesced,
     test_input: bool,
     state_path: Option<PathBuf>,
     workstreams: Vec<Workstream>,
@@ -264,7 +263,7 @@ impl EngineeringView {
             client,
             links: task_links::link_handler(tasks.clone(), cx.entity().downgrade()),
             tasks,
-            task_reads: 0,
+            task_read: crate::screen::Coalesced::default(),
             test_input: options.control && std::env::var(TEST_INPUT_ENV).as_deref() == Ok("1"),
             state_path: options.state,
             workstreams: Vec::new(),
