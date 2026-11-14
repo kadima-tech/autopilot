@@ -294,26 +294,34 @@ impl SupervisorScreen {
                             .child(div().w(px(220.)).child(conditions))
                             .child(div().w(px(60.)).child(dim(project.active_work.to_string()))),
                     )
-                    .child(self.project_actions(project, project.conversation_id.as_deref(), cx))
                     .child(
-                        Button::new(
-                            SharedString::from(format!("source-{id}")),
-                            if selected {
-                                "Hide source reports"
-                            } else {
-                                "Expand source reports"
-                            },
-                        )
-                        .on_click(cx.listener(
-                            move |this, _: &ClickEvent, _, cx| {
-                                this.selected = if this.selected.as_deref() == Some(id.as_str()) {
-                                    None
-                                } else {
-                                    Some(id.clone())
-                                };
-                                cx.notify();
-                            },
-                        )),
+                        row()
+                            .child(self.project_actions(
+                                project,
+                                project.conversation_id.as_deref(),
+                                cx,
+                            ))
+                            .child(
+                                Button::new(
+                                    SharedString::from(format!("source-{id}")),
+                                    if selected {
+                                        "Hide sources"
+                                    } else {
+                                        "Source reports"
+                                    },
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _, cx| {
+                                        this.selected =
+                                            if this.selected.as_deref() == Some(id.as_str()) {
+                                                None
+                                            } else {
+                                                Some(id.clone())
+                                            };
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
                     ),
             );
         }
@@ -355,7 +363,7 @@ impl SupervisorScreen {
                                 return;
                             }
                             this.set_tab(0, cx);
-                            this.chat.update(cx, |chat, cx| chat.set_draft(discuss.clone(), window, cx));
+                            this.chat.update(cx, |chat, cx| chat.append_context(&discuss, window, cx));
                         })))
                         .when(source.unresolved, |el| el.child(Button::new(SharedString::from(format!("reply-{}", source.seq)), "Reply to PM").on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.bind(Some(destination.clone()), cx)))))));
             }

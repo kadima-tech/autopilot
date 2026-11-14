@@ -145,6 +145,12 @@ impl<S: ChatSource> ChatView<S> {
         cx.notify();
     }
 
+    /// Add a source reference while retaining the user's unfinished message.
+    pub fn append_context(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let draft = autopilot_shared::chat::append_draft_context(self.input.read(cx).text(), text);
+        self.set_draft(draft, window, cx);
+    }
+
     /// Point the composer at `question` and focus it.
     pub fn answer(&mut self, question: String, window: &mut Window, cx: &mut Context<Self>) {
         self.answering = Some(question);

@@ -191,3 +191,22 @@ test("older sources remain inspectable but do not certify current health", async
   assert.deepEqual(cedar.conditions,["unknown"]);
   assert.equal(cedar.reports.length,1);
 });
+
+test("a receipt failure after enqueue returns an uncertain delivery response, not a refusal", async t => {
+  const f = await fixture(t);
+  const app = Fastify();
+  t.after(()=>app.close());
+  registerSupervisorRoutes(app,f.supervisor,f.engine);
+  const append=f.store.appendChat.bind(f.store);
+  let fail=true;
+  f.store.appendChat=async (...args)=>{
+    if(args[0].surface==='supervisor' && fail){fail=false;throw new Error('receipt unavailable');}
+    return append(...args);
+  };
+  const payload={text:'Investigate the failure',requestKey:'route-receipt-failure',projectId:'two'};
+  const first=await app.inject({method:'POST',url:'/api/supervisor/messages',payload});
+  assert.equal(first.statusCode,500);
+  assert.match(first.json().error,/could not be confirmed/);
+  assert.equal((await app.inject({method:'POST',url:'/api/supervisor/messages',payload})).statusCode,200);
+  assert.equal((await f.db.one<any>(`select count(*)::int as n from chat_turns where surface='planning'`))!.n,1);
+});

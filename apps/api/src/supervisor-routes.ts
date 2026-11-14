@@ -16,7 +16,12 @@ export function registerSupervisorRoutes(app: FastifyInstance, supervisor: Super
         text, requestKey, ...(projectId ? { supervisorTarget: { projectId, sourceSeq } } : {}),
       });
     } catch (error) {
-      return reply.code(error instanceof ChatError ? error.status : 400).send({ error: error instanceof Error ? error.message : String(error) });
+      // An unexpected failure can happen after the originating PM accepted the
+      // instruction. A 4xx would incorrectly tell native that no delivery took
+      // place and release its frozen request key/destination.
+      return reply.code(error instanceof ChatError ? error.status : 500).send({
+        error: error instanceof ChatError ? error.message : "Delivery could not be confirmed. Retry the original message with its original destination.",
+      });
     }
   });
 }
