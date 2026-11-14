@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
+import { ChatDeliveryMode } from "@autopilot/contracts";
 import { ChatError, type ChatEngine } from "./domain/chat/engine";
 import { messageSchema, type PlanningService } from "./domain/planning";
 
@@ -24,7 +25,8 @@ export function registerPlanningRoutes(app: FastifyInstance, planning: PlanningS
   /** Alias of chat.send for a PM or breakout conversation. */
   app.post<{Params:{id:string}}>("/api/planning/conversations/:id/messages",(req,reply)=>respond(reply,async()=>{
     const body=messageSchema.parse(req.body);
-    const result=await engine.send(await planning.chatRefFor(req.params.id),{text:body.text,requestKey:body.requestId,adapter:body.adapter,model:body.model,profileId:body.profileId});
+    const {mode}=z.object({mode:ChatDeliveryMode.optional()}).parse(req.body??{});
+    const result=await engine.send(await planning.chatRefFor(req.params.id),{text:body.text,requestKey:body.requestId,adapter:body.adapter,model:body.model,profileId:body.profileId,mode});
     const {duplicate:_duplicate,...turn}=result;
     return {ok:true,...turn};
   }));

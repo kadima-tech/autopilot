@@ -76,19 +76,22 @@ test("a key the surface already used before the engine existed returns that turn
   assert.equal(retried.turnId, sent.turnId);
 });
 
-test("a chat that cannot queue refuses a second turn until the first ends, and a failed send can be retried", async (t) => {
+test("a PM message sent during a turn is held as pending; stop holds it and an explicit deliver starts it", async (t) => {
   const f = await fixture(t);
   await f.engine.send(f.pm, { text: "One", requestKey: "a" });
-  await assert.rejects(f.engine.send(f.pm, { text: "Two", requestKey: "b" }), (err: unknown) =>
-    err instanceof ChatError && err.status === 409 && /PM is still responding/.test(err.message),
-  );
+  const queued = await f.engine.send(f.pm, { text: "Two", requestKey: "b" });
+  assert.equal(queued.queued, true);
+  assert.ok(queued.pendingId);
   const stopped = await f.engine.stop(f.pm);
   assert.equal(stopped.stopped, true);
   assert.ok(f.calls.includes(`cancelPlanningRun:${stopped.turnId}`));
   assert.equal((await f.db.one(`select status from chat_turns where id = $1`, [stopped.turnId]))?.status, "cancelled");
   assert.deepEqual(await f.engine.stop(f.pm), { stopped: false });
-  const retried = await f.engine.send(f.pm, { text: "Two", requestKey: "b" });
-  assert.ok(retried.turnId, "the refused key was released");
+  assert.equal((await f.engine.view(f.pm)).pending.length, 1, "a stopped turn holds the queued message");
+  await f.engine.deliverPending(f.pm);
+  const view = await f.engine.view(f.pm);
+  assert.equal(view.pending.length, 0);
+  assert.equal(view.turn?.status, "queued");
   assert.ok(f.hints.some((hint) => hint.surface === "planning" && hint.id === f.conversation.id));
   assert.ok(f.calls.includes("wake"));
 });
@@ -191,8 +194,13 @@ test("routes: chat.* commands, the view and the legacy aliases all reach the eng
   assert.ok(turnId);
   assert.equal((await command("chat.send", { ref: f.pm, text: "Hello" })).statusCode, 400, "chat.send requires a request key");
   const busy = await command("chat.send", { ref: f.pm, text: "Again", requestKey: "r2" });
-  assert.equal(busy.statusCode, 400);
-  assert.match(busy.json().error, /still responding/);
+  assert.equal(busy.statusCode, 200);
+  assert.equal(busy.json().result.queued, true, "a busy PM queues the message");
+  const pendingId = busy.json().result.pendingId;
+  const edited = await command("chat.pending.update", { ref: f.pm, id: pendingId, text: "Again, edited" });
+  assert.equal(edited.json().result.pending.text, "Again, edited");
+  assert.equal((await command("chat.pending.remove", { ref: f.pm, id: pendingId })).json().result.removed, true);
+  assert.match((await command("chat.pending.remove", { ref: f.pm, id: pendingId })).json().error, /removed/);
 
   const view = (await app.inject({ method: "GET", url: `/api/chat/planning/${f.conversation.id}` })).json();
   assert.equal(view.turn.id, turnId);
@@ -203,7 +211,7 @@ test("routes: chat.* commands, the view and the legacy aliases all reach the eng
   assert.equal((await command("chat.stop", { ref: f.pm })).json().result.stopped, true);
   const alias = await app.inject({ method: "POST", url: `/api/planning/conversations/${f.conversation.id}/messages`, payload: { text: "Via alias", requestId: "alias-1" } });
   assert.equal(alias.statusCode, 200);
-  assert.deepEqual(Object.keys(alias.json()).sort(), ["ok", "turnId"]);
+  assert.deepEqual(Object.keys(alias.json()).sort(), ["ok", "queued", "turnId"]);
   const replay = await app.inject({ method: "POST", url: `/api/planning/conversations/${f.conversation.id}/messages`, payload: { text: "Via alias", requestId: "alias-1" } });
   assert.deepEqual(replay.json(), alias.json(), "the alias keeps its old idempotent response");
   assert.deepEqual((await app.inject({ method: "POST", url: `/api/planning/conversations/${f.conversation.id}/stop` })).json(), { ok: true });

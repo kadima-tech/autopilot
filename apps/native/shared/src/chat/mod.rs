@@ -11,6 +11,7 @@
 //!   `chatEntriesFromWorkstreamEvents`, and the workstream [`ComposerSpec`].
 
 pub mod config;
+pub mod pending;
 pub mod project;
 pub mod workstream;
 
@@ -20,9 +21,10 @@ use serde_json::Value;
 use std::fmt;
 
 pub use config::{
-    revoke_payload, save_payload, ConfigurationRequestView, ConfigurationScope,
-    CONFIGURATION_MASK, MAX_CONFIGURATION_VALUE,
+    revoke_payload, save_payload, ConfigurationRequestView, ConfigurationScope, CONFIGURATION_MASK,
+    MAX_CONFIGURATION_VALUE,
 };
+pub use pending::{held_line, Delivery, DeliveryMode, PendingAction, PendingMessage};
 pub use project::{latest_thinking_line, ChatEventRow};
 pub use workstream::{workstream_composer, workstream_entries};
 
@@ -383,6 +385,9 @@ pub struct ChatEntry {
     pub activity: Option<Box<ChatActivity>>,
     #[serde(deserialize_with = "de::opt", skip_serializing_if = "Option::is_none")]
     pub widget: Option<ChatWidgetData>,
+    /// A user message that waited behind a running turn: queued or steered.
+    #[serde(deserialize_with = "de::opt", skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<Delivery>,
 }
 
 impl ChatEntry {
@@ -455,6 +460,9 @@ pub struct ChatView {
     #[serde(deserialize_with = "de::vec")]
     pub entries: Vec<ChatEntry>,
     pub has_older: bool,
+    /// Messages accepted but not yet delivered, in delivery order.
+    #[serde(deserialize_with = "de::vec")]
+    pub pending: Vec<PendingMessage>,
 }
 
 /// Add referenced context without discarding an unfinished user message.

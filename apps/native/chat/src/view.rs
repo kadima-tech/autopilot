@@ -4,13 +4,14 @@
 use crate::clock::ActivityClock;
 use crate::composer::{Composer, ComposerFocus, ComposerImages, STOP_KEY};
 use crate::keymap::{has_content, Phase, Rules};
+use crate::pending::{Editing, PendingTray};
 use crate::registry::{ChatActions, WidgetCx, WidgetRegistry};
 use crate::source::ChatSource;
 use crate::timeline;
 use crate::write::{decide_key, Outcome, WriteState};
 use autopilot_shared::attachments::Attachment;
 use autopilot_shared::chat::{
-    ChatEntry, ConfigurationRequestView, ConfigurationScope,
+    ChatEntry, ConfigurationRequestView, ConfigurationScope, PendingAction, PendingMessage,
 };
 use autopilot_shared::images::AttachmentRef;
 use autopilot_ui::attachments::{clipboard_images, picker_options, read_files, DraftImages};
@@ -78,6 +79,9 @@ pub struct ChatView<S: ChatSource> {
     config_secret: Entity<TextInput>,
     config_plain: Entity<TextInput>,
     config_scope: ConfigurationScope,
+    /// The pending message being edited in place, and its field.
+    pending_edit: Option<String>,
+    pending_input: Entity<TextInput>,
 }
 
 /// The write key for storing a value; one protected reply at a time.
@@ -105,6 +109,19 @@ impl<S: ChatSource> ChatView<S> {
         let composer_focus = ComposerFocus::new(cx);
         let config_secret = cx.new(|cx| TextInput::new("Value", cx).secret().tab_index(0));
         let config_plain = cx.new(|cx| TextInput::new("Value", cx).tab_index(0));
+        let pending_input =
+            cx.new(|cx| TextInput::new("Pending message", cx).multiline(COMPOSER_ROWS));
+        cx.subscribe(
+            &pending_input,
+            |this, _, event: &InputEvent, cx| match event {
+                InputEvent::Submit { .. } => {
+                    if let Some(id) = this.pending_edit.clone() {
+                        this.save_pending(&id, cx);
+                    }
+                }
+            },
+        )
+        .detach();
         for field in [&config_secret, &config_plain] {
             cx.subscribe(field, |this, _, event: &InputEvent, cx| match event {
                 InputEvent::Submit { .. } => this.config_submit(cx),
@@ -157,6 +174,8 @@ impl<S: ChatSource> ChatView<S> {
             config_secret,
             config_plain,
             config_scope: ConfigurationScope::Project,
+            pending_edit: None,
+            pending_input,
         };
         view.source_changed(cx);
         view
@@ -711,6 +730,58 @@ impl<S: ChatSource> ChatView<S> {
         }
     }
 
+    /// Edit, switch, remove or deliver a pending message.
+    fn act_pending(&mut self, action: PendingAction, cx: &mut Context<Self>) {
+        if self.write.busy() {
+            return;
+        }
+        let key = action.key();
+        let task = self
+            .source
+            .update(cx, |source, cx| source.pending(action, cx));
+        self.run(key, task, |_, _| {}, cx);
+    }
+
+    /// Start editing `message` in place, or stop editing with `None`.
+    fn edit_pending(
+        &mut self,
+        message: Option<&PendingMessage>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.write.clear_error();
+        match message {
+            Some(message) => {
+                self.pending_edit = Some(message.id.clone());
+                let text = message.text.clone();
+                self.pending_input
+                    .update(cx, |input, cx| input.set_text(text, cx));
+                window.focus(&self.pending_input.focus_handle(cx));
+            }
+            None => {
+                self.pending_edit = None;
+                self.focus_composer(window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn save_pending(&mut self, id: &str, cx: &mut Context<Self>) {
+        let text = self.pending_input.read(cx).text().trim().to_owned();
+        if text.is_empty() || self.write.busy() {
+            return;
+        }
+        let action = PendingAction::Edit {
+            id: id.to_owned(),
+            text,
+        };
+        let key = action.key();
+        let task = self
+            .source
+            .update(cx, |source, cx| source.pending(action, cx));
+        self.run(key, task, |this, _| this.pending_edit = None, cx);
+    }
+
     fn decide(&mut self, target: &str, decision: &str, cx: &mut Context<Self>) {
         if self.write.busy() {
             return;
@@ -895,6 +966,40 @@ impl<S: ChatSource> Render for ChatView<S> {
         } else {
             timeline::render(&model, &ctx, scroll, load_older, window, cx)
         };
+        // A message being edited that was delivered (or removed) meanwhile
+        // leaves edit mode; the server would refuse the save anyway.
+        if self
+            .pending_edit
+            .as_ref()
+            .is_some_and(|id| !model.pending.iter().any(|m| &m.id == id && m.editable()))
+        {
+            self.pending_edit = None;
+        }
+        let tray = (keep.is_none() && !model.pending.is_empty()).then(|| {
+            let (act, edit, save) = (
+                cx.entity().downgrade(),
+                cx.entity().downgrade(),
+                cx.entity().downgrade(),
+            );
+            PendingTray::new(
+                model.pending.clone(),
+                model.held.clone(),
+                &self.write,
+                self.pending_edit.clone().map(|id| Editing {
+                    id,
+                    input: self.pending_input.clone(),
+                }),
+                Rc::new(move |action, _, cx| {
+                    let _ = act.update(cx, |this, cx| this.act_pending(action, cx));
+                }),
+                Rc::new(move |message, window, cx| {
+                    let _ = edit.update(cx, |this, cx| this.edit_pending(message, window, cx));
+                }),
+                Rc::new(move |id, _, cx| {
+                    let _ = save.update(cx, |this, cx| this.save_pending(id, cx));
+                }),
+            )
+        });
         let pinned_ctx = ctx.pinned();
         let pinned: Vec<_> = model
             .pinned
@@ -925,6 +1030,7 @@ impl<S: ChatSource> Render for ChatView<S> {
                         .children(pinned),
                 )
             })
+            .children(tray)
             .child(bottom)
             .children(viewer)
     }

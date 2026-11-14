@@ -66,6 +66,14 @@ impl ChatWidget for Prompt {
             }
         }
         let row = attachment_row(&entry.key, &images, &layout.rest, ctx, cx);
+        // A message that waited behind a running turn says so, steer and
+        // queue in different words, with when it was sent and delivered.
+        let delivery = entry.delivery.as_ref().map(|delivery| {
+            div()
+                .text_size(text::small())
+                .text_color(color(base.faint))
+                .child(delivery.line(&entry.created_at))
+        });
         div()
             .flex_1()
             .min_w_0()
@@ -81,6 +89,7 @@ impl ChatWidget for Prompt {
             .line_height(px(19.))
             .children(blocks)
             .children(row)
+            .children(delivery)
             .into_any_element()
     }
 }

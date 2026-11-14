@@ -3,11 +3,12 @@
 
 use autopilot_chat::{ChatBackend, Extras, Outcome, SendRequest};
 use autopilot_shared::api::{run_command, ApiClient, ApiResult};
+use autopilot_shared::chat::DeliveryMode;
 use autopilot_shared::chat::{
     revoke_payload, save_payload, ChatRef, ChatView as ChatPage, ComposerSpec, ConfigurationScope,
 };
 use autopilot_shared::planning::{
-    message_body, open_decisions, PlanningConversation, PlanningTarget,
+    message_body_with_mode, open_decisions, PlanningConversation, PlanningTarget,
 };
 use autopilot_shared::stream::StreamMessage;
 
@@ -48,12 +49,19 @@ impl ChatBackend for PlanningBackend {
     }
 
     fn send(&self, client: &ApiClient, request: &SendRequest) -> Outcome {
-        let body = message_body(
+        // Enter while the PM works queues; ⌘↵ steers the running turn.
+        let mode = if request.mode.interrupts() {
+            DeliveryMode::Steer
+        } else {
+            DeliveryMode::Queue
+        };
+        let body = message_body_with_mode(
             &request.text,
             &request.request_key,
             request.harness.adapter.as_deref(),
             request.harness.profile_id.as_deref(),
             request.harness.model.as_deref(),
+            mode,
         );
         client
             .planning_message(&self.conversation.id, body)

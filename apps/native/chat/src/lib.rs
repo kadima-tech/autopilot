@@ -12,12 +12,15 @@
 //!   fallback.
 //! - [`keymap`]: Enter sends, ⇧Enter newline, ⌘Enter sends now; the composer
 //!   rules shared with the web.
+//! - [`pending`]: messages sent while a turn runs, queued or steering,
+//!   editable until delivered.
 //! - [`write`]: one write at a time, outcome inline, never optimistic.
 
 pub mod api_source;
 pub mod clock;
 pub mod composer;
 pub mod keymap;
+pub mod pending;
 pub mod registry;
 pub mod source;
 pub mod timeline;

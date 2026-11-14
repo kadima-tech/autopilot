@@ -9,10 +9,11 @@
 use crate::keymap::SendMode;
 use crate::source::{ChatSource, ChatViewModel, HarnessChoice};
 use crate::write::Outcome;
-use autopilot_shared::api::{idempotency_key, ApiClient, ApiError, ApiResult};
+use autopilot_shared::api::{idempotency_key, run_command, ApiClient, ApiError, ApiResult};
 use autopilot_shared::attachments::Attachment;
 use autopilot_shared::chat::{
-    ChatEntry, ChatRef, ChatTurnState, ChatView, ComposerSpec, ConfigurationScope,
+    held_line, ChatEntry, ChatRef, ChatTurnState, ChatView, ComposerSpec, ConfigurationScope,
+    PendingAction, PendingMessage,
 };
 use autopilot_shared::harness::{HarnessSelection, InstanceChoice, PickerSpec, RequestFields};
 use autopilot_shared::stream::StreamMessage;
@@ -207,6 +208,8 @@ pub struct ApiChatSource {
     composer: ComposerSpec,
     pages: Pages,
     extras: Extras,
+    /// The server's pending messages for this chat, from the newest page.
+    pending: Vec<PendingMessage>,
     view: ChatViewModel,
     keys: RequestKeys,
     spec: PickerSpec,
@@ -230,6 +233,7 @@ impl ApiChatSource {
             backend,
             pages: Pages::default(),
             extras: Extras::default(),
+            pending: Vec::new(),
             view: ChatViewModel {
                 loading: true,
                 ..Default::default()
@@ -302,6 +306,7 @@ impl ApiChatSource {
                     self.pages = Pages::default();
                 }
                 self.pages.set_latest(view.entries, view.has_older);
+                self.pending = view.pending;
                 self.view.turn = view.turn;
                 self.extras = extras;
                 self.view.error = None;
@@ -317,6 +322,7 @@ impl ApiChatSource {
                 ) {
                     self.pages = Pages::default();
                     self.extras = Extras::default();
+                    self.pending.clear();
                     self.view.turn = None;
                 }
                 self.view.error = Some(error.to_string());
@@ -394,6 +400,12 @@ impl ApiChatSource {
         self.view.turn_error = turn
             .and_then(turn_error)
             .or_else(|| self.extras.error.clone());
+        self.view.pending = self.pending.clone();
+        self.view.held = held_line(
+            &self.pending,
+            self.view.running(),
+            turn.map(|turn| turn.status.as_str()),
+        );
     }
 
     fn write(
@@ -553,6 +565,18 @@ impl ChatSource for ApiChatSource {
         self.write(
             cx,
             move |backend, client| backend.decide(client, &target, &decision),
+            |_| {},
+        )
+    }
+
+    fn pending(&mut self, action: PendingAction, cx: &mut Context<Self>) -> Task<Outcome> {
+        let chat = self.backend.chat();
+        self.write(
+            cx,
+            move |_, client| {
+                let (kind, payload) = action.command(&chat);
+                run_command(client, kind, payload, action.fallback()).map(|_| None)
+            },
             |_| {},
         )
     }

@@ -210,13 +210,18 @@ export const HARNESS_SPECS: Record<HarnessSurface, HarnessPolicySpec> = {
 
 const placeholder = (idle: string, running: string, locked: string) => ({ idle, running, locked });
 
+/** A message sent during a PM turn queues for the next turn; Cmd/Ctrl+Enter steers the running one. */
 const planningComposer: ChatSpec["composer"] = {
   attachments: false,
-  queueWhileRunning: false,
-  interrupt: false,
+  queueWhileRunning: true,
+  interrupt: true,
   stop: true,
   harnessPicker: true,
-  placeholder: placeholder("Message the project manager", "The PM is responding…", "This conversation records external proposals"),
+  placeholder: placeholder(
+    "Message the project manager",
+    "Queued for when the PM finishes — Cmd/Ctrl+Enter steers it now",
+    "This conversation records external proposals",
+  ),
 };
 
 /** What each chat surface is: its harness policy, tools, prompt, widgets and composer. */
@@ -266,7 +271,14 @@ export const CHAT_SPECS: Record<ChatSurface, ChatSpec> = {
     tools: ["planning.context", "planning.focus", "planning.action", "planning.note"],
     prompt: ["role.breakout", "tool.planning.breakout"],
     widgets: ["planning.action", "planning.breakout", "planning.focus", "run.progress", "tool.call", "error"],
-    composer: { ...planningComposer, placeholder: placeholder("Message the breakout", "The breakout is responding…", "This breakout has returned") },
+    composer: {
+      ...planningComposer,
+      placeholder: placeholder(
+        "Message the breakout",
+        "Queued for when the breakout finishes — Cmd/Ctrl+Enter steers it now",
+        "This breakout has returned",
+      ),
+    },
     workspace: "scratch",
     session: "transcript-replay",
     activity: "intent-only",

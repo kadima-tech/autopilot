@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AttachmentRef, StoredEvent } from "./index";
-import { parseImageOutput } from "./index";
+import { ChatDeliveryMode, parseImageOutput } from "./index";
 import type { NoteRefinementSession, PlanningAction, PlanningBreakout, PlanningDetail, PlanningEvent } from "./planning";
 import type { DesignConversationEntry, DesignReviewView, DesignVersionView, DesignVisualOption } from "./design-review";
 import { DESIGN_GATES, DESIGN_STAGE_LABELS } from "./design-review";
@@ -141,6 +141,53 @@ export interface ChatEntry {
   attachments?: AttachmentRef[];
   activity?: ChatActivity;
   widget?: { type: WidgetKind; data: unknown };
+  /** A user message that waited behind a running turn: how and when it was sent. */
+  delivery?: ChatDelivery;
+}
+
+/* ------------------------------------------------------------------ */
+/* Pending messages: queue and steer                                   */
+/* ------------------------------------------------------------------ */
+
+/** Recorded on a delivered `user.message` that waited as a pending message. */
+export interface ChatDelivery {
+  mode: ChatDeliveryMode;
+  /** When the user sent it; the event's own time is when it was delivered. */
+  sentAt: string;
+}
+
+/**
+ * A message accepted by the chat but not yet delivered to the agent.
+ * `failed` keeps the message with the reason it could not be delivered.
+ */
+export interface ChatPendingMessage {
+  id: string;
+  text: string;
+  mode: ChatDeliveryMode;
+  status: "pending" | "delivering" | "failed";
+  error: string | null;
+  sentAt: string;
+  updatedAt: string;
+}
+
+/** The delivery a stored `user.message` payload records, if it waited. */
+export function chatDelivery(payload: Record<string, unknown> | null | undefined): ChatDelivery | null {
+  const raw = payload?.delivery as { mode?: unknown; sentAt?: unknown } | undefined;
+  const mode = ChatDeliveryMode.safeParse(raw?.mode);
+  if (!mode.success || typeof raw?.sentAt !== "string") return null;
+  return { mode: mode.data, sentAt: raw.sentAt };
+}
+
+/**
+ * What the agent is told about a message that waited, beside its text, so it
+ * answers a queued message as a follow-up and treats a steer as a change of
+ * course rather than silently absorbing it.
+ */
+export function deliveryNote(delivery: ChatDelivery | null): string | undefined {
+  if (!delivery) return undefined;
+  return delivery.mode === "steer"
+    ? "The user interrupted your previous turn with this message to change course. Your previous turn was stopped, possibly mid-reply. Acknowledge the change of direction and follow this instruction instead of finishing the interrupted work."
+    : "The user sent this while you were still working on the previous turn; it was queued until that turn finished. Answer it as a follow-up.";
 }
 
 export interface ChatView {
@@ -149,6 +196,8 @@ export interface ChatView {
   turn: ChatTurnState | null;
   entries: ChatEntry[];
   hasOlder: boolean;
+  /** Messages accepted but not yet delivered, in delivery order. */
+  pending: ChatPendingMessage[];
 }
 
 /* ------------------------------------------------------------------ */
@@ -672,8 +721,11 @@ function isLiveAction(action: PlanningAction): boolean {
 function planningEntries(row: ChatEventRow, { context, superseded, configurations }: PlanningState): ChatEntry[] {
   const p = row.payload;
   switch (row.type) {
-    case "user.message":
-      return [textEntry(row, "user", str(p.text))];
+    case "user.message": {
+      const entry = textEntry(row, "user", str(p.text));
+      const delivery = chatDelivery(p);
+      return [delivery ? { ...entry, delivery } : entry];
+    }
     case "agent.message":
       return superseded.has(row.seq) ? [] : [textEntry(row, "agent", str(p.text))];
     case "panel.focus":

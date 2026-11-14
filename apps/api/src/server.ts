@@ -123,6 +123,10 @@ async function main() {
 
   stage("seed");
   await ensureSeed(db, repos, DATA_DIR);
+  // A chat message sent during a turn waits as pending. Deliver what a restart
+  // left behind a completed turn; one behind a failed turn stays held.
+  const resumedPending = await chat.resumePending();
+  if (resumedPending) console.log(`[api] resumed pending messages in ${resumedPending} chat(s)`);
   // A capture is accepted before routing runs. Resume any row a restart left
   // pending now that projects are available, so no accepted note is stranded.
   const resumedCaptures = await noteCaptures.recover();

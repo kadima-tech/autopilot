@@ -7,7 +7,9 @@
 
 use crate::api::Workstream;
 use crate::api::{encode, ApiClient, ApiResult};
-use crate::chat::{ChatEntry, ChatSurface, ComposerPlaceholder, ComposerSpec, WidgetKind};
+use crate::chat::{
+    ChatEntry, ChatSurface, ComposerPlaceholder, ComposerSpec, DeliveryMode, WidgetKind,
+};
 use crate::de::{self, text_at};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -503,23 +505,29 @@ impl ProjectNote {
     }
 }
 
-/// The web's `PLANNING_COMPOSER`: Stop and a harness picker, no queue or
-/// interrupt.
+/// `CHAT_SPECS.planning.composer`: Stop and a harness picker; a message sent
+/// while the PM works queues, and ⌘↵ steers the running turn.
 pub fn planning_composer() -> ComposerSpec {
     ComposerSpec {
         attachments: false,
-        queue_while_running: false,
-        interrupt: false,
+        queue_while_running: true,
+        interrupt: true,
         stop: true,
         harness_picker: true,
-        placeholder: same_placeholder("Message the project manager…"),
+        placeholder: running_placeholder(
+            "Message the project manager…",
+            "Queued for when the PM finishes — ⌘↵ steers it now",
+        ),
     }
 }
 
 /// The web's `BREAKOUT_COMPOSER`.
 pub fn breakout_composer() -> ComposerSpec {
     ComposerSpec {
-        placeholder: same_placeholder("Message the breakout agent…"),
+        placeholder: running_placeholder(
+            "Message the breakout agent…",
+            "Queued for when the breakout finishes — ⌘↵ steers it now",
+        ),
         ..planning_composer()
     }
 }
@@ -533,6 +541,14 @@ pub fn external_composer() -> ComposerSpec {
             "External MCP proposals appear here for approval. Use a project-manager conversation to chat.",
         ),
         ..planning_composer()
+    }
+}
+
+/// Idle and locked say `text`; a running turn says how a message is delivered.
+fn running_placeholder(text: &str, running: &str) -> ComposerPlaceholder {
+    ComposerPlaceholder {
+        running: running.to_owned(),
+        ..same_placeholder(text)
     }
 }
 
@@ -756,7 +772,30 @@ pub fn message_body(
     profile_id: Option<&str>,
     model: Option<&str>,
 ) -> Value {
+    message_body_with_mode(
+        text,
+        request_id,
+        adapter,
+        profile_id,
+        model,
+        DeliveryMode::Queue,
+    )
+}
+
+/// [`message_body`] for a message that steers the running turn; a queued
+/// message (the default) carries no mode.
+pub fn message_body_with_mode(
+    text: &str,
+    request_id: &str,
+    adapter: Option<&str>,
+    profile_id: Option<&str>,
+    model: Option<&str>,
+    mode: DeliveryMode,
+) -> Value {
     let mut body = json!({ "text": text.trim(), "requestId": request_id });
+    if mode == DeliveryMode::Steer {
+        body["mode"] = json!(mode.as_str());
+    }
     let adapter = adapter.map(str::trim).filter(|a| !a.is_empty());
     let model = model.map(str::trim).filter(|m| !m.is_empty());
     if let Some(adapter) = adapter {
@@ -936,7 +975,11 @@ mod tests {
         assert_eq!(pm.surface(), ChatSurface::Planning);
         assert_eq!(pm.label(), "Release");
         assert!(pm.composer().stop && pm.composer().harness_picker);
-        assert!(!pm.composer().queue_while_running && !pm.composer().interrupt);
+        assert!(
+            pm.composer().queue_while_running && pm.composer().interrupt,
+            "a PM message sent mid-turn queues, and ⌘↵ steers"
+        );
+        assert!(pm.composer().placeholder.running.contains("steers"));
         let breakout = PlanningConversation {
             kind: "breakout".into(),
             ..pm.clone()
@@ -1204,6 +1247,18 @@ mod tests {
         }
         .is_open());
         assert_eq!(ProjectNote::default().heading(), "Untitled note");
+    }
+
+    #[test]
+    fn only_a_steer_names_its_mode_in_the_message_body() {
+        assert_eq!(
+            message_body_with_mode("hi", "r1", None, None, None, DeliveryMode::Steer),
+            json!({ "text": "hi", "requestId": "r1", "mode": "steer" })
+        );
+        assert_eq!(
+            message_body_with_mode("hi", "r1", None, None, None, DeliveryMode::Queue),
+            message_body("hi", "r1", None, None, None)
+        );
     }
 
     #[test]

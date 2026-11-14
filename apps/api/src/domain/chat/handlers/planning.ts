@@ -14,6 +14,8 @@ export interface PlanningStopSink {
 export class PlanningChatHandler implements ChatHandler {
   readonly surfaces = ["planning", "breakout"] as const;
   readonly busyMessage = "The PM is still responding. Wait or stop this turn before sending another message.";
+  /** Messages sent during a PM turn queue or steer through the engine. */
+  readonly pendingMessages = true;
 
   constructor(private db: Db, private planning: PlanningService, private runtime: () => PlanningStopSink | null) {}
 
@@ -34,11 +36,11 @@ export class PlanningChatHandler implements ChatHandler {
       ...(input.adapter ? { adapter: input.adapter } : {}),
       ...(input.model ? { model: input.model } : {}),
       ...(input.profileId ? { profileId: input.profileId } : {}),
-    });
+    }, { delivery: input.delivery });
   }
 
-  async stop(ref: ChatRef) {
-    const turn = await this.planning.cancel(ref.id);
+  async stop(ref: ChatRef, _active?: Row, reason?: string) {
+    const turn = await this.planning.cancel(ref.id, reason);
     if (turn) this.runtime()?.cancelPlanningRun(String(turn.id), turn.runtime_id ? String(turn.runtime_id) : null);
   }
 
