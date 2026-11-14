@@ -10,7 +10,8 @@ use crate::keymap::SendMode;
 use crate::write::Outcome;
 use autopilot_shared::attachments::Attachment;
 use autopilot_shared::chat::{
-    ChatEntry, ChatSpec, ChatTurnState, ComposerSpec, ConfigurationScope,
+    ChatEntry, ChatSpec, ChatTurnState, ComposerSpec, ConfigurationScope, PendingAction,
+    PendingMessage,
 };
 use autopilot_shared::harness::{InstanceChoice, PickerView};
 use gpui::{App, Context, Task};
@@ -37,6 +38,10 @@ pub struct ChatViewModel {
     pub status: Option<String>,
     /// Why the last turn failed, under the transcript.
     pub turn_error: Option<String>,
+    /// Messages sent while a turn ran, not yet delivered, in delivery order.
+    pub pending: Vec<PendingMessage>,
+    /// Why the pending messages are not moving (`held_line`), if they are not.
+    pub held: Option<String>,
 }
 
 /// The composer's harness picker for this chat: what it shows, and why it
@@ -132,6 +137,12 @@ pub trait ChatSource: Sized + 'static {
     /// Delete a stored value and let the transcript report the missing state.
     fn revoke_config(&mut self, _request_id: &str, _cx: &mut Context<Self>) -> Task<Outcome> {
         Task::ready(Err("This chat cannot revoke configuration.".to_owned()))
+    }
+
+    /// Edit, switch, remove or deliver a pending message. Only a surface
+    /// whose server keeps pending messages has any to act on.
+    fn pending(&mut self, _action: PendingAction, _cx: &mut Context<Self>) -> Task<Outcome> {
+        Task::ready(Err("This chat has no pending messages.".to_owned()))
     }
 
     fn load_older(&mut self, cx: &mut Context<Self>);
