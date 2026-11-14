@@ -160,6 +160,7 @@ impl RenderOnce for Select {
             .when(quiet && (is_open || focused), |el| {
                 el.bg(color(base.panel_3))
             })
+            .when(quiet, |el| el.text_color(color(base.dim)))
             .when(quiet && !self.disabled, |el| {
                 el.hover(|el| el.bg(color(base.panel_3)))
             })

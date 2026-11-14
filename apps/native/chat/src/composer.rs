@@ -230,12 +230,7 @@ impl Composer {
 /// The hint text that may rest over an empty, unfocused field. Once the field
 /// is focused or holds text the hints step aside; the overlay itself is out of
 /// flow, so this never changes the writing area's geometry.
-fn resting_hints<'a>(
-    hints: &'a str,
-    focused: bool,
-    has_text: bool,
-    narrow: bool,
-) -> Option<&'a str> {
+fn resting_hints(hints: &str, focused: bool, has_text: bool, narrow: bool) -> Option<&str> {
     (!hints.is_empty() && !focused && !has_text && !narrow).then_some(hints)
 }
 
