@@ -3,6 +3,16 @@ import { z } from "zod";
 export * from "./harness-credentials";
 export * from "./vault-settings";
 export * from "./pr-skill";
+export * from "./environments";
+import {
+  ENVIRONMENT_KEY_MAX,
+  ENVIRONMENT_NAME_MAX,
+  ENVIRONMENT_REQUIREMENTS_MAX,
+  ENVIRONMENT_URL_MAX,
+  ENVIRONMENT_VERSION_MAX,
+  EnvironmentKind,
+  EnvironmentRequirementSchema,
+} from "./environments";
 export * from "./routing";
 export * from "./tool-approval";
 import { VisualEvidence } from "./visual-evidence";
@@ -1590,6 +1600,48 @@ export const CommandPayloads = {
    * Change a message that is still pending: its text, or whether it queues or
    * steers. Refused once delivery has started.
    */
+  /**
+   * Declare or edit one environment on a project.
+   *
+   * `environmentId` updates an existing row; omitting it appends a new one.
+   * A production environment is protected by default, so it can never be
+   * silently converted into an unprotected preview.
+   */
+  "environment.declare": z.object({
+    projectId: Id,
+    environmentId: Id.optional(),
+    name: z.string().trim().min(1).max(ENVIRONMENT_NAME_MAX),
+    kind: EnvironmentKind.default("custom"),
+    url: z.string().trim().max(ENVIRONMENT_URL_MAX).optional(),
+    /** The integration that reports state; `none` means nothing is connected. */
+    provider: z.string().trim().min(1).max(ENVIRONMENT_KEY_MAX).default("none"),
+    protected: z.boolean().optional(),
+    requiredChecks: z
+      .array(EnvironmentRequirementSchema)
+      .max(ENVIRONMENT_REQUIREMENTS_MAX)
+      .default([]),
+    requiredFlags: z
+      .array(EnvironmentRequirementSchema)
+      .max(ENVIRONMENT_REQUIREMENTS_MAX)
+      .default([]),
+  }),
+  /**
+   * Release the reviewed production candidate to one environment.
+   *
+   * `confirm` must be literally true and the two confirmation strings must
+   * name the environment and version the user saw. The server re-reads the
+   * candidate and its blockers; a changed candidate is refused rather than
+   * releasing something the user did not confirm.
+   */
+  "environment.release": z.object({
+    projectId: Id,
+    environmentId: Id,
+    version: z.string().trim().min(1).max(ENVIRONMENT_VERSION_MAX),
+    commit: z.string().trim().max(120).optional(),
+    confirm: z.literal(true),
+    confirmEnvironment: z.string().max(ENVIRONMENT_NAME_MAX),
+    confirmVersion: z.string().max(ENVIRONMENT_VERSION_MAX),
+  }),
   "chat.pending.update": z.object({
     ref: ChatRefInput,
     id: Id,

@@ -7,6 +7,7 @@ import type { AppUpdater } from "./domain/app-update";
 import { loadAppSettings, resolveUpdateAction } from "./domain/app-settings";
 import type { ChangeRequestSync } from "./domain/change-sync";
 import type { CommandService } from "./domain/commands";
+import type { EnvironmentService } from "./domain/environments";
 import { readAttachment } from "./domain/attachments";
 import { loadConductorImportStatus } from "./domain/conductor";
 import {
@@ -59,6 +60,7 @@ interface Deps {
   terminals: TerminalManager;
   noteCaptures: NoteCaptureService;
   hub: WorkerHub;
+  environments?: EnvironmentService;
 }
 
 function sseWrite(reply: FastifyReply, payload: string) {
@@ -66,7 +68,7 @@ function sseWrite(reply: FastifyReply, payload: string) {
 }
 
 export function registerRoutes(app: FastifyInstance, deps: Deps) {
-  const { db, store, commands, repos, updates, changes, terminals, noteCaptures, hub } = deps;
+  const { db, store, commands, repos, updates, changes, terminals, noteCaptures, hub, environments } = deps;
   registerRoutingRoutes(app, db);
   const githubOAuth = new GithubOAuthService(db);
 
@@ -198,6 +200,23 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     if (!review) return reply.code(404).send({ error: "unknown design review" });
     return { review };
   });
+
+  /**
+   * A project's environment inventory, current state and production candidate.
+   *
+   * Reads may seed a derived inventory for a project that never declared one.
+   * State is only ever what a provider reported: when none can be queried the
+   * environment is returned as `unknown` instead of being guessed.
+   */
+  app.get(
+    "/api/projects/:id/environments",
+    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+      const project = await db.one<Row>(`select id from projects where id = $1`, [req.params.id]);
+      if (!project) return reply.code(404).send({ error: "not found" });
+      if (!environments) return reply.code(503).send({ error: "Environment inventory is not available." });
+      return { ledger: await environments.ledger(req.params.id) };
+    },
+  );
 
   app.get("/api/projects", async () => ({ projects: await listProjectViews(db) }));
 

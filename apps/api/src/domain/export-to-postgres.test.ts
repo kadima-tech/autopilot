@@ -43,6 +43,12 @@ insert into project_note_transfers (id, note_id, from_project_id, to_project_id)
 insert into project_note_tickets (id, project_id, note_id, task_id) values ('nt_1', 'proj_1', 'note_1', 'task_z');
 insert into project_integrations (id, project_id, provider) values ('int_1', 'proj_1', 'github');
 insert into routing_policies (id, project_id, name, definition) values ('rpol_1', 'proj_1', 'Default', '{}');
+insert into project_environments (id, project_id, name, kind, provider, required_checks) values
+  ('env_1', 'proj_1', 'Production', 'production', 'none', '[]');
+insert into environment_observations (id, environment_id, health, version, commit_sha) values
+  ('envobs_1', 'env_1', 'healthy', '1.0.0', 'abc123');
+insert into environment_releases (id, project_id, environment_id, version, triggered_by) values
+  ('envrel_1', 'proj_1', 'env_1', '1.0.0', 'local-user');
 insert into workstreams (id, project_id, project_task_id, repo_id, title, branch, external_path, imported_session) values
   ('ws_1', 'proj_1', 'task_z', 'repo_1', 'Build it', 'agent/build-it', null, null),
   ('ws_2', 'proj_1', null, 'repo_1', 'Imported', 'imported', '/Users/me/conductor/workspaces/app/astana', '{"cwd": "/Users/me/conductor/workspaces/app/astana"}');

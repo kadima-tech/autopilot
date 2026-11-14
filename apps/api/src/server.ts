@@ -38,6 +38,7 @@ import { github } from "./domain/providers/github";
 import { assertSafeBind, loadAuthConfig, registerAuth } from "./domain/auth";
 import { ensureInstallId } from "./domain/install-id";
 import { GitHttpBackend } from "./domain/git-http";
+import { EnvironmentService } from "./domain/environments";
 import { registerGitRoutes } from "./git-routes";
 
 // `env-bootstrap` runs before the other imports, so OAuth/provider values from
@@ -90,6 +91,8 @@ async function main() {
   const repos = new RepoManager(DATA_DIR);
   const updates = await AppUpdater.create(DATA_DIR);
   const commands = new CommandService(db, store, repos, updates);
+  const environments = new EnvironmentService(db);
+  commands.attachEnvironments(environments);
   const noteCaptures = new NoteCaptureService(db, store);
   commands.attachNoteCapture(noteCaptures);
   const changes = new ChangeRequestSync(db, store, {
@@ -185,7 +188,7 @@ async function main() {
   // With auth on, every legitimate browser client is same-origin; reflecting any origin would only widen exposure.
   await app.register(cors, { origin: auth.apiToken ? false : true, exposedHeaders: ["x-idempotency-key"] });
   registerAuth(app, auth);
-  registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, noteCaptures, hub });
+  registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, noteCaptures, hub, environments });
   registerMemoryRoutes(app, memory);
   registerPlanningRoutes(app, planning, chat);
   registerSupervisorRoutes(app, supervisor, chat);

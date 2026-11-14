@@ -29,6 +29,8 @@
 //! - [`vault_store`]: the OS secure store that keeps the vault key and
 //!   recovery key.
 //! - [`client_identity`]: this native install's trusted-client-device key.
+//! - [`environments`]: a project's declared environments, their honest state,
+//!   production blockers and the guarded release payload.
 //! - [`projects`]: the Projects screen's portfolio grouping and filters, the
 //!   project page, the harness assignment draft, and the project dialog's
 //!   payloads.
@@ -54,6 +56,7 @@ pub mod chat;
 pub mod client_identity;
 pub mod de;
 pub mod design;
+pub mod environments;
 pub mod harness;
 pub mod harness_credentials;
 pub mod images;

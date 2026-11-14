@@ -366,6 +366,75 @@ create index if not exists project_integrations_project_idx on project_integrati
 create unique index if not exists project_integrations_project_provider_name_idx
   on project_integrations (project_id, provider, name);
 
+-- The environments a project is supposed to have. This is inventory, not
+-- infrastructure: it records what the product declares and which integration
+-- reports each environment's state. Nothing here deploys anything.
+--
+-- derived marks an inventory filled from the project on first read so an
+-- existing project never opens on an empty environment tab. Editing a derived
+-- row keeps the flag; it only says where the row came from.
+create table if not exists project_environments (
+  id              text primary key,
+  project_id      text not null references projects(id) on delete cascade,
+  name            text not null,
+  kind            text not null default 'custom',
+  url             text,
+  provider        text not null default 'none',
+  protected       boolean not null default false,
+  derived         boolean not null default false,
+  required_checks jsonb not null default '[]'::jsonb,
+  required_flags  jsonb not null default '[]'::jsonb,
+  sort_order      integer not null default 0,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now()
+);
+create index if not exists project_environments_project_idx
+  on project_environments (project_id, sort_order, created_at);
+create unique index if not exists project_environments_project_name_idx
+  on project_environments (project_id, name);
+
+-- One reading of an environment's state. Readings are append-only: the newest
+-- row is the last known state, and an old row is exactly what makes a "stale"
+-- label honest. A provider that cannot be reached writes nothing.
+create table if not exists environment_observations (
+  id             text primary key,
+  environment_id text not null references project_environments(id) on delete cascade,
+  health         text not null default 'unknown',
+  version        text,
+  commit_sha     text,
+  deployed_at    timestamptz,
+  checks         jsonb not null default '[]'::jsonb,
+  flags          jsonb not null default '[]'::jsonb,
+  detail         text,
+  checked_at     timestamptz not null default now(),
+  created_at     timestamptz not null default now()
+);
+create index if not exists environment_observations_environment_idx
+  on environment_observations (environment_id, checked_at desc);
+
+-- Every production release attempt, including the ones the guard refused.
+-- A blocked or failed attempt keeps the previous observation untouched, so the
+-- inventory still shows what is actually deployed.
+create table if not exists environment_releases (
+  id             text primary key,
+  project_id     text not null references projects(id) on delete cascade,
+  environment_id text not null references project_environments(id) on delete cascade,
+  version        text not null,
+  commit_sha     text,
+  status         text not null default 'blocked',
+  triggered_by   text not null,
+  confirmation   text not null default '',
+  message        text not null default '',
+  blockers       jsonb not null default '[]'::jsonb,
+  created_at     timestamptz not null default now(),
+  started_at     timestamptz,
+  finished_at    timestamptz
+);
+create index if not exists environment_releases_project_idx
+  on environment_releases (project_id, created_at desc);
+create index if not exists environment_releases_environment_idx
+  on environment_releases (environment_id, created_at desc);
+
 create table if not exists workstreams (
   id           text primary key,
   project_id   text not null references projects(id) on delete cascade,
