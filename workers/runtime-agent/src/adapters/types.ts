@@ -3,6 +3,8 @@ import type {
   AttachmentData,
   ComposedPrompt,
   DesignHandoffReference,
+  LeaseBilling,
+  LeaseBrokerCapability,
   LeaseChat,
   ReportedRunUsage,
 } from "@autopilot/contracts";
@@ -48,6 +50,19 @@ export interface AdapterContext {
    * machine. The value must never be logged, emitted or written to disk.
    */
   credential?: RunCredential | null;
+  /**
+   * How this run pays, stated by the control plane before the harness starts.
+   * Absent on an older control plane; the adapter then keeps the historical
+   * API-key behaviour and never guesses subscription usage.
+   */
+  billing?: LeaseBilling | null;
+  /**
+   * A lease-bound capability to mint a short-lived subscription access token.
+   * Set only for a subscription run. The refresh token is never here.
+   */
+  broker?: LeaseBrokerCapability | null;
+  /** HTTP base of the control plane, for the mint endpoint and tool URLs. */
+  controlBase?: string | null;
   branch: string;
   /** Branch the workstream will merge into (main, master, …). */
   baseBranch?: string;

@@ -82,9 +82,10 @@ export interface VaultDeviceView {
 export interface VaultAuditEntry {
   id: string;
   /** `runtime.approve`, `runtime.reject`, `runtime.revoke`, `device.approve`,
-   * `device.reject`, `device.revoke`, `credential.rotate`, `vault.rotate`. */
+   * `device.reject`, `device.revoke`, `credential.rotate`, `vault.rotate`,
+   * `broker.account.*`, `broker.mint`. */
   action: string;
-  subjectKind: "runtime" | "device" | "credential" | "vault";
+  subjectKind: "runtime" | "device" | "credential" | "vault" | "broker";
   subjectId: string;
   subjectLabel: string;
   actorId: string;
@@ -117,6 +118,16 @@ export interface VaultRotationCredential {
  */
 export interface VaultRotationView {
   credentials: VaultRotationCredential[];
+  /**
+   * Broker refresh-token ciphertexts under the same vault key. They must be
+   * re-encrypted in the same rotation or the broker loses the lineage.
+   */
+  brokerAccounts: Array<{
+    id: string;
+    harnessId: string;
+    displayName: string;
+    ciphertext: CredentialCiphertext;
+  }>;
   recipients: Array<{
     kind: "runtime" | "device";
     id: string;
@@ -146,4 +157,6 @@ export interface VaultRotationInput {
     envelope: SealedBoxEnvelope;
   }>;
   credentials: RotatedCredential[];
+  /** Refreshed ciphertext for every live broker account, keyed by account id. */
+  brokerAccounts?: RotatedCredential[];
 }

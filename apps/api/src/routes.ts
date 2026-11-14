@@ -25,6 +25,14 @@ import { approveRuntime, rejectRuntime, removeRuntime } from "./domain/runtime-i
 import { getVault } from "./domain/harness-credentials";
 import { getVaultRotation, getVaultSettings } from "./domain/vault-settings";
 import {
+  getBrokerSettings,
+  mintBrokerToken,
+  recordBillingEvidence,
+  revokeBrokerAccount,
+  saveBrokerAccount,
+  saveBrokerVaultKey,
+} from "./domain/credential-broker";
+import {
   approveClientDevice,
   listClientDeviceViews,
   rejectClientDevice,
@@ -510,6 +518,118 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
    * sees a key or a plaintext value on this path.
    */
   app.get("/api/vault/rotation", async () => getVaultRotation(db));
+
+  /**
+   * The credential broker's Settings read: accounts, harness readiness and the
+   * broker's public key. Metadata only; a refresh or access token never appears.
+   */
+  app.get("/api/broker/settings", async () => getBrokerSettings(db));
+
+  /**
+   * The mint endpoint workers call. It is public at the auth layer because the
+   * bearer capability minted for one lease is the authority, not the operator
+   * session: a Grok helper runs as a child of the harness and has no session.
+   * The capability is checked against the active lease, the runtime's approval
+   * state and the account generation on every call.
+   */
+  app.post("/api/broker/mint", async (req, reply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const header = String(req.headers.authorization ?? "");
+    const token = header.startsWith("Bearer ")
+      ? header.slice("Bearer ".length).trim()
+      : typeof body.token === "string"
+        ? body.token.trim()
+        : "";
+    const result = await mintBrokerToken(db, token);
+    if (!result.ok) {
+      const status =
+        result.code === "capability_invalid"
+          ? 401
+          : result.code === "broker_unavailable"
+            ? 503
+            : result.code === "account_needs_reconnect" || result.code === "account_revoked"
+              ? 409
+              : 400;
+      return reply.code(status).send({ ok: false, code: result.code, error: result.error });
+    }
+    // The response carries a short-lived access token. It is never logged or
+    // written to the event stream; the worker keeps it in memory only.
+    return { ok: true, ...result.token };
+  });
+
+  /** Seal the install vault key to the broker's X25519 public key. */
+  app.post("/api/broker/vault-key", async (req, reply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await saveBrokerVaultKey(db, {
+      envelope: body.envelope,
+      fingerprint: body.fingerprint,
+    });
+    if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
+    return { ok: true, fingerprint: result.fingerprint };
+  });
+
+  /** Connect (or reconnect) one subscription account. */
+  app.post("/api/broker/accounts", async (req, reply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await saveBrokerAccount(db, {
+      harnessId: body.harnessId,
+      displayName: body.displayName,
+      accountId: body.accountId,
+      planType: body.planType,
+      ciphertext: body.ciphertext,
+      tokenEndpoint: body.tokenEndpoint,
+      clientId: body.clientId,
+      oauthScope: body.oauthScope,
+    });
+    if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
+    return { ok: true, account: result.account };
+  });
+
+  /** Reconnect keeps the same row; the id is the stable identity. */
+  app.post(
+    "/api/broker/accounts/:id/reconnect",
+    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const existing = await db.one<Record<string, any>>(`select * from broker_accounts where id = $1`, [
+        req.params.id,
+      ]);
+      if (!existing) return reply.code(404).send({ ok: false, error: "Unknown subscription account" });
+      const result = await saveBrokerAccount(db, {
+        harnessId: existing.harness_id,
+        displayName: body.displayName ?? existing.display_name,
+        accountId: existing.account_id,
+        planType: body.planType ?? existing.plan_type,
+        ciphertext: body.ciphertext,
+        tokenEndpoint: body.tokenEndpoint ?? existing.token_endpoint,
+        clientId: body.clientId ?? existing.client_id,
+        oauthScope: body.oauthScope ?? existing.oauth_scope,
+      });
+      if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
+      return { ok: true, account: result.account };
+    },
+  );
+
+  app.post(
+    "/api/broker/accounts/:id/revoke",
+    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+      const result = await revokeBrokerAccount(db, req.params.id);
+      if (!result.ok) return reply.code(404).send({ ok: false, error: result.error });
+      return { ok: true, account: result.account };
+    },
+  );
+
+  /**
+   * Record that a live billing test passed. Only an explicit operator action
+   * can move a harness from credit-backed labelling to "subscription proven".
+   */
+  app.post(
+    "/api/broker/accounts/:id/billing-evidence",
+    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+      const result = await recordBillingEvidence(db, req.params.id);
+      if (!result.ok) return reply.code(404).send({ ok: false, error: result.error });
+      return { ok: true, account: result.account };
+    },
+  );
 
   app.get("/api/client-devices", async () => ({ devices: await listClientDeviceViews(db) }));
 

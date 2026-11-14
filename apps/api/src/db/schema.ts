@@ -108,6 +108,91 @@ create table if not exists harness_credentials (
   unique (profile_id, kind)
 );
 
+-- One subscription account the credential broker owns.
+--
+-- The refresh token is the native app's XChaCha20-Poly1305 ciphertext under the
+-- install vault key, exactly like a headless credential. The broker opens the
+-- vault key from a sealed copy (broker_vault_keys) whose X25519 secret lives
+-- outside this database, so a database backup alone cannot refresh an account.
+-- No plaintext token, access token or ciphertext is ever returned by a read.
+create table if not exists broker_accounts (
+  id                  text primary key,
+  harness_id          text not null,
+  display_name        text not null default '',
+  account_id          text not null,
+  plan_type           text,
+  -- Always subscription for this table; it exists so a row can be marked
+  -- credit-backed when live billing evidence has not been recorded.
+  billing_evidence    text not null default 'unverified',
+  status              text not null default 'active',
+  status_reason       text,
+  vault_id            text not null references credential_vaults(id) on delete cascade,
+  -- Null after revocation: the lineage is invalidated rather than kept for a
+  -- later retry. A reconnect writes a fresh ciphertext.
+  ciphertext          jsonb,
+  -- Short-lived access token, also encrypted under the vault key. Cleared on a
+  -- reconnect and when the account is revoked.
+  access_ciphertext   jsonb,
+  access_expires_at   timestamptz,
+  generation          integer not null default 1,
+  token_endpoint      text not null,
+  client_id           text not null,
+  oauth_scope         text,
+  last_refresh_at     timestamptz,
+  last_mint_at        timestamptz,
+  live_billing_tested_at timestamptz,
+  revoked_at          timestamptz,
+  created_at          timestamptz not null default now(),
+  updated_at          timestamptz not null default now(),
+  unique (harness_id, account_id),
+  check (harness_id in ('codex','grok')),
+  check (billing_evidence in ('unverified','recorded')),
+  check (status in ('active','needs_reconnect','revoked'))
+);
+
+-- The one refresher allowed to spend this account's refresh token. The row is
+-- the durable lease: owner_id is an API-process instance, expires_at is
+-- refreshed by the holder, and a loser must stop rather than race. generation
+-- fences a lease that was taken before a rotation.
+create table if not exists broker_refresh_leases (
+  account_id  text primary key references broker_accounts(id) on delete cascade,
+  owner_id    text not null,
+  generation  integer not null,
+  acquired_at timestamptz not null default now(),
+  expires_at  timestamptz not null
+);
+
+-- A durable refresh-attempt record. in_flight is written before the vendor
+-- call and replaced by an outcome afterwards, so a crash between the vendor's
+-- rotation and the persist leaves evidence. The next mint treats that as
+-- needs_reconnect instead of replaying the old token.
+create table if not exists broker_refresh_attempts (
+  id               text primary key,
+  account_id       text not null references broker_accounts(id) on delete cascade,
+  owner_id         text not null,
+  generation_before integer not null,
+  generation_after  integer,
+  started_at       timestamptz not null default now(),
+  committed_at     timestamptz,
+  outcome          text not null default 'in_flight',
+  error_code       text,
+  error_detail     text,
+  retry_safe       boolean not null default false,
+  check (outcome in ('in_flight','rotated','failed','abandoned'))
+);
+create index if not exists broker_refresh_attempts_account_idx
+  on broker_refresh_attempts (account_id, started_at desc);
+
+-- The install vault key sealed to the broker's X25519 public key. The envelope
+-- is useless without the broker secret held outside the database. One row.
+create table if not exists broker_vault_keys (
+  id            text primary key,
+  envelope      jsonb not null,
+  fingerprint   text,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now()
+);
+
 -- A native app installation that the operator trusted as a client device.
 -- It holds no lease; it holds a wrapped copy of the vault key so a second Mac
 -- can decrypt credentials locally after the user approves it.
@@ -499,6 +584,12 @@ create table if not exists runs (
   usage_source      text,
   usage_detail      text,
   usage_recorded_at timestamptz,
+  -- Stated before the harness starts, so spend is never silent. subscription
+  -- draws on the broker account; credits uses the profile's API key.
+  billing_mode      text,
+  billing_label     text,
+  billing_source    text,
+  broker_account_id text,
   created_at     timestamptz not null default now()
 );
 
@@ -1987,6 +2078,19 @@ export const MIGRATIONS: string[] = [
   `update runtimes set approval_state = 'approved' where legacy_unclaimed = true and approval_state = 'pending'`,
   // Settings shows when a stored credential was last carried by a lease.
   `alter table harness_credentials add column if not exists last_used_at timestamptz`,
+  // Billing is recorded on the run before the harness spends, and a
+  // subscription run names the broker account it draws on.
+  `alter table runs add column if not exists billing_mode text`,
+  `alter table runs add column if not exists billing_label text`,
+  `alter table runs add column if not exists billing_source text`,
+  `alter table runs add column if not exists broker_account_id text`,
+  // A mint capability is bound to the lease that carried it; the token is a
+  // random secret, never the refresh token or an access token.
+  `alter table leases add column if not exists broker_token text`,
+  `alter table leases add column if not exists broker_account_id text`,
+  `alter table leases add column if not exists broker_generation integer`,
+  `create index if not exists leases_broker_token_idx on leases (broker_token) where broker_token is not null`,
+  `create index if not exists broker_accounts_status_idx on broker_accounts (status, harness_id)`,
 ];
 
 /**

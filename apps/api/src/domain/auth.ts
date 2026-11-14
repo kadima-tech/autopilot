@@ -86,6 +86,10 @@ export function isPublicRoute(method: string, url: string): boolean {
   if (pathname.startsWith("/api/auth/")) return true;
   if (pathname === "/api/agent/tools" || pathname.startsWith("/api/agent/tools/")) return true;
   if (pathname === "/api/planning/tools" && method === "POST") return true;
+  // The broker mint carries its own lease-bound capability; a harness child
+  // (the Grok auth-provider helper, the Codex app-server bridge) has no
+  // operator session. The capability is checked on every call.
+  if (pathname === "/api/broker/mint" && method === "POST") return true;
   if (pathname === "/api/mcp") return true;
   if (pathname.startsWith("/api/git/")) return true;
   return false;

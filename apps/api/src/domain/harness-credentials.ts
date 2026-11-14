@@ -33,11 +33,12 @@ import type { Db } from "../db";
 import { toIso } from "../db";
 import { newId } from "./ids";
 import { recordAudit } from "./settings-audit";
+import { applyBrokerRotation, listBrokerRotationSecrets } from "./credential-broker";
+import { INSTALL_VAULT_ID } from "./vault-constants";
+
+export { INSTALL_VAULT_ID } from "./vault-constants";
 
 type Row = Record<string, any>;
-
-/** Credential scope is the install today; #250 can add a profile dimension. */
-export const INSTALL_VAULT_ID = "vault_install";
 
 /** The catalogue name, for a Settings row; the id is the fallback. */
 function harnessName(harnessId: string): string {
@@ -405,7 +406,7 @@ export async function listRotationCredentials(db: Db): Promise<VaultRotationCred
  */
 export async function rotateVault(
   db: Db,
-  input: { recoveryWrap: unknown; recipients: unknown; credentials: unknown },
+  input: { recoveryWrap: unknown; recipients: unknown; credentials: unknown; brokerAccounts?: unknown },
 ): Promise<CredentialResult<{ vault: VaultView }>> {
   if (!isRecoveryWrap(input.recoveryWrap)) {
     return { ok: false, error: "the recovery wrap must be the app's new vault-key ciphertext" };
@@ -443,6 +444,43 @@ export async function rotateVault(
     };
   }
 
+  // Broker refresh tokens live under the same vault key. A rotation that
+  // silently skipped them would leave the broker unable to refresh, so the
+  // replacement set must cover every live account exactly.
+  const brokerSecrets = await listBrokerRotationSecrets(db);
+  const brokerExpected = new Set(brokerSecrets.map((secret) => secret.id));
+  const brokerReplacements = new Map<string, RotatedCredential>();
+  if (!Array.isArray(input.brokerAccounts) && brokerExpected.size > 0) {
+    return {
+      ok: false,
+      error: "the vault rotation is missing the subscription account credentials",
+    };
+  }
+  const incomingBroker = Array.isArray(input.brokerAccounts) ? input.brokerAccounts : [];
+  for (const candidate of incomingBroker) {
+    if (!candidate || typeof candidate !== "object") {
+      return { ok: false, error: "a rotated subscription account is malformed" };
+    }
+    const row = candidate as Partial<RotatedCredential>;
+    if (typeof row.id !== "string" || !row.id.trim()) {
+      return { ok: false, error: "a rotated subscription account has no id" };
+    }
+    const id = row.id.trim();
+    if (brokerReplacements.has(id)) return { ok: false, error: `duplicate rotated subscription account ${id}` };
+    if (!brokerExpected.has(id)) return { ok: false, error: `unknown subscription account ${id}` };
+    if (!isCredentialCiphertext(row.ciphertext)) {
+      return { ok: false, error: `rotated subscription account ${id} is not a valid ciphertext envelope` };
+    }
+    brokerReplacements.set(id, { id, ciphertext: row.ciphertext });
+  }
+  const missingBroker = [...brokerExpected].filter((id) => !brokerReplacements.has(id));
+  if (missingBroker.length > 0) {
+    return {
+      ok: false,
+      error: `the vault rotation is missing subscription account${missingBroker.length === 1 ? "" : "s"} ${missingBroker.join(", ")}`,
+    };
+  }
+
   await db.tx(async (inner) => {
     await inner.rows(
       `insert into credential_vaults (id, recovery_wrap)
@@ -457,6 +495,7 @@ export async function rotateVault(
         [replacement.id, JSON.stringify(replacement.ciphertext)],
       );
     }
+    await applyBrokerRotation(inner, [...brokerReplacements.values()]);
     await recordAudit(inner, {
       action: "vault.rotate",
       subjectKind: "vault",
@@ -465,6 +504,7 @@ export async function rotateVault(
       detail: {
         credentials: replacements.size,
         recipients: checked.recipients.length,
+        brokerAccounts: brokerReplacements.size,
       },
     });
   });

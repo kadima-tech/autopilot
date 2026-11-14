@@ -101,7 +101,9 @@ export class DesignAgentService {
         return {
           type: "lease", purpose: "design", chat: leaseChat("design"), runId: job.id, workstreamId: job.review_id,
           leaseId, epoch: Number(claimed.epoch), adapter: job.harness, model: String(object(job.request).model ?? ""),
-          profile, credential: delivered.credential, resumeSessionId: null,
+          profile, credential: delivered.credential,
+          billing: { mode: "credits" as const, label: "API credits", source: "default" as const, accountId: null },
+          resumeSessionId: null,
           task: { title: `Design: ${job.stage}`, objective: object(job.request).objective, risk: "low" },
           workspace: { path: path.resolve(this.dataDir, "design", job.review_id, job.id), branch: "", baseBranch: "", baseRef: "", repoPath: "" },
         };

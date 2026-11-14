@@ -772,6 +772,7 @@ export class CommandService {
             recoveryWrap: input.payload.recoveryWrap,
             recipients: input.payload.recipients,
             credentials: input.payload.credentials,
+            brokerAccounts: input.payload.brokerAccounts,
           });
           if (rotated.ok) void this.hub?.pushVault().catch(() => undefined);
           return rotated.ok

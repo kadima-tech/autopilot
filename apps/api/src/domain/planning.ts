@@ -798,7 +798,10 @@ export class PlanningService {
           },
         });
         await pinLeaseTools(this.db, String(t.id), resolvedTools);
-        return {type:"lease",purpose:breakout?"breakout":"planning",chat:leaseChat(breakout?"breakout":"planning",{tools,toolGrants:resolvedTools.grants}),runId:t.id,workstreamId:c.id,leaseId,epoch:claimed.epoch,adapter:t.adapter,model:t.model,profile,credential:delivered.credential,resumeSessionId:null,
+        return {type:"lease",purpose:breakout?"breakout":"planning",chat:leaseChat(breakout?"breakout":"planning",{tools,toolGrants:resolvedTools.grants}),runId:t.id,workstreamId:c.id,leaseId,epoch:claimed.epoch,adapter:t.adapter,model:t.model,profile,credential:delivered.credential,
+          // Chat surfaces have no broker mint capability in this workstream;
+          // they are explicitly credit-backed rather than silently unlabeled.
+          billing:{mode:"credits" as const,label:"API credits",source:"default" as const,accountId:null},resumeSessionId:null,
           tools,
           task:breakout
             ? {title:`Breakout: ${breakout.title}`,risk:"low",objective:breakoutObjective(breakout,String(parent?.title??"Project manager"),snapshot,transcript)}

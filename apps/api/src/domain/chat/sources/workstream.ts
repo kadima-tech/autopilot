@@ -7,6 +7,7 @@ import type { CommandService } from "../../commands";
 import { buildWorkerKickoffTask } from "../../design-handoff";
 import { profilePayload } from "../../harness-profiles";
 import { credentialHasCapacity, leaseCredentialFor, withCredentialSlot } from "../../harness-credentials";
+import { issueBrokerCapability, resolveBilling } from "../../credential-broker";
 import { newId } from "../../ids";
 import { StaleLeaseError } from "../../lease-fence";
 import { providerForRemote } from "../../providers";
@@ -499,6 +500,34 @@ export class WorkstreamTurnSource implements TurnSource {
 
     const profile = run.profile_id ? await profilePayload(this.db, run.profile_id) : null;
 
+    // Billing is decided before the lease exists, so nothing spends before the
+    // run states whether it draws on the subscription or API credits. A
+    // subscription choice with no healthy broker account fails here; it never
+    // falls back to credits.
+    const projectConfigRow = await this.db.one<Row>(
+      `select p.configuration from workstreams w join projects p on p.id = w.project_id where w.id = $1`,
+      [wsId],
+    );
+    const projectConfiguration =
+      typeof projectConfigRow?.configuration === "string"
+        ? JSON.parse(projectConfigRow.configuration)
+        : (projectConfigRow?.configuration ?? {});
+    const resolvedBilling = await resolveBilling(this.db, {
+      adapter: run.adapter,
+      profileSettings: profile?.settings,
+      projectConfiguration,
+    });
+    if (!resolvedBilling.ok) {
+      // Record the requested mode even though the run fails before a lease:
+      // the error and the label must agree about why nothing was spent.
+      await this.db.rows(
+        `update runs set billing_mode = 'subscription', billing_label = 'Subscription usage', billing_source = 'settings' where id = $1`,
+        [run.id],
+      );
+      throw new Error(resolvedBilling.error);
+    }
+    const { billing, account: brokerAccount } = resolvedBilling;
+
     // Attachments are part of the work, not UI decoration: the worker needs the
     // bytes to materialise them for the harness.
     const attachmentRows = await this.db.rows<Row>(
@@ -563,17 +592,47 @@ export class WorkstreamTurnSource implements TurnSource {
       `insert into leases (id, run_id, runtime_id, epoch, expires_at, tool_token) values ($1,$2,$3,$4, now() + interval '30 seconds', $5)`,
       [leaseId, run.id, runtimeId, epoch, toolToken],
     );
+    // The mint capability is bound to this lease. A credits run gets none.
+    const brokerCapability = await issueBrokerCapability(this.db, {
+      leaseId,
+      billing,
+      account: brokerAccount,
+    });
     // Pin the definition versions this lease was issued with. A later library
     // edit changes the library, not this run.
     await pinLeaseTools(this.db, leaseId, resolvedTools);
     await this.db.rows(
-      `update runs set status = 'leased', runtime_id = $2, branch = $3, worktree_path = $4, base_sha = $5, started_at = coalesce(started_at, now()) where id = $1`,
-      [run.id, runtimeId, branch, worktreePath, baseSha],
+      `update runs set status = 'leased', runtime_id = $2, branch = $3, worktree_path = $4, base_sha = $5,
+              billing_mode = $6, billing_label = $7, billing_source = $8, broker_account_id = $9,
+              started_at = coalesce(started_at, now())
+        where id = $1`,
+      [
+        run.id,
+        runtimeId,
+        branch,
+        worktreePath,
+        baseSha,
+        billing.mode,
+        billing.label,
+        billing.source,
+        billing.accountId,
+      ],
     );
 
     await this.store.append(
       wsId,
-      [{ type: "run.leased", payload: { runId: run.id, runtimeId, epoch, branch, worktree: worktreePath ?? "" } }],
+      [
+        {
+          type: "run.leased",
+          payload: {
+            runId: run.id,
+            runtimeId,
+            epoch,
+            branch,
+            worktree: worktreePath ?? "",
+          },
+        },
+      ],
       "system",
     );
 
@@ -611,6 +670,8 @@ export class WorkstreamTurnSource implements TurnSource {
       // Ciphertext only: the worker unwraps the vault key it received at hello
       // and decrypts this for the harness child process alone.
       credential: credential ?? null,
+      billing,
+      ...(brokerCapability ? { broker: brokerCapability } : {}),
       ...(gitLease ? { git: gitLease } : {}),
       workspace: {
         path: worktreePath ?? "",
