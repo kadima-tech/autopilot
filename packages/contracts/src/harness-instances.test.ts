@@ -27,8 +27,8 @@ const usage = { status: "ok", allowance: "windowed", subscription: "max", plan: 
 
 const claude = harness({
   profiles: [
-    { id: "prof_work", harnessId: "claude", name: "work", sourcePath: "~/.claude-work", configDirEnv: null, fileCount: 3, settings: {}, createdAt: "" },
-    { id: "prof_home", harnessId: "claude", name: "home", sourcePath: "~/.claude-home", configDirEnv: null, fileCount: 2, settings: {}, createdAt: "" },
+    { id: "prof_work", harnessId: "claude", name: "work", sourcePath: "~/.claude-work", configDirEnv: null, fileCount: 3, settings: {}, credentials: [], createdAt: "" },
+    { id: "prof_home", harnessId: "claude", name: "home", sourcePath: "~/.claude-home", configDirEnv: null, fileCount: 2, settings: {}, credentials: [], createdAt: "" },
   ],
   instances: [
     { id: "i1", harnessId: "claude", runtimeId: "rt_1", name: "work", account: "sjaak@kadima.tech", configPath: "~/.claude-work", profileId: "prof_work", usage },

@@ -7,6 +7,9 @@
 
 use crate::chat::{ChatSurface, ChatView};
 use crate::de;
+use crate::harness_credentials::{
+    CredentialCiphertext, HarnessCredentialSummary, RecoveryWrap, VaultRecipient, VaultView,
+};
 use crate::routing;
 use crate::runtime_identity::RuntimeApprovalState;
 use serde::de::DeserializeOwned;
@@ -595,6 +598,10 @@ pub struct Runtime {
     /// Free-form in the contract (adapters, models, harnesses, sandbox).
     #[serde(deserialize_with = "de::object")]
     pub capabilities: Map<String, Value>,
+    /// Canonical `x25519:` key the vault wraps are sealed to; `None` until the
+    /// runtime presents one.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub public_key: Option<String>,
     /// Derived from the presented public key; `None` until one is presented.
     #[serde(deserialize_with = "de::opt_string")]
     pub fingerprint: Option<String>,
@@ -701,6 +708,9 @@ pub struct HarnessProfile {
     pub name: String,
     #[serde(deserialize_with = "de::number")]
     pub file_count: i64,
+    /// Attached headless credentials; metadata only.
+    #[serde(deserialize_with = "de::vec")]
+    pub credentials: Vec<HarnessCredentialSummary>,
 }
 
 /// One account/config of a harness on one machine.
@@ -923,6 +933,8 @@ pub enum ApiError {
         message: String,
     },
     Decode(String),
+    /// A local operation before/after the request failed (vault store, crypto).
+    Local(String),
 }
 
 impl std::fmt::Display for ApiError {
@@ -937,6 +949,7 @@ impl std::fmt::Display for ApiError {
             }
             Self::Status { status, message } => write!(f, "HTTP {status}: {message}"),
             Self::Decode(detail) => write!(f, "unexpected response: {detail}"),
+            Self::Local(detail) => write!(f, "{detail}"),
         }
     }
 }
@@ -986,6 +999,7 @@ impl ApiError {
             ApiError::Status { status, message } if message == "request failed" => {
                 format!("The {what} request failed (HTTP {status}).")
             }
+            ApiError::Local(message) => message.clone(),
             other => other.message(),
         }
     }
@@ -1253,6 +1267,84 @@ impl ApiClient {
         }
         self.get_json::<Body>("/api/harnesses")
             .map(|body| body.harnesses)
+    }
+
+    /// The install's credential vault as ciphertext plus recipient metadata.
+    pub fn vault(&self) -> ApiResult<Option<VaultView>> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Body {
+            #[serde(deserialize_with = "de::opt")]
+            vault: Option<VaultView>,
+        }
+        self.get_json::<Body>("/api/vault").map(|body| body.vault)
+    }
+
+    /// Create or replace the vault and its per-runtime wrapped copies.
+    pub fn save_vault(
+        &self,
+        recovery_wrap: &RecoveryWrap,
+        recipients: &[VaultRecipient],
+    ) -> ApiResult<VaultView> {
+        #[derive(Deserialize)]
+        struct Body {
+            vault: VaultView,
+        }
+        self.command_json::<Body>(
+            "harness.vault.save",
+            serde_json::json!({ "recoveryWrap": recovery_wrap, "recipients": recipients }),
+        )
+        .map(|body| body.vault)
+    }
+
+    /// Replace the wrapped copies after a fresh-device recovery.
+    pub fn rewrap_vault(&self, recipients: &[VaultRecipient]) -> ApiResult<VaultView> {
+        #[derive(Deserialize)]
+        struct Body {
+            vault: VaultView,
+        }
+        self.command_json::<Body>(
+            "harness.vault.rewrap",
+            serde_json::json!({ "recipients": recipients }),
+        )
+        .map(|body| body.vault)
+    }
+
+    /// Attach an encrypted credential to a harness profile.
+    pub fn save_harness_credential(
+        &self,
+        profile_id: &str,
+        kind: &str,
+        ciphertext: &CredentialCiphertext,
+    ) -> ApiResult<HarnessCredentialSummary> {
+        #[derive(Deserialize)]
+        struct Body {
+            credential: HarnessCredentialSummary,
+        }
+        self.command_json::<Body>(
+            "harness.credential.save",
+            serde_json::json!({
+                "profileId": profile_id,
+                "kind": kind,
+                "ciphertext": ciphertext,
+            }),
+        )
+        .map(|body| body.credential)
+    }
+
+    /// A command whose `result` is a typed JSON object.
+    fn command_json<T: DeserializeOwned>(&self, kind: &str, payload: Value) -> ApiResult<T> {
+        let response = self.command(kind, payload)?;
+        if !response.ok {
+            return Err(ApiError::Status {
+                status: 200,
+                message: response
+                    .error
+                    .unwrap_or_else(|| "the command was refused".to_owned()),
+            });
+        }
+        serde_json::from_value(response.result.unwrap_or(Value::Null))
+            .map_err(|error| ApiError::Decode(error.to_string()))
     }
 
     /// Recorded run consumption, scoped to a project and/or a time boundary.

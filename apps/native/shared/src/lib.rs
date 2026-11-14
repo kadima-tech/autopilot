@@ -23,6 +23,11 @@
 //!   was visual, as the report and the board card show them.
 //! - [`harness`]: harness instances (harness × account), the live model
 //!   catalog and the one harness/model selection every picker uses.
+//! - [`harness_credentials`]: the native port of the harness-credential
+//!   scheme (sealed vault-key wraps, credential AEAD, recovery) and the
+//!   headless credential catalogue.
+//! - [`vault_store`]: the OS secure store that keeps the vault key and
+//!   recovery key.
 //! - [`projects`]: the Projects screen's portfolio grouping and filters, the
 //!   project page, the harness assignment draft, and the project dialog's
 //!   payloads.
@@ -48,6 +53,7 @@ pub mod chat;
 pub mod de;
 pub mod design;
 pub mod harness;
+pub mod harness_credentials;
 pub mod images;
 pub mod markdown;
 pub mod memory;
@@ -63,6 +69,7 @@ pub mod task_refs;
 pub mod text;
 pub mod theme;
 pub mod usage;
+pub mod vault_store;
 pub mod visual_evidence;
 
 pub mod supervisor;

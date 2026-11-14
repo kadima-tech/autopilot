@@ -132,6 +132,7 @@ mod tests {
                 id: "prof_work".into(),
                 name: "work".into(),
                 file_count: 3,
+                credentials: Vec::new(),
             }],
             instances: vec![
                 HarnessInstance {
