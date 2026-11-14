@@ -1,0 +1,280 @@
+//! Wording and small rules for the Settings screen.
+//!
+//! The screen renders; this module decides how a credential, device or audit
+//! row reads. Keeping it here means the credential list, the revoke warning and
+//! the rotation offer are testable without a window.
+
+use crate::harness_credentials::{HarnessCredentialView, VaultAuditEntry, VaultDeviceView};
+use crate::present::{plural, relative_time};
+use crate::runtime_identity::RuntimeApprovalState;
+
+/// `work, personal`; an empty list never renders a dangling separator.
+pub fn profiles_label(profiles: &[crate::harness_credentials::CredentialProfileRef]) -> String {
+    if profiles.is_empty() {
+        "No profile".to_owned()
+    } else {
+        profiles.iter().map(|profile| profile.name.clone()).collect::<Vec<_>>().join(", ")
+    }
+}
+
+/// `Used by work` / `Used by work and 2 other profiles`.
+pub fn credential_profiles_line(profiles: &[crate::harness_credentials::CredentialProfileRef]) -> String {
+    match profiles.len() {
+        0 => "Not attached to a profile".to_owned(),
+        1 => format!("Used by {}", profiles[0].name),
+        count => format!(
+            "Used by {} and {} other profile{}",
+            profiles[0].name,
+            count - 1,
+            plural(count - 1)
+        ),
+    }
+}
+
+pub fn credential_used_line(credential: &HarnessCredentialView, now: i64) -> String {
+    match credential.last_used_at.as_deref() {
+        Some(at) if !at.is_empty() => format!("Last used {}", relative_time(at, now)),
+        _ => "Never used".to_owned(),
+    }
+}
+
+pub fn credential_created_line(credential: &HarnessCredentialView, now: i64) -> String {
+    format!("Created {}", relative_time(&credential.created_at, now))
+}
+
+/// The one write-only sentence beside every replace action.
+pub const WRITE_ONLY_HINT: &str =
+    "A stored value can never be read back. Replacing it re-encrypts it once; the next lease on every approved device uses the new value, while runs already in flight finish on the old one.";
+
+/// The confirmation before a credential value is replaced.
+pub fn replace_credential_hint(profile: &str, env_var: &str) -> String {
+    format!(
+        "Replacing the value for {profile} re-encrypts it once and delivers it to every approved device from its next lease. {env_var} already handed to an in-flight run stays with that run."
+    )
+}
+
+/// `Runtime` or `Client device`, the two device kinds Settings lists.
+pub fn device_kind_label(device: &VaultDeviceView) -> &'static str {
+    if device.kind == "device" {
+        "Client device"
+    } else {
+        "Runtime"
+    }
+}
+
+pub fn device_approval_label(device: &VaultDeviceView) -> &'static str {
+    RuntimeApprovalState::parse(&device.approval_state)
+        .unwrap_or_default()
+        .label()
+}
+
+/// `macOS · arm64 · seen 3m ago`, omitting absent fields rather than printing
+/// "unknown" three times.
+pub fn device_detail(device: &VaultDeviceView, now: i64) -> String {
+    let mut parts = Vec::new();
+    if let Some(os) = device.os.as_deref().filter(|value| !value.is_empty()) {
+        parts.push(os.to_owned());
+    }
+    if let Some(arch) = device.arch.as_deref().filter(|value| !value.is_empty()) {
+        parts.push(arch.to_owned());
+    }
+    if let Some(host) = device.host.as_deref().filter(|value| !value.is_empty()) {
+        parts.push(host.to_owned());
+    }
+    if device.online {
+        parts.push("online".to_owned());
+    } else if let Some(last) = device.last_seen.as_deref().filter(|value| !value.is_empty()) {
+        parts.push(format!("seen {}", relative_time(last, now)));
+    } else {
+        parts.push("never seen".to_owned());
+    }
+    parts.join(" · ")
+}
+
+pub fn device_fingerprint(device: &VaultDeviceView) -> &str {
+    device.fingerprint.as_deref().filter(|value| !value.is_empty()).unwrap_or("No key presented")
+}
+
+/// `Approved by local-user 3m ago` / `Pending approval`.
+pub fn device_approval_line(device: &VaultDeviceView, now: i64) -> String {
+    let state = RuntimeApprovalState::parse(&device.approval_state).unwrap_or_default();
+    match state {
+        RuntimeApprovalState::Approved => match device.approved_at.as_deref() {
+            Some(at) if !at.is_empty() => {
+                let by = device.approved_by.as_deref().unwrap_or("operator");
+                format!("Approved by {by} {}", relative_time(at, now))
+            }
+            _ => "Approved".to_owned(),
+        },
+        RuntimeApprovalState::Pending => "Waiting for approval; receives no vault key".to_owned(),
+        RuntimeApprovalState::Rejected => "Rejected; receives no vault key".to_owned(),
+        RuntimeApprovalState::Removed => "Revoked; its wrapped vault key was deleted".to_owned(),
+    }
+}
+
+/// Whether the screen should show the wrapped / not-wrapped badge.
+pub fn device_vault_label(device: &VaultDeviceView) -> String {
+    if device.wrapped {
+        "Vault key wrapped".to_owned()
+    } else if device.public_key.is_none() {
+        "No device key yet".to_owned()
+    } else if RuntimeApprovalState::parse(&device.approval_state).unwrap_or_default()
+        != RuntimeApprovalState::Approved
+    {
+        "Not shared until approved".to_owned()
+    } else {
+        "Vault key not wrapped".to_owned()
+    }
+}
+
+/// The warning after a device is revoked: deletion stops new leases and new
+/// copies, but a value the device already held is still on that device.
+pub fn revoke_warning(device_name: &str) -> String {
+    format!(
+        "{device_name} is revoked: its wrapped vault key is deleted and it receives no new leases or credentials. Rotate the vault key to re-wrap it for the remaining devices. A revoked device may still hold credentials it fetched before revocation until you replace those credentials too."
+    )
+}
+
+/// The offer shown after a revocation, and before a manual rotation.
+pub fn rotate_vault_offer(remaining_devices: usize, credentials: usize) -> String {
+    format!(
+        "Rotate the vault key to re-encrypt {credentials} credential{} and re-wrap the new key for {remaining_devices} remaining device{}. The revoked device cannot decrypt anything stored or rotated after this; rotate the credential values too to retire what it already held.",
+        plural(credentials),
+        plural(remaining_devices)
+    )
+}
+
+/// The audit row's action wording.
+pub fn audit_action_label(action: &str) -> &'static str {
+    match action {
+        "runtime.approve" => "Approved runtime",
+        "runtime.reject" => "Rejected runtime",
+        "runtime.revoke" => "Revoked runtime",
+        "device.approve" => "Approved client device",
+        "device.reject" => "Rejected client device",
+        "device.revoke" => "Revoked client device",
+        "credential.create" => "Stored credential",
+        "credential.rotate" => "Rotated credential",
+        "vault.rotate" => "Rotated vault key",
+        _ => "Settings change",
+    }
+}
+
+/// `Approved runtime · MacBook` and, for a vault rotation, its counts.
+pub fn audit_subject(entry: &VaultAuditEntry) -> String {
+    let label = if entry.subject_label.is_empty() {
+        &entry.subject_id
+    } else {
+        &entry.subject_label
+    };
+    match entry.action.as_str() {
+        "vault.rotate" => {
+            let credentials = entry.detail.get("credentials").and_then(|value| value.as_u64()).unwrap_or(0);
+            let recipients = entry.detail.get("recipients").and_then(|value| value.as_u64()).unwrap_or(0);
+            format!("{label} · {credentials} credential{}, {recipients} device{}", plural(credentials as usize), plural(recipients as usize))
+        }
+        _ => label.to_owned(),
+    }
+}
+
+pub fn audit_actor(entry: &VaultAuditEntry) -> String {
+    format!("by {} · {}", entry.actor_id, relative_time(&entry.created_at, crate::present::now_seconds()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::harness_credentials::{CredentialProfileRef, HarnessCredentialView, VaultAuditEntry, VaultDeviceView};
+
+    fn device(kind: &str, state: &str) -> VaultDeviceView {
+        VaultDeviceView {
+            kind: kind.into(),
+            id: "rt_1".into(),
+            name: "MacBook".into(),
+            host: Some("mbp".into()),
+            os: Some("darwin".into()),
+            arch: Some("arm64".into()),
+            public_key: Some("x25519:key".into()),
+            fingerprint: Some("rtfp-1111-2222-3333-4444-5555".into()),
+            approval_state: state.into(),
+            approved_by: Some("local-user".into()),
+            approved_at: Some("2026-01-01T00:00:00.000Z".into()),
+            removed_at: None,
+            online: false,
+            last_seen: Some("2026-01-01T00:05:00.000Z".into()),
+            created_at: "2026-01-01T00:00:00.000Z".into(),
+            wrapped: state == "approved",
+        }
+    }
+
+    fn credential(profiles: Vec<&str>) -> HarnessCredentialView {
+        HarnessCredentialView {
+            id: "cred_1".into(),
+            kind: "claude_code_oauth_token".into(),
+            env_var: "CLAUDE_CODE_OAUTH_TOKEN".into(),
+            label: "Claude Code OAuth token".into(),
+            harness_id: "claude".into(),
+            harness_name: "Claude Code".into(),
+            profiles: profiles
+                .into_iter()
+                .map(|name| CredentialProfileRef {
+                    id: name.into(),
+                    name: name.into(),
+                })
+                .collect(),
+            created_at: "2026-01-01T00:00:00.000Z".into(),
+            updated_at: "2026-01-01T00:00:00.000Z".into(),
+            last_used_at: None,
+        }
+    }
+
+    #[test]
+    fn credential_lines_name_the_profiles_and_never_a_value() {
+        let one = credential(vec!["work"]);
+        assert_eq!(credential_profiles_line(&one.profiles), "Used by work");
+        assert_eq!(credential_used_line(&one, 0), "Never used");
+        assert!(WRITE_ONLY_HINT.contains("never be read back"));
+        let three = credential(vec!["work", "personal", "review"]);
+        assert_eq!(credential_profiles_line(&three.profiles), "Used by work and 2 other profiles");
+    }
+
+    #[test]
+    fn device_lines_read_like_the_approval_screen() {
+        let approved = device("runtime", "approved");
+        assert_eq!(device_kind_label(&approved), "Runtime");
+        assert_eq!(device_approval_label(&approved), "Approved");
+        assert_eq!(device_vault_label(&approved), "Vault key wrapped");
+        assert!(device_detail(&approved, crate::present::now_seconds()).contains("darwin"));
+        assert!(device_approval_line(&approved, 0).starts_with("Approved by local-user"));
+        let pending = device("device", "pending");
+        assert_eq!(device_kind_label(&pending), "Client device");
+        assert_eq!(device_vault_label(&pending), "Not shared until approved");
+        assert!(device_approval_line(&pending, 0).contains("no vault key"));
+    }
+
+    #[test]
+    fn revoke_and_rotate_wording_explains_the_old_value_risk() {
+        assert!(revoke_warning("MacBook").contains("may still hold credentials"));
+        let offer = rotate_vault_offer(2, 3);
+        assert!(offer.contains("3 credentials"));
+        assert!(offer.contains("2 remaining devices"));
+        assert!(offer.contains("rotate the credential values too"));
+    }
+
+    #[test]
+    fn audit_rows_name_the_action_and_subject() {
+        assert_eq!(audit_action_label("runtime.revoke"), "Revoked runtime");
+        let entry = VaultAuditEntry {
+            id: "audit_1".into(),
+            action: "vault.rotate".into(),
+            subject_kind: "vault".into(),
+            subject_id: "vault_install".into(),
+            subject_label: "Credential vault".into(),
+            actor_id: "local-user".into(),
+            detail: serde_json::json!({ "credentials": 2, "recipients": 3 }),
+            created_at: "2026-01-01T00:00:00.000Z".into(),
+        };
+        assert!(audit_subject(&entry).contains("2 credentials, 3 devices"));
+        assert!(audit_actor(&entry).starts_with("by local-user"));
+    }
+}

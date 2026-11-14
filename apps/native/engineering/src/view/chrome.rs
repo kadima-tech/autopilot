@@ -122,7 +122,7 @@ impl EngineeringView {
         let projects = self.project_order.clone();
         self.catalog
             .update(cx, |catalog, cx| catalog.set_projects(&projects, cx));
-        if let Some(runtimes) = &self.runtimes_screen {
+        if let Some(runtimes) = &self.settings_screen {
             let latest = self.runtimes.clone();
             let harnesses = self.harnesses.clone();
             runtimes.update(cx, |screen, cx| screen.set_data(latest, harnesses, cx));
@@ -303,16 +303,16 @@ impl EngineeringView {
                     .push(cx.subscribe(&entity, Self::on_screen_event));
                 self.portfolio = Some(entity);
             }
-            Screen::Runtimes if self.runtimes_screen.is_none() => {
+            Screen::Settings if self.settings_screen.is_none() => {
                 let client = self.client.clone();
                 let runtimes = self.runtimes.clone();
                 let harnesses = self.harnesses.clone();
                 let entity = cx.new(|cx| {
-                    crate::runtimes::RuntimesScreen::new(client, runtimes, harnesses, cx)
+                    crate::settings::SettingsScreen::new(client, runtimes, harnesses, cx)
                 });
                 self._screens
                     .push(cx.subscribe(&entity, Self::on_screen_event));
-                self.runtimes_screen = Some(entity);
+                self.settings_screen = Some(entity);
             }
             _ => {}
         }

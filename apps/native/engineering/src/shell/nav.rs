@@ -11,7 +11,7 @@ pub const VIEWS: [(&str, Screen); 5] = [
     ("Design", Screen::Design),
     ("Planning", Screen::Planning),
     ("Projects", Screen::Projects),
-    ("Runtimes", Screen::Runtimes),
+    ("Settings", Screen::Settings),
 ];
 
 /// The sidebar sections beyond the status groups.
@@ -93,7 +93,7 @@ mod tests {
         let labels: Vec<_> = VIEWS.iter().map(|(label, _)| *label).collect();
         assert_eq!(
             labels,
-            ["Engineering", "Design", "Planning", "Projects", "Runtimes"]
+            ["Engineering", "Design", "Planning", "Projects", "Settings"]
         );
     }
 

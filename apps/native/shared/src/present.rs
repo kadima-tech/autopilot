@@ -10,6 +10,7 @@ mod machines;
 mod open_projects;
 pub mod palette;
 mod projects;
+mod settings;
 mod sidebar;
 
 pub use credentials::{
@@ -23,6 +24,12 @@ pub use machines::{
 };
 pub use open_projects::{close_guard, tab_layout, CloseGuard, OpenProjects, SwitcherItem};
 pub use projects::{filter_projects, organizations, project_filter, ProjectFilters, ProjectScope};
+pub use settings::{
+    audit_action_label, audit_actor, audit_subject, credential_created_line, credential_profiles_line,
+    credential_used_line, device_approval_label, device_approval_line, device_detail,
+    device_fingerprint, device_kind_label, device_vault_label, profiles_label,
+    replace_credential_hint, revoke_warning, rotate_vault_offer, WRITE_ONLY_HINT,
+};
 pub use sidebar::{sidebar_groups, GroupKey, SidebarGroup, SidebarRow};
 
 pub fn status_label(status: &str) -> &str {

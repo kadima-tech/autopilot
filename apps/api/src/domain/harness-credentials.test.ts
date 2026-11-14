@@ -4,8 +4,10 @@ import test from "node:test";
 import {
   createRecoveryKey,
   createVaultKey,
+  decryptHarnessCredential,
   encryptHarnessCredential,
   isRecoveryWrap,
+  openSealedVaultKey,
   restoreVaultKey,
   runtimeFingerprint,
   sealVaultKeyForRecipient,
@@ -20,11 +22,19 @@ import {
   getVault,
   leaseCredentialFor,
   rewrapVault,
+  rotateVault,
   saveCredential,
   saveVault,
   vaultEnvelopeForRuntime,
 } from "./harness-credentials";
+import {
+  approveClientDevice,
+  registerClientDevice,
+  removeClientDevice,
+} from "./client-devices";
 import { importProfile, listProfiles } from "./harness-profiles";
+import { getVaultRotation, getVaultSettings } from "./vault-settings";
+import { removeRuntime } from "./runtime-identity";
 
 interface Recipient {
   publicKey: string;
@@ -345,5 +355,243 @@ test("one credential has one shared in-flight slot across runtimes", async () =>
   assert.equal(await credentialHasCapacity(db, "prof_test", { runId: "r1" }), true, "the same run does not block itself");
   await db.rows(`update runs set status='completed' where id='r1'`);
   assert.equal(await credentialHasCapacity(db, "prof_test", { runId: "r2" }), true);
+  await db.close();
+});
+
+
+/* ------------------------------------------------------------------ */
+/* Settings: rotate, revoke, audit                                     */
+/* ------------------------------------------------------------------ */
+
+test("rotating a credential changes every next lease while the in-flight lease keeps the old ciphertext", async () => {
+  const db = await openMemoryDb();
+  const first = await seed(db);
+  await seedProfile(db);
+  const second = recipient();
+  await db.rows(
+    `insert into runtimes (id, name, token, public_key, fingerprint, approval_state, legacy_unclaimed)
+     values ('rt_second','Second','token2',$1,$2,'approved',false)`,
+    [second.publicKey, second.fingerprint],
+  );
+  const vaultKey = await createVaultKey();
+  const recoveryWrap = await wrapVaultKeyForRecovery(vaultKey, await createRecoveryKey());
+  assert.equal(
+    (await saveVault(db, {
+      recoveryWrap,
+      recipients: [
+        await vaultFor(first, vaultKey),
+        { kind: "runtime", id: "rt_second", fingerprint: second.fingerprint, envelope: await sealVaultKeyForRecipient(vaultKey, second.publicKey) },
+      ],
+    })).ok,
+    true,
+  );
+  const oldCiphertext = await encryptHarnessCredential(vaultKey, "sk-ant-oat01-old-value");
+  assert.equal((await saveCredential(db, { profileId: "prof_test", kind: "claude_code_oauth_token", ciphertext: oldCiphertext })).ok, true);
+
+  // The lease copies the ciphertext, so this object is the in-flight run's value.
+  const inFlight = await leaseCredentialFor(db, "rt_test", "prof_test");
+  assert.equal(inFlight.ok, true);
+  if (!inFlight.ok) return;
+  assert.deepEqual(inFlight.credential?.ciphertext, oldCiphertext);
+
+  const newCiphertext = await encryptHarnessCredential(vaultKey, "sk-ant-oat01-new-value");
+  const rotated = await saveCredential(db, { profileId: "prof_test", kind: "claude_code_oauth_token", ciphertext: newCiphertext });
+  assert.equal(rotated.ok, true);
+  // The already-granted lease still carries what it started with.
+  assert.deepEqual(inFlight.credential?.ciphertext, oldCiphertext);
+
+  const next = await leaseCredentialFor(db, "rt_second", "prof_test");
+  assert.equal(next.ok, true);
+  if (!next.ok) return;
+  assert.deepEqual(next.credential?.ciphertext, newCiphertext, "the next lease on every approved runtime uses the new value");
+  assert.equal(await decryptHarnessCredential(vaultKey, next.credential!.ciphertext), "sk-ant-oat01-new-value");
+
+  const settings = await getVaultSettings(db);
+  assert.equal(settings.credentials.length, 1);
+  assert.notEqual(settings.credentials[0]?.lastUsedAt, null);
+  assert.ok(settings.audit.some((entry) => entry.action === "credential.rotate" && entry.actorId === "local-user"));
+  await db.close();
+});
+
+test("revoking a runtime deletes its wrap, refuses leases and keeps the remaining runtime working", async () => {
+  const db = await openMemoryDb();
+  const removed = await seed(db);
+  await seedProfile(db);
+  const survivor = recipient();
+  await db.rows(
+    `insert into runtimes (id, name, token, public_key, fingerprint, approval_state, legacy_unclaimed)
+     values ('rt_survivor','Survivor','token2',$1,$2,'approved',false)`,
+    [survivor.publicKey, survivor.fingerprint],
+  );
+  const vaultKey = await createVaultKey();
+  const recoveryWrap = await wrapVaultKeyForRecovery(vaultKey, await createRecoveryKey());
+  assert.equal(
+    (await saveVault(db, {
+      recoveryWrap,
+      recipients: [
+        await vaultFor(removed, vaultKey),
+        { kind: "runtime", id: "rt_survivor", fingerprint: survivor.fingerprint, envelope: await sealVaultKeyForRecipient(vaultKey, survivor.publicKey) },
+      ],
+    })).ok,
+    true,
+  );
+  const ciphertext = await encryptHarnessCredential(vaultKey, "sk-ant-oat01-revoke");
+  assert.equal((await saveCredential(db, { profileId: "prof_test", kind: "claude_code_oauth_token", ciphertext })).ok, true);
+
+  assert.equal(await removeRuntime(db, "rt_test", "local-user"), true);
+  assert.equal(await vaultEnvelopeForRuntime(db, "rt_test", removed.fingerprint), null);
+  assert.deepEqual(await credentialProbesForRuntime(db, "rt_test", removed.fingerprint), []);
+  const refused = await leaseCredentialFor(db, "rt_test", "prof_test");
+  assert.equal(refused.ok, false);
+  if (!refused.ok) assert.match(refused.error, /not approved/);
+
+  const survivorLease = await leaseCredentialFor(db, "rt_survivor", "prof_test");
+  assert.equal(survivorLease.ok, true);
+  if (survivorLease.ok) assert.deepEqual(survivorLease.credential?.ciphertext, ciphertext);
+
+  const settings = await getVaultSettings(db);
+  const revoked = settings.devices.find((device) => device.id === "rt_test");
+  assert.equal(revoked?.approvalState, "removed");
+  assert.equal(revoked?.wrapped, false);
+  assert.ok(settings.audit.some((entry) => entry.action === "runtime.revoke" && entry.subjectId === "rt_test"));
+  await db.close();
+});
+
+test("vault rotation re-wraps every remaining device and a revoked runtime cannot decrypt the new ciphertext", async () => {
+  const db = await openMemoryDb();
+  const first = await seed(db);
+  await seedProfile(db);
+  const revoked = recipient();
+  await db.rows(
+    `insert into runtimes (id, name, token, public_key, fingerprint, approval_state, legacy_unclaimed)
+     values ('rt_revoked','Revoked','token2',$1,$2,'approved',false)`,
+    [revoked.publicKey, revoked.fingerprint],
+  );
+  const deviceKey = recipient();
+  const registered = await registerClientDevice(db, {
+    name: "Studio Mac",
+    os: "darwin",
+    arch: "arm64",
+    publicKey: deviceKey.publicKey,
+  });
+  assert.equal(registered.ok, true);
+  if (!registered.ok) return;
+  assert.equal(await approveClientDevice(db, registered.device.id, "local-user"), true);
+
+  const oldVaultKey = await createVaultKey();
+  const recoveryKey = await createRecoveryKey();
+  const oldRecoveryWrap = await wrapVaultKeyForRecovery(oldVaultKey, recoveryKey);
+  assert.equal(
+    (await saveVault(db, {
+      recoveryWrap: oldRecoveryWrap,
+      recipients: [
+        await vaultFor(first, oldVaultKey),
+        { kind: "runtime", id: "rt_revoked", fingerprint: revoked.fingerprint, envelope: await sealVaultKeyForRecipient(oldVaultKey, revoked.publicKey) },
+        { kind: "device", id: registered.device.id, fingerprint: deviceKey.fingerprint, envelope: await sealVaultKeyForRecipient(oldVaultKey, deviceKey.publicKey) },
+      ],
+    })).ok,
+    true,
+  );
+  const plaintext = "sk-ant-oat01-rotate-everything";
+  const oldCiphertext = await encryptHarnessCredential(oldVaultKey, plaintext);
+  assert.equal((await saveCredential(db, { profileId: "prof_test", kind: "claude_code_oauth_token", ciphertext: oldCiphertext })).ok, true);
+
+  // Revoke one runtime before rotating. Its wrap is gone, and it must never
+  // receive the new one.
+  assert.equal(await removeRuntime(db, "rt_revoked", "local-user"), true);
+  const rotationRead = await getVaultRotation(db);
+  assert.equal(rotationRead.credentials.length, 1);
+  const rowId = rotationRead.credentials[0]!.id;
+
+  const newVaultKey = await createVaultKey();
+  const newCiphertext = await encryptHarnessCredential(
+    newVaultKey,
+    await decryptHarnessCredential(oldVaultKey, oldCiphertext),
+  );
+  const newRecoveryWrap = await wrapVaultKeyForRecovery(newVaultKey, recoveryKey);
+  const rotated = await rotateVault(db, {
+    recoveryWrap: newRecoveryWrap,
+    recipients: [
+      await vaultFor(first, newVaultKey),
+      { kind: "device", id: registered.device.id, fingerprint: deviceKey.fingerprint, envelope: await sealVaultKeyForRecipient(newVaultKey, deviceKey.publicKey) },
+    ],
+    credentials: [{ id: rowId, ciphertext: newCiphertext }],
+  });
+  assert.equal(rotated.ok, true);
+
+  // Every remaining device opens the new key and decrypts the re-encrypted value.
+  const survivorEnvelope = await vaultEnvelopeForRuntime(db, "rt_test", first.fingerprint);
+  assert.ok(survivorEnvelope);
+  const survivorKey = await openSealedVaultKey(survivorEnvelope!, first.secretKey);
+  assert.equal(survivorKey, newVaultKey);
+  assert.equal(await decryptHarnessCredential(survivorKey, newCiphertext), plaintext);
+
+  const deviceRows = await db.rows<any>(
+    `select envelope from credential_vault_recipients where recipient_kind='device' and recipient_id=$1`,
+    [registered.device.id],
+  );
+  assert.equal(deviceRows.length, 1);
+  const deviceKeyOpened = await openSealedVaultKey(deviceRows[0].envelope, deviceKey.secretKey);
+  assert.equal(deviceKeyOpened, newVaultKey);
+
+  // The revoked runtime has no wrap and its old key cannot open anything rotated.
+  assert.equal(await vaultEnvelopeForRuntime(db, "rt_revoked", revoked.fingerprint), null);
+  await assert.rejects(() => decryptHarnessCredential(oldVaultKey, newCiphertext));
+  // The user's recovery key still restores the new vault key.
+  assert.equal(await restoreVaultKey(newRecoveryWrap, recoveryKey), newVaultKey);
+
+  const settings = await getVaultSettings(db);
+  assert.equal(settings.devices.find((device) => device.id === "rt_test")?.wrapped, true);
+  assert.equal(settings.devices.find((device) => device.id === registered.device.id)?.wrapped, true);
+  assert.equal(settings.devices.find((device) => device.id === "rt_revoked")?.wrapped, false);
+  assert.ok(settings.audit.some((entry) => entry.action === "vault.rotate"));
+  assert.ok(settings.audit.some((entry) => entry.action === "device.approve" && entry.subjectId === registered.device.id));
+
+  // A partial rotation is refused and changes nothing.
+  const before = await db.one<any>(`select ciphertext::text as text from harness_credentials where id=$1`, [rowId]);
+  const partial = await rotateVault(db, {
+    recoveryWrap: newRecoveryWrap,
+    recipients: [await vaultFor(first, newVaultKey)],
+    credentials: [],
+  });
+  assert.equal(partial.ok, false);
+  if (!partial.ok) assert.match(partial.error, /missing credential/);
+  const after = await db.one<any>(`select ciphertext::text as text from harness_credentials where id=$1`, [rowId]);
+  assert.equal(after.text, before.text);
+  await db.close();
+});
+
+test("revoking a client device deletes its wrapped copy and records who did it", async () => {
+  const db = await openMemoryDb();
+  const key = await seed(db);
+  const vaultKey = await createVaultKey();
+  const recoveryWrap = await wrapVaultKeyForRecovery(vaultKey, await createRecoveryKey());
+  const device = recipient();
+  const registered = await registerClientDevice(db, {
+    name: "MacBook Air",
+    os: "darwin",
+    publicKey: device.publicKey,
+  });
+  assert.equal(registered.ok, true);
+  if (!registered.ok) return;
+  assert.equal((await saveVault(db, { recoveryWrap, recipients: [await vaultFor(key, vaultKey)] })).ok, true);
+  assert.equal(await approveClientDevice(db, registered.device.id, "local-user"), true);
+  assert.equal(
+    (await rewrapVault(db, {
+      recipients: [
+        await vaultFor(key, vaultKey),
+        { kind: "device", id: registered.device.id, fingerprint: device.fingerprint, envelope: await sealVaultKeyForRecipient(vaultKey, device.publicKey) },
+      ],
+    })).ok,
+    true,
+  );
+  assert.equal((await getVaultSettings(db)).devices.find((row) => row.id === registered.device.id)?.wrapped, true);
+
+  assert.equal(await removeClientDevice(db, registered.device.id, "local-user"), true);
+  const settings = await getVaultSettings(db);
+  const revoked = settings.devices.find((row) => row.id === registered.device.id);
+  assert.equal(revoked?.approvalState, "removed");
+  assert.equal(revoked?.wrapped, false);
+  assert.ok(settings.audit.some((entry) => entry.action === "device.revoke" && entry.subjectId === registered.device.id));
   await db.close();
 });

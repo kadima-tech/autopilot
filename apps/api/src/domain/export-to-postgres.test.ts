@@ -43,6 +43,12 @@ insert into project_note_transfers (id, note_id, from_project_id, to_project_id)
 insert into project_note_tickets (id, project_id, note_id, task_id) values ('nt_1', 'proj_1', 'note_1', 'task_z');
 insert into project_integrations (id, project_id, provider) values ('int_1', 'proj_1', 'github');
 insert into routing_policies (id, project_id, name, definition) values ('rpol_1', 'proj_1', 'Default', '{}');
+insert into project_environments (id, project_id, name, kind, provider, required_checks) values
+  ('env_1', 'proj_1', 'Production', 'production', 'none', '[]');
+insert into environment_observations (id, environment_id, health, version, commit_sha) values
+  ('envobs_1', 'env_1', 'healthy', '1.0.0', 'abc123');
+insert into environment_releases (id, project_id, environment_id, version, triggered_by) values
+  ('envrel_1', 'proj_1', 'env_1', '1.0.0', 'local-user');
 insert into workstreams (id, project_id, project_task_id, repo_id, title, branch, external_path, imported_session) values
   ('ws_1', 'proj_1', 'task_z', 'repo_1', 'Build it', 'agent/build-it', null, null),
   ('ws_2', 'proj_1', null, 'repo_1', 'Imported', 'imported', '/Users/me/conductor/workspaces/app/astana', '{"cwd": "/Users/me/conductor/workspaces/app/astana"}');
@@ -56,6 +62,15 @@ insert into attention_items (id, workstream_id, run_id, dedupe_key, kind, title,
   ('att_item_1', 'ws_1', 'run_1', 'ws_1:review', 'review', 'Review', 'open');
 insert into approvals (id, workstream_id, action, scope) values ('appr_1', 'ws_1', 'push', '{"branch": "agent/build-it"}');
 insert into runtimes (id, name, token, capabilities) values ('rt_local', 'local', 'dev-local-token', '{"protocol": 2}');
+insert into credential_vaults (id, recovery_wrap) values ('vault_install', '{"v": 1, "alg": "x"}');
+insert into credential_vault_recipients (vault_id, recipient_kind, recipient_id, recipient_fingerprint, envelope) values
+  ('vault_install', 'runtime', 'rt_local', 'rtfp-0000-0000-0000-0000-0000', '{"v": 1, "alg": "x"}');
+insert into harness_credentials (id, profile_id, harness_id, kind, vault_id, ciphertext) values
+  ('cred_1', 'hp_1', 'claude', 'claude_code_oauth_token', 'vault_install', '{"v": 1, "alg": "x"}');
+insert into client_devices (id, name, public_key, fingerprint) values
+  ('cdev_1', 'Studio Mac', 'x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8', 'rtfp-1111-2222-3333-4444-5555');
+insert into settings_audit (id, action, subject_kind, subject_id, subject_label, actor_id) values
+  ('audit_1', 'vault.rotate', 'vault', 'vault_install', 'Credential vault', 'local-user');
 insert into leases (id, run_id, runtime_id, epoch, expires_at) values ('lease_1', 'run_1', 'rt_local', 3, '2026-11-11 10:10:00+00');
 insert into tool_leases (lease_id, tool_key, tool_id, version, scope_kind, scope_id) values
   ('lease_1', 'pr.open', 'tool_pr_open', 1, 'role', 'engineering');

@@ -18,7 +18,7 @@ mod fork;
 mod palette;
 mod planning;
 mod projects;
-mod runtimes;
+mod settings;
 mod screen;
 mod shell;
 mod usage;

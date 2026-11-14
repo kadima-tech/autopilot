@@ -102,8 +102,46 @@ create table if not exists harness_credentials (
   ciphertext  jsonb not null,
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now(),
+  -- Set when a lease carries this credential, so Settings can show whether a
+  -- stored value is actually in use. It is a timestamp, never the value.
+  last_used_at timestamptz,
   unique (profile_id, kind)
 );
+
+-- A native app installation that the operator trusted as a client device.
+-- It holds no lease; it holds a wrapped copy of the vault key so a second Mac
+-- can decrypt credentials locally after the user approves it.
+create table if not exists client_devices (
+  id                text primary key,
+  name              text not null,
+  host              text,
+  os                text,
+  arch              text,
+  public_key        text not null,
+  fingerprint       text not null unique,
+  approval_state    text not null default 'pending',
+  approved_by       text,
+  approved_at       timestamptz,
+  rejected_at       timestamptz,
+  removed_at        timestamptz,
+  last_seen         timestamptz,
+  created_at        timestamptz not null default now()
+);
+
+-- Who approved, revoked or rotated something in the credential vault. This is
+-- a dedicated ledger rather than the workstream event log: Settings actions
+-- are install-wide and must stay readable after the runtime row changes.
+create table if not exists settings_audit (
+  id             text primary key,
+  action         text not null,
+  subject_kind   text not null,
+  subject_id     text not null,
+  subject_label  text not null default '',
+  actor_id       text not null,
+  detail         jsonb not null default '{}'::jsonb,
+  created_at     timestamptz not null default now()
+);
+create index if not exists settings_audit_created_idx on settings_audit (created_at desc);
 
 -- A planning task is the level above a workstream: it records intent before
 -- any branch or run exists, and one planning task can own several execution
@@ -1947,6 +1985,8 @@ export const MIGRATIONS: string[] = [
   `alter table runtimes add column if not exists legacy_unclaimed boolean not null default true`,
   `alter table runtimes alter column legacy_unclaimed set default false`,
   `update runtimes set approval_state = 'approved' where legacy_unclaimed = true and approval_state = 'pending'`,
+  // Settings shows when a stored credential was last carried by a lease.
+  `alter table harness_credentials add column if not exists last_used_at timestamptz`,
 ];
 
 /**

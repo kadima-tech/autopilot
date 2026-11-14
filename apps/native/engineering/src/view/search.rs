@@ -46,7 +46,7 @@ impl EngineeringView {
             // The web's ⌘N on the board opens its ticket dialog, not New task.
             Screen::Planning => {}
             // Runtime approval is a read/decision screen, not a work creator.
-            Screen::Runtimes => {}
+            Screen::Settings => {}
             Screen::Engineering | Screen::Projects => self.open_new_task(window, cx),
         }
     }
