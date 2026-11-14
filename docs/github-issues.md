@@ -5,15 +5,25 @@ Each project can have its own **GitHub Issues** connection. Open a project's
 through GitHub's OAuth device flow. Once approved, the panel lists the
 repositories the connected account can access; search for the one this project
 should own and select it. No personal access token or `owner/name` string is
-copied into the browser. The connection is project-scoped, so two projects can
-point at different repositories and disabling one does not affect the other.
+copied into the browser. The repository and sync settings are project-scoped, so
+two projects can point at different repositories and disabling one does not
+affect the other.
+
+The GitHub **account** is not project-scoped: authorizing identifies a person,
+so the OAuth credential is stored once per GitHub host for the whole install
+(`app_settings` key `integration:github:account:<apiBaseUrl>`). Any other
+project opens its GitHub panel straight to the repository picker without a new
+device-flow code. Keeping a single copy also matters for expiring GitHub App
+tokens, whose refresh tokens rotate on use.
 
 The implementation is the same provider-neutral pipeline as Linear:
 
 - `apps/api/src/domain/github.ts` owns the config, REST client, sync, claim and
   branch/PR pairing helpers.
 - `apps/api/src/domain/github-oauth.ts` owns the device-flow handshake and
-  writes the resulting access token onto the project integration.
+  stores the resulting access token as the install's GitHub account.
+- `apps/api/src/domain/github-account.ts` owns that shared account: loading,
+  saving and renewing it, and the precedence rules below.
 - `apps/api/src/domain/integration-providers.ts` registers `github` alongside
   `linear`; save, read and sync paths dispatch through it.
 - `apps/api/src/domain/integration-sync.ts` runs a project's connections for
@@ -42,8 +52,10 @@ client secret is stored, and there is no callback URL to register.
 
 4. In the project's *Integrations* tab, click **Connect with GitHub**. Enter the
    short code shown in Autopilot at the GitHub verification URL. The panel polls
-   the server while it waits; once approved, the token is stored on the
-   integration, the connected account is shown, and the repository picker opens.
+   the server while it waits; once approved, the token is stored as the install's
+   GitHub account, the connected account is shown, and the repository picker
+   opens. `GET /api/integrations/github/oauth/status` reports that account
+   (login and scopes, never the token), so projects without a connection reuse it.
    Search for the repository and select it to link the connection.
 
 | Environment variable | Meaning |
@@ -61,8 +73,16 @@ connection with `apiBaseUrl: https://ghe.example/api/v3` uses
 A connection that already has a manually entered token keeps working. The
 Integrations tab no longer accepts a new token, but the server still honours a
 stored `token` field and the `GITHUB_TOKEN` fallback for headless installs;
-reconnecting with GitHub replaces that token with an OAuth token and records
-`tokenSource: "oauth"`.
+reconnecting with GitHub removes that project token so the connection uses the
+shared OAuth account.
+
+Credential precedence for a connection is: a `token` saved on the project row,
+then the install's shared GitHub account for the connection's `apiBaseUrl`,
+then `GITHUB_TOKEN`. An OAuth token saved on a project row before accounts were
+shared is moved to the account the first time the account is read, so an
+existing connection carries over to every project without reauthorizing.
+Reconnecting clears **needs reauthorization** on every project that uses the
+shared account.
 
 ### Credential lifetime and renewal
 
@@ -70,7 +90,8 @@ GitHub's device-flow response can carry `expires_in`, `refresh_token` and
 `refresh_token_expires_in` (GitHub App user tokens do; OAuth App tokens usually
 do not). Autopilot persists them with the connection. Before a sync, repository
 list or claim request, an expiring access token is exchanged for a new one and
-the new token/refresh token are written back to the same integration row. If the
+the new token/refresh token are written back to wherever the credential lives:
+the shared account, or the project row for a project-level token. If the
 refresh token is gone or rejected, the connection becomes
 **needs reauthorization** instead of retrying a dead access token.
 
