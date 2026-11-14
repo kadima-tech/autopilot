@@ -3,11 +3,13 @@
 
 use crate::registry::WidgetCx;
 use crate::source::ChatViewModel;
+use autopilot_shared::chat::{transcript_items, ChatEntry, TranscriptItem};
 use autopilot_shared::present;
 use autopilot_ui::theme::{color, text, theme, MONO_FONT};
-use autopilot_ui::{Button, DotTone, EmptyNote, StatusDot};
+use autopilot_ui::{Button, Collapsible, CountTone, DotTone, EmptyNote, StatusDot};
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, Pixels, Point, ScrollHandle, Size, Window,
+    div, prelude::*, px, AnyElement, App, ClickEvent, ElementId, Pixels, Point, ScrollHandle,
+    SharedString, Size, Window,
 };
 use std::rc::Rc;
 
@@ -60,12 +62,23 @@ pub fn render(
         .flex_col()
         .gap(px(8.))
         .children(older)
-        .children(model.entries.iter().map(|entry| {
-            row(
-                &present::clock(&entry.created_at),
-                ctx.render(entry, window, cx),
-            )
-        }))
+        .children(
+            transcript_items(&model.entries)
+                .into_iter()
+                .map(|item| match item {
+                    TranscriptItem::Entry(entry) => row(
+                        &present::clock(&entry.created_at),
+                        ctx.render(entry, window, cx),
+                    ),
+                    TranscriptItem::Decisions(entries) => {
+                        let clock = entries
+                            .first()
+                            .map(|entry| present::clock(&entry.created_at))
+                            .unwrap_or_default();
+                        row(&clock, decision_stack(&entries, ctx, window, cx))
+                    }
+                }),
+        )
         .children(model.status.clone().map(|status| {
             row(
                 "",
@@ -91,6 +104,41 @@ pub fn render(
             )
         }))
         .into_any_element()
+}
+
+/// A folded run of PM reports that ask for a decision: one row with the
+/// count, opening into the full cards.
+fn decision_stack(
+    entries: &[&ChatEntry],
+    ctx: &WidgetCx,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let Some(first) = entries.first() else {
+        return div().into_any_element();
+    };
+    let key = format!("decisions:{}", first.key);
+    let open = ctx.is_expanded(&key);
+    let toggle = ctx.actions.toggle.clone();
+    let click_key = key.clone();
+    let nested = ctx.nested();
+    let body = div()
+        .pl(px(12.))
+        .pb(px(6.))
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .children(entries.iter().map(|entry| nested.render(entry, window, cx)));
+    let mut stack = Collapsible::new(
+        ElementId::Name(SharedString::from(format!("decision-stack-{}", first.key))),
+        "Decision logs",
+    )
+    .open(open)
+    .count(entries.len())
+    .count_tone(CountTone::Warning)
+    .on_toggle(move |_, window, cx| toggle(&click_key, window, cx));
+    stack.extend([body.into_any_element()]);
+    div().flex_1().min_w_0().child(stack).into_any_element()
 }
 
 fn row(clock: &str, body: AnyElement) -> AnyElement {

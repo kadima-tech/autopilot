@@ -400,6 +400,49 @@ impl ChatEntry {
     }
 }
 
+/// Whether an entry is a PM report that asks the user to decide something.
+/// These are the "decision logs" the transcript stacks.
+pub fn is_decision_report(entry: &ChatEntry) -> bool {
+    entry.widget.as_ref().is_some_and(|widget| {
+        widget.kind == WidgetKind::PmReport
+            && crate::pm_report::pm_report(&widget.data).decision_required
+    })
+}
+
+/// One row of the transcript as rendered: a lone entry, or a run of at least
+/// two consecutive decision reports folded into one stack.
+#[derive(Debug, PartialEq)]
+pub enum TranscriptItem<'a> {
+    Entry(&'a ChatEntry),
+    Decisions(Vec<&'a ChatEntry>),
+}
+
+/// Fold consecutive decision reports into stacks so they stay in the log
+/// without taking a full card each. A lone report stays a card, and any
+/// other entry breaks the run so the transcript keeps its order.
+pub fn transcript_items(entries: &[ChatEntry]) -> Vec<TranscriptItem<'_>> {
+    fn flush<'a>(items: &mut Vec<TranscriptItem<'a>>, stack: &mut Vec<&'a ChatEntry>) {
+        match stack.len() {
+            0 => {}
+            1 => items.push(TranscriptItem::Entry(stack.pop().expect("one entry"))),
+            _ => items.push(TranscriptItem::Decisions(std::mem::take(stack))),
+        }
+    }
+
+    let mut items = Vec::new();
+    let mut stack = Vec::new();
+    for entry in entries {
+        if is_decision_report(entry) {
+            stack.push(entry);
+        } else {
+            flush(&mut items, &mut stack);
+            items.push(TranscriptItem::Entry(entry));
+        }
+    }
+    flush(&mut items, &mut stack);
+    items
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ChatView {
@@ -455,6 +498,88 @@ mod tests {
             data(json!({ "action": "execute", "scope": { "rule": "bash:ls" } }))
                 .always_allow_label(),
             None
+        );
+    }
+
+    fn report(key: &str, disposition: &str) -> ChatEntry {
+        ChatEntry {
+            key: key.to_owned(),
+            kind: ChatEntryKind::Widget,
+            widget: Some(ChatWidgetData {
+                kind: WidgetKind::PmReport,
+                data: json!({ "report": { "disposition": disposition } }),
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn consecutive_decision_reports_fold_into_one_stack() {
+        let entries = [
+            report("event-1", "decision_required"),
+            report("event-2", "decision_required"),
+            report("event-3", "decision_required"),
+        ];
+        let items = transcript_items(&entries);
+        assert_eq!(items.len(), 1);
+        let TranscriptItem::Decisions(entries) = &items[0] else {
+            panic!("expected a decision stack");
+        };
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.key.as_str())
+                .collect::<Vec<_>>(),
+            ["event-1", "event-2", "event-3"]
+        );
+    }
+
+    #[test]
+    fn a_lone_decision_and_informational_reports_stay_cards() {
+        let entries = [
+            report("event-1", "decision_required"),
+            report("event-2", "informational"),
+            report("event-3", "decision_required"),
+        ];
+        let items = transcript_items(&entries);
+        assert_eq!(items.len(), 3);
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| match item {
+                    TranscriptItem::Entry(entry) => entry.key.as_str(),
+                    TranscriptItem::Decisions(_) => "stack",
+                })
+                .collect::<Vec<_>>(),
+            ["event-1", "event-2", "event-3"]
+        );
+    }
+
+    #[test]
+    fn an_unrelated_entry_breaks_a_decision_stack() {
+        let mut prompt = ChatEntry {
+            key: "event-2".into(),
+            kind: ChatEntryKind::Text,
+            text: Some("hi".into()),
+            ..Default::default()
+        };
+        prompt.role = ChatRole::User;
+        let entries = [
+            report("event-1", "decision_required"),
+            prompt,
+            report("event-3", "decision_required"),
+        ];
+        let items = transcript_items(&entries);
+        assert_eq!(items.len(), 3);
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| match item {
+                    TranscriptItem::Entry(entry) => entry.key.as_str(),
+                    TranscriptItem::Decisions(_) => "stack",
+                })
+                .collect::<Vec<_>>(),
+            ["event-1", "event-2", "event-3"]
         );
     }
 
