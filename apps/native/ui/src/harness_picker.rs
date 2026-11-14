@@ -1,6 +1,8 @@
 //! The one harness/model picker: a *harness instance* select (harness ×
-//! account) and a *model* select over the live catalog, with its status line
-//! and Refresh / Retry. Every surface that chooses a harness renders it from
+//! account) and a *model* select over the live catalog. Field layouts carry
+//! the catalog's status line and Refresh / Retry; the composer's inline layout
+//! is quiet, with no border or catalog chrome, and keeps the effective pair at
+//! the tray's bottom left. Every surface that chooses a harness renders it from
 //! a [`PickerView`] (`autopilot_shared::harness`).
 //!
 //! [`HarnessCatalog`] is the app-wide catalog state: the detected harnesses,
@@ -20,8 +22,8 @@ use autopilot_shared::harness::{
 };
 use autopilot_shared::present::now_seconds;
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, Context, ElementId, Entity, Global,
-    SharedString, Window,
+    div, prelude::*, px, AnyElement, App, ClickEvent, Context, ElementId, Entity, FocusHandle,
+    Global, SharedString, Window,
 };
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -220,6 +222,7 @@ pub struct HarnessPicker {
     model_label: SharedString,
     disabled: bool,
     fixed: Option<SharedString>,
+    focus: Option<(FocusHandle, FocusHandle)>,
     refreshing: bool,
     refresh_error: Option<SharedString>,
     on_instance: Option<PickInstance>,
@@ -237,6 +240,7 @@ impl HarnessPicker {
             model_label: "Model".into(),
             disabled: false,
             fixed: None,
+            focus: None,
             refreshing: false,
             refresh_error: None,
             on_instance: None,
@@ -269,6 +273,12 @@ impl HarnessPicker {
     /// disabled and `reason` explains why.
     pub fn fixed(mut self, reason: impl Into<SharedString>) -> Self {
         self.fixed = Some(reason.into());
+        self
+    }
+
+    /// The composer's tab stops for the instance and model selects.
+    pub fn focus(mut self, instance: FocusHandle, model: FocusHandle) -> Self {
+        self.focus = Some((instance, model));
         self
     }
 
@@ -316,7 +326,13 @@ impl HarnessPicker {
                 }
             });
         if self.layout == Layout::Inline {
-            select = select.compact().upward();
+            select = select.compact().upward().quiet().tooltip_text(format!(
+                "Harness instance. Effective: {}",
+                self.view.summary()
+            ));
+            if let Some((instance, _)) = &self.focus {
+                select = select.focus_handle(instance.clone(), 1);
+            }
         }
         select
     }
@@ -343,7 +359,14 @@ impl HarnessPicker {
                         }
                     });
                 if self.layout == Layout::Inline {
-                    select = select.compact().upward();
+                    select = select
+                        .compact()
+                        .upward()
+                        .quiet()
+                        .tooltip_text(format!("Model. Effective: {}", self.view.model_label));
+                    if let Some((_, model)) = &self.focus {
+                        select = select.focus_handle(model.clone(), 2);
+                    }
                 }
                 select.into_any_element()
             }
@@ -381,7 +404,6 @@ fn note_line(tone: NoteTone, note: String) -> gpui::Div {
 
 impl RenderOnce for HarnessPicker {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        let base = theme().base;
         let refresh = self.refresh_button();
         let refresh_error = self.refresh_error.clone();
         match self.layout {
@@ -405,23 +427,15 @@ impl RenderOnce for HarnessPicker {
                 .children(refresh.map(|button| div().flex().child(button)))
                 .into_any_element(),
             Layout::Inline => {
-                let label = |text_: SharedString| {
-                    div()
-                        .flex_none()
-                        .text_size(text::small())
-                        .text_color(color(base.faint))
-                        .child(text_)
-                };
-                // The composer states the choice's own problem; the row adds
-                // only the list's state.
-                let catalog_note = self.view.notes.last().cloned();
+                // The composer's tray: the effective pair sits in the
+                // bottom-left as two quiet selects. The catalog's freshness
+                // and refresh chrome belongs to dialogs, not the writing tray.
                 let row = div()
                     .id(ElementId::Name(format!("{}-row", self.id).into()))
                     .flex()
-                    .items_center()
-                    .gap(px(6.))
+                    .items_end()
+                    .gap(px(2.))
                     .min_w_0()
-                    .child(label(self.harness_label.clone()))
                     .child(
                         div()
                             .flex_1()
@@ -429,7 +443,6 @@ impl RenderOnce for HarnessPicker {
                             .max_w(px(320.))
                             .child(self.instance_select()),
                     )
-                    .child(label(self.model_label.clone()))
                     .child(
                         div()
                             .flex_1()
@@ -438,31 +451,7 @@ impl RenderOnce for HarnessPicker {
                             .child(self.model_control()),
                     )
                     .when_some(self.fixed.clone(), |el, reason| el.tooltip(tooltip(reason)));
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(3.))
-                    .min_w_0()
-                    .child(row)
-                    .when(self.fixed.is_none(), |el| {
-                        el.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .min_w_0()
-                                .children(
-                                    catalog_note
-                                        .map(|(tone, note)| note_line(tone, note).truncate()),
-                                )
-                                .children(
-                                    refresh_error
-                                        .map(|e| note_line(NoteTone::Error, e.to_string())),
-                                )
-                                .children(refresh),
-                        )
-                    })
-                    .into_any_element()
+                div().flex().min_w_0().child(row).into_any_element()
             }
         }
     }

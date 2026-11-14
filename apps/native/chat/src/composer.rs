@@ -1,8 +1,9 @@
-//! The one composer: a single text box whose top right carries the key hints,
-//! whose bottom left carries the harness instance and model (the shared
-//! `HarnessPicker`) and whose bottom right carries Attach and the send
-//! controls. It knows nothing about which chat it is in; the source supplies
-//! the live choices and the view performs writes.
+//! The one composer: a single, top-aligned text box. Its key hints only rest
+//! over an empty, unfocused field, out of flow so focusing never moves the
+//! text. The bottom left carries the harness instance and model (the shared
+//! `HarnessPicker`) and the bottom right carries Attach and the send controls.
+//! It knows nothing about which chat it is in; the source supplies the live
+//! choices and the view performs writes.
 
 use crate::keymap::{Phase, Rules, SendMode};
 use crate::source::HarnessChoice;
@@ -50,6 +51,7 @@ pub const STOP_KEY: &str = "stop";
 #[derive(Clone)]
 pub struct ComposerFocus {
     pub selector: FocusHandle,
+    pub model: FocusHandle,
     pub attach: FocusHandle,
     pub send: FocusHandle,
     pub send_now: FocusHandle,
@@ -61,10 +63,11 @@ impl ComposerFocus {
         let tab = |cx: &mut App, index| cx.focus_handle().tab_index(index).tab_stop(true);
         Self {
             selector: tab(cx, 1),
-            attach: tab(cx, 2),
-            send: tab(cx, 3),
-            send_now: tab(cx, 4),
-            stop: tab(cx, 5),
+            model: tab(cx, 2),
+            attach: tab(cx, 3),
+            send: tab(cx, 4),
+            send_now: tab(cx, 5),
+            stop: tab(cx, 6),
         }
     }
 }
@@ -224,6 +227,18 @@ impl Composer {
     }
 }
 
+/// The hint text that may rest over an empty, unfocused field. Once the field
+/// is focused or holds text the hints step aside; the overlay itself is out of
+/// flow, so this never changes the writing area's geometry.
+fn resting_hints<'a>(
+    hints: &'a str,
+    focused: bool,
+    has_text: bool,
+    narrow: bool,
+) -> Option<&'a str> {
+    (!hints.is_empty() && !focused && !has_text && !narrow).then_some(hints)
+}
+
 impl RenderOnce for Composer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let base = theme().base;
@@ -250,7 +265,7 @@ impl RenderOnce for Composer {
         let attach = images.as_ref().map(|images| {
             let pick = images.on_pick.clone();
             Button::new("chat-attach", ATTACH_LABEL)
-                .focus_handle(self.focus.attach.clone(), 2)
+                .focus_handle(self.focus.attach.clone(), 3)
                 .on_click(move |_: &ClickEvent, window, cx| pick(window, cx))
         });
         let stop_button = self.rules.can_stop.then(|| {
@@ -259,26 +274,31 @@ impl RenderOnce for Composer {
                 .pending(self.stopping)
                 .pending_label("Stopping…")
                 .disabled(self.pending && !self.stopping)
-                .focus_handle(self.focus.stop.clone(), 5)
+                .focus_handle(self.focus.stop.clone(), 6)
                 .on_click(move |_: &ClickEvent, window, cx| stop(window, cx))
         });
         let send_now_button = self.rules.can_interrupt.then(|| {
             Button::new("chat-send-now", "Send now")
                 .pending(self.sending == Some(SendMode::Interrupt))
                 .disabled(!plan.send_enabled)
-                .focus_handle(self.focus.send_now.clone(), 4)
+                .focus_handle(self.focus.send_now.clone(), 5)
                 .on_click(move |_: &ClickEvent, window, cx| submit_now(true, window, cx))
         });
         let send_button = (self.rules.shows_primary() && rules.phase != Phase::Locked).then(|| {
-            Button::new(
-                "chat-send",
-                self.rules
-                    .primary_label(self.sending == Some(SendMode::Send)),
-            )
-            .primary()
-            .disabled(!plan.send_enabled || (rules.phase == Phase::Running && !rules.can_queue))
-            .focus_handle(self.focus.send.clone(), 3)
-            .on_click(move |_: &ClickEvent, window, cx| submit(false, window, cx))
+            let (icon, name) = if self.sending == Some(SendMode::Send) {
+                ("…", "Sending…")
+            } else if rules.can_queue {
+                ("↑", "Queue message")
+            } else {
+                ("↑", "Send message")
+            };
+            Button::new("chat-send", icon)
+                .primary()
+                .tooltip_text(name)
+                .pending_label("…")
+                .disabled(!plan.send_enabled || (rules.phase == Phase::Running && !rules.can_queue))
+                .focus_handle(self.focus.send.clone(), 4)
+                .on_click(move |_: &ClickEvent, window, cx| submit(false, window, cx))
         });
         let actions = div()
             .flex_none()
@@ -290,8 +310,11 @@ impl RenderOnce for Composer {
             .children(send_now_button)
             .children(send_button);
 
-        let selector = self.harness.map(|control| {
-            let mut picker = HarnessPicker::new("chat-harness", control.choice.view).inline();
+        let (selector_focus, model_focus) = (self.focus.selector.clone(), self.focus.model.clone());
+        let selector = self.harness.map(move |control| {
+            let mut picker = HarnessPicker::new("chat-harness", control.choice.view)
+                .inline()
+                .focus(selector_focus, model_focus);
             if let Some(catalog) = harness_picker::catalog(cx) {
                 picker = picker.catalog(&catalog, cx);
             }
@@ -345,6 +368,7 @@ impl RenderOnce for Composer {
         };
 
         let tray = div()
+            .relative()
             .flex()
             .flex_col()
             .gap(px(5.))
@@ -365,19 +389,29 @@ impl RenderOnce for Composer {
                 })
             })
             .children(strip)
-            .when(!plan.hints.is_empty(), |el| {
-                el.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .justify_end()
-                        .gap(px(8.))
-                        .px(px(4.))
-                        .text_size(text::small())
-                        .text_color(color(base.faint))
-                        .child(plan.hints),
-                )
-            })
+            // Hints are a resting affordance, not part of the writing area.
+            // The overlay is out of flow, so focusing the field changes no
+            // geometry, and once there is text they step aside entirely.
+            .when_some(
+                resting_hints(&plan.hints, input_focused, self.has_text, narrow),
+                |el, hints| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .top(px(4.))
+                            .right(px(8.))
+                            .max_w(px(420.))
+                            .flex()
+                            .flex_wrap()
+                            .justify_end()
+                            .gap(px(8.))
+                            .px(px(4.))
+                            .text_size(text::small())
+                            .text_color(color(base.faint))
+                            .child(hints.to_owned()),
+                    )
+                },
+            )
             .child(
                 div()
                     .w_full()
@@ -409,7 +443,7 @@ impl RenderOnce for Composer {
             .child(
                 div()
                     .flex()
-                    .items_center()
+                    .items_end()
                     .gap(px(8.))
                     .min_w_0()
                     .child(div().flex_1().min_w_0().children(selector))
@@ -448,6 +482,16 @@ impl RenderOnce for Composer {
 mod tests {
     use super::*;
     use autopilot_shared::chat::workstream_composer;
+
+    #[test]
+    fn hints_rest_only_while_the_field_is_empty_and_unfocused() {
+        let hints = "↵ send · ⇧↵ new line";
+        assert_eq!(resting_hints(hints, false, false, false), Some(hints));
+        assert_eq!(resting_hints(hints, true, false, false), None);
+        assert_eq!(resting_hints(hints, false, true, false), None);
+        assert_eq!(resting_hints(hints, false, false, true), None);
+        assert_eq!(resting_hints("", false, false, false), None);
+    }
 
     #[test]
     fn the_plan_has_the_four_zones_in_their_places() {

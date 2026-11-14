@@ -462,6 +462,7 @@ dependencies = [
  "pulldown-cmark",
  "serde",
  "serde_json",
+ "unicode-segmentation",
  "ureq",
 ]
 

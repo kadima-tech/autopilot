@@ -5,8 +5,12 @@
 
 use crate::events::SelectHandler;
 use crate::popover;
-use crate::theme::{color, text, theme};
-use gpui::{div, prelude::*, px, App, ClickEvent, ElementId, SharedString, Window};
+use crate::theme::{color, text, theme, translucent};
+use crate::tooltip;
+use gpui::{
+    div, prelude::*, px, App, ClickEvent, ElementId, FocusHandle, KeyDownEvent, SharedString,
+    Window,
+};
 use std::rc::Rc;
 
 #[derive(IntoElement)]
@@ -18,6 +22,9 @@ pub struct Select {
     disabled: bool,
     compact: bool,
     upward: bool,
+    quiet: bool,
+    focus: Option<(FocusHandle, isize)>,
+    tip: Option<SharedString>,
     on_select: Option<SelectHandler>,
 }
 
@@ -31,6 +38,9 @@ impl Select {
             disabled: false,
             compact: false,
             upward: false,
+            quiet: false,
+            focus: None,
+            tip: None,
             on_select: None,
         }
     }
@@ -44,6 +54,24 @@ impl Select {
     /// Open the menu above the trigger, for a control at the window's foot.
     pub fn upward(mut self) -> Self {
         self.upward = true;
+        self
+    }
+
+    /// A composer control: no resting border or fill, only hover and focus.
+    pub fn quiet(mut self) -> Self {
+        self.quiet = true;
+        self
+    }
+
+    /// A keyboard tab stop with the focus ring its caller already owns.
+    pub fn focus_handle(mut self, handle: FocusHandle, tab_index: isize) -> Self {
+        self.focus = Some((handle, tab_index));
+        self
+    }
+
+    /// The control's accessible name, shown as its tooltip.
+    pub fn tooltip_text(mut self, text: impl Into<SharedString>) -> Self {
+        self.tip = Some(text.into());
         self
     }
 
@@ -85,33 +113,94 @@ impl RenderOnce for Select {
             .selected
             .and_then(|ix| self.options.get(ix).cloned())
             .unwrap_or(self.placeholder.clone());
+        let focus = self.focus.clone();
+        let focused = focus
+            .as_ref()
+            .is_some_and(|(handle, _)| handle.is_focused(window));
+        let quiet = self.quiet;
+        let tip = self.tip.clone();
         let toggle = open.clone();
+        let focus_for_click = focus.clone();
+        let disabled = self.disabled;
         let trigger = div()
             .id(self.id.clone())
             .flex()
             .items_center()
             .gap(px(8.))
             .min_w_0()
-            .px(px(if self.compact { 7. } else { 10. }))
-            .py(px(if self.compact { 3. } else { 6. }))
+            .px(px(if quiet {
+                6.
+            } else if self.compact {
+                7.
+            } else {
+                10.
+            }))
+            .py(px(if quiet {
+                4.
+            } else if self.compact {
+                3.
+            } else {
+                6.
+            }))
             .rounded(theme.radius())
             .border_1()
-            .border_color(color(if is_open { base.accent_dim } else { base.line }))
-            .bg(color(base.panel_2))
-            .text_size(if self.compact {
+            .border_color(if is_open || focused {
+                color(base.accent_dim)
+            } else if quiet {
+                translucent(0x00000000)
+            } else {
+                color(base.line)
+            })
+            .text_size(if quiet || self.compact {
                 text::small()
             } else {
                 text::body()
             })
+            .when(!quiet, |el| el.bg(color(base.panel_2)))
+            .when(quiet && (is_open || focused), |el| {
+                el.bg(color(base.panel_3))
+            })
+            .when(quiet && !self.disabled, |el| {
+                el.hover(|el| el.bg(color(base.panel_3)))
+            })
             .when(self.disabled, |el| el.opacity(0.55))
             .when(!self.disabled, |el| {
-                el.cursor_pointer().on_click(move |_: &ClickEvent, _, cx| {
-                    toggle.update(cx, |o, cx| {
-                        *o = !*o;
-                        cx.notify();
+                el.cursor_pointer()
+                    .on_click(move |_: &ClickEvent, window, cx| {
+                        if let Some((handle, _)) = &focus_for_click {
+                            window.focus(handle);
+                        }
+                        toggle.update(cx, |o, cx| {
+                            *o = !*o;
+                            cx.notify();
+                        })
                     })
-                })
             })
+            .when_some(focus, |el, (handle, tab_index)| {
+                let toggle = open.clone();
+                el.track_focus(&handle)
+                    .tab_index(tab_index)
+                    .focus(|style| style.border_color(color(base.accent)))
+                    .on_key_down(move |event: &KeyDownEvent, _, cx| {
+                        let key = event.keystroke.key.as_str();
+                        if key == "escape" {
+                            toggle.update(cx, |o, cx| {
+                                if *o {
+                                    *o = false;
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }
+                            });
+                        } else if !disabled && (key == "enter" || key == "space") {
+                            toggle.update(cx, |o, cx| {
+                                *o = !*o;
+                                cx.stop_propagation();
+                                cx.notify();
+                            });
+                        }
+                    })
+            })
+            .when_some(tip, |el, tip| el.tooltip(tooltip(tip)))
             .child(div().flex_1().min_w_0().truncate().child(current))
             .child(
                 div()
