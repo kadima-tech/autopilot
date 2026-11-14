@@ -135,7 +135,7 @@ impl PendingMessage {
             ),
             _ => match self.mode {
                 DeliveryMode::Queue => {
-                    format!("Sent, waiting for the current turn to finish{sent}")
+                    format!("Sent, delivered as the next turn{sent}")
                 }
                 DeliveryMode::Steer => format!("Sent, stopping the current turn{sent}"),
             },
@@ -282,7 +282,7 @@ mod tests {
         assert_eq!(DeliveryMode::Steer.other(), DeliveryMode::Queue);
         assert!(message(DeliveryMode::Queue, "pending")
             .status_line()
-            .starts_with("Sent, waiting"));
+            .starts_with("Sent, delivered as the next turn"));
         assert!(message(DeliveryMode::Steer, "pending")
             .status_line()
             .starts_with("Sent, stopping"));

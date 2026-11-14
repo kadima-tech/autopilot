@@ -251,6 +251,30 @@ with `planning_events_legacy`.
     surface whose `ComposerSpec.queueWhileRunning` is false refuses with its
     old wording (409); a workstream records the message for the next turn, or
     interrupts it with `interrupt`.
+  - **Pending messages: queue and steer** (`chat/pending.ts`). A handler with
+    `pendingMessages` (PM and breakout) lets the engine keep messages sent
+    during a turn in `chat_pending_messages`. A free chat with nothing waiting
+    starts the turn directly; otherwise the message is stored as pending and
+    shown in `ChatView.pending`. `queue` (default) waits for the turn;
+    `steer` (`mode: "steer"` or `interrupt`) stops the running turn with
+    `STEER_REASON` and is delivered next. Delivery is one message per turn,
+    steers first then send order, serialised per chat and claimed by a
+    conditional status update, with the message's own request key as the
+    turn's, so a repeat returns the same turn. A completed turn delivers the
+    next message; a failed or stopped turn holds queued messages (a steer
+    still goes) until `chat.pending.deliver`. A delivery that fails marks the
+    message `failed` with its reason and holds the ones behind it.
+    `chat.pending.update` (text, mode) and `chat.pending.remove` work until
+    delivery starts. Boot puts a `delivering` row back to pending and
+    delivers what waited behind a completed turn. The delivered
+    `user.message` carries `delivery: { mode, sentAt }`; the PM objective
+    adds `deliveryNote`, and `CHAT_DELIVERY_RULES` tells the PM and breakout
+    how to answer a queued message and acknowledge a steer.
+    The workstream keeps its own queue (`messageWorkstream`/
+    `applyQueuedMessages` in `commands.ts`): its follow-up is a run
+    continuation that merges the messages recorded during a run, and its
+    interrupt commits the run's partial work. Moving it here would change
+    worker-run behaviour, so it stays until that is a decision of its own.
   - **Spec checks.** Attachments only where `composer.attachments`; a per-turn
     harness only where `harness.allowPerTurnOverride` (a workstream follow-up
     keeps its harness); `interrupt` only where `composer.interrupt`; a decision
