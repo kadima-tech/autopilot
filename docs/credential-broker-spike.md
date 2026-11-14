@@ -4,6 +4,15 @@ Status: research note for `ptask_6ce5123195`. Checked **2026-11-14**. This is a
 spike: it decides whether a credential broker is worth building. No broker,
 proxy, schema, migration, dependency or product code was built.
 
+**Update (path forward).** Further verification reported by the user points to
+one design: a persistent broker service, co-located with the API on an
+always-on instance, that owns the only refresh lineage, with workers anywhere
+acting as short-lived-token clients. This note now records that deployment
+shape and the constraints it must satisfy. It does not turn the remaining
+vendor-policy checks into passes: live subscription billing and the vendor's
+reuse/revocation behaviour are still gates. The `codex exec` findings below are
+unchanged; the Codex path uses the **app-server**, not `codex exec`.
+
 The question is narrow. A single central refresher plus a wait-for-the-new-token
 lock only works if each harness can run on a short-lived access token **without
 a usable refresh token**. If the harness insists on refreshing itself, the
@@ -22,13 +31,20 @@ gates are:
 
 | Harness | Q1 self-refresh | Q2 consumer terms | Q3 rotation/crash | Recommendation |
 | --- | --- | --- | --- | --- |
-| **Codex CLI 0.167.0** | **Fail** for a consumer ChatGPT subscription. `codex exec` refreshes ChatGPT auth itself. `codex login --with-access-token` is for ChatGPT **Business/Enterprise** access tokens or Agent Identity, not a Plus/Pro subscription token. The only host-supplied ChatGPT-token mode is the experimental app-server protocol, or an unsupported `auth.json` mode. | **No affirmative right.** The terms prohibit sharing credentials or making the account available to anyone else, and prohibit circumventing rate limits. OpenAI's sharing policy tolerates one person on multiple devices; a broker serving several people, or one that multiplies a single allowance, is not covered. | **Fail.** ChatGPT refresh tokens are single-use in practice. Reuse produces `refresh_token_reused`, which Codex maps to a terminal "log out and sign in again"; an issue report describes the grant being revoked for **every** client sharing `~/.codex`. Codex serializes the `auth.json` write but not the network refresh, and its in-flight record is in memory. A durable record plus reconnect only turns a silent lockout into a re-login; it does not make a central broker safe. | **Keep on API credits.** In a Business/Enterprise workspace, use the documented Codex access tokens instead of a broker. |
-| **Grok Build 1.0.70** | **Pass.** The documented `auth_provider_command` / `GROK_AUTH_PROVIDER_COMMAND` runs a token-producing command and re-runs it on expiry or `401` with `GROK_AUTH_EXPIRED=1`. The provider JSON's `refresh_token` is optional and is not used for an OAuth refresh grant. | **Conditional / no affirmative right.** The consumer terms prohibit sharing credentials or making the account available to anyone else, and the AUP prohibits unauthorized automated access and rate-limit circumvention. One person's own machines are not clearly prohibited; a team or shared-account broker is. | **Unverified.** The client has a cross-process `auth.json.lock`, sibling-token adoption and explicit reuse-avoidance, plus a client-side grace use while the access token is still valid. xAI's server-side rotation, grace and family-revocation policy is not public. A live crash/reuse test is still required. | **Build with a local auth-provider helper** (the "local proxy" option, but a command rather than an HTTP proxy) only after the live-account and terms gates clear. Otherwise keep on API credits. |
+| **Codex CLI 0.167.0** | **Conditional pass via the app-server.** `codex exec` refreshes ChatGPT auth itself and is **not** usable with the broker. The app-server's documented-but-experimental `chatgptAuthTokens` mode accepts a host-supplied token and delegates refresh to the host. `codex login --with-access-token` is still an enterprise/Agent Identity path, not a Plus/Pro token. | **No affirmative right.** The terms prohibit sharing credentials or making the account available to anyone else, and prohibit circumventing rate limits. OpenAI's sharing policy tolerates one person on multiple devices; a broker serving several people, or one that multiplies a single allowance, is not covered. | **Fail for a multi-writer broker; mitigable only by a singleton broker.** ChatGPT refresh tokens are single-use in practice. Reuse produces `refresh_token_reused`, which Codex maps to a terminal "log out and sign in again"; an issue report describes the grant being revoked for **every** client sharing `~/.codex`. Codex serializes the `auth.json` write but not the network refresh, and its in-flight record is in memory. One always-on broker with a durable in-flight record can make this a controlled reconnect instead of a fleet-wide logout, but only a live crash test proves the vendor behaviour. | **Build the singleton broker with app-server `chatgptAuthTokens`; keep API credits as the fallback** until the live billing and rotation gates pass. |
+| **Grok Build 1.0.70** | **Pass.** The documented `auth_provider_command` / `GROK_AUTH_PROVIDER_COMMAND` runs a token-producing command and re-runs it on expiry or `401` with `GROK_AUTH_EXPIRED=1`. The provider JSON's `refresh_token` is optional and is not used for an OAuth refresh grant. | **Conditional / no affirmative right.** The consumer terms prohibit sharing credentials or making the account available to anyone else, and the AUP prohibits unauthorized automated access and rate-limit circumvention. One person's own machines are not clearly prohibited; a team or shared-account broker is. | **Unverified.** The client has a cross-process `auth.json.lock`, sibling-token adoption and explicit reuse-avoidance, plus a client-side grace use while the access token is still valid. xAI's server-side rotation, grace and family-revocation policy is not public. The singleton broker must own the lineage and pass a live crash/reuse test. | **Build the singleton broker with `auth_provider_command`;** same live gates, otherwise API credits. |
 
-One line each:
+**Path forward in one line:** one always-on broker, co-located with the API,
+owns the only refresh lineage; workers anywhere are short-lived-token clients.
+Codex uses app-server `chatgptAuthTokens`; Grok uses `auth_provider_command`.
 
-- **Codex: do not build the broker; keep it on API credits.** Q1 and Q3 fail, and Q2 fails for any shared or team use.
-- **Grok: technically viable, not yet cleared.** Q1 passes; Q2 needs a single-user/terms decision; Q3 needs a live-account crash test.
+**Which gate still matters:**
+
+- **Codex:** Q1 fails for `codex exec`; the app-server path fixes the harness
+  writer, but Q3 only becomes manageable with a singleton broker and a live
+  crash test. Q2 is still a terms decision for shared/team use.
+- **Grok:** Q1 passes. Q3 is the open technical gate. Q2 is the same
+  single-user-versus-team terms decision.
 
 ## What was actually installed and tested
 
@@ -161,7 +177,8 @@ token with no refresh token. It would need either (a) an app-server client that
 answers `account/chatgptAuthTokens/refresh`, or (b) a local proxy that answers
 Codex's OAuth token endpoint. Both still leave the single-use refresh-token
 problem in Q3, because the proxy/app-server would own the one refresh lineage
-that every machine shares.
+that every machine shares. **The path forward chooses (a)** and puts that one
+lineage in the singleton broker described below.
 
 ### Grok 1.0.70
 
@@ -441,10 +458,13 @@ prevent two processes from spending the same lineage.
 **Inference.** A durable in-flight record plus a clear reconnect path is
 **necessary but not sufficient**. It can make the failure visible and prompt a
 re-login, but it cannot avoid the re-login, and it does not stop a second live
-Codex process or machine from spending the same refresh token. For a central
-broker, the failure mode is not acceptable: one crash can log out every machine,
-and the broker's whole purpose is to avoid that re-login. This is the deciding
-gate against Codex.
+Codex process or machine from spending the same refresh token. For a
+**multi-writer** broker, that failure mode is not acceptable: one crash can log
+out every machine. A **singleton** broker with a durable attempt record can turn
+it into a controlled `needs_reconnect`, but it still cannot recover a token the
+vendor never re-issued. That is why the Codex path is app-server + singleton
+broker, not `codex exec` + a shared `auth.json`, and why a live crash test is
+still a gate rather than a proven pass.
 
 ### xAI / Grok
 
@@ -496,8 +516,171 @@ OpenAI report, it is not. This needs a live-account crash test.
 
 | Harness | Old refresh token after a lost persist | Recoverable without re-login? | Safe for a central broker? |
 | --- | --- | --- | --- |
-| Codex / OpenAI | Reuse is terminal (`refresh_token_reused`); field report says the grant can be revoked for every client | No. Re-login is the documented recovery. Same-store reload only helps if the new token already reached disk. | **No.** Single-use token + no serialization of the network refresh + multiple machines is a family-revocation footgun. |
+| Codex / OpenAI | Reuse is terminal (`refresh_token_reused`); field report says the grant can be revoked for every client | No. Re-login is the documented recovery. Same-store reload only helps if the new token already reached disk. | **No for a multi-writer broker.** A singleton broker with a durable attempt record can turn it into a controlled `needs_reconnect`, but it cannot avoid the re-login. |
 | Grok / xAI | Client avoids replay with `auth.json.lock` and sibling adoption; a permanently refused refresh leaves the old token in `auth.json` and asks for a sign-in | Likely, with a clear `grok login` reconnect path, if the server returns a terminal error rather than a family revocation | **Unverified.** The client mitigations are good, but the broker bypasses them and xAI's server policy is unknown. |
+
+## Deployment shape: one broker, many workers
+
+The broker is a **control-plane singleton**, not a worker. Workers are execution
+clients. The API is already the always-on control plane and already owns
+Postgres, so the default is to run the broker **inside the API process** (or as
+a sibling service on the same always-on instance) and let workers reach it over
+the existing authenticated API.
+
+```
+workers anywhere ── authenticated HTTPS/WS ──► API + broker (one process/instance)
+                                                   │
+                                                   ├─ Postgres: lineage, leases, in-flight record, audit
+                                                   └─ vendor token endpoint
+```
+
+This is a **token authority, not an inference proxy**. Workers still call the
+vendor directly with the short-lived access token; the broker only mints it,
+refreshes it, and owns the refresh lineage.
+
+### Why it must be a singleton
+
+The refresh token is single-use. Two brokers (or one broker plus one harness)
+refreshing the same account recreates the exact Codex failure in Q3: one process
+rotates the token, the other spends the old one, and the vendor reports
+`refresh_token_reused`. The broker therefore needs **one active refresher per
+subscription/account**:
+
+- a Postgres advisory lock, or a `SELECT ... FOR UPDATE SKIP LOCKED` lease row,
+  names the one process allowed to refresh;
+- waiters park on the broker, not on the vendor, and receive the same new access
+  token when the refresh completes;
+- if the lock is lost or the lease expires, the broker stops refreshing rather
+  than racing;
+- the current API is already **one replica** with `update_config.order:
+  stop-first` because run leases and the worker hub are in memory. Putting the
+  broker in that process adds no new scaling constraint. If the API ever scales
+  horizontally, the broker needs leader election or its own singleton
+  deployment before the second replica starts.
+
+### What the broker owns
+
+- The encrypted refresh token, and the only code path allowed to exchange it.
+- A durable refresh-attempt record: old token generation, new token generation,
+  start/commit time, outcome, and whether a retry is safe. This must survive a
+  process crash; the Codex `unsettled_chatgpt_refresh` is in memory and is not
+  enough.
+- A short-lived access-token mint endpoint for workers. The response contains
+  `accessToken`, `expiresAt`, `accountId`, and `planType`; it never contains the
+  refresh token.
+- Audit: which run/worker asked for which account token, when, and the outcome.
+  Never log the token itself.
+
+Workers are stateless in the credential flow: no refresh token on worker disk,
+no `auth.json` copied from machine to machine, no token in the lease or event
+log. Encrypt the refresh token at rest with a key held outside the database
+(environment secret or KMS), not with the API token.
+
+### Worker contract
+
+- **Grok:** the worker's `auth_provider_command` helper calls the broker's mint
+  endpoint and prints the token JSON to stdout. On `GROK_AUTH_EXPIRED=1` it must
+  answer within the few-second headless budget. Grok never sees the refresh
+  token.
+- **Codex:** the worker runs `codex app-server`, injects the token via
+  `account/login/start` `chatgptAuthTokens`, and answers
+  `account/chatgptAuthTokens/refresh` by calling the broker. The app-server may
+  ask immediately after login, so the worker's bridge must already be running.
+  The budget is about 10 seconds.
+- A run that cannot reach the broker should fail before it starts, or fail the
+  turn on refresh; it must not fall back to a local refresh.
+
+### Failure model
+
+| Failure | Expected behaviour |
+| --- | --- |
+| Broker process dies after the vendor rotated the refresh token but before the broker committed it | The new token is lost. Mark the account `needs_reconnect`, stop retrying the old token, and prompt a clear re-login. The durable attempt record makes this a controlled stop, not a retry storm. This window is unavoidable unless the vendor offers idempotent refresh or a grace window. |
+| Postgres unavailable | No new tokens can be minted. Runs with a still-valid short-lived token continue; new runs or refreshes fail with a clear broker-unavailable error. |
+| Broker loses its lease/lock | Stop refreshing immediately. Do not send a possibly-stale refresh token. |
+| Worker cannot reach the broker | Fail the run or the turn; never refresh locally. |
+| Clock skew | Use the vendor `expires_in` with a safety margin; do not rely on local wall-clock alone. |
+
+The first row is the important one: a durable record plus a reconnect path makes
+the failure **visible and controlled**, but it does not magically recover a
+rotated token the vendor never re-issued. That is why a live crash/reuse test is
+still a gate.
+
+### Three deployment cases
+
+| Case | Where the API + broker run | Durable store | Workers | Status |
+| --- | --- | --- | --- | --- |
+| **1. Own setup** | One always-on Pi cluster instance (the existing `autopilot-api` deployment) | Postgres on the cluster | Anywhere; git mode when they cannot see the API's data directory | Design now; same shape as the current cluster deployment |
+| **2. Self-host users** | The user's always-on box, Docker/Portainer or equivalent | Postgres, not PGlite, once more than one process can touch it | The user's machines; connect over HTTPS | Open; packaging and instructions are not designed yet |
+| **3. GCP subscription** | Managed service with per-tenant isolation | Cloud SQL/Postgres plus KMS/Secret Manager | Customers' workers | **Deferred**; needs a separate product and legal decision |
+
+#### 1. Own setup: Pi cluster and Postgres
+
+The existing cluster guide already runs `autopilot-api` as one replica against
+the shared Postgres, with workers on other machines in git mode
+([deployment.md](deployment.md)). The broker fits the same shape:
+
+- run it in the API process first; no second service, no new port, no new
+  deployment unit;
+- use `DATABASE_URL` Postgres, not PGlite; the deployment guide already rejects
+  PGlite for the cluster because it is single-process and has no cross-process
+  lock;
+- keep the API at one replica, or add broker leader election before adding a
+  second;
+- expose the API over HTTPS (the existing Cloudflare tunnel) so remote workers
+  and the Codex app-server bridge can reach the broker;
+- back up Postgres and treat the broker's refresh lineage as part of the
+  backup/restore story;
+- monitor broker errors, refresh failures, and `needs_reconnect` accounts. If
+  the Pi is down, existing short-lived tokens keep working until they expire;
+  new runs cannot mint.
+
+This is the path the user described: API and broker on the Pi, workers
+elsewhere.
+
+#### 2. Self-host users: what to learn from herdr
+
+Herdr is a useful **shape** reference, not a solution. Its docs describe "a
+background server plus one or more attached clients. The server owns panes and
+process state. The client is the terminal UI attached to that server," with
+detach/reattach and remote attach over SSH
+([herdr concepts](https://herdr.dev/docs/concepts/),
+[persistence and remote access](https://herdr.dev/docs/persistence-remote/),
+checked 2026-11-14). That is the same broad split we need: one always-on server
+owns durable state; thin clients attach from anywhere and reconnect.
+
+Herdr does **not** solve credential brokering. It owns terminal processes, not
+vendor refresh tokens; it has no per-account refresh lease, no token mint
+endpoint, no multi-tenant isolation, and no vendor-terms story. Treat it as
+inspiration for packaging, health, detach/reattach and remote-worker UX, not as
+a dependency or a design we can copy wholesale.
+
+The self-host deliverable still needs:
+
+- a supported way to run API + broker + Postgres as one always-on stack;
+- a first-run flow that connects the user's own subscription accounts without
+  asking them to copy refresh tokens between machines;
+- documentation for adding workers anywhere, with worker auth and HTTPS;
+- upgrade/migration and backup/restore instructions;
+- a clear "broker is down" and "reconnect this account" UX.
+
+#### 3. GCP subscription model: deferred
+
+This is explicitly deferred. It is not the same product as the single-tenant Pi
+deployment:
+
+- **Tenancy:** one broker per subscription/account is not enough; a managed
+  offering needs per-tenant isolation of refresh lineages, workers and audit.
+- **Runtime:** a stateless autoscaled service is the wrong shape for a
+  singleton refresher. It needs a leader-elected singleton or a dedicated
+  service with a Postgres lock, plus Cloud SQL/Postgres and KMS/Secret Manager.
+- **Billing and limits:** subscription usage is metered per account; a resold or
+  shared consumer plan is not a compliant multi-tenant model. This needs
+  enterprise/API agreements before engineering.
+- **Operations:** regional latency for the Codex 10-second callback and the Grok
+  headless helper, data residency, key rotation, incident response and support.
+
+Do not build the GCP variant as part of this spike. Record the constraints and
+revisit after the single-tenant broker and the self-host story work.
 
 ## Explicit unknowns
 
@@ -535,54 +718,91 @@ could settle. I did not sign in or buy an account.
 7. **Grok `auth_provider_command` stability.** The contract is documented in the
    1.0.70 docs and binary, but it is under "Enterprise Deployments" and could
    change. The broker would depend on it.
+8. **Broker crash inside the rotation window.** Does the vendor's refresh
+   endpoint support idempotency, a grace window, or a retry-safe response after
+   the old token was spent? If not, no durable record can recover the new token;
+   the broker can only mark the account `needs_reconnect` and require a
+   re-login. This is the difference between "controlled reconnect" and
+   "fleet-wide logout".
+9. **Remote callback latency.** The Codex app-server bridge has about 10 seconds
+   and Grok's `GROK_AUTH_EXPIRED=1` helper has a few seconds. A worker in
+   another network/region calling the broker adds latency; measure both paths
+   before promising "workers anywhere".
+10. **Self-host packaging.** Herdr is a shape reference, not an evaluated
+    dependency. A separate design pass is needed for installation, upgrades,
+    backups, worker auth, and the first-run account connection.
+11. **GCP multi-tenant model.** Deferred. It needs per-tenant isolation, a
+    singleton/leader-elected refresher, billing/quota, data residency and
+    enterprise/API agreements. Do not infer the consumer terms permit resale or
+    shared accounts.
 
 ## Recommendation
 
-### Codex — keep on API credits
+The path forward is **one broker service, two harness adapters, workers as
+clients**. Build the broker as a module of the API first, backed by Postgres,
+with a single active refresher per account. Do not build a per-worker broker or
+a per-machine refresher; that recreates the multi-writer failure.
 
-Do not build the broker for Codex consumer subscriptions. All three gates are
-bad:
+### Codex — build the app-server path, not `codex exec`
 
-- The documented CLI self-refreshes; the documented token-only login is an
-  enterprise/agent-identity token, not a ChatGPT subscription token.
-- The only host-supplied ChatGPT-token path is an experimental app-server
-  protocol (or an unsupported `auth.json` mode), and it still leaves the
-  single-use refresh lineage shared by every machine.
-- OpenAI refresh tokens are single-use in practice; reuse is terminal, and a
-  field report says it can revoke the grant for every client. Codex does not
-  serialize the network refresh across processes, and its in-flight record is in
-  memory. A crash between rotation and persist is a re-login at best and a
-  fleet-wide logout at worst.
+The technical path is real, but it is not the current adapter:
 
-If the user has a **ChatGPT Business/Enterprise** workspace, the correct
-compliant automation path is the documented Codex access token
-(`codex login --with-access-token` with an `at-` token), not a central broker.
-For a consumer Plus/Pro plan, use API credits.
+- switch the Codex worker adapter from `codex exec` to a small
+  `codex app-server` client;
+- inject the broker's short-lived token with `chatgptAuthTokens`;
+- bridge `account/chatgptAuthTokens/refresh` to the broker's mint endpoint and
+  answer within about 10 seconds;
+- never run `codex exec` against the broker: it self-refreshes and will spend
+  the refresh lineage behind the broker's back.
 
-### Grok — build with a local auth-provider helper, conditionally
+Keep **API credits as the fallback** until these gates pass:
 
-Grok is the only harness where the broker premise survives Q1. The documented
-`auth_provider_command` is explicitly aimed at "custom token brokers", accepts a
-token with no usable refresh token, and re-runs the command on expiry/`401` with
-`GROK_AUTH_EXPIRED=1`. That is a local helper, not an HTTP proxy.
+1. a live Plus/Pro token is accepted through the app-server path and billed as
+   subscription usage;
+2. a deliberate broker crash between vendor rotation and persist produces a
+   controlled `needs_reconnect`, not a family revocation;
+3. the terms decision covers the intended machines and users.
 
-Build it only if these gates clear:
+For a **ChatGPT Business/Enterprise** workspace, the documented Codex access
+token (`codex login --with-access-token` with an `at-` token) remains a simpler
+compliant alternative to a broker.
+
+### Grok — build the `auth_provider_command` path
+
+Grok is the cleaner adapter. The worker's helper calls the broker's mint
+endpoint and prints the token JSON; Grok re-runs that helper on expiry/`401` with
+`GROK_AUTH_EXPIRED=1`. The refresh token stays on the broker, never on the
+worker.
+
+Keep the same gates:
 
 1. **Live billing check.** A real grok.com consumer subscription token returned
    by the helper must be accepted and billed as subscription usage, not API or
-   enterprise. The local stub cannot prove this.
-2. **Live crash/reuse check.** Deliberately crash the broker between a vendor
-   rotation and the persist, then confirm `grok` fails with a clear terminal
-   error and `grok login` recovers without a family revocation. If xAI
-   family-revokes, stop; the failure is not acceptable.
+   enterprise.
+2. **Live crash/reuse check.** Crash the broker between vendor rotation and
+   persist, then confirm `grok` fails with a clear terminal error and
+   `grok login` recovers without a family revocation.
 3. **Terms scope.** Keep the broker to one person's own machines and within the
    plan's usage limits; do not share the account across people. Treat a team
-   deployment as an Enterprise/Business question, not a consumer subscription
-   broker.
+   deployment as an Enterprise/Business question.
 
-If those cannot be tested or approved, keep Grok on API credits too. Do not build
-a generic broker that owns refresh tokens for both harnesses: the Codex side is
-unsafe, and the terms risk applies to both.
+If those cannot be tested or approved, keep Grok on API credits too. The terms
+risk applies to both harnesses; the architecture does not remove it.
+
+### Build order
+
+1. **Broker in the API process**, Postgres-backed: account rows, encrypted
+   refresh token, one active refresh lease, durable attempt record, mint
+   endpoint, audit. No new deployment unit.
+2. **Grok helper** on the worker: calls the mint endpoint, prints the token,
+   handles `GROK_AUTH_EXPIRED=1` quickly. Run the live billing and crash tests.
+3. **Codex app-server bridge** on the worker: login plus refresh callback to the
+   broker. Run the live billing and crash tests.
+4. **Self-host packaging** once the single-tenant Pi shape works: installation,
+   upgrades, backups, worker auth, reconnect UX. Use herdr only as a shape
+   reference.
+5. **GCP subscription model** last, as a separate product/architecture and legal
+   decision. Do not fold it into the first broker.
 
 ## If you still want to prototype `chatgptAuthTokens`
 
@@ -689,14 +909,14 @@ the Q3 problem. The host is now the single writer and must:
 - handle the case where the vendor says `refresh_token_reused` or
   `refresh_token_invalidated` by stopping retries and prompting a clear
   re-login;
-- avoid running two app-server processes or two machines against the same
-  lineage.
+- never let two app-servers or two machines each hold a refresh token; only the
+  broker does.
 
 If the host cannot do those things, `chatgptAuthTokens` only moves the failure
 from Codex's process to the broker's process. That is why the recommendation
-above is still **keep Codex on API credits** for consumer subscriptions; this
-recipe is for a disposable prototype or a Business/Enterprise deployment that
-already has a single-writer token service.
+above is to build only the **singleton broker** and keep API credits as the
+fallback until the live gates pass; this recipe is the Codex half of that
+broker, or a disposable prototype.
 
 ## Appendix — exact commands and results
 
