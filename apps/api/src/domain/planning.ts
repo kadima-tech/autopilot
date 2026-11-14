@@ -26,6 +26,7 @@ import {
 } from "./note-refinement";
 import { loadProjectView, listWorkstreamViews } from "./views";
 import { createPmNotes } from "./pm-notes";
+import { createConfigurationRequest } from "./configuration";
 import type { MemoryService } from "./memory";
 import { MemoryToolSchema, type MemorySelection } from "@autopilot/contracts";
 import { checkToolAccess, leaseHasPinnedTools, pinLeaseTools, resolveLeaseToolGrants } from "./tools";
@@ -48,7 +49,7 @@ export const messageSchema = z.object({
   /** An imported account of `adapter`; the project's assigned account when omitted. */
   profileId: z.string().trim().min(1).max(200).optional(),
 });
-export const toolSchema = z.object({ tool: z.enum(["context", "focus", "action", "plan", "refine", "note", "memory"]), input: z.unknown().optional() });
+export const toolSchema = z.object({ tool: z.enum(["context", "focus", "action", "plan", "refine", "note", "memory", "config"]), input: z.unknown().optional() });
 const actionRequest = z.object({ requestKey: keySchema, reason: z.string().trim().min(1).max(2000), action: PlanningActionSchema });
 const noteDraft = z.object({
   // Bounds here only keep the tool payload finite. The note's own limits are
@@ -741,6 +742,7 @@ export class PlanningService {
             "planning.plan": tools.planningUrl,
             "planning.refine": tools.planningUrl,
             "planning.note": tools.planningUrl,
+            "planning.config": tools.planningUrl,
           },
         });
         await pinLeaseTools(this.db, String(t.id), resolvedTools);
@@ -883,6 +885,7 @@ export class PlanningService {
     if(request.tool==="refine") return this.refineTool(t,c,request.input);
     if(request.tool==="note") return this.noteTool(t,c,request.input);
     if(request.tool==="memory") return this.memoryTool(t,c,request.input);
+    if(request.tool==="config") return this.configTool(t,c,request.input);
     if(request.tool==="focus") {
       const focus=PlanningFocusSchema.parse(request.input);
       if(focus.taskId) await this.taskInProject(focus.taskId,t.project_id);
@@ -910,6 +913,63 @@ export class PlanningService {
     this.changed(t.project_id,c.id);
     return {ok:true,result:{actionId,status:automatic?(outcome?.ok?"applied":"failed"):"pending",outcome,message:automatic?"Action result is in outcome.":"Waiting for human approval; no change applied."}};
   }
+  /**
+   * Ask for one named configuration value.
+   *
+   * Presence is resolved server-side so the card can omit value collection
+   * when the destination is already set. The returned result carries the
+   * request id, status and scope only — never the value.
+   */
+  private async configTool(t: Row, c: Row, raw: unknown) {
+    if (c.kind !== "pm") {
+      throw new Error("Configuration can only be requested from the PM conversation.");
+    }
+    const input = z.object({
+      requestKey: keySchema,
+      name: z.string().trim().min(1).max(120),
+      purpose: z.string().trim().max(2000).default(""),
+      destination: z.string().trim().max(200).optional(),
+      scope: z.enum(["project", "account"]).default("project"),
+      secret: z.boolean().default(true),
+      required: z.boolean().default(false),
+    }).parse(raw ?? {});
+    const created = await createConfigurationRequest(this.db, {
+      projectId: String(t.project_id),
+      conversationId: String(c.id),
+      turnId: String(t.id),
+      requestKey: input.requestKey,
+      name: input.name,
+      purpose: input.purpose,
+      destination: input.destination ?? input.name,
+      secret: input.secret,
+      required: input.required,
+      scope: input.scope,
+    });
+    if (!created.ok) throw new Error(created.error);
+    const request = created.request;
+    if (created.created) {
+      await this.event(c, t.id, "config.requested", { request });
+      this.changed(t.project_id, c.id);
+    }
+    const configured = request.status === "set";
+    return {
+      ok: true,
+      result: {
+        requestId: request.id,
+        key: request.key,
+        name: request.name,
+        configured,
+        scope: request.valueScope ?? request.requestedScope,
+        status: request.status,
+        required: request.required,
+        created: created.created,
+        message: configured
+          ? `${request.name} is already set. The user can replace or revoke it from the request card; do not ask for the value again.`
+          : `Asked the user for ${request.name}. Only the presence indicator is available to you.`,
+      },
+    };
+  }
+
   /**
    * Project memory. `search` is a local index read for the PM and breakouts;
    * `assess` is the only durable write and is refused outside a PM thread.

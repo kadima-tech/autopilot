@@ -175,7 +175,7 @@ async function loadIntegrationsForProjects(
   const placeholders = projectIds.map((_, index) => `$${index + 1}`).join(", ");
   const rows = await db.rows<Row>(
     `select * from project_integrations
-      where project_id in (${placeholders})
+      where project_id in (${placeholders}) and provider not in ('jev','config')
       order by created_at asc`,
     projectIds,
   );

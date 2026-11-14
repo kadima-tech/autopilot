@@ -5,6 +5,7 @@
 mod activity;
 mod approval;
 mod card;
+mod config;
 mod diff;
 pub mod images;
 mod message;
@@ -13,6 +14,7 @@ mod run_status;
 pub use activity::Activity;
 pub use approval::{Approval, ALWAYS_ALLOW, APPROVE, AUTO_APPROVE, DENY};
 pub use card::AttentionCard;
+pub use config::ConfigurationRequest;
 pub use diff::DiffSummary;
 pub use images::Image;
 pub use message::{Answer, Line, Prompt, Thinking};
@@ -34,6 +36,7 @@ pub fn builtins() -> WidgetRegistry {
         .with(Thinking)
         .with(Activity)
         .with(Approval)
+        .with(ConfigurationRequest)
         .with(RunStatus)
         .with(Image)
         .with(DiffSummary::diff())

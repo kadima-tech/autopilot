@@ -28,6 +28,7 @@ import {
   type ToolApprovalDecision,
   type AttachmentRef,
   type ChangeRequestStatus,
+  type ChatRef,
   type CommandInput,
   type EventInput,
   type ImageOutput,
@@ -42,6 +43,11 @@ import type { Db } from "../db";
 import { toIso } from "../db";
 import type { AppUpdater } from "./app-update";
 import { loadHarnessFallbackOrder, saveAppSettings } from "./app-settings";
+import {
+  revokeConfigurationValue,
+  saveConfigurationValue,
+  type SaveConfigurationValueInput,
+} from "./configuration";
 import {
   attachmentRefs,
   insertAttachments,
@@ -561,6 +567,10 @@ export class CommandService {
           return await this.syncProjectIntegrations(input.payload);
         case "project.routing.save":
           return await this.saveProjectRouting(input.payload);
+        case "config.value.save":
+          return await this.storeConfigurationValue(input.payload.requestId, input.payload.value, input.payload.scope, actorId);
+        case "config.value.revoke":
+          return await this.revokeConfigurationValue(input.payload.requestId);
         case "project.importConductor":
           return await this.importConductorProjects(input.payload);
         case "project.syncConductor":
@@ -4312,6 +4322,51 @@ export class CommandService {
         routing: await projectRoutingView(this.db, projectId, configuration, this.routingDeps),
       },
     };
+  }
+
+  /**
+   * Store a value from the protected reply and publish only its presence.
+   *
+   * The command layer never logs the payload; the store returns a request view
+   * with no value and the chat event carries the same masked metadata.
+   */
+  private async storeConfigurationValue(
+    requestId: string,
+    value: string,
+    scope: "project" | "account",
+    actorId: string,
+  ): Promise<CommandResult> {
+    const input: SaveConfigurationValueInput = { requestId, value, scope, actorId };
+    const saved = await saveConfigurationValue(this.db, input);
+    if (!saved.ok) return saved;
+    await this.publishConfigurationUpdate(saved.request);
+    return { ok: true, result: { request: saved.request } };
+  }
+
+  private async revokeConfigurationValue(requestId: string): Promise<CommandResult> {
+    const revoked = await revokeConfigurationValue(this.db, requestId);
+    if (!revoked.ok) return revoked;
+    await this.publishConfigurationUpdate(revoked.request);
+    return { ok: true, result: { request: revoked.request } };
+  }
+
+  /** One event per write, so an open card and its transcript fold the latest state. */
+  private async publishConfigurationUpdate(request: {
+    id: string;
+    conversationId: string;
+    status: string;
+    valueScope: "project" | "account" | null;
+    setBy: string | null;
+    setAt: string | null;
+  }): Promise<void> {
+    const ref: ChatRef = { surface: "planning", id: request.conversationId };
+    await this.store.appendChat(ref, null, "config.updated", {
+      requestId: request.id,
+      status: request.status,
+      scope: request.valueScope,
+      setBy: request.setBy,
+      setAt: request.setAt,
+    });
   }
 
   private async syncProjectIntegrations(payload: CommandPayload<"project.integration.sync">): Promise<CommandResult> {

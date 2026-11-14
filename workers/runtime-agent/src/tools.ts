@@ -55,7 +55,7 @@ function runConfig() {
 const config = runConfig();
 const grants = config.grants || {};
 const token = process.env.AUTOPILOT_TOOL_TOKEN || config.token || "";
-const PLANNING_TOOLS = ["context", "focus", "action", "plan", "refine", "note"];
+const PLANNING_TOOLS = ["context", "focus", "action", "plan", "refine", "note", "config"];
 
 function usage(message) {
   if (message) console.error("autopilot: " + message);
@@ -63,7 +63,7 @@ function usage(message) {
   console.error('  autopilot pr open --title "..." [--body "..."] [--body-file FILE] [--draft]');
   console.error('  autopilot image add <file> [--caption "..."]');
   console.error('  autopilot screenshot <file> [--caption "..."]');
-  console.error('  autopilot planning context|focus|action|plan|refine|note [--input JSON | --input-file FILE]');
+  console.error('  autopilot planning context|focus|action|plan|refine|note|config [--input JSON | --input-file FILE]');
   process.exit(2);
 }
 
@@ -271,7 +271,7 @@ const VERBS = [
   {
     words: ["planning"],
     grant: (args) => {
-      if (!PLANNING_TOOLS.includes(args[0])) usage("planning supports context, focus, action, plan, refine and note");
+      if (!PLANNING_TOOLS.includes(args[0])) usage("planning supports context, focus, action, plan, refine, note and config");
       return "planning." + args[0];
     },
     refusal: (args) => "planning " + args[0] + " is not available on this run",

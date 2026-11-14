@@ -12,6 +12,7 @@ import {
   DesignStage,
 } from "./design-review";
 import { DESIGN_DECISION_MAX_REASON, DesignDecisionSchema } from "./planning";
+import { ConfigurationScope, MAX_CONFIGURATION_VALUE } from "./configuration";
 import type { ChatSurface } from "./chat";
 import type { LeaseChat, LeaseGit, WorkspaceTransport } from "./worker-protocol";
 
@@ -1335,6 +1336,21 @@ export const CommandPayloads = {
     projectId: Id,
     autoRouteModels: z.boolean().optional(),
     jevApiKey: z.string().max(512).nullable().optional(),
+  }),
+  /**
+   * Store the value the user entered in a protected reply for one request.
+   *
+   * The value is written to the existing credential store and never returned,
+   * logged or echoed into the conversation. The card only learns presence.
+   */
+  "config.value.save": z.object({
+    requestId: Id,
+    value: z.string().min(1).max(MAX_CONFIGURATION_VALUE),
+    scope: ConfigurationScope,
+  }),
+  /** Delete a stored value so dependent work reports it as missing again. */
+  "config.value.revoke": z.object({
+    requestId: Id,
   }),
   /** Run one integration, or every enabled integration on the project. */
   "project.integration.sync": z.object({
@@ -3592,6 +3608,8 @@ export type ControlToWorker =
   | { type: "error"; message: string };
 
 export * from "./planning";
+
+export * from "./configuration";
 
 export * from "./memory";
 

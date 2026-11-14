@@ -39,6 +39,19 @@ test('PM focus, isolation, action policy, lifecycle and stale proposals',async t
   await assert.rejects(f.service.tool(f.token,focus({panel:'url',reason:'http://example.com'})));
   await assert.rejects(f.service.tool('wrong',focus({panel:'plan',reason:'No'})),/token/);
  });
+ await t.test('a configuration request records masked presence, never a value',async()=>{
+  const result=await f.service.tool(f.token,{tool:'config',input:{requestKey:'jev-api-key',name:'Jev API key',purpose:'Automatic routing needs it',destination:'Jev model routing',scope:'project',secret:true,required:true}});
+  const request=(result.result as any);
+  assert.equal(request.configured,false);assert.equal(request.status,'pending');
+  const detail=await f.service.detail(f.conversation.id);
+  const asked=detail.events.filter(event=>event.type==='config.requested');
+  assert.equal(asked.length,1);
+  assert.equal(JSON.stringify(asked).includes('super-secret'),false);
+  // A retry of the same tool call returns the original card, not a second one.
+  const replay=await f.service.tool(f.token,{tool:'config',input:{requestKey:'jev-api-key',name:'Jev API key'}});
+  assert.equal((replay.result as any).requestId,request.requestId);
+  assert.equal((await f.service.detail(f.conversation.id)).events.filter(event=>event.type==='config.requested').length,1);
+ });
  await t.test('review mode prepares an action without mutating the board; applying is idempotent',async()=>{
   const result=await f.service.tool(f.token,action('create', {kind:'create_task',title:'Scoped work'}));
   const id=(result.result as any).actionId;

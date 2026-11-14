@@ -52,7 +52,14 @@ const SECRET_FIELDS = new Set([
   "accessToken",
   "webhookSecret",
   "oauthRefreshToken",
+  // The generic configuration store uses `value`; redact it anywhere a raw
+  // config could reach a view, even though those rows are filtered out too.
+  "value",
+  "secret",
 ]);
+
+/** Providers that store credentials rather than a tracker connection. */
+const INTERNAL_PROVIDERS = new Set(["jev", "config"]);
 
 export function parseJson(value: unknown): any {
   if (value == null) return {};
@@ -217,11 +224,11 @@ export async function listProjectIntegrationViews(
   driverFor: (provider: string) => ProjectIntegrationDriver | undefined,
 ): Promise<ProjectIntegrationView[]> {
   const rows = await loadProjectIntegrationRows(db, projectId);
-  // A Jev credential is project-scoped like an integration but is not a
-  // tracker. It is read by the routing module and exposed only as
-  // `ProjectView.routing`, never as a connection in this list.
+  // A Jev credential and a requested configuration value are project-scoped
+  // like an integration but are not tracker connections. They are read by
+  // their own modules and never listed as connections.
   return rows
-    .filter((row) => String(row.provider) !== "jev")
+    .filter((row) => !INTERNAL_PROVIDERS.has(String(row.provider)))
     .map((row) => mapProjectIntegrationView(row, driverFor(String(row.provider))));
 }
 

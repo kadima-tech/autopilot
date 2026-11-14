@@ -662,6 +662,39 @@ create table if not exists planning_actions (
  unique(conversation_id,request_key)
 );
 
+-- A named credential requested from a conversation, and its presence state.
+-- Values never live here: they are written to the existing project credential
+-- store (project_integrations, provider 'config') or the account setting
+-- store. This ledger only says what was asked, for which scope, and whether
+-- the value is set, so the conversation never carries the secret.
+create table if not exists configuration_requests (
+  id               text primary key,
+  project_id       text not null references projects(id) on delete cascade,
+  conversation_id  text not null references planning_conversations(id) on delete cascade,
+  -- A chat_turns id. No foreign key, for the same reason planning_actions has none.
+  turn_id          text,
+  request_key      text not null,
+  name             text not null,
+  purpose          text not null default '',
+  destination      text not null default '',
+  secret           boolean not null default true,
+  required         boolean not null default false,
+  requested_scope  text not null default 'project',
+  status           text not null default 'pending',
+  value_scope      text,
+  set_by           text,
+  set_at           timestamptz,
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now(),
+  unique (conversation_id, request_key),
+  check (requested_scope in ('project','account')),
+  check (status in ('pending','set','revoked')),
+  check (value_scope is null or value_scope in ('project','account'))
+);
+create index if not exists configuration_requests_project_idx
+  on configuration_requests (project_id, created_at desc);
+
+
 -- A breakout is a focused second conversation inside one project, linked to
 -- the PM thread that opened it. It is not a second project, board or note
 -- store: its conversation is a planning_conversations row and its findings
@@ -1587,6 +1620,34 @@ export const MIGRATIONS: string[] = [
      primary key (lease_id, tool_key)
    )`,
   `create index if not exists tool_leases_lease_idx on tool_leases (lease_id)`,
+
+  // Configuration requests arrived with the conversational credential widget.
+  // Metadata only: values go to the existing credential store.
+  `create table if not exists configuration_requests (
+     id               text primary key,
+     project_id       text not null references projects(id) on delete cascade,
+     conversation_id  text not null references planning_conversations(id) on delete cascade,
+     turn_id          text,
+     request_key      text not null,
+     name             text not null,
+     purpose          text not null default '',
+     destination      text not null default '',
+     secret           boolean not null default true,
+     required         boolean not null default false,
+     requested_scope  text not null default 'project',
+     status           text not null default 'pending',
+     value_scope      text,
+     set_by           text,
+     set_at           timestamptz,
+     created_at       timestamptz not null default now(),
+     updated_at       timestamptz not null default now(),
+     unique (conversation_id, request_key),
+     check (requested_scope in ('project','account')),
+     check (status in ('pending','set','revoked')),
+     check (value_scope is null or value_scope in ('project','account'))
+   )`,
+  `create index if not exists configuration_requests_project_idx
+     on configuration_requests (project_id, created_at desc)`,
 
   // The single chat store. Nullable columns without a default are a catalog
   // change only; the row backfill runs in migrateChatStore.
