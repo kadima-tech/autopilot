@@ -12,6 +12,7 @@ mod area;
 pub use area::hard_lines;
 
 use crate::theme::{color, theme};
+use autopilot_shared::text::word_range_at;
 use gpui::{
     actions, div, fill, point, prelude::*, px, relative, size, App, Bounds, ClipboardItem, Context,
     CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter,
@@ -320,11 +321,21 @@ impl TextInput {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus_handle);
+        let index = self.index_for_mouse_position(event.position);
+        // Double-click selects the word under the pointer. A plain press or a
+        // drag still moves the caret and extends a selection as before.
+        if event.click_count >= 2 {
+            self.is_selecting = false;
+            self.selected_range = word_range_at(&self.content, index);
+            self.selection_reversed = false;
+            cx.notify();
+            return;
+        }
         self.is_selecting = true;
         if event.modifiers.shift {
-            self.select_to(self.index_for_mouse_position(event.position), cx);
+            self.select_to(index, cx);
         } else {
-            self.move_to(self.index_for_mouse_position(event.position), cx)
+            self.move_to(index, cx)
         }
     }
 

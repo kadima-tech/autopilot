@@ -2,6 +2,7 @@
 
 use crate::events::ClickHandler;
 use crate::theme::{color, text, theme, ButtonColors};
+use crate::tooltip;
 use gpui::{
     div, prelude::*, px, AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight,
     SharedString, Window,
@@ -53,6 +54,7 @@ pub struct Button {
     full_width: bool,
     on_click: Option<ClickHandler>,
     trailing: Option<AnyElement>,
+    tip: Option<SharedString>,
     focus: Option<FocusHandle>,
     tab_index: Option<isize>,
 }
@@ -70,6 +72,7 @@ impl Button {
             full_width: false,
             on_click: None,
             trailing: None,
+            tip: None,
             focus: None,
             tab_index: None,
         }
@@ -121,6 +124,12 @@ impl Button {
     /// An element after the label, such as a `Count`.
     pub fn trailing(mut self, element: impl IntoElement) -> Self {
         self.trailing = Some(element.into_any_element());
+        self
+    }
+
+    /// The button's accessible name when its visible content is an icon.
+    pub fn tooltip_text(mut self, text: impl Into<SharedString>) -> Self {
+        self.tip = Some(text.into());
         self
     }
 
@@ -192,6 +201,7 @@ impl RenderOnce for Button {
                             .text_color(color(theme().base.text))
                     })
             })
+            .when_some(self.tip, |el, tip| el.tooltip(tooltip(tip)))
             .child(label)
             .when_some(self.trailing, |el, trailing| {
                 el.flex().items_center().gap(px(6.)).child(trailing)
