@@ -459,16 +459,29 @@ create table if not exists tool_approval_rules (
 );
 
 create table if not exists runtimes (
-  id            text primary key,
-  name          text not null,
-  host          text,
-  os            text,
-  arch          text,
-  capabilities  jsonb not null default '{}'::jsonb,
-  status        text not null default 'offline',
-  token         text not null,
-  last_seen     timestamptz,
-  created_at    timestamptz not null default now()
+  id                text primary key,
+  name              text not null,
+  host              text,
+  os                text,
+  arch              text,
+  capabilities      jsonb not null default '{}'::jsonb,
+  status            text not null default 'offline',
+  token             text not null,
+  -- Per-device identity. The public key is the device's proof; the private
+  -- half is only ever in the runtime's OS secure store.
+  public_key        text,
+  fingerprint       text,
+  approval_state    text not null default 'pending',
+  approved_by       text,
+  approved_at       timestamptz,
+  rejected_at       timestamptz,
+  removed_at        timestamptz,
+  key_changed_at    timestamptz,
+  -- True only for rows that existed before per-device keys. Their first
+  -- presented key is approved once (upgrade grandfathering), never silently.
+  legacy_unclaimed  boolean not null default false,
+  last_seen         timestamptz,
+  created_at        timestamptz not null default now()
 );
 
 -- A lease is the only thing that authorises a worker to write for a run.
@@ -1811,6 +1824,22 @@ export const MIGRATIONS: string[] = [
      select id, 'workstream', workstream_id, null, status, adapter, coalesce(model, ''), profile_id, runtime_id,
             0, null, attempt, '', summary, error, created_at, started_at, finished_at
        from runs`,
+  // Per-device runtime identity. `legacy_unclaimed` is added with a true
+  // default, which backfills every existing row, then the default is reset so
+  // newly enrolled runtimes start pending. The approval backfill keeps an
+  // already-connected runtime working across the upgrade until its worker
+  // presents a key for the one-time grandfathering.
+  `alter table runtimes add column if not exists public_key text`,
+  `alter table runtimes add column if not exists fingerprint text`,
+  `alter table runtimes add column if not exists approval_state text not null default 'pending'`,
+  `alter table runtimes add column if not exists approved_by text`,
+  `alter table runtimes add column if not exists approved_at timestamptz`,
+  `alter table runtimes add column if not exists rejected_at timestamptz`,
+  `alter table runtimes add column if not exists removed_at timestamptz`,
+  `alter table runtimes add column if not exists key_changed_at timestamptz`,
+  `alter table runtimes add column if not exists legacy_unclaimed boolean not null default true`,
+  `alter table runtimes alter column legacy_unclaimed set default false`,
+  `update runtimes set approval_state = 'approved' where legacy_unclaimed = true and approval_state = 'pending'`,
 ];
 
 /**

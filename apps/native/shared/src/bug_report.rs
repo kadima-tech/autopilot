@@ -246,6 +246,7 @@ pub fn view_name(screen: Screen) -> (&'static str, &'static str) {
         Screen::Design => ("design", "Design"),
         Screen::Planning => ("board", "Planning"),
         Screen::Projects => ("projects", "Projects"),
+        Screen::Runtimes => ("runtimes", "Runtimes"),
     }
 }
 
@@ -265,6 +266,7 @@ pub fn route(state: &ViewState) -> String {
             "planning/{}",
             state.planning_tab.as_deref().unwrap_or("conversation")
         ),
+        Screen::Runtimes => "runtimes".to_owned(),
         Screen::Projects => match &state.project_detail_id {
             Some(id) => format!(
                 "projects/{id}/{}",

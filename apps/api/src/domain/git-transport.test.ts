@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
@@ -8,7 +9,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 import Fastify from "fastify";
 import { WebSocket } from "ws";
-import type { ControlToWorker } from "@autopilot/contracts";
+import { runtimeFingerprint, type ControlToWorker } from "@autopilot/contracts";
 import { openMemoryDb } from "../db/testing";
 import { registerGitRoutes } from "../git-routes";
 import type { CommandService } from "./commands";
@@ -154,7 +155,15 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, options: Opt
       hub.wake();
     },
     async connect(runtimeId: string, worker: { workspaces?: string[]; installId: string | null }) {
-      await db.rows(`insert into runtimes (id, name, token) values ($1, $1, 'secret') on conflict (id) do nothing`, [runtimeId]);
+      const { publicKey } = generateKeyPairSync("x25519");
+      const spki = publicKey.export({ type: "spki", format: "der" });
+      const key = `x25519:${spki.subarray(spki.length - 32).toString("base64url")}`;
+      const fingerprint = runtimeFingerprint(key)!;
+      await db.rows(
+        `insert into runtimes (id, name, token, public_key, fingerprint, approval_state)
+         values ($1, $1, 'secret', $2, $3, 'approved') on conflict (id) do nothing`,
+        [runtimeId, key, fingerprint],
+      );
       const ws = new WebSocket(`${base.replace("http", "ws")}/api/worker`);
       sockets.push(ws);
       await new Promise<void>((resolve, reject) => {
@@ -170,6 +179,8 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, options: Opt
         host: "h",
         os: "linux",
         arch: "x64",
+        publicKey: key,
+        fingerprint,
         capabilities: {
           adapters: ["scripted"],
           models: [],

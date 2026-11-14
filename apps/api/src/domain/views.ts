@@ -3,6 +3,7 @@ import { buildHarnessInstances } from "./harness-instances";
 import { listProfiles, settingFields } from "./harness-profiles";
 import { safeModelCatalog } from "./model-selection";
 import { providerForRemote } from "./providers";
+import { runtimeApprovalFields } from "./runtime-identity";
 import type {
   AttentionItem,
   ChangeRequestStatus,
@@ -492,6 +493,7 @@ export async function listRuntimeViews(db: Db): Promise<RuntimeView[]> {
     lastSeen: toIso(r.last_seen),
     capabilities: parseJson(r.capabilities),
     activeRuns: Number(r.active_runs ?? 0),
+    ...runtimeApprovalFields(r),
   }));
 }
 

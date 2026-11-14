@@ -6,11 +6,12 @@ use autopilot_shared::surface::Screen;
 use std::collections::BTreeMap;
 
 /// The views toggle, in the former workbench's order and wording.
-pub const VIEWS: [(&str, Screen); 4] = [
+pub const VIEWS: [(&str, Screen); 5] = [
     ("Engineering", Screen::Engineering),
     ("Design", Screen::Design),
     ("Planning", Screen::Planning),
     ("Projects", Screen::Projects),
+    ("Runtimes", Screen::Runtimes),
 ];
 
 /// The sidebar sections beyond the status groups.
@@ -90,7 +91,10 @@ mod tests {
     #[test]
     fn views_match_the_web_toggle() {
         let labels: Vec<_> = VIEWS.iter().map(|(label, _)| *label).collect();
-        assert_eq!(labels, ["Engineering", "Design", "Planning", "Projects"]);
+        assert_eq!(
+            labels,
+            ["Engineering", "Design", "Planning", "Projects", "Runtimes"]
+        );
     }
 
     #[test]

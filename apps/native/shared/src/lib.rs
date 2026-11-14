@@ -56,6 +56,7 @@ pub mod pm_report;
 pub mod present;
 pub mod projects;
 pub mod routing;
+pub mod runtime_identity;
 pub mod stream;
 pub mod surface;
 pub mod task_refs;

@@ -12,7 +12,8 @@ mod projects;
 mod sidebar;
 
 pub use machines::{
-    harness_rows, harness_tone, login_command, runtime_detail, runtimes_online, shell_quote,
+    harness_rows, harness_tone, login_command, runtime_approval_detail, runtime_approval_tone,
+    runtime_detail, runtime_fingerprint, runtime_key_changed_notice, runtimes_online, shell_quote,
     HarnessRow,
 };
 pub use open_projects::{close_guard, tab_layout, CloseGuard, OpenProjects, SwitcherItem};

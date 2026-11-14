@@ -18,6 +18,7 @@ import { installOpenShell } from "./openshell-install";
 import { runChatLease, type Lease } from "./chat-runner";
 import { controlBaseFromUrl, type GitTransportConfig } from "./git-workspace";
 import { attachUsage, detectInstances, instanceSignature } from "./usage";
+import { loadOrCreateRuntimeIdentity, type RuntimeIdentity } from "./identity";
 import { WORKER_PROTOCOL_VERSION } from "@autopilot/contracts";
 import type { DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessInstance, HarnessModelCatalog } from "@autopilot/contracts";
 
@@ -61,6 +62,8 @@ let lastConfigSignature = "";
 let lastInstanceSignature = "";
 let lastSandboxSignature = "";
 let sandboxInstalling = false;
+/** Loaded once before the first connection; its private half never leaves this process. */
+let runtimeIdentity: RuntimeIdentity | null = null;
 
 function candidatesSignature(candidates: HarnessConfigCandidate[]): string {
   return candidates.map((c) => `${c.harnessId}:${c.path}:${c.files}`).sort().join("|");
@@ -68,6 +71,11 @@ function candidatesSignature(candidates: HarnessConfigCandidate[]): string {
 
 function log(msg: string) {
   console.log(`[runtime] ${msg}`);
+}
+
+function requireIdentity(): RuntimeIdentity {
+  if (!runtimeIdentity) throw new Error("the runtime identity is not loaded");
+  return runtimeIdentity;
 }
 
 function send(msg: Record<string, unknown>) {
@@ -188,6 +196,8 @@ function hello(
     host: os.hostname(),
     os: process.platform,
     arch: process.arch,
+    publicKey: requireIdentity().publicKey,
+    fingerprint: requireIdentity().fingerprint,
     capabilities: {
       adapters: advertised,
       models: ["scripted/deterministic", process.env.OPENCODE_MODEL ?? "opencode/big-pickle"],
@@ -274,6 +284,20 @@ function connect() {
       case "hello.ok":
         controlProtocol = Number(msg.protocol) >= 2 ? 2 : 1;
         log(`registered as ${msg.runtimeId} (worker protocol v${controlProtocol})`);
+        if (msg.approval) {
+          const fingerprint = msg.approval.fingerprint ?? requireIdentity().fingerprint;
+          if (msg.approval.state === "pending") {
+            log(
+              `approval pending for fingerprint ${fingerprint}${msg.approval.keyChanged ? " (key changed)" : ""}; approve this runtime in the Autopilot app — it receives no leases until then`,
+            );
+          } else if (msg.approval.state === "approved") {
+            log(`approved (fingerprint ${fingerprint})`);
+          } else if (msg.approval.state === "rejected") {
+            log(`the control plane refused this runtime's key (fingerprint ${fingerprint})`);
+          } else {
+            log(`approval state: ${msg.approval.state} (fingerprint ${fingerprint})`);
+          }
+        }
         if (typeof msg.workspaceProbe === "string") void answerWorkspaceProbe(msg.workspaceProbe);
         break;
       case "lease":
@@ -355,4 +379,17 @@ setInterval(() => {
   })();
 }, HARNESS_RESCAN_MS);
 
-connect();
+async function main() {
+  try {
+    runtimeIdentity = await loadOrCreateRuntimeIdentity(RUNTIME_ID);
+    log(`identity fingerprint ${runtimeIdentity.fingerprint}`);
+    log(`private key stored in ${runtimeIdentity.store}; only the public key and fingerprint leave this machine`);
+  } catch (err) {
+    log(`could not load the runtime identity: ${err instanceof Error ? err.message : String(err)}`);
+    process.exitCode = 1;
+    return;
+  }
+  connect();
+}
+
+void main();
