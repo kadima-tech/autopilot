@@ -148,6 +148,7 @@ import { baseRefFor, type RepoManager } from "./repo-manager";
 import { projectSlug, slugify } from "./slug";
 import type { EventStore } from "./store";
 import { listProjectViews, loadProjectView, parseImportedSession, projectStageFrom } from "./views";
+import type { EnvironmentService } from "./environments";
 
 export interface CommandResult {
   ok: boolean;
@@ -315,6 +316,13 @@ export class CommandService {
   /** Global note capture owns intake/routing; commands only delegate to it. */
   attachNoteCapture(service: NoteCaptureService) {
     this.noteCaptures = service;
+  }
+
+  private environments: EnvironmentService | null = null;
+
+  /** Environment inventory, observations and the guarded production release. */
+  attachEnvironments(service: EnvironmentService) {
+    this.environments = service;
   }
 
   constructor(
@@ -540,6 +548,33 @@ export class CommandService {
           if (!this.noteCaptures) return { ok: false, error: "Note capture is not available." };
           const capture = await this.noteCaptures.acknowledge(String(input.payload.captureId));
           return capture ? { ok: true, result: { capture } } : { ok: false, error: "Unknown note capture" };
+        }
+        case "environment.declare": {
+          if (!this.environments) return { ok: false, error: "Environment inventory is not available." };
+          const result = await this.environments.declare(input.payload);
+          if (!result.ok) return { ok: false, error: result.error };
+          this.boardChanged();
+          return { ok: true, result: { environment: result.environment } };
+        }
+        case "environment.release": {
+          if (!this.environments) return { ok: false, error: "Environment inventory is not available." };
+          const result = await this.environments.release({ ...input.payload, actorId });
+          if (!result.ok) {
+            return {
+              ok: false,
+              error: result.error,
+              ...(result.release
+                ? {
+                    result: {
+                      release: result.release,
+                      ...(result.blockers ? { blockers: result.blockers } : {}),
+                    },
+                  }
+                : {}),
+            };
+          }
+          this.boardChanged();
+          return { ok: true, result: { release: result.release } };
         }
         case "projectNote.promote": {
           const result = await this.promoteProjectNote(input.payload);

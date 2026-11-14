@@ -229,6 +229,7 @@ pub fn card_repositories(project: &Project) -> (&[Repository], usize) {
 pub enum DetailTab {
     #[default]
     Overview,
+    Environments,
     Design,
     Routing,
     Repositories,
@@ -240,8 +241,9 @@ pub enum DetailTab {
 }
 
 impl DetailTab {
-    pub const ALL: [DetailTab; 9] = [
+    pub const ALL: [DetailTab; 10] = [
         DetailTab::Overview,
+        DetailTab::Environments,
         DetailTab::Design,
         DetailTab::Routing,
         DetailTab::Repositories,
@@ -255,6 +257,7 @@ impl DetailTab {
     pub fn label(self) -> &'static str {
         match self {
             DetailTab::Overview => "Overview",
+            DetailTab::Environments => "Environments",
             DetailTab::Design => "Design",
             DetailTab::Routing => "Routing",
             DetailTab::Repositories => "Repositories",
@@ -269,6 +272,7 @@ impl DetailTab {
     pub fn key(self) -> &'static str {
         match self {
             DetailTab::Overview => "overview",
+            DetailTab::Environments => "environments",
             DetailTab::Design => "design",
             DetailTab::Routing => "routing",
             DetailTab::Repositories => "repositories",
@@ -558,6 +562,7 @@ mod tests {
             labels,
             [
                 "Overview",
+                "Environments",
                 "Design",
                 "Routing",
                 "Repositories",
@@ -569,6 +574,7 @@ mod tests {
             ]
         );
         assert_eq!(DetailTab::parse("harnesses"), Some(DetailTab::Harnesses));
+        assert_eq!(DetailTab::parse("environments"), Some(DetailTab::Environments));
     }
 
     #[test]

@@ -10,6 +10,7 @@
 
 mod agents;
 mod detail;
+mod environments;
 mod dialog;
 mod harnesses;
 mod import;
@@ -23,12 +24,14 @@ mod tools;
 use crate::screen::{self, ScreenEvent};
 use autopilot_shared::api::{ApiClient, Harness, Project, Provider, Workstream};
 use autopilot_shared::design::ProjectTask;
+use autopilot_shared::environments::EnvironmentLedger;
 use autopilot_shared::projects::harness::HarnessDraft;
 use autopilot_shared::projects::{DetailTab, Stage};
 use autopilot_shared::stream::StreamMessage;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Banner, Count, TextInput};
 use dialog::{DialogEvent, ProjectDialog};
+use environments::EnvironmentDialog;
 use gpui::{
     div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, FocusHandle, FontWeight,
     MouseButton, MouseDownEvent, SharedString, Subscription, Window,
@@ -85,6 +88,10 @@ pub struct ProjectsScreen {
     tasks: Option<Vec<ProjectTask>>,
     tasks_read: screen::Coalesced,
     tasks_error: Option<String>,
+    environments: Option<EnvironmentLedger>,
+    environments_read: screen::Coalesced,
+    environments_error: Option<String>,
+    environment_dialog: Option<(Entity<EnvironmentDialog>, Subscription)>,
     query: Entity<TextInput>,
     stage: Option<Stage>,
     open: Option<String>,
@@ -130,6 +137,10 @@ impl ProjectsScreen {
             tasks: None,
             tasks_read: screen::Coalesced::default(),
             tasks_error: None,
+            environments: None,
+            environments_read: screen::Coalesced::default(),
+            environments_error: None,
+            environment_dialog: None,
             query,
             stage: None,
             open,
@@ -151,6 +162,9 @@ impl ProjectsScreen {
             _query: observe,
         };
         screen.load_tasks(cx);
+        if screen.tab == DetailTab::Environments {
+            screen.load_environments(cx);
+        }
         screen
     }
 
@@ -186,6 +200,9 @@ impl ProjectsScreen {
     pub fn on_stream(&mut self, message: &StreamMessage, cx: &mut Context<Self>) {
         if matches!(message, StreamMessage::Other(kind) if kind == "board" || kind == "projects") {
             self.load_tasks(cx);
+            if self.tab == DetailTab::Environments {
+                self.load_environments(cx);
+            }
         }
     }
 
@@ -225,6 +242,11 @@ impl ProjectsScreen {
         self.open = Some(id);
         self.tab = tab;
         self.reorder = WriteStatus::default();
+        self.environments = None;
+        self.environments_error = None;
+        if tab == DetailTab::Environments {
+            self.load_environments(cx);
+        }
         self.focus_requested = true;
         cx.emit(ScreenEvent::Changed);
         cx.notify();
@@ -232,12 +254,17 @@ impl ProjectsScreen {
 
     pub fn close_project(&mut self, cx: &mut Context<Self>) {
         self.open = None;
+        self.environments = None;
+        self.environments_error = None;
         cx.emit(ScreenEvent::Changed);
         cx.notify();
     }
 
     fn set_tab(&mut self, tab: DetailTab, cx: &mut Context<Self>) {
         self.tab = tab;
+        if tab == DetailTab::Environments {
+            self.load_environments(cx);
+        }
         cx.emit(ScreenEvent::Changed);
         cx.notify();
     }
@@ -431,6 +458,7 @@ impl Render for ProjectsScreen {
             .children(self.dialog.as_ref().map(|(dialog, _)| dialog.clone()))
             .children(self.import.as_ref().map(|(dialog, _)| dialog.clone()))
             .children(self.new_task.as_ref().map(|(dialog, _)| dialog.clone()))
+            .children(self.environment_dialog.as_ref().map(|(dialog, _)| dialog.clone()))
     }
 }
 

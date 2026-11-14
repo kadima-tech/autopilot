@@ -238,6 +238,9 @@ impl ProjectsScreen {
             .iter()
             .map(|tab| {
                 let count = match tab {
+                    DetailTab::Environments => {
+                        Some(self.environments.as_ref().map_or(0, |ledger| ledger.environments.len()))
+                    }
                     DetailTab::Repositories => Some(project.repositories.len()),
                     DetailTab::Harnesses => Some(harness_count),
                     DetailTab::Integrations => {
@@ -270,6 +273,7 @@ impl ProjectsScreen {
         }
         let body = match self.tab {
             DetailTab::Overview => self.overview_tab(project, cx),
+            DetailTab::Environments => self.environments_tab(project, window, cx),
             DetailTab::Design => handoff(
                 "Design",
                 "Design tickets for this project open in the native Design screen.",
