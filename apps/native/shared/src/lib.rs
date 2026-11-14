@@ -28,6 +28,8 @@
 //!   headless credential catalogue.
 //! - [`vault_store`]: the OS secure store that keeps the vault key and
 //!   recovery key.
+//! - [`environments`]: a project's declared environments, their honest state,
+//!   production blockers and the guarded release payload.
 //! - [`projects`]: the Projects screen's portfolio grouping and filters, the
 //!   project page, the harness assignment draft, and the project dialog's
 //!   payloads.
@@ -52,6 +54,7 @@ pub mod capture;
 pub mod chat;
 pub mod de;
 pub mod design;
+pub mod environments;
 pub mod harness;
 pub mod harness_credentials;
 pub mod images;
