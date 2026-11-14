@@ -117,8 +117,13 @@ The host is asked to supply a new token through the app-server request
 ([`app-server/src/external_auth.rs`](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/app-server/src/external_auth.rs),
 [`app-server-protocol/src/protocol/v2/account.rs`](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/app-server-protocol/src/protocol/v2/account.rs)).
 
-That is a real host-supplied-token mode, and it does not self-refresh. But the
-protocol marks the login variant:
+That is a real host-supplied-token mode, and it does not self-refresh. The
+app-server documentation now describes it as experimental and "intended for host
+apps that already own the user's ChatGPT auth lifecycle. The host application
+supplies an `accessToken`, `chatgptAccountId`, and optional `chatgptPlanType`
+directly, and must refresh the token when asked"
+([Codex App Server § Authentication modes](https://learn.chatgpt.com/docs/app-server),
+checked 2026-11-14). The protocol still marks the login variant:
 
 > [UNSTABLE] FOR OPENAI INTERNAL USE ONLY - DO NOT USE.
 > The access token must contain the same scopes that Codex-managed ChatGPT auth
@@ -579,6 +584,120 @@ If those cannot be tested or approved, keep Grok on API credits too. Do not buil
 a generic broker that owns refresh tokens for both harnesses: the Codex side is
 unsafe, and the terms risk applies to both.
 
+## If you still want to prototype `chatgptAuthTokens`
+
+This is the only documented Codex path that accepts a host-supplied ChatGPT
+access token and does not self-refresh. It is **experimental / internal**, not a
+consumer production path, and it does **not** fix Q3: the host still owns the
+single-use refresh lineage. Use it only for a disposable prototype.
+
+### What you need
+
+- A valid ChatGPT access-token JWT with the same scopes as a Codex-managed
+  ChatGPT token, plus the `chatgptAccountId` it belongs to.
+- An optional `chatgptPlanType` (`plus`, `pro`, `business`, etc.).
+- A scratch `CODEX_HOME`. Do not paste a real token into chat, commit it, or
+  write it into the worktree.
+
+### Minimal sequence
+
+1. Start the app server over stdio:
+
+   ```bash
+   CODEX_HOME=/tmp/codex-auth-proto codex app-server --listen stdio://
+   ```
+
+   The transport is newline-delimited JSON: one JSON-RPC object per line.
+
+2. Initialize, opting into experimental APIs, then acknowledge:
+
+   ```json
+   {"method":"initialize","id":0,"params":{"clientInfo":{"name":"autopilot_broker_proto","title":"Autopilot Broker Prototype","version":"0.1.0"},"capabilities":{"experimentalApi":true}}}
+   {"method":"initialized","params":{}}
+   ```
+
+3. Inject the token:
+
+   ```json
+   {"method":"account/login/start","id":1,"params":{"type":"chatgptAuthTokens","accessToken":"<jwt>","chatgptAccountId":"<account-id>","chatgptPlanType":"plus"}}
+   ```
+
+   Expected result and notifications:
+
+   ```json
+   {"id":1,"result":{"type":"chatgptAuthTokens"}}
+   {"method":"account/login/completed","params":{"loginId":null,"success":true,"error":null}}
+   {"method":"account/updated","params":{"authMode":"chatgptAuthTokens","planType":"plus"}}
+   ```
+
+4. Answer the refresh callback. When Codex gets a `401`, it sends a
+   **server-initiated request** and waits about **10 seconds**:
+
+   ```json
+   {"method":"account/chatgptAuthTokens/refresh","id":8,"params":{"reason":"unauthorized","previousAccountId":"<account-id>"}}
+   ```
+
+   Reply with a fresh token:
+
+   ```json
+   {"id":8,"result":{"accessToken":"<new-jwt>","chatgptAccountId":"<account-id>","chatgptPlanType":"plus"}}
+   ```
+
+   Codex retries the original request after a successful refresh response.
+
+5. Start a thread and turn as usual:
+
+   ```json
+   {"method":"thread/start","id":10,"params":{"model":"gpt-6.1-sol","cwd":"/path/to/worktree","approvalPolicy":"never","sandbox":"workspace-write"}}
+   {"method":"turn/start","id":30,"params":{"threadId":"<thread-id>","input":[{"type":"text","text":"Reply with exactly: hello"}]}}
+   ```
+
+   Read notifications until `turn/completed`. The full app-server contract is at
+   [Codex App Server](https://learn.chatgpt.com/docs/app-server).
+
+### What I observed locally
+
+With a scratch `CODEX_HOME` and a fake JWT, `codex app-server` accepted the
+initialize handshake and returned:
+
+```json
+{"id":1,"result":{"type":"chatgptAuthTokens"}}
+```
+
+It then immediately sent a refresh request:
+
+```json
+{"method":"account/chatgptAuthTokens/refresh","id":0,"params":{"reason":"unauthorized","previousAccountId":"acct_spike"}}
+```
+
+My probe did not answer that request, so the login completed with
+`success:false` and `"workspace routing discovery unauthorized (401)"`. The
+lesson is operational: **the refresh callback is not optional and can arrive
+immediately after login**, before any user turn. The app-server can ask for a
+new token even when the token you just injected is fresh, because it also uses
+the token for workspace routing and model-catalog requests.
+
+### What the broker would still have to solve
+
+The `chatgptAuthTokens` path removes Codex's self-refresh, but it does not remove
+the Q3 problem. The host is now the single writer and must:
+
+- keep one durable refresh-token lineage, with an in-flight record that survives
+  a crash;
+- persist a rotated refresh token before acknowledging the vendor response;
+- answer `account/chatgptAuthTokens/refresh` within about 10 seconds;
+- handle the case where the vendor says `refresh_token_reused` or
+  `refresh_token_invalidated` by stopping retries and prompting a clear
+  re-login;
+- avoid running two app-server processes or two machines against the same
+  lineage.
+
+If the host cannot do those things, `chatgptAuthTokens` only moves the failure
+from Codex's process to the broker's process. That is why the recommendation
+above is still **keep Codex on API credits** for consumer subscriptions; this
+recipe is for a disposable prototype or a Business/Enterprise deployment that
+already has a single-writer token service.
+
 ## Appendix — exact commands and results
 
 All commands ran on 2026-11-14 in the run worktree. `$PWD` is the worktree root.
@@ -722,6 +841,25 @@ auth recovery: current token freshly minted, skipping refresh mint_age_seconds=2
 
 Aged-token run (the previous command) did re-mint. This is the anti-hammer
 behaviour described in Q1.
+
+### App-server `chatgptAuthTokens` probe
+
+A disposable Node client spawned `codex app-server` with a scratch
+`CODEX_HOME=/tmp/codex-appserver-home`, sent `initialize` with
+`capabilities.experimentalApi=true`, then sent `account/login/start` with a fake
+ChatGPT-shaped JWT. The key output was:
+
+```console
+SERVER: {"id":0,"result":{"userAgent":"spike_probe/0.167.0 ...","codexHome":"/private/tmp/codex-appserver-home","platformFamily":"unix","platformOs":"macos"}}
+SERVER: {"id":1,"result":{"type":"chatgptAuthTokens"}}
+SERVER: {"method":"account/chatgptAuthTokens/refresh","id":0,"params":{"reason":"unauthorized","previousAccountId":"acct_spike"}}
+SERVER: {"method":"account/login/completed","params":{"loginId":null,"success":false,"error":"workspace routing discovery unauthorized (401)",...}}
+```
+
+The fake token was accepted into external-token mode by `account/login/start`;
+the immediate refresh request is the important part. The probe did not answer it,
+so login completed with `success:false`. In a real host, that request must be
+answered within about 10 seconds.
 
 ### Stub servers
 
