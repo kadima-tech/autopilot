@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+export * from "./harness-credentials";
 export * from "./pr-skill";
 export * from "./routing";
 export * from "./tool-approval";
@@ -20,6 +21,13 @@ import type { ChatSurface } from "./chat";
 import type { LeasePurpose } from "./worker-protocol";
 import type { LeaseChat, LeaseGit, WorkspaceTransport } from "./worker-protocol";
 import type { RuntimeApprovalState } from "./runtime-identity";
+import {
+  CredentialCiphertextSchema,
+  HarnessCredentialKindSchema,
+  RecoveryWrapSchema,
+  VaultRecipientSchema,
+  type HarnessCredentialKind,
+} from "./harness-credentials";
 
 export const Risk = z.enum(["low", "medium", "high", "critical"]);
 export type Risk = z.infer<typeof Risk>;
@@ -1000,6 +1008,32 @@ export const CommandPayloads = {
   "harness.profile.update": z.object({
     profileId: Id,
     settings: z.record(z.string(), z.unknown()),
+  }),
+  /**
+   * Create or replace the install's credential vault.
+   *
+   * The native app creates the vault key, recovery key and every wrapped copy;
+   * the control plane stores only the recovery ciphertext and the sealed
+   * envelopes. Re-sending the same vault is idempotent for a reconnect.
+   */
+  "harness.vault.save": z.object({
+    recoveryWrap: RecoveryWrapSchema,
+    recipients: z.array(VaultRecipientSchema).max(200).default([]),
+  }),
+  /** Add wrapped copies after a fresh-device recovery or a newly approved runtime. */
+  "harness.vault.rewrap": z.object({
+    recipients: z.array(VaultRecipientSchema).max(200),
+  }),
+  /**
+   * Attach an encrypted credential to a harness profile.
+   *
+   * There is deliberately no plaintext field: the only accepted value is the
+   * AEAD envelope the native app produced.
+   */
+  "harness.credential.save": z.object({
+    profileId: Id,
+    kind: HarnessCredentialKindSchema,
+    ciphertext: CredentialCiphertextSchema,
   }),
   "project.create": z.object({
     name: z.string().min(1),
@@ -3326,6 +3360,15 @@ export interface HarnessProfile {
   fileCount: number;
   /** Values for this harness's settings fields. */
   settings: Record<string, unknown>;
+  /** Attached headless credentials; metadata only, never ciphertext or a value. */
+  credentials: HarnessCredentialSummary[];
+  createdAt: string;
+}
+
+/** One credential attached to a profile. The value lives only as ciphertext. */
+export interface HarnessCredentialSummary {
+  kind: HarnessCredentialKind;
+  envVar: string;
   createdAt: string;
 }
 
@@ -3355,6 +3398,8 @@ export interface RuntimeView {
   lastSeen: string | null;
   capabilities: Record<string, unknown>;
   activeRuns: number;
+  /** Canonical X25519 public key; null until the runtime presents one. */
+  publicKey: string | null;
   /** Derived from the presented public key; null until the runtime presents one. */
   fingerprint: string | null;
   approvalState: RuntimeApprovalState;

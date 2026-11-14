@@ -5,12 +5,17 @@
 
 use crate::api::{StoredEvent, Workstream};
 
+mod credentials;
 mod machines;
 mod open_projects;
 pub mod palette;
 mod projects;
 mod sidebar;
 
+pub use credentials::{
+    credential_profiles, runtime_vault_state, vault_ready, vault_summary, wrapped_runtime_count,
+    CredentialProfile, RuntimeVaultState,
+};
 pub use machines::{
     harness_rows, harness_tone, login_command, runtime_approval_detail, runtime_approval_tone,
     runtime_detail, runtime_fingerprint, runtime_key_changed_notice, runtimes_online, shell_quote,

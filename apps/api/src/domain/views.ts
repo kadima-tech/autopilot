@@ -493,6 +493,7 @@ export async function listRuntimeViews(db: Db): Promise<RuntimeView[]> {
     lastSeen: toIso(r.last_seen),
     capabilities: parseJson(r.capabilities),
     activeRuns: Number(r.active_runs ?? 0),
+    publicKey: typeof r.public_key === "string" ? r.public_key : null,
     ...runtimeApprovalFields(r),
   }));
 }

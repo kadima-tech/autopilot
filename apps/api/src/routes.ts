@@ -21,6 +21,7 @@ import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks
 import type { NoteCaptureService } from "./domain/note-capture";
 import type { WorkerHub } from "./domain/worker-hub";
 import { approveRuntime, rejectRuntime, removeRuntime } from "./domain/runtime-identity";
+import { getVault } from "./domain/harness-credentials";
 import { GithubOAuthService, parseGithubOAuthSettings } from "./domain/github-oauth";
 import { integrationDriver } from "./domain/integration-providers";
 import { listProjectIntegrationViews } from "./domain/project-integrations";
@@ -459,6 +460,15 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.get("/api/import/conductor", async () => loadConductorImportStatus(db));
 
   app.get("/api/runtimes", async () => ({ runtimes: await listRuntimeViews(db) }));
+
+  /**
+   * The install's credential vault as ciphertext plus recipient metadata.
+   *
+   * The native app needs the recovery wrap to restore the vault on a fresh
+   * device. The response carries no vault key, no credential value and no
+   * credential ciphertext: writes are the only path that touches a credential.
+   */
+  app.get("/api/vault", async () => ({ vault: await getVault(db) }));
 
   /**
    * Approve, reject or remove one runtime.

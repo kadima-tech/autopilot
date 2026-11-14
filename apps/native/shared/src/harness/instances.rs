@@ -307,6 +307,7 @@ pub(crate) mod tests {
             id: id.into(),
             name: name.into(),
             file_count: 3,
+            credentials: Vec::new(),
         };
         Harness {
             profiles: vec![profile("prof_work", "work"), profile("prof_home", "home")],

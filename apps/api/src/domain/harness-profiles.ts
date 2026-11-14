@@ -1,6 +1,15 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { COMMON_HARNESS_SETTINGS, HARNESS_CATALOG, type HarnessProfile, type HarnessSettingField } from "@autopilot/contracts";
+import {
+  COMMON_HARNESS_SETTINGS,
+  HARNESS_CATALOG,
+  REFRESH_TOKEN_REFUSAL,
+  refreshTokenLoginFile,
+  type HarnessCredentialSummary,
+  type HarnessProfile,
+  type HarnessSettingField,
+} from "@autopilot/contracts";
+import { credentialSummaries } from "./harness-credentials";
 import type { Db } from "../db";
 import { newId } from "./ids";
 
@@ -270,6 +279,9 @@ export async function importProfile(
     skipped = collected.skipped;
     truncated = collected.truncated;
   } else if (info.isFile()) {
+    if (refreshTokenLoginFile(source)) {
+      return { ok: false, error: REFRESH_TOKEN_REFUSAL };
+    }
     if (SECRET_PATTERN.test(path.basename(source))) {
       return { ok: false, error: `${path.basename(source)} looks like a credential file and is not imported` };
     }
@@ -313,10 +325,11 @@ export async function importProfile(
   }
 
   const profile = await db.one<any>(`select * from harness_profiles where id = $1`, [id]);
-  return { ok: true, profile: mapProfile(profile), skipped, truncated };
+  const credentials = (await credentialSummaries(db)).get(id) ?? [];
+  return { ok: true, profile: mapProfile(profile, credentials), skipped, truncated };
 }
 
-function mapProfile(row: any): HarnessProfile {
+function mapProfile(row: any, credentials: HarnessCredentialSummary[] = []): HarnessProfile {
   const config = typeof row.config === "string" ? JSON.parse(row.config) : (row.config ?? {});
   return {
     id: row.id,
@@ -326,6 +339,7 @@ function mapProfile(row: any): HarnessProfile {
     configDirEnv: row.config_dir_env ?? null,
     fileCount: Object.keys(config.files ?? {}).length,
     settings: typeof row.settings === "string" ? JSON.parse(row.settings) : (row.settings ?? {}),
+    credentials,
     createdAt: new Date(row.created_at).toISOString(),
   };
 }
@@ -381,12 +395,16 @@ export async function updateSettings(
     JSON.stringify(resolved.settings),
   ]);
   const updated = await db.one<any>(`select * from harness_profiles where id = $1`, [profileId]);
-  return { ok: true, profile: mapProfile(updated) };
+  const credentials = (await credentialSummaries(db)).get(profileId) ?? [];
+  return { ok: true, profile: mapProfile(updated, credentials) };
 }
 
 export async function listProfiles(db: Db): Promise<HarnessProfile[]> {
-  const rows = await db.rows<any>(`select * from harness_profiles order by created_at asc`);
-  return rows.map(mapProfile);
+  const [rows, credentials] = await Promise.all([
+    db.rows<any>(`select * from harness_profiles order by created_at asc`),
+    credentialSummaries(db),
+  ]);
+  return rows.map((row) => mapProfile(row, credentials.get(row.id) ?? []));
 }
 
 export async function deleteProfile(db: Db, profileId: string): Promise<boolean> {

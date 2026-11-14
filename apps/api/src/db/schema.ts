@@ -67,6 +67,44 @@ create table if not exists harness_profiles (
   unique (harness_id, name)
 );
 
+-- The install's credential vault. Only ciphertext is stored: the symmetric
+-- vault key is created in the native app, lives in the OS secure store, and
+-- never appears in a request, row, log or export.
+create table if not exists credential_vaults (
+  id            text primary key,
+  recovery_wrap jsonb not null,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now()
+);
+
+-- One sealed copy of the vault key per approved runtime (and, when device
+-- management lands in #264, per trusted client device). The envelope is
+-- opaque to the control plane.
+create table if not exists credential_vault_recipients (
+  vault_id             text not null references credential_vaults(id) on delete cascade,
+  recipient_kind       text not null,
+  recipient_id         text not null,
+  recipient_fingerprint text,
+  envelope             jsonb not null,
+  created_at           timestamptz not null default now(),
+  primary key (vault_id, recipient_kind, recipient_id),
+  check (recipient_kind in ('runtime','device'))
+);
+
+-- A headless credential attached to one harness profile. The value is only
+-- the native app's AEAD ciphertext; the vault key is not stored beside it.
+create table if not exists harness_credentials (
+  id          text primary key,
+  profile_id  text not null references harness_profiles(id) on delete cascade,
+  harness_id  text not null,
+  kind        text not null,
+  vault_id    text not null references credential_vaults(id) on delete cascade,
+  ciphertext  jsonb not null,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  unique (profile_id, kind)
+);
+
 -- A planning task is the level above a workstream: it records intent before
 -- any branch or run exists, and one planning task can own several execution
 -- workstreams. Status and sort_order belong to the board; workstream status is

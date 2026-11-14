@@ -2,6 +2,11 @@ import { execFile } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import {
+  REFRESH_TOKEN_REFUSAL,
+  looksLikeRefreshTokenLogin,
+  refreshTokenLoginFile,
+} from "@autopilot/contracts";
 
 const run = promisify(execFile);
 
@@ -31,6 +36,12 @@ export async function applyProfile(worktree: string, profile: RunProfile, worksp
   await mkdir(dir, { recursive: true });
 
   for (const [rel, content] of Object.entries(profile.files)) {
+    // The import boundary drops credential files, but a profile snapshot is
+    // data from the control plane: refuse it again here rather than writing a
+    // refresh-token login into a run.
+    if (refreshTokenLoginFile(rel) || looksLikeRefreshTokenLogin(content)) {
+      throw new Error(`${REFRESH_TOKEN_REFUSAL} (refused ${rel})`);
+    }
     // Paths come from the control plane, but never trust them: keep writes
     // inside the config dir even if a relative path tries to climb out.
     const target = path.resolve(dir, rel);

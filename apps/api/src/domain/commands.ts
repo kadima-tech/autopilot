@@ -69,6 +69,12 @@ import { approvalGatesRun, continuationRequiresApproval, requiresExecutionApprov
 import { resolveChangeRequest, type ChangeRequestSource } from "./change-request";
 import { createProfile, deleteProfile, importProfile, listProfiles, profilePayload, updateSettings } from "./harness-profiles";
 import {
+  getVault,
+  rewrapVault,
+  saveCredential,
+  saveVault,
+} from "./harness-credentials";
+import {
   checkHarnessAccess,
   harnessAvailability,
   OPENSHELL_UNAVAILABLE,
@@ -697,6 +703,27 @@ export class CommandService {
         case "harness.profile.delete": {
           const removed = await deleteProfile(this.db, input.payload.profileId);
           return removed ? { ok: true, result: { profileId: input.payload.profileId } } : { ok: false, error: "Unknown profile" };
+        }
+        case "harness.vault.save": {
+          const saved = await saveVault(this.db, {
+            recoveryWrap: input.payload.recoveryWrap,
+            recipients: input.payload.recipients,
+          });
+          return saved.ok ? { ok: true, result: { vault: saved.vault } } : { ok: false, error: saved.error };
+        }
+        case "harness.vault.rewrap": {
+          const saved = await rewrapVault(this.db, { recipients: input.payload.recipients });
+          return saved.ok ? { ok: true, result: { vault: saved.vault } } : { ok: false, error: saved.error };
+        }
+        case "harness.credential.save": {
+          const saved = await saveCredential(this.db, {
+            profileId: input.payload.profileId,
+            kind: input.payload.kind,
+            ciphertext: input.payload.ciphertext,
+          });
+          return saved.ok
+            ? { ok: true, result: { credential: saved.credential } }
+            : { ok: false, error: saved.error };
         }
         case "harness.models.refresh": {
           if (!this.hub) return { ok: false, error: "No runtime is attached to refresh harness models" };
