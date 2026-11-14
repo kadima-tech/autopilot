@@ -14,7 +14,8 @@
 //! - Display: [`Pill`], [`Tag`], [`Count`], [`Keycap`], [`StatusDot`],
 //!   [`StageBadge`], [`mono`], [`Banner`], [`EmptyNote`], [`Panel`],
 //!   [`markdown`], and [`web_preview`] (live HTML, on macOS).
-//! - Layout: [`Dialog`] (a modal over the window) and [`Field`].
+//! - Layout: [`Dialog`] (a modal over the window), [`Field`] and
+//!   [`KeyedList`] (a virtualized list for long, variable-height rows).
 //! - Images: [`attachments`] (a draft's images and their strip), [`images`]
 //!   (`/api/attachments/:id` read once per id, thumbnails) and
 //!   [`ImageViewer`] (the full image over the window).
@@ -40,6 +41,7 @@ pub mod harness;
 pub mod harness_picker;
 pub mod image_viewer;
 pub mod images;
+pub mod keyed_list;
 mod clamped;
 mod tooltip;
 pub use clamped::clamped;
@@ -66,6 +68,7 @@ pub use empty_note::EmptyNote;
 pub use form::{hint_text, section_title, Checkbox, Field};
 pub use harness_picker::{HarnessCatalog, HarnessPicker};
 pub use image_viewer::ImageViewer;
+pub use keyed_list::KeyedList;
 pub use list::SelectableList;
 pub use panel::{Panel, Surface};
 pub use search::{Palette, PaletteRow, SearchField};

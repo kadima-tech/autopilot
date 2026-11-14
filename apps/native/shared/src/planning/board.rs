@@ -193,15 +193,17 @@ fn matches_query(task: &ProjectTask, project_name: &str, needle: &str) -> bool {
     .contains(needle)
 }
 
-fn apply_scope<'a>(tasks: Vec<&'a ProjectTask>, filters: &BoardFilters) -> Vec<&'a ProjectTask> {
-    match filters.scope {
-        BoardScope::All => tasks,
-        BoardScope::Mine => tasks
-            .into_iter()
-            .filter(|task| assigned_to(task, filters.viewer.as_ref()))
-            .collect(),
-        BoardScope::Ready => tasks.into_iter().filter(|t| ready_to_pick_up(t)).collect(),
+fn in_scope(task: &ProjectTask, scope: BoardScope, viewer: Option<&BoardViewer>) -> bool {
+    match scope {
+        BoardScope::All => true,
+        BoardScope::Mine => assigned_to(task, viewer),
+        BoardScope::Ready => ready_to_pick_up(task),
     }
+}
+
+fn visible(task: &ProjectTask, filters: &BoardFilters) -> bool {
+    (filters.show_design_blocked || task.design_block.is_none())
+        && !hidden_as_ignored(task, filters)
 }
 
 /// `filterProjectTasks` for one project: text, design-blocked and ignored
@@ -213,16 +215,13 @@ pub fn filter_tasks<'a>(
     filters: &BoardFilters,
 ) -> Vec<&'a ProjectTask> {
     let needle = filters.query.trim().to_lowercase();
-    apply_scope(
-        tasks
-            .iter()
-            .filter(|task| task.project_id == project_id)
-            .filter(|task| filters.show_design_blocked || task.design_block.is_none())
-            .filter(|task| !hidden_as_ignored(task, filters))
-            .filter(|task| matches_query(task, project_name, &needle))
-            .collect(),
-        filters,
-    )
+    tasks
+        .iter()
+        .filter(|task| task.project_id == project_id)
+        .filter(|task| visible(task, filters))
+        .filter(|task| matches_query(task, project_name, &needle))
+        .filter(|task| in_scope(task, filters.scope, filters.viewer.as_ref()))
+        .collect()
 }
 
 fn by_board_order(a: &&ProjectTask, b: &&ProjectTask) -> std::cmp::Ordering {
@@ -251,53 +250,67 @@ pub struct BoardView<'a> {
     pub scope_counts: [usize; 3],
 }
 
+/// One pass over the tasks: a big board re-renders on every frame it scrolls,
+/// so the counts are tallied together rather than by re-filtering per count.
 pub fn board_view<'a>(
     tasks: &'a [ProjectTask],
     project_id: &str,
     project_name: &str,
     filters: &BoardFilters,
 ) -> BoardView<'a> {
-    let with = |patch: &dyn Fn(&mut BoardFilters)| {
-        let mut f = filters.clone();
-        patch(&mut f);
-        filter_tasks(tasks, project_id, project_name, &f)
-    };
-    let base = with(&|f| {
-        f.show_design_blocked = true;
-        f.show_ignored = true;
-        f.scope = BoardScope::All;
-    });
-    let revealed = with(&|f| {
-        f.show_design_blocked = true;
-        f.show_ignored = true;
-    });
-    let shown = filter_tasks(tasks, project_id, project_name, filters);
-    let blocked = revealed.iter().filter(|t| t.design_block.is_some()).count();
-    let ignored = revealed
-        .iter()
-        .filter(|t| t.ignored && ignorable(t))
-        .count();
-    let scope_counts = BoardScope::ALL.map(|scope| with(&|f| f.scope = scope).len());
+    let needle = filters.query.trim().to_lowercase();
+    let viewer = filters.viewer.as_ref();
+    let mut lists: [Vec<&ProjectTask>; BOARD_COLUMNS.len()] = Default::default();
+    let mut base_in = [0usize; BOARD_COLUMNS.len()];
+    let mut revealed_in = [0usize; BOARD_COLUMNS.len()];
+    let (mut shown, mut base, mut revealed, mut blocked, mut ignored) = (0, 0, 0, 0, 0);
+    let mut scope_counts = [0usize; 3];
+    for task in tasks {
+        if task.project_id != project_id || !matches_query(task, project_name, &needle) {
+            continue;
+        }
+        let column = BOARD_COLUMNS.iter().position(|c| c.status == task.status);
+        let in_view = visible(task, filters);
+        base += 1;
+        if let Some(column) = column {
+            base_in[column] += 1;
+        }
+        for (count, scope) in scope_counts.iter_mut().zip(BoardScope::ALL) {
+            if in_view && in_scope(task, scope, viewer) {
+                *count += 1;
+            }
+        }
+        if !in_scope(task, filters.scope, viewer) {
+            continue;
+        }
+        revealed += 1;
+        blocked += usize::from(task.design_block.is_some());
+        ignored += usize::from(task.ignored && ignorable(task));
+        if let Some(column) = column {
+            revealed_in[column] += 1;
+        }
+        if in_view {
+            shown += 1;
+            if let Some(column) = column {
+                lists[column].push(task);
+            }
+        }
+    }
     let columns = BOARD_COLUMNS
         .iter()
-        .map(|column| {
-            let in_column =
-                |list: &[&ProjectTask]| list.iter().filter(|t| t.status == column.status).count();
-            let mut list: Vec<&ProjectTask> = shown
-                .iter()
-                .copied()
-                .filter(|t| t.status == column.status)
-                .collect();
+        .zip(lists)
+        .enumerate()
+        .map(|(index, (column, mut list))| {
             list.sort_by(by_board_order);
             ColumnView {
                 column: *column,
                 tasks: list,
-                hidden_by_scope: in_column(&base).saturating_sub(in_column(&revealed)),
+                hidden_by_scope: base_in[index].saturating_sub(revealed_in[index]),
             }
         })
         .collect();
     BoardView {
-        shown: shown.len(),
+        shown,
         columns,
         blocked,
         ignored,
@@ -307,7 +320,7 @@ pub fn board_view<'a>(
             blocked
         },
         hidden_ignored: if filters.show_ignored { 0 } else { ignored },
-        hidden_by_scope: base.len() - revealed.len(),
+        hidden_by_scope: base - revealed,
         scope_counts,
     }
 }

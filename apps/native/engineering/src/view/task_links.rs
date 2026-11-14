@@ -29,14 +29,15 @@ impl EngineeringView {
     /// read leaves references unavailable rather than loading forever; a
     /// failed later read keeps the titles already known.
     pub(super) fn load_tasks(&mut self, cx: &mut Context<Self>) {
-        self.task_reads += 1;
-        let read = self.task_reads;
+        if !self.task_read.start() {
+            return;
+        }
         self.fetch(
             cx,
             |client| client.project_tasks(),
             move |this, result, cx| {
-                if read != this.task_reads {
-                    return;
+                if this.task_read.finish() {
+                    this.load_tasks(cx);
                 }
                 match result {
                     Ok(tasks) => this.tasks.borrow_mut().set(&tasks),
