@@ -11,6 +11,7 @@ mod conversations;
 mod header;
 mod memory;
 mod tabs;
+mod supervisor;
 mod widgets;
 
 pub use widgets::breakout_card;
@@ -61,6 +62,8 @@ impl<T> Default for Loaded<T> {
 }
 
 pub struct PlanningScreen {
+    supervisor: Entity<supervisor::SupervisorScreen>,
+    supervisor_open: bool,
     client: ApiClient,
     links: LinkHandler,
     registry: Rc<WidgetRegistry>,
@@ -144,8 +147,12 @@ impl PlanningScreen {
             }
         })
         .detach();
+        let supervisor = cx.new(|cx| supervisor::SupervisorScreen::new(client.clone(), links.clone(), cx));
+        cx.subscribe(&supervisor, |_, _, event: &ScreenEvent, cx| cx.emit(event.clone())).detach();
         let board = board::BoardState::new(cx);
         Self {
+            supervisor,
+            supervisor_open: true,
             client,
             links,
             registry: widgets::registry(),
@@ -207,6 +214,7 @@ impl PlanningScreen {
     ) {
         self.projects = projects;
         if project != self.project {
+            self.supervisor_open = project.is_none();
             self.project = project;
             self.overview = None;
             self.chat = None;
@@ -231,6 +239,7 @@ impl PlanningScreen {
     }
 
     pub fn on_stream(&mut self, message: &StreamMessage, cx: &mut Context<Self>) {
+        self.supervisor.update(cx, |screen, cx| screen.on_stream(message, cx));
         if let Some((_, chat)) = &self.chat {
             let source = chat.read(cx).source().clone();
             source.update(cx, |source, cx| source.on_stream(message, cx));
@@ -430,6 +439,11 @@ impl PlanningScreen {
     }
 
     /// The Notes tab, where a filed capture lands.
+    pub fn show_board(&mut self, cx: &mut Context<Self>) {
+        self.supervisor_open = false;
+        self.set_tab(PlanningTab::Board, cx);
+    }
+
     pub fn show_notes(&mut self, cx: &mut Context<Self>) {
         self.set_tab(PlanningTab::Notes, cx);
     }
@@ -543,8 +557,8 @@ impl PlanningScreen {
 
 impl Render for PlanningScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = if self.project.is_none() {
-            self.render_picker(cx)
+        let body = if self.supervisor_open || self.project.is_none() {
+            self.supervisor.clone().into_any_element()
         } else {
             div()
                 .flex_1()
@@ -557,6 +571,29 @@ impl Render for PlanningScreen {
                 })
                 .into_any_element()
         };
-        div().flex_1().min_h_0().min_w_0().flex().child(body)
+        let rows = self.projects.iter().map(|(_, name)| crate::shell::sidebar::Row {
+            title: name.clone().into(), sub: "Project manager".into(), dot: None,
+        }).collect();
+        let ids: Vec<String> = self.projects.iter().map(|(id, _)| id.clone()).collect();
+        let owner = cx.entity().downgrade();
+        let managers = crate::shell::sidebar::RowGroup {
+            key: "supervisor-project-managers".into(), label: "Project managers".into(),
+            rows: Rc::new(rows), open: true, first: true, attention: false,
+            selected: (!self.supervisor_open).then(|| self.projects.iter().position(|(id, _)| Some(id) == self.project.as_ref())).flatten(),
+            empty: "No projects yet".into(),
+        }.render(|_, _, _| {}, move |ix, _, cx| {
+            if let Some(id) = ids.get(ix) {
+                let _ = owner.update(cx, |this, cx| {
+                    this.supervisor_open = false;
+                    this.tab = PlanningTab::Conversation;
+                    if this.project.as_ref() == Some(id) { this.sync_transcript(cx); cx.notify(); }
+                    else { cx.emit(ScreenEvent::PickProject(id.clone())); }
+                });
+            }
+        });
+        let head = div().p(px(12.)).child(autopilot_ui::Button::new("head-of-product", "Head of Product · All projects").full_width()
+            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| { this.supervisor_open = true; cx.notify(); }))).into_any_element();
+        let sidebar = screen::list_column(head, vec![managers]);
+        div().flex_1().min_h_0().min_w_0().flex().child(sidebar).child(body)
     }
 }

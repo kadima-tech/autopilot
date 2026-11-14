@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import { BREAKOUT_RULES, DESIGN_RULES, PLANNING_RULES } from "@autopilot/contracts/prompt-parts";
-import { leaseChat } from "@autopilot/contracts/worker-protocol";
-import type { AgentToolAccess, ChatSurface } from "@autopilot/contracts";
+import { leaseChat, type WorkerChatSurface } from "@autopilot/contracts/worker-protocol";
+import type { AgentToolAccess } from "@autopilot/contracts";
 import { AUTOPILOT_RULES, CONFLICT_FIX_RULES, composeRunPrompt, type PromptInput } from "./prompt";
 
 /** A run as a lease describes it: the surface and lease fields that pick its prompt parts and tool grants. */
-type RunCase = PromptInput & { surface?: ChatSurface; conflictFix?: boolean; tools?: AgentToolAccess | null };
+type RunCase = PromptInput & { surface?: WorkerChatSurface; conflictFix?: boolean; tools?: AgentToolAccess | null };
 
 const render = (run: RunCase = {}) =>
   composeRunPrompt(leaseChat(run.surface ?? "workstream", { conflictFix: run.conflictFix, tools: run.tools }), run);
@@ -22,7 +22,7 @@ test("the rules lead the combined prompt", () => {
 });
 
 test("each surface is granted its own prompt parts", () => {
-  const parts = (surface: ChatSurface, conflictFix?: boolean) => leaseChat(surface, { conflictFix }).promptParts;
+  const parts = (surface: WorkerChatSurface, conflictFix?: boolean) => leaseChat(surface, { conflictFix }).promptParts;
   assert.deepEqual(parts("workstream"), ["rules.worktree", "design.handoff", "tool.pr", "tool.image"]);
   assert.deepEqual(parts("workstream", true), ["rules.worktree", "rules.conflict-fix", "design.handoff", "tool.pr", "tool.image"]);
   assert.deepEqual(parts("planning"), ["role.pm", "tool.planning.pm"]);

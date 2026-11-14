@@ -29,6 +29,7 @@ pub enum ChatSurface {
     Planning,
     Breakout,
     Design,
+    Supervisor,
     #[serde(other)]
     Unknown,
 }

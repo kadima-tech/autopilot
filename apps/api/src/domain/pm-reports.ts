@@ -120,20 +120,6 @@ export class PmReporter {
     );
   }
 
-  /** The project's PM thread; one is opened when the project has none yet. */
-  private async pmConversation(projectId: string, db: Db): Promise<Row> {
-    const existing = await db.one<Row>(
-      `select * from planning_conversations where project_id=$1 and kind='pm'
-        order by updated_at desc, id limit 1`,
-      [projectId],
-    );
-    if (existing) return existing;
-    return (await db.one<Row>(
-      `insert into planning_conversations(id,project_id,title,kind) values($1,$2,'Project manager','pm') returning *`,
-      [newId("pconv"), projectId],
-    ))!;
-  }
-
   private async changedFiles(workstreamId: string, runId: string | null): Promise<number> {
     if (!runId) return 0;
     const row = await this.db.one<Row>(
@@ -173,7 +159,7 @@ export class PmReporter {
         [report.dedupeKey],
       );
       if (existing) return { conversationId: String(existing.conversation_id), stored: null };
-      const conversationId = String((await this.pmConversation(projectId, db)).id);
+      const conversationId = String((await ensurePmConversation(db, projectId)).id);
       const claimed = await db.one<Row>(
         `insert into pm_reports(dedupe_key,project_id,conversation_id,workstream_id,source_seq,kind,disposition)
          values($1,$2,$3,$4,$5,$6,$7)
@@ -199,3 +185,18 @@ export class PmReporter {
     return { report, reported: true, conversationId };
   }
 }
+
+/** Reused by reporting and explicit supervisor delegation. */
+export async function ensurePmConversation(db: Db, projectId: string): Promise<Row> {
+    const existing = await db.one<Row>(
+      `select * from planning_conversations where project_id=$1 and kind='pm'
+        order by updated_at desc, id limit 1`,
+      [projectId],
+    );
+    if (existing) return existing;
+    return (await db.one<Row>(
+      `insert into planning_conversations(id,project_id,title,kind) values($1,$2,'Project manager','pm') returning *`,
+      [newId("pconv"), projectId],
+    ))!;
+  }
+

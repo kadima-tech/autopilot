@@ -3,6 +3,7 @@ import type { CommandService } from "../commands";
 import type { DesignAgentService } from "../design-agent";
 import type { PlanningService } from "../planning";
 import type { EventStore } from "../store";
+import { SupervisorService } from "../supervisor";
 import { ChatEngine } from "./engine";
 import { DesignChatHandler, type DesignStopSink } from "./handlers/design";
 import { PlanningChatHandler, type PlanningStopSink } from "./handlers/planning";
@@ -23,10 +24,12 @@ export function createChatEngine(deps: {
 }): ChatEngine {
   const { db, store, commands, planning } = deps;
   const runtime = () => deps.runtime ?? null;
-  const engine = new ChatEngine(
+  const supervisor = new SupervisorService(db, store, planning, () => engine);
+  const engine: ChatEngine = new ChatEngine(
     db,
     store,
     [
+      supervisor,
       new WorkstreamChatHandler(db, store, commands),
       new PlanningChatHandler(db, planning, runtime),
       new DesignChatHandler(db, store, commands, runtime, deps.design ?? null),

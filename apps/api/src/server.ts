@@ -1,3 +1,5 @@
+import { registerSupervisorRoutes } from "./supervisor-routes";
+import { SupervisorService } from "./domain/supervisor";
 import "./env-bootstrap";
 import path from "node:path";
 import Fastify from "fastify";
@@ -180,6 +182,7 @@ async function main() {
   registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, noteCaptures });
   registerMemoryRoutes(app, memory);
   registerPlanningRoutes(app, planning, chat);
+  registerSupervisorRoutes(app, new SupervisorService(db, store, planning, () => chat), chat);
   registerChatRoutes(app, { engine: chat });
   if (gitBackend) registerGitRoutes(app, gitBackend);
   // External agents authenticate with a per-client token and act only through

@@ -1,0 +1,176 @@
+//! The G2-selected supervisor detail panel. The chat entity, inspected source
+//! and dispatch binding survive all three tabs and project drill-downs.
+mod backend;
+
+use crate::cards::{card, dim, hint, row, title};
+use crate::screen::{self, ScreenEvent};
+use autopilot_chat::{chat_view, ApiChatSource, ChatView, Transcript};
+use autopilot_shared::api::ApiClient;
+use autopilot_shared::de::text_at;
+use autopilot_shared::stream::StreamMessage;
+use autopilot_shared::supervisor::{self, Destination, Overview, Project, Routing};
+use autopilot_shared::surface::Screen;
+use autopilot_ui::markdown::LinkHandler;
+use autopilot_ui::prelude::*;
+use autopilot_ui::{Banner, Button, EmptyNote, Pill, Tabs};
+use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, EventEmitter, SharedString, Window};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+pub struct SupervisorScreen {
+    client: ApiClient,
+    chat: Entity<ChatView<ApiChatSource>>,
+    routing: Arc<Mutex<Routing>>,
+    overview: Option<Overview>,
+    tab: usize,
+    tab_focus: [gpui::FocusHandle; 3],
+    selected: Option<String>,
+    loading: bool,
+    error: Option<String>,
+}
+impl EventEmitter<ScreenEvent> for SupervisorScreen {}
+impl SupervisorScreen {
+    pub fn new(client: ApiClient, links: LinkHandler, cx: &mut Context<Self>) -> Self {
+        let routing = Arc::new(Mutex::new(Routing::default()));
+        let backend = Arc::new(backend::Backend(routing.clone()));
+        let source = cx.new(|cx| ApiChatSource::new(client.clone(), backend, cx));
+        let chat = chat_view(source, super::widgets::registry(), links, cx);
+        chat.update(cx, |chat, cx| chat.set_transcript(Transcript::Hidden, cx));
+        cx.observe(&chat, |_, _, cx| cx.notify()).detach();
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(15)).await;
+            if this.update(cx, |this, cx| this.refresh(cx)).is_err() { break; }
+        }).detach();
+        let mut this = Self { client, chat, routing, overview: None, tab: 1, tab_focus: std::array::from_fn(|_| cx.focus_handle()), selected: None, loading: false, error: None };
+        this.refresh(cx);
+        this
+    }
+    pub fn on_stream(&mut self, message: &StreamMessage, cx: &mut Context<Self>) {
+        let source = self.chat.read(cx).source().clone();
+        source.update(cx, |source, cx| source.on_stream(message, cx));
+        if matches!(message, StreamMessage::Planning { .. } | StreamMessage::Chat { .. } | StreamMessage::Other(_)) { self.refresh(cx); }
+    }
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.loading { return; }
+        self.loading = true;
+        screen::fetch(&self.client, cx, |client| client.supervisor(), |this, result, cx| {
+            this.loading = false;
+            match result {
+                Ok(overview) => {
+                    if let Ok(mut routing) = this.routing.lock() { routing.access_changed(&overview.projects); }
+                    if this.selected.as_ref().is_some_and(|id| !overview.projects.iter().any(|p| &p.id == id)) { this.selected = None; }
+                    this.overview = Some(overview);
+                    this.error = None;
+                    // Re-read persisted transcript to remove revoked/deleted project context.
+                    let source = this.chat.read(cx).source().clone();
+                    source.update(cx, |source, cx| source.refresh(cx));
+                }
+                Err(error) => { this.error = Some(error.message()); this.overview = None; }
+            }
+        });
+    }
+    fn set_tab(&mut self, tab: usize, cx: &mut Context<Self>) {
+        self.tab = tab;
+        self.chat.update(cx, |chat, cx| chat.set_transcript(if tab == 0 { Transcript::Full } else { Transcript::Hidden }, cx));
+        cx.notify();
+    }
+    fn bind(&mut self, target: Option<Destination>, cx: &mut Context<Self>) {
+        if let Ok(mut routing) = self.routing.lock() { self.error = routing.bind(target).err(); }
+        self.set_tab(0, cx);
+    }
+    fn project_actions(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
+        let id = project.id.clone();
+        let pm = id.clone();
+        let board = id.clone();
+        let destination = Destination { project_id: id.clone(), project_name: project.name.clone(), source_seq: None };
+        row()
+            .child(Button::new(SharedString::from(format!("project-{id}")), "Project").on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                cx.emit(ScreenEvent::Open { screen: Screen::Projects, project: Some(id.clone()), workstream: None });
+            })))
+            .child(Button::new(SharedString::from(format!("pm-{pm}")), "PM conversation").on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                cx.emit(ScreenEvent::Open { screen: Screen::Planning, project: Some(pm.clone()), workstream: None });
+            })))
+            .child(Button::new(SharedString::from(format!("board-{board}")), "Board").on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                cx.emit(ScreenEvent::OpenBoard(board.clone()));
+            })))
+            .child(Button::new(SharedString::from(format!("delegate-{}", project.id)), "Delegate to PM").on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.bind(Some(destination.clone()), cx))))
+            .into_any_element()
+    }
+    fn render_overview(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut body = screen::tab_body("supervisor-overview");
+        let Some(overview) = &self.overview else {
+            return body.child(EmptyNote::new(if self.loading { "Loading PM reports…" } else { "Portfolio unavailable. Refresh to try again." })).into_any_element();
+        };
+        body = body.child(title(format!("{} projects · {} need attention", overview.projects.len(), overview.attention_count)))
+            .child(hint(format!("Supervisor read: {} · PM source times are shown separately", overview.read_at)));
+        if overview.projects.is_empty() { body = body.child(EmptyNote::new("No projects yet. Create a project from Projects to begin.")); }
+        for project in &overview.projects {
+            let id = project.id.clone();
+            let selected = self.selected.as_deref() == Some(id.as_str());
+            let mut conditions = row().child(Pill::new("neutral", format!("Stage: {}", project.stage)));
+            for condition in &project.conditions { conditions = conditions.child(Pill::new(supervisor::condition_status(condition), supervisor::condition_label(condition).to_owned())); }
+            body = body.child(card()
+                .child(row().child(title(project.name.clone())).child(hint(format!("{} active", project.active_work))))
+                .child(conditions)
+                .child(hint(format!("PM source: {} · {} coverage", project.source_at.as_deref().unwrap_or("No report yet"), project.coverage)))
+                .child(self.project_actions(project, cx))
+                .child(Button::new(SharedString::from(format!("source-{id}")), if selected { "Hide source reports" } else { "Expand source reports" }).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.selected = if this.selected.as_deref() == Some(id.as_str()) { None } else { Some(id.clone()) }; cx.notify();
+                }))));
+        }
+        if let Some(project) = overview.projects.iter().find(|p| Some(&p.id) == self.selected.as_ref()) {
+            body = body.child(title(format!("Source reports · {} · Project manager", project.name)));
+            if project.reports.is_empty() { body = body.child(EmptyNote::new("This PM has not reported an outcome yet. Missing coverage does not mean healthy.")); }
+            for source in &project.reports {
+                let destination = Destination { project_id: project.id.clone(), project_name: project.name.clone(), source_seq: Some(source.seq) };
+                let text = text_at(&source.report, "text");
+                let discuss = format!("Discuss the PM report for {} (source {}):\n{}", project.name, source.seq, text);
+                body = body.child(card()
+                    .child(hint(format!("PM source {} · {}", source.seq, text_at(&source.report, "occurredAt"))))
+                    .child(dim(text))
+                    .child(row()
+                        .child(Button::new(SharedString::from(format!("discuss-{}", source.seq)), "Discuss").on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            // Add question context without retargeting an existing instruction.
+                            this.set_tab(0, cx);
+                            this.chat.update(cx, |chat, cx| chat.set_draft(discuss.clone(), window, cx));
+                        })))
+                        .when(source.unresolved, |el| el.child(Button::new(SharedString::from(format!("reply-{}", source.seq)), "Reply to PM").on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.bind(Some(destination.clone()), cx)))))));
+            }
+        }
+        body.into_any_element()
+    }
+    fn render_delegations(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut body = screen::tab_body("supervisor-delegations");
+        if let Some(overview) = &self.overview {
+            if overview.delegations.is_empty() { body = body.child(EmptyNote::new("No instructions delegated yet. Choose a project or reply to a PM source report.")); }
+            for delegation in &overview.delegations {
+                body = body.child(card().child(title(delegation.project_name.clone()))
+                    .child(Pill::new(delegation.state.clone(), supervisor::delivery_label(&delegation.state).to_owned()))
+                    .child(dim(delegation.text.clone())).child(hint(delegation.created_at.clone()))
+                    .when_some(delegation.response.clone(), |el, response| el.child(dim(response)))
+                    .when_some(overview.projects.iter().find(|p| p.id == delegation.project_id), |el, project| el.child(self.project_actions(project, cx))));
+            }
+        }
+        body.into_any_element()
+    }
+}
+impl Render for SupervisorScreen {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let routing = self.routing.lock().ok();
+        let label = routing.as_ref().map(|r| r.label()).unwrap_or_default();
+        let uncertain = routing.as_ref().is_some_and(|r| r.uncertain());
+        drop(routing);
+        let body = match self.tab { 1 => Some(self.render_overview(cx)), 2 => Some(self.render_delegations(cx)), _ => None };
+        div().flex_1().min_h_0().min_w_0().h_full().flex().flex_col()
+            .child(screen::header("Head of Product", row().child("Across your projects"),
+                vec![Button::new("supervisor-refresh", "Refresh").pending(self.loading).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))).into_any_element()],
+                Some(Tabs::new("supervisor-tabs").items(supervisor::TABS).keyboard_focus(self.tab_focus.to_vec()).selected(self.tab).on_select(cx.listener(|this, ix: &usize, _, cx| this.set_tab(*ix, cx))).into_any_element())))
+            .when_some(self.error.clone(), |el, error| el.child(Banner::error(error)))
+            .child(div().px(px(20.)).py(px(8.)).child(hint(self.overview.as_ref().map(|o| o.limits.clone()).unwrap_or_else(|| "I summarize reports and route instructions. Project permissions still apply.".into()))))
+            .children(body)
+            .child(div().px(px(20.)).py(px(6.)).child(row().child(hint(label))
+                .child(Button::new("supervisor-portfolio", "Portfolio report").disabled(uncertain).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.bind(None, cx))))))
+            .when(uncertain, |el| el.child(hint("Delivery not confirmed: retry the original message before changing its text or destination.")))
+            .child(self.chat.clone())
+    }
+}

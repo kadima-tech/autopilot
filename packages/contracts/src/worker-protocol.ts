@@ -101,7 +101,10 @@ const TOOL_URL: Record<ToolGrantId, keyof LeaseToolUrls> = {
   "memory.propose": "memoryUrl",
 };
 
-const SURFACE_LEASES: Record<ChatSurface, Omit<LeaseChat, "toolGrants" | "promptParts"> & { tools: ToolGrantId[]; promptParts: PromptPartId[] }> = {
+/** The supervisor routes PM turns; it never receives a worker lease or engineering tools. */
+export type WorkerChatSurface = Exclude<ChatSurface, "supervisor">;
+
+const SURFACE_LEASES: Record<WorkerChatSurface, Omit<LeaseChat, "toolGrants" | "promptParts"> & { tools: ToolGrantId[]; promptParts: PromptPartId[] }> = {
   workstream: {
     surface: "workstream",
     promptParts: ["rules.worktree", "design.handoff", "tool.pr", "tool.image"],
@@ -143,7 +146,7 @@ const SURFACE_LEASES: Record<ChatSurface, Omit<LeaseChat, "toolGrants" | "prompt
  * without a review remote gets no `pr.open`.
  */
 export function leaseChat(
-  surface: ChatSurface,
+  surface: WorkerChatSurface,
   options: {
     conflictFix?: boolean;
     tools?: LeaseToolUrls | null;
@@ -189,11 +192,11 @@ export function leaseChat(
   return { ...rest, promptParts: visibleParts, toolGrants };
 }
 
-export function surfaceForPurpose(purpose: LeasePurpose | undefined): ChatSurface {
+export function surfaceForPurpose(purpose: LeasePurpose | undefined): WorkerChatSurface {
   return purpose ?? "workstream";
 }
 
-export function purposeForSurface(surface: ChatSurface): LeasePurpose | undefined {
+export function purposeForSurface(surface: WorkerChatSurface): LeasePurpose | undefined {
   return surface === "workstream" ? undefined : surface;
 }
 
@@ -209,7 +212,7 @@ export function chatForLease(lease: {
 
 export type LeaseMessageKind = "heartbeat" | "event" | "complete";
 
-const LEGACY_PREFIX: Record<ChatSurface, string> = { workstream: "", planning: "planning.", breakout: "planning.", design: "design." };
+const LEGACY_PREFIX: Record<ChatSurface, string> = { workstream: "", planning: "planning.", breakout: "planning.", design: "design.", supervisor: "supervisor." };
 
 /** The `type` (and, for v2, `surface`) a worker puts on a lease message for a control plane speaking `protocol`. */
 export function leaseMessageHeader(kind: LeaseMessageKind, surface: ChatSurface, protocol: number): { type: string; surface?: ChatSurface } {

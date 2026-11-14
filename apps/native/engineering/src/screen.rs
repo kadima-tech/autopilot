@@ -11,6 +11,8 @@ use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, SharedStri
 pub enum ScreenEvent {
     /// Select this project tab (the planning project picker).
     PickProject(String),
+    /// Reuse Planning's existing board for a portfolio drill-down.
+    OpenBoard(String),
     /// Show this workstream on the Engineering screen.
     OpenWorkstream(String),
     /// The selection changed; the host saves its state.

@@ -151,6 +151,7 @@ impl RenderOnce for Button {
         };
         let clickable = enabled || self.explains_when_disabled;
         let focus = self.focus.clone();
+        let implicit_focus = focus.is_none() && enabled && self.on_click.is_some();
         let tab_index = self.tab_index;
         div()
             .id(self.id)
@@ -173,6 +174,7 @@ impl RenderOnce for Button {
                     .hover(move |el| el.bg(color(colors.hover_bg)))
                     .active(move |el| el.bg(color(colors.pressed_bg)))
             })
+            .when(implicit_focus, |el| el.tab_index(0).focus(|style| style.border_color(color(theme().base.accent))))
             .when(self.full_width, |el| el.w_full().flex().justify_center())
             .when(!enabled, |el| el.opacity(0.55))
             .when_some(self.on_click.filter(|_| clickable), |el, handler| {

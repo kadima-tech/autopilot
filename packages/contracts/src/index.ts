@@ -3607,3 +3607,5 @@ export * from "./chat";
 export * from "./pm-reports";
 export * from "./worker-protocol";
 export * from "./tools";
+
+export * from "./supervisor";
