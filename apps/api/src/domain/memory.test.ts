@@ -67,6 +67,23 @@ test("memory persists, is searchable without a model and is project isolated", a
   assert.equal(sharedDetail.shares[0]!.toProjectId, "p2");
 });
 
+test("an unfiltered memory search binds only the parameters it uses", async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  await f.memory.assess({
+    projectId: "p1",
+    sessionId: "pturn_1",
+    sessionSurface: "pm",
+    assessedBy: "claude / sonnet",
+    summary: "Settled retry behaviour",
+    learnings,
+  });
+  const found = await f.memory.search("p1", {});
+  assert.equal(found.total, 1);
+  assert.equal(found.items.length, 1);
+  assert.equal(found.items[0]!.title, "Retry policy");
+});
+
 test("correction and supersession keep history and write once per session", async (t) => {
   const f = await fixture();
   t.after(f.close);
