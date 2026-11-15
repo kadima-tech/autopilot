@@ -9,6 +9,7 @@ import {
   type ProviderStatus,
   type RepoProvider,
 } from "./types";
+import { githubGitEnv, isGithubRemote } from "../forge-git-auth";
 
 const API = "https://api.github.com";
 
@@ -17,14 +18,19 @@ interface GitHubIdentity {
   login: string;
 }
 
+/** Resolves the GitHub connection made in the app; refreshes it when it is about to expire. */
+export type GithubAccountTokenSource = () => Promise<string | null>;
+
 /**
  * GitHub.
  *
- * Two credential paths, because both are common on a developer machine:
- *   1. a token (GITHUB_TOKEN / GH_TOKEN), used directly over REST;
- *   2. the `gh` CLI, which already owns the credentials.
- * Anything that can push over git is reused for pushing — the platform does not
- * reimplement transport auth, it just makes failures legible.
+ * Credentials, first usable wins:
+ *   1. a token in the environment (GITHUB_TOKEN / GH_TOKEN), an explicit override;
+ *   2. the GitHub connection made in the app (Settings / project integrations),
+ *      which is what an always-on install without a developer login relies on;
+ *   3. the `gh` CLI, which already owns the credentials on a developer machine.
+ * The same token authenticates REST and git transport (`gitEnv`), so a pull
+ * request is never opened for a branch that could not be pushed.
  */
 class GitHubProvider implements RepoProvider {
   id = "github";
@@ -32,43 +38,65 @@ class GitHubProvider implements RepoProvider {
 
   private cached: GitHubIdentity | null = null;
   private probedAt = 0;
+  private accountSource: GithubAccountTokenSource | null = null;
+
+  /** Use the app's GitHub connection when the environment has no token. */
+  useAccountCredential(source: GithubAccountTokenSource | null): void {
+    this.accountSource = source;
+    this.cached = null;
+    this.probedAt = 0;
+  }
+
+  private async loginFor(token: string): Promise<string | null> {
+    const res = await fetch(`${API}/user`, {
+      headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "autopilot" },
+    }).catch(() => null);
+    if (!res?.ok) return null;
+    return ((await res.json()) as { login?: string }).login ?? "unknown";
+  }
+
+  private pending: Promise<GitHubIdentity | null> | null = null;
 
   private async identity(): Promise<GitHubIdentity | null> {
     if (this.cached && Date.now() - this.probedAt < 30_000) return this.cached;
+    // One lookup at a time: refresh tokens rotate on use, so two concurrent
+    // renewals of the app's connection would invalidate each other.
+    this.pending ??= this.probe().finally(() => {
+      this.pending = null;
+    });
+    return this.pending;
+  }
 
-    const envToken = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
-    let token = envToken ?? null;
-    let login: string | null = null;
+  private async probe(): Promise<GitHubIdentity | null> {
 
-    if (token) {
-      const res = await fetch(`${API}/user`, {
-        headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "autopilot" },
-      }).catch(() => null);
-      if (res?.ok) login = ((await res.json()) as { login?: string }).login ?? null;
-      else token = null;
-    }
-
-    if (!token) {
+    const candidates: Array<() => Promise<string | null>> = [
+      async () => process.env.GITHUB_TOKEN || process.env.GH_TOKEN || null,
+      // A connection that needs reauthorization throws; fall through to the CLI.
+      async () => (this.accountSource ? await this.accountSource().catch(() => null) : null),
       // `gh auth token` is the supported way to read the CLI's stored token.
-      const cli = await execTool("gh", ["auth", "token"], { timeoutMs: 5000 });
-      const candidate = cli.ok ? cli.stdout.trim() : "";
-      if (candidate) {
-        const res = await fetch(`${API}/user`, {
-          headers: { authorization: `Bearer ${candidate}`, accept: "application/vnd.github+json", "user-agent": "autopilot" },
-        }).catch(() => null);
-        if (res?.ok) {
-          token = candidate;
-          login = ((await res.json()) as { login?: string }).login ?? null;
-        }
+      async () => {
+        const cli = await execTool("gh", ["auth", "token"], { timeoutMs: 5000 });
+        return cli.ok ? cli.stdout.trim() || null : null;
+      },
+    ];
+
+    let found: GitHubIdentity | null = null;
+    for (const candidate of candidates) {
+      const token = await candidate();
+      if (!token) continue;
+      const login = await this.loginFor(token);
+      if (login) {
+        found = { token, login };
+        break;
       }
     }
 
     this.probedAt = Date.now();
-    this.cached = token ? { token, login: login ?? "unknown" } : null;
-    return this.cached;
+    this.cached = found;
+    return found;
   }
 
-  /** The install's own GitHub credential (GITHUB_TOKEN, GH_TOKEN or `gh auth token`). */
+  /** The install's GitHub credential: the environment, the app's connection, or `gh auth token`. */
   async token(): Promise<string | null> {
     const identity = await this.identity().catch(() => null);
     return identity?.token ?? null;
@@ -87,15 +115,27 @@ class GitHubProvider implements RepoProvider {
         ...base,
         available: false,
         account: null,
-        detail: "no credentials — set GITHUB_TOKEN or run `gh auth login`",
+        detail: "no credentials — connect GitHub in Settings, set GITHUB_TOKEN, or run `gh auth login`",
       };
     }
     return { ...base, available: true, account: identity.login, detail: `authenticated as ${identity.login}` };
   }
 
+  /**
+   * Extra environment for a git command that talks to `remoteUrl`: the same
+   * token REST uses, and SSH remotes rewritten to HTTPS. Empty for other hosts
+   * or when no credential is available (git then uses its own setup).
+   */
+  async gitEnv(remoteUrl: string | null | undefined): Promise<NodeJS.ProcessEnv> {
+    if (!isGithubRemote(remoteUrl)) return {};
+    const token = await this.token();
+    return token ? githubGitEnv(token) : {};
+  }
+
   async push(repoPath: string, branch: string, remoteUrl: string, targetBranch = branch): Promise<void> {
     const result = await execTool("git", ["-C", repoPath, "push", remoteUrl, `${branch}:${targetBranch}`], {
       timeoutMs: 120_000,
+      env: await this.gitEnv(remoteUrl),
     });
     if (!result.ok) {
       throw new Error(`git push failed: ${(result.stderr || result.stdout).split("\n").filter(Boolean).slice(-3).join(" ")}`);

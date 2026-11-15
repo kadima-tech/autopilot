@@ -130,10 +130,19 @@ Nothing is baked into the image. The worker image installs the CLIs
    `autopilot_codex` (`~/.codex`), `autopilot_opencode_config` and
    `autopilot_opencode_data` (OpenCode's config and `auth.json`).
 
-The control plane never sees harness credentials. Forge access (`GITHUB_TOKEN`)
-lives on the API, which clones, pushes and opens pull requests; the entrypoint
-registers a git credential helper that reads the token from the environment at
-call time, so it is not written to disk.
+The control plane never sees harness credentials. Forge access lives on the API,
+which clones, pushes and opens pull requests. It uses, first usable wins:
+
+1. `GITHUB_TOKEN` / `GH_TOKEN` in the stack environment, an explicit override;
+2. the GitHub connection made in the app (connect GitHub on a project; the
+   OAuth credential is shared by the install and refreshed before it expires);
+3. `gh auth token`, on a developer machine.
+
+The same token authenticates the REST calls and git itself. It is handed to each
+git command through `GIT_CONFIG_*` variables (a credential helper that reads it
+from the environment), so it is never written to disk, and GitHub SSH remotes are
+rewritten to HTTPS because the container has no SSH key. A token from the app
+needs the `repo` scope (the default the OAuth flow asks for).
 
 ## Build the images
 
