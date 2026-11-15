@@ -7,7 +7,11 @@
 //   pnpm native [-- --screen projects --workstream ws_…]
 //   pnpm native --release
 //   AUTOPILOT_API_URL=https://autopilot.example AUTOPILOT_API_TOKEN=… pnpm native
-import { spawn, spawnSync } from "node:child_process";
+//
+// Against a remote API with AUTOPILOT_REMOTE_URL and AUTOPILOT_REMOTE_WORKER=1
+// set, this Mac's worker is started too (scripts/dev.mjs in remote mode), so
+// its harnesses are available while the app runs.
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -43,19 +47,43 @@ function stopStack() {
   }
 }
 
-async function ensureStack() {
-  if (remote) return;
-  if (await healthy(api)) {
-    console.log(`[native] attached to the running API (${api})`);
-    return;
+/** The command line scripts/dev.mjs gives this checkout's worker. */
+const workerCommand = `${path.join(root, "node_modules/tsx/dist/cli.mjs")} workers/runtime-agent/src/index.ts`;
+
+function localWorkerRunning() {
+  try {
+    return execFileSync("ps", ["-axo", "command="], { encoding: "utf8" }).split("\n").some((line) => line.includes(workerCommand));
+  } catch {
+    return false;
   }
-  console.log("[native] starting the local stack (scripts/dev.mjs)…");
+}
+
+function startStack() {
   stack = spawn(process.execPath, [path.join(root, "scripts/dev.mjs")], {
     cwd: root,
     env: process.env,
     stdio: "inherit",
     detached: true,
   });
+}
+
+async function ensureStack() {
+  if (remote) {
+    if (process.env.AUTOPILOT_REMOTE_WORKER !== "1" || !process.env.AUTOPILOT_REMOTE_URL) return;
+    if (localWorkerRunning()) {
+      console.log("[native] this Mac's worker is already running");
+      return;
+    }
+    console.log(`[native] starting this Mac's worker against ${process.env.AUTOPILOT_REMOTE_URL}…`);
+    startStack();
+    return;
+  }
+  if (await healthy(api)) {
+    console.log(`[native] attached to the running API (${api})`);
+    return;
+  }
+  console.log("[native] starting the local stack (scripts/dev.mjs)…");
+  startStack();
   const deadline = Date.now() + STARTUP_TIMEOUT_MS;
   while (Date.now() < deadline) {
     if (stack.exitCode !== null) throw new Error(`the stack exited with code ${stack.exitCode}`);

@@ -35,6 +35,7 @@ import { registerToolRoutes } from "./tool-routes";
 import { registerBugReportRoutes } from "./bug-report-routes";
 import { bugReportOptionsFromEnv } from "./domain/bug-report";
 import { github } from "./domain/providers/github";
+import { resolveGithubCredential } from "./domain/github";
 import { assertSafeBind, loadAuthConfig, registerAuth } from "./domain/auth";
 import { ensureInstallId } from "./domain/install-id";
 import { GitHttpBackend } from "./domain/git-http";
@@ -87,6 +88,12 @@ async function main() {
 
   stage("open database");
   const db = await openDb();
+  // Pushes, pull requests and mirror clones use the GitHub connection made in
+  // the app when the environment has no GITHUB_TOKEN; it is refreshed before use.
+  github.useAccountCredential(async () => {
+    const config = await resolveGithubCredential(db, null, (input, init) => fetch(input, init), { env: {} });
+    return config.token || null;
+  });
   const store = new EventStore(db);
   const repos = new RepoManager(DATA_DIR);
   const updates = await AppUpdater.create(DATA_DIR);
