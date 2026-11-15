@@ -160,7 +160,7 @@ async function main(): Promise<void> {
           `  scp ${filesOut} <autopilot node>:/tmp/autopilot-data.tgz`,
           "  # on that node, with the API stopped:",
           "  docker run --rm -v autopilot_autopilot_data:/data -v /tmp/autopilot-data.tgz:/in.tgz:ro alpine \\",
-          "    sh -c 'tar xzf /in.tgz -C /data && chown -R 1000:1000 /data/attachments /data/repos /data/seed'",
+          "    sh -c 'tar xzf /in.tgz -C /data && chown 1000:1000 /data && chown -R 1000:1000 /data/attachments /data/repos /data/seed'",
         ].join("\n"),
       );
     }

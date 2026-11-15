@@ -93,7 +93,8 @@ services:
       - shared
     stop_grace_period: 60s
     deploy:
-      replicas: 1
+      # 0 when the Macs (or other machines) are the workers; they enroll over git.
+      replicas: ${AUTOPILOT_WORKER_REPLICAS:-1}
       resources:
         limits:
           memory: ${AUTOPILOT_WORKER_MEMORY:-1536M}

@@ -300,9 +300,13 @@ Steps:
    ssh <autopilot node>
    docker volume create autopilot_autopilot_data   # no-op if the stack created it
    docker run --rm -v autopilot_autopilot_data:/data -v /tmp/autopilot-data.tgz:/in.tgz:ro alpine \
-     sh -c 'tar xzf /in.tgz -C /data && chown -R 1000:1000 /data/attachments /data/repos /data/seed'
+     sh -c 'tar xzf /in.tgz -C /data && chown 1000:1000 /data && chown -R 1000:1000 /data/attachments /data/repos /data/seed'
    ```
-   The images run as `node` (uid 1000).
+   The images run as `node` (uid 1000). The volume root must be theirs too: a
+   volume populated before the stack first mounts it keeps `root` ownership, and
+   the API then fails at boot with `EACCES … mkdir '/data/git-hooks'`.
+   If the node has no `sftp-server`, `scp` fails; stream the file instead:
+   `cat autopilot-data.tgz | ssh <node> 'cat > /path/autopilot-data.tgz'`.
 7. **Deploy** the stack (or scale the services back to 1).
 8. **Verify:** the API logs `reconciled N workstream projection(s)` with the
    Mac's workstream count, `/api/snapshot` lists the same projects and
@@ -317,6 +321,14 @@ Steps:
 | Native app against the cluster | `AUTOPILOT_API_URL=https://<host> AUTOPILOT_API_TOKEN=<token> pnpm native` |
 | This Mac's worker enrolled remotely | `AUTOPILOT_REMOTE_URL=https://<host> AUTOPILOT_API_TOKEN=<token> AUTOPILOT_REMOTE_WORKER=1 pnpm dev` |
 | Back to fully local | unset `AUTOPILOT_API_URL` / `AUTOPILOT_REMOTE_URL` |
+
+**Macs as the only workers.** Set `AUTOPILOT_WORKER_REPLICAS=0` in the stack so
+the Pi runs only the control plane, and run `pnpm dev` in remote mode on each Mac.
+Set `RUNTIME_ID` to the id a Mac already had (for example `rt_local` on the Mac
+that used to host everything) to keep its runtime key, approval and profile
+assignments after a move; a new id enrolls as pending and must be approved under
+Settings → Pending approval. If another service already publishes port 3001 on
+the swarm, set `AUTOPILOT_PORT` and use that port in the URLs.
 
 - `pnpm native` attaches to the API at `AUTOPILOT_API_URL` and sends
   `AUTOPILOT_API_TOKEN` as a bearer token. There is no browser sign-in.
