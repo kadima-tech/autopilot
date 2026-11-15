@@ -1,4 +1,4 @@
-import { HARNESS_DEFINITIONS } from "./harnesses";
+import { HARNESS_DEFINITIONS, type HarnessDefinition } from "./harnesses";
 import { z } from "zod";
 
 export * from "./harness-credentials";
@@ -3316,6 +3316,12 @@ export interface HarnessView extends DetectedHarness {
   settingsFields: HarnessSettingField[];
   /** Sandbox runtime available on the machine that reported this harness. */
   sandbox?: DetectedSandbox | null;
+  /**
+   * The harness's declaration (its module in `harnesses/`), so clients read
+   * sign-in methods, login commands and names from one place instead of
+   * keeping their own copies. Null for a harness no module declares.
+   */
+  definition?: HarnessDefinition | null;
 }
 
 export interface RuntimeView {

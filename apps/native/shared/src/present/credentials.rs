@@ -15,7 +15,7 @@ pub struct CredentialProfile {
     pub harness_name: String,
     pub profile_id: String,
     pub profile_name: String,
-    pub spec: &'static CredentialSpec,
+    pub spec: CredentialSpec,
     /// `None` until a ciphertext is attached.
     pub attached_kind: Option<String>,
     pub attached_env: Option<String>,
@@ -30,11 +30,12 @@ pub struct CredentialProfile {
 /// not reorder itself when the server returns harnesses in another order.
 pub fn credential_profiles(harnesses: &[Harness]) -> Vec<CredentialProfile> {
     let mut out: Vec<CredentialProfile> = Vec::new();
-    for spec in crate::harness_credentials::CREDENTIAL_SPECS {
-        for harness in harnesses.iter().filter(|harness| harness.id == spec.harness_id) {
-            for profile in &harness.profiles {
-                out.push(profile_row(harness, profile, spec));
-            }
+    for harness in harnesses {
+        let Some(spec) = CredentialSpec::for_harness(harness) else {
+            continue;
+        };
+        for profile in &harness.profiles {
+            out.push(profile_row(harness, profile, spec.clone()));
         }
     }
     out.sort_by(|left, right| {
@@ -45,7 +46,7 @@ pub fn credential_profiles(harnesses: &[Harness]) -> Vec<CredentialProfile> {
     out
 }
 
-fn profile_row(harness: &Harness, profile: &HarnessProfile, spec: &'static CredentialSpec) -> CredentialProfile {
+fn profile_row(harness: &Harness, profile: &HarnessProfile, spec: CredentialSpec) -> CredentialProfile {
     let attached = profile.credentials.iter().find(|credential| credential.kind == spec.kind);
     CredentialProfile {
         harness_id: harness.id.clone(),
@@ -209,11 +210,27 @@ mod tests {
         }
     }
 
+    /// A harness as the API serves it: its definition declares the vault
+    /// credential (here, the real kinds for the harnesses these tests name).
     fn harness(id: &str, name: &str, profiles: Vec<HarnessProfile>) -> Harness {
+        let vault = match id {
+            "claude" => Some(("claude_code_oauth_token", "CLAUDE_CODE_OAUTH_TOKEN")),
+            "codex" => Some(("openai_api_key", "OPENAI_API_KEY")),
+            _ => None,
+        };
+        let definition = serde_json::json!({
+            "id": id,
+            "name": name,
+            "credentials": vault.map(|(kind, env)| vec![serde_json::json!({
+                "id": format!("{id}-key"), "label": "Key", "billing": "credits", "storage": "vault",
+                "kind": kind, "envVar": env,
+            })]).unwrap_or_default(),
+        });
         Harness {
             id: id.into(),
             name: name.into(),
             profiles,
+            definition: Some(serde_json::from_value(definition).unwrap()),
             ..Default::default()
         }
     }

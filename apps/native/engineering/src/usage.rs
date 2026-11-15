@@ -477,7 +477,7 @@ impl UsagePanel {
                 }
                 if group.needs_sign_in {
                     if let Some(command) = autopilot_shared::present::login_command(
-                        &harness.id,
+                        harness,
                         group.config_path.as_deref(),
                     ) {
                         lines.push(

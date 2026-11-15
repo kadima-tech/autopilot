@@ -45,73 +45,38 @@ pub const RECOVERY_INFO: &str = "autopilot.vault.recovery.v1";
 /* Credential catalogue                                                */
 /* ------------------------------------------------------------------ */
 
-/// One headless credential kind, exactly as `HARNESS_CREDENTIAL_SPECS` defines
-/// it in the contract. Ported rather than invented in the UI.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One headless credential kind, as the harness declares it (its first vault
+/// credential method). Built from the definition the API serves, never from a
+/// table in the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CredentialSpec {
-    pub harness_id: &'static str,
-    pub kind: &'static str,
-    pub label: &'static str,
-    pub env_var: &'static str,
-    pub placeholder: &'static str,
-    pub help: &'static str,
+    pub harness_id: String,
+    pub kind: String,
+    pub label: String,
+    pub env_var: String,
+    pub placeholder: String,
+    pub help: String,
     pub max_length: usize,
+    /// How the value can be produced automatically, when the harness declares it.
+    pub sign_in: Option<crate::harness::definition::SignInSpec>,
 }
 
-pub const CREDENTIAL_SPECS: &[CredentialSpec] = &[
-    CredentialSpec {
-        harness_id: "claude",
-        kind: "claude_code_oauth_token",
-        label: "Claude Code OAuth token",
-        env_var: "CLAUDE_CODE_OAUTH_TOKEN",
-        placeholder: "sk-ant-oat01-…",
-        help: "Create a long-lived headless token with `claude setup-token`. The macOS keychain login is a refresh token and is refused.",
-        max_length: 4096,
-    },
-    CredentialSpec {
-        harness_id: "codex",
-        kind: "openai_api_key",
-        label: "OpenAI API key",
-        env_var: "OPENAI_API_KEY",
-        placeholder: "sk-…",
-        help: "Use a platform API key. A Codex `auth.json` login is a refresh token and is refused.",
-        max_length: 4096,
-    },
-    CredentialSpec {
-        harness_id: "opencode",
-        kind: "opencode_api_key",
-        label: "OpenCode provider API key",
-        env_var: "OPENCODE_API_KEY",
-        placeholder: "Provider key",
-        help: "The provider key OpenCode should use for this profile.",
-        max_length: 4096,
-    },
-    CredentialSpec {
-        harness_id: "grok",
-        kind: "xai_api_key",
-        label: "xAI API key",
-        env_var: "XAI_API_KEY",
-        placeholder: "xai-…",
-        help: "The xAI API key Grok Build uses for this profile.",
-        max_length: 4096,
-    },
-    CredentialSpec {
-        harness_id: "dsh",
-        kind: "deepseek_api_key",
-        label: "DeepSeek API key",
-        env_var: "DEEPSEEK_API_KEY",
-        placeholder: "sk-…",
-        help: "The DeepSeek API key used by the `deepseek-official` route.",
-        max_length: 4096,
-    },
-];
-
-pub fn credential_spec_for_harness(harness_id: &str) -> Option<&'static CredentialSpec> {
-    CREDENTIAL_SPECS.iter().find(|spec| spec.harness_id == harness_id)
-}
-
-pub fn credential_spec_for_kind(kind: &str) -> Option<&'static CredentialSpec> {
-    CREDENTIAL_SPECS.iter().find(|spec| spec.kind == kind)
+impl CredentialSpec {
+    /// The harness's vault credential, if its definition declares one.
+    pub fn for_harness(harness: &crate::api::Harness) -> Option<Self> {
+        let definition = harness.definition.as_ref()?;
+        let method = definition.vault_method()?;
+        Some(Self {
+            harness_id: harness.id.clone(),
+            kind: method.kind.clone()?,
+            label: method.field_label.clone().unwrap_or_else(|| method.label.clone()),
+            env_var: method.env_var.clone()?,
+            placeholder: method.placeholder.clone().unwrap_or_default(),
+            help: method.help.clone().unwrap_or_else(|| method.description.clone()),
+            max_length: method.max_length.unwrap_or(4096),
+            sign_in: method.sign_in.clone(),
+        })
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -119,20 +84,6 @@ pub fn credential_spec_for_kind(kind: &str) -> Option<&'static CredentialSpec> {
 /* ------------------------------------------------------------------ */
 
 pub const REFRESH_TOKEN_REFUSAL: &str = "Claude keychain logins and Codex auth.json hold refresh tokens that a headless run cannot renew. Enter CLAUDE_CODE_OAUTH_TOKEN or an API key instead.";
-
-/// A file that is a refresh-token login rather than headless configuration.
-pub fn refresh_token_login_file(file_path: &str) -> Option<&'static str> {
-    let base = file_path
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(file_path)
-        .to_ascii_lowercase();
-    match base.as_str() {
-        ".credentials.json" | "credentials.json" => Some("claude"),
-        "auth.json" => Some("codex"),
-        _ => None,
-    }
-}
 
 /// Whether a pasted value is the JSON shape Claude Code or Codex stores.
 pub fn looks_like_refresh_token_login(value: &str) -> bool {
@@ -981,19 +932,32 @@ mod tests {
         }
         assert!(!looks_like_refresh_token_login("sk-ant-oat01-abc"));
         assert!(!looks_like_refresh_token_login("sk-proj-abc"));
-        assert_eq!(refresh_token_login_file("/home/u/.claude/.credentials.json"), Some("claude"));
-        assert_eq!(refresh_token_login_file("C:\\Users\\u\\.codex\\auth.json"), Some("codex"));
-        assert_eq!(refresh_token_login_file("settings.json"), None);
     }
 
     #[test]
-    fn the_catalogue_is_ported_once_and_stays_in_step() {
-        assert_eq!(CREDENTIAL_SPECS.len(), 5);
-        for spec in CREDENTIAL_SPECS {
-            assert_eq!(credential_spec_for_harness(spec.harness_id), Some(spec));
-            assert_eq!(credential_spec_for_kind(spec.kind), Some(spec));
-        }
-        assert_eq!(credential_spec_for_harness("antigravity"), None);
+    fn a_credential_spec_comes_from_the_served_definition_for_any_harness() {
+        // A harness the app has never heard of: its declaration is enough.
+        let harness: crate::api::Harness = serde_json::from_value(serde_json::json!({
+            "id": "acme",
+            "name": "Acme Agent",
+            "definition": {
+                "id": "acme",
+                "name": "Acme Agent",
+                "credentials": [
+                    {"id": "acme-sub", "label": "Acme plan", "billing": "subscription", "storage": "broker"},
+                    {"id": "acme-key", "label": "Acme key", "billing": "credits", "storage": "vault",
+                     "kind": "acme_api_key", "envVar": "ACME_API_KEY", "fieldLabel": "Acme API key", "maxLength": 128}
+                ]
+            }
+        }))
+        .unwrap();
+        let spec = CredentialSpec::for_harness(&harness).expect("the vault method becomes the spec");
+        assert_eq!(spec.kind, "acme_api_key");
+        assert_eq!(spec.env_var, "ACME_API_KEY");
+        assert_eq!(spec.label, "Acme API key");
+        assert_eq!(spec.max_length, 128);
+        let bare: crate::api::Harness = serde_json::from_value(serde_json::json!({"id": "plain", "name": "Plain"})).unwrap();
+        assert_eq!(CredentialSpec::for_harness(&bare), None, "no definition, no credential");
     }
 
     #[test]

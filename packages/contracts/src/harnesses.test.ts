@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import {
@@ -99,4 +100,34 @@ test("shared code names no harness: only its own module does", () => {
     if ((err as { status?: number }).status !== 1) throw err;
   }
   assert.equal(out.trim(), "", `harness ids in shared code:\n${out}`);
+});
+
+test("the native app names no harness outside its tests", () => {
+  const root = path.resolve(import.meta.dirname, "../../..");
+  const ids = HARNESS_DEFINITIONS.filter((definition) => definition.adapter).map((definition) => definition.id);
+  let out = "";
+  try {
+    out = execFileSync(
+      "git",
+      ["grep", "-nE", `"(${ids.join("|")})"`, "--", "apps/native/shared/src", "apps/native/engineering/src", "apps/native/ui/src", "apps/native/chat/src"],
+      { cwd: root, encoding: "utf8" },
+    );
+  } catch (err) {
+    if ((err as { status?: number }).status !== 1) throw err;
+  }
+  // Rust tests live in the same file below `#[cfg(test)]`; only code above it counts.
+  const testStart = new Map<string, number>();
+  const offending = out
+    .split("\n")
+    .filter(Boolean)
+    .filter((line) => {
+      const [file, lineNo] = line.split(":");
+      if (!testStart.has(file!)) {
+        const lines = readFileSync(path.join(root, file!), "utf8").split("\n");
+        const index = lines.findIndex((text) => text.includes("#[cfg(test)]"));
+        testStart.set(file!, index < 0 ? Number.POSITIVE_INFINITY : index + 1);
+      }
+      return Number(lineNo) < testStart.get(file!)!;
+    });
+  assert.deepEqual(offending, [], "native code reads harnesses from their served definitions");
 });

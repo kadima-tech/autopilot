@@ -64,7 +64,7 @@ pub fn harness_rows(harnesses: &[Harness]) -> (Vec<HarnessRow>, usize, usize) {
                 plan: instance.usage.plan_label().map(str::to_owned),
                 needs_sign_in: needs,
                 login_command: needs
-                    .then(|| login_command(&harness.id, instance.config_path.as_deref()))
+                    .then(|| login_command(harness, instance.config_path.as_deref()))
                     .flatten(),
                 meta,
                 models: harness.models.as_ref().map(|catalog| catalog.models.len()),
@@ -78,13 +78,10 @@ pub fn harness_rows(harnesses: &[Harness]) -> (Vec<HarnessRow>, usize, usize) {
 
 /// `harnessLoginCommand`: scoped to the instance's config directory when
 /// it has one; `None` when the harness has no known login command.
-pub fn login_command(harness_id: &str, config_path: Option<&str>) -> Option<String> {
-    let (command, env) = match harness_id {
-        "claude" => ("claude /login", "CLAUDE_CONFIG_DIR"),
-        "codex" => ("codex login", "CODEX_HOME"),
-        "grok" => ("grok login", "GROK_HOME"),
-        _ => return None,
-    };
+pub fn login_command(harness: &crate::api::Harness, config_path: Option<&str>) -> Option<String> {
+    // The harness declares its own login command and the variable that scopes it.
+    let login = harness.definition.as_ref()?.local_login.as_ref()?;
+    let (command, env) = (login.command.as_str(), login.home_env.as_str());
     Some(match config_path {
         Some(path) => format!("{env}={} {command}", shell_quote(path)),
         None => command.to_owned(),
@@ -201,6 +198,8 @@ mod tests {
         serde_json::from_value(json!([
             { "id": "claude", "name": "Claude Code", "installed": true, "status": "ready", "version": "2.1",
               "models": { "status": "ok", "models": [{ "id": "a" }, { "id": "b" }] },
+              "definition": { "id": "claude", "name": "Claude Code",
+                              "localLogin": { "command": "claude /login", "homeEnv": "CLAUDE_CONFIG_DIR" } },
               "instances": [
                 { "id": "i1", "harnessId": "claude", "name": "Default", "account": "me@x.io",
                   "usage": { "status": "ok", "plan": "Max" } },
@@ -238,12 +237,23 @@ mod tests {
 
     #[test]
     fn login_commands_quote_only_when_needed() {
-        assert_eq!(login_command("codex", None).as_deref(), Some("codex login"));
+        let declared = |command: Option<(&str, &str)>| crate::api::Harness {
+            definition: Some(crate::harness::definition::HarnessDefinition {
+                local_login: command.map(|(command, home_env)| crate::harness::definition::LocalLogin {
+                    command: command.into(),
+                    home_env: home_env.into(),
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(login_command(&declared(Some(("codex login", "CODEX_HOME"))), None).as_deref(), Some("codex login"));
         assert_eq!(
-            login_command("grok", Some("/h/.grok")).as_deref(),
+            login_command(&declared(Some(("grok login", "GROK_HOME"))), Some("/h/.grok")).as_deref(),
             Some("GROK_HOME=/h/.grok grok login")
         );
-        assert_eq!(login_command("opencode", None), None);
+        assert_eq!(login_command(&declared(None), None), None);
+        assert_eq!(login_command(&crate::api::Harness::default(), None), None, "an older API serves no definition");
         assert_eq!(shell_quote("it's"), r"'it'\''s'");
     }
 

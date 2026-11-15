@@ -88,6 +88,8 @@ pub struct SettingsScreen {
     credential_input: Entity<TextInput>,
     credential_error: Option<String>,
     credential_saving: bool,
+    /// The declared sign-in for the open credential is running.
+    credential_signing_in: bool,
 
     recovery_open: bool,
     recovery_input: Entity<TextInput>,
@@ -178,6 +180,7 @@ impl SettingsScreen {
             credential_input,
             credential_error: None,
             credential_saving: false,
+            credential_signing_in: false,
             recovery_open: false,
             recovery_input,
             recovery_error: None,
@@ -1005,7 +1008,16 @@ impl SettingsScreen {
             return;
         };
         let typed_name = self.broker_name_input.read(cx).text().trim().to_owned();
-        let vendor = broker_vendor_name(&form.harness_id);
+        let vendor = self.vendor_name(&form.harness_id);
+        // The harness declares how its subscription signs in; nothing here knows it.
+        let Some((harness, method)) = self.harness_by_id(&form.harness_id).and_then(|harness| {
+            let method = harness.definition.as_ref()?.broker_method()?.clone();
+            Some((harness.clone(), method))
+        }) else {
+            self.broker_error = Some(format!("{vendor} declares no subscription sign-in."));
+            cx.notify();
+            return;
+        };
         self.broker_busy = true;
         self.broker_error = None;
         self.broker_signing_in = true;
@@ -1013,8 +1025,8 @@ impl SettingsScreen {
             &self.client,
             cx,
             move |client| {
-                let login = autopilot_shared::vendor_login::sign_in(&form.harness_id).map_err(ApiError::Local)?;
-                let display_name = if typed_name.is_empty() { login.label(vendor) } else { typed_name };
+                let login = autopilot_shared::vendor_login::sign_in(&harness, &method).map_err(ApiError::Local)?;
+                let display_name = if typed_name.is_empty() { login.label(&vendor) } else { typed_name };
                 store_broker_credential(
                     &client,
                     &state,
@@ -1023,7 +1035,7 @@ impl SettingsScreen {
                     &display_name,
                     &login.account_id,
                     login.plan.as_deref(),
-                    &login.refresh_token,
+                    &login.secret,
                 )
             },
             move |this, result, cx| {
@@ -1280,7 +1292,7 @@ impl SettingsScreen {
     }
 
     fn broker_dialog(&self, form: &BrokerForm, cx: &mut Context<Self>) -> AnyElement {
-        let name = broker_vendor_name(&form.harness_id);
+        let name = self.vendor_name(&form.harness_id);
         let title = if form.reconnect_id.is_some() {
             format!("Reconnect {name} subscription")
         } else {
@@ -1364,6 +1376,54 @@ impl SettingsScreen {
         self.credential_form = None;
         self.credential_error = None;
         self.credential_input.update(cx, |input, cx| input.clear(cx));
+        cx.notify();
+    }
+
+    /// A harness's vendor-facing short name, from its served definition.
+    fn vendor_name(&self, harness_id: &str) -> String {
+        self.harness_by_id(harness_id)
+            .and_then(|harness| harness.definition.as_ref().map(|definition| definition.short_name().to_owned()))
+            .unwrap_or_else(|| harness_id.to_owned())
+    }
+
+    fn harness_by_id(&self, harness_id: &str) -> Option<&Harness> {
+        self.harnesses.iter().find(|harness| harness.id == harness_id)
+    }
+
+    /// Run the vault method's declared sign-in, put the result in the field and
+    /// store it the same way a pasted value is stored.
+    fn sign_in_credential(&mut self, cx: &mut Context<Self>) {
+        if self.credential_signing_in || self.credential_saving {
+            return;
+        }
+        let Some(profile) = self.credential_form.clone() else {
+            return;
+        };
+        let Some((harness, method)) = self.harness_by_id(&profile.harness_id).and_then(|harness| {
+            let method = harness.definition.as_ref()?.vault_method()?.clone();
+            Some((harness.clone(), method))
+        }) else {
+            return;
+        };
+        self.credential_signing_in = true;
+        self.credential_error = None;
+        screen::fetch(
+            &self.client,
+            cx,
+            move |_client| autopilot_shared::vendor_login::sign_in(&harness, &method).map_err(ApiError::Local),
+            move |this, result, cx| {
+                this.credential_signing_in = false;
+                match result {
+                    Ok(login) => {
+                        this.credential_input.update(cx, |input, cx| input.set_text(&login.secret, cx));
+                        drop(login);
+                        this.save_credential(cx);
+                    }
+                    Err(error) => this.credential_error = Some(error.message()),
+                }
+                cx.notify();
+            },
+        );
         cx.notify();
     }
 
@@ -2192,7 +2252,7 @@ impl SettingsScreen {
     }
 
     fn credential_dialog(&self, profile: &CredentialProfile, cx: &mut Context<Self>) -> AnyElement {
-        let spec: &CredentialSpec = profile.spec;
+        let spec: &CredentialSpec = &profile.spec;
         let attached = profile.attached();
         let title = format!(
             "{} credential · {}",
@@ -2207,31 +2267,31 @@ impl SettingsScreen {
                 "{} · {}",
                 spec.label, spec.env_var
             )))
-            .when(profile.harness_id == "claude", |dialog| {
-                // Claude's own login is a refresh-token login the vault refuses;
-                // `claude setup-token` prints a long-lived token meant for this.
+            .when(spec.sign_in.is_some(), |dialog| {
+                // The harness declares how to produce this value; run that
+                // sign-in and store what it yields.
+                let vendor = self.vendor_name(&profile.harness_id);
                 dialog.child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(8.))
                         .child(
-                            Button::new("credential-claude-setup-token", "Open Terminal: claude setup-token")
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    if let Err(error) = autopilot_shared::vendor_login::open_claude_setup_token() {
-                                        this.credential_error = Some(error);
-                                        cx.notify();
-                                    }
-                                })),
+                            Button::new("credential-sign-in", format!("Sign in with {vendor}"))
+                                .primary()
+                                .pending(self.credential_signing_in)
+                                .pending_label("Waiting for the sign-in…")
+                                .disabled(saving)
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.sign_in_credential(cx))),
                         )
-                        .child(hint_text("Sign in there, then paste the token it prints below.")),
+                        .child(hint_text("Or paste the value below.")),
                 )
             })
-            .child(Field::new(spec.label, self.credential_input.clone()).hint(spec.help))
+            .child(Field::new(spec.label.clone(), self.credential_input.clone()).hint(spec.help.clone()))
             .child(Banner::warning(REFRESH_TOKEN_REFUSAL))
             .child(hint_text(replace_credential_hint(
                 &profile.title(),
-                spec.env_var,
+                &spec.env_var,
             )))
             .child(hint_text(
                 "The value is encrypted on this device with the vault key and only ciphertext is sent. It cannot be read back here.",
@@ -2471,15 +2531,6 @@ impl SettingsScreen {
             out.push(self.recovery_key_dialog(key, cx));
         }
         out
-    }
-}
-
-/// "Codex" or "Grok", for dialog titles and account labels.
-fn broker_vendor_name(harness_id: &str) -> &'static str {
-    if harness_id == "codex" {
-        "Codex"
-    } else {
-        "Grok"
     }
 }
 

@@ -12,6 +12,7 @@
 //!   GPUI picker renders.
 
 pub mod catalog;
+pub mod definition;
 pub mod instances;
 pub mod policy;
 pub mod selection;
