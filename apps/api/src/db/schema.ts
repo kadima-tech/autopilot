@@ -145,7 +145,7 @@ create table if not exists broker_accounts (
   created_at          timestamptz not null default now(),
   updated_at          timestamptz not null default now(),
   unique (harness_id, account_id),
-  check (harness_id in ('codex','grok')),
+  -- Any harness with a broker sign-in method; checked in code against the registry.
   check (billing_evidence in ('unverified','recorded')),
   check (status in ('active','needs_reconnect','revoked'))
 );
@@ -2091,6 +2091,8 @@ export const MIGRATIONS: string[] = [
   `alter table leases add column if not exists broker_generation integer`,
   `create index if not exists leases_broker_token_idx on leases (broker_token) where broker_token is not null`,
   `create index if not exists broker_accounts_status_idx on broker_accounts (status, harness_id)`,
+  // A harness declares its broker method in its module; the table no longer lists them.
+  `alter table broker_accounts drop constraint if exists broker_accounts_harness_id_check`,
   // Design, planning and breakout turns draw on subscription accounts too; the
   // mint capability is bound to the turn the way a run's is bound to its lease.
   `alter table chat_turns add column if not exists broker_token text`,

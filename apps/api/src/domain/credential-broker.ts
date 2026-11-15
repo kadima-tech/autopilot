@@ -144,7 +144,7 @@ function asEvidence(value: unknown): BillingEvidence {
 }
 
 function mapAccount(row: Row): BrokerAccountView {
-  const harnessId = isSubscriptionHarness(row.harness_id) ? row.harness_id : "codex";
+  const harnessId = String(row.harness_id);
   const status = asStatus(row.status);
   const evidence = asEvidence(row.billing_evidence);
   const reason = typeof row.status_reason === "string" ? row.status_reason : null;
@@ -825,7 +825,7 @@ async function readCachedToken(
       expiresAt,
       accountId: String(account.account_id),
       planType: typeof account.plan_type === "string" ? account.plan_type : null,
-      harnessId: isSubscriptionHarness(account.harness_id) ? account.harness_id : "codex",
+      harnessId: String(account.harness_id),
       billing: "subscription",
       billingLabel: subscriptionBillingLabel(evidence),
     };

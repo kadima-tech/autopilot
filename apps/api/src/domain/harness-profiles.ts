@@ -3,6 +3,7 @@ import path from "node:path";
 import {
   COMMON_HARNESS_SETTINGS,
   HARNESS_CATALOG,
+  HARNESS_DEFINITIONS,
   REFRESH_TOKEN_REFUSAL,
   refreshTokenLoginFile,
   type HarnessCredentialSummary,
@@ -38,19 +39,11 @@ const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
  * "the directory" would quietly copy secrets into the control plane's database,
  * so only the surfaces that actually change harness behaviour are captured.
  */
-const CONFIG_ALLOW: Record<string, { files: string[]; dirs: string[] }> = {
-  claude: {
-    files: ["settings.json", "settings.local.json", "CLAUDE.md", "AGENTS.md", "keybindings.json"],
-    dirs: ["agents", "commands", "skills", "rules", "output-styles"],
-  },
-  opencode: {
-    files: ["opencode.json", "opencode.jsonc", "AGENTS.md"],
-    dirs: ["agent", "command", "skills"],
-  },
-  codex: { files: ["config.toml", "AGENTS.md"], dirs: ["prompts"] },
-  antigravity: { files: ["settings.json", "config.json", "AGENTS.md"], dirs: ["skills", "agents"] },
-  grok: { files: ["settings.json", "config.json", "AGENTS.md"], dirs: ["agents", "commands", "skills"] },
-};
+const CONFIG_ALLOW: Record<string, { files: string[]; dirs: string[] }> = Object.fromEntries(
+  HARNESS_DEFINITIONS.flatMap((definition) =>
+    definition.configLayout?.profileFiles ? [[definition.id, definition.configLayout.profileFiles]] : [],
+  ),
+);
 
 /** Never imported, whatever the allowlist says. Defence in depth. */
 const SECRET_PATTERN = /(credential|secret|token|password|api[_-]?key|\.env$|\.pem$|\.key$|auth\.json|cookie)/i;
@@ -95,13 +88,13 @@ interface Layout {
 }
 
 /** How a harness is pointed at an alternate config directory. */
-export const PROFILE_LAYOUT: Record<string, Layout> = {
-  claude: { configDirEnv: "CLAUDE_CONFIG_DIR", subdir: null },
-  opencode: { configDirEnv: "XDG_CONFIG_HOME", subdir: "opencode" },
-  codex: { configDirEnv: "CODEX_HOME", subdir: null },
-  antigravity: { configDirEnv: null, subdir: null },
-  grok: { configDirEnv: null, subdir: null },
-};
+export const PROFILE_LAYOUT: Record<string, Layout> = Object.fromEntries(
+  HARNESS_DEFINITIONS.flatMap((definition) =>
+    definition.configLayout
+      ? [[definition.id, { configDirEnv: definition.configLayout.configDirEnv, subdir: definition.configLayout.subdir }]]
+      : [],
+  ),
+);
 
 function shouldInclude(harnessId: string, relPath: string, name: string, isRoot: boolean): boolean {
   const allow = CONFIG_ALLOW[harnessId];

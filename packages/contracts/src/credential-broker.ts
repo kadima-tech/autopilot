@@ -12,16 +12,20 @@
  * call; the API owns the exchange and the worker owns the two adapters.
  */
 
-/** Harnesses that have a documented host-supplied-token path. */
-export const SUBSCRIPTION_HARNESSES = ["codex", "grok"] as const;
-export type SubscriptionHarnessId = (typeof SUBSCRIPTION_HARNESSES)[number];
+import { HARNESS_DEFINITIONS, harnessBrokerMethod, harnessShortName } from "./harnesses";
+
+/** Harnesses with a broker sign-in method (a documented host-supplied-token path). */
+export const SUBSCRIPTION_HARNESSES: readonly string[] = HARNESS_DEFINITIONS.filter((definition) =>
+  (definition.credentials ?? []).some((method) => method.storage === "broker"),
+).map((definition) => definition.id);
+export type SubscriptionHarnessId = string;
 
 export function isSubscriptionHarness(value: unknown): value is SubscriptionHarnessId {
-  return typeof value === "string" && (SUBSCRIPTION_HARNESSES as readonly string[]).includes(value);
+  return typeof value === "string" && SUBSCRIPTION_HARNESSES.includes(value);
 }
 
 export function subscriptionHarnessName(harnessId: SubscriptionHarnessId): string {
-  return harnessId === "codex" ? "Codex" : "Grok";
+  return harnessShortName(harnessId);
 }
 
 /* ------------------------------------------------------------------ */
@@ -291,7 +295,7 @@ export function brokerErrorMessage(code: BrokerErrorCode, detail?: string | null
     case "account_missing":
       return "No subscription account is connected to the credential broker for this harness.";
     case "account_revoked":
-      return `The subscription account was revoked. ${reconnectInstruction("codex")}`;
+      return "The subscription account was revoked. Sign in again and reconnect it in Settings; runs on this account will not retry or switch to API credits.";
     case "account_needs_reconnect":
       return detail ?? "The subscription account needs a reconnect before it can mint a token.";
     case "lease_lost":
@@ -337,18 +341,12 @@ export interface BrokerProviderDefaults {
   scope: string | null;
 }
 
-export const BROKER_PROVIDER_DEFAULTS: Record<SubscriptionHarnessId, BrokerProviderDefaults> = {
-  codex: {
-    tokenEndpoint: "https://auth.openai.com/oauth/token",
-    clientId: "app_EMoamEEZ73f0CkXaXp7hrann",
-    scope: "openid profile email offline_access",
-  },
-  grok: {
-    tokenEndpoint: "https://auth.x.ai/oauth2/token",
-    clientId: "b1a00492-073a-47ea-816f-4c329264a828",
-    scope: "openid profile email offline_access",
-  },
-};
+export const BROKER_PROVIDER_DEFAULTS: Record<SubscriptionHarnessId, BrokerProviderDefaults> = Object.fromEntries(
+  SUBSCRIPTION_HARNESSES.flatMap((id) => {
+    const provider = harnessBrokerMethod(id)?.broker;
+    return provider ? [[id, provider]] : [];
+  }),
+);
 
 /** Vendor error codes that are terminal: the account must reconnect. */
 export const TERMINAL_REFRESH_ERROR_CODES = [

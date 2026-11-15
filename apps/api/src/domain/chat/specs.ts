@@ -1,4 +1,4 @@
-import { HARNESS_CATALOG, type ChatSpec, type ChatSurface, type ProjectHarnessPolicy } from "@autopilot/contracts";
+import { harnessFallbackOrder, type ChatSpec, type ChatSurface, type ProjectHarnessPolicy } from "@autopilot/contracts";
 import type { HarnessAvailability, HarnessCandidate, HarnessSource } from "./harness-resolver";
 
 /**
@@ -158,14 +158,7 @@ const designMessages: HarnessMessages = {
  * One order for every chat surface, overridable in app settings
  * (`harnessFallbackOrder`): Claude, Codex, OpenCode, then the rest of the catalog.
  */
-export const DEFAULT_HARNESS_FALLBACK_ORDER: readonly string[] = [
-  ...new Set([
-    "claude",
-    "codex",
-    "opencode",
-    ...HARNESS_CATALOG.flatMap((harness) => (harness.adapter ? [harness.adapter] : [])),
-  ]),
-];
+export const DEFAULT_HARNESS_FALLBACK_ORDER: readonly string[] = harnessFallbackOrder();
 
 export function withFallbackOrder(spec: HarnessPolicySpec, order: readonly string[]): HarnessPolicySpec {
   return { ...spec, fallbackOrder: [...order] };
