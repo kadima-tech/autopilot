@@ -1,10 +1,12 @@
 import { HARNESS_DEFINITIONS, type HarnessDefinition } from "./harnesses";
+import type { HarnessSettingKey, HarnessSettingSource, HarnessSettings } from "./harness-settings";
 import { z } from "zod";
 
 export * from "./harness-credentials";
 export * from "./vault-settings";
 export * from "./computers";
 export * from "./harnesses";
+export * from "./harness-settings";
 export * from "./pr-skill";
 export * from "./environments";
 import {
@@ -1557,6 +1559,8 @@ export const CommandPayloads = {
   "app.settings.update": z.object({
     autoUpdate: z.boolean().optional(),
     harnessFallbackOrder: z.array(z.string().trim().min(1).max(80)).max(32).optional(),
+    /** Replaces the global harness defaults; validated by `parseHarnessDefaults`. */
+    harnessDefaults: z.record(z.string(), z.unknown()).optional(),
   }),
   "app.update": z.object({}),
   "sandbox.install": z.object({
@@ -2669,6 +2673,10 @@ export interface ProjectView {
    * have a home that is not an arbitrary repository row.
    */
   configuration?: Record<string, unknown>;
+  /** `configuration` with harness settings resolved against the global defaults. */
+  effectiveConfiguration?: Record<string, unknown>;
+  /** Where each harness setting in `effectiveConfiguration` came from. */
+  configurationSources?: Partial<Record<HarnessSettingKey, HarnessSettingSource>>;
   /**
    * Automatic model routing for this project: the switch and whether a Jev
    * credential is available. The key itself never appears here.
@@ -2788,6 +2796,8 @@ export interface AppSettings {
   autoUpdate: boolean;
   /** Harness adapters every chat surface tries, in order, when nothing else picks one. */
   harnessFallbackOrder?: string[];
+  /** Harness setup every project inherits unless it overrides a value. */
+  harnessDefaults?: HarnessSettings;
 }
 
 /* ------------------------------------------------------------------ */

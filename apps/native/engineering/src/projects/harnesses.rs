@@ -19,25 +19,85 @@ use autopilot_shared::projects::harness::{
 use autopilot_ui::harness_picker;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{hint_text, Banner, Button, Checkbox, Field, HarnessPicker, Select, Tag};
-use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, Window};
+use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, SharedString, Window};
 
 /// Every account of every ready harness: the tab's cards.
 fn account_options(ready: &[&Harness]) -> Vec<HarnessInstanceOption> {
     ready.iter().flat_map(|h| harness_accounts(h)).collect()
 }
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
+
+/// The stand-in project id the tab uses while it edits the global defaults.
+const DEFAULTS_ID: &str = "__harness_defaults__";
+
+/// The harness settings in effect: resolved against the defaults when the API sent them.
+fn effective(project: &Project) -> &Map<String, Value> {
+    project.effective_configuration.as_ref().unwrap_or(&project.configuration)
+}
 
 impl ProjectsScreen {
     fn ready(&self) -> Vec<&Harness> {
         ready_harnesses(&self.harnesses)
     }
 
-    /// The draft being edited for `project`, or one read from its policy.
+    /// The global defaults as a project, so every control edits them unchanged.
+    fn defaults_project(&self) -> Project {
+        let defaults = self.harness.defaults.clone().unwrap_or_default();
+        Project {
+            id: DEFAULTS_ID.to_owned(),
+            name: "All projects".to_owned(),
+            effective_configuration: Some(defaults.clone()),
+            configuration: defaults,
+            ..Default::default()
+        }
+    }
+
+    /// What the tab edits: the project, or the defaults in the global scope.
+    fn harness_scope(&self, project: &Project) -> Project {
+        if self.harness.global {
+            self.defaults_project()
+        } else {
+            project.clone()
+        }
+    }
+
+    /// Read the global defaults once; the project scope compares against them.
+    pub(super) fn load_harness_defaults(&mut self, cx: &mut Context<Self>) {
+        if self.harness.defaults.is_some() {
+            return;
+        }
+        screen::fetch(
+            &self.client,
+            cx,
+            |client| client.harness_defaults(),
+            |this, result, cx| {
+                match result {
+                    Ok(defaults) => {
+                        this.harness.defaults = Some(defaults);
+                        this.harness.defaults_error = None;
+                    }
+                    Err(error) => this.harness.defaults_error = Some(error.message()),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    fn set_harness_scope(&mut self, global: bool, cx: &mut Context<Self>) {
+        if self.harness.global != global {
+            self.harness.global = global;
+            self.harness.draft = None;
+            self.harness.status = Default::default();
+        }
+        cx.notify();
+    }
+
+    /// The draft being edited for `project`, or one read from its effective policy.
     fn harness_draft(&self, project: &Project) -> HarnessDraft {
         match &self.harness.draft {
             Some(draft) if self.harness.project_id == project.id => draft.clone(),
             _ => HarnessDraft::initial(
-                &HarnessPolicy::read(&project.configuration),
+                &HarnessPolicy::read(effective(project)),
                 &ready_adapters(&self.ready()),
             ),
         }
@@ -59,8 +119,13 @@ impl ProjectsScreen {
         edit: impl FnOnce(&mut HarnessDraft, &[&Harness]),
         cx: &mut Context<Self>,
     ) {
-        let Some(project) = self.project(project_id).cloned() else {
-            return;
+        let project = if project_id == DEFAULTS_ID {
+            self.defaults_project()
+        } else {
+            let Some(project) = self.project(project_id).cloned() else {
+                return;
+            };
+            project
         };
         let mut draft = self.harness_draft(&project);
         let ready = ready_harnesses(&self.harnesses);
@@ -75,23 +140,42 @@ impl ProjectsScreen {
     }
 
     fn save_harnesses(&mut self, project_id: String, cx: &mut Context<Self>) {
-        let Some(project) = self.project(&project_id).cloned() else {
-            return;
+        let global = project_id == DEFAULTS_ID;
+        let project = if global {
+            self.defaults_project()
+        } else {
+            let Some(project) = self.project(&project_id).cloned() else {
+                return;
+            };
+            project
         };
         let draft = self.harness_draft(&project);
         let ready = self.ready();
-        let policy = HarnessPolicy::read(&project.configuration);
-        let (configuration, saved) = harness::save(&project.configuration, &policy, &draft, &ready);
+        let policy = HarnessPolicy::read(effective(&project));
+        let (command, payload, saved) = if global {
+            // The defaults are a complete setup: every setting is stored.
+            let (configuration, saved) = harness::save(&project.configuration, &policy, &draft, &ready);
+            let defaults: Map<String, Value> = harness::OVERRIDABLE_KEYS
+                .iter()
+                .filter_map(|key| configuration.get(*key).filter(|value| !value.is_null()).map(|value| ((*key).to_owned(), value.clone())))
+                .collect();
+            ("app.settings.update", json!({ "harnessDefaults": defaults }), saved)
+        } else {
+            // A project stores only what differs from the defaults.
+            let inherited = HarnessPolicy::read(&self.harness.defaults.clone().unwrap_or_default());
+            let (configuration, saved) =
+                harness::save_overrides(&project.configuration, &policy, &inherited, &draft, &ready);
+            ("project.update", save_payload(&project.id, configuration), saved)
+        };
         self.harness.project_id = project.id.clone();
         self.harness.status.start();
-        let payload = save_payload(&project.id, configuration);
         screen::fetch(
             &self.client,
             cx,
             move |client| {
                 Ok(run_command(
                     &client,
-                    "project.update",
+                    command,
                     payload,
                     "Could not save the harness assignment.",
                 ))
@@ -103,8 +187,19 @@ impl ProjectsScreen {
                         if this.harness.project_id == project_id {
                             this.harness.draft = Some(saved);
                         }
-                        this.harness.status.note =
-                            Some("Harness, account and model assignment saved.".to_owned());
+                        if global {
+                            // Every project's inherited values change; read them again.
+                            this.harness.defaults = None;
+                            this.load_harness_defaults(cx);
+                        }
+                        this.harness.status.note = Some(
+                            if global {
+                                "Defaults saved. Projects that do not override a setting use them."
+                            } else {
+                                "Harness, account and model assignment saved."
+                            }
+                            .to_owned(),
+                        );
                         cx.emit(ScreenEvent::Refresh);
                     }
                     Ok(Err(error)) => this.harness.status.error = Some(error),
@@ -168,6 +263,85 @@ impl ProjectsScreen {
     pub(super) fn harnesses_tab(
         &mut self,
         project: &Project,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.harness.defaults.is_none() && self.harness.defaults_error.is_none() {
+            self.load_harness_defaults(cx);
+        }
+        let scope_bar = self.harness_scope_bar(project, cx);
+        let scoped = self.harness_scope(project);
+        let body = self.harness_editor(&scoped, window, cx);
+        div().flex().flex_col().gap(px(12.)).child(scope_bar).child(body).into_any_element()
+    }
+
+    /// "This project / All projects" and, for a project, what it overrides.
+    fn harness_scope_bar(&mut self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
+        let base = theme().base;
+        let global = self.harness.global;
+        let mut bar = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .child(
+                Button::new("harness-scope-project", format!("This project · {}", project.name))
+                    .when(!global, |button| button.primary())
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_harness_scope(false, cx))),
+            )
+            .child(
+                Button::new("harness-scope-global", "All projects (defaults)")
+                    .when(global, |button| button.primary())
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_harness_scope(true, cx))),
+            );
+        if let Some(error) = self.harness.defaults_error.clone() {
+            return div().flex().flex_col().gap(px(6.)).child(bar).child(Banner::error(error)).into_any_element();
+        }
+        if global {
+            bar = bar.child(hint_text("Every project uses these unless it overrides a setting."));
+            return bar.into_any_element();
+        }
+        let ready = self.ready();
+        let adapters = ready_adapters(&ready);
+        let inherited = HarnessPolicy::read(&self.harness.defaults.clone().unwrap_or_default());
+        let draft = self.harness_draft(project);
+        let overridden = harness::overridden_keys(&draft, &inherited, &adapters);
+        if overridden.is_empty() {
+            bar = bar.child(
+                div()
+                    .text_size(text::small())
+                    .text_color(color(base.faint))
+                    .child("Inherits every setting from the defaults."),
+            );
+            return bar.into_any_element();
+        }
+        bar = bar.child(
+            div()
+                .text_size(text::small())
+                .text_color(color(base.dim))
+                .child("Overridden here:"),
+        );
+        for key in overridden {
+            let pid = project.id.clone();
+            let inherited = inherited.clone();
+            let adapters = adapters.clone();
+            bar = bar
+                .child(Tag::new(harness::setting_label(key)))
+                .child(
+                    Button::new(SharedString::from(format!("harness-reset-{key}")), "Reset")
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            let (inherited, adapters) = (inherited.clone(), adapters.clone());
+                            this.edit_harness(&pid, move |d, _| harness::reset_key(d, key, &inherited, &adapters), cx)
+                        })),
+                );
+        }
+        bar.into_any_element()
+    }
+
+    /// The harness controls for a project, or for the defaults (a stand-in project).
+    fn harness_editor(
+        &mut self,
+        project: &Project,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -175,7 +349,7 @@ impl ProjectsScreen {
         let catalog = harness_picker::catalog(cx);
         let ready = self.ready();
         let adapters = ready_adapters(&ready);
-        let policy = HarnessPolicy::read(&project.configuration);
+        let policy = HarnessPolicy::read(effective(project));
         let draft = self.harness_draft(project);
         let options = account_options(&ready);
         let selected_count = options.iter().filter(|o| draft.selected(o)).count();
@@ -594,6 +768,10 @@ impl ProjectsScreen {
             )
             .children(self.routing_status.banners());
 
+        if project.id == DEFAULTS_ID {
+            // The Jev key and routing are per project; the defaults have neither.
+            return section.into_any_element();
+        }
         columns(
             vec![section.into_any_element()],
             vec![

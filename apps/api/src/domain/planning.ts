@@ -11,6 +11,7 @@ import { ActiveTurns, claimTurn, expiredTurns, fenceTurn, finishTurn, queuedTurn
 import { profilePayload } from "./harness-profiles";
 import { credentialHasCapacity, leaseCredentialFor, withCredentialSlot } from "./harness-credentials";
 import { billChatTurn } from "./credential-broker";
+import { effectiveConfiguration } from "./app-settings";
 import { checkHarnessAccess, harnessAvailability, resolveHarness } from "./chat/harness-resolver";
 import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { loadHarnessFallbackOrder } from "./app-settings";
@@ -675,7 +676,7 @@ export class PlanningService {
     if (existing) return {turnId:existing.id};
     const config = await this.settings(c.project_id);
     const project = await this.db.one<Row>(`select configuration from projects where id=$1`,[c.project_id]);
-    const policy = projectHarnessPolicy(object(project!.configuration));
+    const policy = projectHarnessPolicy(await effectiveConfiguration(this.db, project!.configuration));
     const runtimes = await this.db.rows<Row>(`select name,capabilities from runtimes where status='online' order by last_seen desc`);
     // A per-turn harness wins over the project setting. An explicitly chosen
     // harness must be usable; silently routing it elsewhere would make the
@@ -758,7 +759,8 @@ export class PlanningService {
       // queued for another runtime rather than fail on the wrong one.
       const c = await this.conversation(t.conversation_id);
       const projectRow=await this.db.one<Row>(`select configuration from projects where id=$1`,[c.project_id]);
-      const policy=projectHarnessPolicy(object(projectRow?.configuration));
+      const projectConfiguration=await effectiveConfiguration(this.db,projectRow?.configuration);
+      const policy=projectHarnessPolicy(projectConfiguration);
       const account=await checkHarnessAccess(HARNESS_SPECS.planning,policy,{adapter:t.adapter,profileId:t.profile_id?String(t.profile_id):projectHarnessAccount(policy,t.adapter)},id=>profilePayload(this.db,id));
       if("error" in account){const failure=new Error(account.error);await this.finish(t.id,"failed","",String(failure));throw failure;}
       const {profile,profileId}=account;
@@ -801,7 +803,7 @@ export class PlanningService {
         await pinLeaseTools(this.db, String(t.id), resolvedTools);
         // Same billing rule as a workstream run; a subscription turn carries a
         // mint capability and no key.
-        const billed=await billChatTurn(this.db,{turnId:String(t.id),leaseId,adapter:t.adapter,profileSettings:profile?.settings,projectConfiguration:object(projectRow?.configuration)});
+        const billed=await billChatTurn(this.db,{turnId:String(t.id),leaseId,adapter:t.adapter,profileSettings:profile?.settings,projectConfiguration});
         if(!billed.ok){await this.finish(t.id,"failed","",billed.error);continue;}
         return {type:"lease",purpose:breakout?"breakout":"planning",chat:leaseChat(breakout?"breakout":"planning",{tools,toolGrants:resolvedTools.grants}),runId:t.id,workstreamId:c.id,leaseId,epoch:claimed.epoch,adapter:t.adapter,model:t.model,profile,credential:billed.billing.mode==="subscription"?null:delivered.credential,
           billing:billed.billing,...(billed.broker?{broker:billed.broker}:{}),resumeSessionId:null,

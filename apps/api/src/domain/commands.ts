@@ -45,7 +45,7 @@ import type { CommandPayload, CommandPayloadInput } from "@autopilot/contracts/c
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { AppUpdater } from "./app-update";
-import { loadHarnessFallbackOrder, saveAppSettings } from "./app-settings";
+import { effectiveConfiguration, loadHarnessFallbackOrder, saveAppSettings } from "./app-settings";
 import {
   revokeConfigurationValue,
   saveConfigurationValue,
@@ -864,7 +864,7 @@ export class CommandService {
     const subject = toolApprovalSubject(tool, toolInput);
 
     const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [String(ws.project_id)]);
-    if (projectAutoApprovesTools(parseJson(project?.configuration))) {
+    if (projectAutoApprovesTools(await effectiveConfiguration(this.db, project?.configuration))) {
       return { ok: true, result: { decision: "allow" satisfies ToolApprovalDecision } };
     }
     const remembered = await this.db.rows<{ rule: string }>(
@@ -1452,7 +1452,7 @@ export class CommandService {
     // Project-level harness assignment is enforced here, not only in the
     // composer: an API caller cannot route a task to a harness the project did
     // not assign.
-    const harnessPolicy = projectHarnessPolicy(parseJson(project.configuration));
+    const harnessPolicy = projectHarnessPolicy(await effectiveConfiguration(this.db, project.configuration));
     const risk = payload.risk ?? "low";
     // The client may ask for an approval on any risk, but cannot turn the
     // high/critical gate off: that decision belongs to the platform.
@@ -2066,7 +2066,7 @@ export class CommandService {
     // A follow-up keeps the previous harness only while the project still
     // allows it; otherwise it is routed like a new task and says why.
     const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [ws.project_id]);
-    const policy = projectHarnessPolicy(parseJson(project?.configuration));
+    const policy = projectHarnessPolicy(await effectiveConfiguration(this.db, project?.configuration));
     // A follow-up is still work on the same risky branch: inherit the gate so a
     // steering message cannot turn a high-risk task into an ungated run.
     const risk = previousTask?.risk ?? "low";
@@ -4479,7 +4479,7 @@ export class CommandService {
     return {
       ok: true,
       result: {
-        routing: await projectRoutingView(this.db, projectId, configuration, this.routingDeps),
+        routing: await projectRoutingView(this.db, projectId, await effectiveConfiguration(this.db, configuration), this.routingDeps),
       },
     };
   }

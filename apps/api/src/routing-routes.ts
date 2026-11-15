@@ -15,6 +15,7 @@ import {
   updateRoutingPolicy,
   validatePolicyDraft,
 } from "./domain/routing";
+import { effectiveConfiguration } from "./domain/app-settings";
 
 type Row = Record<string, any>;
 
@@ -63,7 +64,7 @@ export function registerRoutingRoutes(app: FastifyInstance, db: Db) {
       const catalog = await loadRoutingCatalog(db);
       return {
         catalog: Object.values(catalog),
-        allowedHarnesses: projectHarnessPolicy(project.configuration).allowedHarnesses,
+        allowedHarnesses: projectHarnessPolicy(await effectiveConfiguration(db, project.configuration)).allowedHarnesses,
       };
     },
   );

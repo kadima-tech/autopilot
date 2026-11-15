@@ -244,3 +244,8 @@ Native Markdown follows `.markdown`: 13px text on a 19px line, H1 16px, H2 14.5p
 - the paste-a-refresh-token fields as the fallback, with a secondary "Connect with token" button.
 
 The Claude credential dialog adds "Open Terminal: claude setup-token" with a hint to paste the printed token.
+
+**Harness defaults and project overrides.** A project's Harnesses tab starts with a scope row:
+- **Toggle:** "This project · {name}" and "All projects (defaults)", with the active one primary.
+- **Defaults scope:** the same controls edit the defaults every project inherits, with the hint "Every project uses these unless it overrides a setting." The per-project Jev routing panel is hidden here.
+- **Project scope:** the row shows either a `--faint` "Inherits every setting from the defaults." or a `--dim` "Overridden here:" followed by a **Tag** per overridden setting ("Default harness", "Accounts", "How runs pay", …), each with a "Reset" button that puts that setting back to the default. A project saves only the settings that differ from the defaults.

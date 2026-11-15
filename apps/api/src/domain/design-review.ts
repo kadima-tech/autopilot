@@ -74,6 +74,7 @@ import { DESIGN_TURN_COLUMNS, finishTurn } from "./chat/turn-store";
 import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { loadHarnessFallbackOrder } from "./app-settings";
 import { catalogForAdapter, catalogsFromRuntimes, safeModelCatalog } from "./model-selection";
+import { effectiveConfiguration } from "./app-settings";
 
 type Row = Record<string, any>;
 
@@ -166,7 +167,7 @@ async function runtimeHarnessState(db: Db): Promise<RuntimeHarnessState> {
  */
 export async function loadDesignCapabilities(db: Db, projectId: string): Promise<DesignCapabilityView> {
   const project = await db.one<Row>(`select configuration from projects where id = $1`, [projectId]);
-  const policy = projectHarnessPolicy(parseJson(project?.configuration));
+  const policy = projectHarnessPolicy(await effectiveConfiguration(db, project?.configuration));
   const state = await runtimeHarnessState(db);
 
   const harnesses: DesignHarnessCapability[] = HARNESS_CATALOG.filter((spec) => spec.adapter).map((spec) => {
@@ -1281,10 +1282,6 @@ function stageLocked(stage: DesignStage, gates: DesignGateDecisionView[], versio
   return null;
 }
 
-function defaultPolicy(configuration: unknown) {
-  return projectHarnessPolicy(parseJson(configuration));
-}
-
 function stagePrompt(pack: DesignSkillPack | null, stage: DesignStage): string {
   return pack?.prompts[stage] ?? DESIGN_STAGE_PROMPTS[stage];
 }
@@ -1461,7 +1458,7 @@ export async function runDesignStage(
   }
 
   const qualified = mode!.qualifiedHarnesses.filter((harness) => !pack || satisfies(harness.needs, pack.needs));
-  const policy = defaultPolicy(projectRow?.configuration);
+  const policy = projectHarnessPolicy(await effectiveConfiguration(db, projectRow?.configuration));
   // The model belongs to the chosen harness, so it is validated against that
   // harness's live catalog. A removed model blocks the run with the valid
   // alternatives instead of failing inside the provider with an opaque error.
