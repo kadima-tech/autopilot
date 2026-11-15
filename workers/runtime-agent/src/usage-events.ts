@@ -33,13 +33,13 @@ export function reportedUsageFromEvent(value: unknown): ReportedRunUsage | null 
   // Providers report cached input separately; those tokens were still consumed,
   // so they count towards the input total. The result event is authoritative
   // and arrives last, which is why merging keeps the latest reading.
-  const cacheTokens = first(
-    "cache_creation_input_tokens",
-    "cacheCreationInputTokens",
-    "cache_read_input_tokens",
-    "cacheReadInputTokens",
-  );
-  if (cacheTokens !== null) inputTokens = (inputTokens ?? 0) + cacheTokens;
+  // Cache writes and cache reads are separate counts, so both are added.
+  for (const cacheTokens of [
+    first("cache_creation_input_tokens", "cacheCreationInputTokens"),
+    first("cache_read_input_tokens", "cacheReadInputTokens"),
+  ]) {
+    if (cacheTokens !== null) inputTokens = (inputTokens ?? 0) + cacheTokens;
+  }
   const outputTokens = first("output_tokens", "outputTokens", "completion_tokens", "completionTokens");
   const costUsd = first("total_cost_usd", "totalCostUsd", "cost_usd", "costUsd");
   const durationMs = first("duration_ms", "durationMs");

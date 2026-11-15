@@ -659,19 +659,20 @@ test("a harness artifact that fails validation blocks the review with a readable
   await runDesignStage(db, { reviewId, stage: "brief", harness: "claude" }, {
     enqueue: async (request: { objective: string }) => void objectives.push(request.objective),
   });
-  assert.match(objectives[0]!, /annotations: an array of \{ id, target, note \} objects/);
+  assert.match(objectives[0]!, /kind must be "brief" and format must be "markdown"/);
   assert.match(objectives[0]!, /Do not write grounding or currentState/);
 
+  // Annotations keyed by section are repaired into a list, so only the missing body is reported.
   const failed = await runDesignStage(db, { reviewId, stage: "brief", harness: "claude" }, {
     artifact: { kind: "brief", format: "markdown", title: "Brief", annotations: { spec: "x" } },
   });
   assert.equal(failed.ok, false);
-  assert.match(failed.error!, /^Design review stopped before producing output: The design agent's output didn't match the expected format: 2 problems, e\.g\. /);
+  assert.match(failed.error!, /^Design review stopped before producing output: The design agent's output didn't match the expected format: 1 problem, e\.g\. body is missing/);
   assert.doesNotMatch(failed.error!, /"code"|invalid_type/);
   const review = await loadDesignReviewView(db, reviewId);
   assert.equal(review?.status, "blocked");
   assert.match(review!.lastError!, /^The design agent's output didn't match/);
-  assert.match(review!.lastError!, /\n\n- body is missing\n- annotations should be a list, not an object$/);
+  assert.match(review!.lastError!, /\n\n- body is missing$/);
 
   const echoed = await runDesignStage(db, { reviewId, stage: "brief", harness: "claude" }, {
     artifact: { kind: "brief", format: "markdown", title: "Brief", body: "Problem", grounding: { screens: [{ name: "Home" }] } },
@@ -960,7 +961,8 @@ test("iterations retain conversation, selection notes and kept visual options", 
     enqueue: async request => { objective = request.objective; },
   });
   assert.equal(queued.ok, true, queued.error);
-  const context = JSON.parse(objective.slice(objective.indexOf("{\n")));
+  // The context is the last top-level JSON block; the output contract template comes before it.
+  const context = JSON.parse(objective.slice(objective.lastIndexOf("\n{\n") + 1));
   assert.ok(context.conversation.some((entry: any) => entry.body === "Keep our existing compact navigation."));
   assert.equal(context.directionSelections.find((entry: any) => entry.directionId === discarded.id).note, "Too much whitespace");
   assert.match(objective, /Preserve the kept directions and their HTML unchanged/);
