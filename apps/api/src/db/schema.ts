@@ -2091,6 +2091,12 @@ export const MIGRATIONS: string[] = [
   `alter table leases add column if not exists broker_generation integer`,
   `create index if not exists leases_broker_token_idx on leases (broker_token) where broker_token is not null`,
   `create index if not exists broker_accounts_status_idx on broker_accounts (status, harness_id)`,
+  // Design, planning and breakout turns draw on subscription accounts too; the
+  // mint capability is bound to the turn the way a run's is bound to its lease.
+  `alter table chat_turns add column if not exists broker_token text`,
+  `alter table chat_turns add column if not exists broker_account_id text`,
+  `alter table chat_turns add column if not exists broker_generation integer`,
+  `create index if not exists chat_turns_broker_token_idx on chat_turns (broker_token) where broker_token is not null`,
   // Settings groups the app's key and a worker's key on one machine into one computer.
   `alter table runtimes add column if not exists machine_id text`,
   `alter table client_devices add column if not exists machine_id text`,
