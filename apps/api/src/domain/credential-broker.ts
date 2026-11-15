@@ -471,6 +471,9 @@ export interface BillingResolutionInput {
   projectConfiguration?: unknown;
 }
 
+/** How a run on a harness the broker does not serve pays: whatever it signs in with. */
+export const OWN_SIGN_IN_LABEL = "Harness sign-in";
+
 export interface ResolvedBilling {
   billing: LeaseBilling;
   account: Row | null;
@@ -502,10 +505,22 @@ export async function resolveBilling(
   }
 
   if (!isSubscriptionHarness(input.adapter)) {
+    // A project-wide "subscription usage" is about the harnesses the broker
+    // serves. The others (Claude with its own or vault sign-in, API-key
+    // harnesses) keep their own sign-in rather than failing every run in the
+    // project. A profile that asks for broker subscription explicitly is still
+    // refused, since that request cannot be met.
+    if (source === "project") {
+      return {
+        ok: true,
+        billing: { mode: "credits", label: OWN_SIGN_IN_LABEL, source, accountId: null },
+        account: null,
+      };
+    }
     return {
       ok: false,
       code: "no_subscription_account",
-      error: `Subscription usage is only available for Codex and Grok; ${input.adapter} must use API credits.`,
+      error: `Subscription usage through the broker is only available for Codex and Grok; ${input.adapter} uses its own sign-in.`,
     };
   }
   const account = await db.one<Row>(

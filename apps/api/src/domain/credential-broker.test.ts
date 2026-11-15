@@ -274,9 +274,21 @@ test("billing defaults to credits and a subscription failure never falls back", 
     assert.match(refused.error, /will not retry or switch to API credits/);
   }
 
-  const unsupported = await resolveBilling(f.db, {
+  // A project on subscription still runs its other harnesses on their own sign-in.
+  const claudeInProject = await resolveBilling(f.db, {
     adapter: "claude",
     projectConfiguration: { billingMode: "subscription" },
+  });
+  assert.equal(claudeInProject.ok, true);
+  if (claudeInProject.ok) {
+    assert.equal(claudeInProject.billing.mode, "credits", "no broker capability, no key stripped");
+    assert.equal(claudeInProject.billing.label, "Harness sign-in");
+    assert.equal(claudeInProject.account, null);
+  }
+  // A profile that explicitly asks the broker for a harness it does not serve is refused.
+  const unsupported = await resolveBilling(f.db, {
+    adapter: "claude",
+    profileSettings: { billingMode: "subscription" },
   });
   assert.equal(unsupported.ok, false);
 });
