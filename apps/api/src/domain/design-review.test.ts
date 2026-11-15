@@ -441,6 +441,39 @@ test("a stage dispatches the operator's model, or none at all", async () => {
   // validation; this test only pins that a *fabricated* one is never dispatched.
 });
 
+test("later design stages retain the selected harness, model and account", async (t) => {
+  const db = await openMemoryDb();
+  t.after(() => db.close());
+  await seed(db, { withTask: true, adapters: ["claude", "codex"] });
+  await db.rows(`update runtimes set capabilities = jsonb_set(capabilities, '{models}', $1::jsonb)`,
+    [JSON.stringify(["claude/default", "codex/default", "codex/gpt-5"])]);
+  await db.rows(`insert into harness_profiles (id, harness_id, name, source_path, config_dir_env, config, settings)
+    values ('prof_codex','codex','Codex','/test/codex','CODEX_HOME','{}','{}')`);
+  const reviewId = String(reviewOf(await start(service(db))).id);
+  const agent = new DesignAgentService(db, new EventStore(db), ".data");
+  const first = await runDesignStage(db, { reviewId, stage: "brief", harness: "codex", model: "codex/gpt-5", profileId: "prof_codex" }, agent.execution);
+  assert.equal(first.ok, true, first.error);
+  await db.rows(`update chat_turns set status='completed' where review_id=$1`, [reviewId]);
+  const captured: any[] = [];
+  const execution = { enqueue: async (request: any) => { captured.push(request); } };
+  const continued = await runDesignStage(db, { reviewId, stage: "brief" }, execution);
+  assert.equal(continued.ok, true, continued.error);
+  assert.equal(captured.at(-1).harness, "codex");
+  assert.equal(captured.at(-1).model, "codex/gpt-5");
+  assert.equal(captured.at(-1).profileId, "prof_codex");
+
+  const changed = await runDesignStage(db, { reviewId, stage: "brief", harness: "claude" }, execution);
+  assert.equal(changed.ok, true, changed.error);
+  assert.equal(captured.at(-1).harness, "claude");
+  assert.equal(captured.at(-1).model, null);
+  assert.equal(captured.at(-1).profileId, null);
+
+  await db.rows(`update projects set configuration=$1::jsonb`, [JSON.stringify({ allowedHarnesses: ["claude"] })]);
+  const blocked = await runDesignStage(db, { reviewId, stage: "brief" }, execution);
+  assert.equal(blocked.ok, false, "a removed selection must block instead of falling back");
+  assert.equal(captured.length, 2);
+});
+
 test("discovery produces four visual designs and a studio transcript", async (t) => {
   const db = await openMemoryDb();
   t.after(async () => db.close());
