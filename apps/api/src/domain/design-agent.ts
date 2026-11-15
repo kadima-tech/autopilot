@@ -9,6 +9,7 @@ import { ActiveTurns, DESIGN_TURN_COLUMNS, claimTurn, expiredTurns, fenceTurn, f
 import { profilePayload } from "./harness-profiles";
 import { credentialHasCapacity, leaseCredentialFor, withCredentialSlot } from "./harness-credentials";
 import { billChatTurn } from "./credential-broker";
+import { effectiveConfiguration } from "./app-settings";
 import { recordDesignQuestions, runDesignStage, type DesignStageExecution, type DesignStageRequest } from "./design-review";
 import type { EventStore } from "./store";
 
@@ -75,7 +76,8 @@ export class DesignAgentService {
       // Resolve the account before claiming, so a credential without a wrap
       // on this runtime leaves the stage queued for a runtime that can open it.
       const project = await this.db.one<Row>(`select configuration from projects where id=$1`, [job.project_id]);
-      const policy = projectHarnessPolicy(object(project?.configuration));
+      const projectConfiguration = await effectiveConfiguration(this.db, project?.configuration);
+      const policy = projectHarnessPolicy(projectConfiguration);
       const account = await checkHarnessAccess(
         HARNESS_SPECS.design,
         policy,
@@ -105,7 +107,7 @@ export class DesignAgentService {
           leaseId,
           adapter: job.harness,
           profileSettings: profile?.settings,
-          projectConfiguration: object(project?.configuration),
+          projectConfiguration,
         });
         if (!billed.ok) {
           await this.fail(job.id, billed.error);

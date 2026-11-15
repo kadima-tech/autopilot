@@ -1,4 +1,10 @@
-import type { AppSettings } from "@autopilot/contracts";
+import {
+  effectiveProjectConfiguration,
+  parseHarnessDefaults,
+  type AppSettings,
+  type EffectiveHarnessSettings,
+  type HarnessSettings,
+} from "@autopilot/contracts";
 import type { Db } from "../db";
 import { DEFAULT_HARNESS_FALLBACK_ORDER } from "./chat/specs";
 
@@ -20,6 +26,10 @@ export async function loadAppSettings(db: Db): Promise<AppSettings> {
   for (const row of rows) {
     const value = parseValue(row.value);
     if (row.key === "autoUpdate" && typeof value === "boolean") settings.autoUpdate = value;
+    if (row.key === "harnessDefaults") {
+      const parsed = parseHarnessDefaults(value);
+      if (parsed.ok) settings.harnessDefaults = parsed.value;
+    }
     if (row.key === "harnessFallbackOrder") {
       const order = harnessOrder(value);
       if (order?.length) settings.harnessFallbackOrder = order;
@@ -32,6 +42,25 @@ export async function loadAppSettings(db: Db): Promise<AppSettings> {
 function harnessOrder(value: unknown): string[] | null {
   if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) return null;
   return [...new Set(value.map((entry: string) => entry.trim()).filter(Boolean))];
+}
+
+/** The install's harness defaults every project inherits. */
+export async function loadHarnessDefaults(db: Db): Promise<HarnessSettings> {
+  return (await loadAppSettings(db)).harnessDefaults ?? {};
+}
+
+/**
+ * A project's configuration with its harness settings resolved against the
+ * global defaults. Every surface that reads a project's harness setup goes
+ * through here, so no reader sees the stored overrides alone.
+ */
+export async function effectiveConfiguration(db: Db, stored: unknown): Promise<Record<string, unknown>> {
+  return effectiveProjectConfiguration(await loadHarnessDefaults(db), stored).configuration;
+}
+
+/** As `effectiveConfiguration`, with where each harness setting came from. */
+export async function effectiveConfigurationWithSources(db: Db, stored: unknown): Promise<EffectiveHarnessSettings> {
+  return effectiveProjectConfiguration(await loadHarnessDefaults(db), stored);
 }
 
 /** The global order chat surfaces fall back through; an empty saved list means the default. */
@@ -65,6 +94,11 @@ export async function saveAppSettings(
       if (!harnessOrder(value)) return { ok: false, error: "harnessFallbackOrder must be a list of harness ids" };
       continue;
     }
+    if (key === "harnessDefaults") {
+      const parsed = parseHarnessDefaults(value);
+      if (!parsed.ok) return { ok: false, error: parsed.error };
+      continue;
+    }
     return { ok: false, error: `Unknown setting "${key}"` };
   }
 
@@ -73,7 +107,16 @@ export async function saveAppSettings(
       `insert into app_settings (key, value, updated_at)
        values ($1,$2::jsonb,now())
        on conflict (key) do update set value = excluded.value, updated_at = now()`,
-      [key, JSON.stringify(key === "harnessFallbackOrder" ? harnessOrder(value) : value)],
+      [
+        key,
+        JSON.stringify(
+          key === "harnessFallbackOrder"
+            ? harnessOrder(value)
+            : key === "harnessDefaults"
+              ? (parseHarnessDefaults(value) as { value: HarnessSettings }).value
+              : value,
+        ),
+      ],
     );
   }
 

@@ -290,6 +290,117 @@ pub fn save(
     (next, saved)
 }
 
+/// The harness settings a project can override, as stored keys.
+pub const OVERRIDABLE_KEYS: [&str; 7] = [
+    "allowedHarnesses",
+    "defaultHarness",
+    "harnessAccounts",
+    "harnessModels",
+    "autoRouteModels",
+    "billingMode",
+    AUTO_APPROVE_TOOLS_KEY,
+];
+
+/// What the tab calls a setting.
+pub fn setting_label(key: &str) -> &'static str {
+    match key {
+        "allowedHarnesses" => "Harnesses",
+        "defaultHarness" => "Default harness",
+        "harnessAccounts" => "Accounts",
+        "harnessModels" => "Models",
+        "autoRouteModels" => "Model routing",
+        "billingMode" => "How runs pay",
+        _ => "Tool auto-approval",
+    }
+}
+
+/// A draft's value for one setting, comparable with an inherited one.
+fn draft_value(draft: &HarnessDraft, key: &str, ready: &[String]) -> Value {
+    match key {
+        "allowedHarnesses" => json!(sorted(&draft.allowed.iter().filter(|a| ready.contains(a)).cloned().collect::<Vec<_>>())),
+        "defaultHarness" => json!(draft.configured_default().unwrap_or("")),
+        "harnessAccounts" => json!(draft.accounts),
+        "harnessModels" => json!(draft.models),
+        "autoRouteModels" => json!(draft.auto_route_models),
+        "billingMode" => json!(if draft.billing_mode == "subscription" { "subscription" } else { "credits" }),
+        _ => json!(draft.auto_approve_tools),
+    }
+}
+
+/// The draft a scope starts from when it sets nothing itself.
+fn inherited_draft(inherited: &HarnessPolicy, ready: &[String]) -> HarnessDraft {
+    HarnessDraft::initial(inherited, ready)
+}
+
+/// Settings where the draft differs from what the project would inherit.
+pub fn overridden_keys(draft: &HarnessDraft, inherited: &HarnessPolicy, ready: &[String]) -> Vec<&'static str> {
+    let base = inherited_draft(inherited, ready);
+    OVERRIDABLE_KEYS
+        .into_iter()
+        .filter(|key| match *key {
+            // Maps override per harness: any entry that differs counts.
+            "harnessAccounts" | "harnessModels" => {
+                let (mine, theirs) = if *key == "harnessAccounts" {
+                    (&draft.accounts, &base.accounts)
+                } else {
+                    (&draft.models, &base.models)
+                };
+                mine.iter().any(|(adapter, value)| theirs.get(adapter) != Some(value))
+            }
+            _ => draft_value(draft, key, ready) != draft_value(&base, key, ready),
+        })
+        .collect()
+}
+
+/// Put one setting back to the inherited value.
+pub fn reset_key(draft: &mut HarnessDraft, key: &str, inherited: &HarnessPolicy, ready: &[String]) {
+    let base = inherited_draft(inherited, ready);
+    match key {
+        "allowedHarnesses" => draft.allowed = base.allowed,
+        "defaultHarness" => draft.default_harness = base.default_harness,
+        "harnessAccounts" => draft.accounts = base.accounts,
+        "harnessModels" => draft.models = base.models,
+        "autoRouteModels" => draft.auto_route_models = base.auto_route_models,
+        "billingMode" => draft.billing_mode = base.billing_mode,
+        _ => draft.auto_approve_tools = base.auto_approve_tools,
+    }
+}
+
+/// What a project stores: only the settings that differ from the global
+/// defaults (map settings keep only their differing entries). A setting equal
+/// to the inherited value is removed, which is how Reset is saved.
+pub fn save_overrides(
+    stored: &Map<String, Value>,
+    effective: &HarnessPolicy,
+    inherited: &HarnessPolicy,
+    draft: &HarnessDraft,
+    ready: &[&Harness],
+) -> (Map<String, Value>, HarnessDraft) {
+    let (mut next, saved) = save(stored, effective, draft, ready);
+    let adapters = ready_adapters(ready);
+    let overridden = overridden_keys(&saved, inherited, &adapters);
+    let base = inherited_draft(inherited, &adapters);
+    for key in OVERRIDABLE_KEYS {
+        if !overridden.contains(&key) {
+            next.remove(key);
+            continue;
+        }
+        let (mine, theirs) = match key {
+            "harnessAccounts" => (&saved.accounts, &base.accounts),
+            "harnessModels" => (&saved.models, &base.models),
+            _ => continue,
+        };
+        let differing: BTreeMap<&String, &String> =
+            mine.iter().filter(|(adapter, value)| theirs.get(*adapter) != Some(value)).collect();
+        next.insert(key.into(), json!(differing));
+    }
+    // "API credits" is the built-in default; an override to it is stored explicitly.
+    if overridden.contains(&"billingMode") {
+        next.insert("billingMode".into(), json!(if saved.billing_mode == "subscription" { "subscription" } else { "credits" }));
+    }
+    (next, saved)
+}
+
 /// `project.update` with the new configuration, as the web posts it.
 pub fn save_payload(project_id: &str, configuration: Map<String, Value>) -> Value {
     json!({ "projectId": project_id, "configuration": configuration })
@@ -472,6 +583,41 @@ mod tests {
         assert!(unsupported_models(&draft, &ready, &list, &[]).is_empty());
         draft.set_model("claude", "");
         assert!(draft.models.is_empty());
+    }
+
+    #[test]
+    fn a_project_stores_only_what_differs_from_the_global_defaults() {
+        let ready_list = [harness("claude", "claude", &["prof_home", "prof_work"]), harness("codex", "codex", &["prof_gpt"])];
+        let ready: Vec<&Harness> = ready_list.iter().collect();
+        let adapters = ready_adapters(&ready);
+        let global = HarnessPolicy::read(&config(json!({
+            "defaultHarness": "claude",
+            "harnessAccounts": {"claude": "prof_home", "codex": "prof_gpt"},
+            "billingMode": "subscription",
+        })));
+        // A project that changes nothing stores nothing.
+        let untouched = HarnessDraft::initial(&global, &adapters);
+        assert!(overridden_keys(&untouched, &global, &adapters).is_empty());
+        let stored = config(json!({"planning": {"autonomy": "delegate"}}));
+        let (next, _) = save_overrides(&stored, &global, &global, &untouched, &ready);
+        assert_eq!(next, stored, "other configuration is kept and no harness key is written");
+
+        // Pinning one account and paying with credits stores just those.
+        let mut draft = untouched.clone();
+        draft.accounts.insert("claude".into(), "prof_work".into());
+        draft.billing_mode = "credits".into();
+        let overridden = overridden_keys(&draft, &global, &adapters);
+        assert_eq!(overridden, vec!["harnessAccounts", "billingMode"]);
+        let (next, _) = save_overrides(&stored, &global, &global, &draft, &ready);
+        assert_eq!(next.get("harnessAccounts"), Some(&json!({"claude": "prof_work"})), "only the differing entry");
+        assert_eq!(next.get("billingMode"), Some(&json!("credits")));
+        assert_eq!(next.get("defaultHarness"), None);
+
+        // Reset puts the inherited value back, and saving removes the override.
+        reset_key(&mut draft, "harnessAccounts", &global, &adapters);
+        assert_eq!(overridden_keys(&draft, &global, &adapters), vec!["billingMode"]);
+        let (next, _) = save_overrides(&stored, &global, &global, &draft, &ready);
+        assert_eq!(next.get("harnessAccounts"), None);
     }
 
     #[test]

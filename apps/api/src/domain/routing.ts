@@ -23,6 +23,7 @@ import {
 import type { Db } from "../db";
 import { newId } from "./ids";
 import { catalogsFromRuntimes } from "./model-selection";
+import { effectiveConfiguration } from "./app-settings";
 
 type Row = Record<string, any>;
 
@@ -93,8 +94,10 @@ function allowedHarnesses(configuration: unknown): string[] | null {
   return projectHarnessPolicy(configuration).allowedHarnesses;
 }
 
+/** The project, with its harness settings resolved against the global defaults. */
 async function projectRow(db: Db, projectId: string): Promise<Row | null> {
-  return db.one<Row>(`select * from projects where id = $1`, [projectId]);
+  const row = await db.one<Row>(`select * from projects where id = $1`, [projectId]);
+  return row ? { ...row, configuration: await effectiveConfiguration(db, row.configuration) } : null;
 }
 
 export async function routingValidationOptions(db: Db, projectId: string, scopeAccountId: string | null) {

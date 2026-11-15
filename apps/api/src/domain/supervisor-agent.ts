@@ -9,6 +9,7 @@ import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { ActiveTurns, claimTurn, fenceTurn, finishTurn, queuedTurns, runningTurns, expiredTurns } from "./chat/turn-store";
 import type { TurnSource, LeaseFence, LeaseEventMessage, LeaseCompleteMessage, LeaseGrant } from "./chat/turn-source";
 import { ChatError, type ChatSendInput } from "./chat/engine";
+import { effectiveConfiguration } from "./app-settings";
 
 type Row = Record<string, any>;
 const REF: ChatRef = { surface: "supervisor", id: SUPERVISOR_ID };
@@ -27,7 +28,7 @@ export class SupervisorAgent implements TurnSource {
   async enqueue(input: ChatSendInput, overview: SupervisorOverview): Promise<{turnId: string} | null> {
     const runtimes = await this.db.rows<Row>(`select name,capabilities from runtimes where status='online' and capabilities->>'supervisorChat'='true' order by last_seen desc`);
     const resolved = resolveHarness(withFallbackOrder(HARNESS_SPECS.planning, await loadHarnessFallbackOrder(this.db)),
-      projectHarnessPolicy({}), {}, harnessAvailability(runtimes));
+      projectHarnessPolicy(await effectiveConfiguration(this.db, {})), {}, harnessAvailability(runtimes));
     // Still offer sourced reporting without an online agent. Never pretend the
     // fallback is an AI response, and never send the new role to an old worker.
     if ("error" in resolved) return null;

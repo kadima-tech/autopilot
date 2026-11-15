@@ -67,12 +67,18 @@ impl WriteStatus {
     }
 }
 
-/// The harness tab's edit of one project's assignment.
+/// The harness tab's edit of one project's assignment, or of the defaults
+/// every project inherits.
 #[derive(Default)]
 struct HarnessEdit {
     project_id: String,
     draft: Option<HarnessDraft>,
     status: WriteStatus,
+    /// The tab edits the global defaults instead of this project.
+    global: bool,
+    /// The global harness defaults, once read.
+    defaults: Option<serde_json::Map<String, serde_json::Value>>,
+    defaults_error: Option<String>,
 }
 
 pub struct ProjectsScreen {

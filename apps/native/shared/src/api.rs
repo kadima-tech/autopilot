@@ -60,6 +60,10 @@ pub struct Project {
     /// Free-form project settings; the harness policy lives here.
     #[serde(deserialize_with = "de::object")]
     pub configuration: Map<String, Value>,
+    /// `configuration` with harness settings resolved against the global
+    /// defaults; `None` from an API that predates them.
+    #[serde(default, deserialize_with = "de::opt")]
+    pub effective_configuration: Option<Map<String, Value>>,
     /// Automatic model routing and whether a Jev credential is available.
     #[serde(deserialize_with = "de::opt")]
     pub routing: Option<ProjectRouting>,
@@ -1471,6 +1475,16 @@ impl ApiClient {
             }),
         )
         .map(|body| body.vault)
+    }
+
+    /// The harness setup every project inherits (`GET /api/settings`).
+    pub fn harness_defaults(&self) -> ApiResult<Map<String, Value>> {
+        let settings: Value = self.get_json("/api/settings")?;
+        Ok(settings
+            .get("harnessDefaults")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default())
     }
 
     /// Install a harness CLI on one computer's worker. npm may take minutes, so

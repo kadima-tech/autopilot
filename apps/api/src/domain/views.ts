@@ -1,4 +1,11 @@
-import { HARNESS_CATALOG, PROJECT_STAGES, emptyHarnessModelCatalog, harnessDefinition } from "@autopilot/contracts";
+import {
+  HARNESS_CATALOG,
+  PROJECT_STAGES,
+  effectiveProjectConfiguration,
+  emptyHarnessModelCatalog,
+  harnessDefinition,
+} from "@autopilot/contracts";
+import { loadHarnessDefaults } from "./app-settings";
 import { annotateCredentialReadiness, annotateProfileCredentialStatus, buildHarnessInstances, type CredentialReadinessReport } from "./harness-instances";
 import { listProfiles, settingFields } from "./harness-profiles";
 import { safeModelCatalog } from "./model-selection";
@@ -388,6 +395,7 @@ const ACTIVE_WORKSTREAM_STATUSES = `'queued','running','needs_action','ready_for
  * before this model existed).
  */
 export async function listProjectViews(db: Db, projectIds: string[] = []): Promise<ProjectView[]> {
+  const harnessDefaults = await loadHarnessDefaults(db);
   const scoped = projectIds.length > 0;
   const placeholders = projectIds.map((_, index) => `$${index + 1}`).join(", ");
   const params = scoped ? projectIds : [];
@@ -461,6 +469,7 @@ export async function listProjectViews(db: Db, projectIds: string[] = []): Promi
         primary?.provider ?? (await providerForRemote(r.remote_url ?? null, r.provider ?? null)).id;
       const externalSource = r.external_source ?? null;
       const configuration = parseJson(r.configuration);
+      const effective = effectiveProjectConfiguration(harnessDefaults, configuration);
       const integrations = await listProjectIntegrationViews(db, String(r.id), integrationDriver);
       return {
         id: r.id,
@@ -483,7 +492,9 @@ export async function listProjectViews(db: Db, projectIds: string[] = []): Promi
         activeWorkstreams: Number(r.active_workstreams ?? 0),
         taskCount: tasksByProject.get(String(r.id)) ?? 0,
         configuration,
-        routing: await projectRoutingView(db, String(r.id), configuration),
+        effectiveConfiguration: effective.configuration,
+        configurationSources: effective.sources,
+        routing: await projectRoutingView(db, String(r.id), effective.configuration),
         integrations,
         openWorkspaces: Number(r.open_workspace_count ?? 0),
         totalWorkspaces: Number(r.workspace_count ?? 0),

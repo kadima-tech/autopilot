@@ -19,6 +19,7 @@ import type { EventStore } from "../../store";
 import { checkHarnessAccess, OPENSHELL_UNAVAILABLE, openShellAvailable } from "../harness-resolver";
 import { HARNESS_SPECS } from "../specs";
 import type { ClaimOptions, EndedTurn, LeaseCompleteMessage, LeaseEventMessage, LeaseFence, LeaseGrant, TurnSource } from "../turn-source";
+import { effectiveConfiguration } from "../../app-settings";
 
 type Row = Record<string, any>;
 
@@ -347,10 +348,10 @@ export class WorkstreamTurnSource implements TurnSource {
       `select p.configuration from workstreams w join projects p on p.id = w.project_id where w.id = $1`,
       [run.workstream_id],
     );
-    const configuration = typeof project?.configuration === "string" ? JSON.parse(project.configuration) : project?.configuration;
+    const configuration = await effectiveConfiguration(this.db, project?.configuration);
     const access = await checkHarnessAccess(
       HARNESS_SPECS.workstream,
-      projectHarnessPolicy(configuration ?? {}),
+      projectHarnessPolicy(configuration),
       { adapter: String(run.adapter), profileId: run.profile_id ? String(run.profile_id) : null },
       (id) => profilePayload(this.db, id),
     );
@@ -508,10 +509,7 @@ export class WorkstreamTurnSource implements TurnSource {
       `select p.configuration from workstreams w join projects p on p.id = w.project_id where w.id = $1`,
       [wsId],
     );
-    const projectConfiguration =
-      typeof projectConfigRow?.configuration === "string"
-        ? JSON.parse(projectConfigRow.configuration)
-        : (projectConfigRow?.configuration ?? {});
+    const projectConfiguration = await effectiveConfiguration(this.db, projectConfigRow?.configuration);
     const resolvedBilling = await resolveBilling(this.db, {
       adapter: run.adapter,
       profileSettings: profile?.settings,
