@@ -3,13 +3,8 @@ import path from "node:path";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import WebSocket from "ws";
-import { runAntigravity } from "./adapters/antigravity";
-import { runClaude } from "./adapters/claude";
-import { runCodex } from "./adapters/codex";
-import { runDsh } from "./adapters/dsh";
-import { runGrok } from "./adapters/grok";
-import { runOpenCode } from "./adapters/opencode";
 import { runScripted } from "./adapters/scripted";
+import { harnessAdapters } from "./harness-modules";
 import type { Adapter } from "./adapters/types";
 import { detectConfigCandidates, detectHarnesses, harnessSignature, recordVerifiedBinaries, usableAdapters } from "./harnesses";
 import { attachModelCatalogs } from "./model-catalog";
@@ -55,15 +50,9 @@ const WORKER_DATA_DIR = path.resolve(
 const FORCE_GIT = process.env.AUTOPILOT_WORKER_TRANSPORT?.trim() === "git";
 const gitTransport: GitTransportConfig ={ dataDir: WORKER_DATA_DIR, controlBase: controlBaseFromUrl(CONTROL_URL) };
 
-const adapters: Record<string, Adapter> = {
-  scripted: runScripted,
-  opencode: runOpenCode,
-  claude: runClaude,
-  codex: runCodex,
-  antigravity: runAntigravity,
-  grok: runGrok,
-  dsh: runDsh,
-};
+// Every harness's adapter comes from its module; `scripted` is the platform's
+// own test double, not a harness.
+const adapters: Record<string, Adapter> = { scripted: runScripted, ...harnessAdapters() };
 
 const HARNESS_RESCAN_MS = 45_000;
 
