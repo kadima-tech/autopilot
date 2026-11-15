@@ -10,6 +10,7 @@ import { newId } from "./ids";
 import { ActiveTurns, claimTurn, expiredTurns, fenceTurn, finishTurn, queuedTurns, runningTurns } from "./chat/turn-store";
 import { profilePayload } from "./harness-profiles";
 import { credentialHasCapacity, leaseCredentialFor, withCredentialSlot } from "./harness-credentials";
+import { billChatTurn } from "./credential-broker";
 import { checkHarnessAccess, harnessAvailability, resolveHarness } from "./chat/harness-resolver";
 import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { loadHarnessFallbackOrder } from "./app-settings";
@@ -798,10 +799,12 @@ export class PlanningService {
           },
         });
         await pinLeaseTools(this.db, String(t.id), resolvedTools);
-        return {type:"lease",purpose:breakout?"breakout":"planning",chat:leaseChat(breakout?"breakout":"planning",{tools,toolGrants:resolvedTools.grants}),runId:t.id,workstreamId:c.id,leaseId,epoch:claimed.epoch,adapter:t.adapter,model:t.model,profile,credential:delivered.credential,
-          // Chat surfaces have no broker mint capability in this workstream;
-          // they are explicitly credit-backed rather than silently unlabeled.
-          billing:{mode:"credits" as const,label:"API credits",source:"default" as const,accountId:null},resumeSessionId:null,
+        // Same billing rule as a workstream run; a subscription turn carries a
+        // mint capability and no key.
+        const billed=await billChatTurn(this.db,{turnId:String(t.id),leaseId,adapter:t.adapter,profileSettings:profile?.settings,projectConfiguration:object(projectRow?.configuration)});
+        if(!billed.ok){await this.finish(t.id,"failed","",billed.error);continue;}
+        return {type:"lease",purpose:breakout?"breakout":"planning",chat:leaseChat(breakout?"breakout":"planning",{tools,toolGrants:resolvedTools.grants}),runId:t.id,workstreamId:c.id,leaseId,epoch:claimed.epoch,adapter:t.adapter,model:t.model,profile,credential:billed.billing.mode==="subscription"?null:delivered.credential,
+          billing:billed.billing,...(billed.broker?{broker:billed.broker}:{}),resumeSessionId:null,
           tools,
           task:breakout
             ? {title:`Breakout: ${breakout.title}`,risk:"low",objective:breakoutObjective(breakout,String(parent?.title??"Project manager"),snapshot,transcript)}

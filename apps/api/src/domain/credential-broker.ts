@@ -544,14 +544,17 @@ export async function resolveBilling(
 /** A lease-bound mint capability; null for a credits run. */
 export async function issueBrokerCapability(
   db: Db,
-  input: { leaseId: string; billing: LeaseBilling; account: Row | null },
+  input: { leaseId: string; billing: LeaseBilling; account: Row | null; turnId?: string },
 ): Promise<LeaseBrokerCapability | null> {
   if (input.billing.mode !== "subscription" || !input.account) return null;
   const token = randomBytes(32).toString("base64url");
   const generation = Number(input.account.generation ?? 1);
+  // A workstream run holds a `leases` row; a chat turn keeps its lease on the turn.
   await db.rows(
-    `update leases set broker_token = $2, broker_account_id = $3, broker_generation = $4 where id = $1`,
-    [input.leaseId, token, String(input.account.id), generation],
+    input.turnId
+      ? `update chat_turns set broker_token = $2, broker_account_id = $3, broker_generation = $4 where id = $1`
+      : `update leases set broker_token = $2, broker_account_id = $3, broker_generation = $4 where id = $1`,
+    [input.turnId ?? input.leaseId, token, String(input.account.id), generation],
   );
   return {
     mintPath: "/api/broker/mint",
@@ -560,6 +563,37 @@ export async function issueBrokerCapability(
     harnessId: input.account.harness_id as SubscriptionHarnessId,
     generation,
   };
+}
+
+/**
+ * Billing and the mint capability for a claimed chat turn (design, planning,
+ * breakout), by the same rule as a workstream run: the profile's setting beats
+ * the project's, an absent one is credits, and a subscription turn needs a
+ * healthy account now and never falls back to credits.
+ */
+export async function billChatTurn(
+  db: Db,
+  input: {
+    turnId: string;
+    leaseId: string;
+    adapter: string;
+    profileSettings?: unknown;
+    projectConfiguration?: unknown;
+  },
+): Promise<BrokerResult<{ billing: LeaseBilling; broker: LeaseBrokerCapability | null }>> {
+  const resolved = await resolveBilling(db, {
+    adapter: input.adapter,
+    profileSettings: input.profileSettings,
+    projectConfiguration: input.projectConfiguration,
+  });
+  if (!resolved.ok) return resolved;
+  const broker = await issueBrokerCapability(db, {
+    leaseId: input.leaseId,
+    turnId: input.turnId,
+    billing: resolved.billing,
+    account: resolved.account,
+  });
+  return { ok: true, billing: resolved.billing, broker };
 }
 
 /* ------------------------------------------------------------------ */
@@ -726,12 +760,32 @@ async function leaseForCapability(db: Db, token: string): Promise<LeaseAccess | 
       limit 1`,
     [token],
   );
-  if (!row) return null;
+  if (!row) return turnForCapability(db, token);
   if (row.approval_state !== "approved") return null;
   if (!["leased", "running"].includes(String(row.run_status))) return null;
   return {
     leaseId: String(row.id),
     runId: String(row.run_id),
+    runtimeId: String(row.runtime_id),
+    accountId: String(row.broker_account_id ?? ""),
+    generation: Number(row.broker_generation ?? 0),
+  };
+}
+
+/** The running chat turn a capability was issued to, on the same terms as a run. */
+async function turnForCapability(db: Db, token: string): Promise<LeaseAccess | null> {
+  const row = await db.one<Row>(
+    `select t.id, t.lease_id, t.runtime_id, t.broker_account_id, t.broker_generation, rt.approval_state
+       from chat_turns t
+       join runtimes rt on rt.id = t.runtime_id
+      where t.broker_token = $1 and t.status = 'running' and t.expires_at > now()
+      limit 1`,
+    [token],
+  );
+  if (!row || row.approval_state !== "approved") return null;
+  return {
+    leaseId: String(row.lease_id),
+    runId: String(row.id),
     runtimeId: String(row.runtime_id),
     accountId: String(row.broker_account_id ?? ""),
     generation: Number(row.broker_generation ?? 0),

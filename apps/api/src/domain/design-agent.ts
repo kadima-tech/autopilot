@@ -8,6 +8,7 @@ import { newId } from "./ids";
 import { ActiveTurns, DESIGN_TURN_COLUMNS, claimTurn, expiredTurns, fenceTurn, finishTurn, queuedTurns, runningTurns } from "./chat/turn-store";
 import { profilePayload } from "./harness-profiles";
 import { credentialHasCapacity, leaseCredentialFor, withCredentialSlot } from "./harness-credentials";
+import { billChatTurn } from "./credential-broker";
 import { recordDesignQuestions, runDesignStage, type DesignStageExecution, type DesignStageRequest } from "./design-review";
 import type { EventStore } from "./store";
 
@@ -97,12 +98,26 @@ export class DesignAgentService {
       if (!claimed) continue;
       this.active.set(job.id, runtimeId);
       try {
+        // A subscription stage carries a mint capability instead of a key, so a
+        // computer without its own login runs on the connected account.
+        const billed = await billChatTurn(this.db, {
+          turnId: job.id,
+          leaseId,
+          adapter: job.harness,
+          profileSettings: profile?.settings,
+          projectConfiguration: object(project?.configuration),
+        });
+        if (!billed.ok) {
+          await this.fail(job.id, billed.error);
+          continue;
+        }
         this.changed();
         return {
           type: "lease", purpose: "design", chat: leaseChat("design"), runId: job.id, workstreamId: job.review_id,
           leaseId, epoch: Number(claimed.epoch), adapter: job.harness, model: String(object(job.request).model ?? ""),
-          profile, credential: delivered.credential,
-          billing: { mode: "credits" as const, label: "API credits", source: "default" as const, accountId: null },
+          profile, credential: billed.billing.mode === "subscription" ? null : delivered.credential,
+          billing: billed.billing,
+          ...(billed.broker ? { broker: billed.broker } : {}),
           resumeSessionId: null,
           task: { title: `Design: ${job.stage}`, objective: object(job.request).objective, risk: "low" },
           workspace: { path: path.resolve(this.dataDir, "design", job.review_id, job.id), branch: "", baseBranch: "", baseRef: "", repoPath: "" },

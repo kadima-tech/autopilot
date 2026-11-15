@@ -10,6 +10,7 @@ import {
 import type { Db } from "../db";
 import { openMemoryDb } from "../db/testing";
 import {
+  billChatTurn,
   exchangeRefreshToken,
   getBrokerSettings,
   issueBrokerCapability,
@@ -342,4 +343,50 @@ test("the refresh exchange is one form-encoded OAuth grant", async () => {
   assert.equal(form.get("grant_type"), "refresh_token");
   assert.equal(form.get("refresh_token"), "rt-secret");
   assert.equal(form.get("client_id"), "client");
+});
+
+test("a design or planning turn on subscription gets a capability the broker honours; credits gets none", async (t) => {
+  const f = await fixture(t);
+  await f.db.exec(`
+    insert into design_reviews (id, project_id, title, brief, mode) values ('dreview_1','p1','Design','Brief','annotated-spec');
+    insert into chat_turns (id, surface, chat_id, review_id, status, adapter, runtime_id, lease_id, epoch, expires_at)
+      values ('designrun_1','design','dreview_1','dreview_1','running','codex','rt_1','designlease_1',1, now() + interval '10 minutes');
+  `);
+
+  const credits = await billChatTurn(f.db, { turnId: "designrun_1", leaseId: "designlease_1", adapter: "codex" });
+  assert.equal(credits.ok, true);
+  if (!credits.ok) return;
+  assert.equal(credits.billing.mode, "credits");
+  assert.equal(credits.broker, null, "a credits turn carries no mint capability");
+
+  const billed = await billChatTurn(f.db, {
+    turnId: "designrun_1",
+    leaseId: "designlease_1",
+    adapter: "codex",
+    projectConfiguration: { billingMode: "subscription" },
+  });
+  assert.equal(billed.ok, true);
+  if (!billed.ok || !billed.broker) throw new Error("expected a capability");
+  assert.equal(billed.billing.mode, "subscription");
+  assert.equal(billed.billing.accountId, f.accountId);
+
+  const { fetchImpl } = fetchReturning({ access_token: "access-turn", refresh_token: "refresh-token-2", expires_in: 3600 });
+  const minted = await mintBrokerToken(f.db, billed.broker.token, { env: f.env, fetchImpl });
+  assert.equal(minted.ok, true, minted.ok ? "" : minted.error);
+  if (minted.ok) assert.equal(minted.token.accessToken, "access-turn");
+
+  // A finished turn's capability stops working, like a released lease.
+  await f.db.rows(`update chat_turns set status = 'completed' where id = 'designrun_1'`);
+  const after = await mintBrokerToken(f.db, billed.broker.token, { env: f.env, fetchImpl });
+  assert.equal(after.ok, false);
+
+  // A subscription turn with no healthy account fails with the reconnect reason, never credits.
+  await revokeBrokerAccount(f.db, f.accountId);
+  const refused = await billChatTurn(f.db, {
+    turnId: "designrun_1",
+    leaseId: "designlease_1",
+    adapter: "codex",
+    projectConfiguration: { billingMode: "subscription" },
+  });
+  assert.equal(refused.ok, false);
 });
