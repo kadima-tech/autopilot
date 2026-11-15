@@ -166,40 +166,48 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
 
   if (usingBroker) {
     ctx.emit("run.progress", { message: `Starting Codex app-server (sandbox: ${sandbox})`, step: 1, total: 3 });
-    const result = await runCodexAppServer({
-      binary,
-      cwd: ctx.worktree,
-      env,
-      model: model ?? null,
-      sandbox,
-      prompt,
-      images: (ctx.task.attachments ?? []).map((attachment) => attachment.path).filter(Boolean) as string[],
-      resumeSessionId: ctx.resumeSessionId ?? null,
-      signal: ctx.signal,
-      mint: () =>
-        mintAccessToken({
-          controlBase: ctx.controlBase,
-          capability: ctx.broker!,
-          timeoutMs: CODEX_REFRESH_BUDGET_MS,
-        }),
-      onEvent: (event) => {
-        if (event.type === "message" && event.text) ctx.emit("agent.message", { text: event.text });
-        else if (event.type === "thinking" && event.text) ctx.emit("agent.thinking", { text: event.text });
-        else if (event.type === "tool") {
-          ctx.emit("tool.call", {
-            name: event.name ?? "tool",
-            args: event.args ?? {},
-            ok: event.ok !== false,
-            output: event.output ?? "",
-          });
-        } else if (event.type === "progress" && event.text) {
-          ctx.emit("run.progress", { message: event.text });
-        } else if (event.type === "error" && event.text) {
-          ctx.emit("agent.message", { text: `Error: ${event.text}` });
-        }
-      },
-      log: (line) => ctx.log(line),
-    });
+    let result: Awaited<ReturnType<typeof runCodexAppServer>>;
+    try {
+      result = await runCodexAppServer({
+        binary,
+        cwd: ctx.worktree,
+        env,
+        model: model ?? null,
+        sandbox,
+        prompt,
+        images: (ctx.task.attachments ?? []).map((attachment) => attachment.path).filter(Boolean) as string[],
+        resumeSessionId: ctx.resumeSessionId ?? null,
+        signal: ctx.signal,
+        mint: (force: boolean) =>
+          mintAccessToken({
+            controlBase: ctx.controlBase,
+            capability: ctx.broker!,
+            timeoutMs: CODEX_REFRESH_BUDGET_MS,
+            forceRefresh: force,
+          }),
+        onEvent: (event) => {
+          if (event.type === "message" && event.text) ctx.emit("agent.message", { text: event.text });
+          else if (event.type === "thinking" && event.text) ctx.emit("agent.thinking", { text: event.text });
+          else if (event.type === "tool") {
+            ctx.emit("tool.call", {
+              name: event.name ?? "tool",
+              args: event.args ?? {},
+              ok: event.ok !== false,
+              output: event.output ?? "",
+            });
+          } else if (event.type === "progress" && event.text) {
+            ctx.emit("run.progress", { message: event.text });
+          } else if (event.type === "error" && event.text) {
+            ctx.emit("agent.message", { text: `Error: ${event.text}` });
+          }
+        },
+        log: (line) => ctx.log(line),
+      });
+    } finally {
+      // The app-server may persist the short-lived host token in its home. It
+      // is not a refresh token, but a worker should not leave even that behind.
+      await rm(path.join(codexHome, "auth.json"), { force: true }).catch(() => undefined);
+    }
     if (result.sessionId) {
       ctx.emit("session.started", {
         sessionId: result.sessionId,

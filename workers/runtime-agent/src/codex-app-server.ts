@@ -35,8 +35,12 @@ export interface CodexAppServerOptions {
   images: string[];
   resumeSessionId: string | null;
   signal: AbortSignal;
-  /** Ask the broker for a token. Called once for login and on every refresh. */
-  mint: () => Promise<{ ok: true; token: BrokerMintedToken } | { ok: false; error: string }>;
+  /**
+   * Ask the broker for a token. `force` is true for the refresh callback: the
+   * app-server just rejected the token it holds, so returning the cached one
+   * would retry the same failure.
+   */
+  mint: (force: boolean) => Promise<{ ok: true; token: BrokerMintedToken } | { ok: false; error: string }>;
   onEvent: (event: CodexAppServerEvent) => void;
   log: (msg: string) => void;
   timeoutMs?: number;
@@ -329,7 +333,7 @@ export async function runCodexAppServer(options: CodexAppServerOptions): Promise
     // inside Codex's budget, and fail the turn clearly if the broker cannot
     // mint: there is no local refresh fallback.
     void options
-      .mint()
+      .mint(true)
       .then((minted) => {
         if (!minted.ok) {
           refreshFailure = minted.error;
@@ -355,7 +359,7 @@ export async function runCodexAppServer(options: CodexAppServerOptions): Promise
     });
     connection.notify("initialized", {});
 
-    const initial = await options.mint();
+    const initial = await options.mint(false);
     if (!initial.ok) throw new CodexAppServerError(initial.error);
 
       const login = new Promise<string | null>((resolve) => {

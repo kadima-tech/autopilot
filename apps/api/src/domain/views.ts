@@ -191,6 +191,9 @@ const LATEST_RUN_COLUMNS = /* sql */ `
   r.usage_source as latest_run_usage_source,
   r.usage_detail as latest_run_usage_detail,
   r.usage_recorded_at as latest_run_usage_recorded_at,
+  r.billing_mode as latest_run_billing_mode,
+  r.billing_label as latest_run_billing_label,
+  r.billing_source as latest_run_billing_source,
   r.created_at as latest_run_created_at
 `;
 

@@ -364,6 +364,10 @@ install vault key to the broker's public key; the sealed envelope is stored in
 the database, but only this secret opens it. Rotating the vault key re-seals it
 automatically when the app performs the rotation.
 
+The broker is a singleton in the API process, so keep the API at **one
+replica**. Adding a second replica needs broker leader election first; the
+always-on stack already uses `order: stop-first` for the in-memory worker hub.
+
 Until a recorded live billing test exists for a harness, Settings labels its
 subscription path **unverified** and the harness stays credit-backed. Record the
 test only after confirming the vendor billed the run as subscription usage. The

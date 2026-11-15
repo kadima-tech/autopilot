@@ -1478,16 +1478,18 @@ impl ApiClient {
         struct Body {
             device: VaultDeviceView,
         }
-        self.command_json::<Body>(
-            "device.register",
-            serde_json::json!({
-                "name": name,
-                "host": host,
-                "os": os,
-                "arch": arch,
-                "publicKey": public_key,
-            }),
-        )
+        // Omit an absent host rather than sending null: the command schema
+        // accepts a missing optional string, not a null one.
+        let mut payload = serde_json::json!({
+            "name": name,
+            "os": os,
+            "arch": arch,
+            "publicKey": public_key,
+        });
+        if let Some(host) = host {
+            payload["host"] = serde_json::json!(host);
+        }
+        self.command_json::<Body>("device.register", payload)
         .map(|body| body.device)
     }
 
@@ -2146,5 +2148,18 @@ mod tests {
         assert_eq!(change.mergeable, None);
         let missing: Workstream = serde_json::from_value(json!({ "id": "ws" })).expect("ws");
         assert_eq!(missing.repo_url, None);
+    }
+
+    #[test]
+    fn a_run_states_its_billing_or_says_it_was_not_recorded() {
+        let recorded: Run = serde_json::from_value(json!({
+            "id": "run_1", "status": "failed",
+            "billing": { "mode": "subscription", "label": "Subscription usage (unverified)", "source": "project" }
+        }))
+        .expect("run");
+        assert_eq!(recorded.billing_label(), "Subscription usage (unverified)");
+        let legacy: Run = serde_json::from_value(json!({ "id": "run_2", "status": "done" })).expect("run");
+        assert_eq!(legacy.billing.as_ref().map(|b| b.mode.as_str()), None);
+        assert_eq!(legacy.billing_label(), "Billing not recorded");
     }
 }

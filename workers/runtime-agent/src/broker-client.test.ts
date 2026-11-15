@@ -44,6 +44,7 @@ test("a mint presents the capability as a bearer and returns only the access tok
     controlBase: "http://127.0.0.1:3001",
     capability: CAPABILITY,
     fetchImpl,
+    forceRefresh: true,
   });
   assert.equal(result.ok, true);
   if (!result.ok) return;
@@ -51,6 +52,7 @@ test("a mint presents the capability as a bearer and returns only the access tok
   assert.equal(result.token.billing, "subscription");
   assert.equal(JSON.stringify(result.token).includes("capability-secret"), false);
   assert.equal(seen!.authorization, "Bearer capability-secret");
+  assert.equal(seen!.body, '{"forceRefresh":true}');
 });
 
 test("a broker refusal is a clear error without the capability", async () => {

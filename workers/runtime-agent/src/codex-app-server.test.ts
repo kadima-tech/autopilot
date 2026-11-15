@@ -21,7 +21,7 @@ function token(accessToken: string): BrokerMintedToken {
   };
 }
 
-async function options(t: test.TestContext, mintCalls: { count: number }, failOn?: number) {
+async function options(t: test.TestContext, mintCalls: { count: number; forced?: number }, failOn?: number) {
   const home = await mkdtemp(path.join(os.tmpdir(), "codex-app-server-test-"));
   const events: CodexAppServerEvent[] = [];
   const logs: string[] = [];
@@ -38,8 +38,9 @@ async function options(t: test.TestContext, mintCalls: { count: number }, failOn
       images: [],
       resumeSessionId: null,
       signal: new AbortController().signal,
-      mint: async () => {
+      mint: async (force: boolean) => {
         mintCalls.count += 1;
+        if (force) mintCalls.forced = (mintCalls.forced ?? 0) + 1;
         if (failOn && mintCalls.count >= failOn) {
           return { ok: false as const, error: "the subscription account needs a reconnect" };
         }
@@ -53,18 +54,19 @@ async function options(t: test.TestContext, mintCalls: { count: number }, failOn
 }
 
 test("the app-server bridge injects a token and answers the refresh callback", async (t) => {
-  const calls = { count: 0 };
+  const calls: { count: number; forced?: number } = { count: 0 };
   const fixture = await options(t, calls);
   const result = await runCodexAppServer(fixture.options);
   assert.equal(result.lastText, "hello from the fake app-server");
   assert.equal(result.sessionId, "thread-fake");
   assert.equal(calls.count, 2, "login and the immediate refresh both mint through the broker");
+  assert.equal(calls.forced, 1, "the refresh callback forces a new token, not the cached one");
   assert.equal(fixture.events.some((event) => event.type === "message"), true);
   assert.equal(JSON.stringify(fixture.logs).includes("access-"), false, "never log a token");
 });
 
 test("a broker refusal during the callback fails the run, not the login silently", async (t) => {
-  const calls = { count: 0 };
+  const calls: { count: number; forced?: number } = { count: 0 };
   const fixture = await options(t, calls, 2);
   await assert.rejects(
     () => runCodexAppServer(fixture.options),

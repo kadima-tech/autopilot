@@ -540,7 +540,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       : typeof body.token === "string"
         ? body.token.trim()
         : "";
-    const result = await mintBrokerToken(db, token);
+    const result = await mintBrokerToken(db, token, { forceRefresh: body.forceRefresh === true });
     if (!result.ok) {
       const status =
         result.code === "capability_invalid"

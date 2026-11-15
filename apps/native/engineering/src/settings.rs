@@ -895,6 +895,12 @@ impl SettingsScreen {
             cx.notify();
             return;
         }
+        if let Some(refusal) = refresh_token_refusal(&plaintext) {
+            self.broker_error = Some(refusal.to_owned());
+            plaintext.zeroize();
+            cx.notify();
+            return;
+        }
         let plan = if plan.is_empty() { None } else { Some(plan) };
         let reconnect_id = form.reconnect_id.clone();
         let harness_id = form.harness_id.clone();

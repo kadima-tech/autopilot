@@ -147,6 +147,12 @@ test("a mint refreshes once, persists the rotated refresh token and never return
   assert.equal(again.ok, true);
   assert.equal(calls.length, 1);
 
+  // A harness refresh callback says the token it holds was rejected, so the
+  // broker must spend the lineage again instead of returning the cache.
+  const forced = await mintBrokerToken(f.db, f.brokerToken, { env: f.env, fetchImpl, forceRefresh: true });
+  assert.equal(forced.ok, true);
+  assert.equal(calls.length, 2);
+
   const audit = await f.db.one<Record<string, any>>(
     `select * from settings_audit where action = 'broker.mint' order by created_at desc limit 1`,
   );

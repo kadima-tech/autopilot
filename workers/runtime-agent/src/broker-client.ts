@@ -16,6 +16,8 @@ export interface BrokerMintOptions {
   /** Defaults to the Codex callback budget; the Grok helper passes its own. */
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
+  /** The harness just got a 401 with the token it holds. */
+  forceRefresh?: boolean;
 }
 
 export type BrokerMintResult =
@@ -57,7 +59,7 @@ export async function mintAccessToken(options: BrokerMintOptions): Promise<Broke
         authorization: `Bearer ${options.capability.token}`,
         "content-type": "application/json",
       },
-      body: "{}",
+      body: JSON.stringify(options.forceRefresh ? { forceRefresh: true } : {}),
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {

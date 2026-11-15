@@ -37,7 +37,7 @@ try {
       authorization: `Bearer ${token}`,
       "content-type": "application/json",
     },
-    body: "{}",
+    body: JSON.stringify({ forceRefresh: process.env.GROK_AUTH_EXPIRED === "1" }),
     signal: AbortSignal.timeout(budget),
   });
   const body = await response.json().catch(() => ({}));
@@ -51,7 +51,7 @@ try {
   // Grok accepts a bare token or this JSON. expires_in is optional but stops a
   // stale token being reused after the broker's own expiry.
   process.stdout.write(
-    JSON.stringify({ access_token: body.accessToken, expires_in: seconds, issuer: "autopilot-broker" }),
+    `${JSON.stringify({ access_token: body.accessToken, expires_in: seconds, issuer: "autopilot-broker" })}\n`,
   );
 } catch (err) {
   const timeout = err && err.name === "TimeoutError";

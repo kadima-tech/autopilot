@@ -24,7 +24,6 @@ import { readFileSync } from "node:fs";
 import {
   ACCESS_TOKEN_SAFETY_MARGIN_MS,
   billingModeLabel,
-  brokerAccountStatusLabel,
   brokerErrorMessage,
   BROKER_PROVIDER_DEFAULTS,
   DEFAULT_ACCESS_TOKEN_TTL_MS,
@@ -59,7 +58,11 @@ import {
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
-import { decryptHarnessCredential, encryptHarnessCredential } from "@autopilot/contracts";
+import {
+  decryptHarnessCredential,
+  encryptHarnessCredential,
+  openSealedVaultKey,
+} from "@autopilot/contracts";
 import { newId } from "./ids";
 import { recordAudit, SETTINGS_ACTOR } from "./settings-audit";
 import { INSTALL_VAULT_ID } from "./vault-constants";
@@ -447,7 +450,6 @@ export async function openBrokerVaultKey(
     };
   }
   try {
-    const { openSealedVaultKey } = await import("@autopilot/contracts");
     const vaultKey = await openSealedVaultKey(row.envelope as SealedBoxEnvelope, identity.secretKey);
     return { ok: true, vaultKey };
   } catch {
@@ -696,6 +698,8 @@ export interface BrokerDeps {
   timeoutMs?: number;
   waitMs?: number;
   sleep?: (ms: number) => Promise<void>;
+  /** The caller got a 401 with its current token; spend the lineage again. */
+  forceRefresh?: boolean;
 }
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -838,7 +842,7 @@ export async function mintBrokerToken(
   const vault = await openBrokerVaultKey(db, deps.env ?? process.env);
   if (!vault.ok) return vault;
 
-  const cached = await readCachedToken(db, vault.vaultKey, account);
+  const cached = deps.forceRefresh ? null : await readCachedToken(db, vault.vaultKey, account);
   if (cached) {
     await db.rows(`update broker_accounts set last_mint_at = now() where id = $1`, [account.id]);
     await recordMint(db, access, account, "cached");
@@ -902,7 +906,7 @@ async function refreshAndMint(
     // Another refresher is spending the lineage. Wait for its token instead of
     // sending the same refresh token and racing it.
     const current = await db.one<Row>(`select * from broker_accounts where id = $1`, [accountId]);
-    if (current) {
+    if (current && !deps.forceRefresh) {
       const cached = await readCachedToken(db, vaultKey, current);
       if (cached) return { ok: true, token: cached };
     }
@@ -930,7 +934,7 @@ async function refreshAndMint(
         error: reconnectReasonLabel(typeof latest.status_reason === "string" ? latest.status_reason : null),
       };
     }
-    const cached = await readCachedToken(db, vaultKey, latest);
+    const cached = deps.forceRefresh ? null : await readCachedToken(db, vaultKey, latest);
     if (cached) return { ok: true, token: cached };
 
     const stale = await db.one<Row>(

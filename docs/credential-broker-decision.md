@@ -64,7 +64,10 @@ requested or printed. The code and tests use fake tokens only.
   never prints the capability; tested against a local stub.
 - The Codex app-server bridge injects a `chatgptAuthTokens` token and answers
   the immediate `account/chatgptAuthTokens/refresh` callback; tested against a
-  fake app-server that forces the callback before the turn.
+  fake app-server that forces the callback before the turn. The callback asks
+  for a forced mint, because returning the cached token that was just rejected
+  would retry the same failure; Grok's helper does the same when
+  `GROK_AUTH_EXPIRED=1` is set.
 - Codex subscription runs use the app-server path; `codex exec` remains the
   credits path and is not pointed at the broker.
 - The native app includes a labelled project billing selector, a top-bar billing
@@ -104,7 +107,11 @@ requested or printed. The code and tests use fake tokens only.
    vault rotation and re-seals the new key; revocation deletes the ciphertext.
    This is a genuine new pattern: the always-on control plane holds the vault
    key in memory while the broker is active. It is recorded here because it
-   changes the #262 statement that the control plane never sees the key.
+   changes the #262 statement that the control plane never sees the key. A
+   database export contains only the ciphertext and the sealed envelope; the
+   plaintext refresh token and the key are not in any table, log, event or
+   lease. The backup/restore story must keep `AUTOPILOT_BROKER_SECRET_KEY`
+   separate from the database, or the exported broker rows cannot be opened.
 3. **Grok adapter.** The worker writes no local login. Grok's
    `GROK_AUTH_PROVIDER_COMMAND` points at a bundled helper that calls the mint
    endpoint and prints the token JSON. Ambient `XAI_API_KEY` and a stale
@@ -120,6 +127,14 @@ requested or printed. The code and tests use fake tokens only.
 6. **Lifecycle.** Reconnect/revoke/rotation bump the account generation; old
    lease capabilities fail. Revoking a runtime fails mint before any vendor
    call.
+
+## Design language
+
+No new visual pattern was introduced: the broker lives in the existing Settings
+panel, tag, banner and dialog patterns, and the billing label is the existing
+top-bar tag. `DESIGN.md` is therefore unchanged. The new *security* pattern
+(the control plane holding the sealed-to-it vault key while minting) is recorded
+above, not in the visual design guide.
 
 ## Follow-ups (not in this PR)
 

@@ -1,6 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import type { AgentToolAccess, ChatRef, EventInput, LeaseGit } from "@autopilot/contracts";
-import { leaseChat, parseEvent, projectHarnessPolicy } from "@autopilot/contracts";
+import { leaseChat, parseEvent, profileBillingMode, projectBillingMode, projectHarnessPolicy } from "@autopilot/contracts";
 import type { Db } from "../../../db";
 import { attachmentPayloads } from "../../attachments";
 import type { CommandService } from "../../commands";
@@ -520,9 +520,14 @@ export class WorkstreamTurnSource implements TurnSource {
     if (!resolvedBilling.ok) {
       // Record the requested mode even though the run fails before a lease:
       // the error and the label must agree about why nothing was spent.
+      const source = profileBillingMode(profile?.settings)
+        ? "profile"
+        : projectBillingMode(projectConfiguration)
+          ? "project"
+          : "default";
       await this.db.rows(
-        `update runs set billing_mode = 'subscription', billing_label = 'Subscription usage', billing_source = 'settings' where id = $1`,
-        [run.id],
+        `update runs set billing_mode = 'subscription', billing_label = 'Subscription usage', billing_source = $2 where id = $1`,
+        [run.id, source],
       );
       throw new Error(resolvedBilling.error);
     }
@@ -668,8 +673,10 @@ export class WorkstreamTurnSource implements TurnSource {
           }
         : null,
       // Ciphertext only: the worker unwraps the vault key it received at hello
-      // and decrypts this for the harness child process alone.
-      credential: credential ?? null,
+      // and decrypts this for the harness child process alone. A subscription
+      // run deliberately carries no API-key credential: the broker token is the
+      // only authority, so an ambient key cannot switch the run to credits.
+      credential: billing.mode === "subscription" ? null : (credential ?? null),
       billing,
       ...(brokerCapability ? { broker: brokerCapability } : {}),
       ...(gitLease ? { git: gitLease } : {}),
