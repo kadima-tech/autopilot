@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { leaseChat } from "@autopilot/contracts/worker-protocol";
 import { composeRunPrompt } from "./prompt";
-import { harnessModel, stageWorktree } from "./shared";
+import { commitWorktreeChanges, harnessModel, maxCommitFiles, stageWorktree } from "./shared";
 import type { AdapterContext } from "./types";
 
 /**
@@ -84,6 +84,51 @@ test("works when .autopilot is not ignored at all", async () => {
   assert.doesNotMatch(staged, /\.autopilot/, "scratch is unstaged, not committed");
 });
 
+
+test("dependency caches inside the worktree stay out of the commit, at any depth", async () => {
+  const dir = repo();
+  for (const cache of [".cargo/registry/src/x", "apps/.cargo/registry/cache/y", "web/node_modules/left-pad"]) {
+    mkdirSync(path.join(dir, cache), { recursive: true });
+    writeFileSync(path.join(dir, cache, "file.rs"), "cached\n");
+  }
+  writeFileSync(path.join(dir, "feature.txt"), "real change\n");
+
+  const committed = await commitWorktreeChanges(dir, "feature");
+  assert.deepEqual(committed?.files, ["feature.txt"]);
+});
+
+test("a run that only touched caches commits nothing instead of failing", async () => {
+  const dir = repo();
+  mkdirSync(path.join(dir, ".cargo", "registry"), { recursive: true });
+  writeFileSync(path.join(dir, ".cargo", "registry", "index"), "cached\n");
+  assert.equal(await commitWorktreeChanges(dir, "nothing"), null);
+});
+
+test("an oversized change is refused, names its largest directories and leaves the index clean", async () => {
+  const dir = repo();
+  const previous = process.env.AUTOPILOT_MAX_COMMIT_FILES;
+  process.env.AUTOPILOT_MAX_COMMIT_FILES = "5";
+  try {
+    mkdirSync(path.join(dir, ".data-screens", "pgdata"), { recursive: true });
+    for (let i = 0; i < 8; i++) writeFileSync(path.join(dir, ".data-screens", "pgdata", `f${i}`), `${i}\n`);
+    writeFileSync(path.join(dir, "feature.txt"), "real change\n");
+    await assert.rejects(commitWorktreeChanges(dir, "too big"), /changed 9 files, more than the 5[\s\S]*\.data-screens\/pgdata\/ \(8\)/);
+    const staged = execFileSync("git", ["diff", "--cached", "--name-only"], { cwd: dir, encoding: "utf8" });
+    assert.equal(staged, "");
+    const head = execFileSync("git", ["log", "--format=%s"], { cwd: dir, encoding: "utf8" });
+    assert.equal(head.trim(), "init");
+  } finally {
+    if (previous === undefined) delete process.env.AUTOPILOT_MAX_COMMIT_FILES;
+    else process.env.AUTOPILOT_MAX_COMMIT_FILES = previous;
+  }
+});
+
+test("the commit size limit defaults to 1000 and ignores nonsense overrides", () => {
+  assert.equal(maxCommitFiles({}), 1000);
+  assert.equal(maxCommitFiles({ AUTOPILOT_MAX_COMMIT_FILES: "50000" }), 50000);
+  assert.equal(maxCommitFiles({ AUTOPILOT_MAX_COMMIT_FILES: "lots" }), 1000);
+  assert.equal(maxCommitFiles({ AUTOPILOT_MAX_COMMIT_FILES: "-3" }), 1000);
+});
 
 test("an imported run model reaches the harness, while bare adapter defaults do not", () => {
   const ctx = (model: string, settings: Record<string, unknown> = {}) =>

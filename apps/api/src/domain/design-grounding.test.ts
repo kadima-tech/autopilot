@@ -470,7 +470,8 @@ test("the design worker objective carries the grounding pack and its usage contr
   assert.match(captured[0]!.objective, /Current design ticket/);
   assert.match(captured[0]!.objective, /api\/attachments\/att_/);
   assert.match(captured[0]!.objective, /grounding pack/i);
-  assert.match(captured[0]!.objective, /newPatternJustification/);
+  assert.match(captured[0]!.objective, /Base the proposal on the current-state grounding pack/);
+  assert.match(captured[0]!.objective, /Do not write grounding or currentState/);
   assert.match(captured[0]!.prompt, /Design the|Brief|grounding/i);
 });
 

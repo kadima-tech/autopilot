@@ -2,6 +2,25 @@
 
 ## Maintenance Log
 
+### 2026-11-15 — Image builds had been failing on `main` since 2026-11-13
+
+- **Symptom:** every `Images` run on `main` after `feea7ae` failed, so nothing was published to Artifact Registry and the cluster could only run the 2026-11-12 images.
+- **Cause:** three worker tests went stale when completions started carrying a `usage` report. One of them caught a real bug: `reportedUsageFromEvent` added only the first cache count it found, so Claude's cache-read tokens were left out of the input total. The Docker smoke test stopped at `queued`, because new runtime keys need approval (#261) and the smoke worker was never approved.
+- **Fix:** both cache counts are now added. The chat-runner tests check `usage` separately from the exact comparison. `deploy/docker/smoke-test.sh` approves `rt_smoke` through `POST /api/runtimes/:id/approve`.
+
+### 2026-11-15 — `pnpm native` gave up while the database was still opening
+
+- **Symptom:** `[api] starting: open database`, then `[dev] the API did not become healthy in time`. The API process was in disk wait at low CPU.
+- **Cause:** after the 2026-11-14 freeze, `pgdata` held about 320 MB of WAL, and the pull had brought in new migrations. Opening took longer than the 45 s `scripts/dev.mjs` waits. Each attempt was killed before it finished, so the next one started over.
+- **Fix:** opened the database once without a time limit (a small `openDb()` script with `AUTOPILOT_DB_LOG=1`). It finished, and later opens took about 12 s.
+
+### 2026-11-14 — An agent committed a package cache; the API stopped answering
+
+- **Symptom:** the native app kept showing "reconnecting" and `/api/health` timed out, while the API process sat at 40–60% CPU. A CPU profile (enable the inspector with `kill -USR1 <api pid>`, then `Profiler.start` over `ws://127.0.0.1:9229`) showed the time in PGlite decoding rows and in `refreshWorkstream` → `project()`.
+- **Cause:** workstream `ws_5e1e657a31` (#263, `dsh / deepseek-flash`) pointed Cargo's cache and a Postgres data directory inside its worktree (`.cargo/registry`, `apps/.cargo/registry`, `.data-screens/pgdata`). The platform commit (`git add -A`) committed all of it: 45,147 files, +11M lines. The worker then emitted one `file.changed` event per file, about 27k. Each event re-projects the workstream's full event log, so the cost grew quadratically.
+- **Repair:** rewrote the two local, unpushed agent commits with `git filter-branch --index-filter 'git rm -r --cached --ignore-unmatch -q .cargo apps/.cargo .data-screens'` in the workstream's worktree. The branch went from 45,147 files to 53. The pre-rewrite head is kept as `backup/gh-263-before-cleanup` in the mirror `.data/repos/repo_4f2bc87220.git`. The 27k `file.changed` events stay in the log, so that workstream's file and line counts stay inflated.
+- **Prevention:** `stageWorktree` now leaves package caches (`.cargo/registry`, `.cargo/git`, `node_modules`, `.pnpm-store`, `.npm/_cacache`) out of the stage at any depth. `commitWorktreeChanges` refuses a non-merge commit of more than 1,000 files (`AUTOPILOT_MAX_COMMIT_FILES`), naming the largest directories. `.gitignore` covers `.cargo/` and `.data-*/`.
+
 ### 2026-11-12 — Runtimes on another machine take work over git
 
 - Removed the "workers must share the control plane's disk" limitation. A runtime that cannot read `DATA_DIR/install-id` now takes leases in `git` mode: it clones from `/api/git/<repoId>.git` (served by `git http-backend`, authorised by a lease token) and pushes to `refs/autopilot/runs/<runId>`; the API fast-forwards the branch on `complete`. Modes and the security model are in `docs/deployment.md`.
@@ -89,5 +108,6 @@
 - **Diagnose:** open a *copy* of `.data/pgdata` with PGlite `{ debug: 1 }` to see the real Postgres message instead of the WASM abort. Check `autopilot.lock` and `ps` for a second API process.
 - **Fix:** if a process was doubled up, stop everything and start once. If it is a broken checkpoint, back up `pgdata`, then run `pg_resetwal -f` (native tools matching `PG_VERSION`), dedupe primary keys, clear `pgdata/postgresql.conf`, and run `db:maintenance`. See the first entry above.
 - **Prevent:** stop the API with SIGTERM and let it close the database. Never run `AUTOPILOT_DB_RECOVERY=1` against the live database, because its settings persist in `postgresql.conf`.
+- **Variant, a slow open rather than an abort:** after an unclean stop, `open database` can outlast the launcher's 45 s health wait, and every retry is killed before recovery finishes. Open it once with no time limit (`openDb()` in a script, `AUTOPILOT_DB_LOG=1`), then start normally. Seen 2026-11-15.
 
 Other candidates to watch: harness CLI upgrades in the worker image, token rotation, and bumping `gpui` (re-check the pinned helper crates and `docs/architecture/03-native-surfaces.md`).

@@ -36,6 +36,13 @@ function lease(overrides: Partial<Lease> & { workspacePath: string }): Lease {
 }
 
 /** Runs one lease with a fake adapter and records what was sent and what the adapter saw. */
+// Every completion reports usage; its duration varies, so it is checked here and left out of the exact comparison.
+function withoutUsage(complete: Record<string, unknown>) {
+  const { usage, ...rest } = complete as { usage?: { durationMs?: unknown } };
+  assert.equal(typeof usage?.durationMs, "number", "a completion reports the run's duration");
+  return rest;
+}
+
 async function runWith(
   msg: Lease,
   adapter: (ctx: AdapterContext) => Promise<AdapterResult>,
@@ -84,7 +91,7 @@ test("a scratch lease gets its directory, its context file and a prompt from its
   assert.equal(seen.prompt.combined.startsWith(PLANNING_RULES), true);
   assert.match(seen.prompt.task, /autopilot planning plan/);
   assert.deepEqual(seen.toolGrants?.map((grant) => grant.id), ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config"]);
-  assert.deepEqual(complete, { type: "complete", surface: "planning", runId: "run_1", leaseId: "lease_1", epoch: 3, status: "completed", summary: "Planned" });
+  assert.deepEqual(withoutUsage(complete), { type: "complete", surface: "planning", runId: "run_1", leaseId: "lease_1", epoch: 3, status: "completed", summary: "Planned" });
 });
 
 test("a git-worktree lease runs in place, with no context file and the engineering prompt", async (t) => {
@@ -134,7 +141,7 @@ test("a lease from a v1 control plane is run from its purpose and answered with 
   assert.equal(seen.prompt.system, DESIGN_RULES);
   assert.equal(seen.task.objective, `Read ${path.join(workspacePath, "design-context.txt")} for the stage brief, output contract, prior artifacts and feedback. Produce this stage in design-artifact.json.`);
   assert.deepEqual(sent[0], { type: "design.event", runId: "run_1", leaseId: "lease_1", epoch: 3, event: { type: "run.progress", payload: { message: "Drafting" } } });
-  assert.deepEqual(complete, {
+  assert.deepEqual(withoutUsage(complete), {
     type: "design.complete",
     runId: "run_1",
     leaseId: "lease_1",

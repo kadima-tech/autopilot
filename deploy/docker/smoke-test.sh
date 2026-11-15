@@ -58,6 +58,10 @@ for _ in $(seq 1 40); do
   sleep 3
 done
 docker logs "$RUN-api" 2>&1 | grep -q "runtime rt_smoke shares this data directory" || fail "worker never enrolled"
+# A new runtime key gets no leases until the operator approves it (in the
+# native app's Settings; here through the same endpoint).
+api -X POST http://127.0.0.1:3001/api/runtimes/rt_smoke/approve -d '{}' | grep -q '"ok":true' \
+  || fail "approving the runtime was rejected"
 for bin in claude codex opencode; do
   docker exec "$RUN-worker" sh -c "command -v $bin" >/dev/null || fail "$bin is missing from the worker image"
 done
