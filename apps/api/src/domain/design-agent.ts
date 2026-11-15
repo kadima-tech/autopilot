@@ -106,6 +106,7 @@ export class DesignAgentService {
           turnId: job.id,
           leaseId,
           adapter: job.harness,
+          profileId,
           profileSettings: profile?.settings,
           projectConfiguration,
         });

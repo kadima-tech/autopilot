@@ -7,6 +7,7 @@ export * from "./vault-settings";
 export * from "./computers";
 export * from "./harnesses";
 export * from "./harness-settings";
+export * from "./accounts";
 export * from "./pr-skill";
 export * from "./environments";
 import {

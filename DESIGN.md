@@ -249,3 +249,23 @@ The Claude credential dialog adds "Open Terminal: claude setup-token" with a hin
 - **Toggle:** "This project · {name}" and "All projects (defaults)", with the active one primary.
 - **Defaults scope:** the same controls edit the defaults every project inherits, with the hint "Every project uses these unless it overrides a setting." The per-project Jev routing panel is hidden here.
 - **Project scope:** the row shows either a `--faint` "Inherits every setting from the defaults." or a `--dim` "Overridden here:" followed by a **Tag** per overridden setting ("Default harness", "Accounts", "How runs pay", …), each with a "Reset" button that puts that setting back to the default. A project saves only the settings that differ from the defaults.
+
+**Accounts.** Settings has an **Accounts** panel: a section head with the hint "Every approved computer can use these. Add as many per harness as you like." and a primary **Add account**, then any broker banners (unavailable, seal the vault key). Each account is one `--panel-2` row (7px radius, `--line-soft` border):
+- a **StatusDot**: Live when ready, Warning when it needs a reconnect or has no credential;
+- the semibold account name;
+- **Tag**s for the harness, how it pays ("Subscription", "API credits", "This computer's login"), the method and the plan;
+- on the right, for subscriptions: "Sign in again" (primary, only when it needs a reconnect), "Record live billing test" while unproven, and "Revoke" (danger);
+- a `--dim` line explaining what needs attention.
+
+**Add account** is a Dialog with the **Harness** and **Account type** selects. The method's label is followed by "· subscription" or "· API credits", and its description is the hint. Then an optional Name, a primary "Sign in with {vendor}" when the method declares a sign-in (with a hint that the sign-in is separate from this computer's own login), the paste field labelled by the method (plus "Vendor account id" for a subscription), and the footer: Cancel and "Add with pasted value".
+
+**Preferences window.** Settings is its own window, not a view in the main window:
+- **Opening it:** the app menu's "Settings…" (⌘,) or File → Preferences…. One window is reused, so opening it again brings it forward. It is 980×720 (minimum 760×520) with the transparent titlebar and the traffic lights inset 14px.
+- **Sidebar:** a 190px left column with a `--line-soft` right border lists the sections: Accounts, Computers, Harness defaults, Security, Activity. Rows are 6px-radius, `--dim` text, and `--panel-2` with `--text` when selected or hovered. A count **Tag** shows how many attention items belong to a section.
+- **Content:** the section title and its one-sentence summary as the header, with Refresh. Then a **Needs your attention** panel whenever something waits: a Warning **StatusDot**, the sentence ("Mac Studio is waiting for approval.") and "Open {section}". Then the section itself.
+- **Sections:**
+  - Harness defaults hosts the same harness editor as a project's Harnesses tab, in defaults mode.
+  - Security is the advanced area: the credential vault and the per-profile credentials.
+  - Activity is the audit log.
+
+The main window's views toggle no longer has Settings.

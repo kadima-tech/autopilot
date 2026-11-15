@@ -2091,6 +2091,8 @@ export const MIGRATIONS: string[] = [
   `alter table leases add column if not exists broker_generation integer`,
   `create index if not exists leases_broker_token_idx on leases (broker_token) where broker_token is not null`,
   `create index if not exists broker_accounts_status_idx on broker_accounts (status, harness_id)`,
+  // An account is a profile: a subscription lineage belongs to the profile it was added as.
+  `alter table broker_accounts add column if not exists profile_id text`,
   // A harness declares its broker method in its module; the table no longer lists them.
   `alter table broker_accounts drop constraint if exists broker_accounts_harness_id_check`,
   // Design, planning and breakout turns draw on subscription accounts too; the

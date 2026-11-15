@@ -6,12 +6,12 @@ use autopilot_shared::surface::Screen;
 use std::collections::BTreeMap;
 
 /// The views toggle, in the former workbench's order and wording.
-pub const VIEWS: [(&str, Screen); 5] = [
+/// Settings is not a view: it opens the Preferences window (⌘,).
+pub const VIEWS: [(&str, Screen); 4] = [
     ("Engineering", Screen::Engineering),
     ("Design", Screen::Design),
     ("Planning", Screen::Planning),
     ("Projects", Screen::Projects),
-    ("Settings", Screen::Settings),
 ];
 
 /// The sidebar sections beyond the status groups.
@@ -93,7 +93,7 @@ mod tests {
         let labels: Vec<_> = VIEWS.iter().map(|(label, _)| *label).collect();
         assert_eq!(
             labels,
-            ["Engineering", "Design", "Planning", "Projects", "Settings"]
+            ["Engineering", "Design", "Planning", "Projects"]
         );
     }
 

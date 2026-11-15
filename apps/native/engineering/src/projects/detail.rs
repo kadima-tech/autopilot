@@ -233,7 +233,7 @@ impl ProjectsScreen {
                     ),
             );
 
-        let harness_count = self.harness_assigned(project);
+        let harness_count = self.harness_assigned(project, cx);
         let labels: Vec<String> = DetailTab::ALL
             .iter()
             .map(|tab| {

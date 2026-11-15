@@ -13,6 +13,7 @@ mod detail;
 mod environments;
 mod dialog;
 mod harnesses;
+pub(crate) mod harness_editor;
 mod import;
 mod integrations;
 pub(crate) mod new_task;
@@ -25,7 +26,6 @@ use crate::screen::{self, ScreenEvent};
 use autopilot_shared::api::{ApiClient, Harness, Project, Provider, Workstream};
 use autopilot_shared::design::ProjectTask;
 use autopilot_shared::environments::EnvironmentLedger;
-use autopilot_shared::projects::harness::HarnessDraft;
 use autopilot_shared::projects::{DetailTab, Stage};
 use autopilot_shared::stream::StreamMessage;
 use autopilot_ui::theme::{color, text, theme};
@@ -67,20 +67,6 @@ impl WriteStatus {
     }
 }
 
-/// The harness tab's edit of one project's assignment, or of the defaults
-/// every project inherits.
-#[derive(Default)]
-struct HarnessEdit {
-    project_id: String,
-    draft: Option<HarnessDraft>,
-    status: WriteStatus,
-    /// The tab edits the global defaults instead of this project.
-    global: bool,
-    /// The global harness defaults, once read.
-    defaults: Option<serde_json::Map<String, serde_json::Value>>,
-    defaults_error: Option<String>,
-}
-
 pub struct ProjectsScreen {
     client: ApiClient,
     /// The sidebar's "Project managers" group is expanded.
@@ -102,7 +88,9 @@ pub struct ProjectsScreen {
     stage: Option<Stage>,
     open: Option<String>,
     tab: DetailTab,
-    harness: HarnessEdit,
+    /// The open project's harness editor, by project id.
+    harness_editor: Option<(String, Entity<harness_editor::HarnessEditor>)>,
+    _harness_events: Option<Subscription>,
     /// The project's Jev key is write-only; the field starts blank.
     routing_key: Entity<TextInput>,
     routing_status: WriteStatus,
@@ -151,7 +139,8 @@ impl ProjectsScreen {
             stage: None,
             open,
             tab: tab.unwrap_or_default(),
-            harness: HarnessEdit::default(),
+            harness_editor: None,
+            _harness_events: None,
             routing_key,
             routing_status: WriteStatus::default(),
             reorder: WriteStatus::default(),

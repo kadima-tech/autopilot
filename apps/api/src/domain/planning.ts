@@ -803,7 +803,7 @@ export class PlanningService {
         await pinLeaseTools(this.db, String(t.id), resolvedTools);
         // Same billing rule as a workstream run; a subscription turn carries a
         // mint capability and no key.
-        const billed=await billChatTurn(this.db,{turnId:String(t.id),leaseId,adapter:t.adapter,profileSettings:profile?.settings,projectConfiguration});
+        const billed=await billChatTurn(this.db,{turnId:String(t.id),leaseId,adapter:t.adapter,profileId,profileSettings:profile?.settings,projectConfiguration});
         if(!billed.ok){await this.finish(t.id,"failed","",billed.error);continue;}
         return {type:"lease",purpose:breakout?"breakout":"planning",chat:leaseChat(breakout?"breakout":"planning",{tools,toolGrants:resolvedTools.grants}),runId:t.id,workstreamId:c.id,leaseId,epoch:claimed.epoch,adapter:t.adapter,model:t.model,profile,credential:billed.billing.mode==="subscription"?null:delivered.credential,
           billing:billed.billing,...(billed.broker?{broker:billed.broker}:{}),resumeSessionId:null,

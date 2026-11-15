@@ -269,6 +269,26 @@ impl EngineeringView {
     }
 
     /// Show a native screen in this window, creating it the first time.
+    /// The Settings entity, created once and kept in step by `sync_screens`.
+    fn settings_entity(&mut self, cx: &mut Context<Self>) -> Entity<crate::settings::SettingsScreen> {
+        if let Some(entity) = &self.settings_screen {
+            return entity.clone();
+        }
+        let client = self.client.clone();
+        let runtimes = self.runtimes.clone();
+        let harnesses = self.harnesses.clone();
+        let entity = cx.new(|cx| crate::settings::SettingsScreen::new(client, runtimes, harnesses, cx));
+        self._screens.push(cx.subscribe(&entity, Self::on_screen_event));
+        self.settings_screen = Some(entity.clone());
+        entity
+    }
+
+    /// Open the Preferences window (or bring it forward).
+    pub fn open_preferences(&mut self, cx: &mut Context<Self>) {
+        let screen = self.settings_entity(cx);
+        self.preferences = crate::preferences::open(self.preferences.take(), screen, cx);
+    }
+
     pub(super) fn show_screen(&mut self, screen: Screen, cx: &mut Context<Self>) {
         match screen {
             Screen::Planning if self.planning.is_none() => {
@@ -303,16 +323,10 @@ impl EngineeringView {
                     .push(cx.subscribe(&entity, Self::on_screen_event));
                 self.portfolio = Some(entity);
             }
-            Screen::Settings if self.settings_screen.is_none() => {
-                let client = self.client.clone();
-                let runtimes = self.runtimes.clone();
-                let harnesses = self.harnesses.clone();
-                let entity = cx.new(|cx| {
-                    crate::settings::SettingsScreen::new(client, runtimes, harnesses, cx)
-                });
-                self._screens
-                    .push(cx.subscribe(&entity, Self::on_screen_event));
-                self.settings_screen = Some(entity);
+            Screen::Settings => {
+                // Settings lives in its own window; the main window stays put.
+                self.open_preferences(cx);
+                return;
             }
             _ => {}
         }

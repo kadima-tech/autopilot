@@ -166,6 +166,8 @@ export function reconnectReasonLabel(code: string | null | undefined): string {
 /** Metadata Settings shows. Never a refresh token, access token or ciphertext. */
 export interface BrokerAccountView {
   id: string;
+  /** The profile this account was added as; null for an account from before accounts were profiles. */
+  profileId: string | null;
   harnessId: SubscriptionHarnessId;
   harnessName: string;
   displayName: string;

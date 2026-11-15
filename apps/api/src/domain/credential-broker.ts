@@ -22,6 +22,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
+  harnessCredentialMethods,
   ACCESS_TOKEN_SAFETY_MARGIN_MS,
   billingModeLabel,
   brokerErrorMessage,
@@ -150,6 +151,7 @@ function mapAccount(row: Row): BrokerAccountView {
   const reason = typeof row.status_reason === "string" ? row.status_reason : null;
   return {
     id: String(row.id),
+    profileId: typeof row.profile_id === "string" && row.profile_id ? row.profile_id : null,
     harnessId,
     harnessName: subscriptionHarnessName(harnessId),
     displayName:
@@ -226,6 +228,8 @@ export interface SaveBrokerAccountInput {
   displayName?: unknown;
   accountId: unknown;
   planType?: unknown;
+  /** The profile this account is added as (Add account creates it first). */
+  profileId?: unknown;
   ciphertext: unknown;
   tokenEndpoint?: unknown;
   clientId?: unknown;
@@ -276,16 +280,24 @@ export async function saveBrokerAccount(
   const endpoint = text(input.tokenEndpoint, 500) || defaults.tokenEndpoint;
   const clientId = text(input.clientId, 200) || defaults.clientId;
   const scope = text(input.oauthScope, 300) || defaults.scope;
+  const profileId = text(input.profileId, 120) || null;
+  if (profileId) {
+    const profile = await db.one<Row>(`select harness_id from harness_profiles where id = $1`, [profileId]);
+    if (!profile || String(profile.harness_id) !== harnessId) {
+      return { ok: false, code: "account_missing", error: "The account's profile does not exist for this harness" };
+    }
+  }
 
   await db.tx(async (inner) => {
     await inner.rows(
       `insert into broker_accounts
          (id, harness_id, display_name, account_id, plan_type, vault_id, ciphertext,
           token_endpoint, client_id, oauth_scope, status, status_reason,
-          access_ciphertext, access_expires_at, generation, revoked_at)
+          access_ciphertext, access_expires_at, generation, revoked_at, profile_id)
        values ($1,$2,$3,$4,$5,$6,$7::jsonb,
-               $8,$9,$10,'active',null,null,null,1,null)
+               $8,$9,$10,'active',null,null,null,1,null,$11)
        on conflict (harness_id, account_id) do update set
+         profile_id = coalesce(excluded.profile_id, broker_accounts.profile_id),
          display_name = excluded.display_name,
          plan_type = excluded.plan_type,
          ciphertext = excluded.ciphertext,
@@ -310,6 +322,7 @@ export async function saveBrokerAccount(
         endpoint,
         clientId,
         scope,
+        profileId,
       ],
     );
     // The old lineage is gone; a stale lease must not refresh behind the new
@@ -467,6 +480,8 @@ export async function openBrokerVaultKey(
 
 export interface BillingResolutionInput {
   adapter: string;
+  /** The profile (account) the run uses; its own billing comes first. */
+  profileId?: string | null;
   profileSettings?: unknown;
   projectConfiguration?: unknown;
 }
@@ -491,7 +506,17 @@ export async function resolveBilling(
   db: Db,
   input: BillingResolutionInput,
 ): Promise<BrokerResult<ResolvedBilling>> {
-  const fromProfile = profileBillingMode(input.profileSettings);
+  const linked = input.profileId
+    ? await db.one<Row>(
+        `select * from broker_accounts where profile_id = $1 and status <> 'revoked' order by created_at limit 1`,
+        [input.profileId],
+      )
+    : null;
+  // An account says how it pays: a subscription sign-in bills the
+  // subscription, an API key bills credits, whatever the default says.
+  const fromProfile =
+    profileBillingMode(input.profileSettings) ??
+    (linked ? "subscription" : await accountKeyBilling(db, input.profileId));
   const fromProject = projectBillingMode(input.projectConfiguration);
   const mode: BillingMode = fromProfile ?? fromProject ?? "credits";
   const source: BillingSource = fromProfile ? "profile" : fromProject ? "project" : "default";
@@ -523,10 +548,15 @@ export async function resolveBilling(
       error: `Subscription usage through the broker is only available for Codex and Grok; ${input.adapter} uses its own sign-in.`,
     };
   }
-  const account = await db.one<Row>(
-    `select * from broker_accounts where harness_id = $1 and status <> 'revoked' order by created_at limit 1`,
-    [input.adapter],
-  );
+  // The run's own account first; otherwise an account not added as a profile
+  // (connected before accounts were profiles), then any account of the harness.
+  const account =
+    linked ??
+    (await db.one<Row>(
+      `select * from broker_accounts where harness_id = $1 and status <> 'revoked'
+        order by (profile_id is null) desc, created_at limit 1`,
+      [input.adapter],
+    ));
   if (!account) {
     return {
       ok: false,
@@ -580,6 +610,16 @@ export async function issueBrokerCapability(
   };
 }
 
+/** `credits` when the profile holds an API key (a credits method), else null. */
+async function accountKeyBilling(db: Db, profileId: string | null | undefined): Promise<BillingMode | null> {
+  if (!profileId) return null;
+  const rows = await db.rows<Row>(`select kind from harness_credentials where profile_id = $1`, [profileId]);
+  const methods = harnessCredentialMethods();
+  return rows.some((row) => methods.find((method) => method.kind === row.kind)?.billing === "credits")
+    ? "credits"
+    : null;
+}
+
 /**
  * Billing and the mint capability for a claimed chat turn (design, planning,
  * breakout), by the same rule as a workstream run: the profile's setting beats
@@ -592,12 +632,14 @@ export async function billChatTurn(
     turnId: string;
     leaseId: string;
     adapter: string;
+    profileId?: string | null;
     profileSettings?: unknown;
     projectConfiguration?: unknown;
   },
 ): Promise<BrokerResult<{ billing: LeaseBilling; broker: LeaseBrokerCapability | null }>> {
   const resolved = await resolveBilling(db, {
     adapter: input.adapter,
+    profileId: input.profileId,
     profileSettings: input.profileSettings,
     projectConfiguration: input.projectConfiguration,
   });
