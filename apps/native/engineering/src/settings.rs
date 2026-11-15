@@ -14,10 +14,9 @@
 //! approval, revocation and rotation lands in the audit list below.
 
 use crate::screen::{self, header, section_head, ScreenEvent};
-use autopilot_shared::api::{command_outcome, ApiClient, ApiError, ApiResult, Harness, Runtime};
+use autopilot_shared::api::{command_outcome, AccountView, ApiClient, ApiError, ApiResult, Harness, Runtime};
 use autopilot_shared::broker::{
-    account_status_label, broker_summary, broker_unavailable_banner, harness_billing_label,
-    reconnect_banner, vault_seal_banner, BrokerAccountView, BrokerSettingsView,
+    broker_unavailable_banner, vault_seal_banner, BrokerAccountView, BrokerSettingsView,
 };
 use autopilot_shared::client_identity;
 use autopilot_shared::harness_credentials::{
@@ -38,7 +37,7 @@ use autopilot_shared::runtime_identity::RuntimeApprovalState;
 use autopilot_shared::vault_store::{self, VaultState};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{
-    hint_text, mono, Banner, Button, Dialog, DotTone, EmptyNote, Field, Panel, StatusDot, Tag,
+    hint_text, mono, Banner, Button, Dialog, DotTone, EmptyNote, Field, Panel, Select, StatusDot, Tag,
     TextInput,
 };
 use gpui::{
@@ -104,6 +103,13 @@ pub struct SettingsScreen {
     /// The browser sign-in is open; the dialog says so instead of "Saving…".
     broker_signing_in: bool,
     broker_form: Option<BrokerForm>,
+    /// Every account across harnesses.
+    accounts: Vec<AccountView>,
+    /// The Add account dialog: the harness and method chosen so far.
+    add_account: Option<AddAccountForm>,
+    add_account_busy: bool,
+    add_account_signing_in: bool,
+    add_account_error: Option<String>,
     broker_name_input: Entity<TextInput>,
     broker_account_input: Entity<TextInput>,
     broker_plan_input: Entity<TextInput>,
@@ -117,6 +123,13 @@ pub struct SettingsScreen {
 struct RevokeTarget {
     name: String,
     keys: Vec<VaultDeviceView>,
+}
+
+/// Add account: which harness, and which of its declared methods.
+#[derive(Clone)]
+struct AddAccountForm {
+    harness_id: String,
+    method_id: String,
 }
 
 /// The harness an account dialog is for, and the account being reconnected.
@@ -191,6 +204,11 @@ impl SettingsScreen {
             broker_busy: false,
             broker_signing_in: false,
             broker_form: None,
+            accounts: Vec::new(),
+            add_account: None,
+            add_account_busy: false,
+            add_account_signing_in: false,
+            add_account_error: None,
             broker_name_input,
             broker_account_input,
             broker_plan_input,
@@ -282,12 +300,14 @@ impl SettingsScreen {
                 }
                 let settings = client.vault_settings()?;
                 let broker = client.broker_settings();
-                Ok((settings, local, warning, broker, this_device_id))
+                let accounts = client.accounts().unwrap_or_default();
+                Ok((settings, local, warning, broker, this_device_id, accounts))
             },
             |this, result, cx| {
                 this.vault_loading = false;
                 match result {
-                    Ok((settings, local, warning, broker, this_device_id)) => {
+                    Ok((settings, local, warning, broker, this_device_id, accounts)) => {
+                        this.accounts = accounts;
                         if this_device_id.is_some() {
                             this.this_device_id = this_device_id;
                         }
@@ -979,6 +999,7 @@ impl SettingsScreen {
                     &display_name,
                     &account_id,
                     plan.as_deref(),
+                    None,
                     &plaintext,
                 );
                 plaintext.zeroize();
@@ -1035,6 +1056,7 @@ impl SettingsScreen {
                     &display_name,
                     &login.account_id,
                     login.plan.as_deref(),
+                    None,
                     &login.secret,
                 )
             },
@@ -1122,68 +1144,69 @@ impl SettingsScreen {
         cx.notify();
     }
 
-    fn broker_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Every account across harnesses, and Add account.
+    fn accounts_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
-        let Some(broker) = self.broker.clone() else {
-            return Panel::new()
-                .surface(autopilot_ui::Surface::Raised)
-                .p(px(14.))
-                .gap(px(10.))
-                .child(section_head(
-                    "Subscription accounts".to_owned(),
-                    Some("One central broker owns the only refresh lineage."),
-                ))
-                .child(EmptyNote::new(
-                    "The control plane did not report broker settings yet. Refresh to try again.",
-                ))
-                .into_any_element();
-        };
         let mut panel = Panel::new()
             .surface(autopilot_ui::Surface::Raised)
             .p(px(14.))
             .gap(px(10.))
-            .child(section_head(
-                "Subscription accounts".to_owned(),
-                Some("One central broker owns the only refresh lineage; workers only receive short-lived tokens."),
-            ))
-            .child(hint_text(broker_summary(&broker)));
-        if let Some(banner) = broker_unavailable_banner(&broker) {
-            panel = panel.child(Banner::error(banner));
-        }
-        if let Some(banner) = vault_seal_banner(&broker) {
-            let pending = self.broker_busy;
-            panel = panel.child(
+            .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(Banner::warning(banner))
+                    .items_center()
+                    .gap(px(8.))
+                    .child(section_head(
+                        "Accounts".to_owned(),
+                        Some("Every approved computer can use these. Add as many per harness as you like."),
+                    ))
+                    .child(div().flex_1())
                     .child(
-                        Button::new("broker-seal-vault", "Seal vault key to broker")
+                        Button::new("account-add", "Add account")
                             .primary()
-                            .pending(pending)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.seal_broker_vault_key(cx);
-                            })),
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.open_add_account(window, cx))),
                     ),
             );
+        if let Some(broker) = self.broker.as_ref() {
+            if let Some(banner) = broker_unavailable_banner(broker) {
+                panel = panel.child(Banner::error(banner));
+            }
+            if let Some(banner) = vault_seal_banner(broker) {
+                panel = panel.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(Banner::warning(banner))
+                        .child(
+                            Button::new("broker-seal-vault", "Seal vault key to broker")
+                                .primary()
+                                .pending(self.broker_busy)
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.seal_broker_vault_key(cx))),
+                        ),
+                );
+            }
         }
         if let Some(error) = self.broker_error.clone() {
             panel = panel.child(Banner::error(error));
         }
-        for harness in broker.harnesses.iter() {
-            let account = harness.account.clone();
-            let label = harness_billing_label(harness);
-            let harness_id = harness.harness_id.clone();
-            let name = if harness.harness_name.is_empty() {
-                harness_id.clone()
-            } else {
-                harness.harness_name.clone()
+        if self.accounts.is_empty() {
+            return panel
+                .child(EmptyNote::new("No accounts yet. Add one to run harnesses on your subscriptions or API keys."))
+                .into_any_element();
+        }
+        for account in &self.accounts {
+            let billing = match (account.billing.as_deref(), account.kind.as_str()) {
+                (Some("subscription"), _) => "Subscription",
+                (Some("credits"), _) => "API credits",
+                (_, "local") => "This computer's login",
+                _ => "No credential",
             };
-            let busy = self.broker_busy;
-            let reconnect = account.clone();
-            let harness_id_connect = harness_id.clone();
-            let harness_id_reconnect = harness_id.clone();
+            let tone = match account.status.as_str() {
+                "ready" => DotTone::Live,
+                "needs_reconnect" | "no_credential" => DotTone::Warning,
+                _ => DotTone::Idle,
+            };
             let mut row = div()
                 .flex()
                 .flex_col()
@@ -1199,96 +1222,359 @@ impl SettingsScreen {
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(name.clone()))
-                        .child(Tag::new(label.clone()))
+                        .child(StatusDot::new(tone))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(account.name.clone()))
+                        .child(Tag::new(account.harness_name.clone()))
+                        .child(Tag::new(billing))
+                        .when_some(account.method_label.clone(), |el, label| el.child(Tag::new(label)))
+                        .when_some(account.plan.clone(), |el, plan| el.child(Tag::new(plan)))
                         .child(div().flex_1())
-                        .child(
-                            Button::new(
-                                SharedString::from(format!("broker-connect-{harness_id}")),
-                                if account.is_some() { "Replace account" } else { "Connect account" },
-                            )
-                            .primary()
-                            .disabled(busy || !broker.available)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                this.open_broker_form(&harness_id_connect, None, window, cx);
-                            })),
-                        ),
+                        .children(self.account_actions(account, cx)),
                 );
-            if let Some(account) = account.as_ref() {
-                row = row
-                    .child(
-                        div()
-                            .text_size(text::small())
-                            .text_color(color(base.dim))
-                            .child(format!(
-                                "{} · {} · {}",
-                                account.title(),
-                                account_status_label(&account.status),
-                                account.billing_label,
-                            )),
-                    );
-                if let Some(banner) = reconnect_banner(account) {
-                    row = row.child(Banner::warning(banner));
-                }
-                let id = account.id.clone();
-                let mut actions = div().flex().items_center().gap(px(8.));
-                if account.needs_reconnect() {
-                    let id_for_reconnect = id.clone();
-                    let account_for_reconnect = reconnect.clone();
-                    actions = actions.child(
-                        Button::new(
-                            SharedString::from(format!("broker-reconnect-{id}")),
-                            "Sign in again",
-                        )
-                        .primary()
-                        .disabled(busy)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            this.open_broker_form(
-                                &harness_id_reconnect,
-                                account_for_reconnect.as_ref(),
-                                window,
-                                cx,
-                            );
-                            let _ = id_for_reconnect;
-                        })),
-                    );
-                }
-                if !account.evidence_recorded() && account.status == "active" {
-                    let id_for_evidence = id.clone();
-                    actions = actions.child(
-                        Button::new(
-                            SharedString::from(format!("broker-evidence-{id}")),
-                            "Record live billing test",
-                        )
-                        .disabled(busy)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.record_broker_billing_evidence(id_for_evidence.clone(), cx);
-                        })),
-                    );
-                }
-                let id_for_revoke = id.clone();
-                actions = actions.child(
-                    Button::new(SharedString::from(format!("broker-revoke-{id}")), "Revoke")
-                        .danger()
-                        .disabled(busy || account.revoked())
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.revoke_broker(id_for_revoke.clone(), cx);
-                        })),
-                );
-                row = row.child(actions);
-            } else {
-                row = row.child(
-                    div()
-                        .text_size(text::small())
-                        .text_color(color(base.dim))
-                        .child(format!(
-                            "No subscription account. {label} applies; runs use API credits unless you connect one."
-                        )),
-                );
+            if let Some(detail) = account.detail.clone() {
+                row = row.child(div().text_size(text::small()).text_color(color(base.dim)).child(detail));
             }
             panel = panel.child(row);
         }
         panel.into_any_element()
+    }
+
+    /// Harnesses that declare at least one way to add an account.
+    fn account_harnesses(&self) -> Vec<&Harness> {
+        self.harnesses
+            .iter()
+            .filter(|harness| harness.definition.as_ref().is_some_and(|definition| !definition.credentials.is_empty()))
+            .collect()
+    }
+
+    fn add_account_method(&self) -> Option<(Harness, autopilot_shared::harness::definition::CredentialMethod)> {
+        let form = self.add_account.as_ref()?;
+        let harness = self.harness_by_id(&form.harness_id)?.clone();
+        let method = harness
+            .definition
+            .as_ref()?
+            .credentials
+            .iter()
+            .find(|method| method.id == form.method_id)?
+            .clone();
+        Some((harness, method))
+    }
+
+    fn open_add_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(harness) = self.account_harnesses().first().map(|harness| (*harness).clone()) else {
+            self.broker_error = Some("No harness that accepts accounts is installed on an online computer yet.".to_owned());
+            cx.notify();
+            return;
+        };
+        let method_id = harness
+            .definition
+            .as_ref()
+            .and_then(|definition| definition.credentials.first())
+            .map(|method| method.id.clone())
+            .unwrap_or_default();
+        self.add_account = Some(AddAccountForm { harness_id: harness.id.clone(), method_id });
+        self.add_account_error = None;
+        for input in [&self.broker_name_input, &self.broker_account_input, &self.broker_token_input] {
+            input.update(cx, |input, cx| input.clear(cx));
+        }
+        window.focus(&self.broker_name_input.focus_handle(cx));
+        cx.notify();
+    }
+
+    fn close_add_account(&mut self, cx: &mut Context<Self>) {
+        if self.add_account_busy {
+            return;
+        }
+        self.add_account = None;
+        self.add_account_error = None;
+        self.broker_token_input.update(cx, |input, cx| input.clear(cx));
+        cx.notify();
+    }
+
+    fn choose_account_harness(&mut self, harness_id: String, cx: &mut Context<Self>) {
+        let method_id = self
+            .harness_by_id(&harness_id)
+            .and_then(|harness| harness.definition.as_ref())
+            .and_then(|definition| definition.credentials.first())
+            .map(|method| method.id.clone())
+            .unwrap_or_default();
+        self.add_account = Some(AddAccountForm { harness_id, method_id });
+        self.add_account_error = None;
+        cx.notify();
+    }
+
+    fn choose_account_method(&mut self, method_id: String, cx: &mut Context<Self>) {
+        if let Some(form) = self.add_account.as_mut() {
+            form.method_id = method_id;
+        }
+        self.add_account_error = None;
+        cx.notify();
+    }
+
+    /// Create the account: run the method's sign-in (or take the pasted
+    /// value), create its profile, and store the credential through the same
+    /// vault or broker path as everywhere else. A failure removes the profile.
+    fn submit_add_account(&mut self, sign_in: bool, cx: &mut Context<Self>) {
+        if self.add_account_busy {
+            return;
+        }
+        let Some((harness, method)) = self.add_account_method() else {
+            return;
+        };
+        let broker = method.storage == "broker";
+        if self.awaiting_restore || (self.vault.is_some() && self.local_vault.is_none()) {
+            self.add_account_error =
+                Some("This device does not hold the vault key. Restore it with your recovery key first.".to_owned());
+            cx.notify();
+            return;
+        }
+        let broker_state = self.local_vault.clone();
+        if broker && broker_state.is_none() {
+            self.add_account_error = Some(
+                "Set up the credential vault first (Credential vault → Set up vault); subscriptions are stored in it."
+                    .to_owned(),
+            );
+            cx.notify();
+            return;
+        }
+        let typed_name = self.broker_name_input.read(cx).text().trim().to_owned();
+        let typed_account = self.broker_account_input.read(cx).text().trim().to_owned();
+        let mut typed_secret = self.broker_token_input.read(cx).text().trim().to_owned();
+        if !sign_in {
+            let problem = if typed_secret.is_empty() {
+                Some("Paste the value first, or sign in.".to_owned())
+            } else if broker && typed_account.is_empty() {
+                Some("Enter the vendor account id.".to_owned())
+            } else if !broker {
+                refresh_token_refusal(&typed_secret).map(str::to_owned)
+            } else {
+                None
+            };
+            if let Some(problem) = problem {
+                typed_secret.zeroize();
+                self.add_account_error = Some(problem);
+                cx.notify();
+                return;
+            }
+        }
+        let vendor = harness.definition.as_ref().map(|definition| definition.short_name().to_owned()).unwrap_or_default();
+        let taken: Vec<String> = harness.profiles.iter().map(|profile| profile.name.clone()).collect();
+        let runtimes = self.runtimes.clone();
+        let client_devices = self.client_devices();
+        self.add_account_busy = true;
+        self.add_account_signing_in = sign_in;
+        self.add_account_error = None;
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| {
+                let mut typed_secret = typed_secret;
+                let outcome = (|| {
+                    let login = if sign_in {
+                        Some(autopilot_shared::vendor_login::sign_in(&harness, &method).map_err(ApiError::Local)?)
+                    } else {
+                        None
+                    };
+                    let secret = login.as_ref().map(|login| login.secret.as_str()).unwrap_or(&typed_secret);
+                    let account_id = login
+                        .as_ref()
+                        .map(|login| login.account_id.clone())
+                        .filter(|id| !id.is_empty())
+                        .unwrap_or_else(|| typed_account.clone());
+                    let plan = login.as_ref().and_then(|login| login.plan.clone());
+                    let wanted = if !typed_name.is_empty() {
+                        typed_name.clone()
+                    } else if let Some(login) = login.as_ref() {
+                        login.label(&vendor)
+                    } else {
+                        format!("{vendor} · {}", method.label)
+                    };
+                    let taken: Vec<&str> = taken.iter().map(String::as_str).collect();
+                    let name = unique_account_name(&wanted, &taken);
+                    let profile_id = client.create_harness_profile(&harness.id, &name)?;
+                    let stored = if broker {
+                        let state = broker_state.as_ref().expect("checked before the request");
+                        store_broker_credential(
+                            &client, state, &harness.id, None, &name, &account_id, plan.as_deref(), Some(&profile_id), secret,
+                        )
+                        .map(|_| ())
+                    } else {
+                        let kind = method.kind.clone().unwrap_or_default();
+                        store_vault_credential(&client, &runtimes, &client_devices, &profile_id, &kind, secret).map(|_| ())
+                    };
+                    if let Err(error) = stored {
+                        // A half-made account would be listed without a credential.
+                        let _ = client.delete_harness_profile(&profile_id);
+                        return Err(error);
+                    }
+                    Ok(name)
+                })();
+                typed_secret.zeroize();
+                outcome
+            },
+            move |this, result, cx| {
+                this.add_account_busy = false;
+                this.add_account_signing_in = false;
+                match result {
+                    Ok(name) => {
+                        this.add_account = None;
+                        this.broker_token_input.update(cx, |input, cx| input.clear(cx));
+                        this.note = Some(format!("{name} added. Every approved computer can use it."));
+                        this.refresh_settings(cx);
+                        cx.emit(ScreenEvent::Refresh);
+                    }
+                    Err(error) => this.add_account_error = Some(error.message()),
+                }
+                cx.notify();
+            },
+        );
+        cx.notify();
+    }
+
+    fn add_account_dialog(&self, form: &AddAccountForm, cx: &mut Context<Self>) -> AnyElement {
+        let harnesses = self.account_harnesses();
+        let harness_ix = harnesses.iter().position(|harness| harness.id == form.harness_id).unwrap_or(0);
+        let harness_ids: Vec<String> = harnesses.iter().map(|harness| harness.id.clone()).collect();
+        let methods = harnesses
+            .get(harness_ix)
+            .and_then(|harness| harness.definition.as_ref())
+            .map(|definition| definition.credentials.clone())
+            .unwrap_or_default();
+        let method_ix = methods.iter().position(|method| method.id == form.method_id).unwrap_or(0);
+        let method = methods.get(method_ix).cloned();
+        let method_ids: Vec<String> = methods.iter().map(|method| method.id.clone()).collect();
+        let busy = self.add_account_busy;
+        let broker = method.as_ref().is_some_and(|method| method.storage == "broker");
+        let vendor = harnesses
+            .get(harness_ix)
+            .and_then(|harness| harness.definition.as_ref())
+            .map(|definition| definition.short_name().to_owned())
+            .unwrap_or_default();
+        let mut dialog = Dialog::new("add-account-dialog", "Add account")
+            .on_close(cx.listener(|this, _: &ClickEvent, _, cx| this.close_add_account(cx)))
+            .child(Field::new(
+                "Harness",
+                Select::new("add-account-harness")
+                    .options(harnesses.iter().map(|harness| harness.name.clone()).collect::<Vec<String>>())
+                    .selected(Some(harness_ix))
+                    .disabled(busy)
+                    .on_select(cx.listener(move |this, ix: &usize, _, cx| {
+                        if let Some(id) = harness_ids.get(*ix) {
+                            this.choose_account_harness(id.clone(), cx);
+                        }
+                    })),
+            ))
+            .child(
+                Field::new(
+                    "Account type",
+                    Select::new("add-account-method")
+                        .options(
+                            methods
+                                .iter()
+                                .map(|method| {
+                                    format!(
+                                        "{} · {}",
+                                        method.label,
+                                        if method.billing == "subscription" { "subscription" } else { "API credits" }
+                                    )
+                                })
+                                .collect::<Vec<String>>(),
+                        )
+                        .selected(Some(method_ix))
+                        .disabled(busy)
+                        .on_select(cx.listener(move |this, ix: &usize, _, cx| {
+                            if let Some(id) = method_ids.get(*ix) {
+                                this.choose_account_method(id.clone(), cx);
+                            }
+                        })),
+                )
+                .hint(method.as_ref().map(|method| method.description.clone()).unwrap_or_default()),
+            )
+            .child(Field::new("Name", self.broker_name_input.clone()).hint("Optional. Defaults to the account's email."));
+        if method.as_ref().is_some_and(|method| method.sign_in.is_some()) {
+            dialog = dialog.child(
+                div().flex().items_center().gap(px(8.)).child(
+                    Button::new("add-account-sign-in", format!("Sign in with {vendor}"))
+                        .primary()
+                        .pending(self.add_account_signing_in)
+                        .pending_label("Waiting for the sign-in…")
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.submit_add_account(true, cx))),
+                ),
+            );
+            dialog = dialog.child(hint_text(
+                "The sign-in is separate from this computer's own login, so neither ever invalidates the other.",
+            ));
+        }
+        let paste_label = method
+            .as_ref()
+            .and_then(|method| method.field_label.clone())
+            .unwrap_or_else(|| if broker { "Refresh token".to_owned() } else { "Key or token".to_owned() });
+        dialog = dialog.child(Field::new(paste_label, self.broker_token_input.clone()).hint(
+            method.as_ref().and_then(|method| method.help.clone()).unwrap_or_else(|| "Or paste the value.".to_owned()),
+        ));
+        if broker {
+            dialog = dialog.child(Field::new("Vendor account id", self.broker_account_input.clone()));
+        }
+        if let Some(error) = self.add_account_error.clone() {
+            dialog = dialog.child(Banner::error(error));
+        }
+        let close = Button::new("add-account-cancel", "Cancel")
+            .disabled(busy)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_add_account(cx)));
+        let add = Button::new("add-account-save", "Add with pasted value")
+            .pending(busy && !self.add_account_signing_in)
+            .disabled(busy)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.submit_add_account(false, cx)));
+        dialog.footer(div().flex().gap(px(8.)).child(close).child(add)).into_any_element()
+    }
+
+    /// Reconnect and revoke for a subscription; other accounts are managed by their credential.
+    fn account_actions(&self, account: &AccountView, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(id) = account.broker_account_id.clone() else {
+            return Vec::new();
+        };
+        let busy = self.broker_busy;
+        let mut out = Vec::new();
+        let broker_account = self
+            .broker
+            .as_ref()
+            .and_then(|broker| broker.accounts.iter().find(|row| row.id == id).cloned());
+        let unproven = broker_account.as_ref().is_some_and(|row| !row.evidence_recorded() && row.status == "active");
+        if account.status == "needs_reconnect" {
+            let harness_id = account.harness_id.clone();
+            let broker_account = broker_account.clone();
+            out.push(
+                Button::new(SharedString::from(format!("account-reconnect-{id}")), "Sign in again")
+                    .primary()
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.open_broker_form(&harness_id, broker_account.as_ref(), window, cx)
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if unproven {
+            let evidence_id = id.clone();
+            out.push(
+                Button::new(SharedString::from(format!("account-evidence-{id}")), "Record live billing test")
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.record_broker_billing_evidence(evidence_id.clone(), cx)
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if account.status != "revoked" {
+            out.push(
+                Button::new(SharedString::from(format!("account-revoke-{id}")), "Revoke")
+                    .danger()
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.revoke_broker(id.clone(), cx)))
+                    .into_any_element(),
+            );
+        }
+        out
     }
 
     fn broker_dialog(&self, form: &BrokerForm, cx: &mut Context<Self>) -> AnyElement {
@@ -1475,26 +1761,7 @@ impl SettingsScreen {
             cx,
             move |client| {
                 let mut plaintext = plaintext;
-                let outcome = (|| {
-                    let store = vault_store::default_store();
-                    let state = vault_store::ensure_vault(store.as_ref()).map_err(ApiError::Local)?;
-                    let recipients = seal_recipients(&runtimes, &client_devices, &state.vault_key)
-                        .map_err(ApiError::Local)?;
-                    let recovery = wrap_vault_key_for_recovery(
-                        &state.vault_key,
-                        &state.recovery_key,
-                        None,
-                        None,
-                    )
-                    .map_err(ApiError::Local)?;
-                    let vault = client.save_vault(&recovery, &recipients)?;
-                    let ciphertext =
-                        encrypt_harness_credential(&state.vault_key, &plaintext, None)
-                            .map_err(ApiError::Local)?;
-                    let credential =
-                        client.save_harness_credential(&profile_id, &kind, &ciphertext)?;
-                    Ok((vault, credential, state, recipients.len()))
-                })();
+                let outcome = store_vault_credential(&client, &runtimes, &client_devices, &profile_id, &kind, &plaintext);
                 plaintext.zeroize();
                 outcome
             },
@@ -2518,6 +2785,9 @@ impl SettingsScreen {
         if let Some(form) = self.broker_form.as_ref() {
             out.push(self.broker_dialog(form, cx));
         }
+        if let Some(form) = self.add_account.as_ref() {
+            out.push(self.add_account_dialog(form, cx));
+        }
         if let Some(target) = self.revoke_form.as_ref() {
             out.push(self.revoke_dialog(target, cx));
         }
@@ -2534,6 +2804,39 @@ impl SettingsScreen {
     }
 }
 
+/// The vault exists and is wrapped for every approved device; then the value is
+/// encrypted here and stored on `profile_id`. Shared by the per-profile
+/// credential dialog and Add account.
+fn store_vault_credential(
+    client: &ApiClient,
+    runtimes: &[Runtime],
+    client_devices: &[VaultDeviceView],
+    profile_id: &str,
+    kind: &str,
+    plaintext: &str,
+) -> ApiResult<(VaultView, autopilot_shared::harness_credentials::HarnessCredentialSummary, VaultState, usize)> {
+    let store = vault_store::default_store();
+    let state = vault_store::ensure_vault(store.as_ref()).map_err(ApiError::Local)?;
+    let recipients = seal_recipients(runtimes, client_devices, &state.vault_key).map_err(ApiError::Local)?;
+    let recovery =
+        wrap_vault_key_for_recovery(&state.vault_key, &state.recovery_key, None, None).map_err(ApiError::Local)?;
+    let vault = client.save_vault(&recovery, &recipients)?;
+    let ciphertext = encrypt_harness_credential(&state.vault_key, plaintext, None).map_err(ApiError::Local)?;
+    let credential = client.save_harness_credential(profile_id, kind, &ciphertext)?;
+    Ok((vault, credential, state, recipients.len()))
+}
+
+/// A profile name for a new account that no account of the harness uses yet.
+fn unique_account_name(wanted: &str, taken: &[&str]) -> String {
+    if !taken.contains(&wanted) {
+        return wanted.to_owned();
+    }
+    (2..)
+        .map(|n| format!("{wanted} {n}"))
+        .find(|name| !taken.contains(&name.as_str()))
+        .unwrap_or_else(|| wanted.to_owned())
+}
+
 /// Encrypt a broker refresh token with the vault key on this device, store or
 /// reconnect the account, and seal the vault key to the broker if it is not
 /// yet. Shared by the pasted-token form and the browser sign-in.
@@ -2546,13 +2849,14 @@ fn store_broker_credential(
     display_name: &str,
     account_id: &str,
     plan: Option<&str>,
+    profile_id: Option<&str>,
     refresh_token: &str,
 ) -> ApiResult<(BrokerAccountView, bool)> {
     let ciphertext =
         encrypt_harness_credential(&state.vault_key, refresh_token, None).map_err(ApiError::Local)?;
     let account = match reconnect_id {
         Some(id) => client.reconnect_broker_account(id, &ciphertext, plan)?,
-        None => client.save_broker_account(harness_id, display_name, account_id, plan, &ciphertext)?,
+        None => client.save_broker_account(harness_id, display_name, account_id, plan, profile_id, &ciphertext)?,
     };
     // A subscription account is only useful if the broker can open the vault
     // key. Seal it now if the app has not yet.
@@ -2797,7 +3101,7 @@ impl Render for SettingsScreen {
                     })
                     .child(self.vault_panel(cx))
                     .child(self.credentials_panel(cx))
-                    .child(self.broker_panel(cx))
+                    .child(self.accounts_panel(cx))
                     .when(!computers.is_empty(), |el| el.child(self.computers_section(&computers, cx)))
                     .when(computers.is_empty() && !self.vault_loading, |el| {
                         el.child(EmptyNote::new(
@@ -2933,6 +3237,13 @@ mod tests {
         .unwrap();
         assert_eq!(recipients.len(), 1);
         assert_eq!(recipients[0].id, "rt_1");
+    }
+
+    #[test]
+    fn a_new_account_gets_a_name_no_account_of_its_harness_uses() {
+        assert_eq!(unique_account_name("Codex · me@x.io", &[]), "Codex · me@x.io");
+        assert_eq!(unique_account_name("Work", &["Work"]), "Work 2");
+        assert_eq!(unique_account_name("Work", &["Work", "Work 2"]), "Work 3");
     }
 
     #[test]

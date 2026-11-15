@@ -55,6 +55,7 @@ import {
   loadSnapshot,
   loadWorkstreamView,
 } from "./domain/views";
+import { listAccounts } from "./domain/accounts";
 
 type Row = Record<string, any>;
 
@@ -568,6 +569,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return { ok: true, fingerprint: result.fingerprint };
   });
 
+  /** Every account across harnesses (Settings → Accounts). */
+  app.get("/api/accounts", async () => ({ accounts: await listAccounts(db) }));
+
   /** Connect (or reconnect) one subscription account. */
   app.post("/api/broker/accounts", async (req, reply) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
@@ -576,6 +580,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       displayName: body.displayName,
       accountId: body.accountId,
       planType: body.planType,
+      profileId: body.profileId,
       ciphertext: body.ciphertext,
       tokenEndpoint: body.tokenEndpoint,
       clientId: body.clientId,

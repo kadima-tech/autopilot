@@ -512,6 +512,7 @@ export class WorkstreamTurnSource implements TurnSource {
     const projectConfiguration = await effectiveConfiguration(this.db, projectConfigRow?.configuration);
     const resolvedBilling = await resolveBilling(this.db, {
       adapter: run.adapter,
+      profileId: run.profile_id ? String(run.profile_id) : null,
       profileSettings: profile?.settings,
       projectConfiguration,
     });

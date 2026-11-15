@@ -22,6 +22,7 @@ import {
   saveBrokerVaultKey,
 } from "./credential-broker";
 import { rotateVault } from "./harness-credentials";
+import { listAccounts } from "./accounts";
 
 interface Fixture {
   db: Db;
@@ -401,4 +402,59 @@ test("a design or planning turn on subscription gets a capability the broker hon
     projectConfiguration: { billingMode: "subscription" },
   });
   assert.equal(refused.ok, false);
+});
+
+test("each account bills itself: a run uses its profile's subscription, an API-key account pays credits", async (t) => {
+  const f = await fixture(t);
+  await f.db.exec(`
+    insert into harness_profiles (id, harness_id, name) values
+      ('prof_personal','codex','Personal'), ('prof_work','codex','Work'), ('prof_key','codex','API key');
+  `);
+  const second = await saveBrokerAccount(f.db, {
+    harnessId: "codex",
+    displayName: "Work",
+    accountId: "acct_2",
+    profileId: "prof_work",
+    ciphertext: await encryptHarnessCredential(f.vaultKey, "refresh-token-work"),
+  });
+  assert.equal(second.ok, true, second.ok ? "" : second.error);
+  await f.db.rows(`update broker_accounts set profile_id = 'prof_personal' where account_id = 'acct_1'`);
+  await f.db.rows(
+    `insert into harness_credentials (id, profile_id, harness_id, kind, vault_id, ciphertext)
+     values ('cred_key','prof_key','codex','openai_api_key','vault_install', $1::jsonb)`,
+    [JSON.stringify(await encryptHarnessCredential(f.vaultKey, "sk-test"))],
+  );
+
+  // The project says credits, but a subscription account bills the subscription.
+  const work = await resolveBilling(f.db, { adapter: "codex", profileId: "prof_work", projectConfiguration: { billingMode: "credits" } });
+  assert.equal(work.ok, true);
+  if (work.ok) {
+    assert.equal(work.billing.mode, "subscription");
+    assert.equal(work.account?.account_id, "acct_2", "the run's own account, not the oldest");
+  }
+  const personal = await resolveBilling(f.db, { adapter: "codex", profileId: "prof_personal" });
+  assert.equal(personal.ok && personal.account?.account_id, "acct_1");
+
+  // The project says subscription, but an API-key account pays credits.
+  const key = await resolveBilling(f.db, { adapter: "codex", profileId: "prof_key", projectConfiguration: { billingMode: "subscription" } });
+  assert.equal(key.ok && key.billing.mode, "credits");
+
+  const accounts = await listAccounts(f.db);
+  const byProfile = new Map(accounts.map((account) => [account.profileId, account]));
+  assert.equal(byProfile.get("prof_work")?.kind, "broker");
+  assert.equal(byProfile.get("prof_work")?.billing, "subscription");
+  assert.equal(byProfile.get("prof_work")?.methodId, "chatgpt-subscription");
+  assert.equal(byProfile.get("prof_key")?.billing, "credits");
+  assert.equal(byProfile.get("prof_key")?.methodLabel, "OpenAI API key");
+  assert.equal(accounts.filter((account) => account.harnessId === "codex" && account.kind === "broker").length, 2);
+});
+
+test("a subscription connected before accounts were profiles is still listed and still used", async (t) => {
+  const f = await fixture(t);
+  const accounts = await listAccounts(f.db);
+  const legacy = accounts.find((account) => account.brokerAccountId === f.accountId);
+  assert.equal(legacy?.profileId, null);
+  assert.equal(legacy?.status, "ready");
+  const billed = await resolveBilling(f.db, { adapter: "codex", profileSettings: { billingMode: "subscription" } });
+  assert.equal(billed.ok && billed.account?.id, f.accountId);
 });

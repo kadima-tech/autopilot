@@ -693,6 +693,28 @@ impl Runtime {
     }
 }
 
+/// One account (`AccountView` in the contracts): a profile and the credential it runs with.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AccountView {
+    pub profile_id: Option<String>,
+    pub harness_id: String,
+    pub harness_name: String,
+    pub name: String,
+    pub method_id: Option<String>,
+    pub method_label: Option<String>,
+    /// `subscription`, `credits`, or `None` for a computer's own login.
+    pub billing: Option<String>,
+    /// `vault`, `broker` or `local`.
+    pub kind: String,
+    /// `ready`, `needs_reconnect`, `revoked` or `no_credential`.
+    pub status: String,
+    pub detail: Option<String>,
+    pub plan: Option<String>,
+    pub broker_account_id: Option<String>,
+    pub source_path: Option<String>,
+}
+
 /// A detected harness as the control plane presents it (`HarnessView`).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -1394,6 +1416,7 @@ impl ApiClient {
         display_name: &str,
         account_id: &str,
         plan_type: Option<&str>,
+        profile_id: Option<&str>,
         ciphertext: &CredentialCiphertext,
     ) -> ApiResult<BrokerAccountView> {
         #[derive(Deserialize)]
@@ -1408,10 +1431,39 @@ impl ApiClient {
                 "displayName": display_name,
                 "accountId": account_id,
                 "planType": plan_type,
+                "profileId": profile_id,
                 "ciphertext": ciphertext,
             }),
         )
         .and_then(|value| serde_json::from_value::<Body>(value).map(|body| body.account).map_err(|err| ApiError::Decode(err.to_string())))
+    }
+
+    /// Every account across harnesses (`GET /api/accounts`).
+    pub fn accounts(&self) -> ApiResult<Vec<AccountView>> {
+        #[derive(Deserialize)]
+        struct Body {
+            #[serde(default)]
+            accounts: Vec<AccountView>,
+        }
+        self.get_json::<Body>("/api/accounts").map(|body| body.accounts)
+    }
+
+    /// Create the profile an account is added as; returns its id.
+    pub fn create_harness_profile(&self, harness_id: &str, name: &str) -> ApiResult<String> {
+        let value: Value = self.command_json(
+            "harness.profile.create",
+            serde_json::json!({ "harnessId": harness_id, "name": name }),
+        )?;
+        value
+            .pointer("/profile/id")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| ApiError::Decode("the created profile has no id".to_owned()))
+    }
+
+    pub fn delete_harness_profile(&self, profile_id: &str) -> ApiResult<()> {
+        let _: Value = self.command_json("harness.profile.delete", serde_json::json!({ "profileId": profile_id }))?;
+        Ok(())
     }
 
     /// Reconnect an existing account after a fresh vendor sign-in.
