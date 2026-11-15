@@ -722,6 +722,9 @@ pub struct Harness {
     /// as unavailable, never as an empty list.
     #[serde(deserialize_with = "de::opt")]
     pub models: Option<ModelCatalog>,
+    /// The harness's declaration, served by the API; `None` from an older API.
+    #[serde(default, deserialize_with = "de::opt")]
+    pub definition: Option<crate::harness::definition::HarnessDefinition>,
 }
 
 /// An imported harness configuration (`HarnessProfile`).

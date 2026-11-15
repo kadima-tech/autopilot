@@ -1,4 +1,4 @@
-import { HARNESS_CATALOG, PROJECT_STAGES, emptyHarnessModelCatalog } from "@autopilot/contracts";
+import { HARNESS_CATALOG, PROJECT_STAGES, emptyHarnessModelCatalog, harnessDefinition } from "@autopilot/contracts";
 import { annotateCredentialReadiness, annotateProfileCredentialStatus, buildHarnessInstances, type CredentialReadinessReport } from "./harness-instances";
 import { listProfiles, settingFields } from "./harness-profiles";
 import { safeModelCatalog } from "./model-selection";
@@ -659,6 +659,7 @@ export async function listHarnessViews(db: Db): Promise<HarnessView[]> {
     const instances = annotateCredentialReadiness(built, harnessProfiles, readiness);
     byId.set(id, {
       ...view,
+      definition: harnessDefinition(id),
       profiles: annotateProfileCredentialStatus(harnessProfiles, instances),
       instances,
       configCandidates: (candidatesById.get(id) ?? []).map((candidate) => ({
