@@ -369,8 +369,19 @@ pub struct ComputerView {
     pub approval_state: String,
     #[serde(default)]
     pub harnesses: Vec<String>,
+    /// Harnesses a worker here can install itself, with the worker to ask.
+    #[serde(default)]
+    pub installable: Vec<InstallableHarness>,
     #[serde(default)]
     pub keys: Vec<VaultDeviceView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallableHarness {
+    pub harness_id: String,
+    pub name: String,
+    pub runtime_id: String,
 }
 
 /// A credential's ciphertext, read only for a vault-key rotation.

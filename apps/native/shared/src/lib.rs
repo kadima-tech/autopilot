@@ -75,6 +75,7 @@ pub mod surface;
 pub mod task_refs;
 pub mod text;
 pub mod theme;
+pub mod vendor_login;
 pub mod usage;
 pub mod vault_store;
 pub mod visual_evidence;

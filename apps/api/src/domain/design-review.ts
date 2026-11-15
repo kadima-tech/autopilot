@@ -188,7 +188,7 @@ export async function loadDesignCapabilities(db: Db, projectId: string): Promise
     } else if (!isReady && reported?.status === "ready") {
       reason = "Detected on a runtime, but no adapter drives it yet.";
     } else if (!isReady) {
-      reason = "Not detected on an online runtime.";
+      reason = "Not installed on any online computer. Install it from Settings → Computers.";
     } else if (!allowed) {
       reason = "Ready, but not assigned to this project. Assign it in the project's Harnesses tab.";
     } else if (modes.length === 0) {
@@ -225,7 +225,7 @@ export async function loadDesignCapabilities(db: Db, projectId: string): Promise
     } else if (definition.id === "generated-image") {
       reason = IMAGE_UNAVAILABLE;
     } else if (harnesses.every((harness) => harness.status !== "ready")) {
-      reason = "No harness is detected on an online runtime. Install or sign in to one before starting a review.";
+      reason = "No online computer has a harness installed. Install one from Settings → Computers before starting a review.";
     } else if (harnesses.every((harness) => !harness.allowed || harness.status !== "ready")) {
       reason = "No ready harness is assigned to this project. Assign one in the project's Harnesses tab.";
     } else {
@@ -268,7 +268,7 @@ export async function loadDesignCapabilities(db: Db, projectId: string): Promise
     } else if (pack.modes.length === 1 && pack.modes[0] === "generated-image") {
       reason = IMAGE_UNAVAILABLE;
     } else if (harnesses.every((harness) => harness.status !== "ready")) {
-      reason = "No harness is detected on an online runtime.";
+      reason = "No online computer has a harness installed.";
     } else {
       reason = `No configured harness can produce this pack's modes (${modeNames(pack.modes)}).`;
     }

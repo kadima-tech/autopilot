@@ -236,3 +236,11 @@ Native Markdown follows `.markdown`: 13px text on a 19px line, H1 16px, H2 14.5p
 - **Actions** sit on the right and act on every key of the computer: Approve (primary) and Reject while waiting; Remove (danger) once approved, through the confirm **Dialog** "Remove {name}?"; Approve again after a rejection or removal. A "Details" / "Hide details" button follows them.
 - **Body:** a `--dim` sentence saying what work the computer takes ("Takes work with Claude Code, Codex CLI.", "Runs the Autopilot app; takes no work."), then the `--faint` `darwin · arm64 · online` line.
 - **Details** opens the per-key cards: fingerprint, vault-key status and who approved it. These are for troubleshooting, so they stay folded away.
+- **Install row:** an online, approved computer whose worker lacks a harness CLI that can be installed from npm shows a row under the body: a `--faint` "Not installed here:" label, then one "Install {harness}" button per CLI ("Installing…" while pending, the others disabled meanwhile).
+
+**Connecting a subscription account.** "Connect account" opens a **Dialog** that starts with a neutral **Banner** explaining that the sign-in is kept separate from the vendor CLI on this Mac. Then:
+- an optional "Account label" (it defaults to the account's email);
+- the primary "Sign in with Codex" / "Sign in with Grok" (it reads "Waiting for the browser…" while the vendor's sign-in is open);
+- the paste-a-refresh-token fields as the fallback, with a secondary "Connect with token" button.
+
+The Claude credential dialog adds "Open Terminal: claude setup-token" with a hint to paste the printed token.

@@ -22,6 +22,7 @@ import { loadOrCreateRuntimeIdentity, type RuntimeIdentity } from "./identity";
 import { credentialProbeResult, unsealVaultKey } from "./run-credential";
 import { WORKER_PROTOCOL_VERSION } from "@autopilot/contracts";
 import { computerName, machineId } from "./machine";
+import { installHarness } from "./harness-install";
 import type {
   DetectedHarness,
   DetectedSandbox,
@@ -191,6 +192,35 @@ async function handleModelsRefresh(requestId: string, harnessId?: string) {
       detail: err instanceof Error ? err.message : String(err),
     });
     log(`model catalog refresh failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+const harnessInstalls = new Set<string>();
+
+/**
+ * Install a harness CLI at the control plane's request (Settings → Computers),
+ * then rescan and re-register before answering, so the computer card already
+ * lists the harness when the result arrives.
+ */
+async function handleHarnessInstall(requestId: string, harnessId: string) {
+  if (!requestId) return;
+  if (harnessInstalls.has(harnessId)) {
+    send({ type: "harness.install.result", requestId, ok: false, detail: `${harnessId} is already being installed here.` });
+    return;
+  }
+  harnessInstalls.add(harnessId);
+  log(`installing harness ${harnessId} at the control plane's request`);
+  try {
+    const result = await installHarness(harnessId);
+    if (result.ok) {
+      await register(true).catch((err) =>
+        log(`re-register after installing ${harnessId} failed: ${err instanceof Error ? err.message : String(err)}`),
+      );
+    }
+    log(`harness install ${harnessId}: ${result.detail}`);
+    send({ type: "harness.install.result", requestId, ok: result.ok, detail: result.detail });
+  } finally {
+    harnessInstalls.delete(harnessId);
   }
 }
 
@@ -380,6 +410,9 @@ function connect() {
         break;
       case "sandbox.install":
         void handleSandboxInstall(String(msg.requestId ?? ""));
+        break;
+      case "harness.install":
+        void handleHarnessInstall(String(msg.requestId ?? ""), String(msg.harnessId ?? ""));
         break;
       case "models.refresh":
         void handleModelsRefresh(String(msg.requestId ?? ""), typeof msg.harnessId === "string" ? msg.harnessId : undefined);

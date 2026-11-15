@@ -1123,9 +1123,14 @@ impl ApiClient {
     /// command the server refuses with a JSON `error` comes back as `Ok` with
     /// `ok: false`, so callers show the server's wording.
     pub fn command(&self, kind: &str, payload: Value) -> ApiResult<CommandResponse> {
+        self.command_on(&self.agent, kind, payload)
+    }
+
+    /// `command` on another agent, for a command that may run for minutes.
+    pub fn command_on(&self, agent: &ureq::Agent, kind: &str, payload: Value) -> ApiResult<CommandResponse> {
         let body = serde_json::json!({ "type": kind, "payload": payload });
         let outcome = self
-            .request_on(&self.agent, "POST", "/api/commands")
+            .request_on(agent, "POST", "/api/commands")
             .set("x-idempotency-key", &idempotency_key())
             .send_json(body);
         match outcome {
@@ -1463,6 +1468,17 @@ impl ApiClient {
             }),
         )
         .map(|body| body.vault)
+    }
+
+    /// Install a harness CLI on one computer's worker. npm may take minutes, so
+    /// this waits as long as the control plane does (10 minutes).
+    pub fn install_harness(&self, runtime_id: &str, harness_id: &str) -> ApiResult<CommandResponse> {
+        let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(11 * 60)).build();
+        self.command_on(
+            &agent,
+            "harness.install",
+            serde_json::json!({ "runtimeId": runtime_id, "harnessId": harness_id }),
+        )
     }
 
     /// Register this native install as a client device. Idempotent by key.

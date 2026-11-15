@@ -224,6 +224,7 @@ interface RuntimeSink {
   cancelRun(runId: string): void;
   installSandbox(runtimeId?: string): Promise<{ ok: boolean; detail: string }>;
   refreshModels(harnessId?: string, runtimeId?: string): Promise<{ ok: boolean; detail: string }>;
+  installHarness(runtimeId: string, harnessId: string): Promise<{ ok: boolean; detail: string }>;
   /** Push a fresh sealed vault copy and credential probes to approved connections. */
   pushVault(): Promise<void>;
 }
@@ -792,6 +793,12 @@ export class CommandService {
           return registered.ok
             ? { ok: true, result: { device: registered.device } }
             : { ok: false, error: registered.error };
+        }
+        case "harness.install": {
+          if (!this.hub) return { ok: false, error: "No runtime is attached to install the harness on" };
+          const installed = await this.hub.installHarness(input.payload.runtimeId, input.payload.harnessId);
+          if (!installed.ok) return { ok: false, error: installed.detail };
+          return { ok: true, result: { message: installed.detail } };
         }
         case "harness.models.refresh": {
           if (!this.hub) return { ok: false, error: "No runtime is attached to refresh harness models" };

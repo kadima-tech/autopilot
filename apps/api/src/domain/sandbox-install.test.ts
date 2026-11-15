@@ -7,10 +7,14 @@ function service(hub: {
   cancelRun(runId: string): void;
   installSandbox(runtimeId?: string): Promise<{ ok: boolean; detail: string }>;
   refreshModels(harnessId?: string, runtimeId?: string): Promise<{ ok: boolean; detail: string }>;
+  installHarness?(runtimeId: string, harnessId: string): Promise<{ ok: boolean; detail: string }>;
   pushVault(): Promise<void>;
 }) {
   const commands = new CommandService({} as any, {} as any, {} as any, {} as any);
-  commands.attachHub(hub);
+  commands.attachHub({
+    installHarness: async () => ({ ok: false, detail: "not used here" }),
+    ...hub,
+  });
   return commands;
 }
 
@@ -58,4 +62,29 @@ test("a failed install surfaces the runtime's explanation", async () => {
 
   assert.equal(result.ok, false);
   assert.equal(result.error, "The runtime disconnected while installing OpenShell.");
+});
+
+test("harness.install asks that computer's runtime for that harness and reports the outcome", async () => {
+  let asked: [string, string] | null = null;
+  const commands = service({
+    cancelRun() {},
+    installSandbox: async () => ({ ok: false, detail: "not used" }),
+    refreshModels: async () => ({ ok: false, detail: "not used" }),
+    installHarness: async (runtimeId, harnessId) => {
+      asked = [runtimeId, harnessId];
+      return harnessId === "codex"
+        ? { ok: true, detail: "Codex CLI 0.167.0 is installed on Mac Studio." }
+        : { ok: false, detail: "Grok Build has no npm package; install it from https://x.ai." };
+    },
+    pushVault: async () => {},
+  });
+
+  const ok = await commands.execute({ type: "harness.install", payload: { runtimeId: "rt_mac_studio", harnessId: "codex" } }, "test");
+  assert.deepEqual(asked, ["rt_mac_studio", "codex"]);
+  assert.deepEqual(ok, { ok: true, result: { message: "Codex CLI 0.167.0 is installed on Mac Studio." } });
+
+  const refused = await commands.execute({ type: "harness.install", payload: { runtimeId: "rt_mac_studio", harnessId: "grok" } }, "test");
+  assert.equal(refused.ok, false);
+  assert.match(String(refused.error), /no npm package/);
+  assert.throws(() => parseCommand({ type: "harness.install", payload: { harnessId: "codex" } }), "a runtime is required");
 });

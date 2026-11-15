@@ -1016,6 +1016,11 @@ export const CommandPayloads = {
     harnessId: Id.optional(),
     runtimeId: Id.optional(),
   }),
+  /** Install a harness CLI on one computer's worker (Settings → Computers). */
+  "harness.install": z.object({
+    harnessId: Id,
+    runtimeId: Id,
+  }),
   "harness.profile.create": z.object({
     harnessId: Id,
     name: z.string().min(1),
@@ -2874,6 +2879,13 @@ export interface HarnessSpec {
    */
   extraPaths?: string[];
   /**
+   * npm package that installs the CLI (`npm install -g <package>`), when the
+   * vendor publishes one. Settings offers "Install" on a computer only for
+   * these; the others link to `homepage`. The worker image installs the same
+   * packages (deploy/docker/Dockerfile).
+   */
+  npmPackage?: string;
+  /**
    * Harness-specific settings, on top of COMMON_HARNESS_SETTINGS.
    *
    * These exist because the CLIs genuinely differ: Codex has sandbox modes,
@@ -2891,6 +2903,7 @@ export const HARNESS_CATALOG: HarnessSpec[] = [
     binaries: ["opencode"],
     adapter: "opencode",
     homepage: "https://opencode.ai",
+    npmPackage: "opencode-ai",
     versionArgs: ["--version"],
     settings: [
       {
@@ -2908,6 +2921,7 @@ export const HARNESS_CATALOG: HarnessSpec[] = [
     binaries: ["claude"],
     adapter: "claude",
     homepage: "https://claude.com/claude-code",
+    npmPackage: "@anthropic-ai/claude-code",
     versionArgs: ["--version"],
     settings: [
       {
@@ -2940,6 +2954,7 @@ export const HARNESS_CATALOG: HarnessSpec[] = [
     binaries: ["codex"],
     adapter: "codex",
     homepage: "https://github.com/openai/codex",
+    npmPackage: "@openai/codex",
     versionArgs: ["--version"],
     settings: [
       {
@@ -3679,6 +3694,12 @@ export type WorkerToControl =
       sandbox?: DetectedSandbox | null;
     }
   | {
+      type: "harness.install.result";
+      requestId: string;
+      ok: boolean;
+      detail: string;
+    }
+  | {
       type: "models.refresh.result";
       requestId: string;
       /** Fresh catalogs keyed by harness id. */
@@ -3777,6 +3798,16 @@ export type ControlToWorker =
       type: "models.refresh";
       requestId: string;
       harnessId?: string;
+    }
+  | {
+      /**
+       * Install one harness CLI on this runtime's machine from its npm package
+       * (`HarnessSpec.npmPackage`). The runtime re-registers before answering,
+       * so the control plane already lists the harness when the result arrives.
+       */
+      type: "harness.install";
+      requestId: string;
+      harnessId: string;
     }
   | {
       type: "lease";
