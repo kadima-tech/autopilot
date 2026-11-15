@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { access, constants, realpath } from "node:fs/promises";
 import path from "node:path";
-import { HARNESS_CATALOG, type DetectedHarness, type HarnessConfigCandidate, type HarnessSpec } from "@autopilot/contracts";
+import { HARNESS_CATALOG, HARNESS_DEFINITIONS, type DetectedHarness, type HarnessConfigCandidate, type HarnessSpec } from "@autopilot/contracts";
 import { readdir, stat } from "node:fs/promises";
 
 /**
@@ -208,19 +208,10 @@ export function usableAdapters(harnesses: DetectedHarness[]): string[] {
  * "import a config" is a copy plus an env var, not a schema of Claude's
  * settings.
  */
-const CONFIG_LAYOUT: Record<string, { dirs: string[]; files?: string[]; configDirEnv: string | null; subdir: string | null }> = {
-  claude: {
-    // ~/.claude plus any ~/.claude-<name> variant (personal, work, …).
-    dirs: [".claude"],
-    files: [".claude.json"],
-    configDirEnv: "CLAUDE_CONFIG_DIR",
-    subdir: null,
-  },
-  opencode: { dirs: [".config/opencode"], configDirEnv: "XDG_CONFIG_HOME", subdir: "opencode" },
-  codex: { dirs: [".codex"], configDirEnv: "CODEX_HOME", subdir: null },
-  antigravity: { dirs: [".antigravity", ".config/antigravity"], configDirEnv: null, subdir: null },
-  grok: { dirs: [".grok"], configDirEnv: null, subdir: null },
-};
+const CONFIG_LAYOUT: Record<string, { dirs: string[]; files?: string[]; configDirEnv: string | null; subdir: string | null }> =
+  Object.fromEntries(
+    HARNESS_DEFINITIONS.flatMap((definition) => (definition.configLayout ? [[definition.id, definition.configLayout]] : [])),
+  );
 
 export function configLayout(harnessId: string) {
   return CONFIG_LAYOUT[harnessId] ?? { dirs: [], files: [], configDirEnv: null, subdir: null };

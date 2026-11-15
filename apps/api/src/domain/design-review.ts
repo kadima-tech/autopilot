@@ -1,4 +1,5 @@
 import {
+  HARNESS_DEFINITIONS,
   DESIGN_DEFAULT_COUNT,
   DESIGN_MAX_COUNT,
   DESIGN_MIN_COUNT,
@@ -96,23 +97,18 @@ function parseJson(value: unknown): any {
  * scripted adapter is excluded so a missing harness cannot silently degrade a
  * design review into the platform's deterministic test double.
  */
-const DESIGN_ADAPTER_NEEDS: Record<string, DesignHarnessNeed[]> = {
-  opencode: ["text", "files", "html"],
-  claude: ["text", "files", "html"],
-  codex: ["text", "files", "html"],
-  antigravity: ["text", "files", "html"],
-  grok: ["text", "files", "html"],
-  dsh: ["text", "files", "html"],
-};
+/** What each adapter can produce for design, as its harness module declares. */
+const DESIGN_ADAPTER_NEEDS: Record<string, DesignHarnessNeed[]> = Object.fromEntries(
+  HARNESS_DEFINITIONS.flatMap((definition) =>
+    definition.adapter && definition.design ? [[definition.adapter, definition.design.needs]] : [],
+  ),
+);
 
-const DESIGN_ADAPTER_MODES: Record<string, DesignOutputMode[]> = {
-  opencode: ["annotated-spec", "html-prototype"],
-  claude: ["annotated-spec", "html-prototype"],
-  codex: ["annotated-spec", "html-prototype"],
-  antigravity: ["annotated-spec", "html-prototype"],
-  grok: ["annotated-spec", "html-prototype"],
-  dsh: ["annotated-spec", "html-prototype"],
-};
+const DESIGN_ADAPTER_MODES: Record<string, DesignOutputMode[]> = Object.fromEntries(
+  HARNESS_DEFINITIONS.flatMap((definition) =>
+    definition.adapter && definition.design ? [[definition.adapter, definition.design.modes]] : [],
+  ),
+);
 
 const DESIGN_MODE_NEEDS: Record<DesignOutputMode, DesignHarnessNeed[]> = {
   "annotated-spec": ["text"],

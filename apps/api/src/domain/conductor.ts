@@ -4,6 +4,7 @@ import { readFile, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
+  harnessByName,
   MAX_ATTACHMENTS,
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENT_TOTAL_BYTES,
@@ -325,14 +326,12 @@ function openConductorWorkspace(workspace: ConductorWorkspaceSummary): boolean {
 export function conductorAdapter(harness: string | null, model: string | null): string | null {
   const name = (harness ?? "").trim().toLowerCase();
   const provider = (model ?? "").trim().toLowerCase();
-  if (name === "claude" || name === "claude-code" || name === "claudecode") return "claude";
-  if (name === "codex" || name === "codex-cli" || name === "codexcli") return "codex";
-  if (name === "opencode" || name === "open-code" || name === "opencode-cli") return "opencode";
-  if (name === "acp") return provider.startsWith("opencode:") || provider.startsWith("opencode/") ? "opencode" : null;
-  if (name === "grok" || name === "grok-build") return "grok";
-  if (name === "antigravity") return "antigravity";
-  if (name === "dsh" || name === "deepseek" || name === "deepseek-harness") return "dsh";
-  return null;
+  if (name === "acp") {
+    // ACP names its harness in the model's provider prefix (`opencode:…`).
+    const prefix = provider.split(/[:/]/)[0] ?? "";
+    return harnessByName(prefix)?.adapter ?? null;
+  }
+  return harnessByName(name)?.adapter ?? null;
 }
 
 /** Normalise a Conductor model to the spelling Autopilot's adapters use. */

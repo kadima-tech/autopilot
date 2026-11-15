@@ -24,6 +24,7 @@
  * given the plaintext to run the harness.
  */
 
+import { HARNESS_DEFINITIONS } from "./harnesses";
 import { hkdfSync } from "node:crypto";
 import sodium from "libsodium-wrappers";
 import { z } from "zod";
@@ -41,12 +42,8 @@ import { normalizeRuntimePublicKey } from "./runtime-identity";
  * run will receive in #263; it is recorded here so the API, the native app and
  * the worker cannot disagree about the name.
  */
-export type HarnessCredentialKind =
-  | "claude_code_oauth_token"
-  | "openai_api_key"
-  | "opencode_api_key"
-  | "xai_api_key"
-  | "deepseek_api_key";
+/** A vault credential kind, declared by a harness's credential method (`HarnessCredentialMethod.kind`). */
+export type HarnessCredentialKind = string;
 
 export interface HarnessCredentialSpec {
   /** `HARNESS_CATALOG` id. */
@@ -62,53 +59,22 @@ export interface HarnessCredentialSpec {
   maxLength: number;
 }
 
-export const HARNESS_CREDENTIAL_SPECS: readonly HarnessCredentialSpec[] = [
-  {
-    harnessId: "claude",
-    kind: "claude_code_oauth_token",
-    label: "Claude Code OAuth token",
-    envVar: "CLAUDE_CODE_OAUTH_TOKEN",
-    placeholder: "sk-ant-oat01-…",
-    help: "Create a long-lived headless token with `claude setup-token`. The macOS keychain login is a refresh token and is refused.",
-    maxLength: 4096,
-  },
-  {
-    harnessId: "codex",
-    kind: "openai_api_key",
-    label: "OpenAI API key",
-    envVar: "OPENAI_API_KEY",
-    placeholder: "sk-…",
-    help: "Use a platform API key. A Codex `auth.json` login is a refresh token and is refused.",
-    maxLength: 4096,
-  },
-  {
-    harnessId: "opencode",
-    kind: "opencode_api_key",
-    label: "OpenCode provider API key",
-    envVar: "OPENCODE_API_KEY",
-    placeholder: "Provider key",
-    help: "The provider key OpenCode should use for this profile.",
-    maxLength: 4096,
-  },
-  {
-    harnessId: "grok",
-    kind: "xai_api_key",
-    label: "xAI API key",
-    envVar: "XAI_API_KEY",
-    placeholder: "xai-…",
-    help: "The xAI API key Grok Build uses for this profile.",
-    maxLength: 4096,
-  },
-  {
-    harnessId: "dsh",
-    kind: "deepseek_api_key",
-    label: "DeepSeek API key",
-    envVar: "DEEPSEEK_API_KEY",
-    placeholder: "sk-…",
-    help: "The DeepSeek API key used by the `deepseek-official` route.",
-    maxLength: 4096,
-  },
-];
+/** The vault credentials each harness declares, one per harness, in catalog order. */
+export const HARNESS_CREDENTIAL_SPECS: readonly HarnessCredentialSpec[] = HARNESS_DEFINITIONS.flatMap((definition) => {
+  const method = (definition.credentials ?? []).find((entry) => entry.storage === "vault" && entry.kind && entry.envVar);
+  if (!method) return [];
+  return [
+    {
+      harnessId: definition.id,
+      kind: method.kind as string,
+      label: method.fieldLabel ?? method.label,
+      envVar: method.envVar as string,
+      placeholder: method.placeholder ?? "",
+      help: method.help ?? method.description,
+      maxLength: method.maxLength ?? 4096,
+    },
+  ];
+});
 
 const BY_HARNESS = new Map(HARNESS_CREDENTIAL_SPECS.map((spec) => [spec.harnessId, spec]));
 const BY_KIND = new Map(HARNESS_CREDENTIAL_SPECS.map((spec) => [spec.kind, spec]));
@@ -148,13 +114,15 @@ export const HarnessCredentialKindSchema = z.enum([
 export const REFRESH_TOKEN_REFUSAL =
   "Claude keychain logins and Codex auth.json hold refresh tokens that a headless run cannot renew. Enter CLAUDE_CODE_OAUTH_TOKEN or an API key instead.";
 
-/** A file that is a refresh-token login rather than headless configuration. */
-export function refreshTokenLoginFile(filePath: unknown): "claude" | "codex" | null {
+/**
+ * A file that is a refresh-token login rather than headless configuration:
+ * the id of the (first) harness that declares it in `configLayout.loginFiles`.
+ */
+export function refreshTokenLoginFile(filePath: unknown): string | null {
   if (typeof filePath !== "string") return null;
   const base = filePath.trim().split(/[\\/]/).pop()?.toLowerCase() ?? "";
-  if (base === ".credentials.json" || base === "credentials.json") return "claude";
-  if (base === "auth.json") return "codex";
-  return null;
+  if (!base) return null;
+  return HARNESS_DEFINITIONS.find((definition) => definition.configLayout?.loginFiles?.includes(base))?.id ?? null;
 }
 
 /**

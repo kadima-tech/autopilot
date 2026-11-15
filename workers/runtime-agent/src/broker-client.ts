@@ -8,7 +8,7 @@
  */
 
 import type { BrokerMintedToken, LeaseBrokerCapability } from "@autopilot/contracts";
-import { CODEX_REFRESH_BUDGET_MS, GROK_HELPER_BUDGET_MS } from "@autopilot/contracts";
+import { CODEX_REFRESH_BUDGET_MS, GROK_HELPER_BUDGET_MS, isSubscriptionHarness } from "@autopilot/contracts";
 
 export interface BrokerMintOptions {
   controlBase: string | null | undefined;
@@ -96,7 +96,8 @@ export async function mintAccessToken(options: BrokerMintOptions): Promise<Broke
       expiresAt,
       accountId: String(body.accountId ?? ""),
       planType: typeof body.planType === "string" ? body.planType : null,
-      harnessId: body.harnessId === "grok" ? "grok" : "codex",
+      // The broker names the harness the account belongs to; trust only a declared broker harness.
+      harnessId: isSubscriptionHarness(body.harnessId) ? body.harnessId : "",
       billing: "subscription",
       billingLabel: typeof body.billingLabel === "string" ? body.billingLabel : "Subscription usage",
     },

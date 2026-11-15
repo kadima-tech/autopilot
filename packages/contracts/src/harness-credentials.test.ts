@@ -50,7 +50,8 @@ const b64 = (value: Uint8Array): string => Buffer.from(value).toString("base64ur
 
 test("every harness that accepts a headless credential has exactly one spec", () => {
   const harnesses = HARNESS_CREDENTIAL_SPECS.map((spec) => spec.harnessId);
-  assert.deepEqual(harnesses, ["claude", "codex", "opencode", "grok", "dsh"]);
+  // Declared by each harness module; listed in catalog order.
+  assert.deepEqual([...harnesses].sort(), ["claude", "codex", "dsh", "grok", "opencode"]);
   assert.equal(new Set(harnesses).size, harnesses.length);
   for (const spec of HARNESS_CREDENTIAL_SPECS) {
     assert.equal(credentialSpecForHarness(spec.harnessId)?.envVar, spec.envVar);
