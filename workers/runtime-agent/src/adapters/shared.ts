@@ -60,6 +60,60 @@ export async function sessionHome(ctx: AdapterContext, name: string): Promise<st
 export async function stageWorktree(worktree: string): Promise<void> {
   await git(worktree, "add", "-A", "--", ".");
   await git(worktree, "rm", "-r", "-f", "--cached", "--ignore-unmatch", "--quiet", "--", ".autopilot");
+  // `reset`, not `rm --cached`: a repository that deliberately tracks one of
+  // these keeps it; only the run's additions and edits there are dropped.
+  await git(worktree, "reset", "-q", "--", ...DEPENDENCY_CACHE_PATHSPECS);
+}
+
+/**
+ * Package-manager caches an agent can create inside the worktree (for example
+ * by pointing `CARGO_HOME` at it when the real one is not writable). They are
+ * never part of the change, at any depth, and one of them is tens of
+ * thousands of files.
+ */
+const DEPENDENCY_CACHE_PATHSPECS = [
+  ":(glob)**/.cargo/registry/**",
+  ":(glob)**/.cargo/git/**",
+  ":(glob)**/node_modules/**",
+  ":(glob)**/.pnpm-store/**",
+  ":(glob)**/.npm/_cacache/**",
+];
+
+/** Files one ordinary run may commit; `AUTOPILOT_MAX_COMMIT_FILES` overrides it. */
+export function maxCommitFiles(env: NodeJS.ProcessEnv = process.env): number {
+  const configured = Math.floor(Number(env.AUTOPILOT_MAX_COMMIT_FILES));
+  return configured > 0 ? configured : 1000;
+}
+
+/**
+ * Refuse a staged change larger than one run should ever commit.
+ *
+ * The platform commits with `git add -A`, so a cache, data directory or build
+ * output the agent left in the worktree would otherwise land on the branch.
+ * One such commit (45,000 files) also made the control plane re-project the
+ * workstream once per file and stop answering. The index is reset so the
+ * worktree is left as the agent wrote it, for inspection.
+ */
+export async function assertCommitSize(worktree: string, limit = maxCommitFiles()): Promise<void> {
+  const staged = (await git(worktree, "diff", "--cached", "--name-only", "--no-renames")).split("\n").filter(Boolean);
+  if (staged.length <= limit) return;
+  const byDir = new Map<string, number>();
+  for (const file of staged) {
+    const parts = file.split("/");
+    const dir = parts.length > 2 ? `${parts[0]}/${parts[1]}/` : parts.length === 2 ? `${parts[0]}/` : "(root)";
+    byDir.set(dir, (byDir.get(dir) ?? 0) + 1);
+  }
+  const largest = [...byDir]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([dir, count]) => `${dir} (${count})`)
+    .join(", ");
+  await git(worktree, "reset", "-q").catch(() => undefined);
+  throw new Error(
+    `Not committed: this run changed ${staged.length} files, more than the ${limit} one run may commit. ` +
+      `Largest directories: ${largest}. Remove generated, cache or data directories from the worktree ` +
+      `or add them to .gitignore, then retry; raise AUTOPILOT_MAX_COMMIT_FILES on the runtime for a genuinely large change.`,
+  );
 }
 
 /**
@@ -192,7 +246,11 @@ export async function commitWorktreeChanges(
   }
 
   await stageWorktree(worktree);
-  const status = await git(worktree, "status", "--porcelain");
+  // A merge legitimately brings in everything the base gained; only the
+  // agent's own commit is bounded.
+  if (!mergeHead) await assertCommitSize(worktree);
+  // What is staged, not `status`: an unstaged cache directory is still untracked.
+  const status = await git(worktree, "diff", "--cached", "--name-only");
   if (!status && !mergeHead) return null;
 
   await git(worktree, "commit", "-m", subject);
