@@ -48,7 +48,10 @@ test("the app and the worker on one machine are one computer, named by the perso
       key({ kind: "device", id: "cdev_1", name: "Sjaak's MacBook Pro", host: "Sjaaks-MacBook-Pro-2.local", machineId: "mach_a", approvalState: "pending", lastSeen: "2026-11-15T11:00:00.000Z" }),
       key({ id: "rt_mac_studio", name: "Mac Studio", host: "macstudistartor.home", machineId: "mach_b", online: true }),
     ],
-    { rt_local: ["Codex CLI", "Claude Code"], rt_mac_studio: ["Claude Code"] },
+    {
+      rt_local: { ready: ["Codex CLI", "Claude Code"], installable: [] },
+      rt_mac_studio: { ready: ["Claude Code"], installable: [{ harnessId: "codex", name: "Codex CLI" }] },
+    },
   );
   assert.deepEqual(
     computers.map((computer) => [computer.name, computer.roles, computer.keys.length]),
@@ -63,6 +66,8 @@ test("the app and the worker on one machine are one computer, named by the perso
   assert.equal(macbook.online, true);
   assert.equal(macbook.lastSeen, "2026-11-15T11:00:00.000Z");
   assert.deepEqual(macbook.harnesses, ["Claude Code", "Codex CLI"]);
+  assert.deepEqual(macbook.installable, []);
+  assert.deepEqual(computers[0]!.installable, [{ harnessId: "codex", name: "Codex CLI", runtimeId: "rt_mac_studio" }]);
 });
 
 test("a key from an older client without a machine id joins its machine by host name", () => {

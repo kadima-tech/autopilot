@@ -99,16 +99,14 @@ function preserveLastKnownCatalogs(previous: unknown, next: unknown): Record<str
   return { ...incoming, harnesses };
 }
 
-interface SandboxInstallWaiter {
-  runtimeId: string;
-  resolve: (result: { ok: boolean; detail: string }) => void;
-  timer: NodeJS.Timeout;
-}
+type RuntimeRequestResult = { ok: boolean; detail: string };
 
-interface ModelRefreshWaiter {
+/** A request sent to one runtime, waiting for its `*.result` message. */
+interface RuntimeRequestWaiter {
   runtimeId: string;
-  harnessId: string | null;
-  resolve: (result: { ok: boolean; detail: string }) => void;
+  /** What the request was doing, for the shutdown message. */
+  doing: string;
+  resolve: (result: RuntimeRequestResult) => void;
   timer: NodeJS.Timeout;
 }
 
@@ -137,6 +135,7 @@ const HEARTBEAT_MS = 5000;
 /** The installer itself is capped at 15 minutes; leave room for transfer + cleanup. */
 const SANDBOX_INSTALL_TIMEOUT_MS = 20 * 60_000;
 const MODEL_REFRESH_TIMEOUT_MS = 30_000;
+const HARNESS_INSTALL_TIMEOUT_MS = 10 * 60_000;
 
 /**
  * How many runs one runtime may execute at once.
@@ -170,8 +169,8 @@ export class WorkerHub {
   private readonly sources: TurnSource[];
   /** Where the next fair claim starts; see claimFairly. */
   private cursor = 0;
-  private sandboxInstalls = new Map<string, SandboxInstallWaiter>();
-  private modelRefreshes = new Map<string, ModelRefreshWaiter>();
+  /** Requests to one runtime (installs, model refreshes) by request id. */
+  private runtimeRequests = new Map<string, RuntimeRequestWaiter>();
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
   private dispatchPending = false;
@@ -266,16 +265,11 @@ export class WorkerHub {
     this.store.bus.off("message", this.onStoreMessage);
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    for (const pending of this.sandboxInstalls.values()) {
+    for (const pending of this.runtimeRequests.values()) {
       clearTimeout(pending.timer);
-      pending.resolve({ ok: false, detail: "The control plane stopped while installing OpenShell." });
+      pending.resolve({ ok: false, detail: `The control plane stopped while ${pending.doing}.` });
     }
-    this.sandboxInstalls.clear();
-    for (const pending of this.modelRefreshes.values()) {
-      clearTimeout(pending.timer);
-      pending.resolve({ ok: false, detail: "The control plane stopped while refreshing models." });
-    }
-    this.modelRefreshes.clear();
+    this.runtimeRequests.clear();
     this.wss?.close();
   }
 
@@ -342,38 +336,14 @@ export class WorkerHub {
    * machine the desktop app and `pnpm dev` start. A caller that knows which
    * runtime reported the harness should pass its id instead.
    */
-  installSandbox(runtimeId?: string): Promise<{ ok: boolean; detail: string }> {
-    const open = [...this.sockets.values()].filter((entry) => entry.ws.readyState === WebSocket.OPEN);
-    const target = runtimeId
-      ? open.find((entry) => entry.runtimeId === runtimeId)
-      : (open.find((entry) => entry.runtimeId === "rt_local") ?? open[0]);
-    if (!target) {
-      return Promise.resolve({
-        ok: false,
-        detail: runtimeId
-          ? `Runtime ${runtimeId} is not online. Reconnect it and try again.`
-          : "No runtime is online, so there is nothing to install OpenShell on.",
-      });
-    }
-
-    const requestId = randomUUID();
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.sandboxInstalls.delete(requestId);
-        resolve({
-          ok: false,
-          detail: "The runtime did not finish installing OpenShell within 20 minutes.",
-        });
-      }, SANDBOX_INSTALL_TIMEOUT_MS);
-      timer.unref?.();
-      this.sandboxInstalls.set(requestId, { runtimeId: target.runtimeId, resolve, timer });
-      try {
-        this.send(target.ws, { type: "sandbox.install", requestId });
-      } catch (err) {
-        this.sandboxInstalls.delete(requestId);
-        clearTimeout(timer);
-        resolve({ ok: false, detail: err instanceof Error ? err.message : String(err) });
-      }
+  installSandbox(runtimeId?: string): Promise<RuntimeRequestResult> {
+    return this.requestRuntime({
+      runtimeId,
+      doing: "installing OpenShell",
+      nobody: "No runtime is online, so there is nothing to install OpenShell on.",
+      timeoutMs: SANDBOX_INSTALL_TIMEOUT_MS,
+      timeoutDetail: "The runtime did not finish installing OpenShell within 20 minutes.",
+      message: (requestId) => ({ type: "sandbox.install", requestId }),
     });
   }
 
@@ -383,48 +353,85 @@ export class WorkerHub {
    * A request scoped to one runtime keeps multi-machine installs honest: the
    * machine that reported a broken harness is the one whose retry matters.
    */
-  refreshModels(harnessId?: string, runtimeId?: string): Promise<{ ok: boolean; detail: string }> {
+  refreshModels(harnessId?: string, runtimeId?: string): Promise<RuntimeRequestResult> {
+    return this.requestRuntime({
+      runtimeId,
+      doing: "refreshing models",
+      nobody: "No runtime is online, so there is no harness model list to refresh.",
+      timeoutMs: MODEL_REFRESH_TIMEOUT_MS,
+      timeoutDetail:
+        "The runtime did not finish refreshing its model list within 30 seconds. Retry, or check the runtime log.",
+      message: (requestId) => ({ type: "models.refresh", requestId, ...(harnessId ? { harnessId } : {}) }),
+    });
+  }
+
+  /**
+   * Install one harness CLI on a runtime's machine (Settings → Computers).
+   * The runtime re-registers before it answers, so the harness is already
+   * listed when this resolves.
+   */
+  installHarness(runtimeId: string, harnessId: string): Promise<RuntimeRequestResult> {
+    return this.requestRuntime({
+      runtimeId,
+      doing: `installing ${harnessId}`,
+      nobody: "",
+      timeoutMs: HARNESS_INSTALL_TIMEOUT_MS,
+      timeoutDetail: "The computer did not finish installing the harness within 10 minutes. Check its worker log.",
+      message: (requestId) => ({ type: "harness.install", requestId, harnessId }),
+    });
+  }
+
+  /**
+   * Send one request to a runtime and wait for its result message.
+   *
+   * Without a runtime id the local runtime is preferred, because that is the
+   * machine the desktop app and `pnpm dev` start.
+   */
+  private requestRuntime(options: {
+    runtimeId?: string;
+    doing: string;
+    nobody: string;
+    timeoutMs: number;
+    timeoutDetail: string;
+    message: (requestId: string) => ControlToWorker;
+  }): Promise<RuntimeRequestResult> {
     const open = [...this.sockets.values()].filter((entry) => entry.ws.readyState === WebSocket.OPEN);
-    const target = runtimeId
-      ? open.find((entry) => entry.runtimeId === runtimeId)
+    const target = options.runtimeId
+      ? open.find((entry) => entry.runtimeId === options.runtimeId)
       : (open.find((entry) => entry.runtimeId === "rt_local") ?? open[0]);
     if (!target) {
       return Promise.resolve({
         ok: false,
-        detail: runtimeId
-          ? `Runtime ${runtimeId} is not online. Reconnect it and retry.`
-          : "No runtime is online, so there is no harness model list to refresh.",
+        detail: options.runtimeId
+          ? `Runtime ${options.runtimeId} is not online. Reconnect it and try again.`
+          : options.nobody,
       });
     }
-
     const requestId = randomUUID();
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
-        this.modelRefreshes.delete(requestId);
-        resolve({
-          ok: false,
-          detail: "The runtime did not finish refreshing its model list within 30 seconds. Retry, or check the runtime log.",
-        });
-      }, MODEL_REFRESH_TIMEOUT_MS);
+        this.runtimeRequests.delete(requestId);
+        resolve({ ok: false, detail: options.timeoutDetail });
+      }, options.timeoutMs);
       timer.unref?.();
-      this.modelRefreshes.set(requestId, {
-        runtimeId: target.runtimeId,
-        harnessId: harnessId ?? null,
-        resolve,
-        timer,
-      });
+      this.runtimeRequests.set(requestId, { runtimeId: target.runtimeId, doing: options.doing, resolve, timer });
       try {
-        this.send(target.ws, {
-          type: "models.refresh",
-          requestId,
-          ...(harnessId ? { harnessId } : {}),
-        });
+        this.send(target.ws, options.message(requestId));
       } catch (err) {
-        this.modelRefreshes.delete(requestId);
+        this.runtimeRequests.delete(requestId);
         clearTimeout(timer);
         resolve({ ok: false, detail: err instanceof Error ? err.message : String(err) });
       }
     });
+  }
+
+  /** The waiter for a result from this runtime, removed from the table; null when unknown. */
+  private takeRuntimeRequest(requestId: string, runtimeId: string | null): RuntimeRequestWaiter | null {
+    const pending = this.runtimeRequests.get(requestId);
+    if (!pending || pending.runtimeId !== runtimeId) return null;
+    this.runtimeRequests.delete(requestId);
+    clearTimeout(pending.timer);
+    return pending;
   }
 
   private send(ws: WebSocket, msg: ControlToWorker) {
@@ -562,10 +569,8 @@ export class WorkerHub {
         }
 
         if (msg.type === "sandbox.install.result") {
-          const pending = this.sandboxInstalls.get(msg.requestId);
-          if (!pending || pending.runtimeId !== runtimeId) return;
-          this.sandboxInstalls.delete(msg.requestId);
-          clearTimeout(pending.timer);
+          const pending = this.takeRuntimeRequest(msg.requestId, runtimeId);
+          if (!pending) return;
           // Persist the fresh report before resolving: the caller often
           // refreshes the harness panel immediately afterwards, and it must
           // not race the runtime's next hello.
@@ -578,11 +583,17 @@ export class WorkerHub {
           return;
         }
 
+        if (msg.type === "harness.install.result") {
+          const pending = this.takeRuntimeRequest(msg.requestId, runtimeId);
+          if (!pending) return;
+          this.store.bus.emit("message", { kind: "runtime" });
+          pending.resolve({ ok: Boolean(msg.ok), detail: String(msg.detail ?? "") });
+          return;
+        }
+
         if (msg.type === "models.refresh.result") {
-          const pending = this.modelRefreshes.get(msg.requestId);
-          if (!pending || pending.runtimeId !== runtimeId) return;
-          this.modelRefreshes.delete(msg.requestId);
-          clearTimeout(pending.timer);
+          const pending = this.takeRuntimeRequest(msg.requestId, runtimeId);
+          if (!pending) return;
           // Persist the fresh catalogs before resolving: the UI refreshes the
           // harness list immediately afterwards and must not race the next hello.
           if (msg.catalogs && Object.keys(msg.catalogs).length > 0) {
@@ -612,17 +623,11 @@ export class WorkerHub {
     ws.on("close", async () => {
       if (!runtimeId) return;
       this.sockets.delete(runtimeId);
-      for (const [requestId, pending] of [...this.sandboxInstalls]) {
+      for (const [requestId, pending] of [...this.runtimeRequests]) {
         if (pending.runtimeId !== runtimeId) continue;
-        this.sandboxInstalls.delete(requestId);
+        this.runtimeRequests.delete(requestId);
         clearTimeout(pending.timer);
-        pending.resolve({ ok: false, detail: "The runtime disconnected while installing OpenShell." });
-      }
-      for (const [requestId, pending] of [...this.modelRefreshes]) {
-        if (pending.runtimeId !== runtimeId) continue;
-        this.modelRefreshes.delete(requestId);
-        clearTimeout(pending.timer);
-        pending.resolve({ ok: false, detail: "The runtime disconnected while refreshing its model list." });
+        pending.resolve({ ok: false, detail: `The runtime disconnected while ${pending.doing}.` });
       }
       await this.db.rows(`update runtimes set status='offline' where id = $1`, [runtimeId]);
       // A dropped socket is not a dead worker: sockets blip, and a reconnecting

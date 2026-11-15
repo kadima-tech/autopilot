@@ -36,8 +36,23 @@ export interface ComputerView {
   approvalState: ClientDeviceApprovalState;
   /** Harness names a worker on this computer can run right now. */
   harnesses: string[];
+  /** Harnesses a worker here lacks but can install itself (`HarnessSpec.npmPackage`). */
+  installable: InstallableHarness[];
   /** Every key on this computer, for the Details view and the batch actions. */
   keys: VaultDeviceView[];
+}
+
+export interface InstallableHarness {
+  harnessId: string;
+  name: string;
+  /** The worker that would install it. */
+  runtimeId: string;
+}
+
+/** What one runtime reported about its harnesses, reduced for Settings. */
+export interface RuntimeHarnessSummary {
+  ready: string[];
+  installable: Array<{ harnessId: string; name: string }>;
 }
 
 /** Version prefix so the derivation can change without colliding with old ids. */
@@ -96,7 +111,7 @@ function latest(values: Array<string | null>): string | null {
  */
 export function groupComputers(
   keys: VaultDeviceView[],
-  harnessesByRuntime: Record<string, string[]> = {},
+  harnessesByRuntime: Record<string, RuntimeHarnessSummary> = {},
 ): ComputerView[] {
   const groups = new Map<string, VaultDeviceView[]>();
   const machineByHost = new Map<string, string>();
@@ -120,9 +135,18 @@ export function groupComputers(
     const anyHost = members.find((key) => key.host)?.host ?? null;
     const name = chosen?.name.trim() || shortHostName(anyHost) || members[0]!.name || id;
     const describe = members.find((key) => key.os) ?? members[0]!;
+    // A removed or rejected worker key takes no work, so it offers nothing.
+    const working = runtimes.filter((key) => key.approvalState === "approved" || key.approvalState === "pending");
     const harnesses = [
-      ...new Set(runtimes.flatMap((key) => harnessesByRuntime[key.id] ?? [])),
+      ...new Set(working.flatMap((key) => harnessesByRuntime[key.id]?.ready ?? [])),
     ].sort((a, b) => a.localeCompare(b));
+    const installable: InstallableHarness[] = [];
+    for (const key of working) {
+      for (const harness of harnessesByRuntime[key.id]?.installable ?? []) {
+        if (harnesses.includes(harness.name) || installable.some((item) => item.harnessId === harness.harnessId)) continue;
+        installable.push({ ...harness, runtimeId: key.id });
+      }
+    }
     computers.push({
       id,
       name,
@@ -134,6 +158,7 @@ export function groupComputers(
       lastSeen: latest(members.map((key) => key.lastSeen)),
       approvalState: summaryState(members),
       harnesses,
+      installable,
       keys: members,
     });
   }

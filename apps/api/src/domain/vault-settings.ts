@@ -10,12 +10,13 @@
 
 import type {
   DetectedHarness,
+  RuntimeHarnessSummary,
   RuntimeView,
   VaultDeviceView,
   VaultRotationView,
   VaultSettingsView,
 } from "@autopilot/contracts";
-import { groupComputers, isCredentialCiphertext } from "@autopilot/contracts";
+import { groupComputers, HARNESS_CATALOG, isCredentialCiphertext } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { listClientDeviceViews } from "./client-devices";
 import { getVault, listCredentialViews, listRotationCredentials } from "./harness-credentials";
@@ -86,21 +87,33 @@ export async function getVaultSettings(db: Db): Promise<VaultSettingsView> {
     vault,
     credentials,
     devices,
-    computers: groupComputers(devices, readyHarnessNames(runtimes)),
+    computers: groupComputers(devices, runtimeHarnessSummaries(runtimes)),
     audit,
   };
 }
 
-/** The harnesses each runtime reported as ready, by display name. */
-function readyHarnessNames(runtimes: RuntimeView[]): Record<string, string[]> {
-  const out: Record<string, string[]> = {};
+/**
+ * Per runtime: the harnesses it reported ready, by display name, and the
+ * catalog harnesses it lacks that it can install from npm.
+ */
+function runtimeHarnessSummaries(runtimes: RuntimeView[]): Record<string, RuntimeHarnessSummary> {
+  const out: Record<string, RuntimeHarnessSummary> = {};
   for (const runtime of runtimes) {
     const reported = Array.isArray(runtime.capabilities?.harnesses)
       ? (runtime.capabilities.harnesses as DetectedHarness[])
       : [];
-    out[runtime.id] = reported
-      .filter((harness) => harness?.installed && harness.status === "ready" && typeof harness.name === "string")
-      .map((harness) => harness.name);
+    const ready = reported.filter(
+      (harness) => harness?.installed && harness.status === "ready" && typeof harness.name === "string",
+    );
+    out[runtime.id] = {
+      ready: ready.map((harness) => harness.name),
+      // Only a runtime that reports harnesses at all can be asked to install one.
+      installable: reported.length
+        ? HARNESS_CATALOG.filter(
+            (spec) => spec.npmPackage && !ready.some((harness) => harness.id === spec.id),
+          ).map((spec) => ({ harnessId: spec.id, name: spec.name }))
+        : [],
+    };
   }
   return out;
 }

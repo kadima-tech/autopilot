@@ -14,7 +14,7 @@
 //! approval, revocation and rotation lands in the audit list below.
 
 use crate::screen::{self, header, section_head, ScreenEvent};
-use autopilot_shared::api::{ApiClient, ApiError, ApiResult, Harness, Runtime};
+use autopilot_shared::api::{command_outcome, ApiClient, ApiError, ApiResult, Harness, Runtime};
 use autopilot_shared::broker::{
     account_status_label, broker_summary, broker_unavailable_banner, harness_billing_label,
     reconnect_banner, vault_seal_banner, BrokerAccountView, BrokerSettingsView,
@@ -23,7 +23,7 @@ use autopilot_shared::client_identity;
 use autopilot_shared::harness_credentials::{
     encrypt_harness_credential, prepare_vault_rotation, refresh_token_refusal, restore_vault_key,
     seal_vault_key_for_recipient, wrap_vault_key_for_recovery, CredentialSpec, CredentialToRotate,
-    ComputerView, RotationRecipient, VaultDeviceView, VaultRecipient,
+    ComputerView, InstallableHarness, RotationRecipient, VaultDeviceView, VaultRecipient,
     VaultSettingsView, VaultView, REFRESH_TOKEN_REFUSAL,
 };
 use autopilot_shared::present::{
@@ -74,6 +74,8 @@ pub struct SettingsScreen {
     this_device_id: Option<String>,
     /// Computers whose per-key details are open.
     expanded_computers: std::collections::HashSet<String>,
+    /// `runtime:harness` being installed on a computer.
+    installing: Option<String>,
     revoke_busy: bool,
     revoke_error: Option<String>,
     /// The revoked device whose replacement rotation is offered.
@@ -97,6 +99,8 @@ pub struct SettingsScreen {
     broker: Option<BrokerSettingsView>,
     broker_error: Option<String>,
     broker_busy: bool,
+    /// The browser sign-in is open; the dialog says so instead of "Saving…".
+    broker_signing_in: bool,
     broker_form: Option<BrokerForm>,
     broker_name_input: Entity<TextInput>,
     broker_account_input: Entity<TextInput>,
@@ -163,6 +167,7 @@ impl SettingsScreen {
             revoke_form: None,
             this_device_id: None,
             expanded_computers: std::collections::HashSet::new(),
+            installing: None,
             revoke_busy: false,
             revoke_error: None,
             revoked: None,
@@ -181,6 +186,7 @@ impl SettingsScreen {
             broker: None,
             broker_error: None,
             broker_busy: false,
+            broker_signing_in: false,
             broker_form: None,
             broker_name_input,
             broker_account_input,
@@ -962,61 +968,88 @@ impl SettingsScreen {
             cx,
             move |client| {
                 let mut plaintext = plaintext;
-                let outcome = (|| {
-                    let ciphertext =
-                        encrypt_harness_credential(&state.vault_key, &plaintext, None)
-                            .map_err(ApiError::Local)?;
-                    let account = match reconnect_id.as_deref() {
-                        Some(id) => client.reconnect_broker_account(id, &ciphertext, plan.as_deref())?,
-                        None => client.save_broker_account(
-                            &harness_id,
-                            &display_name,
-                            &account_id,
-                            plan.as_deref(),
-                            &ciphertext,
-                        )?,
-                    };
-                    // A subscription account is only useful if the broker can
-                    // open the vault key. Seal it now if the app has not yet.
-                    let mut sealed = false;
-                    if let Ok(broker) = client.broker_settings() {
-                        if !broker.vault_key_sealed {
-                            if let Some(public_key) = broker.public_key.as_deref() {
-                                let envelope = seal_vault_key_for_recipient(
-                                    &state.vault_key,
-                                    public_key,
-                                    None,
-                                )
-                                .map_err(ApiError::Local)?;
-                                client.seal_broker_vault_key(&envelope)?;
-                                sealed = true;
-                            }
-                        }
-                    }
-                    Ok((account, sealed))
-                })();
+                let outcome = store_broker_credential(
+                    &client,
+                    &state,
+                    &harness_id,
+                    reconnect_id.as_deref(),
+                    &display_name,
+                    &account_id,
+                    plan.as_deref(),
+                    &plaintext,
+                );
                 plaintext.zeroize();
                 outcome
             },
+            move |this, result, cx| this.broker_saved(result, cx),
+        );
+        cx.notify();
+    }
+
+    /// Run the vendor's own browser sign-in in a throwaway folder and store
+    /// that fresh login, so this Mac's own login is never shared with the
+    /// broker (see `vendor_login`).
+    fn sign_in_broker_account(&mut self, cx: &mut Context<Self>) {
+        if self.broker_busy {
+            return;
+        }
+        let Some(form) = self.broker_form.clone() else {
+            return;
+        };
+        let Some(state) = self.local_vault.clone() else {
+            self.broker_error = Some(
+                "This device does not hold the vault key. Restore it with your recovery key first."
+                    .to_owned(),
+            );
+            cx.notify();
+            return;
+        };
+        let typed_name = self.broker_name_input.read(cx).text().trim().to_owned();
+        let vendor = broker_vendor_name(&form.harness_id);
+        self.broker_busy = true;
+        self.broker_error = None;
+        self.broker_signing_in = true;
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| {
+                let login = autopilot_shared::vendor_login::sign_in(&form.harness_id).map_err(ApiError::Local)?;
+                let display_name = if typed_name.is_empty() { login.label(vendor) } else { typed_name };
+                store_broker_credential(
+                    &client,
+                    &state,
+                    &form.harness_id,
+                    form.reconnect_id.as_deref(),
+                    &display_name,
+                    &login.account_id,
+                    login.plan.as_deref(),
+                    &login.refresh_token,
+                )
+            },
             move |this, result, cx| {
-                this.broker_busy = false;
-                match result {
-                    Ok((account, sealed)) => {
-                        this.broker_form = None;
-                        this.broker_token_input.update(cx, |input, cx| input.clear(cx));
-                        this.note = Some(format!(
-                            "{} connected{}. Runs that choose subscription usage will label it {}.",
-                            account.title(),
-                            if sealed { "; vault key sealed to the broker" } else { "" },
-                            account.billing_label,
-                        ));
-                        this.refresh_settings(cx);
-                    }
-                    Err(error) => this.broker_error = Some(error.message()),
-                }
-                cx.notify();
+                this.broker_signing_in = false;
+                this.broker_saved(result, cx)
             },
         );
+        cx.notify();
+    }
+
+    fn broker_saved(&mut self, result: ApiResult<(BrokerAccountView, bool)>, cx: &mut Context<Self>) {
+        self.broker_busy = false;
+        match result {
+            Ok((account, sealed)) => {
+                self.broker_form = None;
+                self.broker_token_input.update(cx, |input, cx| input.clear(cx));
+                self.note = Some(format!(
+                    "{} connected{}. Every approved computer can now run it; runs that choose subscription usage are labelled {}.",
+                    account.title(),
+                    if sealed { "; vault key sealed to the broker" } else { "" },
+                    account.billing_label,
+                ));
+                self.refresh_settings(cx);
+            }
+            Err(error) => self.broker_error = Some(error.message()),
+        }
         cx.notify();
     }
 
@@ -1247,7 +1280,7 @@ impl SettingsScreen {
     }
 
     fn broker_dialog(&self, form: &BrokerForm, cx: &mut Context<Self>) -> AnyElement {
-        let name = if form.harness_id == "codex" { "Codex" } else { "Grok" };
+        let name = broker_vendor_name(&form.harness_id);
         let title = if form.reconnect_id.is_some() {
             format!("Reconnect {name} subscription")
         } else {
@@ -1259,10 +1292,23 @@ impl SettingsScreen {
             && !saving;
         let mut dialog = Dialog::new("broker-dialog", title)
             .on_close(cx.listener(|this, _: &ClickEvent, _, cx| this.close_broker_form(cx)))
-            .child(Banner::neutral(
-                "The refresh token is encrypted on this device with the vault key. Only ciphertext is sent; the broker is the only refresher.",
+            .child(Banner::neutral(format!(
+                "Sign in with {name} in your browser. Autopilot keeps this sign-in separate from {name} on this Mac, encrypts it here, and every approved computer can then use the account."
+            )))
+            .child(Field::new("Account label", self.broker_name_input.clone()).hint(
+                "Optional. Defaults to the account's email.",
             ))
-            .child(Field::new("Account label", self.broker_name_input.clone()))
+            .child(
+                div().flex().gap(px(8.)).child(
+                    Button::new("broker-sign-in", format!("Sign in with {name}"))
+                        .primary()
+                        .pending(self.broker_signing_in)
+                        .pending_label("Waiting for the browser…")
+                        .disabled(saving)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.sign_in_broker_account(cx))),
+                ),
+            )
+            .child(hint_text("Or paste a refresh token from a separate sign-in:"))
             .child(Field::new("Vendor account id", self.broker_account_input.clone()).hint(
                 "The ChatGPT account id for Codex, or the xAI account id for Grok.",
             ))
@@ -1283,9 +1329,8 @@ impl SettingsScreen {
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_broker_form(cx)));
         let save = Button::new(
             "broker-save",
-            if form.reconnect_id.is_some() { "Reconnect account" } else { "Connect account" },
+            if form.reconnect_id.is_some() { "Reconnect with token" } else { "Connect with token" },
         )
-        .primary()
         .pending(saving)
         .pending_label("Saving…")
         .disabled(!can_save)
@@ -1682,6 +1727,45 @@ impl SettingsScreen {
         cx.notify();
     }
 
+    /// Install a harness CLI on a computer's worker; the worker re-registers
+    /// first, so the refreshed card already lists it.
+    fn install_harness(&mut self, harness: InstallableHarness, cx: &mut Context<Self>) {
+        if self.installing.is_some() {
+            return;
+        }
+        self.installing = Some(format!("{}:{}", harness.runtime_id, harness.harness_id));
+        self.error = None;
+        let runtime_id = harness.runtime_id.clone();
+        let harness_id = harness.harness_id.clone();
+        let name = harness.name.clone();
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.install_harness(&runtime_id, &harness_id),
+            move |this, result, cx| {
+                this.installing = None;
+                match command_outcome(result, &format!("Installing {name} failed.")) {
+                    Ok(result) => {
+                        this.note = Some(
+                            result
+                                .as_ref()
+                                .and_then(|value| value.get("message"))
+                                .and_then(|value| value.as_str())
+                                .map(str::to_owned)
+                                .unwrap_or_else(|| format!("Installed {name}.")),
+                        );
+                        this.refresh(cx);
+                        this.refresh_settings(cx);
+                        cx.emit(ScreenEvent::Refresh);
+                    }
+                    Err(error) => this.error = Some(error),
+                }
+                cx.notify();
+            },
+        );
+        cx.notify();
+    }
+
     fn toggle_computer(&mut self, id: String, cx: &mut Context<Self>) {
         if !self.expanded_computers.remove(&id) {
             self.expanded_computers.insert(id);
@@ -1797,6 +1881,35 @@ impl SettingsScreen {
                     .text_color(color(base.faint))
                     .child(computer_detail(computer, now)),
             );
+        if !computer.installable.is_empty() && state == RuntimeApprovalState::Approved && computer.online {
+            let installing = self.installing.clone();
+            card = card.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(text::small())
+                            .text_color(color(base.faint))
+                            .child("Not installed here:"),
+                    )
+                    .children(computer.installable.iter().map(|harness| {
+                        let key = format!("{}:{}", harness.runtime_id, harness.harness_id);
+                        let busy = installing.as_deref() == Some(key.as_str());
+                        let target = harness.clone();
+                        Button::new(SharedString::from(format!("computer-install-{key}")), format!("Install {}", harness.name))
+                            .pending(busy)
+                            .pending_label("Installing…")
+                            .disabled(installing.is_some() && !busy)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.install_harness(target.clone(), cx)
+                            }))
+                            .into_any_element()
+                    })),
+            );
+        }
         if expanded {
             card = card.child(
                 div()
@@ -2094,6 +2207,26 @@ impl SettingsScreen {
                 "{} · {}",
                 spec.label, spec.env_var
             )))
+            .when(profile.harness_id == "claude", |dialog| {
+                // Claude's own login is a refresh-token login the vault refuses;
+                // `claude setup-token` prints a long-lived token meant for this.
+                dialog.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            Button::new("credential-claude-setup-token", "Open Terminal: claude setup-token")
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    if let Err(error) = autopilot_shared::vendor_login::open_claude_setup_token() {
+                                        this.credential_error = Some(error);
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                        .child(hint_text("Sign in there, then paste the token it prints below.")),
+                )
+            })
             .child(Field::new(spec.label, self.credential_input.clone()).hint(spec.help))
             .child(Banner::warning(REFRESH_TOKEN_REFUSAL))
             .child(hint_text(replace_credential_hint(
@@ -2339,6 +2472,51 @@ impl SettingsScreen {
         }
         out
     }
+}
+
+/// "Codex" or "Grok", for dialog titles and account labels.
+fn broker_vendor_name(harness_id: &str) -> &'static str {
+    if harness_id == "codex" {
+        "Codex"
+    } else {
+        "Grok"
+    }
+}
+
+/// Encrypt a broker refresh token with the vault key on this device, store or
+/// reconnect the account, and seal the vault key to the broker if it is not
+/// yet. Shared by the pasted-token form and the browser sign-in.
+#[allow(clippy::too_many_arguments)]
+fn store_broker_credential(
+    client: &ApiClient,
+    state: &VaultState,
+    harness_id: &str,
+    reconnect_id: Option<&str>,
+    display_name: &str,
+    account_id: &str,
+    plan: Option<&str>,
+    refresh_token: &str,
+) -> ApiResult<(BrokerAccountView, bool)> {
+    let ciphertext =
+        encrypt_harness_credential(&state.vault_key, refresh_token, None).map_err(ApiError::Local)?;
+    let account = match reconnect_id {
+        Some(id) => client.reconnect_broker_account(id, &ciphertext, plan)?,
+        None => client.save_broker_account(harness_id, display_name, account_id, plan, &ciphertext)?,
+    };
+    // A subscription account is only useful if the broker can open the vault
+    // key. Seal it now if the app has not yet.
+    let mut sealed = false;
+    if let Ok(broker) = client.broker_settings() {
+        if !broker.vault_key_sealed {
+            if let Some(public_key) = broker.public_key.as_deref() {
+                let envelope =
+                    seal_vault_key_for_recipient(&state.vault_key, public_key, None).map_err(ApiError::Local)?;
+                client.seal_broker_vault_key(&envelope)?;
+                sealed = true;
+            }
+        }
+    }
+    Ok((account, sealed))
 }
 
 /// The approved devices with a key, treating `approved_now` as approved even

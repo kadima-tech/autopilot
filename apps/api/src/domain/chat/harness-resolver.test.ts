@@ -650,7 +650,7 @@ test("design: qualified harnesses, project default and override", async (t) => {
   assert.equal((await f.enqueue({ harness: "codex" })).harness, "codex");
   assert.match(await f.reason({ harness: "codex" }), /^User override: Codex CLI chosen for Brief \(Annotated low-fi spec\)\.$/);
   assert.deepEqual(await f.enqueue({ harness: "grok" }), {
-    error: `"grok" is not a qualified design harness; choose one of: claude, codex`,
+    error: `"grok" is not a qualified design harness; choose one of: claude, codex. A harness qualifies when an online, approved computer has it installed (Settings → Computers) and the project allows it.`,
   });
 
   const preferred = await designFixture(t, { defaultHarness: "codex" }, [caps(["claude", "codex"])]);
@@ -660,7 +660,7 @@ test("design: qualified harnesses, project default and override", async (t) => {
   const restricted = await designFixture(t, { allowedHarnesses: ["codex"] }, [caps(["claude", "codex"])]);
   assert.equal((await restricted.enqueue()).harness, "codex");
   assert.deepEqual(await restricted.enqueue({ harness: "claude" }), {
-    error: `"claude" is not a qualified design harness; choose one of: codex`,
+    error: `"claude" is not a qualified design harness; choose one of: codex. A harness qualifies when an online, approved computer has it installed (Settings → Computers) and the project allows it.`,
   });
 });
 
@@ -674,7 +674,7 @@ test("every surface needs an adapter on an online runtime to count a harness as 
   const design = await designFixture(t, {}, [runtime]);
   assert.deepEqual(await design.enqueue(), { harness: "codex", model: null });
   assert.deepEqual(await design.enqueue({ harness: "claude" }), {
-    error: `"claude" is not a qualified design harness; choose one of: codex`,
+    error: `"claude" is not a qualified design harness; choose one of: codex. A harness qualifies when an online, approved computer has it installed (Settings → Computers) and the project allows it.`,
   });
   const claude = (await loadDesignCapabilities(design.db, "proj_1")).harnesses.find((harness) => harness.adapter === "claude");
   assert.deepEqual(

@@ -133,7 +133,7 @@ const designMessages: HarnessMessages = {
   overrideUnavailable({ adapter, candidates }) {
     const available = candidates.map((entry) => entry.adapter);
     return available.length
-      ? `"${adapter}" is not a qualified design harness; choose one of: ${available.join(", ")}`
+      ? `"${adapter}" is not a qualified design harness; choose one of: ${available.join(", ")}. A harness qualifies when an online, approved computer has it installed (Settings → Computers) and the project allows it.`
       : `"${adapter}" cannot be used: no harness is qualified for this review.`;
   },
   surfaceUnavailable: (adapter) => `"${adapter}" is not a qualified design harness.`,

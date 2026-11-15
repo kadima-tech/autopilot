@@ -260,6 +260,7 @@ mod tests {
             last_seen: None,
             approval_state: state.into(),
             harnesses: harnesses.iter().map(|name| name.to_string()).collect(),
+            installable: Vec::new(),
             keys: Vec::new(),
         }
     }
