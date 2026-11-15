@@ -82,6 +82,10 @@ test("shared code names no harness: only its own module does", () => {
       "--",
       "packages/contracts/src",
       "apps/api/src",
+      "workers/runtime-agent/src",
+      // A harness's worker module and its adapter are where its name belongs.
+      ":!workers/runtime-agent/src/harness-modules/**",
+      ":!workers/runtime-agent/src/adapters/**",
       ":!*.test.ts",
       ":!packages/contracts/src/harnesses/**",
       ":!packages/contracts/src/fixtures/**",
