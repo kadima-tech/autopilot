@@ -362,7 +362,7 @@ impl ProjectsScreen {
                             )
                         })),
                 )
-                .hint("Stated on every run before it spends. “Subscription usage” needs a connected broker account and is labelled unverified until a live billing test is recorded. A failed refresh never switches to API credits; that is a separate choice you make here."),
+                .hint("Stated on every run before it spends. “Subscription usage” runs Codex and Grok on the account connected in Settings; other harnesses keep their own sign-in. It is labelled unverified until a live billing test is recorded, and a failed refresh never switches to API credits."),
             );
 
         if !allowed.is_empty() {
