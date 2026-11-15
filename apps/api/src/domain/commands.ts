@@ -785,6 +785,7 @@ export class CommandService {
             host: input.payload.host,
             os: input.payload.os,
             arch: input.payload.arch,
+            machineId: input.payload.machineId,
             publicKey: input.payload.publicKey,
             actorId: "local-user",
           });

@@ -480,8 +480,17 @@ export class WorkerHub {
           // with an empty error; the UI labels the result stale.
           const capabilities = preserveLastKnownCatalogs(runtime?.capabilities, msg.capabilities);
           await this.db.rows(
-            `update runtimes set status='online', last_seen=now(), host=$2, os=$3, arch=$4, capabilities=$5::jsonb, name=$6 where id=$1`,
-            [msg.runtimeId, msg.host, msg.os, msg.arch, JSON.stringify(capabilities), msg.name],
+            `update runtimes set status='online', last_seen=now(), host=$2, os=$3, arch=$4, capabilities=$5::jsonb, name=$6,
+               machine_id=coalesce($7, machine_id) where id=$1`,
+            [
+              msg.runtimeId,
+              msg.host,
+              msg.os,
+              msg.arch,
+              JSON.stringify(capabilities),
+              msg.name,
+              typeof msg.machineId === "string" && msg.machineId.trim() ? msg.machineId.trim().slice(0, 80) : null,
+            ],
           );
           // A worker re-registers on rescan and after a reconnect. Keep its
           // in-flight count: resetting to 0 would over-admit work.

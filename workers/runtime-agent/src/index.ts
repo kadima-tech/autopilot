@@ -21,6 +21,7 @@ import { attachUsage, detectInstances, instanceSignature } from "./usage";
 import { loadOrCreateRuntimeIdentity, type RuntimeIdentity } from "./identity";
 import { credentialProbeResult, unsealVaultKey } from "./run-credential";
 import { WORKER_PROTOCOL_VERSION } from "@autopilot/contracts";
+import { computerName, machineId } from "./machine";
 import type {
   DetectedHarness,
   DetectedSandbox,
@@ -36,7 +37,10 @@ const RUNTIME_ID = process.env.RUNTIME_ID ?? "rt_local";
 const TOKEN = process.env.RUNTIME_TOKEN_FILE
   ? readFileSync(process.env.RUNTIME_TOKEN_FILE, "utf8").trim()
   : (process.env.RUNTIME_TOKEN ?? "dev-local-token");
-const NAME = process.env.RUNTIME_NAME ?? `runtime-${os.hostname()}`;
+/** RUNTIME_NAME, else the computer's own name (resolved in `main`). */
+let NAME = process.env.RUNTIME_NAME?.trim() || os.hostname();
+/** Groups this worker with the native app on the same computer in Settings. */
+let MACHINE_ID: string | null = null;
 const HEARTBEAT_MS = 5000;
 const MAX_CONCURRENT = Math.floor(Number(process.env.AUTOPILOT_MAX_CONCURRENT_RUNS ?? 0)) || 0;
 /** Clones and scratch directories for leases on a control plane whose disk this runtime cannot see. */
@@ -250,6 +254,7 @@ function hello(
     host: os.hostname(),
     os: process.platform,
     arch: process.arch,
+    ...(MACHINE_ID ? { machineId: MACHINE_ID } : {}),
     publicKey: requireIdentity().publicKey,
     fingerprint: requireIdentity().fingerprint,
     capabilities: {
@@ -459,6 +464,8 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  MACHINE_ID = await machineId();
+  if (!process.env.RUNTIME_NAME?.trim()) NAME = await computerName();
   connect();
 }
 

@@ -23,11 +23,12 @@ use autopilot_shared::client_identity;
 use autopilot_shared::harness_credentials::{
     encrypt_harness_credential, prepare_vault_rotation, refresh_token_refusal, restore_vault_key,
     seal_vault_key_for_recipient, wrap_vault_key_for_recovery, CredentialSpec, CredentialToRotate,
-    RotationRecipient, VaultDeviceView, VaultRecipient,
+    ComputerView, RotationRecipient, VaultDeviceView, VaultRecipient,
     VaultSettingsView, VaultView, REFRESH_TOKEN_REFUSAL,
 };
 use autopilot_shared::present::{
-    audit_action_label, audit_actor, audit_subject, credential_created_line, credential_profiles,
+    audit_action_label, audit_actor, audit_subject, computer_detail, computer_roles_label,
+    computer_state_label, computer_work_line, credential_created_line, credential_profiles,
     credential_profiles_line, credential_used_line, device_approval_label, device_approval_line,
     device_detail, device_fingerprint, device_kind_label, device_vault_label,
     replace_credential_hint, runtime_key_changed_notice, vault_summary, CredentialProfile,
@@ -67,8 +68,12 @@ pub struct SettingsScreen {
     vault_error: Option<String>,
     /// The server has a vault this device cannot open yet.
     awaiting_restore: bool,
-    /// A device revocation waiting for confirmation.
-    revoke_form: Option<VaultDeviceView>,
+    /// A revocation waiting for confirmation: one key, or every key on a computer.
+    revoke_form: Option<RevokeTarget>,
+    /// This app's own client-device id, from its registration.
+    this_device_id: Option<String>,
+    /// Computers whose per-key details are open.
+    expanded_computers: std::collections::HashSet<String>,
     revoke_busy: bool,
     revoke_error: Option<String>,
     /// The revoked device whose replacement rotation is offered.
@@ -99,6 +104,13 @@ pub struct SettingsScreen {
     broker_token_input: Entity<TextInput>,
 
     _inputs: Vec<Subscription>,
+}
+
+/// What a revoke dialog removes: the keys and the name the user recognises.
+#[derive(Clone)]
+struct RevokeTarget {
+    name: String,
+    keys: Vec<VaultDeviceView>,
 }
 
 /// The harness an account dialog is for, and the account being reconnected.
@@ -149,6 +161,8 @@ impl SettingsScreen {
             vault_error: None,
             awaiting_restore: false,
             revoke_form: None,
+            this_device_id: None,
+            expanded_computers: std::collections::HashSet::new(),
             revoke_busy: false,
             revoke_error: None,
             revoked: None,
@@ -238,28 +252,36 @@ impl SettingsScreen {
                 let store = vault_store::default_store();
                 let local = vault_store::load_vault(store.as_ref()).map_err(ApiError::Local)?;
                 let mut warning = None;
+                let mut this_device_id = None;
                 match client_identity::ensure_client_identity(store.as_ref()) {
                     Ok(identity) => {
-                        if let Err(error) = client.register_client_device(
+                        let host = autopilot_shared::machine::host_name();
+                        let machine_id = autopilot_shared::machine::machine_id();
+                        match client.register_client_device(
                             &client_identity::device_name(),
-                            None,
+                            host.as_deref(),
+                            machine_id.as_deref(),
                             std::env::consts::OS,
                             std::env::consts::ARCH,
                             &identity.public_key,
                         ) {
-                            warning = Some(error.message());
+                            Ok(device) => this_device_id = Some(device.id),
+                            Err(error) => warning = Some(error.message()),
                         }
                     }
                     Err(error) => warning = Some(error),
                 }
                 let settings = client.vault_settings()?;
                 let broker = client.broker_settings();
-                Ok((settings, local, warning, broker))
+                Ok((settings, local, warning, broker, this_device_id))
             },
             |this, result, cx| {
                 this.vault_loading = false;
                 match result {
-                    Ok((settings, local, warning, broker)) => {
+                    Ok((settings, local, warning, broker, this_device_id)) => {
+                        if this_device_id.is_some() {
+                            this.this_device_id = this_device_id;
+                        }
                         this.awaiting_restore = match (&settings.vault, &local) {
                             (Some(remote), Some(local)) => {
                                 // A device key that does not open the server's
@@ -308,15 +330,36 @@ impl SettingsScreen {
     }
 
     /// The approved runtimes and client devices that must receive a wrap.
-    fn recipient_targets(
-        &self,
-        approved_now: Option<&Runtime>,
-    ) -> Result<Vec<RotationRecipient>, String> {
-        recipient_targets(&self.runtimes, &self.client_devices(), approved_now)
+    fn recipient_targets(&self) -> Result<Vec<RotationRecipient>, String> {
+        recipient_targets(&self.runtimes, &self.client_devices(), &[], &[])
     }
 
     fn open_revoke(&mut self, device: VaultDeviceView, cx: &mut Context<Self>) {
-        self.revoke_form = Some(device);
+        self.revoke_form = Some(RevokeTarget {
+            name: device.name.clone(),
+            keys: vec![device],
+        });
+        self.revoke_error = None;
+        cx.notify();
+    }
+
+    /// Remove every key on a computer: the app's and each worker's.
+    fn open_revoke_computer(&mut self, computer: &ComputerView, cx: &mut Context<Self>) {
+        let keys: Vec<VaultDeviceView> = computer
+            .keys
+            .iter()
+            .filter(|key| {
+                RuntimeApprovalState::parse(&key.approval_state) != Some(RuntimeApprovalState::Removed)
+            })
+            .cloned()
+            .collect();
+        if keys.is_empty() {
+            return;
+        }
+        self.revoke_form = Some(RevokeTarget {
+            name: computer.name.clone(),
+            keys,
+        });
         self.revoke_error = None;
         cx.notify();
     }
@@ -337,26 +380,28 @@ impl SettingsScreen {
     /// out. A rotation is offered afterwards but never forced: another device
     /// still needs to hold the key.
     fn confirm_revoke(&mut self, cx: &mut Context<Self>) {
-        let Some(device) = self.revoke_form.clone() else {
+        let Some(target) = self.revoke_form.clone() else {
             return;
         };
         if self.revoke_busy {
             return;
         }
-        let id = device.id.clone();
-        let name = device.name.clone();
-        let is_runtime = device.kind != "device";
+        let name = target.name.clone();
+        let keys = target.keys.clone();
         self.revoke_busy = true;
         self.revoke_error = None;
         screen::fetch(
             &self.client,
             cx,
             move |client| {
-                if is_runtime {
-                    client.remove_runtime(&id)
-                } else {
-                    client.remove_client_device(&id)
+                for key in &keys {
+                    if key.kind == "device" {
+                        client.remove_client_device(&key.id)?;
+                    } else {
+                        client.remove_runtime(&key.id)?;
+                    }
                 }
+                Ok(())
             },
             move |this, result, cx| {
                 this.revoke_busy = false;
@@ -415,7 +460,7 @@ impl SettingsScreen {
             cx.notify();
             return;
         }
-        let targets = match self.recipient_targets(None) {
+        let targets = match self.recipient_targets() {
             Ok(targets) => targets,
             Err(error) => {
                 self.rotate_error = Some(error);
@@ -549,7 +594,7 @@ impl SettingsScreen {
                             // A newly approved runtime must receive the sealed
                             // vault key now; otherwise it stays credential-less
                             // until the next credential save or a reconnect.
-                            this.rewrap_after_approval(approved_runtime, cx);
+                            this.rewrap_after_approval(vec![approved_runtime], Vec::new(), name.clone(), cx);
                         }
                         // The sidebar/status-bar runtime list and harness rows
                         // read the same approval state; ask the shell to reload.
@@ -569,7 +614,13 @@ impl SettingsScreen {
     /// The vault key lives on this device, so the control plane cannot do this
     /// itself. When this device has no vault key (another device owns it),
     /// there is nothing to send; the vault panel already explains the restore.
-    fn rewrap_after_approval(&mut self, approved: Runtime, cx: &mut Context<Self>) {
+    fn rewrap_after_approval(
+        &mut self,
+        approved: Vec<Runtime>,
+        approved_devices: Vec<String>,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
         if self.vault.is_none() {
             return;
         }
@@ -581,7 +632,8 @@ impl SettingsScreen {
             &self.runtimes,
             &client_devices,
             &state.vault_key,
-            Some(&approved),
+            &approved,
+            &approved_devices,
         ) {
             Ok(recipients) => recipients,
             Err(error) => {
@@ -590,7 +642,6 @@ impl SettingsScreen {
                 return;
             }
         };
-        let name = approved.name_or_id().to_owned();
         let wraps = recipients.len();
         screen::fetch(
             &self.client,
@@ -1559,22 +1610,216 @@ impl SettingsScreen {
         card.into_any_element()
     }
 
-    fn section(&self, title: &str, hint: Option<&str>, devices: &[VaultDeviceView], cx: &mut Context<Self>) -> AnyElement {
-        if devices.is_empty() {
-            return div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(section_head(title.to_owned(), hint))
-                .child(EmptyNote::new("Nothing here.").compact())
-                .into_any_element();
+    /// Approve or reject every key on a computer that is waiting for that
+    /// decision, then share the vault key with everything just approved.
+    fn decide_computer(&mut self, computer: ComputerView, approve: bool, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
         }
+        let keys: Vec<VaultDeviceView> = computer
+            .keys
+            .iter()
+            .filter(|key| {
+                let state = RuntimeApprovalState::parse(&key.approval_state).unwrap_or_default();
+                if approve {
+                    state != RuntimeApprovalState::Approved
+                } else {
+                    state == RuntimeApprovalState::Pending
+                }
+            })
+            .cloned()
+            .collect();
+        if keys.is_empty() {
+            return;
+        }
+        let approved_runtimes: Vec<Runtime> = keys
+            .iter()
+            .filter(|key| key.kind != "device")
+            .filter_map(|key| self.runtimes.iter().find(|runtime| runtime.id == key.id).cloned())
+            .collect();
+        let approved_devices: Vec<String> = keys
+            .iter()
+            .filter(|key| key.kind == "device")
+            .map(|key| key.id.clone())
+            .collect();
+        let name = computer.name.clone();
+        self.busy = Some(computer.id.clone());
+        self.error = None;
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| {
+                for key in &keys {
+                    match (key.kind == "device", approve) {
+                        (true, true) => client.approve_client_device(&key.id)?,
+                        (true, false) => client.reject_client_device(&key.id)?,
+                        (false, true) => Action::Approve.request(&client, &key.id)?,
+                        (false, false) => Action::Reject.request(&client, &key.id)?,
+                    }
+                }
+                Ok(())
+            },
+            move |this, result, cx| {
+                this.busy = None;
+                match result {
+                    Ok(()) => {
+                        this.note = Some(format!(
+                            "{} {name}",
+                            if approve { "Approved" } else { "Rejected" }
+                        ));
+                        this.refresh(cx);
+                        this.refresh_settings(cx);
+                        if approve {
+                            this.rewrap_after_approval(approved_runtimes, approved_devices, name.clone(), cx);
+                        }
+                        cx.emit(ScreenEvent::Refresh);
+                    }
+                    Err(error) => this.error = Some(error.message()),
+                }
+                cx.notify();
+            },
+        );
+        cx.notify();
+    }
+
+    fn toggle_computer(&mut self, id: String, cx: &mut Context<Self>) {
+        if !self.expanded_computers.remove(&id) {
+            self.expanded_computers.insert(id);
+        }
+        cx.notify();
+    }
+
+    /// One computer: what it is, whether it is up, what work it can take, and
+    /// one set of actions for all of its keys. The keys themselves are under
+    /// Details.
+    fn computer_card(&self, computer: &ComputerView, cx: &mut Context<Self>) -> AnyElement {
+        let base = theme().base;
+        let state = RuntimeApprovalState::parse(&computer.approval_state).unwrap_or_default();
+        let tone = match state {
+            RuntimeApprovalState::Pending => DotTone::Warning,
+            RuntimeApprovalState::Approved if computer.online => DotTone::Live,
+            _ => DotTone::Idle,
+        };
+        let busy = self.busy.as_deref() == Some(computer.id.as_str());
+        let this_computer = self
+            .this_device_id
+            .as_deref()
+            .is_some_and(|id| computer.keys.iter().any(|key| key.id == id));
+        let id = computer.id.clone();
+        let mut actions: Vec<AnyElement> = Vec::new();
+        match state {
+            RuntimeApprovalState::Pending => {
+                let approve = computer.clone();
+                actions.push(
+                    Button::new(SharedString::from(format!("computer-approve-{id}")), "Approve")
+                        .primary()
+                        .pending(busy)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.decide_computer(approve.clone(), true, cx)
+                        }))
+                        .into_any_element(),
+                );
+                let reject = computer.clone();
+                actions.push(
+                    Button::new(SharedString::from(format!("computer-reject-{id}")), "Reject")
+                        .pending(busy)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.decide_computer(reject.clone(), false, cx)
+                        }))
+                        .into_any_element(),
+                );
+            }
+            RuntimeApprovalState::Approved => {
+                let remove = computer.clone();
+                actions.push(
+                    Button::new(SharedString::from(format!("computer-remove-{id}")), "Remove")
+                        .danger()
+                        .pending(busy)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.open_revoke_computer(&remove, cx)
+                        }))
+                        .into_any_element(),
+                );
+            }
+            RuntimeApprovalState::Rejected | RuntimeApprovalState::Removed => {
+                let approve = computer.clone();
+                actions.push(
+                    Button::new(SharedString::from(format!("computer-reapprove-{id}")), "Approve")
+                        .pending(busy)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.decide_computer(approve.clone(), true, cx)
+                        }))
+                        .into_any_element(),
+                );
+            }
+        }
+        let expanded = self.expanded_computers.contains(&computer.id);
+        let toggle_id = computer.id.clone();
+        let details = Button::new(
+            SharedString::from(format!("computer-details-{id}")),
+            if expanded { "Hide details" } else { "Details" },
+        )
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            this.toggle_computer(toggle_id.clone(), cx)
+        }));
+        let now = autopilot_shared::present::now_seconds();
+        let mut card = Panel::new()
+            .surface(autopilot_ui::Surface::Raised)
+            .p(px(14.))
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(StatusDot::new(tone))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(computer.name.clone()),
+                    )
+                    .child(Tag::new(computer_roles_label(computer)))
+                    .when(this_computer, |el| el.child(Tag::new("This computer")))
+                    .when_some(computer_state_label(computer), |el, label| el.child(Tag::new(label)))
+                    .child(div().flex_1())
+                    .children(actions)
+                    .child(details),
+            )
+            .child(
+                div()
+                    .text_size(text::small())
+                    .text_color(color(base.dim))
+                    .child(computer_work_line(computer)),
+            )
+            .child(
+                div()
+                    .text_size(text::small())
+                    .text_color(color(base.faint))
+                    .child(computer_detail(computer, now)),
+            );
+        if expanded {
+            card = card.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .pt(px(4.))
+                    .children(computer.keys.iter().map(|key| self.card(key, cx))),
+            );
+        }
+        card.into_any_element()
+    }
+
+    fn computers_section(&self, computers: &[ComputerView], cx: &mut Context<Self>) -> AnyElement {
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(section_head(title.to_owned(), hint))
-            .children(devices.iter().map(|device| self.card(device, cx)))
+            .child(section_head(
+                "Computers".to_owned(),
+                Some("Each computer that runs the app or takes work. Approve a computer before it can take work or use stored credentials."),
+            ))
+            .children(computers.iter().map(|computer| self.computer_card(computer, cx)))
             .into_any_element()
     }
 
@@ -1878,15 +2123,15 @@ impl SettingsScreen {
             .into_any_element()
     }
 
-    fn revoke_dialog(&self, device: &VaultDeviceView, cx: &mut Context<Self>) -> AnyElement {
+    fn revoke_dialog(&self, target: &RevokeTarget, cx: &mut Context<Self>) -> AnyElement {
         let busy = self.revoke_busy;
         let mut dialog = Dialog::new(
             "revoke-device-dialog",
-            format!("Revoke {}?", device.name),
+            format!("Remove {}?", target.name),
         )
         .on_close(cx.listener(|this, _: &ClickEvent, _, cx| this.close_revoke(cx)))
         .child(Banner::warning(autopilot_shared::present::revoke_warning(
-            &device.name,
+            &target.name,
         )))
         .child(hint_text(
             "The wrapped vault key is deleted now. A runtime is disconnected and receives no further leases. Rotating the vault key afterwards re-wraps it for the remaining devices.",
@@ -1897,7 +2142,7 @@ impl SettingsScreen {
         let close = Button::new("revoke-cancel", "Cancel")
             .disabled(busy)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_revoke(cx)));
-        let revoke = Button::new("revoke-confirm", "Revoke device")
+        let revoke = Button::new("revoke-confirm", "Remove")
             .danger()
             .pending(busy)
             .pending_label("Revoking…")
@@ -2080,8 +2325,8 @@ impl SettingsScreen {
         if let Some(form) = self.broker_form.as_ref() {
             out.push(self.broker_dialog(form, cx));
         }
-        if let Some(device) = self.revoke_form.as_ref() {
-            out.push(self.revoke_dialog(device, cx));
+        if let Some(target) = self.revoke_form.as_ref() {
+            out.push(self.revoke_dialog(target, cx));
         }
         if self.rotate_open {
             out.push(self.rotate_dialog(cx));
@@ -2102,10 +2347,11 @@ impl SettingsScreen {
 fn recipient_targets(
     runtimes: &[Runtime],
     client_devices: &[VaultDeviceView],
-    approved_now: Option<&Runtime>,
+    approved_now: &[Runtime],
+    approved_devices_now: &[String],
 ) -> Result<Vec<RotationRecipient>, String> {
     let mut all = runtimes.to_vec();
-    if let Some(runtime) = approved_now {
+    for runtime in approved_now {
         let mut approved = runtime.clone();
         approved.approval_state = "approved".to_owned();
         match all.iter_mut().find(|row| row.id == runtime.id) {
@@ -2136,7 +2382,8 @@ fn recipient_targets(
     }
     for device in client_devices.iter().filter(|device| {
         device.kind == "device"
-            && RuntimeApprovalState::parse(&device.approval_state) == Some(RuntimeApprovalState::Approved)
+            && (RuntimeApprovalState::parse(&device.approval_state) == Some(RuntimeApprovalState::Approved)
+                || approved_devices_now.contains(&device.id))
     }) {
         let (Some(public_key), Some(fingerprint)) = (
             device.public_key.as_deref().filter(|key| !key.is_empty()),
@@ -2172,9 +2419,10 @@ fn seal_recipients_with_approved(
     runtimes: &[Runtime],
     client_devices: &[VaultDeviceView],
     vault_key: &str,
-    approved_now: Option<&Runtime>,
+    approved_now: &[Runtime],
+    approved_devices_now: &[String],
 ) -> Result<Vec<VaultRecipient>, String> {
-    let targets = recipient_targets(runtimes, client_devices, approved_now)?;
+    let targets = recipient_targets(runtimes, client_devices, approved_now, approved_devices_now)?;
     seal_targets(vault_key, &targets)
 }
 
@@ -2183,7 +2431,7 @@ fn seal_recipients(
     client_devices: &[VaultDeviceView],
     vault_key: &str,
 ) -> Result<Vec<VaultRecipient>, String> {
-    seal_recipients_with_approved(runtimes, client_devices, vault_key, None)
+    seal_recipients_with_approved(runtimes, client_devices, vault_key, &[], &[])
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2258,26 +2506,19 @@ fn harness_signature(harnesses: &[Harness]) -> Vec<HarnessSignature> {
 impl Render for SettingsScreen {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let base = theme().base;
-        let devices = self
+        let computers = self
             .settings
             .as_ref()
-            .map(|settings| settings.devices.clone())
+            .map(|settings| settings.computers.clone())
             .unwrap_or_default();
-        let pending: Vec<VaultDeviceView> = devices
+        let approved = computers
             .iter()
-            .filter(|device| device.approval_state == "pending")
-            .cloned()
-            .collect();
-        let approved: Vec<VaultDeviceView> = devices
+            .filter(|computer| computer.approval_state == "approved")
+            .count();
+        let pending = computers
             .iter()
-            .filter(|device| device.approval_state == "approved")
-            .cloned()
-            .collect();
-        let other: Vec<VaultDeviceView> = devices
-            .iter()
-            .filter(|device| device.approval_state != "pending" && device.approval_state != "approved")
-            .cloned()
-            .collect();
+            .filter(|computer| computer.approval_state == "pending")
+            .count();
         let credentials = self
             .settings
             .as_ref()
@@ -2293,11 +2534,9 @@ impl Render for SettingsScreen {
             "Reading Settings…".to_owned()
         } else {
             format!(
-                "{credentials} credential{} · {} approved device{} · {} awaiting approval",
+                "{credentials} credential{} · {approved} computer{} · {pending} waiting for approval",
                 if credentials == 1 { "" } else { "s" },
-                approved.len(),
-                if approved.len() == 1 { "" } else { "s" },
-                pending.len(),
+                if approved == 1 { "" } else { "s" },
             )
         });
         div()
@@ -2330,24 +2569,10 @@ impl Render for SettingsScreen {
                     .child(self.vault_panel(cx))
                     .child(self.credentials_panel(cx))
                     .child(self.broker_panel(cx))
-                    .child(self.section(
-                        "Pending approval",
-                        Some("These devices are connected but receive no leases and no vault key."),
-                        &pending,
-                        cx,
-                    ))
-                    .child(self.section(
-                        "Approved devices",
-                        Some("These devices may receive leases; the vault key is wrapped only for the approved key."),
-                        &approved,
-                        cx,
-                    ))
-                    .when(!other.is_empty(), |el| {
-                        el.child(self.section("Not approved", None, &other, cx))
-                    })
-                    .when(devices.is_empty() && !self.vault_loading, |el| {
+                    .when(!computers.is_empty(), |el| el.child(self.computers_section(&computers, cx)))
+                    .when(computers.is_empty() && !self.vault_loading, |el| {
                         el.child(EmptyNote::new(
-                            "No device has connected yet. Start a worker or open this settings screen on another Mac, then approve its fingerprint here.",
+                            "No computer has connected yet. Start a worker or open Autopilot on another computer, then approve it here.",
                         ))
                     })
                     .child(self.audit_panel(cx)),
@@ -2429,6 +2654,7 @@ mod tests {
             host: None,
             os: Some("darwin".into()),
             arch: Some("arm64".into()),
+            machine_id: None,
             public_key: Some("x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8".into()),
             fingerprint: Some("rtfp-1111-2222-3333-4444-5555".into()),
             approval_state: state.into(),
@@ -2472,11 +2698,28 @@ mod tests {
             std::slice::from_ref(&pending),
             &[],
             "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
-            Some(&pending),
+            std::slice::from_ref(&pending),
+            &[],
         )
         .unwrap();
         assert_eq!(recipients.len(), 1);
         assert_eq!(recipients[0].id, "rt_1");
+    }
+
+    #[test]
+    fn approving_a_computer_wraps_its_app_key_and_its_worker_key_together() {
+        let pending = runtime("pending");
+        let device = client_device("pending");
+        let recipients = seal_recipients_with_approved(
+            std::slice::from_ref(&pending),
+            std::slice::from_ref(&device),
+            "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+            std::slice::from_ref(&pending),
+            &[device.id.clone()],
+        )
+        .unwrap();
+        let ids: Vec<&str> = recipients.iter().map(|recipient| recipient.id.as_str()).collect();
+        assert_eq!(ids, vec!["rt_1", "cdev_1"]);
     }
 
     #[test]

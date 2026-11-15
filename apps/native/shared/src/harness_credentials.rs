@@ -307,6 +307,9 @@ pub struct VaultDeviceView {
     pub host: Option<String>,
     pub os: Option<String>,
     pub arch: Option<String>,
+    /// Groups this key with the other keys on the same computer.
+    #[serde(default)]
+    pub machine_id: Option<String>,
     pub public_key: Option<String>,
     pub fingerprint: Option<String>,
     pub approval_state: String,
@@ -342,8 +345,32 @@ pub struct VaultSettingsView {
     pub credentials: Vec<HarnessCredentialView>,
     #[serde(default)]
     pub devices: Vec<VaultDeviceView>,
+    /// `devices` grouped by machine (`groupComputers` in the contracts).
+    #[serde(default)]
+    pub computers: Vec<ComputerView>,
     #[serde(default)]
     pub audit: Vec<VaultAuditEntry>,
+}
+
+/// One computer: the app's key and any worker keys on the same machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComputerView {
+    pub id: String,
+    pub name: String,
+    pub host: Option<String>,
+    pub os: Option<String>,
+    pub arch: Option<String>,
+    /// `worker` and/or `app`.
+    #[serde(default)]
+    pub roles: Vec<String>,
+    pub online: bool,
+    pub last_seen: Option<String>,
+    pub approval_state: String,
+    #[serde(default)]
+    pub harnesses: Vec<String>,
+    #[serde(default)]
+    pub keys: Vec<VaultDeviceView>,
 }
 
 /// A credential's ciphertext, read only for a vault-key rotation.

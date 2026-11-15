@@ -19,6 +19,7 @@ import type {
 } from "./harness-credentials";
 import type { RecoveryWrap } from "./harness-credentials";
 import type { SealedBoxEnvelope } from "./harness-credentials";
+import type { ComputerView } from "./computers";
 
 /** Where a client device sits in the approval lifecycle, as a runtime does. */
 export type ClientDeviceApprovalState = (typeof RUNTIME_APPROVAL_STATES)[number];
@@ -64,6 +65,8 @@ export interface VaultDeviceView {
   host: string | null;
   os: string | null;
   arch: string | null;
+  /** `machineIdFromRaw` of the OS hardware id; groups keys into one computer. */
+  machineId: string | null;
   publicKey: string | null;
   fingerprint: string | null;
   approvalState: ClientDeviceApprovalState;
@@ -98,6 +101,8 @@ export interface VaultSettingsView {
   vault: VaultView | null;
   credentials: HarnessCredentialView[];
   devices: VaultDeviceView[];
+  /** `devices` grouped by machine; what the Settings screen lists. */
+  computers: ComputerView[];
   audit: VaultAuditEntry[];
 }
 
