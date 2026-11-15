@@ -10,6 +10,8 @@
 .claude
 .pnpm-store
 apps/tauri
+# The native app is not part of either image; its target/ is gigabytes.
+apps/native
 apps/desktop/release
 docs
 *.log

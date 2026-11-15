@@ -29,7 +29,9 @@ COPY apps/api apps/api
 COPY workers workers
 COPY skills skills
 
-FROM base AS runtime
+# OS packages and the entrypoint: independent of the source, so a code change
+# never rebuilds them.
+FROM base AS os
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git openssh-client ca-certificates tini curl \
  && rm -rf /var/lib/apt/lists/*
@@ -37,24 +39,14 @@ COPY deploy/docker/entrypoint.sh /usr/local/bin/autopilot-entrypoint
 RUN chmod 0755 /usr/local/bin/autopilot-entrypoint \
  && mkdir -p /data \
  && chown node:node /data
-COPY --from=deps --chown=root:root /app /app
-ARG AUTOPILOT_COMMIT=unknown
 ENV NODE_ENV=production \
     DATA_DIR=/data \
-    AUTOPILOT_COMMIT=${AUTOPILOT_COMMIT} \
     GIT_TERMINAL_PROMPT=0
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/autopilot-entrypoint"]
 
-FROM runtime AS api
-ENV AUTOPILOT_HOST=0.0.0.0 \
-    PORT=3001
-USER node
-EXPOSE 3001
-HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
-  CMD curl -fsS "http://127.0.0.1:${PORT}/api/health" >/dev/null || exit 1
-CMD ["/app/node_modules/.bin/tsx", "apps/api/src/server.ts"]
-
-FROM runtime AS worker
+# The worker's toolchain and harness CLIs, also independent of the source:
+# they used to sit after the app copy and were reinstalled on every commit.
+FROM os AS worker-tools
 # Agents run project builds and tests, so the worker carries a general toolchain.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 make g++ ripgrep jq procps less unzip \
@@ -62,7 +54,11 @@ RUN apt-get update \
 ARG CLAUDE_CODE_VERSION=latest
 ARG CODEX_VERSION=latest
 ARG OPENCODE_VERSION=latest
-RUN npm install -g --no-fund --no-audit \
+# CI passes the date, so "latest" is re-resolved once a day rather than frozen
+# in the layer cache (or reinstalled on every commit, as before).
+ARG HARNESS_CLI_REFRESH=unset
+RUN echo "harness CLIs as of ${HARNESS_CLI_REFRESH}" \
+ && npm install -g --no-fund --no-audit \
       "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
       "@openai/codex@${CODEX_VERSION}" \
       "opencode-ai@${OPENCODE_VERSION}" \
@@ -71,5 +67,22 @@ RUN npm install -g --no-fund --no-audit \
 # Mount points for harness logins, so a named volume inherits node ownership.
 RUN mkdir -p /home/node/.claude /home/node/.codex /home/node/.config/opencode /home/node/.local/share/opencode \
  && chown -R node:node /home/node
+
+FROM os AS api
+COPY --from=deps --chown=root:root /app /app
+ARG AUTOPILOT_COMMIT=unknown
+ENV AUTOPILOT_COMMIT=${AUTOPILOT_COMMIT} \
+    AUTOPILOT_HOST=0.0.0.0 \
+    PORT=3001
+USER node
+EXPOSE 3001
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
+  CMD curl -fsS "http://127.0.0.1:${PORT}/api/health" >/dev/null || exit 1
+CMD ["/app/node_modules/.bin/tsx", "apps/api/src/server.ts"]
+
+FROM worker-tools AS worker
+COPY --from=deps --chown=root:root /app /app
+ARG AUTOPILOT_COMMIT=unknown
+ENV AUTOPILOT_COMMIT=${AUTOPILOT_COMMIT}
 USER node
 CMD ["/app/node_modules/.bin/tsx", "workers/runtime-agent/src/index.ts"]
