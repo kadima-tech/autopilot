@@ -2,6 +2,19 @@
 
 ## Maintenance Log
 
+### 2026-11-15 — Moved the control plane to the Pi cluster; Macs became workers
+
+- **What:** the API now runs as Portainer stack `autopilot` (id 21) on `swarm-manager-01`, the SSD-backed node labelled `autopilot=true`. It uses database `autopilot` on the shared Postgres and is reached at `http://192.168.2.188:3011` (LAN only for now). Port 3001 was already taken by `thuisbar-dashboard`. The Pi worker is scaled to 0 (`AUTOPILOT_WORKER_REPLICAS=0`). The MacBook (`rt_local`) and the Mac Studio (`rt_mac_studio`) take leases over git.
+- **How:** `db:export-to-postgres` copied 157,947 rows across 67 tables, with counts and fingerprints matching, plus a 967 MB file tarball. The local `pgdata` is kept as `.data/pgdata.pre-cluster`. The stack's secrets live in `/root/autopilot/autopilot.env` on the manager (mode 600) and in the Portainer stack env.
+- **Snags:**
+  - The data volume was created and filled before the stack existed, so `/data` belonged to root and the API failed with `EACCES mkdir /data/git-hooks`. The docs' load command now also chowns `/data`.
+  - Portainer's first create failed with "network shared … could not be found". The second attempt worked.
+  - The manager has no `sftp-server`, so the tarball was streamed with `ssh cat`.
+- **Open:**
+  - The API has no `GITHUB_TOKEN`, so change-request sync and pushes fail.
+  - 29 repos had no mirror on the Mac; the API will create them from their remotes on first use, which also needs that token.
+  - 10 worktrees with uncommitted changes stayed on the MacBook in `.data/worktrees`.
+
 ### 2026-11-15 — Image builds had been failing on `main` since 2026-11-13
 
 - **Symptom:** every `Images` run on `main` after `feea7ae` failed, so nothing was published to Artifact Registry and the cluster could only run the 2026-11-12 images.
