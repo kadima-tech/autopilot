@@ -67,6 +67,14 @@ insert into credential_vault_recipients (vault_id, recipient_kind, recipient_id,
   ('vault_install', 'runtime', 'rt_local', 'rtfp-0000-0000-0000-0000-0000', '{"v": 1, "alg": "x"}');
 insert into harness_credentials (id, profile_id, harness_id, kind, vault_id, ciphertext) values
   ('cred_1', 'hp_1', 'claude', 'claude_code_oauth_token', 'vault_install', '{"v": 1, "alg": "x"}');
+insert into broker_accounts (id, harness_id, display_name, account_id, vault_id, ciphertext, token_endpoint, client_id)
+  values ('bracct_1', 'codex', 'Work', 'acct_1', 'vault_install', '{"v": 1}'::jsonb, 'https://auth.openai.com/oauth/token', 'client');
+insert into broker_refresh_leases (account_id, owner_id, generation, expires_at)
+  values ('bracct_1', 'owner_1', 1, now() + interval '1 hour');
+insert into broker_refresh_attempts (id, account_id, owner_id, generation_before, outcome)
+  values ('brtry_1', 'bracct_1', 'owner_1', 1, 'rotated');
+insert into broker_vault_keys (id, envelope, fingerprint)
+  values ('broker_install', '{"v": 1}'::jsonb, 'demo');
 insert into client_devices (id, name, public_key, fingerprint) values
   ('cdev_1', 'Studio Mac', 'x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8', 'rtfp-1111-2222-3333-4444-5555');
 insert into settings_audit (id, action, subject_kind, subject_id, subject_label, actor_id) values

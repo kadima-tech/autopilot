@@ -126,6 +126,22 @@ export function mapRun(row: Row): RunView {
     startedAt: toIso(row.started_at),
     finishedAt: toIso(row.finished_at),
     createdAt: toIso(row.created_at) ?? new Date().toISOString(),
+    billing:
+      row.billing_mode === "subscription" || row.billing_mode === "credits"
+        ? {
+            mode: row.billing_mode,
+            label:
+              typeof row.billing_label === "string" && row.billing_label
+                ? row.billing_label
+                : row.billing_mode === "subscription"
+                  ? "Subscription usage"
+                  : "API credits",
+            source:
+              row.billing_source === "profile" || row.billing_source === "project"
+                ? row.billing_source
+                : "default",
+          }
+        : null,
     usage: mapRunUsage(row),
   };
 }
@@ -175,6 +191,9 @@ const LATEST_RUN_COLUMNS = /* sql */ `
   r.usage_source as latest_run_usage_source,
   r.usage_detail as latest_run_usage_detail,
   r.usage_recorded_at as latest_run_usage_recorded_at,
+  r.billing_mode as latest_run_billing_mode,
+  r.billing_label as latest_run_billing_label,
+  r.billing_source as latest_run_billing_source,
   r.created_at as latest_run_created_at
 `;
 
@@ -215,6 +234,9 @@ function mapLatestRun(row: Row): RunView | null {
     usage_source: row.latest_run_usage_source,
     usage_detail: row.latest_run_usage_detail,
     usage_recorded_at: row.latest_run_usage_recorded_at,
+    billing_mode: row.latest_run_billing_mode,
+    billing_label: row.latest_run_billing_label,
+    billing_source: row.latest_run_billing_source,
     created_at: row.latest_run_created_at,
   });
 }

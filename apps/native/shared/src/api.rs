@@ -5,6 +5,7 @@
 //! renders. Unknown fields are ignored and malformed values fall back to
 //! defaults, so a contract addition never breaks the desktop app.
 
+use crate::broker::{BrokerAccountView, BrokerSettingsView};
 use crate::chat::{ChatSurface, ChatView};
 use crate::de;
 use crate::harness_credentials::{
@@ -223,6 +224,20 @@ pub struct Run {
     /// which numbers are missing rather than inventing them.
     #[serde(deserialize_with = "de::opt")]
     pub usage: Option<RunUsage>,
+    /// How the run paid, recorded before the harness started. `None` means the
+    /// run predates explicit billing; the UI says so instead of guessing.
+    #[serde(deserialize_with = "de::opt")]
+    pub billing: Option<RunBilling>,
+}
+
+/// The billing decision carried by a run.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunBilling {
+    /// `subscription` or `credits`.
+    pub mode: String,
+    pub label: String,
+    pub source: String,
 }
 
 /// What one run consumed, as the harness or the platform measured it.
@@ -247,6 +262,16 @@ pub struct RunUsage {
 }
 
 impl Run {
+    /// The label a run card shows; a legacy run says billing was not recorded.
+    pub fn billing_label(&self) -> String {
+        match self.billing.as_ref() {
+            Some(billing) if !billing.label.is_empty() => billing.label.clone(),
+            Some(billing) if billing.mode == "subscription" => "Subscription usage".to_owned(),
+            Some(_) => "API credits".to_owned(),
+            None => "Billing not recorded".to_owned(),
+        }
+    }
+
     pub fn is_active(&self) -> bool {
         matches!(
             self.status.as_str(),
@@ -1334,12 +1359,95 @@ impl ApiClient {
         self.get_json("/api/vault/rotation")
     }
 
+    /// The broker's Settings read: accounts, readiness and public key.
+    pub fn broker_settings(&self) -> ApiResult<BrokerSettingsView> {
+        self.get_json("/api/broker/settings")
+    }
+
+    /// Seal the install vault key to the broker's X25519 public key.
+    pub fn seal_broker_vault_key(&self, envelope: &crate::harness_credentials::SealedBoxEnvelope) -> ApiResult<()> {
+        self.send_json(
+            "POST",
+            "/api/broker/vault-key",
+            serde_json::json!({ "envelope": envelope }),
+        )
+        .map(|_| ())
+    }
+
+    /// Connect one subscription account. The ciphertext is encrypted locally
+    /// under the vault key; the refresh token never leaves this process.
+    pub fn save_broker_account(
+        &self,
+        harness_id: &str,
+        display_name: &str,
+        account_id: &str,
+        plan_type: Option<&str>,
+        ciphertext: &CredentialCiphertext,
+    ) -> ApiResult<BrokerAccountView> {
+        #[derive(Deserialize)]
+        struct Body {
+            account: BrokerAccountView,
+        }
+        self.send_json(
+            "POST",
+            "/api/broker/accounts",
+            serde_json::json!({
+                "harnessId": harness_id,
+                "displayName": display_name,
+                "accountId": account_id,
+                "planType": plan_type,
+                "ciphertext": ciphertext,
+            }),
+        )
+        .and_then(|value| serde_json::from_value::<Body>(value).map(|body| body.account).map_err(|err| ApiError::Decode(err.to_string())))
+    }
+
+    /// Reconnect an existing account after a fresh vendor sign-in.
+    pub fn reconnect_broker_account(
+        &self,
+        id: &str,
+        ciphertext: &CredentialCiphertext,
+        plan_type: Option<&str>,
+    ) -> ApiResult<BrokerAccountView> {
+        #[derive(Deserialize)]
+        struct Body {
+            account: BrokerAccountView,
+        }
+        self.send_json(
+            "POST",
+            &format!("/api/broker/accounts/{}/reconnect", encode(id)),
+            serde_json::json!({ "ciphertext": ciphertext, "planType": plan_type }),
+        )
+        .and_then(|value| serde_json::from_value::<Body>(value).map(|body| body.account).map_err(|err| ApiError::Decode(err.to_string())))
+    }
+
+    pub fn revoke_broker_account(&self, id: &str) -> ApiResult<()> {
+        self.send_json(
+            "POST",
+            &format!("/api/broker/accounts/{}/revoke", encode(id)),
+            serde_json::json!({}),
+        )
+        .map(|_| ())
+    }
+
+    /// Record that a live billing test passed. Until this is called, the
+    /// harness stays labelled credit-backed.
+    pub fn record_broker_billing_evidence(&self, id: &str) -> ApiResult<()> {
+        self.send_json(
+            "POST",
+            &format!("/api/broker/accounts/{}/billing-evidence", encode(id)),
+            serde_json::json!({}),
+        )
+        .map(|_| ())
+    }
+
     /// Rotate the vault key in one atomic command. Only envelopes travel.
     pub fn rotate_vault(
         &self,
         recovery_wrap: &RecoveryWrap,
         recipients: &[VaultRecipient],
         credentials: &[RotatedCredential],
+        broker_accounts: &[RotatedCredential],
     ) -> ApiResult<VaultView> {
         #[derive(Deserialize)]
         struct Body {
@@ -1351,6 +1459,7 @@ impl ApiClient {
                 "recoveryWrap": recovery_wrap,
                 "recipients": recipients,
                 "credentials": credentials,
+                "brokerAccounts": broker_accounts,
             }),
         )
         .map(|body| body.vault)
@@ -1369,16 +1478,18 @@ impl ApiClient {
         struct Body {
             device: VaultDeviceView,
         }
-        self.command_json::<Body>(
-            "device.register",
-            serde_json::json!({
-                "name": name,
-                "host": host,
-                "os": os,
-                "arch": arch,
-                "publicKey": public_key,
-            }),
-        )
+        // Omit an absent host rather than sending null: the command schema
+        // accepts a missing optional string, not a null one.
+        let mut payload = serde_json::json!({
+            "name": name,
+            "os": os,
+            "arch": arch,
+            "publicKey": public_key,
+        });
+        if let Some(host) = host {
+            payload["host"] = serde_json::json!(host);
+        }
+        self.command_json::<Body>("device.register", payload)
         .map(|body| body.device)
     }
 
@@ -2037,5 +2148,18 @@ mod tests {
         assert_eq!(change.mergeable, None);
         let missing: Workstream = serde_json::from_value(json!({ "id": "ws" })).expect("ws");
         assert_eq!(missing.repo_url, None);
+    }
+
+    #[test]
+    fn a_run_states_its_billing_or_says_it_was_not_recorded() {
+        let recorded: Run = serde_json::from_value(json!({
+            "id": "run_1", "status": "failed",
+            "billing": { "mode": "subscription", "label": "Subscription usage (unverified)", "source": "project" }
+        }))
+        .expect("run");
+        assert_eq!(recorded.billing_label(), "Subscription usage (unverified)");
+        let legacy: Run = serde_json::from_value(json!({ "id": "run_2", "status": "done" })).expect("run");
+        assert_eq!(legacy.billing.as_ref().map(|b| b.mode.as_str()), None);
+        assert_eq!(legacy.billing_label(), "Billing not recorded");
     }
 }

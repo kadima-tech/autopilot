@@ -50,6 +50,7 @@ pub mod actions;
 pub mod api;
 pub mod attachments;
 pub mod attention;
+pub mod broker;
 pub mod bug_report;
 pub mod capture;
 pub mod chat;

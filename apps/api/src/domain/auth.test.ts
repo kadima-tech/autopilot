@@ -79,6 +79,7 @@ test("routes with their own scoped tokens stay reachable", () => {
     ["POST", "/api/auth/login"],
     ["POST", "/api/agent/tools/open-change"],
     ["POST", "/api/planning/tools"],
+    ["POST", "/api/broker/mint"],
     ["POST", "/api/mcp"],
     ["GET", "/"],
     ["GET", "/assets/index-abc.js"],
@@ -90,6 +91,8 @@ test("routes with their own scoped tokens stay reachable", () => {
     ["POST", "/api/mcp/clients"],
     ["GET", "/api/planning/conversations/x"],
     ["GET", "/api/agent"],
+    ["POST", "/api/broker/accounts"],
+    ["GET", "/api/broker/settings"],
   ]) {
     assert.equal(authorize(req(method, url), ON), "denied", `${method} ${url}`);
   }

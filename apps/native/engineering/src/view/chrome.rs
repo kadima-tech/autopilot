@@ -25,7 +25,7 @@ use autopilot_shared::present::{
 use autopilot_shared::projects::DetailTab;
 use autopilot_shared::surface::Screen;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{list, Button, Dialog, DotTone};
+use autopilot_ui::{list, Button, Dialog, DotTone, Tag};
 use gpui::{
     div, prelude::*, AnyElement, App, AppContext, Context, Entity, IntoElement, SharedString,
     Window,
@@ -473,7 +473,7 @@ impl EngineeringView {
         let close = cx.entity().downgrade();
         let switcher = self.switcher.clone();
         let view = cx.entity().downgrade();
-        TopBar::new(
+        let mut bar = TopBar::new(
             tabs,
             selected,
             self.screen,
@@ -494,8 +494,22 @@ impl EngineeringView {
                 }),
             },
         )
-        .switcher(self.switcher.clone())
-        .trailing(self.capture_trigger(cx))
+        .switcher(self.switcher.clone());
+        // Every run states how it pays before it spends. The chip is the same
+        // label the run row stores, so a subscription run is never silent.
+        if let Some(chip) = self.billing_chip() {
+            bar = bar.trailing(chip);
+        }
+        bar.trailing(self.capture_trigger(cx))
+    }
+
+    /// The selected workstream's last recorded billing label.
+    fn billing_chip(&self) -> Option<AnyElement> {
+        let run = self.selected_workstream()?.latest_run.as_ref()?;
+        Some(
+            Tag::new(run.billing_label())
+                .into_any_element(),
+        )
     }
 
     /// Close a tab, or hold the close back when the project has running or

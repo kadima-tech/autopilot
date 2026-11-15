@@ -360,22 +360,36 @@ export interface SealOptions {
 }
 
 /**
- * Seal the vault key to one runtime public key.
+ * The canonical public key for a raw X25519 secret.
  *
- * This is libsodium's sealed-box construction: an ephemeral X25519 key pair,
- * BLAKE2b-24(ephemeral public key || recipient public key) as the nonce, and
- * crypto_box_easy (X25519 + XSalsa20-Poly1305). The recipient is an approved
- * runtime key from #261; an unapproved or malformed key is refused here before
- * anything is written.
+ * The API's broker identity is one of these: the secret comes from outside the
+ * database and the native app seals the vault key to the public half.
  */
-export async function sealVaultKeyForRecipient(
-  vaultKey: string,
+export async function sealedBoxPublicKey(secretKey: Uint8Array | string): Promise<string> {
+  await sodium.ready;
+  const secret = optionBytes(secretKey);
+  if (secret.length !== VAULT_KEY_BYTES) {
+    throw new Error("the sealed-box secret key must be 32 bytes");
+  }
+  return `x25519:${encode(sodium.crypto_scalarmult_base(secret))}`;
+}
+
+/**
+ * Seal arbitrary bytes to a recipient public key.
+ *
+ * `sealVaultKeyForRecipient` is the 32-byte vault-key case of this same
+ * construction. Keeping one implementation means the broker's vault-key
+ * envelope and the runtime's vault-key envelope can never drift.
+ */
+export async function sealBytesForRecipient(
+  plaintext: Uint8Array,
   recipientPublicKey: string,
   options: SealOptions = {},
 ): Promise<SealedBoxEnvelope> {
   await sodium.ready;
-  const key = decode(vaultKey, VAULT_KEY_BYTES);
-  if (!key) throw new Error("the vault key is not a 32-byte base64url value");
+  if (!(plaintext instanceof Uint8Array) || plaintext.length === 0) {
+    throw new Error("there is nothing to seal");
+  }
   const recipient = normalizeRuntimePublicKey(recipientPublicKey);
   if (!recipient) throw new Error("the recipient is not a canonical X25519 public key");
   const recipientRaw = new Uint8Array(
@@ -396,7 +410,7 @@ export async function sealVaultKeyForRecipient(
     concat(ephemeralPublic, recipientRaw),
     null,
   );
-  const ciphertext = sodium.crypto_box_easy(key, nonce, recipientRaw, ephemeralSecret);
+  const ciphertext = sodium.crypto_box_easy(plaintext, nonce, recipientRaw, ephemeralSecret);
   return {
     v: 1,
     alg: SEALED_BOX_ALGORITHM,
@@ -405,15 +419,34 @@ export async function sealVaultKeyForRecipient(
   };
 }
 
-/** Open a sealed vault-key envelope with the runtime's raw 32-byte secret key. */
-export async function openSealedVaultKey(
+/**
+ * Seal the vault key to one runtime public key.
+ *
+ * This is libsodium's sealed-box construction: an ephemeral X25519 key pair,
+ * BLAKE2b-24(ephemeral public key || recipient public key) as the nonce, and
+ * crypto_box_easy (X25519 + XSalsa20-Poly1305). The recipient is an approved
+ * runtime key from #261; an unapproved or malformed key is refused here before
+ * anything is written.
+ */
+export async function sealVaultKeyForRecipient(
+  vaultKey: string,
+  recipientPublicKey: string,
+  options: SealOptions = {},
+): Promise<SealedBoxEnvelope> {
+  const key = decode(vaultKey, VAULT_KEY_BYTES);
+  if (!key) throw new Error("the vault key is not a 32-byte base64url value");
+  return sealBytesForRecipient(key, recipientPublicKey, options);
+}
+
+/** Open a sealed envelope to its raw bytes. */
+export async function openSealedValue(
   envelope: SealedBoxEnvelope,
   recipientSecretKey: Uint8Array | string,
-): Promise<string> {
+): Promise<Uint8Array> {
   await sodium.ready;
-  if (!isSealedBoxEnvelope(envelope)) throw new Error("the sealed vault key is malformed");
+  if (!isSealedBoxEnvelope(envelope)) throw new Error("the sealed box is malformed");
   const ephemeral = normalizeRuntimePublicKey(envelope.ephemeralPublicKey);
-  if (!ephemeral) throw new Error("the sealed vault key has an invalid ephemeral key");
+  if (!ephemeral) throw new Error("the sealed box has an invalid ephemeral key");
   const ephemeralRaw = new Uint8Array(
     Buffer.from(ephemeral.slice("x25519:".length), "base64url"),
   );
@@ -428,9 +461,16 @@ export async function openSealedVaultKey(
     null,
   );
   const ciphertext = decodeAny(envelope.ciphertext);
-  if (!ciphertext) throw new Error("the sealed vault key ciphertext is not base64url");
-  const opened = sodium.crypto_box_open_easy(ciphertext, nonce, ephemeralRaw, secret);
-  return encode(opened);
+  if (!ciphertext) throw new Error("the sealed box ciphertext is not base64url");
+  return new Uint8Array(sodium.crypto_box_open_easy(ciphertext, nonce, ephemeralRaw, secret));
+}
+
+/** Open a sealed vault-key envelope; the result is the base64url vault key. */
+export async function openSealedVaultKey(
+  envelope: SealedBoxEnvelope,
+  recipientSecretKey: Uint8Array | string,
+): Promise<string> {
+  return encode(await openSealedValue(envelope, recipientSecretKey));
 }
 
 export function isSealedBoxEnvelope(value: unknown): value is SealedBoxEnvelope {

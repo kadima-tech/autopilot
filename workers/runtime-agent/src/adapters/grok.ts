@@ -1,5 +1,7 @@
 import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { applyProfile } from "../profile";
 import { agentToolEnv } from "../tools";
 import { credentialEnv, extraArgs, failMessage, finalizeRun, harnessBinary, harnessModel, isolatedHome, linkInto, listSetting, runHarness, setting, vaultCredential } from "./shared";
@@ -29,11 +31,19 @@ export const runGrok: Adapter = async (ctx: AdapterContext) => {
   args.push(...extraArgs(ctx));
 
   const usingVault = vaultCredential(ctx);
+  // A subscription run never reads a local login and never holds a refresh
+  // token: Grok re-runs our helper, which asks the broker for a token.
+  const usingBroker = ctx.billing?.mode === "subscription";
+  if (usingBroker && (!ctx.broker || !ctx.controlBase)) {
+    throw new Error(
+      "subscription usage is selected but the control plane did not issue a broker capability; start a new run or switch the run to API credits",
+    );
+  }
   const ambient = process.env.GROK_HOME || path.join(process.env.HOME ?? "", ".grok");
   // A profile runs as the identity of the directory it was imported from.
   const profileSource = ctx.profile?.sourcePath;
   const credentialSource = profileSource && existsSync(profileSource) ? profileSource : ambient;
-  const credentials = usingVault
+  const credentials = usingVault || usingBroker
     ? []
     : ctx.profile
       ? [{ from: path.join(credentialSource, "auth.json") }]
@@ -45,11 +55,18 @@ export const runGrok: Adapter = async (ctx: AdapterContext) => {
   const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile, ctx.workspaceKind) : {};
   const toolEnv = await agentToolEnv(ctx);
   const grokHome = profileEnv.GROK_HOME ?? home;
-  const linked = usingVault ? [] : await linkInto(grokHome, credentials);
+  const linked = usingVault || usingBroker ? [] : await linkInto(grokHome, credentials);
   if (linked.length) ctx.emit("run.progress", { message: `Grok credentials linked: ${linked.join(", ")}` });
   if (usingVault) {
     ctx.emit("run.progress", {
       message: `Using the profile credential ${ctx.credential!.envVar}; no local Grok auth.json is read.`,
+    });
+  }
+  if (usingBroker) {
+    // A stale login from an earlier credits run must not shadow the broker.
+    await rm(path.join(grokHome, "auth.json"), { force: true }).catch(() => undefined);
+    ctx.emit("run.progress", {
+      message: `Billing: ${ctx.billing!.label}. Grok mints through the credential broker; no local login is read.`,
     });
   }
 
@@ -62,6 +79,18 @@ export const runGrok: Adapter = async (ctx: AdapterContext) => {
     XDG_CACHE_HOME: process.env.XDG_CACHE_HOME || home,
     NO_COLOR: "1",
   };
+  if (usingBroker) {
+    // An ambient API key would silently switch the run to credits, which is
+    // exactly the fallback the ticket forbids.
+    delete env.XAI_API_KEY;
+    delete env.GROK_CODE_XAI_API_KEY;
+    const helper = fileURLToPath(new URL("../../scripts/broker-mint-helper.mjs", import.meta.url));
+    env.GROK_AUTH_PROVIDER_COMMAND = `${JSON.stringify(process.execPath)} ${JSON.stringify(helper)}`;
+    env.GROK_AUTH_PROVIDER_LABEL = "Autopilot broker";
+    env.AUTOPILOT_BROKER_MINT_URL = `${ctx.controlBase!.replace(/\/+$/, "")}/api/broker/mint`;
+    env.AUTOPILOT_BROKER_MINT_TOKEN = ctx.broker!.token;
+    env.AUTOPILOT_BROKER_BUDGET_MS = "3500";
+  }
 
   ctx.emit("run.progress", { message: `Starting Grok Build (${model ?? "default model"})`, step: 1, total: 3 });
 

@@ -48,6 +48,8 @@ export interface ChatRunnerDeps {
   vaultKey?: () => string | null;
   /** Why the last unwrap failed, for an actionable lease error. */
   vaultError?: () => string | null;
+  /** HTTP base of the control plane, used by broker minting and tool URLs. */
+  controlBase?: string;
 }
 
 /**
@@ -64,7 +66,7 @@ export interface ChatRunnerDeps {
  * before `complete`, which then carries the pushed `headSha`.
  */
 export async function runChatLease(lease: Lease, controller: AbortController, deps: ChatRunnerDeps): Promise<void> {
-  const { runId, workstreamId, leaseId, epoch, adapter, model, workspace, profile, resumeSessionId } = lease;
+  const { runId, workstreamId, leaseId, epoch, adapter, model, workspace, profile, resumeSessionId, billing, broker } = lease;
   const chat = chatForLease(lease);
   const header = (kind: LeaseMessageKind) => leaseMessageHeader(kind, chat.surface, deps.protocol());
   const transport = workspace?.transport ?? "shared";
@@ -73,6 +75,9 @@ export async function runChatLease(lease: Lease, controller: AbortController, de
   // adapter starts, so every log, event, summary and failure below is filtered.
   const redactor = new Redactor();
   const log = (msg: string) => deps.log(redactor.text(msg));
+  // The mint capability can spend the account's lineage, so it is redacted like
+  // a credential even though it is not the refresh token itself.
+  if (broker?.token) redactor.add(broker.token);
   let credential: RunCredential | null = null;
   let reported: ReportedRunUsage = {};
   const reportUsage = (usage: ReportedRunUsage) => {
@@ -172,6 +177,9 @@ export async function runChatLease(lease: Lease, controller: AbortController, de
       resumeSessionId: resumeSessionId ?? null,
       profile: (profile ?? null) as AdapterContext["profile"],
       credential,
+      billing: billing ?? null,
+      broker: broker ?? null,
+      controlBase: deps.controlBase ?? null,
       branch: workspace.branch,
       baseBranch: workspace.baseBranch,
       workstreamBranch: workspace.baseRef,

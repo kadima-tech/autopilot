@@ -359,11 +359,25 @@ pub struct VaultRotationCredential {
     pub ciphertext: CredentialCiphertext,
 }
 
+/// A broker refresh-token ciphertext that a vault rotation must re-encrypt.
+/// The account metadata is for display only; the token is never decrypted here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrokerRotationAccount {
+    pub id: String,
+    pub harness_id: String,
+    pub display_name: String,
+    pub ciphertext: CredentialCiphertext,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultRotationView {
     #[serde(default)]
     pub credentials: Vec<VaultRotationCredential>,
+    /// Subscription refresh tokens under the same vault key.
+    #[serde(default)]
+    pub broker_accounts: Vec<BrokerRotationAccount>,
     #[serde(default)]
     pub recipients: Vec<VaultRecipientSummary>,
 }
@@ -404,6 +418,8 @@ pub struct PreparedRotation {
     pub recovery_wrap: RecoveryWrap,
     pub recipients: Vec<VaultRecipient>,
     pub credentials: Vec<RotatedCredential>,
+    /// Broker refresh tokens, re-encrypted under the same new key.
+    pub broker_accounts: Vec<RotatedCredential>,
 }
 
 /// Re-encrypt every credential under a fresh vault key and re-wrap it for every
@@ -412,6 +428,7 @@ pub fn prepare_vault_rotation(
     old_vault_key: &str,
     recovery_key: &str,
     credentials: &[CredentialToRotate],
+    broker_accounts: &[CredentialToRotate],
     recipients: &[RotationRecipient],
 ) -> Result<PreparedRotation, String> {
     let new_vault_key = create_vault_key()?;
@@ -436,11 +453,22 @@ pub fn prepare_vault_rotation(
             ciphertext: ciphertext?,
         });
     }
+    let mut rotated_broker = Vec::with_capacity(broker_accounts.len());
+    for account in broker_accounts {
+        let mut plaintext = decrypt_harness_credential(old_vault_key, &account.ciphertext)?;
+        let ciphertext = encrypt_harness_credential(&new_vault_key, &plaintext, None);
+        plaintext.zeroize();
+        rotated_broker.push(RotatedCredential {
+            id: account.id.clone(),
+            ciphertext: ciphertext?,
+        });
+    }
     Ok(PreparedRotation {
         vault_key: new_vault_key,
         recovery_wrap,
         recipients: sealed,
         credentials: rotated,
+        broker_accounts: rotated_broker,
     })
 }
 
@@ -940,6 +968,10 @@ mod tests {
                 id: "cred_1".into(),
                 ciphertext: v.credential.envelope.clone(),
             }],
+            &[CredentialToRotate {
+                id: "br_1".into(),
+                ciphertext: v.credential.envelope.clone(),
+            }],
             &[RotationRecipient {
                 kind: "runtime".into(),
                 id: "rt_a".into(),
@@ -951,6 +983,7 @@ mod tests {
 
         assert_ne!(prepared.vault_key, v.vault_key);
         assert_eq!(prepared.credentials.len(), 1);
+        assert_eq!(prepared.broker_accounts.len(), 1);
         assert_eq!(prepared.recipients.len(), 1);
 
         // The remaining device opens the new key and reads the new ciphertext.
@@ -959,6 +992,10 @@ mod tests {
         assert_eq!(opened, prepared.vault_key);
         assert_eq!(
             decrypt_harness_credential(&opened, &prepared.credentials[0].ciphertext).unwrap(),
+            v.credential.plaintext
+        );
+        assert_eq!(
+            decrypt_harness_credential(&opened, &prepared.broker_accounts[0].ciphertext).unwrap(),
             v.credential.plaintext
         );
 
@@ -983,6 +1020,7 @@ mod tests {
                 id: "cred_1".into(),
                 ciphertext: broken,
             }],
+            &[],
             &[],
         );
         assert!(error.is_err());

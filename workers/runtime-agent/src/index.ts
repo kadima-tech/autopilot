@@ -146,6 +146,7 @@ async function handleLease(lease: Lease) {
       git: gitTransport,
       vaultKey: () => vaultKey,
       vaultError: () => vaultError,
+      controlBase: controlBaseFromUrl(CONTROL_URL),
     });
   } finally {
     active.delete(lease.runId);

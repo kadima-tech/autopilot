@@ -1069,6 +1069,17 @@ export const CommandPayloads = {
         }),
       )
       .max(500),
+    // Refresh-token ciphertexts for live broker accounts. Required when one
+    // exists, so a vault rotation cannot silently strand the broker.
+    brokerAccounts: z
+      .array(
+        z.object({
+          id: Id,
+          ciphertext: CredentialCiphertextSchema,
+        }),
+      )
+      .max(100)
+      .optional(),
   }),
   /** Register this native app as a trusted client device (idempotent by key). */
   "device.register": z.object({
@@ -1837,6 +1848,16 @@ export interface RunView {
   startedAt: string | null;
   finishedAt: string | null;
   createdAt: string;
+  /**
+   * How the run paid, recorded before the harness started. Null for a run
+   * created before billing was explicit; the app says "not recorded" rather
+   * than guessing.
+   */
+  billing: {
+    mode: import("./credential-broker").BillingMode;
+    label: string;
+    source: import("./credential-broker").BillingSource;
+  } | null;
   /** Null for a run recorded before usage tracking existed. */
   usage: RunUsage | null;
 }
@@ -3800,6 +3821,14 @@ export type ControlToWorker =
         sourcePath?: string | null;
       } | null;
       /**
+       * How this run pays, resolved before it is leased. The adapter labels it
+       * and a subscription run refuses to start without a healthy broker
+       * account. A failed refresh never changes it to credits.
+       */
+      billing?: import("./credential-broker").LeaseBilling;
+      /** Set only for a subscription run; the refresh token is never included. */
+      broker?: import("./credential-broker").LeaseBrokerCapability;
+      /**
        * The profile's vault credential for this one run.
        *
        * Ciphertext only: the runtime already holds the sealed vault key from
@@ -3838,6 +3867,7 @@ export * from "./mcp";
 
 export * from "./bug-report";
 export * from "./harness-instances";
+export * from "./credential-broker";
 
 export * from "./prompt-parts";
 export * from "./chat";
