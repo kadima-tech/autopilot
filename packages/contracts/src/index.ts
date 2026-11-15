@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export * from "./harness-credentials";
 export * from "./vault-settings";
+export * from "./computers";
 export * from "./pr-skill";
 export * from "./environments";
 import {
@@ -1087,6 +1088,8 @@ export const CommandPayloads = {
     host: z.string().trim().max(200).optional(),
     os: z.string().trim().max(80).optional(),
     arch: z.string().trim().max(80).optional(),
+    /** `machineIdFromRaw` of this machine, so Settings groups the app with its worker. */
+    machineId: z.string().trim().max(80).optional(),
     publicKey: z.string().min(1),
   }),
   "project.create": z.object({
@@ -3522,6 +3525,8 @@ export interface RuntimeView {
   id: string;
   name: string;
   host: string | null;
+  /** `machineIdFromRaw` reported by the worker; null for workers older than computers. */
+  machineId: string | null;
   os: string | null;
   arch: string | null;
   status: "online" | "offline";
@@ -3587,6 +3592,8 @@ export type WorkerHello = {
   host: string;
   os: string;
   arch: string;
+  /** `machineIdFromRaw` of this machine; absent from workers older than computers. */
+  machineId?: string;
   /**
    * Canonical `x25519:` public key. Required by a control plane that speaks
    * per-device approval; a worker older than this field is refused like any

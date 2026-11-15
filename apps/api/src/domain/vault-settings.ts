@@ -9,11 +9,13 @@
  */
 
 import type {
+  DetectedHarness,
+  RuntimeView,
   VaultDeviceView,
   VaultRotationView,
   VaultSettingsView,
 } from "@autopilot/contracts";
-import { isCredentialCiphertext } from "@autopilot/contracts";
+import { groupComputers, isCredentialCiphertext } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { listClientDeviceViews } from "./client-devices";
 import { getVault, listCredentialViews, listRotationCredentials } from "./harness-credentials";
@@ -60,6 +62,7 @@ export async function getVaultSettings(db: Db): Promise<VaultSettingsView> {
     host: runtime.host,
     os: runtime.os,
     arch: runtime.arch,
+    machineId: runtime.machineId,
     publicKey: runtime.publicKey,
     fingerprint: runtime.fingerprint,
     approvalState: runtime.approvalState,
@@ -78,12 +81,28 @@ export async function getVaultSettings(db: Db): Promise<VaultSettingsView> {
     wrapped: wrapped("device", device.id, device.fingerprint, vault),
   }));
 
+  const devices = [...runtimeDevices, ...trustedDevices];
   return {
     vault,
     credentials,
-    devices: [...runtimeDevices, ...trustedDevices],
+    devices,
+    computers: groupComputers(devices, readyHarnessNames(runtimes)),
     audit,
   };
+}
+
+/** The harnesses each runtime reported as ready, by display name. */
+function readyHarnessNames(runtimes: RuntimeView[]): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const runtime of runtimes) {
+    const reported = Array.isArray(runtime.capabilities?.harnesses)
+      ? (runtime.capabilities.harnesses as DetectedHarness[])
+      : [];
+    out[runtime.id] = reported
+      .filter((harness) => harness?.installed && harness.status === "ready" && typeof harness.name === "string")
+      .map((harness) => harness.name);
+  }
+  return out;
 }
 
 /** The ciphertext read that the native app re-encrypts for a rotation. */

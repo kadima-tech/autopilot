@@ -61,6 +61,7 @@ pub mod environments;
 pub mod harness;
 pub mod harness_credentials;
 pub mod images;
+pub mod machine;
 pub mod markdown;
 pub mod memory;
 pub mod planning;

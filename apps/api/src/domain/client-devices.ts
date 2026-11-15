@@ -30,6 +30,7 @@ export interface RegisterClientDeviceInput {
   host?: unknown;
   os?: unknown;
   arch?: unknown;
+  machineId?: unknown;
   publicKey?: unknown;
   actorId?: string;
 }
@@ -53,6 +54,7 @@ function view(row: Row): VaultDeviceView {
     host: typeof row.host === "string" ? row.host : null,
     os: typeof row.os === "string" ? row.os : null,
     arch: typeof row.arch === "string" ? row.arch : null,
+    machineId: typeof row.machine_id === "string" && row.machine_id ? row.machine_id : null,
     publicKey: typeof row.public_key === "string" ? row.public_key : null,
     fingerprint: typeof row.fingerprint === "string" ? row.fingerprint : null,
     approvalState: parseRuntimeApprovalState(row.approval_state) ?? "pending",
@@ -88,14 +90,15 @@ export async function registerClientDevice(
   const host = text(input.host);
   const os = text(input.os, 80);
   const arch = text(input.arch, 80);
+  const machineId = text(input.machineId, 80);
   const id = clientDeviceId(fingerprint);
   const existing = await db.one<Row>(`select * from client_devices where fingerprint = $1`, [fingerprint]);
   if (!existing) {
     await db.rows(
       `insert into client_devices
-         (id, name, host, os, arch, public_key, fingerprint, approval_state, last_seen)
-       values ($1,$2,$3,$4,$5,$6,$7,'pending',now())`,
-      [id, name, host, os, arch, publicKey, fingerprint],
+         (id, name, host, os, arch, machine_id, public_key, fingerprint, approval_state, last_seen)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,'pending',now())`,
+      [id, name, host, os, arch, machineId, publicKey, fingerprint],
     );
   } else {
     // A removed device is a new request; a rejected one stays refused until the
@@ -110,9 +113,10 @@ export async function registerClientDevice(
               approval_state=$6,
               approved_by=case when $6 = 'approved' then approved_by else null end,
               approved_at=case when $6 = 'approved' then approved_at else null end,
-              removed_at=case when $6 = 'pending' then null else removed_at end
+              removed_at=case when $6 = 'pending' then null else removed_at end,
+              machine_id=coalesce($7, machine_id)
         where fingerprint=$1`,
-      [fingerprint, name, host, os, arch, nextState],
+      [fingerprint, name, host, os, arch, nextState, machineId],
     );
   }
   const saved = await db.one<Row>(`select * from client_devices where fingerprint = $1`, [fingerprint]);

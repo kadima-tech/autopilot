@@ -87,7 +87,19 @@ pub fn load_client_identity(store: &dyn SecretStore) -> Result<Option<ClientIden
 /// A human name for the device row. Prefers an explicit override so a machine
 /// with a hostname that is not meaningful ("localhost") can be named.
 pub fn device_name() -> String {
-    for key in ["AUTOPILOT_DEVICE_NAME", "HOSTNAME", "COMPUTERNAME"] {
+    if let Some(name) = std::env::var("AUTOPILOT_DEVICE_NAME")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+    {
+        return name.chars().take(120).collect();
+    }
+    // The name a person gave this computer, so Settings shows "Sjaak's MacBook
+    // Pro" rather than "This device".
+    if let Some(name) = crate::machine::computer_name() {
+        return name;
+    }
+    for key in ["HOSTNAME", "COMPUTERNAME"] {
         if let Ok(value) = std::env::var(key) {
             let value = value.trim();
             if !value.is_empty() && value != "localhost" {

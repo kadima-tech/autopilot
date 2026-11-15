@@ -2091,6 +2091,9 @@ export const MIGRATIONS: string[] = [
   `alter table leases add column if not exists broker_generation integer`,
   `create index if not exists leases_broker_token_idx on leases (broker_token) where broker_token is not null`,
   `create index if not exists broker_accounts_status_idx on broker_accounts (status, harness_id)`,
+  // Settings groups the app's key and a worker's key on one machine into one computer.
+  `alter table runtimes add column if not exists machine_id text`,
+  `alter table client_devices add column if not exists machine_id text`,
 ];
 
 /**

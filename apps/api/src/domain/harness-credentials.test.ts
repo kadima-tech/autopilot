@@ -595,3 +595,42 @@ test("revoking a client device deletes its wrapped copy and records who did it",
   assert.ok(settings.audit.some((entry) => entry.action === "device.revoke" && entry.subjectId === registered.device.id));
   await db.close();
 });
+
+test("Settings lists a computer once when its app and its worker report the same machine", async (t) => {
+  const db = await openMemoryDb();
+  t.after(() => db.close());
+  await seed(db);
+  await db.rows(
+    `update runtimes set name = 'runtime-mbp.home', host = 'mbp.home', machine_id = 'mach_same',
+       capabilities = $1::jsonb where id = 'rt_test'`,
+    [JSON.stringify({ harnesses: [{ id: "codex", name: "Codex CLI", installed: true, status: "ready" }, { id: "grok", name: "Grok Build", installed: false, status: "missing" }] })],
+  );
+  const app = recipient();
+  const registered = await registerClientDevice(db, {
+    name: "Sjaak's MacBook Pro",
+    host: "MBP.local",
+    os: "macos",
+    arch: "aarch64",
+    machineId: "mach_same",
+    publicKey: app.publicKey,
+  });
+  assert.equal(registered.ok, true);
+  const other = recipient();
+  await registerClientDevice(db, { name: "Studio", machineId: "mach_other", publicKey: other.publicKey });
+
+  const settings = await getVaultSettings(db);
+  assert.equal(settings.devices.length, 3, "the keys are still listed individually");
+  const macbook = settings.computers.find((computer) => computer.id === "machine:mach_same");
+  assert.ok(macbook);
+  assert.equal(macbook.name, "Sjaak's MacBook Pro", "the person's name for the machine wins over a generated one");
+  assert.deepEqual(macbook.roles, ["worker", "app"]);
+  assert.deepEqual(macbook.harnesses, ["Codex CLI"], "only harnesses the worker reported ready");
+  assert.equal(macbook.approvalState, "pending", "the app's new key still needs approval");
+  assert.deepEqual(macbook.keys.map((key) => key.kind).sort(), ["device", "runtime"]);
+  assert.equal(settings.computers.length, 2);
+
+  // A later registration without a machine id (an older app build) keeps the stored one.
+  await registerClientDevice(db, { name: "Sjaak's MacBook Pro", publicKey: app.publicKey });
+  const again = await getVaultSettings(db);
+  assert.equal(again.computers.find((computer) => computer.id === "machine:mach_same")?.keys.length, 2);
+});

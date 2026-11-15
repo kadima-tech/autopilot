@@ -4,7 +4,7 @@
 //! row reads. Keeping it here means the credential list, the revoke warning and
 //! the rotation offer are testable without a window.
 
-use crate::harness_credentials::{HarnessCredentialView, VaultAuditEntry, VaultDeviceView};
+use crate::harness_credentials::{ComputerView, HarnessCredentialView, VaultAuditEntry, VaultDeviceView};
 use crate::present::{plural, relative_time};
 use crate::runtime_identity::RuntimeApprovalState;
 
@@ -127,6 +127,56 @@ pub fn device_vault_label(device: &VaultDeviceView) -> String {
     }
 }
 
+/// "App and worker", "Worker" or "App": what this computer does for the install.
+pub fn computer_roles_label(computer: &ComputerView) -> &'static str {
+    let worker = computer.roles.iter().any(|role| role == "worker");
+    let app = computer.roles.iter().any(|role| role == "app");
+    match (app, worker) {
+        (true, true) => "App and worker",
+        (false, true) => "Worker",
+        _ => "App",
+    }
+}
+
+/// `darwin · arm64 · online`, or `seen 3m ago` for the newest key.
+pub fn computer_detail(computer: &ComputerView, now: i64) -> String {
+    let mut parts: Vec<String> = [computer.os.as_deref(), computer.arch.as_deref()]
+        .into_iter()
+        .flatten()
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if computer.online {
+        parts.push("online".to_owned());
+    } else if let Some(last) = computer.last_seen.as_deref().filter(|value| !value.is_empty()) {
+        parts.push(format!("seen {}", relative_time(last, now)));
+    } else {
+        parts.push("never seen".to_owned());
+    }
+    parts.join(" · ")
+}
+
+/// What work this computer can take, in one sentence.
+pub fn computer_work_line(computer: &ComputerView) -> String {
+    if !computer.roles.iter().any(|role| role == "worker") {
+        return "Runs the Autopilot app; takes no work.".to_owned();
+    }
+    if computer.harnesses.is_empty() {
+        return "Takes work, but no harness is installed and ready yet.".to_owned();
+    }
+    format!("Takes work with {}.", computer.harnesses.join(", "))
+}
+
+/// The approval state, only when it needs saying (approved computers show none).
+pub fn computer_state_label(computer: &ComputerView) -> Option<&'static str> {
+    match RuntimeApprovalState::parse(&computer.approval_state).unwrap_or_default() {
+        RuntimeApprovalState::Approved => None,
+        RuntimeApprovalState::Pending => Some("Waiting for approval"),
+        RuntimeApprovalState::Rejected => Some("Rejected"),
+        RuntimeApprovalState::Removed => Some("Removed"),
+    }
+}
+
 /// The warning after a device is revoked: deletion stops new leases and new
 /// copies, but a value the device already held is still on that device.
 pub fn revoke_warning(device_name: &str) -> String {
@@ -196,7 +246,39 @@ pub fn audit_actor(entry: &VaultAuditEntry) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harness_credentials::{CredentialProfileRef, HarnessCredentialView, VaultAuditEntry, VaultDeviceView};
+    use crate::harness_credentials::{ComputerView, CredentialProfileRef, HarnessCredentialView, VaultAuditEntry, VaultDeviceView};
+
+    fn computer(roles: &[&str], harnesses: &[&str], state: &str) -> ComputerView {
+        ComputerView {
+            id: "machine:m".into(),
+            name: "Sjaak's MacBook Pro".into(),
+            host: Some("mbp.home".into()),
+            os: Some("darwin".into()),
+            arch: Some("arm64".into()),
+            roles: roles.iter().map(|role| role.to_string()).collect(),
+            online: true,
+            last_seen: None,
+            approval_state: state.into(),
+            harnesses: harnesses.iter().map(|name| name.to_string()).collect(),
+            keys: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_computer_says_what_it_does_in_plain_words() {
+        let both = computer(&["worker", "app"], &["Claude Code", "Codex CLI"], "approved");
+        assert_eq!(computer_roles_label(&both), "App and worker");
+        assert_eq!(computer_work_line(&both), "Takes work with Claude Code, Codex CLI.");
+        assert_eq!(computer_state_label(&both), None);
+        assert_eq!(computer_detail(&both, 0), "darwin · arm64 · online");
+        let app = computer(&["app"], &[], "pending");
+        assert_eq!(computer_roles_label(&app), "App");
+        assert_eq!(computer_work_line(&app), "Runs the Autopilot app; takes no work.");
+        assert_eq!(computer_state_label(&app), Some("Waiting for approval"));
+        let idle = computer(&["worker"], &[], "removed");
+        assert_eq!(computer_work_line(&idle), "Takes work, but no harness is installed and ready yet.");
+        assert_eq!(computer_state_label(&idle), Some("Removed"));
+    }
 
     fn device(kind: &str, state: &str) -> VaultDeviceView {
         VaultDeviceView {
@@ -206,6 +288,7 @@ mod tests {
             host: Some("mbp".into()),
             os: Some("darwin".into()),
             arch: Some("arm64".into()),
+            machine_id: None,
             public_key: Some("x25519:key".into()),
             fingerprint: Some("rtfp-1111-2222-3333-4444-5555".into()),
             approval_state: state.into(),

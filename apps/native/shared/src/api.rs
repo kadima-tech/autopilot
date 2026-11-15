@@ -1470,6 +1470,7 @@ impl ApiClient {
         &self,
         name: &str,
         host: Option<&str>,
+        machine_id: Option<&str>,
         os: &str,
         arch: &str,
         public_key: &str,
@@ -1488,6 +1489,9 @@ impl ApiClient {
         });
         if let Some(host) = host {
             payload["host"] = serde_json::json!(host);
+        }
+        if let Some(machine_id) = machine_id {
+            payload["machineId"] = serde_json::json!(machine_id);
         }
         self.command_json::<Body>("device.register", payload)
         .map(|body| body.device)

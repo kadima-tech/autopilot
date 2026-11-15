@@ -509,6 +509,7 @@ export async function listRuntimeViews(db: Db): Promise<RuntimeView[]> {
     id: r.id,
     name: r.name,
     host: r.host ?? null,
+    machineId: typeof r.machine_id === "string" && r.machine_id ? r.machine_id : null,
     os: r.os ?? null,
     arch: r.arch ?? null,
     status: r.status === "online" ? "online" : "offline",
