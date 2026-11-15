@@ -8,6 +8,7 @@ import {
   DESIGN_STAGE_LABELS,
   DESIGN_STAGE_PROMPTS,
   HARNESS_CATALOG,
+  HARNESS_DEFAULT_MODEL,
   designGateForStage,
   designModeLabel,
   designQuestionsText,
@@ -1441,6 +1442,26 @@ export async function runDesignStage(
       blockReason,
     ]);
     return { ok: false, error: `Design review stopped before producing output: ${blockReason}` };
+  }
+
+  // A stage without a new harness choice continues the review's last turn.
+  // Resolve that choice normally so unavailable/removed harnesses and models
+  // block rather than silently switching providers.
+  if (!payload.harness) {
+    const previous = await db.one<Row>(
+      `select adapter, model, profile_id from chat_turns
+       where surface = 'design' and review_id = $1
+       order by created_at desc, id desc limit 1`,
+      [payload.reviewId],
+    );
+    if (previous) {
+      payload = {
+        ...payload,
+        harness: String(previous.adapter),
+        model: payload.model ?? String(previous.model || HARNESS_DEFAULT_MODEL),
+        profileId: payload.profileId ?? (previous.profile_id == null ? undefined : String(previous.profile_id)),
+      };
+    }
   }
 
   const qualified = mode!.qualifiedHarnesses.filter((harness) => !pack || satisfies(harness.needs, pack.needs));
