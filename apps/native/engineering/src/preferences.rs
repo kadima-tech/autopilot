@@ -1,0 +1,61 @@
+//! The Preferences window: every app-wide setting, in a window of its own.
+//!
+//! Opened from the app menu (Settings…, ⌘,) or File → Preferences…, the way
+//! desktop applications do it. One window is reused: opening it again brings
+//! the existing one forward. It hosts the same `SettingsScreen` entity the
+//! main window keeps up to date, so both always show the same state.
+
+use crate::settings::SettingsScreen;
+use autopilot_ui::theme::{color, theme};
+use gpui::{
+    div, point, prelude::*, px, size, App, Bounds, Context, Entity, Render, TitlebarOptions, Window,
+    WindowBounds, WindowHandle, WindowOptions,
+};
+
+pub struct PreferencesWindow {
+    screen: Entity<SettingsScreen>,
+}
+
+impl Render for PreferencesWindow {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let base = theme().base;
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(color(base.bg))
+            .text_color(color(base.text))
+            // Room for the traffic lights over the transparent titlebar.
+            .pt(px(30.))
+            .child(self.screen.clone())
+    }
+}
+
+/// Bring the open Preferences window forward, or open one on `screen`.
+pub fn open(
+    existing: Option<WindowHandle<PreferencesWindow>>,
+    screen: Entity<SettingsScreen>,
+    cx: &mut App,
+) -> Option<WindowHandle<PreferencesWindow>> {
+    if let Some(handle) = existing {
+        if handle.update(cx, |_, window, _| window.activate_window()).is_ok() {
+            return Some(handle);
+        }
+    }
+    let bounds = Bounds::centered(None, size(px(980.), px(720.)), cx);
+    cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Settings".into()),
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(14.), px(14.))),
+            }),
+            window_min_size: Some(size(px(760.), px(520.))),
+            app_id: Some("tech.kadima.autopilot.native".to_owned()),
+            ..Default::default()
+        },
+        |_, cx| cx.new(|_| PreferencesWindow { screen }),
+    )
+    .ok()
+}

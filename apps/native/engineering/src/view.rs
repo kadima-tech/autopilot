@@ -146,6 +146,8 @@ pub struct EngineeringView {
     design: Option<Entity<DesignScreen>>,
     portfolio: Option<Entity<ProjectsScreen>>,
     settings_screen: Option<Entity<SettingsScreen>>,
+    /// The Preferences window, while it is open.
+    preferences: Option<gpui::WindowHandle<crate::preferences::PreferencesWindow>>,
     /// What the state file said, for screens not opened yet.
     saved: ViewState,
     attention: attention::Tracker,
@@ -307,6 +309,7 @@ impl EngineeringView {
             design: None,
             portfolio: None,
             settings_screen: None,
+            preferences: None,
             saved,
             attention: attention::Tracker::default(),
             overlays: search::Overlays::default(),

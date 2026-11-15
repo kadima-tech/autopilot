@@ -17,6 +17,7 @@ mod desktop;
 mod fork;
 mod palette;
 mod planning;
+mod preferences;
 mod projects;
 mod settings;
 mod screen;
@@ -40,7 +41,7 @@ use view::{
     ShowEngineering, ShowPlanning, ShowProjects,
 };
 
-gpui::actions!(app, [Quit, CloseWindow]);
+gpui::actions!(app, [Quit, CloseWindow, OpenPreferences]);
 
 const USAGE: &str = "usage: autopilot-engineering [--api URL] [--web URL] \
 [--screen engineering|planning|design|projects|runtimes] [--workstream ID] [--tab activity|changes] \
@@ -170,6 +171,7 @@ fn main() {
                 KeyBinding::new("cmd-i", ImportProjects, Some("Engineering")),
                 KeyBinding::new("cmd-q", Quit, None),
                 KeyBinding::new("cmd-w", CloseWindow, None),
+                KeyBinding::new("cmd-,", OpenPreferences, None),
             ]);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.on_action(|_: &CloseWindow, cx| {
@@ -187,7 +189,11 @@ fn main() {
             cx.set_menus(vec![
                 Menu {
                     name: "Autopilot".into(),
-                    items: vec![MenuItem::action("Quit Autopilot", Quit)],
+                    items: vec![
+                        MenuItem::action("Settings…", OpenPreferences),
+                        MenuItem::separator(),
+                        MenuItem::action("Quit Autopilot", Quit),
+                    ],
                 },
                 Menu {
                     name: "File".into(),
@@ -197,6 +203,8 @@ fn main() {
                         MenuItem::separator(),
                         MenuItem::action("Capture a Note…", capture::ToggleCapture),
                         MenuItem::action("Import Projects…", ImportProjects),
+                        MenuItem::separator(),
+                        MenuItem::action("Preferences…", OpenPreferences),
                     ],
                 },
                 Menu {
@@ -238,6 +246,10 @@ fn main() {
                 }
             };
             cx.activate(true);
+            // From any window, including Preferences itself (which brings it forward).
+            cx.on_action(move |_: &OpenPreferences, cx| {
+                let _ = window.update(cx, |view, _, cx| view.open_preferences(cx));
+            });
             if open_usage {
                 let _ = window.update(cx, |view, window, cx| view.open_usage(window, cx));
             }

@@ -258,3 +258,14 @@ The Claude credential dialog adds "Open Terminal: claude setup-token" with a hin
 - a `--dim` line explaining what needs attention.
 
 **Add account** is a Dialog with the **Harness** and **Account type** selects. The method's label is followed by "· subscription" or "· API credits", and its description is the hint. Then an optional Name, a primary "Sign in with {vendor}" when the method declares a sign-in (with a hint that the sign-in is separate from this computer's own login), the paste field labelled by the method (plus "Vendor account id" for a subscription), and the footer: Cancel and "Add with pasted value".
+
+**Preferences window.** Settings is its own window, not a view in the main window:
+- **Opening it:** the app menu's "Settings…" (⌘,) or File → Preferences…. One window is reused, so opening it again brings it forward. It is 980×720 (minimum 760×520) with the transparent titlebar and the traffic lights inset 14px.
+- **Sidebar:** a 190px left column with a `--line-soft` right border lists the sections: Accounts, Computers, Harness defaults, Security, Activity. Rows are 6px-radius, `--dim` text, and `--panel-2` with `--text` when selected or hovered. A count **Tag** shows how many attention items belong to a section.
+- **Content:** the section title and its one-sentence summary as the header, with Refresh. Then a **Needs your attention** panel whenever something waits: a Warning **StatusDot**, the sentence ("Mac Studio is waiting for approval.") and "Open {section}". Then the section itself.
+- **Sections:**
+  - Harness defaults hosts the same harness editor as a project's Harnesses tab, in defaults mode.
+  - Security is the advanced area: the credential vault and the per-profile credentials.
+  - Activity is the audit log.
+
+The main window's views toggle no longer has Settings.

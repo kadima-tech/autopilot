@@ -105,6 +105,11 @@ pub struct SettingsScreen {
     broker_form: Option<BrokerForm>,
     /// Every account across harnesses.
     accounts: Vec<AccountView>,
+    /// The Preferences section on show.
+    section: SettingsSection,
+    /// Preferences → Harness defaults, created when first opened.
+    defaults_editor: Option<Entity<crate::projects::harness_editor::HarnessEditor>>,
+    _defaults_events: Option<Subscription>,
     /// The Add account dialog: the harness and method chosen so far.
     add_account: Option<AddAccountForm>,
     add_account_busy: bool,
@@ -205,6 +210,9 @@ impl SettingsScreen {
             broker_signing_in: false,
             broker_form: None,
             accounts: Vec::new(),
+            section: SettingsSection::default(),
+            defaults_editor: None,
+            _defaults_events: None,
             add_account: None,
             add_account_busy: false,
             add_account_signing_in: false,
@@ -232,6 +240,10 @@ impl SettingsScreen {
         let harnesses_changed = harness_signature(&self.harnesses) != harness_signature(&harnesses);
         if runtimes_changed || harnesses_changed {
             self.runtimes = runtimes;
+            if let Some(editor) = &self.defaults_editor {
+                let list = harnesses.clone();
+                editor.update(cx, |editor, cx| editor.set_harnesses(list, cx));
+            }
             self.harnesses = harnesses;
             cx.notify();
         }
@@ -3036,6 +3048,148 @@ fn harness_signature(harnesses: &[Harness]) -> Vec<HarnessSignature> {
         .collect()
 }
 
+/// The Preferences sections, in sidebar order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SettingsSection {
+    #[default]
+    Accounts,
+    Computers,
+    HarnessDefaults,
+    Security,
+    Activity,
+}
+
+impl SettingsSection {
+    pub const ALL: [SettingsSection; 5] = [
+        SettingsSection::Accounts,
+        SettingsSection::Computers,
+        SettingsSection::HarnessDefaults,
+        SettingsSection::Security,
+        SettingsSection::Activity,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SettingsSection::Accounts => "Accounts",
+            SettingsSection::Computers => "Computers",
+            SettingsSection::HarnessDefaults => "Harness defaults",
+            SettingsSection::Security => "Security",
+            SettingsSection::Activity => "Activity",
+        }
+    }
+
+    /// One sentence under the section's title.
+    pub fn summary(self) -> &'static str {
+        match self {
+            SettingsSection::Accounts => "The subscriptions and API keys your agents run on. Every approved computer can use them.",
+            SettingsSection::Computers => "The computers that run the app or take work, and whether they are allowed to.",
+            SettingsSection::HarnessDefaults => "How every project runs unless it overrides a setting in its Harnesses tab.",
+            SettingsSection::Security => "Advanced: the encrypted store your accounts are kept in, its recovery key, and per-account keys.",
+            SettingsSection::Activity => "Who approved, removed or changed what, and when.",
+        }
+    }
+}
+
+/// Something that needs the user, and the section that fixes it.
+pub fn attention_items(
+    computers: &[ComputerView],
+    accounts: &[AccountView],
+    awaiting_restore: bool,
+) -> Vec<(SettingsSection, String)> {
+    let mut out = Vec::new();
+    for computer in computers.iter().filter(|computer| computer.approval_state == "pending") {
+        out.push((SettingsSection::Computers, format!("{} is waiting for approval.", computer.name)));
+    }
+    for account in accounts.iter().filter(|account| account.status == "needs_reconnect") {
+        out.push((SettingsSection::Accounts, format!("{} needs you to sign in again.", account.name)));
+    }
+    if awaiting_restore {
+        out.push((
+            SettingsSection::Security,
+            "This computer cannot open your stored accounts yet. Restore them with your recovery key.".to_owned(),
+        ));
+    }
+    out
+}
+
+impl SettingsScreen {
+    fn show_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
+        self.section = section;
+        cx.notify();
+    }
+
+    /// The defaults editor, created when the section is first opened.
+    fn defaults_editor(&mut self, cx: &mut Context<Self>) -> Entity<crate::projects::harness_editor::HarnessEditor> {
+        if let Some(editor) = &self.defaults_editor {
+            return editor.clone();
+        }
+        let (client, harnesses) = (self.client.clone(), self.harnesses.clone());
+        let editor = cx.new(|_| crate::projects::harness_editor::HarnessEditor::for_defaults(client, harnesses));
+        self._defaults_events = Some(cx.subscribe(&editor, |_, _, event: &ScreenEvent, cx| cx.emit(event.clone())));
+        self.defaults_editor = Some(editor.clone());
+        editor
+    }
+
+    fn sidebar(&self, attention: &[(SettingsSection, String)], cx: &mut Context<Self>) -> AnyElement {
+        let base = theme().base;
+        div()
+            .w(px(190.))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .px(px(10.))
+            .py(px(14.))
+            .border_r_1()
+            .border_color(color(base.line_soft))
+            .children(SettingsSection::ALL.into_iter().map(|section| {
+                let selected = self.section == section;
+                let count = attention.iter().filter(|(target, _)| *target == section).count();
+                div()
+                    .id(SharedString::from(format!("settings-section-{}", section.label())))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(10.))
+                    .py(px(6.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .text_color(color(if selected { base.text } else { base.dim }))
+                    .when(selected, |el| el.bg(color(base.panel_2)))
+                    .hover(|el| el.bg(color(base.panel_2)))
+                    .child(div().flex_1().child(section.label()))
+                    .when(count > 0, |el| el.child(Tag::new(count.to_string())))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.show_section(section, cx)))
+                    .into_any_element()
+            }))
+            .into_any_element()
+    }
+
+    fn attention_panel(&self, items: &[(SettingsSection, String)], cx: &mut Context<Self>) -> AnyElement {
+        let mut panel = Panel::new()
+            .surface(autopilot_ui::Surface::Raised)
+            .p(px(14.))
+            .gap(px(8.))
+            .child(section_head("Needs your attention".to_owned(), None));
+        for (ix, (section, text)) in items.iter().enumerate() {
+            let target = *section;
+            panel = panel.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(StatusDot::new(DotTone::Warning))
+                    .child(div().flex_1().child(text.clone()))
+                    .child(
+                        Button::new(SharedString::from(format!("attention-{ix}")), format!("Open {}", target.label()))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.show_section(target, cx))),
+                    ),
+            );
+        }
+        panel.into_any_element()
+    }
+}
+
 impl Render for SettingsScreen {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let base = theme().base;
@@ -3044,71 +3198,69 @@ impl Render for SettingsScreen {
             .as_ref()
             .map(|settings| settings.computers.clone())
             .unwrap_or_default();
-        let approved = computers
-            .iter()
-            .filter(|computer| computer.approval_state == "approved")
-            .count();
-        let pending = computers
-            .iter()
-            .filter(|computer| computer.approval_state == "pending")
-            .count();
-        let credentials = self
-            .settings
-            .as_ref()
-            .map(|settings| settings.credentials.len())
-            .unwrap_or(0);
+        let attention = attention_items(&computers, &self.accounts, self.awaiting_restore);
         let refresh = Button::new("settings-refresh", "Refresh").on_click(
             cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.refresh(cx);
                 this.refresh_settings(cx);
             }),
         );
+        let section = self.section;
         let sub = div().child(if self.vault_loading || self.loading {
             "Reading Settings…".to_owned()
         } else {
-            format!(
-                "{credentials} credential{} · {approved} computer{} · {pending} waiting for approval",
-                if credentials == 1 { "" } else { "s" },
-                if approved == 1 { "" } else { "s" },
-            )
+            section.summary().to_owned()
         });
+        let content: AnyElement = match section {
+            SettingsSection::Accounts => self.accounts_panel(cx),
+            SettingsSection::Computers if computers.is_empty() && !self.vault_loading => EmptyNote::new(
+                "No computer has connected yet. Start a worker or open Autopilot on another computer, then approve it here.",
+            )
+            .into_any_element(),
+            SettingsSection::Computers => self.computers_section(&computers, cx),
+            SettingsSection::HarnessDefaults => self.defaults_editor(cx).into_any_element(),
+            SettingsSection::Security => div()
+                .flex()
+                .flex_col()
+                .gap(px(18.))
+                .child(self.vault_panel(cx))
+                .child(self.credentials_panel(cx))
+                .into_any_element(),
+            SettingsSection::Activity => self.audit_panel(cx),
+        };
         div()
             .size_full()
             .flex()
-            .flex_col()
             .bg(color(base.bg))
             .text_color(color(base.text))
-            .child(header("Settings", sub, vec![refresh.into_any_element()], None))
+            .child(self.sidebar(&attention, cx))
             .child(
                 div()
-                    .id("settings-body")
                     .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
+                    .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(px(18.))
-                    .px(px(20.))
-                    .py(px(16.))
-                    .when_some(self.error.clone(), |el, error| {
-                        el.child(Banner::error(error))
-                    })
-                    .when_some(self.vault_error.clone(), |el, error| {
-                        el.child(Banner::error(error))
-                    })
-                    .when_some(self.settings_error.clone(), |el, error| {
-                        el.child(Banner::error(error))
-                    })
-                    .child(self.vault_panel(cx))
-                    .child(self.credentials_panel(cx))
-                    .child(self.accounts_panel(cx))
-                    .when(!computers.is_empty(), |el| el.child(self.computers_section(&computers, cx)))
-                    .when(computers.is_empty() && !self.vault_loading, |el| {
-                        el.child(EmptyNote::new(
-                            "No computer has connected yet. Start a worker or open Autopilot on another computer, then approve it here.",
-                        ))
-                    })
-                    .child(self.audit_panel(cx)),
+                    .child(header(section.label(), sub, vec![refresh.into_any_element()], None))
+                    .child(
+                        div()
+                            .id("settings-body")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .gap(px(18.))
+                            .px(px(20.))
+                            .py(px(16.))
+                            .when_some(self.error.clone(), |el, error| el.child(Banner::error(error)))
+                            .when_some(self.vault_error.clone(), |el, error| el.child(Banner::error(error)))
+                            .when_some(self.settings_error.clone(), |el, error| el.child(Banner::error(error)))
+                            .when_some(self.note.clone().filter(|_| section != SettingsSection::Security), |el, note| {
+                                el.child(Banner::neutral(note))
+                            })
+                            .when(!attention.is_empty(), |el| el.child(self.attention_panel(&attention, cx)))
+                            .child(content),
+                    ),
             )
             .children(self.dialogs(cx))
     }
@@ -3237,6 +3389,23 @@ mod tests {
         .unwrap();
         assert_eq!(recipients.len(), 1);
         assert_eq!(recipients[0].id, "rt_1");
+    }
+
+    #[test]
+    fn what_needs_attention_points_at_the_section_that_fixes_it() {
+        let computer: ComputerView = serde_json::from_value(serde_json::json!({
+            "id": "machine:m", "name": "Mac Studio", "online": true, "approvalState": "pending"
+        }))
+        .unwrap();
+        let account = AccountView { name: "Codex · me".into(), status: "needs_reconnect".into(), ..Default::default() };
+        let fine = AccountView { name: "Claude".into(), status: "ready".into(), ..Default::default() };
+        let items = attention_items(&[computer], &[account, fine], true);
+        assert_eq!(
+            items.iter().map(|(section, _)| *section).collect::<Vec<_>>(),
+            vec![SettingsSection::Computers, SettingsSection::Accounts, SettingsSection::Security]
+        );
+        assert_eq!(items[0].1, "Mac Studio is waiting for approval.");
+        assert!(attention_items(&[], &[], false).is_empty());
     }
 
     #[test]
