@@ -2,6 +2,23 @@
 
 ## Maintenance Log
 
+### 2026-11-15 — Made the image workflow faster and cheaper
+
+- **Measured** (runs 43750964505, 43751260828, 43754249792):
+  - `check` took 12–19 min, almost all of it `pnpm test`, and the API suite alone took 1,057 s of that (contracts 6 s, worker 24 s, desktop 1 s).
+  - `smoke` took about 3 min.
+  - `publish (worker)` took about 6.5 min, against about 1.7 min for api: the harness-CLI install layer sat after the app copy and was rebuilt under QEMU on every commit.
+  - A main run queued for 23 min behind the previous main run's tests.
+- **Cause of the slow API suite:** every `openMemoryDb()`, about 165 calls, booted a fresh PGlite and ran the whole schema and every migration. That's about 1.3 s locally and several seconds on CI.
+- **Changes:**
+  - `openMemoryDb` migrates once per test process and restores a data-dir snapshot for each database (about 130 ms). It also closes databases a test leaves open, because a restored PGlite otherwise keeps the process alive. Locally the API suite went from 129 s to 59 s, with all 672 tests passing.
+  - The API suite runs as two CI shards (`TEST_SHARD`, Node's `--test-shard`) beside a `check` job for the typecheck and the small suites.
+  - The Dockerfile installs the OS packages and harness CLIs in stages that don't depend on the source; the CLIs are refreshed daily through `HARNESS_CLI_REFRESH`.
+  - `.dockerignore` excludes `apps/native`.
+  - Main runs no longer queue behind each other; only publishing is serialised.
+  - PRs that touch only `apps/native`, `docs` or Markdown skip the workflow.
+- **Watch:** if a test needs a non-default database, it should boot its own PGlite rather than change the shared snapshot.
+
 ### 2026-11-15 — Moved the control plane to the Pi cluster; Macs became workers
 
 - **What:** the API now runs as Portainer stack `autopilot` (id 21) on `swarm-manager-01`, the SSD-backed node labelled `autopilot=true`. It uses database `autopilot` on the shared Postgres and is reached at `http://192.168.2.188:3011` (LAN only for now). Port 3001 was already taken by `thuisbar-dashboard`. The Pi worker is scaled to 0 (`AUTOPILOT_WORKER_REPLICAS=0`). The MacBook (`rt_local`) and the Mac Studio (`rt_mac_studio`) take leases over git.

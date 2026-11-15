@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
-    "test": "node --import tsx --test --test-concurrency=4 src/domain/*.test.ts src/domain/chat/*.test.ts",
+    "test": "node --import tsx --test --test-concurrency=4 ${TEST_SHARD:+--test-shard=$TEST_SHARD} src/domain/*.test.ts src/domain/chat/*.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "design:self-review": "tsx scripts/design-self-review.ts",
     "db:maintenance": "tsx src/maintenance.ts",
