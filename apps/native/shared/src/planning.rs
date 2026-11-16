@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 
 pub mod board;
+pub mod task_detail;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
