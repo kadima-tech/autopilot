@@ -48,6 +48,21 @@ actions!(
 
 pub const CONTEXT: &str = "TextInput";
 
+/// `field` wrapped so Enter in it is a newline, as in a web textarea; the
+/// form around it submits on ⌘Enter ([`InputEvent::Submit`] with `now`).
+pub fn newline_on_enter(field: &Entity<TextInput>) -> gpui::Div {
+    let input = field.clone();
+    div()
+        .child(field.clone())
+        .capture_action(move |_: &Submit, window: &mut Window, cx: &mut App| {
+            if input.read(cx).is_composing() {
+                return;
+            }
+            cx.stop_propagation();
+            window.dispatch_action(Box::new(Newline), cx);
+        })
+}
+
 pub fn bindings() -> Vec<KeyBinding> {
     let cx = Some(CONTEXT);
     vec![

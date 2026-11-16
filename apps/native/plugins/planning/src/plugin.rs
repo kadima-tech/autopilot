@@ -101,7 +101,7 @@ impl View for PlanningView {
         .unwrap_or_default()
     }
 
-    fn handle(&self, intent: &Intent, _: &mut Window, cx: &mut App) -> bool {
+    fn handle(&self, intent: &Intent, window: &mut Window, cx: &mut App) -> bool {
         screen::act(&self.screen, &self.workspace, cx, sync, |screen, cx| {
             match intent.name.as_str() {
                 intents::TASK_OPEN => {
@@ -114,8 +114,12 @@ impl View for PlanningView {
                     screen.show_pm(intent.text("conversation").map(str::to_owned), cx)
                 }
                 intents::BOARD_OPEN => screen.show_board(cx),
-                // ⌘N on the board is its own ticket dialog, not New task.
-                intents::NEW_ITEM => {}
+                // ⌘N on the board is its own task dialog, not the host's.
+                intents::NEW_ITEM => {
+                    if screen.tab() == PlanningTab::Board {
+                        screen.show_new_task("backlog", window, cx)
+                    }
+                }
                 _ => return false,
             }
             true

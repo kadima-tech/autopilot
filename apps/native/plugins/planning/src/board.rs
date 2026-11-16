@@ -9,6 +9,7 @@ mod card;
 mod column;
 mod detail;
 mod drag;
+mod new_task;
 mod toolbar;
 
 use super::PlanningScreen;
@@ -21,8 +22,10 @@ use autopilot_shared::planning::board::{
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{tooltip, Banner, Button, EmptyNote, InputEvent, KeyedList, TextInput};
 use column::board_columns;
+use new_task::{NewTaskDialog, NewTaskEvent};
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, Context, Entity, SharedString, Window,
+    div, prelude::*, px, AnyElement, App, ClickEvent, Context, Entity, SharedString, Subscription,
+    Window,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -70,6 +73,8 @@ pub struct BoardState {
     /// The task whose details page is open.
     open: Option<String>,
     runs_expanded: bool,
+    /// The New task dialog, while it is open.
+    new_task: Option<(Entity<NewTaskDialog>, Subscription)>,
     /// Each column's virtualized card list, by status.
     lists: RefCell<HashMap<&'static str, KeyedList>>,
 }
@@ -129,6 +134,7 @@ impl BoardState {
             focused: None,
             open: None,
             runs_expanded: false,
+            new_task: None,
             lists: RefCell::default(),
         }
     }
@@ -248,6 +254,33 @@ impl PlanningScreen {
         cx.notify();
     }
 
+    /// Open New task with `column` chosen (the board's ⌘N and its buttons).
+    pub fn show_new_task(&mut self, column: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        if self.board.new_task.is_some() {
+            return;
+        }
+        let client = self.client.clone();
+        let dialog = cx.new(|cx| NewTaskDialog::new(client, project, column, window, cx));
+        let subscription = cx.subscribe(&dialog, |this, _, event: &NewTaskEvent, cx| {
+            this.board.new_task = None;
+            if let NewTaskEvent::Created { tasks } = event {
+                if tasks.is_empty() {
+                    this.load_tasks(cx);
+                } else {
+                    let seq = this.board.read_started();
+                    this.tasks.value = Some(this.board.reconcile(tasks, seq));
+                    this.tasks.error = None;
+                }
+            }
+            cx.notify();
+        });
+        self.board.new_task = Some((dialog, subscription));
+        cx.notify();
+    }
+
     fn task(&self, id: &str) -> Option<&ProjectTask> {
         self.tasks.value.as_ref()?.iter().find(|t| t.id == id)
     }
@@ -342,6 +375,7 @@ impl PlanningScreen {
                 el.child(self.render_empty(&view, &filters, cx))
             })
             .child(board_columns(columns))
+            .children(self.board.new_task.as_ref().map(|(dialog, _)| dialog.clone()))
             .into_any_element()
     }
 }

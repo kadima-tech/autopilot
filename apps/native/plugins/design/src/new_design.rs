@@ -12,7 +12,7 @@ use autopilot_shared::projects::new_design::{
     ROUTE_LABEL, ROUTE_PLACEHOLDER, SCREENS_HINT, SCREENS_LABEL, SCREENS_PLACEHOLDER, SUBMIT,
     TITLE, TITLE_PLACEHOLDER,
 };
-use autopilot_ui::text_input::{Newline, Submit};
+use autopilot_ui::text_input::newline_on_enter;
 use autopilot_ui::{hint_text, Button, Dialog, Field, InputEvent, Select, TextInput};
 use gpui::{
     div, prelude::*, px, ClickEvent, Context, Entity, EventEmitter, Focusable, Subscription, Window,
@@ -148,20 +148,6 @@ impl NewDesignDialog {
         );
         cx.notify();
     }
-
-    /// Enter in a multi-line field is a newline, as in the web's textareas.
-    fn textarea(&self, input: &Entity<TextInput>) -> gpui::Div {
-        let field = input.clone();
-        div().child(input.clone()).capture_action(
-            move |_: &Submit, window: &mut Window, cx: &mut gpui::App| {
-                if field.read(cx).is_composing() {
-                    return;
-                }
-                cx.stop_propagation();
-                window.dispatch_action(Box::new(Newline), cx);
-            },
-        )
-    }
 }
 
 impl Render for NewDesignDialog {
@@ -191,7 +177,7 @@ impl Render for NewDesignDialog {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(Field::new(SCREENS_LABEL, self.textarea(&self.screens))),
+                    .child(Field::new(SCREENS_LABEL, newline_on_enter(&self.screens))),
             );
         let counts: Vec<i64> = (1..=8).collect();
         let selected_count = counts.iter().position(|count| *count == self.count);
@@ -208,7 +194,7 @@ impl Render for NewDesignDialog {
             .child(hint_text(INTRO))
             .child(Field::new("Project", project))
             .child(Field::new("Title", self.title.clone()))
-            .child(Field::new(OBJECTIVE_LABEL, self.textarea(&self.objective)))
+            .child(Field::new(OBJECTIVE_LABEL, newline_on_enter(&self.objective)))
             .child(context)
             .child(Field::new(COUNT_LABEL, count))
             .child(hint_text(COUNT_HINT))

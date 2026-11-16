@@ -697,6 +697,37 @@ pub fn move_outcome(result: Option<&Value>, design: bool) -> Option<String> {
     })
 }
 
+/// The board's New task form: its wording and the `projectTask.create`
+/// payload it posts, so the board creates a card with the same fields the
+/// PM's tool does.
+pub const NEW_TASK_TITLE: &str = "New task";
+pub const NEW_TASK_TITLE_PLACEHOLDER: &str = "Add note normalisation helper";
+pub const NEW_TASK_DESCRIPTION_LABEL: &str = "Description";
+pub const NEW_TASK_DESCRIPTION_PLACEHOLDER: &str =
+    "What should be done, and why. Rough notes are fine.";
+pub const NEW_TASK_HINT: &str =
+    "Creates a card only. It does not start a worker; Return in the title or \u{2318}Return anywhere creates it, Escape cancels.";
+pub const NEW_TASK_TITLE_REQUIRED: &str = "Give the task a title.";
+pub const NEW_TASK_FAILED: &str = "Could not create the task.";
+
+/// `projectTask.create` for a card in `status`, or the form's refusal.
+pub fn new_task_payload(
+    project_id: &str,
+    title: &str,
+    objective: &str,
+    status: &str,
+) -> Result<Value, &'static str> {
+    if title.trim().is_empty() {
+        return Err(NEW_TASK_TITLE_REQUIRED);
+    }
+    Ok(json!({
+        "projectId": project_id,
+        "title": title.trim(),
+        "objective": objective,
+        "status": status,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -956,6 +987,23 @@ mod tests {
         assert_eq!(
             (right.status.as_str(), right.trigger),
             ("planned", MoveTrigger::Keyboard)
+        );
+    }
+
+    #[test]
+    fn a_new_task_needs_a_title_and_keeps_its_description() {
+        assert_eq!(
+            new_task_payload("p", "  ", "notes", "backlog"),
+            Err(NEW_TASK_TITLE_REQUIRED)
+        );
+        assert_eq!(
+            new_task_payload("p", " Fix it ", "line 1\nline 2", "planned"),
+            Ok(json!({
+                "projectId": "p",
+                "title": "Fix it",
+                "objective": "line 1\nline 2",
+                "status": "planned",
+            }))
         );
     }
 
