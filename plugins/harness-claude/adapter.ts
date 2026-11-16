@@ -9,7 +9,7 @@ import {
 } from "./claude-credentials";
 import { openshellEnabled } from "../../workers/runtime-agent/src/openshell";
 import { agentToolEnv } from "../../workers/runtime-agent/src/tools";
-import { claudeApprovalSettings } from "./approvals";
+import { claudeRunSettings } from "./approvals";
 import {
   extraArgs,
   failMessage,
@@ -101,12 +101,11 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
   const { home } = await isolatedHome(ctx, "claude-home", credentials);
   const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile, ctx.workspaceKind) : {};
   const toolEnv = await agentToolEnv(ctx);
-  // Headless Claude denies any command outside its allowlist. The hook asks
-  // Autopilot instead, which allows known-safe calls and asks the user for the rest.
-  const approvals = permissionMode === "bypassPermissions" ? null : claudeApprovalSettings(ctx);
-  if (approvals) {
+  // Headless Claude denies any command outside its allowlist.
+  const runSettings = permissionMode === "bypassPermissions" ? null : claudeRunSettings(ctx);
+  if (runSettings) {
     const settingsFile = path.join(home, "autopilot-approvals.json");
-    await writeFile(settingsFile, JSON.stringify(approvals), "utf8");
+    await writeFile(settingsFile, JSON.stringify(runSettings), "utf8");
     args.push("--settings", settingsFile);
   }
   const configDir = profileEnv.CLAUDE_CONFIG_DIR ?? home;
