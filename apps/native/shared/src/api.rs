@@ -17,8 +17,13 @@ use crate::runtime_identity::RuntimeApprovalState;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use std::sync::Arc;
+use crate::read_cache::{Cached, ReadCache};
+use std::collections::HashMap;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
+
+/// One GET in flight; readers of the same path wait for its answer.
+type Flight = Arc<(Mutex<Option<ApiResult<Value>>>, Condvar)>;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -1119,6 +1124,29 @@ impl ApiError {
 
 impl std::error::Error for ApiError {}
 
+/// The cache's scope: a digest of origin and token, so the token itself is
+/// never written anywhere.
+fn scope_digest(base: &str, token: Option<&str>) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(base.as_bytes());
+    hash.update([0]);
+    hash.update(token.unwrap_or_default().as_bytes());
+    hash.finalize().iter().take(12).map(|b| format!("{b:02x}")).collect()
+}
+
+fn chat_view_path(surface: ChatSurface, id: &str, before: Option<i64>, limit: u32) -> String {
+    let surface = serde_json::to_value(surface)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let mut path = format!("/api/chat/{surface}/{}?limit={limit}", encode(id));
+    if let Some(before) = before {
+        path.push_str(&format!("&before={before}"));
+    }
+    path
+}
+
 pub type ApiResult<T> = Result<T, ApiError>;
 
 /// Blocking client. Call it from a background thread, never a UI thread.
@@ -1127,6 +1155,8 @@ pub struct ApiClient {
     base: String,
     agent: ureq::Agent,
     token: Option<Arc<str>>,
+    cache: Arc<ReadCache>,
+    flights: Arc<Mutex<HashMap<String, Flight>>>,
 }
 
 impl ApiClient {
@@ -1139,9 +1169,11 @@ impl ApiClient {
     pub fn with_timeout(base: impl Into<String>, timeout: Duration) -> Self {
         let base = base.into().trim().trim_end_matches('/').to_owned();
         Self {
-            base,
             agent: ureq::AgentBuilder::new().timeout(timeout).build(),
             token: None,
+            cache: Arc::new(ReadCache::new(scope_digest(&base, None))),
+            flights: Arc::default(),
+            base,
         }
     }
 
@@ -1151,7 +1183,42 @@ impl ApiClient {
             .map(|token| token.trim().to_owned())
             .filter(|token| !token.is_empty())
             .map(Arc::from);
+        // The cache belongs to one origin and one token: a new token is a
+        // new account, so nothing cached for the old one is shown.
+        self.cache = Arc::new(ReadCache::new(scope_digest(&self.base, self.token.as_deref())));
         self
+    }
+
+    /// The last-known answer for `path`, however old, or `None`. For a first
+    /// paint before the request returns; it never touches the network.
+    pub fn cached<T: DeserializeOwned>(&self, path: &str) -> Option<(T, Duration)> {
+        let Cached { value, age } = self.cache.peek(path)?;
+        serde_json::from_value(value).ok().map(|value| (value, age))
+    }
+
+    /// Drop everything cached (sign-out, account switch).
+    pub fn clear_cache(&self) {
+        self.cache.clear();
+    }
+
+    /// Write the cache file now, e.g. as the app quits.
+    pub fn flush_cache(&self) {
+        self.cache.persist(true);
+    }
+
+    /// `get_json`, but an answer younger than `max_age` is reused without a
+    /// request. Concurrent callers share one request either way.
+    pub fn get_json_within<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        max_age: Duration,
+    ) -> ApiResult<T> {
+        if let Some((value, age)) = self.cached::<T>(path) {
+            if age < max_age {
+                return Ok(value);
+            }
+        }
+        self.get_json(path)
     }
 
     pub fn base(&self) -> &str {
@@ -1180,8 +1247,48 @@ impl ApiClient {
         }
     }
 
+    /// A live read. Requests for the same path in flight at once are one
+    /// request; the answer is kept in the read cache.
     pub fn get_json<T: DeserializeOwned>(&self, path: &str) -> ApiResult<T> {
-        self.read(self.request_on(&self.agent, "GET", path).call())
+        let value = self.get_shared(path)?;
+        serde_json::from_value(value).map_err(|error| ApiError::Decode(error.to_string()))
+    }
+
+    fn get_shared(&self, path: &str) -> ApiResult<Value> {
+        let (flight, leader) = {
+            let mut flights = self.flights.lock().unwrap_or_else(|e| e.into_inner());
+            match flights.get(path) {
+                Some(flight) => (flight.clone(), false),
+                None => {
+                    let flight: Flight = Arc::default();
+                    flights.insert(path.to_owned(), flight.clone());
+                    (flight, true)
+                }
+            }
+        };
+        let (slot, ready) = &*flight;
+        if !leader {
+            let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
+            while slot.is_none() {
+                slot = ready.wait(slot).unwrap_or_else(|e| e.into_inner());
+            }
+            return slot.clone().unwrap_or_else(|| Err(ApiError::Local("no answer".into())));
+        }
+        let result: ApiResult<Value> = self.read(self.request_on(&self.agent, "GET", path).call());
+        match &result {
+            Ok(value) => self.cache.put(path, value),
+            // The access is gone: what was kept must not keep showing.
+            Err(ApiError::Unauthorized { .. }) => self.cache.clear(),
+            Err(ApiError::Status { status: 403 | 404, .. }) => self.cache.forget(path),
+            Err(_) => {}
+        }
+        self.flights
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(path);
+        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(result.clone());
+        ready.notify_all();
+        result
     }
 
     /// `POST /api/commands`, the endpoint every web write goes through. A
@@ -1203,6 +1310,7 @@ impl ApiClient {
             .request_on(agent, "POST", "/api/commands")
             .set("x-idempotency-key", &idempotency_key())
             .send_json(body);
+        self.cache.mark_stale();
         match outcome {
             Err(ureq::Error::Status(status, response)) if status != 401 => {
                 match response.into_json::<CommandResponse>() {
@@ -1220,7 +1328,9 @@ impl ApiClient {
     /// `method` a JSON body to `path` (the planning routes). A refusal comes
     /// back as `ApiError::Status` carrying the server's `error`.
     pub fn send_json(&self, method: &str, path: &str, body: Value) -> ApiResult<Value> {
-        self.read(self.request_on(&self.agent, method, path).send_json(body))
+        let outcome = self.request_on(&self.agent, method, path).send_json(body);
+        self.cache.mark_stale();
+        self.read(outcome)
     }
 
     /// `GET /api/chat/:surface/:id`: one page of a chat, entries already
@@ -1232,15 +1342,18 @@ impl ApiClient {
         before: Option<i64>,
         limit: u32,
     ) -> ApiResult<ChatView> {
-        let surface = serde_json::to_value(surface)
-            .ok()
-            .and_then(|value| value.as_str().map(str::to_owned))
-            .unwrap_or_default();
-        let mut path = format!("/api/chat/{surface}/{}?limit={limit}", encode(id));
-        if let Some(before) = before {
-            path.push_str(&format!("&before={before}"));
-        }
-        self.get_json(&path)
+        self.get_json(&chat_view_path(surface, id, before, limit))
+    }
+
+    /// The newest page of a chat as last read, for a first paint.
+    pub fn cached_chat_view(
+        &self,
+        surface: ChatSurface,
+        id: &str,
+        limit: u32,
+    ) -> Option<ChatView> {
+        self.cached(&chat_view_path(surface, id, None, limit))
+            .map(|(view, _)| view)
     }
 
     fn read<T: DeserializeOwned>(
@@ -1285,6 +1398,11 @@ impl ApiClient {
 
     pub fn snapshot(&self) -> ApiResult<Snapshot> {
         self.get_json("/api/snapshot")
+    }
+
+    /// The snapshot as last read, for painting before the network answers.
+    pub fn cached_snapshot(&self) -> Option<Snapshot> {
+        self.cached("/api/snapshot").map(|(snapshot, _)| snapshot)
     }
 
     /// The installed plugins and the layout every client opens with.
@@ -2200,6 +2318,46 @@ mod tests {
         let error = wrong.snapshot().unwrap_err();
         assert_eq!(error, ApiError::Unauthorized { token_sent: true });
         assert!(error.to_string().contains(API_TOKEN_ENV));
+    }
+
+    #[test]
+    fn a_read_is_kept_and_reused_within_its_window() {
+        let (base, requests) = serve(vec!["200 OK|{\"workstreams\":[]}"]);
+        let client = ApiClient::new(base);
+        assert!(client.cached::<Value>("/api/workstreams").is_none());
+        client.get_json::<Value>("/api/workstreams").expect("read");
+        requests.recv().expect("one request");
+        // Within the window no second request is made (the server has no
+        // second answer to give).
+        let again: Value = client
+            .get_json_within("/api/workstreams", Duration::from_secs(60))
+            .expect("cached");
+        assert_eq!(again, json!({ "workstreams": [] }));
+        assert!(requests.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_failed_refresh_keeps_the_last_answer_and_a_401_drops_it() {
+        let (base, _requests) = serve(vec![
+            "200 OK|{\"workstreams\":[]}",
+            "500 Internal Server Error|{\"error\":\"boom\"}",
+            "401 Unauthorized|{\"error\":\"no\"}",
+        ]);
+        let client = ApiClient::new(base);
+        client.get_json::<Value>("/api/workstreams").expect("read");
+        assert!(client.get_json::<Value>("/api/workstreams").is_err());
+        assert!(client.cached::<Value>("/api/workstreams").is_some());
+        assert!(client.get_json::<Value>("/api/workstreams").is_err());
+        assert!(client.cached::<Value>("/api/workstreams").is_none());
+    }
+
+    #[test]
+    fn a_new_token_does_not_see_the_old_one_cache() {
+        let (base, _requests) = serve(vec!["200 OK|{\"workstreams\":[]}"]);
+        let client = ApiClient::new(base.clone()).with_token(Some("a".to_owned()));
+        client.get_json::<Value>("/api/workstreams").expect("read");
+        let other = client.clone().with_token(Some("b".to_owned()));
+        assert!(other.cached::<Value>("/api/workstreams").is_none());
     }
 
     #[test]

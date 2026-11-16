@@ -280,8 +280,23 @@ impl ApiChatSource {
                 })
             }),
         };
+        source.paint_cached();
         source.refresh(cx);
         source
+    }
+
+    /// Show the newest page this client last read, before the request
+    /// returns. The refresh replaces it in place.
+    fn paint_cached(&mut self) {
+        let chat = self.backend.chat();
+        if let Some(view) = self.client.cached_chat_view(chat.surface, &chat.id, PAGE) {
+            self.pages.set_latest(view.entries, view.has_older);
+            self.pending = view.pending;
+            self.view.turn = view.turn;
+            self.view.loading = false;
+            self.view.refreshing = true;
+            self.rebuild();
+        }
     }
 
     pub fn chat(&self) -> ChatRef {
@@ -328,6 +343,7 @@ impl ApiChatSource {
 
     fn apply_latest(&mut self, result: ApiResult<(ChatView, Extras)>, cx: &mut Context<Self>) {
         self.view.loading = false;
+        self.view.refreshing = false;
         match result {
             Ok((view, extras)) => {
                 if extras.scope_key != self.extras.scope_key {

@@ -80,6 +80,7 @@ pub fn render(
                 }),
         )
         .children(turn_status_row(model, ctx))
+        .children(refresh_row(model))
         .children(model.turn_error.clone().map(|error| {
             row(
                 "",
@@ -91,6 +92,30 @@ pub fn render(
             )
         }))
         .into_any_element()
+}
+
+/// Under cached content: that fresh content is being fetched, or that it
+/// could not be. Nothing once fresh content has arrived.
+fn refresh_row(model: &ChatViewModel) -> Option<AnyElement> {
+    let (tone, text, red) = if model.refreshing {
+        (DotTone::Idle, "Refreshing…".to_owned(), false)
+    } else {
+        let error = model.error.as_ref()?;
+        (DotTone::Error, format!("Could not refresh: {error}"), true)
+    };
+    let base = &theme().base;
+    Some(row(
+        "",
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .text_size(text::control())
+            .text_color(color(if red { base.red } else { base.dim }))
+            .child(StatusDot::new(tone))
+            .child(text)
+            .into_any_element(),
+    ))
 }
 
 /// Key of the turn status's clock in the chat view's clocks.

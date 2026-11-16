@@ -52,6 +52,13 @@ impl AppWindow {
     }
 
     pub(super) fn load_snapshot(&mut self, cx: &mut Context<Self>) {
+        // Paint what the last run left before the network answers; the fresh
+        // snapshot below replaces it in place.
+        if !self.app(cx).loaded {
+            if let Some(cached) = self.client.cached_snapshot() {
+                self.apply_snapshot(cached, cx);
+            }
+        }
         self.fetch(
             cx,
             |client| client.snapshot(),

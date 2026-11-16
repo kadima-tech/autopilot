@@ -208,6 +208,9 @@ impl AppWindow {
             );
         }
 
+        if let Some(dir) = autopilot_shared::local_plugins::support_dir() {
+            autopilot_shared::read_cache::set_dir(dir);
+        }
         let client = ApiClient::new(options.api).with_token(options.token);
         autopilot_ui::images::init(client.clone(), cx);
         let catalog = autopilot_ui::harness_picker::init(client.clone(), cx);

@@ -32,6 +32,9 @@ pub struct ChatViewModel {
     pub has_older: bool,
     /// The first page, or an older one, is loading.
     pub loading: bool,
+    /// The transcript on show is what was kept from an earlier read and the
+    /// request for fresh content has not answered yet.
+    pub refreshing: bool,
     pub error: Option<String>,
     /// Targets (approval ids, run ids) still waiting for a decision.
     pub open_decisions: HashSet<String>,
