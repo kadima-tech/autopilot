@@ -1,0 +1,645 @@
+//! Events (`EventPayloads` and friends in `index.ts`): the workstream event
+//! log's payload schemas, and the caps applied at every boundary so one
+//! pathological event stays bounded.
+
+use serde_json::{Map, Value};
+
+use crate::attachments::{AttachmentRef, ImageOutput};
+use crate::domain::{Risk, Severity, WorkstreamStatus};
+use crate::visual_evidence::VisualEvidence;
+use crate::{contract, payloads};
+
+#[contract]
+pub struct Diffstat {
+    pub files: f64,
+    pub additions: f64,
+    pub deletions: f64,
+}
+
+#[contract]
+pub struct WorkstreamCreated {
+    #[contract(id)]
+    pub project_id: String,
+    pub title: String,
+    #[contract(default)]
+    pub goal: String,
+    pub branch: String,
+    pub base_branch: String,
+    #[contract(id)]
+    pub repo_id: String,
+}
+
+#[contract]
+pub struct ImportedStats {
+    #[contract(default)]
+    pub files_changed: f64,
+    #[contract(default)]
+    pub additions: f64,
+    #[contract(default)]
+    pub deletions: f64,
+}
+
+/// An existing external workspace became an Autopilot workstream.
+#[contract]
+pub struct WorkstreamImported {
+    pub source: String,
+    pub workspace_id: String,
+    #[contract(default)]
+    pub workspace_name: String,
+    pub branch: String,
+    pub base_branch: String,
+    #[contract(default)]
+    pub state: String,
+    /// The source tool's status, translated.
+    pub status: Option<WorkstreamStatus>,
+    pub stats: Option<ImportedStats>,
+    #[contract(nullish)]
+    pub adapter: Option<String>,
+    #[contract(nullish)]
+    pub harness: Option<String>,
+    #[contract(nullish)]
+    pub model: Option<String>,
+    #[contract(nullish)]
+    pub session_id: Option<String>,
+    #[contract(nullish)]
+    pub remote_url: Option<String>,
+    pub has_changes: Option<bool>,
+}
+
+#[contract]
+pub struct TaskCreated {
+    #[contract(id)]
+    pub task_id: String,
+    pub title: String,
+    #[contract(default)]
+    pub objective: String,
+    pub risk: Risk,
+    #[contract(default)]
+    pub requires_approval: bool,
+    #[contract(default)]
+    pub attachments: Vec<AttachmentRef>,
+}
+
+#[contract(derive(Default))]
+pub enum ProjectTaskStartMode {
+    #[default]
+    Workstream,
+    Approval,
+    Design,
+}
+
+/// A user moved a planning card into In Progress and the board started work.
+#[contract]
+pub struct ProjectTaskStarted {
+    #[contract(id)]
+    pub project_task_id: String,
+    #[contract(id)]
+    pub project_id: String,
+    #[contract(default = "board")]
+    pub trigger: String,
+    #[contract(default)]
+    pub mode: ProjectTaskStartMode,
+    #[contract(id)]
+    pub workstream_id: Option<String>,
+    #[contract(id)]
+    pub approval_id: Option<String>,
+    #[contract(default)]
+    pub message: String,
+}
+
+#[contract]
+pub enum RoutingMode {
+    Explicit,
+    Project,
+    Policy,
+    Inherited,
+    Auto,
+    Off,
+    Fallback,
+}
+
+#[contract]
+pub enum RoutedBy {
+    Explicit,
+    Project,
+    Jev,
+    Off,
+    Fallback,
+    Default,
+}
+
+#[contract]
+pub struct RoutingDecided {
+    #[contract(id)]
+    pub task_id: String,
+    #[contract(default)]
+    pub model_reason: String,
+    pub mode: Option<RoutingMode>,
+    pub routed_by: Option<RoutedBy>,
+    #[contract(default)]
+    pub fallback: bool,
+    #[contract(nullable, default)]
+    pub fallback_reason: Option<String>,
+    #[contract(min = 0, max = 1, nullable, default)]
+    pub confidence: Option<f64>,
+    pub adapter: String,
+    pub model: String,
+    pub policy: String,
+    #[contract(default)]
+    pub reasons: Vec<String>,
+    #[contract(default)]
+    pub overridden: bool,
+    pub policy_id: Option<String>,
+    pub policy_name: Option<String>,
+    pub policy_version: Option<f64>,
+    pub node_path: Option<Vec<String>>,
+}
+
+#[contract]
+pub struct ApprovalRequested {
+    #[contract(id)]
+    pub approval_id: String,
+    /// The run this approval gates, when it gates one.
+    #[contract(id)]
+    pub run_id: Option<String>,
+    pub action: String,
+    pub title: String,
+    #[contract(default)]
+    pub detail: String,
+    #[contract(default = Severity::Normal)]
+    pub severity: Severity,
+    #[contract(default)]
+    pub scope: Map<String, Value>,
+}
+
+#[contract]
+pub enum ApprovalDecision {
+    Approved,
+    Denied,
+}
+
+#[contract]
+pub struct ApprovalResolved {
+    #[contract(id)]
+    pub approval_id: String,
+    pub decision: ApprovalDecision,
+    pub note: Option<String>,
+    /// The "always allow" rule stored with this decision.
+    pub rule: Option<String>,
+}
+
+#[contract]
+pub struct SessionStarted {
+    #[contract(id)]
+    pub run_id: String,
+    /// Harness-native conversation id, resumable on the same adapter.
+    #[contract(min = 1)]
+    pub session_id: String,
+    #[contract(default = true)]
+    pub resumable: bool,
+    #[contract(default)]
+    pub resumed: bool,
+}
+
+#[contract]
+pub struct RunQueued {
+    #[contract(id)]
+    pub run_id: String,
+    #[contract(id)]
+    pub task_id: String,
+    #[contract(default = 1.0)]
+    pub attempt: f64,
+    pub adapter: String,
+    pub model: String,
+}
+
+#[contract]
+pub struct RunLeased {
+    #[contract(id)]
+    pub run_id: String,
+    #[contract(id)]
+    pub runtime_id: String,
+    pub epoch: f64,
+    pub branch: String,
+    pub worktree: String,
+}
+
+#[contract]
+pub struct RunStarted {
+    #[contract(id)]
+    pub run_id: String,
+    pub adapter: String,
+    pub model: String,
+}
+
+#[contract]
+pub struct RunProgress {
+    #[contract(id)]
+    pub run_id: String,
+    pub message: String,
+    pub step: Option<f64>,
+    pub total: Option<f64>,
+}
+
+/// Harness reasoning, kept apart from the user-facing answer.
+#[contract]
+pub struct AgentThinking {
+    #[contract(id)]
+    pub run_id: String,
+    pub text: String,
+}
+
+#[contract]
+pub struct AgentMessage {
+    /// Imported history predates any run, so the id may be absent.
+    #[contract(id)]
+    pub run_id: Option<String>,
+    pub text: String,
+    #[contract(default)]
+    pub r#final: bool,
+}
+
+/// A screenshot the agent published while it worked: a reference only.
+#[contract]
+pub struct AgentImage {
+    #[contract(id)]
+    pub run_id: String,
+    pub image: ImageOutput,
+    #[contract(default = "agent")]
+    pub source: String,
+}
+
+/// The agent could not capture a screenshot of a visual change.
+#[contract]
+pub struct AgentImageMissing {
+    #[contract(id)]
+    pub run_id: String,
+    pub reason: String,
+}
+
+#[contract]
+pub struct ToolCall {
+    #[contract(id)]
+    pub run_id: String,
+    pub name: String,
+    #[contract(default)]
+    pub args: Map<String, Value>,
+    #[contract(default = true)]
+    pub ok: bool,
+    #[contract(default)]
+    pub output: String,
+}
+
+#[contract]
+pub struct FileChanged {
+    #[contract(id)]
+    pub run_id: String,
+    pub path: String,
+    #[contract(default)]
+    pub additions: f64,
+    #[contract(default)]
+    pub deletions: f64,
+}
+
+#[contract]
+pub struct GitCommit {
+    #[contract(id)]
+    pub run_id: String,
+    pub sha: String,
+    pub subject: String,
+    pub branch: String,
+}
+
+#[contract]
+pub enum TestStatus {
+    Passed,
+    Failed,
+    Skipped,
+}
+
+#[contract]
+pub struct TestResult {
+    #[contract(id)]
+    pub run_id: String,
+    pub name: String,
+    pub status: TestStatus,
+    #[contract(default)]
+    pub detail: String,
+}
+
+#[contract]
+pub struct RunCompleted {
+    #[contract(id)]
+    pub run_id: String,
+    #[contract(default)]
+    pub summary: String,
+    pub diffstat: Option<Diffstat>,
+    /// Screenshots the run published.
+    #[contract(default)]
+    pub images: Vec<ImageOutput>,
+    /// Absent for runs without a repository diff.
+    pub visual_evidence: Option<VisualEvidence>,
+}
+
+#[contract]
+pub struct RunFailed {
+    #[contract(id)]
+    pub run_id: String,
+    pub error: String,
+}
+
+#[contract]
+pub struct RunStalled {
+    #[contract(id)]
+    pub run_id: String,
+    #[contract(default = "lease expired")]
+    pub reason: String,
+}
+
+#[contract]
+pub struct UserMessage {
+    #[contract(id)]
+    pub run_id: Option<String>,
+    pub text: String,
+    #[contract(default)]
+    pub attachments: Vec<AttachmentRef>,
+}
+
+#[contract]
+pub struct RunCancelled {
+    #[contract(id)]
+    pub run_id: String,
+    #[contract(default)]
+    pub reason: String,
+}
+
+#[contract]
+pub struct WorkstreamIntegrated {
+    pub branch: String,
+    #[contract(default)]
+    pub sha: String,
+}
+
+#[contract]
+pub struct WorkstreamArchiveChange {
+    pub reason: Option<String>,
+}
+
+#[contract]
+pub struct ChangeRequested {
+    #[contract(id)]
+    pub run_id: String,
+    pub title: String,
+    #[contract(default)]
+    pub body: String,
+    #[contract(default)]
+    pub draft: bool,
+}
+
+#[contract]
+pub struct ChangeOpened {
+    pub provider: String,
+    pub number: f64,
+    pub url: String,
+    pub head: String,
+    pub base: String,
+}
+
+#[contract]
+pub struct ChangeReady {
+    pub provider: String,
+    pub number: f64,
+    pub url: String,
+}
+
+#[contract]
+pub struct ChangeFailed {
+    #[contract(id)]
+    pub run_id: String,
+    pub error: String,
+    /// The platform opened the change without an explicit agent request.
+    #[contract(default)]
+    pub automatic: bool,
+}
+
+#[contract]
+pub struct AttentionResolved {
+    pub dedupe_key: String,
+    pub by: Option<String>,
+}
+
+payloads! {
+    /// One workstream event: `{ type, payload }`.
+    EventPayload, schema: event_payload_schema, parse: parse_event_payload, unknown: "Unknown event type: {}",
+    {
+        "workstream.created" => WorkstreamCreated(WorkstreamCreated),
+        "workstream.imported" => WorkstreamImported(WorkstreamImported),
+        "task.created" => TaskCreated(TaskCreated),
+        "project_task.started" => ProjectTaskStarted(ProjectTaskStarted),
+        "routing.decided" => RoutingDecided(RoutingDecided),
+        "approval.requested" => ApprovalRequested(ApprovalRequested),
+        "approval.resolved" => ApprovalResolved(ApprovalResolved),
+        "session.started" => SessionStarted(SessionStarted),
+        "run.queued" => RunQueued(RunQueued),
+        "run.leased" => RunLeased(RunLeased),
+        "run.started" => RunStarted(RunStarted),
+        "run.progress" => RunProgress(RunProgress),
+        "agent.thinking" => AgentThinking(AgentThinking),
+        "agent.message" => AgentMessage(AgentMessage),
+        "agent.image" => AgentImage(AgentImage),
+        "agent.image.missing" => AgentImageMissing(AgentImageMissing),
+        "tool.call" => ToolCall(ToolCall),
+        "file.changed" => FileChanged(FileChanged),
+        "git.commit" => GitCommit(GitCommit),
+        "test.result" => TestResult(TestResult),
+        "run.completed" => RunCompleted(RunCompleted),
+        "run.failed" => RunFailed(RunFailed),
+        "run.stalled" => RunStalled(RunStalled),
+        "user.message" => UserMessage(UserMessage),
+        "run.cancelled" => RunCancelled(RunCancelled),
+        "workstream.integrated" => WorkstreamIntegrated(WorkstreamIntegrated),
+        "workstream.archived" => WorkstreamArchived(WorkstreamArchiveChange),
+        "workstream.unarchived" => WorkstreamUnarchived(WorkstreamArchiveChange),
+        "change.requested" => ChangeRequested(ChangeRequested),
+        "change.opened" => ChangeOpened(ChangeOpened),
+        "change.ready" => ChangeReady(ChangeReady),
+        "change.failed" => ChangeFailed(ChangeFailed),
+        "attention.resolved" => AttentionResolved(AttentionResolved),
+    }
+}
+
+/// An event as it is appended, with its optional context.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventInput {
+    #[serde(flatten)]
+    pub event: EventPayload,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workstream_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    /// Historical timestamp for events adopted from another tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+}
+
+/// `parseEvent`: validate one event payload by type.
+pub fn parse_event(kind: &str, payload: Option<&Value>) -> Result<EventPayload, crate::payloads::PayloadError> {
+    parse_event_payload(kind, payload)
+}
+
+#[contract]
+pub struct StoredEvent {
+    pub seq: f64,
+    #[contract(nullable)]
+    pub workstream_id: Option<String>,
+    #[contract(nullable)]
+    pub run_id: Option<String>,
+    #[contract(rename = "type")]
+    pub kind: String,
+    pub payload: Map<String, Value>,
+    pub actor_id: String,
+    pub created_at: String,
+}
+
+/* ------------------------------------------------------------------ */
+/* Caps                                                                */
+/* ------------------------------------------------------------------ */
+
+/// How much text each high-volume event field may carry, by event type.
+pub const EVENT_TEXT_LIMITS: &[(&str, &[(&str, usize)])] = &[
+    ("task.created", &[("objective", 1_000_000)]),
+    ("project_task.started", &[("message", 2_000)]),
+    ("workstream.created", &[("goal", 1_000_000)]),
+    ("user.message", &[("text", 1_000_000)]),
+    ("agent.message", &[("text", 256_000)]),
+    ("agent.thinking", &[("text", 32_000)]),
+    ("tool.call", &[("output", 64_000)]),
+    ("run.progress", &[("message", 8_000)]),
+    ("run.completed", &[("summary", 16_000)]),
+    ("run.cancelled", &[("reason", 8_000)]),
+    ("run.failed", &[("error", 16_000)]),
+    ("run.stalled", &[("reason", 8_000)]),
+    ("approval.requested", &[("title", 2_000), ("detail", 16_000)]),
+    ("test.result", &[("detail", 8_000)]),
+    ("change.requested", &[("body", 64_000)]),
+    ("change.failed", &[("error", 16_000)]),
+];
+
+fn event_text_limits(kind: &str) -> &'static [(&'static str, usize)] {
+    EVENT_TEXT_LIMITS.iter().find(|(name, _)| *name == kind).map(|(_, limits)| *limits).unwrap_or(&[])
+}
+
+/// Deep strings in a tool call's arguments: file contents, patches, prompts.
+const TOOL_ARGS_TEXT_LIMIT: usize = 8_000;
+const TOOL_ARGS_TOTAL_LIMIT: usize = 64_000;
+
+/// Cap a string while keeping both ends (UTF-16 units, as JavaScript counts).
+pub fn cap_event_text(value: &str, max: usize) -> String {
+    let length = crate::js::length(value);
+    if length <= max {
+        return value.to_string();
+    }
+    let omitted = length - max;
+    let head = (max as f64 * 0.7).floor() as usize;
+    let tail = max.saturating_sub(head);
+    let end = if tail > 0 { crate::js::slice(value, length - tail, length) } else { String::new() };
+    format!("{}\n… [{omitted} characters truncated] …\n{end}", crate::js::slice(value, 0, head))
+}
+
+fn cap_deep_strings(value: &Value, max: usize, depth: usize) -> Value {
+    match value {
+        Value::String(text) => Value::String(cap_event_text(text, max)),
+        Value::Array(items) => Value::Array(items.iter().map(|item| cap_deep_strings(item, max, depth + 1)).collect()),
+        Value::Object(map) if depth < 6 => {
+            Value::Object(map.iter().map(|(key, item)| (key.clone(), cap_deep_strings(item, max, depth + 1))).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+fn json_length(value: &Value) -> usize {
+    crate::js::length(&serde_json::to_string(value).unwrap_or_default())
+}
+
+fn cap_tool_args(value: &Value) -> Value {
+    if !value.is_object() && !value.is_array() {
+        return value.clone();
+    }
+    // Most tool calls have tiny arguments.
+    if json_length(value) <= TOOL_ARGS_TEXT_LIMIT {
+        return value.clone();
+    }
+    let capped = cap_deep_strings(value, TOOL_ARGS_TEXT_LIMIT, 0);
+    if json_length(&capped) <= TOOL_ARGS_TOTAL_LIMIT {
+        return capped;
+    }
+    let keys: Vec<Value> = match &capped {
+        Value::Object(map) => map.keys().take(20).map(|key| Value::String(key.clone())).collect(),
+        Value::Array(items) => (0..items.len().min(20)).map(|index| Value::String(index.to_string())).collect(),
+        _ => Vec::new(),
+    };
+    serde_json::json!({ "truncated": true, "keys": keys })
+}
+
+/// Bound an event payload before it is stored, streamed or rendered.
+pub fn cap_event_payload(kind: &str, payload: &Map<String, Value>) -> Map<String, Value> {
+    let limits = event_text_limits(kind);
+    let tool = kind == "tool.call";
+    if limits.is_empty() && !tool {
+        return payload.clone();
+    }
+    let mut next = payload.clone();
+    for (field, max) in limits {
+        if let Some(Value::String(text)) = next.get(*field) {
+            let capped = cap_event_text(text, *max);
+            if capped != *text {
+                next.insert((*field).to_string(), Value::String(capped));
+            }
+        }
+    }
+    if tool {
+        if let Some(args) = next.get("args") {
+            let capped = cap_tool_args(args);
+            next.insert("args".to_string(), capped);
+        }
+    }
+    next
+}
+
+/// The same bound applied to an already-stored event.
+pub fn cap_stored_event(event: &StoredEvent) -> StoredEvent {
+    StoredEvent { payload: cap_event_payload(&event.kind, &event.payload), ..event.clone() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn long_text_keeps_both_ends() {
+        let text = format!("{}{}", "a".repeat(10), "z".repeat(10));
+        assert_eq!(cap_event_text(&text, 10), "aaaaaaa\n… [10 characters truncated] …\nzzz");
+        assert_eq!(cap_event_text("short", 10), "short");
+    }
+
+    #[test]
+    fn tool_args_are_bounded() {
+        let payload = json!({ "runId": "r", "name": "Write", "args": { "content": "x".repeat(9_000) } });
+        let capped = cap_event_payload("tool.call", payload.as_object().unwrap());
+        let content = capped["args"]["content"].as_str().unwrap();
+        assert!(content.contains("characters truncated"));
+        assert!(crate::js::length(content) < 9_000);
+    }
+
+    #[test]
+    fn events_parse_by_type() {
+        let event = parse_event("run.stalled", Some(&json!({ "runId": "r1" }))).unwrap();
+        assert_eq!(event, EventPayload::RunStalled(RunStalled { run_id: "r1".into(), reason: "lease expired".into() }));
+        assert_eq!(parse_event("nope", None).unwrap_err().message(), "Unknown event type: nope");
+        let input: EventInput = serde_json::from_value(json!({ "type": "run.failed", "payload": { "runId": "r", "error": "x" }, "runId": "r" })).unwrap();
+        assert_eq!(input.event.kind(), "run.failed");
+        assert_eq!(input.run_id.as_deref(), Some("r"));
+    }
+}

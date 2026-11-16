@@ -1,0 +1,256 @@
+//! Computers: what Settings shows instead of keys (`computers.ts`).
+//!
+//! One machine can hold several identities (the app's device key, a worker's
+//! runtime key). Settings groups them by the machine id both report, falling
+//! back to the short host name for older clients.
+
+use std::collections::BTreeMap;
+
+use sha2::{Digest, Sha256};
+
+use crate::vault_settings::{ClientDeviceApprovalState, VaultDeviceView};
+use crate::harness_credentials::VaultRecipientKind;
+use crate::view;
+
+/// What a computer does for this install.
+#[crate::contract]
+pub enum ComputerRole {
+    App,
+    Worker,
+}
+
+/// Lists default to empty so an older control plane that omits one still reads.
+#[view(derive(Eq))]
+pub struct ComputerView {
+    /// Stable grouping key: `machine:<id>`, `host:<name>` or `key:<kind>:<id>`.
+    pub id: String,
+    pub name: String,
+    pub host: Option<String>,
+    pub os: Option<String>,
+    pub arch: Option<String>,
+    #[contract(default)]
+    pub roles: Vec<ComputerRole>,
+    pub online: bool,
+    pub last_seen: Option<String>,
+    /// Pending if any key waits, approved if any key is approved, else rejected or removed.
+    pub approval_state: ClientDeviceApprovalState,
+    /// Harness names a worker on this computer can run right now.
+    #[contract(default)]
+    pub harnesses: Vec<String>,
+    /// Harnesses a worker here lacks but can install itself.
+    #[contract(default)]
+    pub installable: Vec<InstallableHarness>,
+    #[contract(default)]
+    pub keys: Vec<VaultDeviceView>,
+}
+
+#[view(derive(Eq))]
+pub struct InstallableHarness {
+    pub harness_id: String,
+    pub name: String,
+    /// The worker that would install it.
+    pub runtime_id: String,
+}
+
+#[view(derive(Eq))]
+pub struct InstallableHarnessRef {
+    pub harness_id: String,
+    pub name: String,
+}
+
+/// What one runtime reported about its harnesses, reduced for Settings.
+#[view(derive(Eq))]
+pub struct RuntimeHarnessSummary {
+    pub ready: Vec<String>,
+    pub installable: Vec<InstallableHarnessRef>,
+}
+
+/// Version prefix so the derivation can change without colliding with old ids.
+const MACHINE_ID_DOMAIN: &str = "autopilot-machine-v1:";
+
+/// `mach_` + the first 20 hex digits of SHA-256 over the normalised raw OS id
+/// (macOS `IOPlatformUUID`, Linux `/etc/machine-id`). The raw id never leaves
+/// the machine.
+pub fn machine_id_from_raw(raw: &str) -> Option<String> {
+    let normalized = raw.trim().to_lowercase();
+    if normalized.is_empty() {
+        return None;
+    }
+    let digest = Sha256::digest(format!("{MACHINE_ID_DOMAIN}{normalized}").as_bytes());
+    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    Some(format!("mach_{}", &hex[..20]))
+}
+
+/// `Sjaaks-MacBook-Pro-2.home` and `sjaaks-macbook-pro-2.local` are one host.
+pub fn short_host_name(host: Option<&str>) -> Option<String> {
+    let value = host.unwrap_or_default().trim().to_lowercase();
+    if value.is_empty() || value == "localhost" {
+        return None;
+    }
+    value.split('.').next().filter(|part| !part.is_empty()).map(str::to_string)
+}
+
+/// Names a worker or app chose for itself rather than a person.
+fn generated_name(name: &str, key: &VaultDeviceView) -> bool {
+    let value = name.trim();
+    value.is_empty() || value == key.id || value == "This device" || value.to_lowercase().starts_with("runtime-")
+}
+
+fn computer_key(key: &VaultDeviceView) -> String {
+    if let Some(machine) = &key.machine_id {
+        return format!("machine:{machine}");
+    }
+    if let Some(host) = short_host_name(key.host.as_deref()) {
+        return format!("host:{host}");
+    }
+    format!("key:{}:{}", key.kind.as_str(), key.id)
+}
+
+fn summary_state(keys: &[VaultDeviceView]) -> ClientDeviceApprovalState {
+    for state in [ClientDeviceApprovalState::Pending, ClientDeviceApprovalState::Approved, ClientDeviceApprovalState::Rejected] {
+        if keys.iter().any(|key| key.approval_state == state) {
+            return state;
+        }
+    }
+    ClientDeviceApprovalState::Removed
+}
+
+/// Group keys into computers. A key without a machine id joins a computer
+/// that has one when their short host names match. Workers come first, then
+/// computers by name.
+pub fn group_computers(keys: &[VaultDeviceView], harnesses_by_runtime: &BTreeMap<String, RuntimeHarnessSummary>) -> Vec<ComputerView> {
+    let mut machine_by_host = BTreeMap::new();
+    for key in keys {
+        if let (Some(machine), Some(host)) = (&key.machine_id, short_host_name(key.host.as_deref())) {
+            machine_by_host.insert(host, format!("machine:{machine}"));
+        }
+    }
+    // Insertion order matters: groups keep the order their first key appeared.
+    let mut groups: Vec<(String, Vec<VaultDeviceView>)> = Vec::new();
+    for key in keys {
+        let mut id = computer_key(key);
+        if key.machine_id.is_none() {
+            if let Some(machine) = short_host_name(key.host.as_deref()).and_then(|host| machine_by_host.get(&host)) {
+                id = machine.clone();
+            }
+        }
+        match groups.iter_mut().find(|(group, _)| *group == id) {
+            Some((_, members)) => members.push(key.clone()),
+            None => groups.push((id, vec![key.clone()])),
+        }
+    }
+
+    let mut computers: Vec<ComputerView> = groups
+        .into_iter()
+        .map(|(id, members)| {
+            let runtimes: Vec<_> = members.iter().filter(|key| key.kind == VaultRecipientKind::Runtime).collect();
+            let apps: Vec<_> = members.iter().filter(|key| key.kind == VaultRecipientKind::Device).collect();
+            let chosen = runtimes.iter().chain(apps.iter()).find(|key| !generated_name(&key.name, key));
+            let any_host = members.iter().find_map(|key| key.host.clone().filter(|host| !host.is_empty()));
+            let name = chosen
+                .map(|key| key.name.trim().to_string())
+                .filter(|name| !name.is_empty())
+                .or_else(|| short_host_name(any_host.as_deref()))
+                .or_else(|| Some(members[0].name.clone()).filter(|name| !name.is_empty()))
+                .unwrap_or_else(|| id.clone());
+            let describe = members.iter().find(|key| key.os.as_deref().is_some_and(|os| !os.is_empty())).unwrap_or(&members[0]);
+            // A removed or rejected worker key takes no work, so it offers nothing.
+            let working: Vec<_> = runtimes
+                .iter()
+                .filter(|key| matches!(key.approval_state, ClientDeviceApprovalState::Approved | ClientDeviceApprovalState::Pending))
+                .collect();
+            let mut harnesses: Vec<String> = Vec::new();
+            for key in &working {
+                for name in harnesses_by_runtime.get(&key.id).map(|summary| summary.ready.as_slice()).unwrap_or_default() {
+                    if !harnesses.contains(name) {
+                        harnesses.push(name.clone());
+                    }
+                }
+            }
+            harnesses.sort_by(|a, b| crate::js::locale_compare(a, b));
+            let mut installable: Vec<InstallableHarness> = Vec::new();
+            for key in &working {
+                for harness in harnesses_by_runtime.get(&key.id).map(|summary| summary.installable.as_slice()).unwrap_or_default() {
+                    if harnesses.contains(&harness.name) || installable.iter().any(|item| item.harness_id == harness.harness_id) {
+                        continue;
+                    }
+                    installable.push(InstallableHarness {
+                        harness_id: harness.harness_id.clone(),
+                        name: harness.name.clone(),
+                        runtime_id: key.id.clone(),
+                    });
+                }
+            }
+            let mut roles = Vec::new();
+            if !runtimes.is_empty() {
+                roles.push(ComputerRole::Worker);
+            }
+            if !apps.is_empty() {
+                roles.push(ComputerRole::App);
+            }
+            ComputerView {
+                id,
+                name,
+                host: any_host,
+                os: describe.os.clone(),
+                arch: describe.arch.clone(),
+                roles,
+                online: members.iter().any(|key| key.online),
+                last_seen: members.iter().filter_map(|key| key.last_seen.clone()).filter(|seen| !seen.is_empty()).max(),
+                approval_state: summary_state(&members),
+                harnesses,
+                installable,
+                keys: members,
+            }
+        })
+        .collect();
+    computers.sort_by(|a, b| {
+        let worker = |computer: &ComputerView| computer.roles.contains(&ComputerRole::Worker);
+        worker(b).cmp(&worker(a)).then_with(|| crate::js::locale_compare(&a.name, &b.name))
+    });
+    computers
+}
+
+/// How many agents a computer runs at once when nothing says otherwise.
+pub const DEFAULT_AGENTS_PER_COMPUTER: i64 = 4;
+/// The most a computer may be set to run at once.
+pub const MAX_AGENTS_PER_COMPUTER: i64 = 64;
+
+/// How many agents a computer runs at once: the limit set for it in the app,
+/// else what its worker asks for, else the deployment's default, else
+/// [`DEFAULT_AGENTS_PER_COMPUTER`]. There is no limit per account or harness.
+pub fn agents_per_computer(setting: Option<&serde_json::Value>, capabilities: Option<&serde_json::Value>, deployment_default: Option<&serde_json::Value>) -> i64 {
+    let whole = |value: Option<&serde_json::Value>| {
+        let value = value.filter(|value| !value.is_null() && value.as_str() != Some(""))?;
+        let number = crate::schema::js_to_number(Some(value));
+        (number.is_finite() && number > 0.0).then(|| (number.floor() as i64).min(MAX_AGENTS_PER_COMPUTER))
+    };
+    let advertised = capabilities.and_then(|capabilities| capabilities.as_object()).and_then(|capabilities| capabilities.get("maxConcurrent"));
+    whole(setting).or_else(|| whole(advertised)).or_else(|| whole(deployment_default)).unwrap_or(DEFAULT_AGENTS_PER_COMPUTER)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn machine_ids_match_the_contract_vector() {
+        // Same vector as packages/contracts/src/computers.test.ts.
+        assert_eq!(
+            machine_id_from_raw("  ABCDEF12-3456-7890-ABCD-EF1234567890 \n"),
+            machine_id_from_raw("abcdef12-3456-7890-abcd-ef1234567890")
+        );
+        assert_eq!(machine_id_from_raw("   "), None);
+        assert_eq!(short_host_name(Some("Sjaaks-MacBook-Pro-2.home")), Some("sjaaks-macbook-pro-2".into()));
+        assert_eq!(short_host_name(Some("localhost")), None);
+    }
+
+    #[test]
+    fn agents_per_computer_prefers_the_setting_then_the_worker() {
+        use serde_json::json;
+        assert_eq!(agents_per_computer(Some(&json!(8)), Some(&json!({ "maxConcurrent": 2 })), None), 8);
+        assert_eq!(agents_per_computer(None, Some(&json!({ "maxConcurrent": "3.7" })), None), 3);
+        assert_eq!(agents_per_computer(Some(&json!("")), None, Some(&json!(500))), 64);
+        assert_eq!(agents_per_computer(Some(&json!(0)), None, None), DEFAULT_AGENTS_PER_COMPUTER);
+    }
+}

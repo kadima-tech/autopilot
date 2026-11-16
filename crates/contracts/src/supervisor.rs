@@ -1,0 +1,163 @@
+//! The operator's portfolio (`supervisor.ts`). It consolidates PM reports and
+//! routes instructions; it grants no runtime or PM access.
+
+use crate::pm_reports::PmReport;
+use crate::schema::Issue;
+use crate::{contract, view};
+
+pub const SUPERVISOR_ID: &str = "head-of-product";
+pub const SUPERVISOR_LIMITS: &str = "I consolidate PM reports and route your instructions to a named project manager. I do not do engineering, approve requests, merge, deploy or change project autonomy. A queued instruction is not a completed outcome.";
+
+fn reply_needs_project(value: &serde_json::Value) -> Vec<Issue> {
+    let source = value.get("sourceSeq").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+    let project = value.get("projectId").and_then(serde_json::Value::as_str).is_some_and(|id| !id.is_empty());
+    if source != 0.0 && !project {
+        vec![Issue::custom(Vec::new(), "An escalation reply needs its originating project")]
+    } else {
+        Vec::new()
+    }
+}
+
+#[contract(refine = reply_needs_project)]
+pub struct SupervisorMessage {
+    #[contract(trim, min = 1, max = 20000)]
+    pub text: String,
+    #[contract(min = 1, max = 200)]
+    pub request_key: String,
+    #[contract(id)]
+    pub project_id: Option<String>,
+    #[contract(positive)]
+    pub source_seq: Option<i64>,
+}
+
+#[contract]
+pub enum ProjectCondition {
+    Healthy,
+    AtRisk,
+    Blocked,
+    NeedsDecision,
+    Unknown,
+}
+
+#[view]
+pub struct SupervisorReport {
+    pub seq: i64,
+    pub conversation_id: String,
+    pub report: PmReport,
+    /// Derived from current work/attention, not the report's disposition.
+    pub unresolved: bool,
+}
+
+#[contract]
+pub enum SupervisorCoverage {
+    Current,
+    Older,
+    Missing,
+    Partial,
+}
+
+#[view]
+pub struct SupervisorProject {
+    pub id: String,
+    pub name: String,
+    pub stage: String,
+    pub conversation_id: Option<String>,
+    pub conditions: Vec<ProjectCondition>,
+    pub reports: Vec<SupervisorReport>,
+    pub active_work: i64,
+    pub source_at: Option<String>,
+    pub coverage: SupervisorCoverage,
+}
+
+#[contract]
+pub enum SupervisorDelegationState {
+    Queued,
+    Acknowledged,
+    Responded,
+    Failed,
+    Cancelled,
+}
+
+#[view]
+pub struct SupervisorDelegation {
+    pub seq: i64,
+    pub project_id: String,
+    pub project_name: String,
+    pub conversation_id: String,
+    pub turn_id: String,
+    pub text: String,
+    pub source_seq: Option<i64>,
+    pub created_at: String,
+    pub state: SupervisorDelegationState,
+    pub response: Option<String>,
+}
+
+#[view]
+pub struct SupervisorOverview {
+    pub read_at: String,
+    pub limits: String,
+    pub projects: Vec<SupervisorProject>,
+    pub attention_count: i64,
+    pub delegations: Vec<SupervisorDelegation>,
+}
+
+/// Health and lifecycle stage are separate; decision and blocked may coexist.
+pub fn project_conditions(
+    reports: &[SupervisorReport],
+    blocked: bool,
+    failed: bool,
+    needs_decision: bool,
+    coverage_known: Option<bool>,
+) -> Vec<ProjectCondition> {
+    let mut conditions = Vec::new();
+    if blocked {
+        conditions.push(ProjectCondition::Blocked);
+    }
+    if needs_decision {
+        conditions.push(ProjectCondition::NeedsDecision);
+    }
+    if failed {
+        conditions.push(ProjectCondition::AtRisk);
+    }
+    if conditions.is_empty() {
+        conditions.push(if !reports.is_empty() && coverage_known != Some(false) {
+            ProjectCondition::Healthy
+        } else {
+            ProjectCondition::Unknown
+        });
+    }
+    conditions
+}
+
+pub fn supervisor_status_text(overview: &SupervisorOverview) -> String {
+    if overview.projects.is_empty() {
+        return "No projects are visible in this control plane yet. Create a project to begin.".to_string();
+    }
+    let lines: Vec<String> = overview
+        .projects
+        .iter()
+        .map(|project| {
+            let reports = project
+                .reports
+                .iter()
+                .map(|report| format!("  PM: {} (source {})", report.report.text, report.report.occurred_at))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let conditions = project.conditions.iter().map(|condition| condition.as_str()).collect::<Vec<_>>().join(", ").replace('_', " ");
+            format!(
+                "{} — {conditions} · stage {} · {} active · {} source coverage\n{}",
+                project.name,
+                project.stage,
+                project.active_work,
+                project.coverage.as_str(),
+                if reports.is_empty() { "  No PM report yet; health is unknown.".to_string() } else { reports }
+            )
+        })
+        .collect();
+    format!(
+        "{} project(s) need attention. Read at {}. These are the latest source reports, not a claim of real-time health.\n\n{}\n\n{SUPERVISOR_LIMITS}\nChoose a project destination to delegate a task or reply to a PM escalation. Portfolio messages request a consolidated report; they do not broadcast instructions.",
+        overview.attention_count,
+        overview.read_at,
+        lines.join("\n\n")
+    )
+}

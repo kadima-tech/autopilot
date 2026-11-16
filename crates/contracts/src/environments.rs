@@ -1,0 +1,340 @@
+//! Environment inventory and guarded production releases (`environments.ts`).
+//! Missing readings stay `unknown`; old readings stay visible but `stale`.
+
+use crate::{contract, view};
+
+pub const ENVIRONMENT_NAME_MAX: usize = 80;
+pub const ENVIRONMENT_URL_MAX: usize = 500;
+pub const ENVIRONMENT_KEY_MAX: usize = 80;
+pub const ENVIRONMENT_LABEL_MAX: usize = 120;
+pub const ENVIRONMENT_REQUIREMENTS_MAX: usize = 20;
+pub const ENVIRONMENT_VERSION_MAX: usize = 120;
+/// How long a reading stays fresh before the surface calls it stale.
+pub const ENVIRONMENT_STALE_AFTER_MS: f64 = 15.0 * 60.0 * 1000.0;
+
+#[contract]
+pub enum EnvironmentKind {
+    Production,
+    Staging,
+    Preview,
+    Development,
+    Custom,
+}
+
+impl EnvironmentKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            EnvironmentKind::Production => "Production",
+            EnvironmentKind::Staging => "Staging",
+            EnvironmentKind::Preview => "Preview",
+            EnvironmentKind::Development => "Development",
+            EnvironmentKind::Custom => "Custom",
+        }
+    }
+}
+
+pub const ENVIRONMENT_KINDS: &[EnvironmentKind] = EnvironmentKind::ALL;
+
+#[contract]
+pub enum EnvironmentHealth {
+    Healthy,
+    Degraded,
+    Down,
+    Unknown,
+}
+
+impl EnvironmentHealth {
+    pub fn label(self) -> &'static str {
+        match self {
+            EnvironmentHealth::Healthy => "Healthy",
+            EnvironmentHealth::Degraded => "Degraded",
+            EnvironmentHealth::Down => "Down",
+            EnvironmentHealth::Unknown => "Unknown",
+        }
+    }
+}
+
+#[contract]
+pub enum EnvironmentCheckState {
+    Passed,
+    Failed,
+    Pending,
+    Unknown,
+}
+
+impl EnvironmentCheckState {
+    pub fn label(self) -> &'static str {
+        match self {
+            EnvironmentCheckState::Passed => "Passed",
+            EnvironmentCheckState::Failed => "Failed",
+            EnvironmentCheckState::Pending => "Pending",
+            EnvironmentCheckState::Unknown => "Unknown",
+        }
+    }
+}
+
+/// Where the displayed state came from.
+#[contract(rename_all = "kebab-case")]
+pub enum EnvironmentStateSource {
+    Provider,
+    LastKnown,
+    Unknown,
+}
+
+#[contract]
+pub enum EnvironmentBlockerKind {
+    State,
+    Check,
+    Flag,
+    DependentFeature,
+    Candidate,
+    Release,
+}
+
+#[contract]
+pub enum ReleaseStatus {
+    Blocked,
+    Running,
+    Succeeded,
+    Failed,
+}
+
+impl ReleaseStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            ReleaseStatus::Blocked => "Blocked",
+            ReleaseStatus::Running => "Releasing",
+            ReleaseStatus::Succeeded => "Released",
+            ReleaseStatus::Failed => "Failed",
+        }
+    }
+}
+
+/// A check or flag an environment requires before a production release.
+#[contract]
+pub struct EnvironmentRequirement {
+    #[contract(trim, min = 1, max = ENVIRONMENT_KEY_MAX)]
+    pub key: String,
+    #[contract(trim, min = 1, max = ENVIRONMENT_LABEL_MAX)]
+    pub label: String,
+}
+
+#[view]
+pub struct EnvironmentCheck {
+    pub key: String,
+    pub label: String,
+    pub state: EnvironmentCheckState,
+    pub detail: Option<String>,
+}
+
+#[view]
+pub struct EnvironmentFlag {
+    pub key: String,
+    pub label: String,
+    pub enabled: bool,
+}
+
+#[view]
+pub struct EnvironmentStateView {
+    pub health: EnvironmentHealth,
+    pub version: Option<String>,
+    pub commit: Option<String>,
+    pub deployed_at: Option<String>,
+    pub checked_at: Option<String>,
+    pub source: EnvironmentStateSource,
+    pub stale: bool,
+    pub detail: Option<String>,
+    pub checks: Vec<EnvironmentCheck>,
+    pub flags: Vec<EnvironmentFlag>,
+}
+
+#[view]
+pub struct EnvironmentBlocker {
+    pub kind: EnvironmentBlockerKind,
+    /// Stable within one ledger: a check key, flag key, task id or state name.
+    pub key: String,
+    pub label: String,
+    pub detail: String,
+}
+
+#[view]
+pub struct EnvironmentView {
+    pub id: String,
+    pub project_id: String,
+    pub name: String,
+    pub kind: EnvironmentKind,
+    pub url: Option<String>,
+    /// The integration that reports state, or `none`.
+    pub provider: String,
+    pub protected: bool,
+    /// True when the inventory was derived on first read instead of declared.
+    pub derived: bool,
+    pub sort_order: i64,
+    pub required_checks: Vec<EnvironmentRequirement>,
+    pub required_flags: Vec<EnvironmentRequirement>,
+    pub state: EnvironmentStateView,
+    pub blockers: Vec<EnvironmentBlocker>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[view]
+pub struct EnvironmentCandidateFeature {
+    pub id: String,
+    pub title: String,
+    pub status: String,
+}
+
+#[contract]
+pub enum ReleaseCandidateSource {
+    Repository,
+    Unknown,
+}
+
+#[view]
+pub struct ReleaseCandidateView {
+    pub version: Option<String>,
+    pub commit: Option<String>,
+    pub source: ReleaseCandidateSource,
+    pub detected_at: Option<String>,
+    pub features: Vec<EnvironmentCandidateFeature>,
+}
+
+#[view]
+pub struct ReleaseView {
+    pub id: String,
+    pub environment_id: String,
+    pub environment_name: String,
+    pub version: String,
+    pub commit: Option<String>,
+    pub status: ReleaseStatus,
+    pub triggered_by: String,
+    pub message: String,
+    pub blockers: Vec<EnvironmentBlocker>,
+    pub created_at: String,
+    pub finished_at: Option<String>,
+}
+
+#[view]
+pub struct EnvironmentLedger {
+    pub project_id: String,
+    pub environments: Vec<EnvironmentView>,
+    pub production: Option<EnvironmentView>,
+    pub candidate: ReleaseCandidateView,
+    /// Newest first; blocked and failed attempts stay in the record.
+    pub releases: Vec<ReleaseView>,
+}
+
+/// `a1b2c3d` for a full sha, unchanged for an ordinary version string.
+pub fn short_commit(commit: Option<&str>, length: usize) -> Option<String> {
+    let value = crate::js::trim(commit?);
+    if value.is_empty() {
+        return None;
+    }
+    let sha = (7..=40).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_hexdigit());
+    Some(if sha { value[..length.min(value.len())].to_string() } else { value.to_string() })
+}
+
+pub fn environment_is_stale(checked_at: Option<&str>, now_ms: f64, stale_after_ms: f64) -> bool {
+    let Some(checked_at) = checked_at.filter(|at| !at.is_empty()) else { return false };
+    match crate::js::parse_date_ms(checked_at) {
+        Some(at) => now_ms - at > stale_after_ms,
+        None => true,
+    }
+}
+
+/// Deployed identity first, health second; missing values are named.
+pub fn environment_state_line(state: &EnvironmentStateView) -> String {
+    let identity = short_commit(state.commit.as_deref(), 7)
+        .or_else(|| state.version.clone())
+        .unwrap_or_else(|| "No deployed version".to_string());
+    let health = if state.source == EnvironmentStateSource::Unknown {
+        "state unknown".to_string()
+    } else {
+        state.health.label().to_lowercase()
+    };
+    format!("{identity} · {health}")
+}
+
+/// A production candidate's identity, or the reason there is none.
+pub fn candidate_label(candidate: &ReleaseCandidateView) -> String {
+    candidate.version.clone().filter(|version| !version.is_empty()).unwrap_or_else(|| "No merged change is ready".to_string())
+}
+
+/// One line for a blocker.
+pub fn environment_blocker_line(blocker: &EnvironmentBlocker) -> String {
+    format!("{}: {}", blocker.label, blocker.detail)
+}
+
+/// The short sentence under an environment's name.
+pub fn environment_summary(environment: &EnvironmentView) -> String {
+    let kind = environment.kind.label();
+    if environment.state.source == EnvironmentStateSource::Unknown {
+        return format!("{kind} · state unknown");
+    }
+    let line = environment_state_line(&environment.state);
+    if environment.state.stale {
+        format!("{kind} · {line} · stale")
+    } else {
+        format!("{kind} · {line}")
+    }
+}
+
+/// The confirmation a release needs before the server will send it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseConfirmationInput {
+    pub environment_name: String,
+    pub version: String,
+    pub confirm_environment: String,
+    pub confirm_version: String,
+    pub confirmed: bool,
+}
+
+pub fn release_confirmation_issue(input: &ReleaseConfirmationInput) -> Option<String> {
+    if !input.confirmed {
+        return Some("Confirm the release before sending it.".to_string());
+    }
+    if crate::js::trim(&input.confirm_environment) != input.environment_name {
+        return Some(format!("Type the environment name exactly ({}) to confirm.", input.environment_name));
+    }
+    if crate::js::trim(&input.confirm_version) != input.version {
+        return Some(format!("Type the version exactly ({}) to confirm.", input.version));
+    }
+    None
+}
+
+pub fn release_blocked(blockers: &[EnvironmentBlocker]) -> bool {
+    !blockers.is_empty()
+}
+
+/// Newest first, then by id so two releases in one millisecond stay stable.
+pub fn sort_releases(releases: &mut [ReleaseView]) {
+    releases.sort_by(|a, b| {
+        if a.created_at == b.created_at {
+            crate::js::locale_compare(&a.id, &b.id)
+        } else {
+            crate::js::locale_compare(&b.created_at, &a.created_at)
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_commits_cut_only_shas() {
+        assert_eq!(short_commit(Some(" a1b2c3d4e5f6 "), 7).as_deref(), Some("a1b2c3d"));
+        assert_eq!(short_commit(Some("v1.2.3"), 7).as_deref(), Some("v1.2.3"));
+        assert_eq!(short_commit(Some("  "), 7), None);
+    }
+
+    #[test]
+    fn staleness_follows_the_reading_time() {
+        let now = crate::js::parse_date_ms("2026-11-16T10:00:00Z").unwrap();
+        assert!(!environment_is_stale(Some("2026-11-16T09:50:00Z"), now, ENVIRONMENT_STALE_AFTER_MS));
+        assert!(environment_is_stale(Some("2026-11-16T09:40:00Z"), now, ENVIRONMENT_STALE_AFTER_MS));
+        assert!(environment_is_stale(Some("garbage"), now, ENVIRONMENT_STALE_AFTER_MS));
+        assert!(!environment_is_stale(None, now, ENVIRONMENT_STALE_AFTER_MS));
+    }
+}

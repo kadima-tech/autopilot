@@ -23,76 +23,31 @@ pub struct HarnessPolicy {
     pub billing_mode: Option<String>,
 }
 
-/// `AUTO_APPROVE_TOOLS_KEY` in `packages/contracts/src/tool-approval.ts`.
-pub const AUTO_APPROVE_TOOLS_KEY: &str = "autoApproveTools";
+/// `AUTO_APPROVE_TOOLS_KEY` from the contracts.
+pub use autopilot_contracts::tool_approval::AUTO_APPROVE_TOOLS_KEY;
 
 impl Default for HarnessPolicy {
     fn default() -> Self {
-        Self {
-            allowed: None,
-            default_harness: None,
-            accounts: BTreeMap::new(),
-            models: BTreeMap::new(),
-            auto_route_models: true,
-            auto_approve_tools: false,
-            billing_mode: None,
-        }
+        Self::read(&Map::new())
     }
-}
-
-fn string_list(value: Option<&Value>) -> Option<Vec<String>> {
-    let raw: Vec<&str> = match value? {
-        Value::String(text) => text.split(',').collect(),
-        Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
-        _ => return None,
-    };
-    let mut out: Vec<String> = Vec::new();
-    for entry in raw.into_iter().map(str::trim).filter(|e| !e.is_empty()) {
-        if !out.iter().any(|seen| seen == entry) {
-            out.push(entry.to_owned());
-        }
-    }
-    Some(out)
-}
-
-fn string_map(value: Option<&Value>) -> BTreeMap<String, String> {
-    let Some(Value::Object(map)) = value else {
-        return BTreeMap::new();
-    };
-    map.iter()
-        .filter_map(|(key, value)| {
-            let key = key.trim();
-            let value = value.as_str()?.trim();
-            (!key.is_empty() && !value.is_empty()).then(|| (key.to_owned(), value.to_owned()))
-        })
-        .collect()
 }
 
 impl HarnessPolicy {
-    /// Older and alternate keys are read too, so a save migrates them.
+    /// The contracts' `projectHarnessPolicy`, `projectAutoApprovesTools` and
+    /// `projectBillingMode`, read once. Older and alternate keys are read too,
+    /// so a save migrates them.
     pub fn read(configuration: &Map<String, Value>) -> Self {
-        let pick = |keys: &[&str]| keys.iter().find_map(|key| configuration.get(*key));
-        let default_harness = pick(&["defaultHarness", "defaultAdapter"])
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-            .map(str::to_owned);
-        let auto_route_models = pick(&["autoRouteModels", "autoRoute"])
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
+        let configuration = Value::Object(configuration.clone());
+        let policy = autopilot_contracts::views::project_harness_policy(&configuration);
         Self {
-            allowed: string_list(pick(&["allowedHarnesses", "harnesses", "allowedAdapters"])),
-            default_harness,
-            accounts: string_map(pick(&["harnessAccounts", "accounts"])),
-            models: string_map(pick(&["harnessModels", "models"])),
-            auto_route_models,
-            auto_approve_tools: configuration.get(AUTO_APPROVE_TOOLS_KEY)
-                == Some(&Value::Bool(true)),
-            billing_mode: pick(&["billingMode", "billing"])
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|value| *value == "subscription" || *value == "credits")
-                .map(str::to_owned),
+            allowed: policy.allowed_harnesses,
+            default_harness: policy.default_harness,
+            accounts: policy.harness_accounts.into_iter().collect(),
+            models: policy.harness_models.into_iter().collect(),
+            auto_route_models: policy.auto_route_models,
+            auto_approve_tools: autopilot_contracts::tool_approval::project_auto_approves_tools(&configuration),
+            billing_mode: autopilot_contracts::credential_broker::project_billing_mode(&configuration)
+                .map(|mode| mode.as_str().to_owned()),
         }
     }
 

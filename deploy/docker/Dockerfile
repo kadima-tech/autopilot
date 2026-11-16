@@ -14,11 +14,8 @@ RUN corepack enable
 WORKDIR /app
 
 FROM base AS deps
-# Electron is a devDependency of the desktop shell only; its binary is never used in a container.
-ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json apps/api/
-COPY apps/desktop/package.json apps/desktop/
 COPY packages/contracts/package.json packages/contracts/
 COPY packages/plugin-api/package.json packages/plugin-api/
 COPY plugins/linear/package.json plugins/linear/

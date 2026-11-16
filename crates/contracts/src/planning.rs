@@ -1,0 +1,518 @@
+//! The PM planning surface (`planning.ts`): settings, focus, proposed actions,
+//! note refinement, breakouts and the context file a PM turn reads.
+
+use std::sync::OnceLock;
+
+use regex::Regex;
+use serde_json::{Map, Value};
+
+use crate::domain::{InitialTaskStatus, ProjectNoteStatus, ProjectTaskStatus, Risk};
+use crate::schema::{Issue, PathSegment};
+use crate::views::ProjectNoteTicketLink;
+use crate::{contract, view};
+
+#[contract(derive(Default))]
+pub enum PlanningAutonomy {
+    #[default]
+    Review,
+    Board,
+    Delegate,
+}
+
+#[contract]
+pub struct PlanningSettings {
+    #[contract(default)]
+    pub autonomy: PlanningAutonomy,
+    #[contract(max = 80)]
+    pub worker_adapter: Option<String>,
+    #[contract(max = 160)]
+    pub worker_model: Option<String>,
+    #[contract(max = 80)]
+    pub adapter: Option<String>,
+    #[contract(max = 160)]
+    pub model: Option<String>,
+    #[contract(max = 6000)]
+    pub instructions: Option<String>,
+    #[contract(min = 1, max = 8, default = 2)]
+    pub max_workers: i64,
+}
+
+#[contract]
+pub enum PlanningPanel {
+    Plan,
+    Board,
+    Workers,
+    Task,
+    Decision,
+}
+
+fn focus_needs_task(value: &Value) -> Vec<Issue> {
+    let panel = value.get("panel").and_then(Value::as_str);
+    let has_task = value.get("taskId").and_then(Value::as_str).is_some_and(|task| !task.is_empty());
+    if panel == Some("task") && !has_task {
+        vec![Issue::custom(Vec::new(), "A task panel requires taskId")]
+    } else {
+        Vec::new()
+    }
+}
+
+#[contract(refine = focus_needs_task)]
+pub struct PlanningFocus {
+    pub panel: PlanningPanel,
+    #[contract(min = 1, max = 120)]
+    pub task_id: Option<String>,
+    #[contract(min = 1, max = 120)]
+    pub workstream_id: Option<String>,
+    #[contract(min = 1, max = 120)]
+    pub action_id: Option<String>,
+    #[contract(trim, min = 1, max = 500)]
+    pub reason: String,
+}
+
+/// The design decision a PM records while planning a ticket.
+#[contract]
+pub enum DesignDecision {
+    Required,
+    NotRequired,
+}
+
+pub const DESIGN_DECISION_HEADING: &str = "## Design decision";
+pub const DESIGN_DECISION_MAX_REASON: usize = 2000;
+
+/// The human-readable decision recorded on the feature ticket.
+pub fn design_decision_note(decision: DesignDecision, reason: &str) -> String {
+    let verdict = match decision {
+        DesignDecision::Required => "Required",
+        DesignDecision::NotRequired => "Not required",
+    };
+    [DESIGN_DECISION_HEADING, "", &format!("{verdict} — {}", crate::js::trim(reason))].join("\n")
+}
+
+/// Put the latest design decision on a ticket objective, replacing an older one.
+pub fn with_design_decision(objective: &str, decision: DesignDecision, reason: &str) -> String {
+    static SECTION: OnceLock<Regex> = OnceLock::new();
+    let section = SECTION.get_or_init(|| Regex::new(r"(?:^|\n\n)## Design decision\n[\s\S]*$").unwrap());
+    let stripped = section.replace(objective, "");
+    let base = crate::js::trim(&stripped);
+    let note = design_decision_note(decision, reason);
+    if base.is_empty() {
+        note
+    } else {
+        format!("{base}\n\n{note}")
+    }
+}
+
+/// A decision is only meaningful with a reason. Runs when the parsed action
+/// carries `designDecision`, as the TypeScript `superRefine` does.
+fn validate_design_decision(value: &Value) -> Vec<Issue> {
+    let Some(object) = value.as_object() else { return Vec::new() };
+    if !object.contains_key("designDecision") {
+        return Vec::new();
+    }
+    let mut issues = Vec::new();
+    if object.get("designDecision").and_then(Value::as_str).is_none_or(str::is_empty) {
+        issues.push(Issue::custom(
+            vec![PathSegment::from("designDecision")],
+            "A design decision is required when a reason is recorded.",
+        ));
+    }
+    let reason = object.get("designReason").and_then(Value::as_str).map(crate::js::trim).unwrap_or_default();
+    if reason.is_empty() {
+        issues.push(Issue::custom(vec![PathSegment::from("designReason")], "Explain why design is or is not required."));
+    }
+    issues
+}
+
+#[contract]
+pub struct CreateTaskAction {
+    #[contract(trim, min = 1, max = 300)]
+    pub title: String,
+    #[contract(max = 30000, default)]
+    pub objective: String,
+    #[contract(default = InitialTaskStatus::Backlog)]
+    pub status: InitialTaskStatus,
+    pub design_decision: Option<DesignDecision>,
+    #[contract(trim, min = 1, max = DESIGN_DECISION_MAX_REASON)]
+    pub design_reason: Option<String>,
+}
+
+#[contract]
+pub struct UpdateTaskAction {
+    #[contract(id)]
+    pub task_id: String,
+    #[contract(trim, min = 1, max = 300)]
+    pub title: Option<String>,
+    #[contract(max = 30000)]
+    pub objective: Option<String>,
+    pub status: Option<ProjectTaskStatus>,
+    pub design_decision: Option<DesignDecision>,
+    #[contract(trim, min = 1, max = DESIGN_DECISION_MAX_REASON)]
+    pub design_reason: Option<String>,
+}
+
+#[contract]
+pub struct DelegateAction {
+    #[contract(id)]
+    pub task_id: String,
+    #[contract(trim, min = 1, max = 30000)]
+    pub objective: String,
+    pub repo_id: Option<String>,
+    #[contract(default = Risk::Low)]
+    pub risk: Risk,
+}
+
+#[contract(derive(Default))]
+pub enum RefineIntent {
+    #[default]
+    Create,
+    Update,
+}
+
+/// One high-level ticket proposed from one rough note in a refinement session.
+#[contract]
+pub struct RefineNoteAction {
+    #[contract(id)]
+    pub session_id: String,
+    #[contract(id)]
+    pub note_id: String,
+    #[contract(default)]
+    pub intent: RefineIntent,
+    /// Required for an update proposal; must be linked to the source note.
+    #[contract(id)]
+    pub target_task_id: Option<String>,
+    #[contract(trim, min(1, "A ticket title is required"), max = 300)]
+    pub title: String,
+    #[contract(trim, min(1, "An outcome is required"), max = 30000)]
+    pub outcome: String,
+    #[contract(trim, min(1, "Boundaries are required"), max = 30000)]
+    pub boundaries: String,
+    #[contract(trim, min(1, "Acceptance criteria are required"), max = 30000)]
+    pub acceptance_criteria: String,
+    #[contract(default = InitialTaskStatus::Backlog)]
+    pub status: InitialTaskStatus,
+    pub design_decision: Option<DesignDecision>,
+    #[contract(trim, min = 1, max = DESIGN_DECISION_MAX_REASON)]
+    pub design_reason: Option<String>,
+}
+
+/// An action the PM proposes; nothing is applied until it is approved.
+#[contract(tag = "kind", refine = validate_design_decision)]
+pub enum PlanningActionInput {
+    #[contract(rename = "create_task")]
+    CreateTask(CreateTaskAction),
+    #[contract(rename = "update_task")]
+    UpdateTask(UpdateTaskAction),
+    #[contract(rename = "delegate")]
+    Delegate(DelegateAction),
+    #[contract(rename = "refine_note")]
+    RefineNote(RefineNoteAction),
+}
+
+/// The note fields a PM proposes as one high-level ticket.
+#[contract]
+pub struct RefineNoteProposal {
+    #[contract(id)]
+    pub note_id: String,
+    #[contract(default)]
+    pub intent: RefineIntent,
+    #[contract(id)]
+    pub target_task_id: Option<String>,
+    #[contract(trim, min(1, "A ticket title is required"), max = 300)]
+    pub title: String,
+    #[contract(trim, min(1, "An outcome is required"), max = 30000)]
+    pub outcome: String,
+    #[contract(trim, min(1, "Boundaries are required"), max = 30000)]
+    pub boundaries: String,
+    #[contract(trim, min(1, "Acceptance criteria are required"), max = 30000)]
+    pub acceptance_criteria: String,
+    #[contract(default = InitialTaskStatus::Backlog)]
+    pub status: InitialTaskStatus,
+    /// Required for every new proposal; visible before approval.
+    pub design_decision: DesignDecision,
+    #[contract(trim, min(1, "Explain why design is or is not required"), max = DESIGN_DECISION_MAX_REASON)]
+    pub design_reason: String,
+}
+
+/// The ticket objective carries the high-level proposal; never implementation steps.
+pub fn refinement_ticket_objective(
+    outcome: &str,
+    boundaries: &str,
+    acceptance_criteria: &str,
+    design: Option<(DesignDecision, &str)>,
+) -> String {
+    let objective = [
+        "## Outcome",
+        crate::js::trim(outcome),
+        "",
+        "## Boundaries",
+        crate::js::trim(boundaries),
+        "",
+        "## Acceptance criteria",
+        crate::js::trim(acceptance_criteria),
+    ]
+    .join("\n");
+    match design {
+        Some((decision, reason)) if !reason.is_empty() => with_design_decision(&objective, decision, reason),
+        _ => objective,
+    }
+}
+
+/// Who originated a planning surface.
+#[contract]
+pub enum PlanningConversationKind {
+    Pm,
+    Mcp,
+    Breakout,
+}
+
+#[view]
+pub struct PlanningConversation {
+    pub id: String,
+    pub project_id: String,
+    pub title: String,
+    pub updated_at: String,
+    #[contract(optional)]
+    pub kind: Option<PlanningConversationKind>,
+}
+
+#[contract]
+pub enum PlanningBreakoutStatus {
+    Open,
+    Returned,
+}
+
+#[contract]
+pub struct BreakoutOpenInput {
+    #[contract(trim, min(1, "Give the breakout a title"), max = 160)]
+    pub title: String,
+    #[contract(trim, min(1, "Describe the problem to focus on"), max = 10000)]
+    pub problem: String,
+}
+
+#[contract]
+pub struct BreakoutReturnInput {
+    #[contract(trim, min(1, "Write a summary before returning findings"), max = 30000)]
+    pub summary: String,
+    #[contract(max = 100, items(min = 1, max = 120), default)]
+    pub note_ids: Vec<String>,
+    #[contract(max = 100, items(min = 1, max = 120), default)]
+    pub action_ids: Vec<String>,
+}
+
+/// A second conversation inside the same project, opened from a PM thread.
+#[view]
+pub struct PlanningBreakout {
+    pub id: String,
+    pub project_id: String,
+    pub parent_conversation_id: String,
+    pub parent_conversation_title: String,
+    pub conversation_id: String,
+    pub title: String,
+    pub problem: String,
+    pub status: PlanningBreakoutStatus,
+    pub summary: Option<String>,
+    pub note_ids: Vec<String>,
+    pub action_ids: Vec<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub returned_at: Option<String>,
+}
+
+#[view]
+pub struct PlanningEvent {
+    pub seq: i64,
+    pub turn_id: Option<String>,
+    #[contract(rename = "type")]
+    pub kind: String,
+    pub payload: Map<String, Value>,
+    pub created_at: String,
+}
+
+#[contract]
+pub enum PlanningActorKind {
+    Mcp,
+    System,
+}
+
+/// A named external client that proposed an action.
+#[view]
+pub struct PlanningActor {
+    pub kind: PlanningActorKind,
+    pub id: String,
+    pub name: String,
+}
+
+#[contract]
+pub enum PlanningActionStatus {
+    Pending,
+    Applying,
+    Applied,
+    Failed,
+    Dismissed,
+    Superseded,
+}
+
+#[view]
+pub struct PlanningAction {
+    pub id: String,
+    pub conversation_id: String,
+    pub action: PlanningActionInput,
+    pub reason: String,
+    pub status: PlanningActionStatus,
+    pub result: Option<Map<String, Value>>,
+    pub created_at: String,
+    #[contract(optional)]
+    pub actor: Option<Option<PlanningActor>>,
+}
+
+#[contract]
+pub enum PlanningTurnStatus {
+    Queued,
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[view]
+pub struct PlanningTurn {
+    pub id: String,
+    pub status: PlanningTurnStatus,
+    pub adapter: String,
+    pub model: String,
+    pub error: Option<String>,
+}
+
+#[view]
+pub struct PlanningPlan {
+    pub body: String,
+    pub revision: i64,
+    pub updated_at: String,
+}
+
+#[view]
+pub struct PlanningDetail {
+    pub plan: Option<PlanningPlan>,
+    pub conversation: PlanningConversation,
+    pub events: Vec<PlanningEvent>,
+    #[contract(optional)]
+    pub has_more_events: Option<bool>,
+    pub actions: Vec<PlanningAction>,
+    pub refinements: Vec<NoteRefinementSession>,
+    pub turn: Option<PlanningTurn>,
+    pub settings: PlanningSettings,
+    pub breakout: Option<PlanningBreakout>,
+    pub breakouts: Vec<PlanningBreakout>,
+}
+
+#[contract]
+pub enum NoteRefinementState {
+    Proposed,
+    Dismissed,
+    Promoted,
+}
+
+/// One note's state inside a refinement session.
+#[view]
+pub struct NoteRefinementItem {
+    pub note_id: String,
+    pub title: String,
+    pub note_status: ProjectNoteStatus,
+    pub state: NoteRefinementState,
+    pub reason: String,
+    pub produced_tickets: Vec<ProjectNoteTicketLink>,
+    pub proposals: Vec<NoteRefinementProposal>,
+}
+
+/// A proposal pointer; the full action stays in the planning_actions ledger.
+#[view]
+pub struct NoteRefinementProposal {
+    pub action_id: String,
+    pub intent: RefineIntent,
+    pub title: String,
+    pub status: PlanningActionStatus,
+    pub task_id: Option<String>,
+}
+
+#[contract]
+pub enum NoteRefinementSessionStatus {
+    Open,
+    Completed,
+}
+
+#[view]
+pub struct NoteRefinementSession {
+    pub id: String,
+    pub project_id: String,
+    pub conversation_id: String,
+    pub status: NoteRefinementSessionStatus,
+    pub notes: Vec<NoteRefinementItem>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Harness file readers cut a single line at 2,000 characters.
+pub const PLANNING_CONTEXT_MAX_LINE_LENGTH: usize = 2_000;
+
+/// Break lines longer than `max` (UTF-16 units) near whitespace, preserving
+/// every character and never splitting a surrogate pair.
+pub fn wrap_planning_context(text: &str, max: usize) -> String {
+    let width = max.max(2);
+    let mut out: Vec<String> = Vec::new();
+    for line in text.split('\n') {
+        let units: Vec<u16> = line.encode_utf16().collect();
+        if units.len() <= width {
+            out.push(line.to_string());
+            continue;
+        }
+        let mut rest: &[u16] = &units;
+        while rest.len() > width {
+            let space = rest[..width].iter().rposition(|unit| *unit == u16::from(b' '));
+            let mut cut = match space {
+                Some(index) if index as f64 > width as f64 / 2.0 => index + 1,
+                _ => width,
+            };
+            let before = rest[cut - 1];
+            let after = rest.get(cut).copied().unwrap_or(0);
+            if (0xD800..=0xDBFF).contains(&before) && (0xDC00..=0xDFFF).contains(&after) {
+                cut -= 1;
+            }
+            out.push(String::from_utf16_lossy(&rest[..cut]));
+            rest = &rest[cut..];
+        }
+        out.push(String::from_utf16_lossy(rest));
+    }
+    out.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn design_decisions_replace_the_tail_section() {
+        let once = with_design_decision("Build it.", DesignDecision::Required, " because UI ");
+        assert_eq!(once, "Build it.\n\n## Design decision\n\nRequired — because UI");
+        let twice = with_design_decision(&once, DesignDecision::NotRequired, "copy only");
+        assert_eq!(twice, "Build it.\n\n## Design decision\n\nNot required — copy only");
+    }
+
+    #[test]
+    fn actions_with_a_decision_need_a_reason() {
+        let err = crate::parse::<PlanningActionInput>(&json!({ "kind": "create_task", "title": "x", "designDecision": "required" }))
+            .unwrap_err();
+        assert_eq!(err.issues[0].message, "Explain why design is or is not required.");
+        assert_eq!(err.issues[0].path, vec![PathSegment::from("designReason")]);
+        let ok = crate::parse::<PlanningActionInput>(&json!({ "kind": "delegate", "taskId": "t", "objective": "go" })).unwrap();
+        assert!(matches!(ok, PlanningActionInput::Delegate(DelegateAction { risk: Risk::Low, .. })));
+    }
+
+    #[test]
+    fn long_lines_wrap_near_spaces() {
+        let line = format!("{} {}", "a".repeat(8), "b".repeat(8));
+        assert_eq!(wrap_planning_context(&line, 10), format!("{} \n{}", "a".repeat(8), "b".repeat(8)));
+        assert_eq!(wrap_planning_context(&"c".repeat(5), 2), "cc\ncc\nc");
+        assert_eq!(wrap_planning_context("😀😀", 3), "😀\n😀");
+    }
+}
