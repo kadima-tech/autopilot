@@ -41,8 +41,9 @@ const object = (v: any) => typeof v === "string" ? JSON.parse(v) : v ?? {};
 const keySchema = z.string().trim().min(1).max(120);
 const CONTEXT_READ_FAILED = "Could not read the project planning context. Retry the read; if it keeps failing, report this to the project owner.";
 /** Keep intentional domain errors; never pass a driver/query message through. */
+const TASK_NOT_IN_PROJECT = "Task does not belong to this project. Use the ticket's id or tracker identifier from the planning context.";
 function contextReadError(err: unknown): Error {
-  if (err instanceof Error && (err.message === "Project not found" || err.message === "Task does not belong to this project")) return err;
+  if (err instanceof Error && (err.message === "Project not found" || err.message === TASK_NOT_IN_PROJECT)) return err;
   return new Error(CONTEXT_READ_FAILED);
 }
 /**
@@ -920,7 +921,7 @@ export class PlanningService {
         order by (id=$1) desc limit 1`,
       [id.trim(),projectId],
     );
-    if(!task)throw new Error("Task does not belong to this project. Use the ticket's id or tracker identifier from the planning context.");
+    if(!task)throw new Error(TASK_NOT_IN_PROJECT);
     return task;
   }
   async tool(token:string,body:unknown) {
@@ -1291,7 +1292,7 @@ export class PlanningService {
    */
   private async failUnstartedDelegation(
     c: Row,
-    turnId: unknown,
+    turnId: string | null,
     actionId: string,
     action: PlanningActionInput,
     reason: string,
