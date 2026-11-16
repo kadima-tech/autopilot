@@ -27,7 +27,8 @@ export interface PreparedAttachment extends AttachmentRef {
 /** SVG is deliberately absent: it can carry script, and it is served inline. */
 const IMAGE_MIME = /^image\/(png|jpe?g|gif|webp|avif)$/i;
 
-function byteLength(base64: string): number {
+/** Decoded size of a base64 payload. */
+export function base64ByteLength(base64: string): number {
   const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
   return Math.floor((base64.length * 3) / 4) - padding;
 }
@@ -65,7 +66,7 @@ export function prepareAttachments(inputs: unknown): PreparedAttachment[] {
       throw new Error(`"${name}" is not valid image data`);
     }
 
-    const size = byteLength(data);
+    const size = base64ByteLength(data);
     if (size <= 0) throw new Error(`"${name}" is empty`);
     if (size > MAX_ATTACHMENT_BYTES) {
       throw new Error(`"${name}" is larger than ${Math.round(MAX_ATTACHMENT_BYTES / (1024 * 1024))} MB`);

@@ -9,6 +9,7 @@ import {
   statusForLinearState,
   syncLinearIntegration,
   type FetchLike,
+  linearImageRequest,
 } from "./linear";
 import { mergeIntegrationConfig, redactConfig } from "../../apps/api/src/domain/project-integrations";
 import { openMemoryDb } from "../../apps/api/src/db/testing";
@@ -430,4 +431,13 @@ test('cancelled tasks map to the provider cancellation state instead of Done',()
  assert.equal(linearStateForStatus('cancelled',[cancelled])?.id,'cancel');
  assert.equal(linearStateForStatus('done',[cancelled]),null);
  assert.equal(parseLinearConfig({stateMap:{cancelled:'cancel'}}).stateMap.cancelled,'cancel');
+});
+
+test("a ticket's Linear uploads are fetched with the API key, and nothing else is", () => {
+  assert.deepEqual(linearImageRequest("https://uploads.linear.app/org/file/shot.png", "lin_api_x"), {
+    url: "https://uploads.linear.app/org/file/shot.png",
+    headers: { authorization: "lin_api_x" },
+  });
+  assert.equal(linearImageRequest("https://example.com/shot.png", "lin_api_x"), null);
+  assert.equal(linearImageRequest("http://uploads.linear.app/shot.png", "lin_api_x"), null);
 });

@@ -13,6 +13,7 @@ import type { Db } from "../../apps/api/src/db";
 import { CommandService } from "../../apps/api/src/domain/commands";
 import {
   claimGithubTask,
+  githubImageRequest,
   githubIssueBranch,
   githubStateForStatus,
   isGithubAuthError,
@@ -28,6 +29,7 @@ import { syncProjectIntegrations } from "../../apps/api/src/domain/integration-s
 import { RepoManager } from "../../apps/api/src/domain/repo-manager";
 import { EventStore } from "../../apps/api/src/domain/store";
 import { openMemoryDb } from "../../apps/api/src/db/testing";
+import { configureAttachmentStore, readAttachment } from "../../apps/api/src/domain/attachments";
 
 const run = promisify(execFile);
 
@@ -879,4 +881,108 @@ test("starting a GitHub-backed planning task names the branch after the issue", 
   );
   assert.equal(workstream?.external_source, "github");
   assert.equal(workstream?.external_id, "acme/web#42");
+});
+
+test("an issue's images are requested through GitHub with the token, and only from GitHub", () => {
+  const config = { token: "ghp_test", apiBaseUrl: "https://api.github.com" };
+  assert.deepEqual(
+    githubImageRequest("https://github.com/acme/web/blob/abc123/screenshots/2026-11-16/shot.png?raw=true", config),
+    {
+      url: "https://api.github.com/repos/acme/web/contents/screenshots/2026-11-16/shot.png?ref=abc123",
+      headers: { authorization: "Bearer ghp_test", accept: "application/vnd.github.raw", "x-github-api-version": "2022-11-28" },
+    },
+  );
+  assert.equal(
+    githubImageRequest("https://raw.githubusercontent.com/acme/web/main/docs/a.png", config)?.url,
+    "https://api.github.com/repos/acme/web/contents/docs/a.png?ref=main",
+  );
+  assert.deepEqual(githubImageRequest("https://github.com/user-attachments/assets/1234", config), {
+    url: "https://github.com/user-attachments/assets/1234",
+    headers: { authorization: "Bearer ghp_test" },
+  });
+  assert.deepEqual(githubImageRequest("https://private-user-images.githubusercontent.com/1/a.png?jwt=x", config)?.headers, {});
+  assert.equal(githubImageRequest("https://evil.example/github.com/acme/web/blob/a/b.png", config), null);
+  assert.equal(githubImageRequest("https://github.com/acme/web/issues/1", config), null);
+  // GitHub Enterprise: the web host goes with its API base.
+  assert.equal(
+    githubImageRequest("https://ghe.acme.dev/acme/web/blob/abc/a.png?raw=true", { token: "t", apiBaseUrl: "https://ghe.acme.dev/api/v3" })?.url,
+    "https://ghe.acme.dev/api/v3/repos/acme/web/contents/a.png?ref=abc",
+  );
+});
+
+test("starting work on a bug report attaches its screenshot, downloaded with the connection's token", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-github-images-"));
+  const repoPath = path.join(root, "repo");
+  const dataDir = path.join(root, "data");
+  configureAttachmentStore(path.join(root, "attachments"));
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=",
+    "base64",
+  );
+  const requests: Array<{ url: string; authorization: string | undefined; accept: string | undefined }> = [];
+  const server = createServer((req, res) => {
+    requests.push({ url: req.url ?? "", authorization: req.headers.authorization, accept: req.headers.accept });
+    if (req.url === "/repos/acme/web/contents/screenshots/shot.png?ref=abc123" && req.headers.authorization === "Bearer ghp_test") {
+      res.writeHead(200, { "content-type": "application/octet-stream" });
+      return res.end(png);
+    }
+    res.writeHead(404, { "content-type": "application/json" });
+    res.end(JSON.stringify({ message: "Not Found" }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const db = await openMemoryDb();
+  await startBuiltinPlugins(db);
+  t.after(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await db.close();
+    await rm(root, { recursive: true, force: true });
+  });
+
+  await git(["init", "-b", "main", repoPath], root);
+  await writeFile(path.join(repoPath, "README.md"), "# test\n");
+  await git(["add", "."], repoPath);
+  await git(["commit", "-m", "init"], repoPath);
+
+  await seedIntegration(db, base);
+  await db.rows(
+    `insert into repos (id, project_id, name, mirror_path, source_path, default_branch)
+     values ('repo_1','proj_1','local',$1,$2,'main')`,
+    [path.join(root, "mirror"), repoPath],
+  );
+  const body = [
+    "### Description",
+    "The merge fails.",
+    "### Screenshot",
+    `![Screenshot of the reported screen](${base}/acme/web/blob/abc123/screenshots/shot.png?raw=true)`,
+    "![Elsewhere](https://example.invalid/not-sent-the-token.png)",
+  ].join("\n\n");
+  await db.rows(
+    `insert into project_tasks
+       (id, project_id, title, objective, status, sort_order, external_source, external_id,
+        external_identifier, external_number, external_metadata)
+     values ('ptask_7','proj_1','Merge fails',$1,'planned',0,'github','107','acme/web#7',7,$2::jsonb)`,
+    [body, JSON.stringify({ provider: "github", repository: { owner: "acme", repo: "web" } })],
+  );
+
+  const commands = new CommandService(db, new EventStore(db), new RepoManager(dataDir), {} as any);
+  const created = await commands.execute(
+    { type: "task.create", payload: { projectId: "proj_1", title: "Merge fails", projectTaskId: "ptask_7" } } as any,
+    "test",
+  );
+
+  assert.equal(created.ok, true, created.error);
+  const rows = await db.rows<Record<string, any>>(
+    `select a.id, a.name, a.mime_type from attachments a join tasks t on t.id = a.task_id
+      where t.workstream_id = $1`,
+    [String(created.result?.workstreamId)],
+  );
+  assert.deepEqual(
+    rows.map((row) => [row.name, row.mime_type]),
+    [["Screenshot of the reported screen", "image/png"]],
+  );
+  const stored = await readAttachment(db, String(rows[0]!.id));
+  assert.deepEqual(stored?.bytes, png);
+  assert.equal(requests.length, 1, "nothing outside GitHub is fetched");
+  assert.equal(requests[0]!.accept, "application/vnd.github.raw");
 });

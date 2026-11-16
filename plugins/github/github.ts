@@ -20,6 +20,12 @@ import {
   type ProjectIntegrationDriver,
 } from "../../apps/api/src/domain/project-integrations";
 import { slugify } from "../../apps/api/src/domain/slug";
+import {
+  downloadTicketImages,
+  ticketImageReferences,
+  type TicketImage,
+  type TicketImageFetch,
+} from "../../apps/api/src/domain/ticket-images";
 
 type Row = Record<string, any>;
 
@@ -294,6 +300,7 @@ export const githubIntegrationDriver: TrackerDriver<GithubConfig> = {
   syncProject: (db, projectId, options) => syncGithubProject(db, projectId, options),
   syncAll: (db, options) => syncAllGithubIntegrations(db, options),
   claim: (db, taskId, options) => claimGithubTask(db, taskId, options),
+  ticketImages: (db, task, markdown, options) => githubTicketImages(db, task, markdown, options),
   ticket(task, repositorySlug) {
     if (String(task?.external_source ?? "") !== "github") return null;
     const issue = githubIssueForTask(task);
@@ -355,6 +362,96 @@ export const githubIntegrationDriver: TrackerDriver<GithubConfig> = {
     return account ? { ...row, config: withGithubAccount(raw, account) } : row;
   },
 };
+
+/** The project's first enabled GitHub Issues connection: the one that owns its issues. */
+async function githubIntegrationForProject(db: Db, projectId: string): Promise<Row | null> {
+  return db.one<Row>(
+    `select * from project_integrations
+      where project_id = $1 and provider = 'github' and enabled = true
+      order by created_at asc limit 1`,
+    [projectId],
+  );
+}
+
+/** The web host that goes with an API base (`https://github.com`, or the GitHub Enterprise host). */
+export function githubWebBase(apiBaseUrl: string): string {
+  const base = apiBaseUrl.replace(/\/+$/, "");
+  if (base === GITHUB_API_URL) return "https://github.com";
+  return base.replace(/\/api\/v3$/, "");
+}
+
+/**
+ * How to download an image an issue links to, with the connection's token.
+ *
+ * A file in a repository (`…/blob/<ref>/<path>?raw=true`, which is how a bug
+ * report links its screenshot, or `raw.githubusercontent.com`) goes through the
+ * contents API: the web URLs do not accept a token, and the repository is
+ * often private. An issue upload (`/user-attachments/…`) is fetched with the
+ * token directly. The token is never sent to a host outside GitHub; other
+ * links return null.
+ */
+export function githubImageRequest(
+  rawUrl: string,
+  config: Pick<GithubConfig, "token" | "apiBaseUrl">,
+): { url: string; headers: Record<string, string> } | null {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  const api = config.apiBaseUrl.replace(/\/+$/, "");
+  const web = new URL(githubWebBase(api));
+  const auth: Record<string, string> = config.token ? { authorization: `Bearer ${config.token}` } : {};
+  const segments = url.pathname.split("/").filter(Boolean).map((segment) => decodeURIComponent(segment));
+  const contents = (owner: string, repo: string, ref: string, filePath: string[]) => ({
+    url: `${api}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${filePath
+      .map(encodeURIComponent)
+      .join("/")}?ref=${encodeURIComponent(ref)}`,
+    headers: { ...auth, accept: "application/vnd.github.raw", "x-github-api-version": "2022-11-28" },
+  });
+
+  if (url.protocol === web.protocol && url.host === web.host) {
+    const [owner, repo, kind, ref, ...filePath] = segments;
+    if (owner && repo && ref && filePath.length && (kind === "blob" || kind === "raw")) {
+      return contents(owner, repo, ref, filePath);
+    }
+    if (segments[0] === "user-attachments" || kind === "assets" || kind === "files") {
+      return { url: url.href, headers: auth };
+    }
+    return null;
+  }
+  if (url.protocol === "https:" && web.host === "github.com" && url.host === "raw.githubusercontent.com") {
+    const [owner, repo, ref, ...filePath] = segments;
+    if (owner && repo && ref && filePath.length) return contents(owner, repo, ref, filePath);
+    return null;
+  }
+  // GitHub's image hosts: signed URLs carry their own authorization.
+  if (url.protocol === "https:" && web.host === "github.com" && url.host.endsWith(".githubusercontent.com")) {
+    return { url: url.href, headers: {} };
+  }
+  return null;
+}
+
+/** The images an issue's body embeds, downloaded with the project's GitHub credential. */
+export async function githubTicketImages(
+  db: Db,
+  task: Row,
+  markdown: string,
+  options: { fetchImpl?: TicketImageFetch; env?: NodeJS.ProcessEnv } = {},
+): Promise<TicketImage[]> {
+  if (!ticketImageReferences(markdown).length) return [];
+  const fetchImpl = options.fetchImpl ?? (globalThis.fetch as unknown as TicketImageFetch | undefined);
+  if (!fetchImpl) return [];
+  const integration = await githubIntegrationForProject(db, String(task.project_id));
+  let config: GithubConfig;
+  try {
+    config = await resolveGithubCredential(db, integration, fetchImpl as unknown as GithubFetchLike, { env: options.env });
+  } catch {
+    return [];
+  }
+  return downloadTicketImages(markdown, fetchImpl, (url) => githubImageRequest(url, config));
+}
 
 /* ------------------------------------------------------------------ */
 /* GitHub REST transport                                               */
@@ -1738,12 +1835,7 @@ export async function claimGithubTask(
       error: null,
     };
   }
-  const integration = await db.one<Row>(
-    `select * from project_integrations
-      where project_id = $1 and provider = 'github' and enabled = true
-      order by created_at asc limit 1`,
-    [String(task.project_id)],
-  );
+  const integration = await githubIntegrationForProject(db, String(task.project_id));
   if (!integration) {
     return {
       ok: true,

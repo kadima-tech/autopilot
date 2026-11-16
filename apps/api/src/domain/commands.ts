@@ -61,6 +61,7 @@ import {
   prepareAttachments,
   type PreparedAttachment,
 } from "./attachments";
+import { withTicketImages } from "./ticket-images";
 import {
   loadConductorImportStatus,
   normalizeRemoteUrl,
@@ -1529,6 +1530,15 @@ export class CommandService {
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
+    // The ticket's own images (a bug report's screenshot) join the user's,
+    // downloaded with the tracker's credential: the run cannot open the link.
+    const taskTracker = trackerDriver(linkedTask?.external_source);
+    if (linkedTask && taskTracker?.ticketImages) {
+      const images = await taskTracker
+        .ticketImages(this.db, linkedTask, [objective, String(linkedTask.objective ?? "")].join("\n\n"))
+        .catch(() => []);
+      if (images.length) prepared = prepareAttachments(withTicketImages(prepared, images));
+    }
     const attachments = attachmentRefs(prepared);
 
     const { repo, repoPath, error: repoError } = await this.repoFor(projectId, payload.repoId);
@@ -1540,7 +1550,6 @@ export class CommandService {
     const runId = newId("run");
     // A tracker-backed task carries its ticket into the branch and the
     // workstream row, so a change request can be paired back to the ticket.
-    const taskTracker = trackerDriver(linkedTask?.external_source);
     const link = linkedTask ? taskTracker?.workLink?.(linkedTask, title, workstreamId) : null;
     const workLink: (TrackerWorkLink & { provider: string }) | null =
       taskTracker && link ? { ...link, provider: taskTracker.provider } : null;

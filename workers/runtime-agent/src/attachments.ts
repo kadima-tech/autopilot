@@ -104,7 +104,7 @@ export async function prepareAttachments(
   const objective = [
     "## Attached images",
     "",
-    "The user attached the following images to this request. Open them with your file-reading tool when the task depends on what they show:",
+    "These images are attached to this request, by the user or from the ticket it came from (a bug report's screenshot, for example). Open them with your file-reading tool when the task depends on what they show:",
     ...files.map((file) => `- \`${file.path}\` (${file.name.replace(/[\r\n]+/g, " ").slice(0, 200)})`),
   ].join("\n");
 
