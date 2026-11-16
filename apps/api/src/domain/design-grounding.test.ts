@@ -7,6 +7,7 @@ import { CommandService } from "./commands";
 import {
   attachGroundingToArtifact,
   createDesignGroundingCollector,
+  deliverDesignGrounding,
   ensureDesignGrounding,
   requestedGroundingScreens,
   type DesignGroundingRepoReader,
@@ -488,4 +489,37 @@ test("a pass with no collector writes a provisional pack onto the review", async
   assert.equal(grounding?.status, "unavailable");
   assert.equal(grounding?.provisional, true);
   assert.ok(grounding?.missing.some((entry) => entry.kind === "screen" && entry.route === "/design"));
+});
+
+test("a design lease's model input carries the pack's screenshots as images, and says so honestly when it cannot", async (t) => {
+  const db = await seedAccounts(await openMemoryDb());
+  t.after(async () => db.close());
+  await seedProject(db);
+  const grounding = await collector(db).collect({
+    projectId: "proj_1", reviewId: "dreview_1", title: "Design the checkout review",
+    intent: "new_feature", context: CONTEXT,
+  });
+
+  const delivered = await deliverDesignGrounding(db, grounding);
+  assert.equal(delivered.images.length, grounding.screens.length);
+  assert.ok(delivered.images.every((image) => image.mimeType === "image/png" && image.data === PNG));
+  for (const image of delivered.images) assert.ok(delivered.note.includes(`image "${image.name}"`));
+  assert.ok(delivered.note.includes(COMMIT));
+  assert.doesNotMatch(delivered.note, /Grounding is incomplete/);
+
+  // Already attached by the reviewer: not sent twice.
+  const skipped = await deliverDesignGrounding(db, grounding, new Set([grounding.screens[0]!.attachmentId!]));
+  assert.equal(skipped.images.length, grounding.screens.length - 1);
+
+  // A captured screenshot that cannot be read is named, and the pass is provisional.
+  await db.rows(`delete from attachments where id = $1`, [grounding.screens[0]!.attachmentId]);
+  const broken = await deliverDesignGrounding(db, grounding);
+  assert.equal(broken.images.length, grounding.screens.length - 1);
+  assert.match(broken.note, /could not be read from storage/);
+  assert.match(broken.note, /keep the proposal provisional/);
+
+  // Without a pack: no images, an explicit statement.
+  const none = await deliverDesignGrounding(db, null);
+  assert.equal(none.images.length, 0);
+  assert.match(none.note, /grounding: NONE/);
 });

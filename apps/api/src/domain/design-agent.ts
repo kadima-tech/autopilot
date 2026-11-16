@@ -14,6 +14,7 @@ import { effectiveConfiguration } from "./app-settings";
 import { recordDesignQuestions, runDesignStage, type DesignStageExecution, type DesignStageRequest } from "./design-review";
 import type { EventStore } from "./store";
 import { attachmentPayloadsForTurn } from "./attachments";
+import { deliverDesignGrounding, normalizeDesignGrounding } from "./design-grounding";
 
 const DESIGN = ["design"] as const;
 
@@ -66,7 +67,7 @@ export class DesignAgentService {
   async lease(runtimeId: string, adapters: string[]): Promise<Extract<ControlToWorker, { type: "lease" }> | null> {
     const queued = await queuedTurns(this.db, DESIGN);
     if (queued.length === 0) return null;
-    const jobs = await this.db.rows<Row>(`select ${DESIGN_TURN_COLUMNS},r.project_id,pt.status as ticket_status from chat_turns t
+    const jobs = await this.db.rows<Row>(`select ${DESIGN_TURN_COLUMNS},r.project_id,r.grounding,pt.status as ticket_status from chat_turns t
       join design_reviews r on r.id=t.chat_id left join project_tasks pt on pt.id=r.project_task_id
       where t.id = any($1::text[]) order by t.created_at, t.id`, [queued.map((job) => job.id)]);
     for (const job of jobs) {
@@ -122,7 +123,10 @@ export class DesignAgentService {
           continue;
         }
         this.changed();
-        const attachments = await attachmentPayloadsForTurn(this.db, "design", String(job.review_id), String(job.id));
+        const reviewerImages = await attachmentPayloadsForTurn(this.db, "design", String(job.review_id), String(job.id));
+        // The pack's screenshots go in as images beside the reviewer's own.
+        const grounded = await deliverDesignGrounding(this.db, normalizeDesignGrounding(job.grounding), new Set(reviewerImages.map((image) => image.id)));
+        const attachments = [...reviewerImages, ...grounded.images];
         return {
           type: "lease", purpose: "design", chat: leaseChat("design"), runId: job.id, workstreamId: job.review_id,
           leaseId, epoch: Number(claimed.epoch), adapter: job.harness, model: String(object(job.request).model ?? ""),
@@ -130,7 +134,7 @@ export class DesignAgentService {
           billing: billed.billing,
           ...(billed.broker ? { broker: billed.broker } : {}),
           resumeSessionId: null,
-          task: { title: `Design: ${job.stage}`, objective: object(job.request).objective, risk: "low", attachments },
+          task: { title: `Design: ${job.stage}`, objective: `${object(job.request).objective}\n${grounded.note}`, risk: "low", attachments },
           workspace: { path: path.resolve(this.dataDir, "design", job.review_id, job.id), branch: "", baseBranch: "", baseRef: "", repoPath: "" },
         };
       } catch (err) {
