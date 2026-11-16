@@ -426,12 +426,42 @@ export class RepoManager {
   }
 
   async hasMergeConflict(repoPath: string, baseRef: string, headRef: string): Promise<boolean | null> {
-    try {
-      await git(["-C", repoPath, "merge-tree", "--write-tree", "--quiet", baseRef, headRef]);
-      return false;
-    } catch (err) {
-      return (err as { code?: number | string }).code === 1 ? true : null;
+    return (await this.checkMerge(repoPath, baseRef, headRef)).conflict;
+  }
+
+  /**
+   * Whether `headRef` merges cleanly into `baseRef`, with git's own words when
+   * that could not be decided.
+   *
+   * A head that already contains the base tip (what a conflict fix produces:
+   * a merge commit with the base as a parent) is mergeable by definition, so
+   * it is answered without a trial merge. Otherwise the trial merge runs, once
+   * more if git failed for a reason other than a conflict (exit 1).
+   */
+  async checkMerge(
+    repoPath: string,
+    baseRef: string,
+    headRef: string,
+  ): Promise<{ conflict: boolean | null; detail?: string }> {
+    // git exits 1 for an unreadable ref as it does for a conflict; tell them apart.
+    for (const ref of [baseRef, headRef]) {
+      if (!(await this.revParse(repoPath, ref).catch(() => null))) {
+        return { conflict: null, detail: `${ref} does not exist in the mirror` };
+      }
     }
+    if (await this.isAncestor(repoPath, baseRef, headRef)) return { conflict: false };
+    let detail = "";
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await git(["-C", repoPath, "merge-tree", "--write-tree", "--quiet", baseRef, headRef]);
+        return { conflict: false };
+      } catch (err) {
+        const failure = err as { code?: number | string; stderr?: string; message?: string };
+        if (failure.code === 1) return { conflict: true };
+        detail = (failure.stderr || failure.message || String(err)).trim().slice(0, 400);
+      }
+    }
+    return { conflict: null, detail };
   }
 
   /**
