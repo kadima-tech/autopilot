@@ -1,3 +1,4 @@
+import { createSleepGuard } from "./sleep-guard.js";
 import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
@@ -64,6 +65,8 @@ let socket: WebSocket | null = null;
 /** What the connected control plane speaks; a run that outlives a reconnect follows the new one. */
 let controlProtocol = 1;
 const active = new Map<string, AbortController>();
+/** Keeps the machine awake while a run is in flight. */
+const sleepGuard = createSleepGuard();
 let lastHarnessSignature = "";
 let lastConfigSignature = "";
 let lastInstanceSignature = "";
@@ -133,6 +136,7 @@ function send(msg: Record<string, unknown>) {
 async function handleLease(lease: Lease) {
   const controller = new AbortController();
   active.set(lease.runId, controller);
+  sleepGuard.update(active.size);
   try {
     await vaultReady;
     await runChatLease(lease, controller, {
@@ -148,6 +152,7 @@ async function handleLease(lease: Lease) {
     });
   } finally {
     active.delete(lease.runId);
+    sleepGuard.update(active.size);
   }
 }
 
@@ -447,6 +452,7 @@ function connect() {
 
 process.on("SIGINT", () => {
   for (const controller of active.values()) controller.abort();
+  sleepGuard.stop();
   socket?.close();
   process.exit(0);
 });
