@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { HarnessInstance } from "@autopilot/contracts";
-import { attachUsage, emptyUsage, parseClaudeUsage, parseCodexUsage, parseDeepSeekBalance } from "./usage";
+import { attachUsage, emptyUsage } from "./usage";
+import { parseClaudeUsage } from "../../../plugins/harness-claude/module";
+import { parseCodexUsage } from "../../../plugins/harness-codex/module";
+import { parseDeepSeekBalance } from "../../../plugins/harness-dsh/module";
 
 test("Claude usage maps the known windows, extra usage and the plan", () => {
   const usage = parseClaudeUsage(

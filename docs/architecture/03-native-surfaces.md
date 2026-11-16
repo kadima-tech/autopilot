@@ -46,6 +46,11 @@ migration step.
  Fastify API (apps/api)
 ```
 
+- **Installed plugins.** `pnpm native` also builds in the installed plugins
+  approved on this computer (`scripts/plugins.mjs`, `pnpm native:plugins`);
+  see "Installing a plugin's client code on a computer" in
+  `06-plugin-architecture.md`. `AUTOPILOT_NATIVE_SUPPORT_DIR` names another
+  folder for the app's own files (state, approvals, fetched plugins).
 - **`pnpm native`** (`scripts/native.mjs`) builds `autopilot-engineering`,
   attaches to a healthy local API on `PORT` (3001) or starts the stack with
   `scripts/dev.mjs` (and stops it when the window closes), then runs the
@@ -88,10 +93,22 @@ migration step.
 | `autopilot-shared` | `shared/` | no | API client, SSE stream, routing, theme tokens, pure presentation |
 | `autopilot-ui` | `ui/` | yes | The component library every native screen builds from |
 | `autopilot-chat` | `chat/` | yes | The one chat module: timeline, composer, widget registry, over a pluggable source |
-| `autopilot-engineering` | `engineering/` | yes | The app binary: entry point and menus (`main.rs`), the test control channel (`control.rs`), the app shell (`shell/`, `view/chrome.rs`), the engineering screen (`view.rs`: the `EngineeringView` struct, constructor and `Render`; the workstream detail, its header actions, Changes and Memory tabs and their writes in `view/detail.rs`; the snapshot, live stream and control channel, selection and state file in `view/data.rs`) and its chat source and widgets (`chat_source.rs`, `widgets.rs`), the Planning and Design screens (`planning/`: the screen's state, loads and `Render` in `planning/mod.rs`, the chat backend in `planning/backend.rs`, conversation picking, breakouts and autonomy in `planning/conversations.rs`, the header in `planning/header.rs`, the Memory tab in `planning/memory.rs`, the other tabs in `planning/tabs.rs`, the Board in `planning/board.rs` with `planning/board/{toolbar,column,card,drag}.rs`; `design/` with the canvas tabs in `design/canvas.rs` and the live previews, gallery and full-screen viewer in `design/preview.rs`, the inline answer form for a turn's questions in `design/questions.rs` (its wording and reply in `shared/src/design/questions.rs`), sharing `screen.rs` (the layout pieces and `fetch` / `fetch_in`, the one way a view runs a request off the UI thread) and `cards.rs`), the Projects screen (`projects/`, with the Integrations tab's Linear and GitHub panels in `projects/integrations/{linear_panel,github_panel}.rs` and the shared tools' editor and grant dialogs in `projects/tools/{editor,grant}.rs`), the "Continue in a new workstream" dialog (`fork.rs`), and global note capture (`capture.rs`) |
+| `autopilot-plugin` | `plugin/` | yes | The seam between the host and its plugins: `Plugin`, `Registry`, the `View` trait, `Intent`, the `Host` handle and the shared `Workspace` data. See [06-plugin-architecture.md](06-plugin-architecture.md) |
+| `autopilot-kit` | `kit/` | yes | What the built-in views share, so no view depends on another: `screen.rs` (the layout pieces, `fetch` / `fetch_in`, the one way a view runs a request off the UI thread, and the events a built-in screen sends the host), `cards.rs`, `panel.rs`, the workstream sidebar (`sidebar.rs`, `nav.rs`), the agent-stream chat widgets (`widgets.rs`), and the dialogs more than one view opens (`new_task.rs`, `harness_editor.rs`) |
+| `autopilot-plugin-engineering` | `plugins/engineering/` | yes | The Engineering view (`view.rs`: the `EngineeringScreen` struct, constructor and `Render`; its sidebar in `view/chrome.rs`; the workstream detail, its header actions, Changes and Memory tabs and their writes in `view/detail.rs`; its workstream list, selection and live events in `view/data.rs`), its chat source (`chat_source.rs`) and the "Continue in a new workstream" dialog (`fork.rs`) |
+| `autopilot-plugin-planning` | `plugins/planning/` | yes | The Planning view: the screen's state, loads and `Render` in `lib.rs`, the chat backend in `backend.rs`, conversation picking, breakouts and autonomy in `conversations.rs`, the header in `header.rs`, the Memory tab in `memory.rs`, the other tabs in `tabs.rs`, the Board in `board.rs` with `board/{toolbar,column,card,drag}.rs`, and the Head of Product in `supervisor/` |
+| `autopilot-plugin-design` | `plugins/design/` | yes | The Design view: the canvas tabs in `canvas.rs`, the live previews, gallery and full-screen viewer in `preview.rs`, and the inline answer form for a turn's questions in `questions.rs` (its wording and reply in `shared/src/design/questions.rs`) |
+| `autopilot-plugin-projects` | `plugins/projects/` | yes | The Projects view, with the shared tools' editor and grant dialogs in `tools/{editor,grant}.rs`. Its Integrations tab shows the panels the tracker plugins contribute |
+| `autopilot-plugin-linear`, `autopilot-plugin-github` | `plugins/linear/`, `plugins/github/` | yes | The client halves of the Linear and GitHub plugins: each tracker's connection panel in a project's Integrations tab |
+| `autopilot-plugin-settings` | `plugins/settings/` | yes | The Settings view, which the layout places in the Preferences window |
+| `autopilot-plugin-workspace` | `plugins/workspace/` | yes | Settings → Layout and Settings → Plugins, contributed into the Settings view's section slot. The rules behind them are in `shared/src/layout_edit.rs` |
+| `autopilot-engineering` | `engineering/` | yes | The app binary: entry point (`main.rs`), the test control channel (`control.rs`), the host window (`host.rs`, `host/`: the snapshot, live stream, control channel and state file in `host/data.rs`; views, intents, menus and shortcuts from the layout in `host/views.rs`, which also lists the plugins compiled into the build; the project tabs, top bar and status bar in `host/chrome.rs`; the palette and New task in `host/overlays.rs`) drawn with its chrome components (`shell/`), global note capture (`capture.rs`), the bug reporter, the usage inspector and the Preferences window |
 
-Dependencies point one way: `engineering → chat → ui → shared`. A screen holds
-data and decides what to show; it does not style primitives itself.
+Dependencies point one way: `engineering → plugins/* → kit → plugin → ui →
+shared`, with `kit → chat → ui`. No plugin crate depends on another; what two
+of them need lives in `kit`. A screen holds data and decides what to show; it
+does not style primitives itself. Each built-in screen is a plugin: its
+`plugin.rs` registers it as a view and adapts it to the host.
 
 ### Shared pieces (`apps/native/shared`, crate `autopilot-shared`)
 
@@ -255,7 +272,7 @@ widget (a built-in) shows the agent's published image and caption; and the
 completed `run.status` adds "N screenshots" and the run's gallery
 (`payload.images`).
 
-Engineering's source is `WorkstreamChatSource` (`engineering/src/chat_source.rs`):
+Engineering's source is `WorkstreamChatSource` (`plugins/engineering/src/chat_source.rs`):
 the transcript is `workstream_entries` over `/api/workstreams/:id/events` plus
 live `event` messages, the workstream's open attention items are pinned
 (approval → approval widget, the rest → engineering's attention widget with
@@ -282,8 +299,8 @@ Until the user picks, the picker shows the instance and model of the last turn
 
 | Surface | Read | Send | Stop | Decide | Widgets |
 |---|---|---|---|---|---|
-| Planning / breakout (`engineering/src/planning`) | `/api/chat/{planning,breakout}/:id` | `POST /api/planning/conversations/:id/messages` `{text, requestId, adapter?, profileId?, model?}` | `POST …/:id/stop` | `…/actions/:id` `{decision}`, `…/refinements/:id/decisions` `{decision, actionIds?}`; breakout cards open the breakout locally | `planning.action` (proposal / outcome), `planning.refinement`, `planning.breakout`, `planning.focus` |
-| Design (`engineering/src/design`) | `/api/chat/design/:reviewId` + the review record | `design.message.send` `{reviewId, text, harness?, profileId?, model?}` | none (as the web) | the pinned next step: `design.stage.run` (start discovery), `design.gate.decide` g1/g3 approve; g2 and the options card switch to the Options tab locally | `design.brief`, `design.stage`, `design.question`, `design.gate`, `design.options` (summary with "Open the options"), `error`, the pinned `design.next` |
+| Planning / breakout (`plugins/planning/src`) | `/api/chat/{planning,breakout}/:id` | `POST /api/planning/conversations/:id/messages` `{text, requestId, adapter?, profileId?, model?}` | `POST …/:id/stop` | `…/actions/:id` `{decision}`, `…/refinements/:id/decisions` `{decision, actionIds?}`; breakout cards open the breakout locally | `planning.action` (proposal / outcome), `planning.refinement`, `planning.breakout`, `planning.focus` |
+| Design (`plugins/design/src`) | `/api/chat/design/:reviewId` + the review record | `design.message.send` `{reviewId, text, harness?, profileId?, model?}` | none (as the web) | the pinned next step: `design.stage.run` (start discovery), `design.gate.decide` g1/g3 approve; g2 and the options card switch to the Options tab locally | `design.brief`, `design.stage`, `design.question`, `design.gate`, `design.options` (summary with "Open the options"), `error`, the pinned `design.next` |
 
 Both registries start from engineering's agent-stream widgets (tool call,
 progress, files, commits, tests), so an activity group in a design turn
@@ -408,7 +425,7 @@ The deprecated Tauri shell's own remote mode is described in
     detail pane does;
   - Archive / Restore (`workstream.archive` / `unarchive`). An archived
     workstream stays selected, marked Archived, until you select another;
-  - **Continue in new workstream** (`engineering/src/fork.rs`, glue in
+  - **Continue in new workstream** (`plugins/engineering/src/fork.rs`, glue in
     `view/fork.rs`; rules in `projects::fork`), the web's fork from
     `DetailPane.tsx`: a header button while the run is not active and the
     workstream is not archived, and the "This run stopped." banner when the
@@ -430,7 +447,7 @@ The deprecated Tauri shell's own remote mode is described in
   confirmation sentence. Nothing changes optimistically: the new state
   arrives over `/api/stream`.
 
-- **Capture** (`engineering/src/capture.rs`, glue in `view/capture.rs`;
+- **Capture** (`engineering/src/capture.rs`, glue in `host/capture.rs`;
   ports of `CaptureWorkspace`, `CapturePrompt`, `CaptureResolve` and
   `CaptureNotice`). ⌘⇧M (toggle), File → Capture a Note…, the menu-bar
   item and the top bar's Capture button (with the count of notes awaiting a
@@ -552,7 +569,7 @@ detail panel.
 
 ## What the native Projects screen does today
 
-`engineering/src/projects` (`ProjectsScreen`, hosted like Planning and
+`plugins/projects/src` (`ProjectsScreen`, hosted like Planning and
 Design). The host passes the snapshot's projects and workstreams, the
 harnesses and the providers (`set_data`), re-reads them after a write
 (`ScreenEvent::Refresh`) and on the stream's `projects` / `runtime` hints; the
@@ -591,14 +608,18 @@ screen loads `/api/project-tasks` itself.
     unsupported-model banners, and Save (`project.update {projectId,
     configuration}` with the canonical keys, legacy aliases removed, offline
     harnesses and their accounts kept).
-  - Integrations (`projects/integrations.rs`, an `IntegrationsPanel` entity
-    per open project, with its forms in `integrations/linear_panel.rs` and
-    `integrations/github_panel.rs`): the web's Linear panel (team UUID, claim-as user, a
+  - Integrations (`projects/integrations.rs`): one connection panel per
+    tracker the plugins in effect provide, each its own entity per open
+    project, then forge providers and repository links. A tracker whose
+    plugin contributes no panel gets the generic one (its settings as JSON,
+    Connect / Save, Sync now, Remove). The Linear plugin's panel
+    (`plugins/linear`): team UUID, claim-as user, a
     masked API key that keeps the saved one when blank, the three sync
     toggles, Connect / Save connection → `project.integration.save`, Sync
     now → `project.integration.sync` with the per-issue error count, Remove
     connection → `project.integration.delete` after an inline confirmation
-    in place of `window.confirm`), and the GitHub Issues panel: the
+    in place of `window.confirm`). The GitHub plugin's panel
+    (`plugins/github`): the
     repository picker (`GET …/github/repositories`, searched locally, opened
     by itself once a token exists and no repository is linked; choosing one
     saves it at once), claim-as login, excluded labels, toggles, Save / Sync
@@ -700,19 +721,25 @@ on, and capture, a stale frame.
   control protocol is portable. Not done yet: window capture (macOS only),
   bundling, and testing.
 
-## Migration path for other screens
+## Adding a view
 
-1. Add the screen to `Screen` and give it a GPUI view. Planning
-   and Design are entities hosted by the same window (`EngineeringView`
-   switches on `screen`, keeps the shell, and forwards stream messages to
-   them), which is the shape the next screen should take.
-2. Add any endpoints it reads to `autopilot_shared::api`, and pure
+1. Write the view as a GPUI entity and give it a `plugin.rs` implementing
+   `autopilot_plugin::Plugin`: register the view under the contribution id
+   its manifest declares, and implement `View` for a thin adapter (stream
+   messages in, saved state out, the intents it handles). `screen::mount`
+   keeps a built-in screen in step with the shared `Workspace`.
+2. Declare the plugin and its contributions in
+   `packages/contracts/src/workspace.defaults.json`, and place the view in
+   the default layout there if it ships switched on. Give it a crate under
+   `apps/native/plugins/` and install it in `host::plugins()`. The host itself is not edited: it finds the view
+   through the layout.
+3. Reach other views with an `Intent`, never by their type.
+4. Add any endpoints it reads to `autopilot_shared::api`, and pure
    formatting to `present`, with tests.
-3. Record any interaction that is not ported in
+5. Record any interaction that is not ported in
    [`docs/workbench-removal-parity.md`](../workbench-removal-parity.md); there
    is no browser fallback any more.
-4. Promote write actions by POSTing the existing `/api/commands`. No new
-   server API is needed for parity.
+6. Promote write actions by POSTing the existing `/api/commands`.
 
 Next: the board's new task and spawn.
 

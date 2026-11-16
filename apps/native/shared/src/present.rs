@@ -12,6 +12,7 @@ pub mod palette;
 mod projects;
 mod settings;
 mod sidebar;
+pub mod workstreams;
 
 pub use credentials::{
     credential_profiles, runtime_vault_state, vault_ready, vault_summary, wrapped_runtime_count,

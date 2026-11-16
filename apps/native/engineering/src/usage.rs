@@ -6,7 +6,7 @@
 //! bar and the existing harness rows both open this same inspector, so no
 //! entry point loses the detail it used to lead to.
 
-use crate::screen::{self, section_head};
+use autopilot_kit::screen::{self, section_head};
 use crate::shell::status_bar::{HarnessSegment, UsageSegment};
 use autopilot_shared::api::{ApiClient, Harness, UsageReport};
 use autopilot_shared::harness::shared_usage_groups;

@@ -419,7 +419,7 @@ the section below describes its implementation.
   collapsible, list (uniform_list with selection and j/k), panel, tabs,
   segmented, banner, empty note, keycap, text input (from
   `engineering/src/input.rs`), markdown (from `md.rs`), theme helpers, and an
-  `examples/gallery.rs`. Moved from `engineering/src/view.rs:1645-1762`.
+  `examples/gallery.rs`. Moved from `plugins/engineering/src/view.rs:1645-1762`.
 - `autopilot-chat` (new, GPUI): `ChatView` entity, timeline, composer,
   `WidgetRegistry` and built-in widgets (prompt, answer, activity, line,
   approval, run status, diff summary), from `view.rs:1332-1370`,

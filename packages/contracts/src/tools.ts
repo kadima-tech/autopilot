@@ -199,6 +199,8 @@ export interface LeaseToolGrant {
   id: string;
   url: string;
   version?: number;
+  /** What the agent is told about a tool a plugin provides; built-in tools have their own prompt parts. */
+  usage?: string;
 }
 
 /** A definition conflict or an invalid scope, surfaced as a 400 by the API. */

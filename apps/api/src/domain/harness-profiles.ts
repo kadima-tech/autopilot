@@ -3,7 +3,7 @@ import path from "node:path";
 import {
   COMMON_HARNESS_SETTINGS,
   HARNESS_CATALOG,
-  HARNESS_DEFINITIONS,
+  harnessDefinition,
   REFRESH_TOKEN_REFUSAL,
   refreshTokenLoginFile,
   type HarnessCredentialSummary,
@@ -39,11 +39,9 @@ const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
  * "the directory" would quietly copy secrets into the control plane's database,
  * so only the surfaces that actually change harness behaviour are captured.
  */
-const CONFIG_ALLOW: Record<string, { files: string[]; dirs: string[] }> = Object.fromEntries(
-  HARNESS_DEFINITIONS.flatMap((definition) =>
-    definition.configLayout?.profileFiles ? [[definition.id, definition.configLayout.profileFiles]] : [],
-  ),
-);
+function configAllow(harnessId: string): { files: string[]; dirs: string[] } | null {
+  return harnessDefinition(harnessId)?.configLayout?.profileFiles ?? null;
+}
 
 /** Never imported, whatever the allowlist says. Defence in depth. */
 const SECRET_PATTERN = /(credential|secret|token|password|api[_-]?key|\.env$|\.pem$|\.key$|auth\.json|cookie)/i;
@@ -88,16 +86,13 @@ interface Layout {
 }
 
 /** How a harness is pointed at an alternate config directory. */
-export const PROFILE_LAYOUT: Record<string, Layout> = Object.fromEntries(
-  HARNESS_DEFINITIONS.flatMap((definition) =>
-    definition.configLayout
-      ? [[definition.id, { configDirEnv: definition.configLayout.configDirEnv, subdir: definition.configLayout.subdir }]]
-      : [],
-  ),
-);
+export function profileLayout(harnessId: string): Layout {
+  const layout = harnessDefinition(harnessId)?.configLayout;
+  return { configDirEnv: layout?.configDirEnv ?? null, subdir: layout?.subdir ?? null };
+}
 
 function shouldInclude(harnessId: string, relPath: string, name: string, isRoot: boolean): boolean {
-  const allow = CONFIG_ALLOW[harnessId];
+  const allow = configAllow(harnessId);
   if (!allow) return false;
   if (SECRET_PATTERN.test(relPath)) return false;
 
@@ -128,7 +123,7 @@ async function collect(
       if (SKIP_DIRS.has(entry.name)) continue;
       const top = rel.split(path.sep)[0];
       // Only descend into allowlisted config dirs; everything else is state.
-      if (depth > 0 && !(CONFIG_ALLOW[harnessId]?.dirs ?? []).includes(top)) continue;
+      if (depth > 0 && !(configAllow(harnessId)?.dirs ?? []).includes(top)) continue;
       await collect(harnessId, root, full, acc, budget, depth + 1);
       continue;
     }
@@ -256,7 +251,7 @@ export async function importProfile(
   const spec = HARNESS_CATALOG.find((h) => h.id === input.harnessId);
   if (!spec) return { ok: false, error: `Unknown harness: ${input.harnessId}` };
 
-  const layout = PROFILE_LAYOUT[input.harnessId] ?? { configDirEnv: null, subdir: null };
+  const layout = profileLayout(input.harnessId);
   const source = path.resolve(input.sourcePath);
 
   const info = await stat(source).catch(() => null);
@@ -289,7 +284,7 @@ export async function importProfile(
   if (Object.keys(files).length === 0) {
     return {
       ok: false,
-      error: `No configuration files found in ${source} — expected one of ${(CONFIG_ALLOW[input.harnessId]?.files ?? []).join(", ") || "the harness's config files"}`,
+      error: `No configuration files found in ${source} — expected one of ${(configAllow(input.harnessId)?.files ?? []).join(", ") || "the harness's config files"}`,
     };
   }
 
@@ -361,7 +356,7 @@ export async function createProfile(
   );
   if (existing) return { ok: false, error: `A profile named "${name}" already exists for ${spec.name}` };
 
-  const layout = PROFILE_LAYOUT[input.harnessId] ?? { configDirEnv: null, subdir: null };
+  const layout = profileLayout(input.harnessId);
   const id = newId("prof");
   await db.rows(
     `insert into harness_profiles (id, harness_id, name, source_path, config_dir_env, config, settings)

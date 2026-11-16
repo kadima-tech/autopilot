@@ -1246,6 +1246,11 @@ impl ApiClient {
         self.get_json("/api/snapshot")
     }
 
+    /// The installed plugins and the layout every client opens with.
+    pub fn workspace(&self) -> ApiResult<crate::layout::WorkspaceConfig> {
+        self.get_json("/api/workspace")
+    }
+
     pub fn workstreams(&self, archived: bool) -> ApiResult<Vec<Workstream>> {
         #[derive(Deserialize, Default)]
         #[serde(default)]

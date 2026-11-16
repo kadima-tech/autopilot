@@ -1,6 +1,21 @@
 [workspace]
 resolver = "2"
-members = ["shared", "ui", "chat", "engineering"]
+members = [
+    "shared",
+    "ui",
+    "chat",
+    "plugin",
+    "kit",
+    "plugins/engineering",
+    "plugins/planning",
+    "plugins/design",
+    "plugins/projects",
+    "plugins/settings",
+    "plugins/workspace",
+    "plugins/linear",
+    "plugins/github",
+    "engineering",
+]
 
 [workspace.package]
 edition = "2021"

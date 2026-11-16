@@ -3,6 +3,7 @@
 //! filtered by a case-insensitive substring of the label.
 
 use crate::api::{Project, Workstream};
+use crate::layout::{WorkspaceConfig, KIND_COMMAND, PALETTE_SLOT};
 
 pub const SEARCH_PLACEHOLDER: &str = "Find anything…";
 pub const PALETTE_PLACEHOLDER: &str = "Search workstreams, projects, actions…";
@@ -15,8 +16,8 @@ pub const PALETTE_LIMIT: usize = 12;
 pub enum PaletteTarget {
     NewTask,
     CaptureNote,
-    AllWork,
-    ProjectsOverview,
+    /// A plugin's command, by contribution reference.
+    Command(String),
     Project(String),
     Workstream { id: String, project_id: String },
 }
@@ -25,17 +26,53 @@ pub enum PaletteTarget {
 pub struct PaletteItem {
     pub id: String,
     pub label: String,
-    /// The web's type column: Action, Project, View or Workstream.
-    pub kind: &'static str,
+    /// The type column: Action, Project, View, Workstream or a command's group.
+    pub kind: String,
     pub target: PaletteTarget,
 }
 
-/// Every item the palette can offer, in the web's order.
-pub fn palette_items(projects: &[Project], workstreams: &[Workstream]) -> Vec<PaletteItem> {
-    let item = |id: String, label: &str, kind, target| PaletteItem {
+/// A plugin's command as the palette lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaletteCommand {
+    pub reference: String,
+    pub title: String,
+    pub group: Option<String>,
+}
+
+/// The commands the layout lists for the palette, in its order, with the
+/// titles their manifests give. `has_code` says whether this build can run
+/// one; a command it cannot run is not offered.
+pub fn palette_commands(
+    config: &WorkspaceConfig,
+    has_code: impl Fn(&str) -> bool,
+) -> Vec<PaletteCommand> {
+    config
+        .resolved
+        .slot(PALETTE_SLOT)
+        .iter()
+        .filter(|reference| has_code(reference))
+        .filter_map(|reference| {
+            let (_, contribution) = config.contribution(reference)?;
+            (contribution.kind == KIND_COMMAND).then(|| PaletteCommand {
+                reference: reference.clone(),
+                title: contribution.title.clone(),
+                group: contribution.group.clone(),
+            })
+        })
+        .collect()
+}
+
+/// Every item the palette can offer: the app's own actions, the plugins'
+/// commands, then projects and workstreams.
+pub fn palette_items(
+    commands: &[PaletteCommand],
+    projects: &[Project],
+    workstreams: &[Workstream],
+) -> Vec<PaletteItem> {
+    let item = |id: String, label: &str, kind: &str, target| PaletteItem {
         id,
         label: label.to_owned(),
-        kind,
+        kind: kind.to_owned(),
         target,
     };
     let mut items = vec![
@@ -51,19 +88,15 @@ pub fn palette_items(projects: &[Project], workstreams: &[Workstream]) -> Vec<Pa
             "Action",
             PaletteTarget::CaptureNote,
         ),
-        item(
-            "all-work".into(),
-            "All Work",
-            "Project",
-            PaletteTarget::AllWork,
-        ),
-        item(
-            "all-projects".into(),
-            "Projects overview",
-            "View",
-            PaletteTarget::ProjectsOverview,
-        ),
     ];
+    items.extend(commands.iter().map(|command| {
+        item(
+            format!("command-{}", command.reference),
+            &command.title,
+            command.group.as_deref().unwrap_or("Action"),
+            PaletteTarget::Command(command.reference.clone()),
+        )
+    }));
     items.extend(projects.iter().map(|p| {
         item(
             format!("project-{}", p.id),
@@ -129,11 +162,16 @@ mod tests {
     fn items_follow_the_web_order() {
         let mut archived = workstream("w9", "Gone", "p1");
         archived.archived = true;
+        let commands = palette_commands(&WorkspaceConfig::default(), |_| true);
         let items = palette_items(
+            &commands,
             &[project("p1", "Autopilot")],
             &[workstream("w1", "Fix login", "p1"), archived],
         );
-        let rows: Vec<_> = items.iter().map(|i| (i.label.as_str(), i.kind)).collect();
+        let rows: Vec<_> = items
+            .iter()
+            .map(|i| (i.label.as_str(), i.kind.as_str()))
+            .collect();
         assert_eq!(
             rows,
             [
@@ -159,7 +197,7 @@ mod tests {
         let workstreams: Vec<_> = (0..20)
             .map(|n| workstream(&format!("w{n}"), &format!("Task {n}"), "p1"))
             .collect();
-        let items = palette_items(&[project("p1", "Autopilot")], &workstreams);
+        let items = palette_items(&[], &[project("p1", "Autopilot")], &workstreams);
         assert_eq!(filter_palette(&items, "").len(), PALETTE_LIMIT);
         let labels: Vec<_> = filter_palette(&items, "  AUTO ")
             .iter()
@@ -168,6 +206,33 @@ mod tests {
         assert_eq!(labels, ["Autopilot"]);
         assert_eq!(filter_palette(&items, "task 1").len(), 11);
         assert!(filter_palette(&items, "nothing like it").is_empty());
+    }
+
+    #[test]
+    fn the_palette_offers_the_commands_the_layout_lists_and_this_build_can_run() {
+        let mut config = WorkspaceConfig::default();
+        let titles = |config: &WorkspaceConfig, has: &dyn Fn(&str) -> bool| -> Vec<String> {
+            palette_commands(config, has)
+                .into_iter()
+                .map(|command| command.title)
+                .collect()
+        };
+        assert_eq!(titles(&config, &|_| true), ["All Work", "Projects overview"]);
+        assert_eq!(
+            titles(&config, &|reference| reference.starts_with("autopilot.projects/")),
+            ["Projects overview"],
+            "no code here for the other"
+        );
+        config
+            .resolved
+            .slots
+            .insert(PALETTE_SLOT.into(), vec!["autopilot.projects/portfolio".into()]);
+        assert_eq!(titles(&config, &|_| true), ["Projects overview"]);
+        config
+            .resolved
+            .slots
+            .insert(PALETTE_SLOT.into(), vec!["autopilot.planning/view".into()]);
+        assert!(titles(&config, &|_| true).is_empty(), "a view is not a command");
     }
 
     #[test]

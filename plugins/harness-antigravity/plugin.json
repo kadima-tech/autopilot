@@ -1,0 +1,21 @@
+{
+  "manifestVersion": 1,
+  "id": "autopilot.harness-antigravity",
+  "name": "Antigravity",
+  "version": "1.0.0",
+  "description": "Runs Antigravity as a harness.",
+  "source": {
+    "kind": "builtin"
+  },
+  "permissions": [
+    "worker:execute"
+  ],
+  "server": {
+    "entry": "server.ts",
+    "api": 1
+  },
+  "worker": {
+    "entry": "worker.ts",
+    "api": 1
+  }
+}

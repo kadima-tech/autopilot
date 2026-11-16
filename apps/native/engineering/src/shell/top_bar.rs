@@ -3,9 +3,7 @@
 //! user opened — rather than the whole catalog. Closing a tab only edits that
 //! membership; the project and its work are untouched.
 
-use super::nav::VIEWS;
 use autopilot_shared::present::tab_layout;
-use autopilot_shared::surface::Screen;
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{popover, tooltip, DotTone, Segmented, StatusDot};
@@ -18,7 +16,7 @@ use std::rc::Rc;
 type OnProject = Rc<dyn Fn(Option<String>, &mut Window, &mut App)>;
 type OnClose = Rc<dyn Fn(String, &mut Window, &mut App)>;
 type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
-type OnScreen = Rc<dyn Fn(Screen, &mut Window, &mut App)>;
+type OnView = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 /// One project with a tab in the strip.
 #[derive(Debug, Clone)]
@@ -37,14 +35,16 @@ pub struct TopBarActions {
     pub on_close: OnClose,
     /// Show the project switcher.
     pub on_open: OnPress,
-    pub on_view: OnScreen,
+    pub on_view: OnView,
 }
 
 #[derive(IntoElement)]
 pub struct TopBar {
     open: Vec<OpenTab>,
     selected: Option<SharedString>,
-    screen: Screen,
+    /// The views toggle: each main-window view's label and layout id.
+    views: Vec<(SharedString, String)>,
+    active: String,
     /// Tab slots before the strip overflows.
     capacity: usize,
     actions: TopBarActions,
@@ -56,14 +56,16 @@ impl TopBar {
     pub fn new(
         open: Vec<OpenTab>,
         selected: Option<SharedString>,
-        screen: Screen,
+        views: Vec<(SharedString, String)>,
+        active: String,
         capacity: usize,
         actions: TopBarActions,
     ) -> Self {
         Self {
             open,
             selected,
-            screen,
+            views,
+            active,
             capacity,
             actions,
             switcher: None,
@@ -82,11 +84,6 @@ impl TopBar {
         self.trailing.push(element.into_any_element());
         self
     }
-}
-
-/// The views toggle's segment for `screen`.
-pub fn view_index(screen: Screen) -> usize {
-    VIEWS.iter().position(|(_, s)| *s == screen).unwrap_or(0)
 }
 
 /// How many project tabs fit before the strip switches to its overflow menu.
@@ -407,11 +404,19 @@ impl RenderOnce for TopBar {
                     .pb(px(6.))
                     .child(
                         Segmented::new("views")
-                            .items(VIEWS.iter().map(|(label, _)| *label))
-                            .selected(view_index(self.screen))
-                            .on_select(move |ix, window, cx| {
-                                if let Some((_, screen)) = VIEWS.get(*ix) {
-                                    on_view(*screen, window, cx);
+                            .items(self.views.iter().map(|(label, _)| label.clone()))
+                            .selected(
+                                self.views
+                                    .iter()
+                                    .position(|(_, id)| *id == self.active)
+                                    .unwrap_or(0),
+                            )
+                            .on_select({
+                                let views = self.views.clone();
+                                move |ix, window, cx| {
+                                    if let Some((_, id)) = views.get(*ix) {
+                                        on_view(id.clone(), window, cx);
+                                    }
                                 }
                             }),
                     )

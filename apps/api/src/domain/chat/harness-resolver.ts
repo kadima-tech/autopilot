@@ -1,3 +1,4 @@
+import { offeredCapabilities } from "../runtime-capabilities";
 import { projectAllowsHarness, projectHarnessAccount, projectHarnessModel, type HarnessModelCatalog, type ProjectHarnessPolicy } from "@autopilot/contracts";
 import { catalogForAdapter, catalogsFromRuntimes, defaultModelFor, validateModelChoice } from "../model-selection";
 import type { HarnessPolicySpec } from "./specs";
@@ -25,9 +26,7 @@ export function harnessAvailability(runtimes: RuntimeRow[]): HarnessAvailability
   const ready = new Map<string, { runtimeName: string }>();
   const reported = new Map<string, HarnessReport>();
   for (const runtime of runtimes) {
-    const caps = (typeof runtime.capabilities === "string"
-      ? JSON.parse(runtime.capabilities)
-      : runtime.capabilities) ?? {};
+    const caps = offeredCapabilities(runtime.capabilities);
     for (const adapter of Array.isArray(caps.adapters) ? caps.adapters : []) {
       if (adapter === "scripted") continue;
       if (!ready.has(adapter)) ready.set(adapter, { runtimeName: String(runtime.name ?? "") });

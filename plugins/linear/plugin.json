@@ -1,0 +1,23 @@
+{
+  "manifestVersion": 1,
+  "id": "autopilot.linear",
+  "name": "Linear",
+  "version": "1.0.0",
+  "description": "Keeps a project's board in step with a Linear team.",
+  "source": {
+    "kind": "builtin"
+  },
+  "permissions": [],
+  "server": {
+    "entry": "server.ts",
+    "api": 1
+  },
+  "contributes": [
+    {
+      "id": "connection",
+      "kind": "panel",
+      "title": "Linear",
+      "slot": "autopilot.projects/integrations"
+    }
+  ]
+}

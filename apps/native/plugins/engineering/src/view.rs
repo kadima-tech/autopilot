@@ -1,0 +1,183 @@
+//! The Engineering view: workstream list + workstream detail.
+//!
+//! Data comes from the same endpoints and SSE stream the control plane serves.
+//! Every network call runs on GPUI's background executor; results are applied
+//! on the UI thread through `WeakEntity::update`. Writes are `/api/commands`
+//! calls; their effect arrives through the stream, never optimistically.
+
+mod chrome;
+mod data;
+mod detail;
+mod fork;
+mod plugin;
+
+pub use plugin::EngineeringPlugin;
+
+use crate::fork::ForkDialog;
+use autopilot_kit::widgets;
+use autopilot_chat::WidgetRegistry;
+use autopilot_kit::OtherTabs;
+use autopilot_plugin::{Host, ViewContext, Workspace};
+use autopilot_shared::api::{ApiClient, Workstream};
+use autopilot_shared::layout::contribution_ref;
+use autopilot_shared::present;
+use autopilot_shared::view_state::EngineeringState;
+use autopilot_ui::markdown::LinkHandler;
+use detail::Detail;
+use gpui::{
+    div, prelude::*, Context, Entity, FocusHandle, Subscription, UniformListScrollHandle, Window,
+};
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+pub const PLUGIN: &str = "autopilot.engineering";
+/// The slot the detail's tabs fill.
+const DETAIL_SLOT: &str = "detail";
+/// The slot other plugins add workstream chat widgets to.
+const CHAT_SLOT: &str = "chat";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Activity,
+    Changes,
+    Memory,
+}
+
+impl Tab {
+    const ALL: [Tab; 3] = [Tab::Activity, Tab::Changes, Tab::Memory];
+
+    fn key(self) -> &'static str {
+        match self {
+            Tab::Activity => "activity",
+            Tab::Changes => "changes",
+            Tab::Memory => "memory",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Tab::Activity => "Activity",
+            Tab::Changes => "Changes",
+            Tab::Memory => "Memory",
+        }
+    }
+
+    fn parse(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|tab| tab.key() == key)
+    }
+}
+
+pub struct EngineeringScreen {
+    client: ApiClient,
+    links: LinkHandler,
+    host: Host,
+    /// The app's data as last published; refreshed by `sync`.
+    app: Workspace,
+    /// The unarchived workstreams, plus the selected one while it is archived.
+    workstreams: Vec<Workstream>,
+    /// The archive, loaded the first time its group opens.
+    archived: Option<Vec<Workstream>>,
+    archived_loading: bool,
+    /// Sidebar sections the user opened or closed (`shell::nav::is_open`).
+    groups: BTreeMap<String, bool>,
+    /// The sidebar row j/k last moved to (a workstream can have several).
+    row_cursor: Option<usize>,
+    registry: Rc<WidgetRegistry>,
+    selected: Option<String>,
+    pending_selection: Option<String>,
+    detail: Option<Detail>,
+    tab: Tab,
+    /// The window's focus, taken back after a row click or a closed dialog.
+    focus: FocusHandle,
+    diff_scroll: UniformListScrollHandle,
+    fork: Option<(Entity<ForkDialog>, Subscription)>,
+    /// The tabs other plugins contribute to the detail.
+    others: OtherTabs,
+    _workspace: Subscription,
+}
+
+impl EngineeringScreen {
+    pub fn new(context: ViewContext, cx: &mut Context<Self>) -> Self {
+        let saved: EngineeringState = context.saved();
+        let workspace = cx.observe(&context.workspace, |this, workspace, cx| {
+            let app = workspace.read(cx).clone();
+            this.sync(app, cx);
+        });
+        let app = context.workspace.read(cx).clone();
+        let registry = context
+            .chat_slot(&contribution_ref(PLUGIN, CHAT_SLOT))
+            .build(widgets::workstream(), cx);
+        let mut others = OtherTabs::new(context.clone(), PLUGIN, DETAIL_SLOT);
+        others.sync(&app.config);
+        let mut screen = Self {
+            others,
+            client: context.client,
+            links: context.links,
+            host: context.host,
+            workstreams: app.workstreams.clone(),
+            app,
+            archived: None,
+            archived_loading: false,
+            groups: saved.groups,
+            row_cursor: None,
+            registry,
+            selected: None,
+            pending_selection: saved.workstream_id,
+            detail: None,
+            tab: saved
+                .tab
+                .as_deref()
+                .and_then(Tab::parse)
+                .unwrap_or(Tab::Activity),
+            focus: context.focus,
+            diff_scroll: UniformListScrollHandle::new(),
+            fork: None,
+            _workspace: workspace,
+        };
+        if screen.group_open(present::GroupKey::Archived.key()) {
+            screen.load_archived(cx);
+        }
+        if screen.app.loaded {
+            screen.restore_selection(cx);
+        }
+        screen
+    }
+
+    /// The detail's tabs, as the layout orders them.
+    fn tabs(&self) -> Vec<Tab> {
+        self.app
+            .config
+            .resolved
+            .slot_tabs(PLUGIN, DETAIL_SLOT, &Tab::ALL, Tab::key)
+    }
+
+    /// The tab on show: the chosen one while the layout still lists it.
+    fn current_tab(&self) -> Tab {
+        let tabs = self.tabs();
+        if tabs.contains(&self.tab) {
+            self.tab
+        } else {
+            tabs[0]
+        }
+    }
+
+    fn state(&self) -> EngineeringState {
+        EngineeringState {
+            workstream_id: self.selected.clone(),
+            tab: Some(self.tab.key().to_owned()),
+            groups: self.groups.clone(),
+        }
+    }
+}
+
+impl Render for EngineeringScreen {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .child(self.render_sidebar(cx))
+            .child(self.render_detail(cx))
+            .children(self.fork.as_ref().map(|(dialog, _)| dialog.clone()))
+    }
+}

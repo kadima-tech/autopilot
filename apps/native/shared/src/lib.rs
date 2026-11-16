@@ -35,8 +35,13 @@
 //!   project page, the harness assignment draft, and the project dialog's
 //!   payloads.
 //! - [`stream`]: the `/api/stream` SSE feed the control plane serves.
-//! - [`surface`]: screens, routes, the window's state file and the
+//! - [`layout`]: the workspace configuration the control plane serves: the
+//!   installed plugins and the layout of their contributions.
+//! - [`layout_edit`]: what a layout can place and the changes the Layout
+//!   settings make to it.
+//! - [`surface`]: view ids, routes, the window's state file and the
 //!   `--control` line protocol.
+//! - [`view_state`]: what each built-in view saves in the state file.
 //! - [`task_refs`]: `ptask_…` ids in agent text and the titles they render as.
 //! - [`text`]: pointer selection in plain text (the word a double-click hits).
 //! - [`theme`]: the colour tokens, checked against `theme.tokens.css`.
@@ -61,6 +66,9 @@ pub mod environments;
 pub mod harness;
 pub mod harness_credentials;
 pub mod images;
+pub mod layout;
+pub mod layout_edit;
+pub mod local_plugins;
 pub mod machine;
 pub mod markdown;
 pub mod memory;
@@ -76,6 +84,7 @@ pub mod task_refs;
 pub mod text;
 pub mod theme;
 pub mod vendor_login;
+pub mod view_state;
 pub mod usage;
 pub mod vault_store;
 pub mod visual_evidence;

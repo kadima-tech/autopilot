@@ -230,7 +230,23 @@ export const PROMPT_PARTS: Readonly<Record<Exclude<PromptPartId, "design.handoff
 export interface PromptContext {
   task?: { title: string; objective: string; design?: DesignHandoffReference | null };
   tools?: { openChangeUrl?: string | null; imageUrl?: string | null; memoryUrl?: string | null } | null;
+  /** Tools plugins provide that this run was granted, with what the agent is told about each. */
+  pluginTools?: ReadonlyArray<{ id: string; usage: string }>;
+  /** What plugins add to this agent's instructions. */
+  pluginInstructions?: readonly string[];
   workspace?: { worktree: string; branch: string; baseBranch?: string; workstreamBranch?: string };
+}
+
+/**
+ * What a run is told about the plugin tools it was granted. Nothing when it
+ * has none, so a run without plugins gets the prompt it always got.
+ */
+export function pluginToolsPrompt(tools: PromptContext["pluginTools"]): string {
+  if (!tools?.length) return "";
+  return [
+    "Additional tools for this run. Call one with `autopilot tool <key> '<json input>'`; it prints the result as JSON.",
+    ...tools.map((tool) => `- ${tool.id}: ${tool.usage}`),
+  ].join("\n");
 }
 
 export interface ComposedPrompt {
@@ -255,11 +271,13 @@ export function composePrompt(parts: readonly PromptPartId[], ctx: PromptContext
   const title = ctx.task?.title;
   const objective = ctx.task?.objective;
 
+  // Plugins' instructions come before their tools, so a tool list reads as what they refer to.
+  const plugins = [...(ctx.pluginInstructions ?? []), pluginToolsPrompt(ctx.pluginTools)].filter(Boolean).join("\n\n");
   const role = has("role.supervisor") ? "role.supervisor" : has("role.design") ? "role.design" : has("role.breakout") ? "role.breakout" : has("role.pm") ? "role.pm" : null;
   if (role) {
     const tools = role === "role.pm" ? "tool.planning.pm" : role === "role.breakout" ? "tool.planning.breakout" : null;
     const rules = PROMPT_PARTS[role];
-    const task = [...(tools && has(tools) ? [PROMPT_PARTS[tools]] : []), title, objective].join("\n\n");
+    const task = [...(tools && has(tools) ? [PROMPT_PARTS[tools]] : []), ...(plugins ? [plugins] : []), title, objective].join("\n\n");
     return { system: rules, task, combined: [rules, task].join("\n\n") };
   }
 
@@ -277,6 +295,7 @@ export function composePrompt(parts: readonly PromptPartId[], ctx: PromptContext
     ...(has("tool.pr") && ctx.tools?.openChangeUrl ? ["", PULL_REQUEST_TOOL_PROMPT] : []),
     ...(image ? ["", IMAGE_TOOL_PROMPT] : []),
     ...(has("tool.memory") && ctx.tools?.memoryUrl ? ["", MEMORY_CANDIDATE_PROMPT] : []),
+    ...(plugins ? ["", plugins] : []),
   ].join("\n");
   const workspace = ctx.workspace;
   const combined = [
@@ -298,6 +317,7 @@ export function composePrompt(parts: readonly PromptPartId[], ctx: PromptContext
     ...(conflictFix ? ["", CONFLICT_FIX_RULES] : []),
     ...(image ? ["", IMAGE_TOOL_PROMPT] : []),
     ...(has("tool.memory") && ctx.tools?.memoryUrl ? ["", MEMORY_CANDIDATE_PROMPT] : []),
+    ...(plugins ? ["", plugins] : []),
   ].join("\n");
   return { system, task, combined };
 }

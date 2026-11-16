@@ -1,0 +1,20 @@
+//! What the built-in views share, so no view depends on another: the screen
+//! helpers and the events a screen sends the host, the cards and panels they
+//! are laid out with, the workstream sidebar, the agent-stream chat widgets,
+//! the tabs other plugins contribute into a view's slot, and the dialogs more
+//! than one view opens.
+
+pub mod cards;
+pub mod harness_editor;
+pub mod nav;
+pub mod new_task;
+pub mod other_tabs;
+pub mod panel;
+pub mod screen;
+pub mod sidebar;
+pub mod tracker_panel;
+pub mod widgets;
+mod write_status;
+
+pub use other_tabs::OtherTabs;
+pub use write_status::WriteStatus;

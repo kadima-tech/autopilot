@@ -39,6 +39,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm --filter @autopilot/contracts test
       - run: pnpm --filter @autopilot/runtime-agent test
+      - run: pnpm --filter "./plugins/*" test
       - run: pnpm --filter @autopilot/desktop test
 
   # The API suite is most of the test time; Node's own sharding splits its

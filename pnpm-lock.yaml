@@ -23,6 +23,9 @@ importers:
       '@autopilot/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@autopilot/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
       '@electric-sql/pglite':
         specifier: ^0.5.15
         version: 0.5.15
@@ -73,6 +76,120 @@ importers:
       '@types/libsodium-wrappers':
         specifier: ^0.8.2
         version: 0.8.2
+
+  packages/plugin-api:
+    dependencies:
+      '@autopilot/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+
+  plugins/github:
+    dependencies:
+      '@autopilot/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@autopilot/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+      fastify:
+        specifier: ^5.12.8
+        version: 5.12.8
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
+  plugins/gitlab:
+    dependencies:
+      '@autopilot/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@autopilot/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+      fastify:
+        specifier: ^5.12.8
+        version: 5.12.8
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
+  plugins/harness-antigravity:
+    dependencies:
+      '@autopilot/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@autopilot/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+
+  plugins/harness-claude:
+    dependencies:
+      '@autopilot/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@autopilot/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+
+  plugins/harness-codex:
+    dependencies:
+      '@autopilot/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@autopilot/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+
+  plugins/harness-detect:
+    dependencies:
+      '@autopilot/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@autopilot/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+
+  plugins/harness-dsh:
+    dependencies:
+      '@autopilot/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@autopilot/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+
+  plugins/harness-grok:
+    dependencies:
+      '@autopilot/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@autopilot/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+
+  plugins/harness-opencode:
+    dependencies:
+      '@autopilot/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@autopilot/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+
+  plugins/linear:
+    dependencies:
+      '@autopilot/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@autopilot/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+      fastify:
+        specifier: ^5.12.8
+        version: 5.12.8
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
   workers/runtime-agent:
     dependencies:

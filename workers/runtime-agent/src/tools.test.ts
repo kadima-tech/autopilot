@@ -8,7 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import type { LeaseChat } from "@autopilot/contracts";
 import type { AdapterContext } from "./adapters/types";
-import { agentToolEnv, claudeApprovalSettings } from "./tools";
+import { agentToolEnv } from "./tools";
 
 interface Received {
   url: string;
@@ -109,16 +109,6 @@ test("a denied approval tells the model not to retry", async (t) => {
   assert.match(decision.permissionDecisionReason, /denied this in Autopilot\. not now Do not retry/);
 });
 
-test("Claude gets the approval hook only when the run has an approval endpoint", async (t) => {
-  const without = await shim(t, []);
-  assert.equal(claudeApprovalSettings(without.ctx), null);
-  const withEndpoint = await shim(t, [], "http://127.0.0.1:9/approval");
-  const settings = claudeApprovalSettings(withEndpoint.ctx) as any;
-  assert.equal(settings.hooks.PreToolUse[0].hooks[0].command, "autopilot approval hook");
-  assert.match("Bash", new RegExp(`^(${settings.hooks.PreToolUse[0].matcher})$`));
-  assert.doesNotMatch("Edit", new RegExp(`^(${settings.hooks.PreToolUse[0].matcher})$`));
-});
-
 test("a verb the lease did not grant is refused before anything is sent", async (t) => {
   const cp = await controlPlane(t);
   const { call } = await shim(t, [{ id: "image.add", url: `${cp.base}/image` }]);
@@ -200,4 +190,26 @@ test("the shim environment exposes only granted URLs", async (t) => {
   assert.equal(env.AUTOPILOT_TOOL_URL, "");
   assert.equal(env.AUTOPILOT_IMAGE_URL, "http://127.0.0.1:9/image");
   assert.equal(env.AUTOPILOT_TOOL_TOKEN, "run-token");
+});
+
+test("a plugin's tool is called by its key, and only when the run was granted it", async (t) => {
+  const { base, received } = await controlPlane(t);
+  const granted = `${base}/api/agent/tools/call/example.hello.remember`;
+  const { call } = await shim(t, [{ id: "example.hello.remember", url: granted, usage: "Keep a fact." }]);
+
+  const saved = await call("tool", "example.hello.remember", '{"text":"ship on Friday"}');
+  assert.equal(saved.code, 0, saved.stderr);
+  assert.deepEqual(JSON.parse(saved.stdout), { message: "recorded /api/agent/tools/call/example.hello.remember" });
+  assert.deepEqual(received.at(-1), {
+    url: "/api/agent/tools/call/example.hello.remember",
+    authorization: "Bearer run-token",
+    body: { input: { text: "ship on Friday" } },
+  });
+
+  const calls = received.length;
+  const ungranted = await call("tool", "example.hello.recall");
+  assert.equal(ungranted.code, 2);
+  assert.match(ungranted.stderr, /example\.hello\.recall is not available on this run/);
+  assert.match((await call("tool", "example.hello.remember", "{not json")).stderr, /invalid JSON input/);
+  assert.equal(received.length, calls, "neither reached the control plane");
 });

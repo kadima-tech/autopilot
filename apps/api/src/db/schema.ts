@@ -2104,6 +2104,31 @@ export const MIGRATIONS: string[] = [
   // Settings groups the app's key and a worker's key on one machine into one computer.
   `alter table runtimes add column if not exists machine_id text`,
   `alter table client_devices add column if not exists machine_id text`,
+  // The workspace configuration every client opens with: the installed plugins
+  // and the layout of their contributions. One layout row ('default') today.
+  `create table if not exists plugins (
+     id            text primary key,
+     manifest      jsonb not null,
+     enabled       boolean not null default true,
+     builtin       boolean not null default false,
+     installed_at  timestamptz not null default now(),
+     updated_at    timestamptz not null default now()
+   )`,
+  // A plugin's own data, reachable only through the host's storage calls.
+  `create table if not exists plugin_storage (
+     plugin_id   text not null,
+     collection  text not null,
+     key         text not null,
+     value       jsonb not null,
+     updated_at  timestamptz not null default now(),
+     primary key (plugin_id, collection, key)
+   )`,
+  `create table if not exists workspace_layouts (
+     id          text primary key,
+     layout      jsonb,
+     revision    integer not null default 0,
+     updated_at  timestamptz not null default now()
+   )`,
 ];
 
 /**

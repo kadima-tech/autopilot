@@ -1,0 +1,135 @@
+//! The Planning view as the host sees it.
+
+use super::PlanningScreen;
+use autopilot_kit::screen;
+use autopilot_kit::OtherTabs;
+use autopilot_plugin::{intents, Intent, Plugin, Registrar, View, Workspace};
+use autopilot_shared::bug_report::Shown;
+use autopilot_shared::layout::contribution_ref;
+use autopilot_shared::planning::PlanningTab;
+use autopilot_shared::present::{self, ProjectFilters};
+use autopilot_shared::stream::StreamMessage;
+use autopilot_shared::usage::ActiveHarness;
+use autopilot_shared::view_state::PlanningState;
+use gpui::{AnyView, App, Context, Entity, Window};
+use serde_json::Value;
+
+pub const PLUGIN: &str = "autopilot.planning";
+/// The slot the tab row fills.
+const TABS_SLOT: &str = "tabs";
+/// The slot other plugins add Planning chat widgets to.
+const CHAT_SLOT: &str = "chat";
+
+pub struct PlanningPlugin;
+
+impl Plugin for PlanningPlugin {
+    fn id(&self) -> &'static str {
+        PLUGIN
+    }
+
+    fn register(&self, registrar: &mut Registrar) {
+        registrar.view("view", |context, _, cx| {
+            let saved: PlanningState = context.saved();
+            let (client, links) = (context.client.clone(), context.links.clone());
+            let chat = context.chat_slot(&contribution_ref(PLUGIN, CHAT_SLOT));
+            let others = OtherTabs::new(context.clone(), PLUGIN, TABS_SLOT);
+            let screen = screen::mount(&context, cx, sync, |cx| {
+                PlanningScreen::new(
+                    client,
+                    links,
+                    saved.conversations,
+                    PlanningTab::parse(saved.tab.as_deref()),
+                    saved.context_hidden,
+                    chat,
+                    cx,
+                )
+                .with_board_filters(saved.board, cx)
+                .with_other_tabs(others)
+            });
+            Box::new(PlanningView {
+                screen,
+                workspace: context.workspace,
+            })
+        });
+    }
+}
+
+/// The tab row, the projects for the picker, the selected project tab and the
+/// workstreams for the active-work panel.
+fn sync(screen: &mut PlanningScreen, app: &Workspace, cx: &mut Context<PlanningScreen>) {
+    let projects =
+        present::filter_projects(&app.projects, &ProjectFilters::default(), &app.workstreams)
+            .iter()
+            .map(|project| (project.id.clone(), project.name.clone()))
+            .collect();
+    screen.set_tabs(
+        app.config
+            .resolved
+            .slot_tabs(PLUGIN, TABS_SLOT, &PlanningTab::PRIMARY, PlanningTab::key),
+        cx,
+    );
+    screen.sync_other_tabs(&app.config, cx);
+    screen.set_projects(projects, app.scope.project_id().map(str::to_owned), cx);
+    screen.set_workstreams(app.workstreams.clone(), cx);
+}
+
+struct PlanningView {
+    screen: Entity<PlanningScreen>,
+    workspace: Entity<Workspace>,
+}
+
+impl View for PlanningView {
+    fn element(&self) -> AnyView {
+        self.screen.clone().into()
+    }
+
+    fn on_stream(&self, message: &StreamMessage, cx: &mut App) {
+        if screen::is_hint(message) {
+            self.screen
+                .update(cx, |screen, cx| screen.on_stream(message, cx));
+        }
+    }
+
+    fn state(&self, cx: &App) -> Value {
+        let screen = self.screen.read(cx);
+        serde_json::to_value(PlanningState {
+            conversations: screen.remembered().clone(),
+            tab: Some(screen.tab().key().to_owned()),
+            context_hidden: screen.context_hidden(),
+            board: screen.board_filters().clone(),
+        })
+        .unwrap_or_default()
+    }
+
+    fn handle(&self, intent: &Intent, _: &mut Window, cx: &mut App) -> bool {
+        screen::act(&self.screen, &self.workspace, cx, sync, |screen, cx| {
+            match intent.name.as_str() {
+                intents::TASK_OPEN => {
+                    if let Some(id) = intent.text("id") {
+                        screen.focus_task(id.to_owned(), cx);
+                    }
+                }
+                intents::NOTES_OPEN => screen.show_notes(cx),
+                intents::PM_OPEN => {
+                    screen.show_pm(intent.text("conversation").map(str::to_owned), cx)
+                }
+                intents::BOARD_OPEN => screen.show_board(cx),
+                // The Head of Product is what Planning shows on All Work,
+                // which the intent's scope has already selected.
+                intents::SUPERVISOR_OPEN => {}
+                // ⌘N on the board is its own ticket dialog, not New task.
+                intents::NEW_ITEM => {}
+                _ => return false,
+            }
+            true
+        })
+    }
+
+    fn active_harness(&self, cx: &App) -> Option<ActiveHarness> {
+        screen::turn_harness(self.screen.read(cx).chat_turn(cx))
+    }
+
+    fn shown(&self, cx: &App) -> Option<Shown> {
+        Some(Shown::planning(self.screen.read(cx).tab().key()))
+    }
+}

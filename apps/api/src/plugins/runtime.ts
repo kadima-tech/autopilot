@@ -1,0 +1,387 @@
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  activePlugins,
+  harnessDefinitionsProblem,
+  manifestProblem,
+  setHarnessDefinitions,
+  type HarnessDefinition,
+  type InstalledPlugin,
+  type PluginManifest,
+  type PluginProvides,
+  type PluginServerStatus,
+  type PluginSource,
+  ToolRole,
+  type WorkerPluginPackage,
+} from "@autopilot/contracts";
+import {
+  PERMISSION_AGENTS_EXTEND,
+  PERMISSION_TASKS_WRITE,
+  PERMISSION_WORKER_EXECUTE,
+  pluginToolKey,
+  type PluginTool,
+} from "@autopilot/plugin-api";
+import type { FastifyInstance } from "fastify";
+import type { Db } from "../db";
+import { setForges, type RepoProvider } from "../domain/providers";
+import type { EventStore } from "../domain/store";
+import { setTrackers, type TrackerDriver } from "../domain/trackers";
+import {
+  AGENT_INSTRUCTIONS_MAX,
+  registerPluginTools,
+  setAgentExtensions,
+  setPluginTools,
+  type AgentExtensionEntry,
+  type PluginToolEntry,
+} from "../domain/tools";
+import { listPlugins } from "../domain/workspace";
+import { builtinServerPlugins } from "./builtins";
+import { IsolatedPlugin, type ToolDescriptor } from "./isolated";
+import { pluginTrackerDriver } from "./plugin-tracker";
+import { fetchPlugin, pluginDir, readPluginFiles } from "./source";
+import { clearPluginStorage, pluginStorage } from "./storage";
+import type { TrustedHost, TrustedPlugin } from "./trusted";
+
+/** Who is calling a plugin's tool, as the tool route resolved it from the lease. */
+export interface ToolCaller {
+  projectId: string;
+  role: string;
+  workstreamId: string | null;
+}
+
+interface LiveTool {
+  entry: PluginToolEntry;
+  call(input: unknown, caller: ToolCaller): Promise<unknown>;
+}
+
+/** What one plugin's `setup` registered. */
+interface Provided {
+  tools: LiveTool[];
+  trackers: TrackerDriver[];
+  forges: RepoProvider[];
+  harnesses: HarnessDefinition[];
+  agents: AgentExtensionEntry[];
+  /** The plugin's worker half, when it is installed and provides a harness. */
+  worker?: WorkerPluginPackage;
+}
+
+const nothing = (): Provided => ({ tools: [], trackers: [], forges: [], harnesses: [], agents: [] });
+
+/** One plugin's addition to an agent, checked: a known role and bounded, non-empty instructions. */
+function agentExtension(pluginId: string, raw: unknown): AgentExtensionEntry {
+  const given = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const role = ToolRole.safeParse(given.role);
+  if (!role.success) throw new Error(`It extends an agent this Autopilot does not have: ${String(given.role)}`);
+  const instructions = typeof given.instructions === "string" ? given.instructions.trim() : "";
+  if (!instructions) throw new Error("An agent extension needs instructions");
+  if (instructions.length > AGENT_INSTRUCTIONS_MAX) {
+    throw new Error(`Its instructions for the ${role.data} agent are over ${AGENT_INSTRUCTIONS_MAX} characters`);
+  }
+  return { pluginId, role: role.data, instructions };
+}
+
+/** A harness as an installed plugin described it, or why it cannot be used. */
+function pluginHarness(raw: unknown): HarnessDefinition {
+  const given = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const strings = (value: unknown) => (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : []);
+  if (typeof given.id !== "string" || !/^[a-z][a-z0-9-]{1,39}$/.test(given.id)) {
+    throw new Error("A harness id is 2 to 40 lowercase letters, digits or dashes");
+  }
+  if (typeof given.name !== "string" || !given.name.trim()) throw new Error(`Harness ${given.id} has no name`);
+  return {
+    ...(given as Partial<HarnessDefinition>),
+    id: given.id,
+    name: given.name.trim().slice(0, 80),
+    binaries: strings(given.binaries),
+    // A plugin's harness is run by the same plugin's worker module, under the harness's own id.
+    adapter: given.id,
+    homepage: typeof given.homepage === "string" ? given.homepage : "",
+    versionArgs: strings(given.versionArgs),
+  };
+}
+
+/**
+ * Runs the server half of every plugin in effect.
+ *
+ * A built-in plugin's `setup` runs in this process. An installed plugin's
+ * runs in its own (`IsolatedPlugin`). Either way the result is the same set
+ * of registrations, which `reload` swaps in whole: what a plugin registered
+ * last time is gone unless it registers it again, so turning a plugin off
+ * removes everything it provided.
+ */
+export class PluginRuntime {
+  private isolated = new Map<string, IsolatedPlugin>();
+  private tools = new Map<string, LiveTool>();
+  private status = new Map<string, PluginServerStatus>();
+  private packages: WorkerPluginPackage[] = [];
+  private provides = new Map<string, PluginProvides>();
+  private reloading: Promise<void> = Promise.resolve();
+  /** The built-in plugins whose routes are registered; routes cannot be removed, so each registers once. */
+  private routed = new Set<string>();
+  /** The plugins in effect, which a plugin's routes check before answering. */
+  private inEffect = new Set<string>();
+
+  constructor(
+    private readonly db: Db,
+    private readonly options: {
+      dataDir: string;
+      log?(message: string): void;
+      /** The event store, handed to built-in plugins. Absent in tests that need none. */
+      store?: EventStore;
+      /** The HTTP server built-in plugins add routes to. Without one their routes are not served. */
+      app?: FastifyInstance;
+      /** Called after each reload, once what the plugins provide is in effect. */
+      onReload?(): void;
+    },
+  ) {}
+
+  private log(pluginId: string, message: string): void {
+    (this.options.log ?? console.log)(`[plugin ${pluginId}] ${message}`);
+  }
+
+  /** The installed plugins with how each one's server half is doing. */
+  async plugins(): Promise<InstalledPlugin[]> {
+    return (await listPlugins(this.db)).map((plugin) => {
+      const server = this.status.get(plugin.manifest.id);
+      const provides = this.provides.get(plugin.manifest.id);
+      return { ...plugin, ...(server ? { server } : {}), ...(provides ? { provides } : {}) };
+    });
+  }
+
+  serverStatus(pluginId: string): PluginServerStatus | null {
+    return this.status.get(pluginId) ?? null;
+  }
+
+  /** The worker halves of the installed plugins in effect, for approved workers to load. */
+  workerPackages(): WorkerPluginPackage[] {
+    return this.packages;
+  }
+
+  /**
+   * Fetch a plugin's source and return its manifest, ready to be stored. A
+   * pasted manifest that names server code is fetched too, so what runs is
+   * what the source holds at that revision, not what was pasted.
+   */
+  async prepare(input: { manifest?: PluginManifest; source?: PluginSource }): Promise<PluginManifest> {
+    const manifest =
+      input.source || (input.manifest?.server && input.manifest.source.kind !== "builtin")
+        ? await fetchPlugin(this.options.dataDir, (input.source ?? input.manifest?.source) as PluginSource)
+        : input.manifest;
+    if (!manifest) throw new Error("Give a manifest or a source");
+    const problem = manifestProblem(manifest);
+    if (problem) throw new Error(problem);
+    return manifest;
+  }
+
+  /** Remove what an uninstalled plugin left behind. */
+  async forget(pluginId: string): Promise<void> {
+    this.isolated.get(pluginId)?.stop();
+    this.isolated.delete(pluginId);
+    await clearPluginStorage(this.db, pluginId);
+  }
+
+  /** Run `setup` for every plugin in effect and swap in what they register. One reload runs at a time. */
+  reload(): Promise<void> {
+    this.reloading = this.reloading.then(
+      () => this.reloadNow(),
+      () => this.reloadNow(),
+    );
+    return this.reloading;
+  }
+
+  private async reloadNow(): Promise<void> {
+    const installed = await listPlugins(this.db);
+    const active = new Set(activePlugins(installed).map((plugin) => plugin.manifest.id));
+    const tools = new Map<string, LiveTool>();
+    const trackers: TrackerDriver[] = [];
+    const forges: RepoProvider[] = [];
+    const harnesses: HarnessDefinition[] = [];
+    const agents: AgentExtensionEntry[] = [];
+    const status = new Map<string, PluginServerStatus>();
+    const packages: WorkerPluginPackage[] = [];
+    const provides = new Map<string, PluginProvides>();
+    this.inEffect = active;
+
+    for (const plugin of installed) {
+      const { manifest } = plugin;
+      if (!manifest.server) continue;
+      if (!active.has(manifest.id)) {
+        this.isolated.get(manifest.id)?.stop();
+        this.isolated.delete(manifest.id);
+        status.set(manifest.id, { state: "off" });
+        continue;
+      }
+      try {
+        const provided = plugin.builtin ? await this.setupBuiltin(manifest) : await this.setupIsolated(manifest);
+        // Two plugins must not define the same harness; the later one fails
+        // as a whole rather than half-registering.
+        const clash = harnessDefinitionsProblem([...harnesses, ...provided.harnesses]);
+        if (clash) throw new Error(clash);
+        for (const tool of provided.tools) tools.set(tool.entry.key, tool);
+        trackers.push(...provided.trackers);
+        if (provided.trackers.length) {
+          provides.set(manifest.id, { trackers: provided.trackers.map((driver) => ({ id: driver.provider, label: driver.label })) });
+        }
+        forges.push(...provided.forges);
+        harnesses.push(...provided.harnesses);
+        agents.push(...provided.agents);
+        if (provided.worker) packages.push(provided.worker);
+        status.set(manifest.id, { state: "running" });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.log(manifest.id, `failed to start: ${message}`);
+        status.set(manifest.id, { state: "failed", error: message });
+      }
+    }
+    for (const [id, plugin] of this.isolated) {
+      if (!installed.some((entry) => entry.manifest.id === id)) {
+        plugin.stop();
+        this.isolated.delete(id);
+      }
+    }
+
+    const entries = [...tools.values()].map((tool) => tool.entry);
+    await registerPluginTools(this.db, entries);
+    setPluginTools(entries);
+    setTrackers(trackers);
+    setForges(forges);
+    setHarnessDefinitions(harnesses);
+    setAgentExtensions(agents);
+    this.tools = tools;
+    this.status = status;
+    this.packages = packages;
+    this.provides = provides;
+    this.options.onReload?.();
+  }
+
+  private entryFor(manifest: PluginManifest, tool: ToolDescriptor): PluginToolEntry {
+    return {
+      key: pluginToolKey(manifest.id, tool.id),
+      pluginId: manifest.id,
+      name: tool.name,
+      description: tool.description,
+      usage: tool.usage,
+      permission: tool.permission,
+      parameters: tool.parameters ?? [],
+      roles: tool.roles ?? [],
+    };
+  }
+
+  private async setupBuiltin(manifest: PluginManifest): Promise<Provided> {
+    const builtin = builtinServerPlugins().find((entry) => entry.manifest.id === manifest.id);
+    if (!builtin || !manifest.server) return nothing();
+    const module = (await import(pathToFileURL(path.join(builtin.dir, manifest.server.entry)).href)) as {
+      default?: TrustedPlugin;
+    };
+    if (typeof module.default?.setup !== "function") {
+      throw new Error("Its entry module does not default-export a plugin");
+    }
+    const storage = pluginStorage(this.db, manifest.id);
+    const log = (message: string) => this.log(manifest.id, message);
+    const registered: PluginTool[] = [];
+    const provided = nothing();
+    const host: TrustedHost = {
+      plugin: { id: manifest.id, version: manifest.version },
+      storage,
+      tools: { register: (tool) => void registered.push(tool) },
+      trackers: { register: (driver) => void provided.trackers.push(driver) },
+      forges: { register: (provider) => void provided.forges.push(provider) },
+      harnesses: { define: (definition) => void provided.harnesses.push(definition) },
+      agents: { extend: (extension) => void provided.agents.push(agentExtension(manifest.id, extension)) },
+      core: {
+        db: this.db,
+        store: this.options.store as EventStore,
+        routes: (register) => this.routes(manifest.id, register),
+      },
+      log,
+    };
+    await module.default.setup(host);
+    provided.tools = registered.map((tool) => ({
+      entry: this.entryFor(manifest, tool),
+      call: (input, caller) => tool.handler(input, { ...caller, storage, log }),
+    }));
+    return provided;
+  }
+
+  /**
+   * Add a built-in plugin's routes, once. Fastify cannot remove a route, so
+   * they stay registered and answer 404 while the plugin is not in effect.
+   */
+  private routes(pluginId: string, register: (app: FastifyInstance) => void): void {
+    const app = this.options.app;
+    if (!app || this.routed.has(pluginId)) return;
+    this.routed.add(pluginId);
+    void app.register(async (scope) => {
+      scope.addHook("onRequest", async (_request, reply) => {
+        if (!this.inEffect.has(pluginId)) {
+          return reply.code(404).send({ ok: false, error: "The plugin that serves this is turned off." });
+        }
+      });
+      register(scope);
+    });
+  }
+
+  private async setupIsolated(manifest: PluginManifest): Promise<Provided> {
+    const dir = pluginDir(this.options.dataDir, manifest.id, manifest.source);
+    if (!dir || !manifest.server) throw new Error("Its source cannot be run by this Autopilot");
+    let plugin = this.isolated.get(manifest.id);
+    if (!plugin || !plugin.matches(manifest.version, dir, manifest.server.entry)) {
+      plugin?.stop();
+      plugin = new IsolatedPlugin({
+        id: manifest.id,
+        version: manifest.version,
+        dir,
+        entry: manifest.server.entry,
+        storage: pluginStorage(this.db, manifest.id),
+        log: (message) => this.log(manifest.id, message),
+      });
+      this.isolated.set(manifest.id, plugin);
+    }
+    const running = plugin;
+    const { tools, trackers, harnesses: described, agents: extended } = await running.setup();
+    if (extended.length && !manifest.permissions.includes(PERMISSION_AGENTS_EXTEND)) {
+      throw new Error(`It adds to an agent's instructions but its manifest does not ask for the "${PERMISSION_AGENTS_EXTEND}" permission`);
+    }
+    const agents = extended.map((extension) => agentExtension(manifest.id, extension));
+    const harnesses = described.map(pluginHarness);
+    let worker: WorkerPluginPackage | undefined;
+    if (harnesses.length) {
+      // Stored manifests are checked at install; this guards one written before the rule.
+      if (!manifest.worker || !manifest.permissions.includes(PERMISSION_WORKER_EXECUTE)) {
+        throw new Error(`It provides a harness but its manifest has no worker code approved with "${PERMISSION_WORKER_EXECUTE}"`);
+      }
+      worker = { id: manifest.id, version: manifest.version, entry: manifest.worker.entry, files: await readPluginFiles(dir) };
+    }
+    if (trackers.length && !manifest.permissions.includes(PERMISSION_TASKS_WRITE)) {
+      throw new Error(`It provides a tracker but its manifest does not ask for the "${PERMISSION_TASKS_WRITE}" permission`);
+    }
+    const live: LiveTool[] = tools.map((tool) => ({
+      entry: this.entryFor(manifest, tool),
+      call: async (input, caller) => {
+        // A plugin whose process died is started again for the next call
+        // rather than staying dead until someone toggles it.
+        if (!running.running) await running.setup();
+        return running.callTool(tool.id, input, caller);
+      },
+    }));
+    const drivers = trackers.map((tracker) =>
+      pluginTrackerDriver(pluginToolKey(manifest.id, tracker.id), tracker.label, async (projectId, config) => {
+        if (!running.running) await running.setup();
+        return running.listTickets(tracker.id, projectId, config);
+      }),
+    );
+    return { ...nothing(), tools: live, trackers: drivers, harnesses, agents, worker };
+  }
+
+  /** Call a plugin's tool. The caller has already been checked against the lease's grants. */
+  async callTool(key: string, input: unknown, caller: ToolCaller): Promise<unknown> {
+    const tool = this.tools.get(key);
+    if (!tool) throw new Error("This tool's plugin is not running.");
+    return tool.call(input, caller);
+  }
+
+  stop(): void {
+    for (const plugin of this.isolated.values()) plugin.stop();
+    this.isolated.clear();
+  }
+}

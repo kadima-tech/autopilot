@@ -5,8 +5,6 @@ import {
   type HarnessModel,
   type HarnessModelCatalog,
 } from "@autopilot/contracts";
-import type { readClaudeOAuth } from "../claude-credentials";
-import type { readCodexAuth } from "../codex-credentials";
 import { harnessBinary } from "../harnesses";
 import type { FetchJsonResult } from "../util/http";
 
@@ -34,8 +32,8 @@ export interface ModelProbeDeps {
   run: (binary: string, args: string[], env: NodeJS.ProcessEnv) => Promise<CommandResult>;
   fetchJson: (url: string, headers: Record<string, string>) => Promise<JsonResult>;
   readJson: (file: string) => Promise<unknown>;
-  readClaudeOAuth: typeof readClaudeOAuth;
-  readCodexAuth: typeof readCodexAuth;
+  /** A harness's own readers, replaced in its tests; a module falls back to its real one. */
+  [reader: string]: unknown;
 }
 
 export function runCommand(binary: string, args: string[], env: NodeJS.ProcessEnv): Promise<CommandResult> {

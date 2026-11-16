@@ -1,3 +1,4 @@
+import { offeredCapabilities } from "./runtime-capabilities";
 import {
   HARNESS_CATALOG,
   PROJECT_STAGES,
@@ -31,7 +32,7 @@ import type {
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { organizationFromRemote } from "./conductor";
-import { integrationDriver } from "./integration-providers";
+import { trackerDriver } from "./trackers";
 import { listProjectIntegrationViews } from "./project-integrations";
 import { projectRoutingView } from "./jev-routing";
 
@@ -470,7 +471,7 @@ export async function listProjectViews(db: Db, projectIds: string[] = []): Promi
       const externalSource = r.external_source ?? null;
       const configuration = parseJson(r.configuration);
       const effective = effectiveProjectConfiguration(harnessDefaults, configuration);
-      const integrations = await listProjectIntegrationViews(db, String(r.id), integrationDriver);
+      const integrations = await listProjectIntegrationViews(db, String(r.id), trackerDriver);
       return {
         id: r.id,
         name: r.name,
@@ -526,7 +527,7 @@ export async function listRuntimeViews(db: Db): Promise<RuntimeView[]> {
     status: r.status === "online" ? "online" : "offline",
     lastSeen: toIso(r.last_seen),
     createdAt: toIso(r.created_at) ?? new Date().toISOString(),
-    capabilities: parseJson(r.capabilities),
+    capabilities: offeredCapabilities(r.capabilities),
     activeRuns: Number(r.active_runs ?? 0),
     publicKey: typeof r.public_key === "string" ? r.public_key : null,
     ...runtimeApprovalFields(r),
@@ -634,19 +635,7 @@ export async function listHarnessViews(db: Db): Promise<HarnessView[]> {
                 "The runtime is offline; showing the last reported model list, which may be stale.",
             }
           : reportedModels;
-      if (!existing) {
-        byId.set(harness.id, {
-          ...harness,
-          runtimeId: runtime.id,
-          configCandidates: [],
-          profiles: profiles.filter((p) => p.harnessId === harness.id),
-          instances,
-          settingsFields: settingFields(harness.id),
-          sandbox,
-          models,
-        });
-        continue;
-      }
+      // Reports are already cut down to the catalog, so `existing` is always set.
       if ((STATUS_RANK[harness.status] ?? 0) >= currentRank) {
         byId.set(harness.id, {
           ...harness,
