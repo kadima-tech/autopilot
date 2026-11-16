@@ -19,7 +19,9 @@ pub use plugin::PlanningPlugin;
 
 pub use widgets::breakout_card;
 
-use autopilot_chat::{ApiChatSource, ChatSource, ChatView, Transcript, WidgetRegistry};
+use autopilot_chat::{
+    ApiChatSource, ChatSource, ChatView, PolicyControl, Transcript, WidgetRegistry,
+};
 use autopilot_kit::screen::{self, ScreenEvent};
 use autopilot_kit::OtherTabs;
 use autopilot_plugin::ChatSlot;
@@ -29,7 +31,7 @@ use autopilot_shared::layout::WorkspaceConfig;
 use autopilot_shared::memory::{MemoryDetail, MemorySearchResponse, WorkerMemoryContext};
 use autopilot_shared::planning::{
     open_decisions, PlanningConversation, PlanningDetail, PlanningOverview, PlanningTab,
-    ProjectNote,
+    ProjectNote, AUTONOMY,
 };
 use autopilot_shared::stream::StreamMessage;
 use autopilot_ui::markdown::LinkHandler;
@@ -357,6 +359,7 @@ impl PlanningScreen {
                     Ok(overview) => {
                         this.error = None;
                         this.overview = Some(overview);
+                        this.sync_transcript(cx);
                         let open = this.chat.as_ref().map(|(c, _)| c.id.clone());
                         let wanted = this
                             .want
@@ -567,7 +570,36 @@ impl PlanningScreen {
             },
             _ => Transcript::Hidden,
         };
-        chat.update(cx, |chat, cx| chat.set_transcript(transcript, cx));
+        let policy = self.autonomy_control(cx);
+        chat.update(cx, |chat, cx| {
+            chat.set_transcript(transcript, cx);
+            chat.set_policy(policy, cx);
+        });
+    }
+
+    /// The autonomy switch for the composer; only the project manager's own
+    /// thread has one.
+    fn autonomy_control(&self, cx: &mut Context<Self>) -> Option<PolicyControl> {
+        let (conversation, _) = self.chat.as_ref()?;
+        let overview = self.overview.as_ref()?;
+        if conversation.is_breakout() || conversation.is_external() {
+            return None;
+        }
+        let screen = cx.entity().downgrade();
+        Some(PolicyControl {
+            labels: AUTONOMY.iter().map(|(_, label)| (*label).into()).collect(),
+            selected: AUTONOMY
+                .iter()
+                .position(|(key, _)| Some(*key) == overview.autonomy()),
+            on_select: Rc::new(move |ix, _, cx| {
+                let Some((key, _)) = AUTONOMY.get(ix) else {
+                    return;
+                };
+                screen
+                    .update(cx, |this, cx| this.set_autonomy(key, cx))
+                    .ok();
+            }),
+        })
     }
 
     fn toggle_context(&mut self, cx: &mut Context<Self>) {
