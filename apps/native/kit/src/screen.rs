@@ -213,6 +213,65 @@ pub fn fetch<V: 'static, T: Send + 'static>(
     .detach();
 }
 
+/// Which answer a [`query`] is applying.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    /// What the client last read, shown while the request runs. Only applied
+    /// when every read the request makes is held; a view that has nothing
+    /// cached sees only [`Stage::Fresh`] and keeps its loading state.
+    Cached,
+    /// The request's own answer, success or failure.
+    Fresh,
+}
+
+impl Stage {
+    /// The screen is still waiting for fresh content.
+    pub fn refreshing(self) -> bool {
+        self == Self::Cached
+    }
+}
+
+/// [`fetch`] with stale-while-revalidate, for a request made only of reads.
+/// `apply` first gets the cached result (when there is one), then the live
+/// one; unchanged data is applied again as equal, so views replace in place.
+/// The same request runs both times, so it must not write: a write is refused
+/// on the cache-only pass.
+pub fn query<V: 'static, T: Send + 'static>(
+    client: &ApiClient,
+    cx: &mut Context<V>,
+    request: impl Fn(ApiClient) -> ApiResult<T> + Send + 'static,
+    mut apply: impl FnMut(&mut V, ApiResult<T>, Stage, &mut Context<V>) + 'static,
+) {
+    let client = client.clone();
+    cx.spawn(async move |this, cx| {
+        let (request, cached, client) = cx
+            .background_executor()
+            .spawn(async move {
+                let cached = request(client.cache_only()).ok();
+                (request, cached, client)
+            })
+            .await;
+        if let Some(cached) = cached {
+            let _ = this.update(cx, |this, cx| {
+                apply(this, Ok(cached), Stage::Cached, cx);
+                cx.notify();
+            });
+        }
+        let result = cx
+            .background_executor()
+            .spawn(async move { request(client) })
+            .await;
+        let _ = this.update(cx, |this, cx| {
+            apply(this, result, Stage::Fresh, cx);
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// The one "Refreshing…" / "Could not refresh" note under cached content.
+pub use autopilot_chat::timeline::refresh_row;
+
 /// [`fetch`], with the window for moving focus once the result is applied.
 pub fn fetch_in<V: 'static, T: Send + 'static>(
     client: &ApiClient,

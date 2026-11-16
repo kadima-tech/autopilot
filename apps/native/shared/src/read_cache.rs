@@ -34,11 +34,12 @@ pub fn set_dir(dir: PathBuf) {
 /// brokers, accounts and integration reads are not among them.
 pub fn cacheable(path: &str) -> bool {
     let route = path.split('?').next().unwrap_or(path);
-    const PREFIXES: [&str; 5] = [
+    const PREFIXES: [&str; 6] = [
         "/api/chat/",
         "/api/workstreams",
         "/api/project-tasks",
         "/api/design/reviews/",
+        "/api/planning/conversations/",
         "/api/snapshot",
     ];
     if route == "/api/projects" || route == "/api/workspace" {
@@ -47,8 +48,18 @@ pub fn cacheable(path: &str) -> bool {
     if PREFIXES.iter().any(|prefix| route.starts_with(prefix)) {
         return true;
     }
+    // A project's own pages, but not what holds access: integrations,
+    // environments, tools and MCP clients stay live.
+    const LIVE: [&str; 6] = [
+        "integrations",
+        "environments",
+        "tools",
+        "mcp",
+        "credentials",
+        "routing",
+    ];
     let parts: Vec<&str> = route.trim_matches('/').split('/').collect();
-    matches!(parts.as_slice(), ["api", "projects", _, "planning"])
+    matches!(parts.as_slice(), ["api", "projects", _, section, ..] if !LIVE.contains(section))
 }
 
 /// Whether a body names something that looks like a secret.
@@ -340,6 +351,8 @@ mod tests {
         c.put("/api/projects/p/environments", &json!({}));
         assert!(c.is_empty());
         assert!(cacheable("/api/projects/p1/planning"));
+        assert!(cacheable("/api/projects/p1/notes"));
+        assert!(!cacheable("/api/projects/p1/integrations/github"));
         assert!(cacheable("/api/chat/workstream/w?limit=5"));
     }
 

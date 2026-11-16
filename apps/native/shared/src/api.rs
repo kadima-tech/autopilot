@@ -1044,6 +1044,8 @@ pub enum ApiError {
     Decode(String),
     /// A local operation before/after the request failed (vault store, crypto).
     Local(String),
+    /// A [`ApiClient::cache_only`] read of something the cache does not hold.
+    NotCached,
 }
 
 impl std::fmt::Display for ApiError {
@@ -1059,6 +1061,7 @@ impl std::fmt::Display for ApiError {
             Self::Status { status, message } => write!(f, "HTTP {status}: {message}"),
             Self::Decode(detail) => write!(f, "unexpected response: {detail}"),
             Self::Local(detail) => write!(f, "{detail}"),
+            Self::NotCached => write!(f, "not cached"),
         }
     }
 }
@@ -1156,6 +1159,9 @@ pub struct ApiClient {
     agent: ureq::Agent,
     token: Option<Arc<str>>,
     cache: Arc<ReadCache>,
+    /// Reads answer from the cache only and writes are refused: the first
+    /// half of [`ApiClient::query`].
+    cache_only: bool,
     flights: Arc<Mutex<HashMap<String, Flight>>>,
 }
 
@@ -1172,6 +1178,7 @@ impl ApiClient {
             agent: ureq::AgentBuilder::new().timeout(timeout).build(),
             token: None,
             cache: Arc::new(ReadCache::new(scope_digest(&base, None))),
+            cache_only: false,
             flights: Arc::default(),
             base,
         }
@@ -1194,6 +1201,21 @@ impl ApiClient {
     pub fn cached<T: DeserializeOwned>(&self, path: &str) -> Option<(T, Duration)> {
         let Cached { value, age } = self.cache.peek(path)?;
         serde_json::from_value(value).ok().map(|value| (value, age))
+    }
+
+    /// This client answering from the cache alone: a read of something not
+    /// held is `Err(`[`ApiError::NotCached`]`)`, and a write is refused, so a
+    /// request closure can be replayed for its last-known result without
+    /// touching the network.
+    pub fn cache_only(&self) -> Self {
+        Self {
+            cache_only: true,
+            ..self.clone()
+        }
+    }
+
+    pub fn is_cache_only(&self) -> bool {
+        self.cache_only
     }
 
     /// Drop everything cached (sign-out, account switch).
@@ -1255,6 +1277,13 @@ impl ApiClient {
     }
 
     fn get_shared(&self, path: &str) -> ApiResult<Value> {
+        if self.cache_only {
+            return self
+                .cache
+                .peek(path)
+                .map(|cached| cached.value)
+                .ok_or(ApiError::NotCached);
+        }
         let (flight, leader) = {
             let mut flights = self.flights.lock().unwrap_or_else(|e| e.into_inner());
             match flights.get(path) {
@@ -1305,6 +1334,9 @@ impl ApiClient {
         kind: &str,
         payload: Value,
     ) -> ApiResult<CommandResponse> {
+        if self.cache_only {
+            return Err(ApiError::NotCached);
+        }
         let body = serde_json::json!({ "type": kind, "payload": payload });
         let outcome = self
             .request_on(agent, "POST", "/api/commands")
@@ -1328,6 +1360,9 @@ impl ApiClient {
     /// `method` a JSON body to `path` (the planning routes). A refusal comes
     /// back as `ApiError::Status` carrying the server's `error`.
     pub fn send_json(&self, method: &str, path: &str, body: Value) -> ApiResult<Value> {
+        if self.cache_only {
+            return Err(ApiError::NotCached);
+        }
         let outcome = self.request_on(&self.agent, method, path).send_json(body);
         self.cache.mark_stale();
         self.read(outcome)
@@ -2349,6 +2384,25 @@ mod tests {
         assert!(client.cached::<Value>("/api/workstreams").is_some());
         assert!(client.get_json::<Value>("/api/workstreams").is_err());
         assert!(client.cached::<Value>("/api/workstreams").is_none());
+    }
+
+    #[test]
+    fn a_cache_only_client_replays_reads_and_refuses_writes() {
+        let (base, requests) = serve(vec!["200 OK|{\"tasks\":[]}"]);
+        let client = ApiClient::new(base);
+        let replay = client.cache_only();
+        assert_eq!(
+            replay.get_json::<Value>("/api/project-tasks").unwrap_err(),
+            ApiError::NotCached
+        );
+        client.get_json::<Value>("/api/project-tasks").expect("read");
+        requests.recv().expect("one request");
+        assert!(replay.get_json::<Value>("/api/project-tasks").is_ok());
+        assert_eq!(
+            replay.command("x", json!({})).unwrap_err(),
+            ApiError::NotCached
+        );
+        assert!(requests.try_recv().is_err());
     }
 
     #[test]

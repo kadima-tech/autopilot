@@ -383,12 +383,15 @@ impl DesignScreen {
             return;
         }
         self.loading = true;
-        screen::fetch(
+        screen::query(
             &self.client,
             cx,
             |client| client.project_tasks(),
-            |this, result, cx| {
-                this.loading = false;
+            |this, result, stage, cx| {
+                if stage.refreshing() && this.loaded {
+                    return;
+                }
+                this.loading = stage.refreshing();
                 match result {
                     Ok(tasks) => {
                         this.tasks = tasks;
@@ -398,7 +401,7 @@ impl DesignScreen {
                     }
                     Err(error) => this.error = Some(error.to_string()),
                 }
-                if std::mem::take(&mut this.stale) {
+                if !stage.refreshing() && std::mem::take(&mut this.stale) {
                     this.load(cx);
                 }
             },
