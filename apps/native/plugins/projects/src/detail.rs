@@ -230,12 +230,15 @@ impl ProjectsScreen {
         let activity = last_activity(project)
             .map(|at| relative_time(at, now_seconds()))
             .unwrap_or_else(|| "—".to_owned());
-        let task_total = project.task_count.map(|n| n.to_string()).unwrap_or_else(|| {
-            self.tasks.as_ref().map_or_else(
-                || "—".to_owned(),
-                |tasks| project_tasks(tasks, &project.id).len().to_string(),
-            )
-        });
+        let task_total = project
+            .task_count
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| {
+                self.tasks.as_ref().map_or_else(
+                    || "—".to_owned(),
+                    |tasks| project_tasks(tasks, &project.id).len().to_string(),
+                )
+            });
 
         let (pm, board, engineering, new_task) = (id.clone(), id.clone(), id.clone(), id);
         let actions = div()
@@ -295,13 +298,9 @@ impl ProjectsScreen {
                             .gap(px(7.))
                             .text_size(px(10.5))
                             .text_color(color(base.faint))
-                            .child(
-                                Button::new("project-back", "‹ All projects").on_click(
-                                    cx.listener(|this, _: &ClickEvent, _, cx| {
-                                        this.close_project(cx)
-                                    }),
-                                ),
-                            )
+                            .child(Button::new("project-back", "‹ All projects").on_click(
+                                cx.listener(|this, _: &ClickEvent, _, cx| this.close_project(cx)),
+                            ))
                             .child(StageBadge::new(stage.key(), stage.label()))
                             .child(project.organization_label().to_owned())
                             .when(project.source.as_deref() == Some("conductor"), |el| {
@@ -335,9 +334,15 @@ impl ProjectsScreen {
                     .flex_wrap()
                     .content_center()
                     .gap(px(6.))
-                    .child(metric(project.active_workstreams.to_string(), "active workstreams"))
+                    .child(metric(
+                        project.active_workstreams.to_string(),
+                        "active workstreams",
+                    ))
                     .child(metric(task_total, "planning tasks"))
-                    .child(metric(project.repositories.len().to_string(), "repositories"))
+                    .child(metric(
+                        project.repositories.len().to_string(),
+                        "repositories",
+                    ))
                     .child(metric(activity, "last activity")),
             )
             .into_any_element()
@@ -374,20 +379,26 @@ impl ProjectsScreen {
                         "Showing the last tasks read; refreshing failed: {error}"
                     )))
                 })
-                .child(div().flex().flex_col().gap(px(2.)).children(
-                    tasks.iter().take(6).map(|task| {
-                        let board = project.id.clone();
-                        row(
-                            format!("project-task-{}", task.id).into(),
-                            task_tone(task),
-                            task.title.clone(),
-                            vec![spaced(&task.status)],
-                        )
-                        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                            cx.emit(ScreenEvent::OpenBoard(board.clone()))
-                        }))
-                    }),
-                )),
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .children(tasks.iter().take(6).map(|task| {
+                            let board = project.id.clone();
+                            row(
+                                format!("project-task-{}", task.id).into(),
+                                task_tone(task),
+                                task.title.clone(),
+                                vec![spaced(&task.status)],
+                            )
+                            .on_click(cx.listener(
+                                move |_, _: &ClickEvent, _, cx| {
+                                    cx.emit(ScreenEvent::OpenBoard(board.clone()))
+                                },
+                            ))
+                        })),
+                ),
         };
 
         let workstreams = project_workstreams(&self.workstreams, &project.id);
@@ -416,14 +427,16 @@ impl ProjectsScreen {
                         ws.title.clone(),
                         vec![spaced(&ws.status), relative_time(&ws.updated_at, now)],
                     )
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.go(
-                            show::ENGINEERING,
-                            Some(project_id.clone()),
-                            Some(ws_id.clone()),
-                            cx,
-                        )
-                    }))
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            this.go(
+                                show::ENGINEERING,
+                                Some(project_id.clone()),
+                                Some(ws_id.clone()),
+                                cx,
+                            )
+                        },
+                    ))
                 }),
             ))
         };

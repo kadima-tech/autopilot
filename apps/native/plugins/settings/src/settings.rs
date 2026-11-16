@@ -13,24 +13,25 @@
 //! remaining devices in one local pass, then one atomic command. Every
 //! approval, revocation and rotation lands in the audit list below.
 
-use autopilot_kit::OtherTabs;
-use autopilot_shared::layout::WorkspaceConfig;
-use autopilot_shared::stream::StreamMessage;
 use autopilot_kit::screen::{self, header, section_head, ScreenEvent};
-use autopilot_shared::api::{command_outcome, AccountView, ApiClient, ApiError, ApiResult, Harness, Runtime};
+use autopilot_kit::OtherTabs;
+use autopilot_shared::api::{
+    command_outcome, AccountView, ApiClient, ApiError, ApiResult, Harness, Runtime,
+};
 use autopilot_shared::broker::{
     broker_unavailable_banner, vault_seal_banner, BrokerAccountView, BrokerSettingsView,
 };
 use autopilot_shared::client_identity;
 use autopilot_shared::harness::{accounts_unreported, found_candidates, CONTROL_PLANE_OUTDATED};
+use autopilot_shared::harness_credentials::VaultRecipientKind;
 use autopilot_shared::harness_credentials::{
-    encrypt_harness_credential, prepare_vault_rotation, refresh_token_refusal, restore_vault_key,
-    seal_vault_key_for_recipient, wrap_vault_key_for_recovery, CredentialSpec, CredentialToRotate,
-    ComputerView, InstallableHarness, RotationRecipient, VaultDeviceView, VaultRecipient,
-    VaultSettingsView, VaultView, REFRESH_TOKEN_REFUSAL,
-    agent_limit_choices,
-    pasted_secret,
+    agent_limit_choices, encrypt_harness_credential, pasted_secret, prepare_vault_rotation,
+    refresh_token_refusal, restore_vault_key, seal_vault_key_for_recipient,
+    wrap_vault_key_for_recovery, ComputerView, CredentialSpec, CredentialToRotate,
+    InstallableHarness, RotationRecipient, VaultDeviceView, VaultRecipient, VaultSettingsView,
+    VaultView, REFRESH_TOKEN_REFUSAL,
 };
+use autopilot_shared::layout::WorkspaceConfig;
 use autopilot_shared::present::{
     audit_action_label, audit_actor, audit_subject, computer_detail, computer_roles_label,
     computer_state_label, computer_work_line, credential_created_line, credential_profiles,
@@ -39,13 +40,13 @@ use autopilot_shared::present::{
     replace_credential_hint, runtime_key_changed_notice, vault_summary, CredentialProfile,
     WRITE_ONLY_HINT,
 };
-use autopilot_shared::harness_credentials::VaultRecipientKind;
 use autopilot_shared::runtime_identity::RuntimeApprovalState;
+use autopilot_shared::stream::StreamMessage;
 use autopilot_shared::vault_store::{self, VaultState};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{
-    hint_text, mono, Banner, Button, Dialog, DotTone, EmptyNote, Field, Panel, Select, StatusDot, Tag,
-    TextInput,
+    hint_text, mono, Banner, Button, Dialog, DotTone, EmptyNote, Field, Panel, Select, StatusDot,
+    Tag, TextInput,
 };
 use gpui::{
     div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, EventEmitter, Focusable,
@@ -164,14 +165,14 @@ impl SettingsScreen {
         harnesses: Vec<Harness>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let credential_input = cx.new(|cx| TextInput::new("Paste the headless token or API key", cx).secret());
-        let recovery_input = cx.new(|cx| {
-            TextInput::new("VRK-XXXXXXXX-XXXXXXXX-…", cx).secret()
-        });
+        let credential_input =
+            cx.new(|cx| TextInput::new("Paste the headless token or API key", cx).secret());
+        let recovery_input = cx.new(|cx| TextInput::new("VRK-XXXXXXXX-XXXXXXXX-…", cx).secret());
         let broker_name_input = cx.new(|cx| TextInput::new("Personal", cx));
         let broker_account_input = cx.new(|cx| TextInput::new("The vendor account id", cx));
         let broker_plan_input = cx.new(|cx| TextInput::new("plus, pro, business…", cx));
-        let broker_token_input = cx.new(|cx| TextInput::new("Paste the refresh token", cx).secret());
+        let broker_token_input =
+            cx.new(|cx| TextInput::new("Paste the refresh token", cx).secret());
         let inputs = vec![
             cx.observe(&credential_input, |_, _, cx| cx.notify()),
             cx.observe(&recovery_input, |_, _, cx| cx.notify()),
@@ -340,7 +341,8 @@ impl SettingsScreen {
                             (Some(remote), Some(local)) => {
                                 // A device key that does not open the server's
                                 // recovery wrap is not this install's vault.
-                                match restore_vault_key(&remote.recovery_wrap, &local.recovery_key) {
+                                match restore_vault_key(&remote.recovery_wrap, &local.recovery_key)
+                                {
                                     Ok(key) => key != local.vault_key,
                                     Err(_) => true,
                                 }
@@ -402,9 +404,7 @@ impl SettingsScreen {
         let keys: Vec<VaultDeviceView> = computer
             .keys
             .iter()
-            .filter(|key| {
-                Some(key.approval_state) != Some(RuntimeApprovalState::Removed)
-            })
+            .filter(|key| Some(key.approval_state) != Some(RuntimeApprovalState::Removed))
             .cloned()
             .collect();
         if keys.is_empty() {
@@ -508,9 +508,8 @@ impl SettingsScreen {
             return;
         };
         if self.awaiting_restore {
-            self.rotate_error = Some(
-                "Restore the vault with your recovery key before rotating it.".to_owned(),
-            );
+            self.rotate_error =
+                Some("Restore the vault with your recovery key before rotating it.".to_owned());
             cx.notify();
             return;
         }
@@ -566,12 +565,9 @@ impl SettingsScreen {
                 if let Ok(broker) = client.broker_settings() {
                     if !broker.accounts.is_empty() {
                         if let Some(public_key) = broker.public_key.as_deref() {
-                            let envelope = seal_vault_key_for_recipient(
-                                &prepared.vault_key,
-                                public_key,
-                                None,
-                            )
-                            .map_err(ApiError::Local)?;
+                            let envelope =
+                                seal_vault_key_for_recipient(&prepared.vault_key, public_key, None)
+                                    .map_err(ApiError::Local)?;
                             client.seal_broker_vault_key(&envelope)?;
                             broker_sealed = true;
                         }
@@ -583,7 +579,14 @@ impl SettingsScreen {
                     recovery_key: state.recovery_key.clone(),
                 };
                 vault_store::persist_vault(store.as_ref(), &next).map_err(ApiError::Local)?;
-                Ok((vault, next, credentials.len(), targets.len(), broker_sealed, broker_credentials.len()))
+                Ok((
+                    vault,
+                    next,
+                    credentials.len(),
+                    targets.len(),
+                    broker_sealed,
+                    broker_credentials.len(),
+                ))
             },
             move |this, result, cx| {
                 this.rotate_busy = false;
@@ -611,12 +614,7 @@ impl SettingsScreen {
         cx.notify();
     }
 
-    fn decide(
-        &mut self,
-        runtime: Runtime,
-        action: Action,
-        cx: &mut Context<Self>,
-    ) {
+    fn decide(&mut self, runtime: Runtime, action: Action, cx: &mut Context<Self>) {
         if self.busy.is_some() {
             return;
         }
@@ -648,7 +646,12 @@ impl SettingsScreen {
                             // A newly approved runtime must receive the sealed
                             // vault key now; otherwise it stays credential-less
                             // until the next credential save or a reconnect.
-                            this.rewrap_after_approval(vec![approved_runtime], Vec::new(), name.clone(), cx);
+                            this.rewrap_after_approval(
+                                vec![approved_runtime],
+                                Vec::new(),
+                                name.clone(),
+                                cx,
+                            );
                         }
                         // The sidebar/status-bar runtime list and harness rows
                         // read the same approval state; ask the shell to reload.
@@ -715,7 +718,6 @@ impl SettingsScreen {
         );
     }
 
-
     /// Create the vault on first use and upload its recovery wrap and runtime
     /// copies. Refused when the control plane already has a vault this device
     /// does not hold: overwriting it would orphan every stored credential.
@@ -745,8 +747,9 @@ impl SettingsScreen {
             &self.client,
             cx,
             move |client| {
-                let recipients = seal_recipients(&runtimes, &client_devices, &state_for_request.vault_key)
-                    .map_err(ApiError::Local)?;
+                let recipients =
+                    seal_recipients(&runtimes, &client_devices, &state_for_request.vault_key)
+                        .map_err(ApiError::Local)?;
                 let recovery = wrap_vault_key_for_recovery(
                     &state_for_request.vault_key,
                     &state_for_request.recovery_key,
@@ -766,7 +769,10 @@ impl SettingsScreen {
                         "Credential vault created; wrapped for {wraps} approved device{}.",
                         if wraps == 1 { "" } else { "s" }
                     ));
-                    this.recovery_key_view = this.local_vault.as_ref().map(|state| state.recovery_key.clone());
+                    this.recovery_key_view = this
+                        .local_vault
+                        .as_ref()
+                        .map(|state| state.recovery_key.clone());
                     cx.emit(ScreenEvent::Refresh);
                 }
                 Err(error) => this.vault_error = Some(error.message()),
@@ -945,15 +951,23 @@ impl SettingsScreen {
             reconnect_id: account.map(|account| account.id.clone()),
         });
         self.broker_error = None;
-        let name = account.map(|account| account.display_name.clone()).unwrap_or_default();
-        let account_id = account.map(|account| account.account_id.clone()).unwrap_or_default();
+        let name = account
+            .map(|account| account.display_name.clone())
+            .unwrap_or_default();
+        let account_id = account
+            .map(|account| account.account_id.clone())
+            .unwrap_or_default();
         let plan = account
             .and_then(|account| account.plan_type.clone())
             .unwrap_or_default();
-        self.broker_name_input.update(cx, |input, cx| input.set_text(&name, cx));
-        self.broker_account_input.update(cx, |input, cx| input.set_text(&account_id, cx));
-        self.broker_plan_input.update(cx, |input, cx| input.set_text(&plan, cx));
-        self.broker_token_input.update(cx, |input, cx| input.clear(cx));
+        self.broker_name_input
+            .update(cx, |input, cx| input.set_text(&name, cx));
+        self.broker_account_input
+            .update(cx, |input, cx| input.set_text(&account_id, cx));
+        self.broker_plan_input
+            .update(cx, |input, cx| input.set_text(&plan, cx));
+        self.broker_token_input
+            .update(cx, |input, cx| input.clear(cx));
         window.focus(&self.broker_token_input.focus_handle(cx));
         cx.notify();
     }
@@ -964,7 +978,8 @@ impl SettingsScreen {
         }
         self.broker_form = None;
         self.broker_error = None;
-        self.broker_token_input.update(cx, |input, cx| input.clear(cx));
+        self.broker_token_input
+            .update(cx, |input, cx| input.clear(cx));
         cx.notify();
     }
 
@@ -1071,8 +1086,13 @@ impl SettingsScreen {
             &self.client,
             cx,
             move |client| {
-                let login = autopilot_shared::vendor_login::sign_in(&harness, &method).map_err(ApiError::Local)?;
-                let display_name = if typed_name.is_empty() { login.label(&vendor) } else { typed_name };
+                let login = autopilot_shared::vendor_login::sign_in(&harness, &method)
+                    .map_err(ApiError::Local)?;
+                let display_name = if typed_name.is_empty() {
+                    login.label(&vendor)
+                } else {
+                    typed_name
+                };
                 store_broker_credential(
                     &client,
                     &state,
@@ -1093,12 +1113,17 @@ impl SettingsScreen {
         cx.notify();
     }
 
-    fn broker_saved(&mut self, result: ApiResult<(BrokerAccountView, bool)>, cx: &mut Context<Self>) {
+    fn broker_saved(
+        &mut self,
+        result: ApiResult<(BrokerAccountView, bool)>,
+        cx: &mut Context<Self>,
+    ) {
         self.broker_busy = false;
         match result {
             Ok((account, sealed)) => {
                 self.broker_form = None;
-                self.broker_token_input.update(cx, |input, cx| input.clear(cx));
+                self.broker_token_input
+                    .update(cx, |input, cx| input.clear(cx));
                 self.note = Some(format!(
                     "{} connected{}. Every approved computer can now run it; runs that choose subscription usage are labelled {}.",
                     account.title(),
@@ -1157,8 +1182,7 @@ impl SettingsScreen {
                 this.broker_busy = false;
                 match result {
                     Ok(()) => {
-                        this.note =
-                            Some("Live billing test recorded for this harness.".to_owned());
+                        this.note = Some("Live billing test recorded for this harness.".to_owned());
                         this.refresh_settings(cx);
                     }
                     Err(error) => this.broker_error = Some(error.message()),
@@ -1207,7 +1231,9 @@ impl SettingsScreen {
                             Button::new("broker-seal-vault", "Seal vault key to broker")
                                 .primary()
                                 .pending(self.broker_busy)
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.seal_broker_vault_key(cx))),
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.seal_broker_vault_key(cx)
+                                })),
                         ),
                 );
             }
@@ -1253,16 +1279,27 @@ impl SettingsScreen {
                         .items_center()
                         .gap(px(8.))
                         .child(StatusDot::new(tone))
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(account.name.clone()))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(account.name.clone()),
+                        )
                         .child(Tag::new(account.harness_name.clone()))
                         .child(Tag::new(billing))
-                        .when_some(account.method_label.clone(), |el, label| el.child(Tag::new(label)))
+                        .when_some(account.method_label.clone(), |el, label| {
+                            el.child(Tag::new(label))
+                        })
                         .when_some(account.plan.clone(), |el, plan| el.child(Tag::new(plan)))
                         .child(div().flex_1())
                         .children(self.account_actions(account, cx)),
                 );
             if let Some(detail) = account.detail.clone() {
-                row = row.child(div().text_size(text::small()).text_color(color(base.dim)).child(detail));
+                row = row.child(
+                    div()
+                        .text_size(text::small())
+                        .text_color(color(base.dim))
+                        .child(detail),
+                );
             }
             panel = panel.child(row);
         }
@@ -1301,11 +1338,10 @@ impl SettingsScreen {
                         .child(candidate.detail),
                 )
                 .child(
-                    Button::new(SharedString::from(format!("account-set-up-{ix}")), "Set up").on_click(
-                        cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    Button::new(SharedString::from(format!("account-set-up-{ix}")), "Set up")
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             this.open_add_account_for(Some(harness_id.clone()), window, cx)
-                        }),
-                    ),
+                        })),
                 )
         });
         Some(
@@ -1327,11 +1363,21 @@ impl SettingsScreen {
     fn account_harnesses(&self) -> Vec<&Harness> {
         self.harnesses
             .iter()
-            .filter(|harness| harness.definition.as_ref().is_some_and(|definition| !definition.credentials.is_empty()))
+            .filter(|harness| {
+                harness
+                    .definition
+                    .as_ref()
+                    .is_some_and(|definition| !definition.credentials.is_empty())
+            })
             .collect()
     }
 
-    fn add_account_method(&self) -> Option<(Harness, autopilot_shared::harness::definition::CredentialMethod)> {
+    fn add_account_method(
+        &self,
+    ) -> Option<(
+        Harness,
+        autopilot_shared::harness::definition::CredentialMethod,
+    )> {
         let form = self.add_account.as_ref()?;
         let harness = self.harness_by_id(&form.harness_id)?.clone();
         let method = harness
@@ -1349,13 +1395,21 @@ impl SettingsScreen {
     }
 
     /// Open Add account on `harness_id` when it accepts accounts, else on the first harness that does.
-    fn open_add_account_for(&mut self, harness_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_add_account_for(
+        &mut self,
+        harness_id: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let offered = self.account_harnesses();
         let chosen = harness_id
             .and_then(|id| offered.iter().find(|harness| harness.id == id))
             .or_else(|| offered.first());
         let Some(harness) = chosen.map(|harness| (*harness).clone()) else {
-            self.broker_error = Some("No harness that accepts accounts is installed on an online computer yet.".to_owned());
+            self.broker_error = Some(
+                "No harness that accepts accounts is installed on an online computer yet."
+                    .to_owned(),
+            );
             cx.notify();
             return;
         };
@@ -1365,9 +1419,16 @@ impl SettingsScreen {
             .and_then(|definition| definition.credentials.first())
             .map(|method| method.id.clone())
             .unwrap_or_default();
-        self.add_account = Some(AddAccountForm { harness_id: harness.id.clone(), method_id });
+        self.add_account = Some(AddAccountForm {
+            harness_id: harness.id.clone(),
+            method_id,
+        });
         self.add_account_error = None;
-        for input in [&self.broker_name_input, &self.broker_account_input, &self.broker_token_input] {
+        for input in [
+            &self.broker_name_input,
+            &self.broker_account_input,
+            &self.broker_token_input,
+        ] {
             input.update(cx, |input, cx| input.clear(cx));
         }
         window.focus(&self.broker_name_input.focus_handle(cx));
@@ -1380,7 +1441,8 @@ impl SettingsScreen {
         }
         self.add_account = None;
         self.add_account_error = None;
-        self.broker_token_input.update(cx, |input, cx| input.clear(cx));
+        self.broker_token_input
+            .update(cx, |input, cx| input.clear(cx));
         cx.notify();
     }
 
@@ -1391,7 +1453,10 @@ impl SettingsScreen {
             .and_then(|definition| definition.credentials.first())
             .map(|method| method.id.clone())
             .unwrap_or_default();
-        self.add_account = Some(AddAccountForm { harness_id, method_id });
+        self.add_account = Some(AddAccountForm {
+            harness_id,
+            method_id,
+        });
         self.add_account_error = None;
         cx.notify();
     }
@@ -1416,8 +1481,10 @@ impl SettingsScreen {
         };
         let broker = method.storage == "broker";
         if self.awaiting_restore || (self.vault.is_some() && self.local_vault.is_none()) {
-            self.add_account_error =
-                Some("This device does not hold the vault key. Restore it with your recovery key first.".to_owned());
+            self.add_account_error = Some(
+                "This device does not hold the vault key. Restore it with your recovery key first."
+                    .to_owned(),
+            );
             cx.notify();
             return;
         }
@@ -1450,8 +1517,16 @@ impl SettingsScreen {
                 return;
             }
         }
-        let vendor = harness.definition.as_ref().map(|definition| definition.short_name().to_owned()).unwrap_or_default();
-        let taken: Vec<String> = harness.profiles.iter().map(|profile| profile.name.clone()).collect();
+        let vendor = harness
+            .definition
+            .as_ref()
+            .map(|definition| definition.short_name().to_owned())
+            .unwrap_or_default();
+        let taken: Vec<String> = harness
+            .profiles
+            .iter()
+            .map(|profile| profile.name.clone())
+            .collect();
         let runtimes = self.runtimes.clone();
         let client_devices = self.client_devices();
         self.add_account_busy = true;
@@ -1464,11 +1539,17 @@ impl SettingsScreen {
                 let mut typed_secret = typed_secret;
                 let outcome = (|| {
                     let login = if sign_in {
-                        Some(autopilot_shared::vendor_login::sign_in(&harness, &method).map_err(ApiError::Local)?)
+                        Some(
+                            autopilot_shared::vendor_login::sign_in(&harness, &method)
+                                .map_err(ApiError::Local)?,
+                        )
                     } else {
                         None
                     };
-                    let secret = login.as_ref().map(|login| login.secret.as_str()).unwrap_or(&typed_secret);
+                    let secret = login
+                        .as_ref()
+                        .map(|login| login.secret.as_str())
+                        .unwrap_or(&typed_secret);
                     let account_id = login
                         .as_ref()
                         .map(|login| login.account_id.clone())
@@ -1488,12 +1569,28 @@ impl SettingsScreen {
                     let stored = if broker {
                         let state = broker_state.as_ref().expect("checked before the request");
                         store_broker_credential(
-                            &client, state, &harness.id, None, &name, &account_id, plan.as_deref(), Some(&profile_id), secret,
+                            &client,
+                            state,
+                            &harness.id,
+                            None,
+                            &name,
+                            &account_id,
+                            plan.as_deref(),
+                            Some(&profile_id),
+                            secret,
                         )
                         .map(|_| ())
                     } else {
                         let kind = method.kind.clone().unwrap_or_default();
-                        store_vault_credential(&client, &runtimes, &client_devices, &profile_id, &kind, secret).map(|_| ())
+                        store_vault_credential(
+                            &client,
+                            &runtimes,
+                            &client_devices,
+                            &profile_id,
+                            &kind,
+                            secret,
+                        )
+                        .map(|_| ())
                     };
                     if let Err(error) = stored {
                         // A half-made account would be listed without a credential.
@@ -1511,8 +1608,10 @@ impl SettingsScreen {
                 match result {
                     Ok(name) => {
                         this.add_account = None;
-                        this.broker_token_input.update(cx, |input, cx| input.clear(cx));
-                        this.note = Some(format!("{name} added. Every approved computer can use it."));
+                        this.broker_token_input
+                            .update(cx, |input, cx| input.clear(cx));
+                        this.note =
+                            Some(format!("{name} added. Every approved computer can use it."));
                         this.refresh_settings(cx);
                         cx.emit(ScreenEvent::Refresh);
                     }
@@ -1526,18 +1625,26 @@ impl SettingsScreen {
 
     fn add_account_dialog(&self, form: &AddAccountForm, cx: &mut Context<Self>) -> AnyElement {
         let harnesses = self.account_harnesses();
-        let harness_ix = harnesses.iter().position(|harness| harness.id == form.harness_id).unwrap_or(0);
+        let harness_ix = harnesses
+            .iter()
+            .position(|harness| harness.id == form.harness_id)
+            .unwrap_or(0);
         let harness_ids: Vec<String> = harnesses.iter().map(|harness| harness.id.clone()).collect();
         let methods = harnesses
             .get(harness_ix)
             .and_then(|harness| harness.definition.as_ref())
             .map(|definition| definition.credentials.clone())
             .unwrap_or_default();
-        let method_ix = methods.iter().position(|method| method.id == form.method_id).unwrap_or(0);
+        let method_ix = methods
+            .iter()
+            .position(|method| method.id == form.method_id)
+            .unwrap_or(0);
         let method = methods.get(method_ix).cloned();
         let method_ids: Vec<String> = methods.iter().map(|method| method.id.clone()).collect();
         let busy = self.add_account_busy;
-        let broker = method.as_ref().is_some_and(|method| method.storage == "broker");
+        let broker = method
+            .as_ref()
+            .is_some_and(|method| method.storage == "broker");
         let vendor = harnesses
             .get(harness_ix)
             .and_then(|harness| harness.definition.as_ref())
@@ -1548,7 +1655,12 @@ impl SettingsScreen {
             .child(Field::new(
                 "Harness",
                 Select::new("add-account-harness")
-                    .options(harnesses.iter().map(|harness| harness.name.clone()).collect::<Vec<String>>())
+                    .options(
+                        harnesses
+                            .iter()
+                            .map(|harness| harness.name.clone())
+                            .collect::<Vec<String>>(),
+                    )
                     .selected(Some(harness_ix))
                     .disabled(busy)
                     .on_select(cx.listener(move |this, ix: &usize, _, cx| {
@@ -1568,7 +1680,11 @@ impl SettingsScreen {
                                     format!(
                                         "{} · {}",
                                         method.label,
-                                        if method.billing == "subscription" { "subscription" } else { "API credits" }
+                                        if method.billing == "subscription" {
+                                            "subscription"
+                                        } else {
+                                            "API credits"
+                                        }
                                     )
                                 })
                                 .collect::<Vec<String>>(),
@@ -1581,10 +1697,21 @@ impl SettingsScreen {
                             }
                         })),
                 )
-                .hint(method.as_ref().map(|method| method.description.clone()).unwrap_or_default()),
+                .hint(
+                    method
+                        .as_ref()
+                        .map(|method| method.description.clone())
+                        .unwrap_or_default(),
+                ),
             )
-            .child(Field::new("Name", self.broker_name_input.clone()).hint("Optional. Defaults to the account's email."));
-        if method.as_ref().is_some_and(|method| method.sign_in.is_some()) {
+            .child(
+                Field::new("Name", self.broker_name_input.clone())
+                    .hint("Optional. Defaults to the account's email."),
+            );
+        if method
+            .as_ref()
+            .is_some_and(|method| method.sign_in.is_some())
+        {
             dialog = dialog.child(
                 div().flex().items_center().gap(px(8.)).child(
                     Button::new("add-account-sign-in", format!("Sign in with {vendor}"))
@@ -1592,7 +1719,9 @@ impl SettingsScreen {
                         .pending(self.add_account_signing_in)
                         .pending_label("Waiting for the sign-in…")
                         .disabled(busy)
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.submit_add_account(true, cx))),
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.submit_add_account(true, cx)
+                        })),
                 ),
             );
             dialog = dialog.child(hint_text(
@@ -1602,12 +1731,26 @@ impl SettingsScreen {
         let paste_label = method
             .as_ref()
             .and_then(|method| method.field_label.clone())
-            .unwrap_or_else(|| if broker { "Refresh token".to_owned() } else { "Key or token".to_owned() });
-        dialog = dialog.child(Field::new(paste_label, self.broker_token_input.clone()).hint(
-            method.as_ref().and_then(|method| method.help.clone()).unwrap_or_else(|| "Or paste the value.".to_owned()),
-        ));
+            .unwrap_or_else(|| {
+                if broker {
+                    "Refresh token".to_owned()
+                } else {
+                    "Key or token".to_owned()
+                }
+            });
+        dialog = dialog.child(
+            Field::new(paste_label, self.broker_token_input.clone()).hint(
+                method
+                    .as_ref()
+                    .and_then(|method| method.help.clone())
+                    .unwrap_or_else(|| "Or paste the value.".to_owned()),
+            ),
+        );
         if broker {
-            dialog = dialog.child(Field::new("Vendor account id", self.broker_account_input.clone()));
+            dialog = dialog.child(Field::new(
+                "Vendor account id",
+                self.broker_account_input.clone(),
+            ));
         }
         if let Some(error) = self.add_account_error.clone() {
             dialog = dialog.child(Banner::error(error));
@@ -1618,8 +1761,12 @@ impl SettingsScreen {
         let add = Button::new("add-account-save", "Add with pasted value")
             .pending(busy && !self.add_account_signing_in)
             .disabled(busy)
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.submit_add_account(false, cx)));
-        dialog.footer(div().flex().gap(px(8.)).child(close).child(add)).into_any_element()
+            .on_click(
+                cx.listener(|this, _: &ClickEvent, _, cx| this.submit_add_account(false, cx)),
+            );
+        dialog
+            .footer(div().flex().gap(px(8.)).child(close).child(add))
+            .into_any_element()
     }
 
     /// Reconnect and revoke for a subscription; other accounts are managed by their credential.
@@ -1633,29 +1780,37 @@ impl SettingsScreen {
             .broker
             .as_ref()
             .and_then(|broker| broker.accounts.iter().find(|row| row.id == id).cloned());
-        let unproven = broker_account.as_ref().is_some_and(|row| !row.evidence_recorded() && row.status == "active");
+        let unproven = broker_account
+            .as_ref()
+            .is_some_and(|row| !row.evidence_recorded() && row.status == "active");
         if account.status == "needs_reconnect" {
             let harness_id = account.harness_id.clone();
             let broker_account = broker_account.clone();
             out.push(
-                Button::new(SharedString::from(format!("account-reconnect-{id}")), "Sign in again")
-                    .primary()
-                    .disabled(busy)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.open_broker_form(&harness_id, broker_account.as_ref(), window, cx)
-                    }))
-                    .into_any_element(),
+                Button::new(
+                    SharedString::from(format!("account-reconnect-{id}")),
+                    "Sign in again",
+                )
+                .primary()
+                .disabled(busy)
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.open_broker_form(&harness_id, broker_account.as_ref(), window, cx)
+                }))
+                .into_any_element(),
             );
         }
         if unproven {
             let evidence_id = id.clone();
             out.push(
-                Button::new(SharedString::from(format!("account-evidence-{id}")), "Record live billing test")
-                    .disabled(busy)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.record_broker_billing_evidence(evidence_id.clone(), cx)
-                    }))
-                    .into_any_element(),
+                Button::new(
+                    SharedString::from(format!("account-evidence-{id}")),
+                    "Record live billing test",
+                )
+                .disabled(busy)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.record_broker_billing_evidence(evidence_id.clone(), cx)
+                }))
+                .into_any_element(),
             );
         }
         if account.status != "revoked" {
@@ -1663,7 +1818,9 @@ impl SettingsScreen {
                 Button::new(SharedString::from(format!("account-revoke-{id}")), "Revoke")
                     .danger()
                     .disabled(busy)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.revoke_broker(id.clone(), cx)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.revoke_broker(id.clone(), cx)
+                    }))
                     .into_any_element(),
             );
         }
@@ -1720,7 +1877,11 @@ impl SettingsScreen {
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_broker_form(cx)));
         let save = Button::new(
             "broker-save",
-            if form.reconnect_id.is_some() { "Reconnect with token" } else { "Connect with token" },
+            if form.reconnect_id.is_some() {
+                "Reconnect with token"
+            } else {
+                "Connect with token"
+            },
         )
         .pending(saving)
         .pending_label("Saving…")
@@ -1746,7 +1907,8 @@ impl SettingsScreen {
         }
         self.credential_form = Some(profile);
         self.credential_error = None;
-        self.credential_input.update(cx, |input, cx| input.clear(cx));
+        self.credential_input
+            .update(cx, |input, cx| input.clear(cx));
         window.focus(&self.credential_input.focus_handle(cx));
         cx.notify();
     }
@@ -1754,19 +1916,27 @@ impl SettingsScreen {
     fn close_credential(&mut self, cx: &mut Context<Self>) {
         self.credential_form = None;
         self.credential_error = None;
-        self.credential_input.update(cx, |input, cx| input.clear(cx));
+        self.credential_input
+            .update(cx, |input, cx| input.clear(cx));
         cx.notify();
     }
 
     /// A harness's vendor-facing short name, from its served definition.
     fn vendor_name(&self, harness_id: &str) -> String {
         self.harness_by_id(harness_id)
-            .and_then(|harness| harness.definition.as_ref().map(|definition| definition.short_name().to_owned()))
+            .and_then(|harness| {
+                harness
+                    .definition
+                    .as_ref()
+                    .map(|definition| definition.short_name().to_owned())
+            })
             .unwrap_or_else(|| harness_id.to_owned())
     }
 
     fn harness_by_id(&self, harness_id: &str) -> Option<&Harness> {
-        self.harnesses.iter().find(|harness| harness.id == harness_id)
+        self.harnesses
+            .iter()
+            .find(|harness| harness.id == harness_id)
     }
 
     /// Run the vault method's declared sign-in, put the result in the field and
@@ -1789,12 +1959,15 @@ impl SettingsScreen {
         screen::fetch(
             &self.client,
             cx,
-            move |_client| autopilot_shared::vendor_login::sign_in(&harness, &method).map_err(ApiError::Local),
+            move |_client| {
+                autopilot_shared::vendor_login::sign_in(&harness, &method).map_err(ApiError::Local)
+            },
             move |this, result, cx| {
                 this.credential_signing_in = false;
                 match result {
                     Ok(login) => {
-                        this.credential_input.update(cx, |input, cx| input.set_text(&login.secret, cx));
+                        this.credential_input
+                            .update(cx, |input, cx| input.set_text(&login.secret, cx));
                         drop(login);
                         this.save_credential(cx);
                     }
@@ -1854,7 +2027,14 @@ impl SettingsScreen {
             cx,
             move |client| {
                 let mut plaintext = plaintext;
-                let outcome = store_vault_credential(&client, &runtimes, &client_devices, &profile_id, &kind, &plaintext);
+                let outcome = store_vault_credential(
+                    &client,
+                    &runtimes,
+                    &client_devices,
+                    &profile_id,
+                    &kind,
+                    &plaintext,
+                );
                 plaintext.zeroize();
                 outcome
             },
@@ -1866,7 +2046,8 @@ impl SettingsScreen {
                         this.vault = Some(vault);
                         this.awaiting_restore = false;
                         this.credential_form = None;
-                        this.credential_input.update(cx, |input, cx| input.clear(cx));
+                        this.credential_input
+                            .update(cx, |input, cx| input.clear(cx));
                         this.note = Some(format!(
                             "{} stored for {}; wrapped for {wraps} approved device{}.",
                             credential.env_var,
@@ -1940,28 +2121,41 @@ impl SettingsScreen {
         let id = device.id.clone();
         let is_runtime = device.kind != VaultRecipientKind::Device;
         let runtime = is_runtime
-            .then(|| self.runtimes.iter().find(|runtime| runtime.id == id).cloned())
+            .then(|| {
+                self.runtimes
+                    .iter()
+                    .find(|runtime| runtime.id == id)
+                    .cloned()
+            })
             .flatten();
         let mut actions: Vec<AnyElement> = Vec::new();
         if state == RuntimeApprovalState::Pending || state == RuntimeApprovalState::Removed {
             let device_for_approve = device.clone();
             actions.push(
-                Button::new(SharedString::from(format!("device-approve-{id}")), "Approve")
-                    .primary()
-                    .pending(busy)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if let Some(runtime) = device_for_approve
-                            .kind
-                            .ne(&VaultRecipientKind::Device)
-                            .then(|| this.runtimes.iter().find(|row| row.id == device_for_approve.id).cloned())
-                            .flatten()
-                        {
-                            this.decide(runtime, Action::Approve, cx);
-                        } else {
-                            this.decide_client_device(device_for_approve.clone(), true, cx);
-                        }
-                    }))
-                    .into_any_element(),
+                Button::new(
+                    SharedString::from(format!("device-approve-{id}")),
+                    "Approve",
+                )
+                .primary()
+                .pending(busy)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if let Some(runtime) = device_for_approve
+                        .kind
+                        .ne(&VaultRecipientKind::Device)
+                        .then(|| {
+                            this.runtimes
+                                .iter()
+                                .find(|row| row.id == device_for_approve.id)
+                                .cloned()
+                        })
+                        .flatten()
+                    {
+                        this.decide(runtime, Action::Approve, cx);
+                    } else {
+                        this.decide_client_device(device_for_approve.clone(), true, cx);
+                    }
+                }))
+                .into_any_element(),
             );
         }
         if state == RuntimeApprovalState::Pending {
@@ -1973,7 +2167,12 @@ impl SettingsScreen {
                         if let Some(runtime) = device_for_reject
                             .kind
                             .ne(&VaultRecipientKind::Device)
-                            .then(|| this.runtimes.iter().find(|row| row.id == device_for_reject.id).cloned())
+                            .then(|| {
+                                this.runtimes
+                                    .iter()
+                                    .find(|row| row.id == device_for_reject.id)
+                                    .cloned()
+                            })
                             .flatten()
                         {
                             this.decide(runtime, Action::Reject, cx);
@@ -2015,7 +2214,9 @@ impl SettingsScreen {
                     )
                     .child(Tag::new(device_kind_label(device)))
                     .child(Tag::new(device_approval_label(device)))
-                    .when(!device.online && is_runtime, |el| el.child(Tag::new("offline")))
+                    .when(!device.online && is_runtime, |el| {
+                        el.child(Tag::new("offline"))
+                    })
                     .child(div().flex_1())
                     .children(actions),
             )
@@ -2023,7 +2224,10 @@ impl SettingsScreen {
                 div()
                     .text_size(text::small())
                     .text_color(color(base.dim))
-                    .child(device_detail(device, autopilot_shared::present::now_seconds())),
+                    .child(device_detail(
+                        device,
+                        autopilot_shared::present::now_seconds(),
+                    )),
             )
             .child(
                 div()
@@ -2066,10 +2270,7 @@ impl SettingsScreen {
                         autopilot_shared::present::now_seconds(),
                     )),
             );
-        if let Some(notice) = runtime
-            .as_ref()
-            .and_then(runtime_key_changed_notice)
-        {
+        if let Some(notice) = runtime.as_ref().and_then(runtime_key_changed_notice) {
             card = card.child(Banner::warning(notice));
         }
         card.into_any_element()
@@ -2100,7 +2301,12 @@ impl SettingsScreen {
         let approved_runtimes: Vec<Runtime> = keys
             .iter()
             .filter(|key| key.kind != VaultRecipientKind::Device)
-            .filter_map(|key| self.runtimes.iter().find(|runtime| runtime.id == key.id).cloned())
+            .filter_map(|key| {
+                self.runtimes
+                    .iter()
+                    .find(|runtime| runtime.id == key.id)
+                    .cloned()
+            })
             .collect();
         let approved_devices: Vec<String> = keys
             .iter()
@@ -2135,7 +2341,12 @@ impl SettingsScreen {
                         this.refresh(cx);
                         this.refresh_settings(cx);
                         if approve {
-                            this.rewrap_after_approval(approved_runtimes, approved_devices, name.clone(), cx);
+                            this.rewrap_after_approval(
+                                approved_runtimes,
+                                approved_devices,
+                                name.clone(),
+                                cx,
+                            );
                         }
                         cx.emit(ScreenEvent::Refresh);
                     }
@@ -2160,7 +2371,9 @@ impl SettingsScreen {
             |this, result, cx| {
                 match result {
                     Ok(()) => this.refresh(cx),
-                    Err(error) => this.error = Some(error.panel_message("The limit could not be saved")),
+                    Err(error) => {
+                        this.error = Some(error.panel_message("The limit could not be saved"))
+                    }
                 }
                 cx.notify();
             },
@@ -2240,45 +2453,57 @@ impl SettingsScreen {
             RuntimeApprovalState::Pending => {
                 let approve = computer.clone();
                 actions.push(
-                    Button::new(SharedString::from(format!("computer-approve-{id}")), "Approve")
-                        .primary()
-                        .pending(busy)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.decide_computer(approve.clone(), true, cx)
-                        }))
-                        .into_any_element(),
+                    Button::new(
+                        SharedString::from(format!("computer-approve-{id}")),
+                        "Approve",
+                    )
+                    .primary()
+                    .pending(busy)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.decide_computer(approve.clone(), true, cx)
+                    }))
+                    .into_any_element(),
                 );
                 let reject = computer.clone();
                 actions.push(
-                    Button::new(SharedString::from(format!("computer-reject-{id}")), "Reject")
-                        .pending(busy)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.decide_computer(reject.clone(), false, cx)
-                        }))
-                        .into_any_element(),
+                    Button::new(
+                        SharedString::from(format!("computer-reject-{id}")),
+                        "Reject",
+                    )
+                    .pending(busy)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.decide_computer(reject.clone(), false, cx)
+                    }))
+                    .into_any_element(),
                 );
             }
             RuntimeApprovalState::Approved => {
                 let remove = computer.clone();
                 actions.push(
-                    Button::new(SharedString::from(format!("computer-remove-{id}")), "Remove")
-                        .danger()
-                        .pending(busy)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.open_revoke_computer(&remove, cx)
-                        }))
-                        .into_any_element(),
+                    Button::new(
+                        SharedString::from(format!("computer-remove-{id}")),
+                        "Remove",
+                    )
+                    .danger()
+                    .pending(busy)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.open_revoke_computer(&remove, cx)
+                    }))
+                    .into_any_element(),
                 );
             }
             RuntimeApprovalState::Rejected | RuntimeApprovalState::Removed => {
                 let approve = computer.clone();
                 actions.push(
-                    Button::new(SharedString::from(format!("computer-reapprove-{id}")), "Approve")
-                        .pending(busy)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.decide_computer(approve.clone(), true, cx)
-                        }))
-                        .into_any_element(),
+                    Button::new(
+                        SharedString::from(format!("computer-reapprove-{id}")),
+                        "Approve",
+                    )
+                    .pending(busy)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.decide_computer(approve.clone(), true, cx)
+                    }))
+                    .into_any_element(),
                 );
             }
         }
@@ -2309,7 +2534,9 @@ impl SettingsScreen {
                     )
                     .child(Tag::new(computer_roles_label(computer)))
                     .when(this_computer, |el| el.child(Tag::new("This computer")))
-                    .when_some(computer_state_label(computer), |el, label| el.child(Tag::new(label)))
+                    .when_some(computer_state_label(computer), |el, label| {
+                        el.child(Tag::new(label))
+                    })
                     .child(div().flex_1())
                     .children(actions)
                     .child(details),
@@ -2327,7 +2554,8 @@ impl SettingsScreen {
                     .child(computer_detail(computer, now)),
             );
         if let Some(worker) = self.computer_worker(computer) {
-            let (labels, values, selected) = agent_limit_choices(worker.max_concurrent_setting, worker.max_concurrent);
+            let (labels, values, selected) =
+                agent_limit_choices(worker.max_concurrent_setting, worker.max_concurrent);
             let runtime_id = worker.id.clone();
             card = card.child(
                 div()
@@ -2361,7 +2589,10 @@ impl SettingsScreen {
                     ),
             );
         }
-        if !computer.installable.is_empty() && state == RuntimeApprovalState::Approved && computer.online {
+        if !computer.installable.is_empty()
+            && state == RuntimeApprovalState::Approved
+            && computer.online
+        {
             let installing = self.installing.clone();
             card = card.child(
                 div()
@@ -2379,14 +2610,17 @@ impl SettingsScreen {
                         let key = format!("{}:{}", harness.runtime_id, harness.harness_id);
                         let busy = installing.as_deref() == Some(key.as_str());
                         let target = harness.clone();
-                        Button::new(SharedString::from(format!("computer-install-{key}")), format!("Install {}", harness.name))
-                            .pending(busy)
-                            .pending_label("Installing…")
-                            .disabled(installing.is_some() && !busy)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.install_harness(target.clone(), cx)
-                            }))
-                            .into_any_element()
+                        Button::new(
+                            SharedString::from(format!("computer-install-{key}")),
+                            format!("Install {}", harness.name),
+                        )
+                        .pending(busy)
+                        .pending_label("Installing…")
+                        .disabled(installing.is_some() && !busy)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.install_harness(target.clone(), cx)
+                        }))
+                        .into_any_element()
                     })),
             );
         }
@@ -2464,9 +2698,7 @@ impl SettingsScreen {
         if local {
             actions.push(
                 Button::new("vault-show-recovery", "Show recovery key")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.show_recovery_key(cx)
-                    }))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show_recovery_key(cx)))
                     .into_any_element(),
             );
         }
@@ -2529,9 +2761,9 @@ impl SettingsScreen {
                     .action(
                         Button::new("vault-rotate-after-revoke", "Rotate vault key")
                             .primary()
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.open_rotate(cx)
-                            })),
+                            .on_click(
+                                cx.listener(|this, _: &ClickEvent, _, cx| this.open_rotate(cx)),
+                            ),
                     )
                     .into_any_element(),
             );
@@ -2553,10 +2785,7 @@ impl SettingsScreen {
         let approved = settings
             .devices
             .iter()
-            .filter(|device| {
-                Some(device.approval_state)
-                    == Some(RuntimeApprovalState::Approved)
-            })
+            .filter(|device| Some(device.approval_state) == Some(RuntimeApprovalState::Approved))
             .count();
         let wrapped = settings
             .devices
@@ -2631,15 +2860,20 @@ impl SettingsScreen {
                         .when_some(replace, |el, profile| {
                             el.child(
                                 Button::new(
-                                    SharedString::from(format!("credential-replace-{}", credential.id)),
+                                    SharedString::from(format!(
+                                        "credential-replace-{}",
+                                        credential.id
+                                    )),
                                     "Replace value",
                                 )
                                 .primary()
                                 .pending(busy)
                                 .disabled(self.awaiting_restore)
-                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                    this.open_credential(profile.clone(), window, cx);
-                                })),
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, window, cx| {
+                                        this.open_credential(profile.clone(), window, cx);
+                                    },
+                                )),
                             )
                         }),
                 )
@@ -2724,7 +2958,11 @@ impl SettingsScreen {
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_credential(cx)));
         let save = Button::new(
             "credential-save",
-            if attached { "Replace credential" } else { "Store credential" },
+            if attached {
+                "Replace credential"
+            } else {
+                "Store credential"
+            },
         )
         .primary()
         .pending(saving)
@@ -2782,8 +3020,7 @@ impl SettingsScreen {
                     .iter()
                     .filter(|device| {
                         device.wrapped
-                            && Some(device.approval_state)
-                                == Some(RuntimeApprovalState::Approved)
+                            && Some(device.approval_state) == Some(RuntimeApprovalState::Approved)
                     })
                     .count()
             })
@@ -2967,14 +3204,21 @@ fn store_vault_credential(
     profile_id: &str,
     kind: &str,
     plaintext: &str,
-) -> ApiResult<(VaultView, autopilot_shared::harness_credentials::HarnessCredentialSummary, VaultState, usize)> {
+) -> ApiResult<(
+    VaultView,
+    autopilot_shared::harness_credentials::HarnessCredentialSummary,
+    VaultState,
+    usize,
+)> {
     let store = vault_store::default_store();
     let state = vault_store::ensure_vault(store.as_ref()).map_err(ApiError::Local)?;
-    let recipients = seal_recipients(runtimes, client_devices, &state.vault_key).map_err(ApiError::Local)?;
-    let recovery =
-        wrap_vault_key_for_recovery(&state.vault_key, &state.recovery_key, None, None).map_err(ApiError::Local)?;
+    let recipients =
+        seal_recipients(runtimes, client_devices, &state.vault_key).map_err(ApiError::Local)?;
+    let recovery = wrap_vault_key_for_recovery(&state.vault_key, &state.recovery_key, None, None)
+        .map_err(ApiError::Local)?;
     let vault = client.save_vault(&recovery, &recipients)?;
-    let ciphertext = encrypt_harness_credential(&state.vault_key, plaintext, None).map_err(ApiError::Local)?;
+    let ciphertext =
+        encrypt_harness_credential(&state.vault_key, plaintext, None).map_err(ApiError::Local)?;
     let credential = client.save_harness_credential(profile_id, kind, &ciphertext)?;
     Ok((vault, credential, state, recipients.len()))
 }
@@ -3005,11 +3249,18 @@ fn store_broker_credential(
     profile_id: Option<&str>,
     refresh_token: &str,
 ) -> ApiResult<(BrokerAccountView, bool)> {
-    let ciphertext =
-        encrypt_harness_credential(&state.vault_key, refresh_token, None).map_err(ApiError::Local)?;
+    let ciphertext = encrypt_harness_credential(&state.vault_key, refresh_token, None)
+        .map_err(ApiError::Local)?;
     let account = match reconnect_id {
         Some(id) => client.reconnect_broker_account(id, &ciphertext, plan)?,
-        None => client.save_broker_account(harness_id, display_name, account_id, plan, profile_id, &ciphertext)?,
+        None => client.save_broker_account(
+            harness_id,
+            display_name,
+            account_id,
+            plan,
+            profile_id,
+            &ciphertext,
+        )?,
     };
     // A subscription account is only useful if the broker can open the vault
     // key. Seal it now if the app has not yet.
@@ -3017,8 +3268,8 @@ fn store_broker_credential(
     if let Ok(broker) = client.broker_settings() {
         if !broker.vault_key_sealed {
             if let Some(public_key) = broker.public_key.as_deref() {
-                let envelope =
-                    seal_vault_key_for_recipient(&state.vault_key, public_key, None).map_err(ApiError::Local)?;
+                let envelope = seal_vault_key_for_recipient(&state.vault_key, public_key, None)
+                    .map_err(ApiError::Local)?;
                 client.seal_broker_vault_key(&envelope)?;
                 sealed = true;
             }
@@ -3073,7 +3324,10 @@ fn recipient_targets(
     }) {
         let (Some(public_key), Some(fingerprint)) = (
             device.public_key.as_deref().filter(|key| !key.is_empty()),
-            device.fingerprint.as_deref().filter(|value| !value.is_empty()),
+            device
+                .fingerprint
+                .as_deref()
+                .filter(|value| !value.is_empty()),
         ) else {
             continue;
         };
@@ -3087,7 +3341,10 @@ fn recipient_targets(
     Ok(targets)
 }
 
-fn seal_targets(vault_key: &str, targets: &[RotationRecipient]) -> Result<Vec<VaultRecipient>, String> {
+fn seal_targets(
+    vault_key: &str,
+    targets: &[RotationRecipient],
+) -> Result<Vec<VaultRecipient>, String> {
     let mut recipients = Vec::with_capacity(targets.len());
     for target in targets {
         let envelope = seal_vault_key_for_recipient(vault_key, &target.public_key, None)?;
@@ -3145,7 +3402,13 @@ impl Action {
     }
 }
 
-type RuntimeSignature = (String, String, Option<String>, Option<String>, Option<String>);
+type RuntimeSignature = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
 type HarnessSignature = (String, Vec<(String, String, Vec<String>)>);
 
 fn signature(runtimes: &[Runtime]) -> Vec<RuntimeSignature> {
@@ -3249,11 +3512,23 @@ pub fn attention_items(
     awaiting_restore: bool,
 ) -> Vec<(SettingsSection, String)> {
     let mut out = Vec::new();
-    for computer in computers.iter().filter(|computer| computer.approval_state == RuntimeApprovalState::Pending) {
-        out.push((SettingsSection::Computers, format!("{} is waiting for approval.", computer.name)));
+    for computer in computers
+        .iter()
+        .filter(|computer| computer.approval_state == RuntimeApprovalState::Pending)
+    {
+        out.push((
+            SettingsSection::Computers,
+            format!("{} is waiting for approval.", computer.name),
+        ));
     }
-    for account in accounts.iter().filter(|account| account.status == "needs_reconnect") {
-        out.push((SettingsSection::Accounts, format!("{} needs you to sign in again.", account.name)));
+    for account in accounts
+        .iter()
+        .filter(|account| account.status == "needs_reconnect")
+    {
+        out.push((
+            SettingsSection::Accounts,
+            format!("{} needs you to sign in again.", account.name),
+        ));
     }
     if awaiting_restore {
         out.push((
@@ -3301,18 +3576,28 @@ impl SettingsScreen {
     }
 
     /// The defaults editor, created when the section is first opened.
-    fn defaults_editor(&mut self, cx: &mut Context<Self>) -> Entity<autopilot_kit::harness_editor::HarnessEditor> {
+    fn defaults_editor(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Entity<autopilot_kit::harness_editor::HarnessEditor> {
         if let Some(editor) = &self.defaults_editor {
             return editor.clone();
         }
         let (client, harnesses) = (self.client.clone(), self.harnesses.clone());
-        let editor = cx.new(|_| autopilot_kit::harness_editor::HarnessEditor::for_defaults(client, harnesses));
-        self._defaults_events = Some(cx.subscribe(&editor, |_, _, event: &ScreenEvent, cx| cx.emit(event.clone())));
+        let editor = cx
+            .new(|_| autopilot_kit::harness_editor::HarnessEditor::for_defaults(client, harnesses));
+        self._defaults_events = Some(cx.subscribe(&editor, |_, _, event: &ScreenEvent, cx| {
+            cx.emit(event.clone())
+        }));
         self.defaults_editor = Some(editor.clone());
         editor
     }
 
-    fn sidebar(&self, attention: &[(SettingsSection, String)], cx: &mut Context<Self>) -> AnyElement {
+    fn sidebar(
+        &self,
+        attention: &[(SettingsSection, String)],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let base = theme().base;
         let on_own_section = self.others.selected().is_none();
         let row = |label: SharedString, selected: bool, count: usize| {
@@ -3343,9 +3628,14 @@ impl SettingsScreen {
             .border_color(color(base.line_soft))
             .children(self.sections.clone().into_iter().map(|section| {
                 let selected = self.section == section && on_own_section;
-                let count = attention.iter().filter(|(target, _)| *target == section).count();
+                let count = attention
+                    .iter()
+                    .filter(|(target, _)| *target == section)
+                    .count();
                 row(section.label().into(), selected, count)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.show_section(section, cx)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.show_section(section, cx)
+                    }))
                     .into_any_element()
             }))
             .children(self.others.titles().enumerate().map(|(ix, title)| {
@@ -3359,7 +3649,11 @@ impl SettingsScreen {
             .into_any_element()
     }
 
-    fn attention_panel(&self, items: &[(SettingsSection, String)], cx: &mut Context<Self>) -> AnyElement {
+    fn attention_panel(
+        &self,
+        items: &[(SettingsSection, String)],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let mut panel = Panel::new()
             .surface(autopilot_ui::Surface::Raised)
             .p(px(14.))
@@ -3375,8 +3669,13 @@ impl SettingsScreen {
                     .child(StatusDot::new(DotTone::Warning))
                     .child(div().flex_1().child(text.clone()))
                     .child(
-                        Button::new(SharedString::from(format!("attention-{ix}")), format!("Open {}", target.label()))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.show_section(target, cx))),
+                        Button::new(
+                            SharedString::from(format!("attention-{ix}")),
+                            format!("Open {}", target.label()),
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| this.show_section(target, cx),
+                        )),
                     ),
             );
         }
@@ -3393,12 +3692,12 @@ impl Render for SettingsScreen {
             .map(|settings| settings.computers.clone())
             .unwrap_or_default();
         let attention = attention_items(&computers, &self.accounts, self.awaiting_restore);
-        let refresh = Button::new("settings-refresh", "Refresh").on_click(
-            cx.listener(|this, _: &ClickEvent, _, cx| {
+        let refresh = Button::new("settings-refresh", "Refresh").on_click(cx.listener(
+            |this, _: &ClickEvent, _, cx| {
                 this.refresh(cx);
                 this.refresh_settings(cx);
-            }),
-        );
+            },
+        ));
         let section = self.section;
         let other = self.others.element();
         let own = other.is_none();
@@ -3451,7 +3750,11 @@ impl Render for SettingsScreen {
                         // A contributed section reads its own data; Refresh,
                         // the vault's errors and the attention list are this
                         // screen's and stay with its own sections.
-                        if own { vec![refresh.into_any_element()] } else { Vec::new() },
+                        if own {
+                            vec![refresh.into_any_element()]
+                        } else {
+                            Vec::new()
+                        },
                         None,
                     ))
                     .child(
@@ -3465,13 +3768,24 @@ impl Render for SettingsScreen {
                             .gap(px(18.))
                             .px(px(20.))
                             .py(px(16.))
-                            .when_some(self.error.clone().filter(|_| own), |el, error| el.child(Banner::error(error)))
-                            .when_some(self.vault_error.clone().filter(|_| own), |el, error| el.child(Banner::error(error)))
-                            .when_some(self.settings_error.clone().filter(|_| own), |el, error| el.child(Banner::error(error)))
-                            .when_some(self.note.clone().filter(|_| own && section != SettingsSection::Security), |el, note| {
-                                el.child(Banner::neutral(note))
+                            .when_some(self.error.clone().filter(|_| own), |el, error| {
+                                el.child(Banner::error(error))
                             })
-                            .when(own && !attention.is_empty(), |el| el.child(self.attention_panel(&attention, cx)))
+                            .when_some(self.vault_error.clone().filter(|_| own), |el, error| {
+                                el.child(Banner::error(error))
+                            })
+                            .when_some(self.settings_error.clone().filter(|_| own), |el, error| {
+                                el.child(Banner::error(error))
+                            })
+                            .when_some(
+                                self.note
+                                    .clone()
+                                    .filter(|_| own && section != SettingsSection::Security),
+                                |el, note| el.child(Banner::neutral(note)),
+                            )
+                            .when(own && !attention.is_empty(), |el| {
+                                el.child(self.attention_panel(&attention, cx))
+                            })
                             .child(content),
                     ),
             )
@@ -3483,7 +3797,9 @@ impl Render for SettingsScreen {
 mod tests {
     use super::*;
     use autopilot_shared::api::HarnessProfile;
-    use autopilot_shared::harness_credentials::{decrypt_harness_credential, HarnessCredentialSummary};
+    use autopilot_shared::harness_credentials::{
+        decrypt_harness_credential, HarnessCredentialSummary,
+    };
 
     fn runtime(state: &str) -> Runtime {
         serde_json::from_value(serde_json::json!({
@@ -3503,9 +3819,15 @@ mod tests {
     #[test]
     fn actions_match_the_state() {
         assert!(runtime("pending").is_pending());
-        assert_eq!(runtime("rejected").approval(), RuntimeApprovalState::Rejected);
+        assert_eq!(
+            runtime("rejected").approval(),
+            RuntimeApprovalState::Rejected
+        );
         assert_eq!(runtime("removed").approval(), RuntimeApprovalState::Removed);
-        assert_eq!(runtime("approved").approval(), RuntimeApprovalState::Approved);
+        assert_eq!(
+            runtime("approved").approval(),
+            RuntimeApprovalState::Approved
+        );
         assert_eq!(runtime("pending").name_or_id(), "MacBook");
     }
 
@@ -3536,11 +3858,13 @@ mod tests {
             ..Default::default()
         };
         let before = harness_signature(std::slice::from_ref(&harness));
-        harness.profiles[0].credentials.push(HarnessCredentialSummary {
-            kind: "claude_code_oauth_token".into(),
-            env_var: "CLAUDE_CODE_OAUTH_TOKEN".into(),
-            created_at: "2026-01-01T00:00:00.000Z".into(),
-        });
+        harness.profiles[0]
+            .credentials
+            .push(HarnessCredentialSummary {
+                kind: "claude_code_oauth_token".into(),
+                env_var: "CLAUDE_CODE_OAUTH_TOKEN".into(),
+                created_at: "2026-01-01T00:00:00.000Z".into(),
+            });
         assert_ne!(before, harness_signature(std::slice::from_ref(&harness)));
     }
 
@@ -3610,12 +3934,27 @@ mod tests {
             "id": "machine:m", "name": "Mac Studio", "online": true, "approvalState": "pending"
         }))
         .unwrap();
-        let account = AccountView { name: "Codex · me".into(), status: "needs_reconnect".into(), ..Default::default() };
-        let fine = AccountView { name: "Claude".into(), status: "ready".into(), ..Default::default() };
+        let account = AccountView {
+            name: "Codex · me".into(),
+            status: "needs_reconnect".into(),
+            ..Default::default()
+        };
+        let fine = AccountView {
+            name: "Claude".into(),
+            status: "ready".into(),
+            ..Default::default()
+        };
         let items = attention_items(&[computer], &[account, fine], true);
         assert_eq!(
-            items.iter().map(|(section, _)| *section).collect::<Vec<_>>(),
-            vec![SettingsSection::Computers, SettingsSection::Accounts, SettingsSection::Security]
+            items
+                .iter()
+                .map(|(section, _)| *section)
+                .collect::<Vec<_>>(),
+            vec![
+                SettingsSection::Computers,
+                SettingsSection::Accounts,
+                SettingsSection::Security
+            ]
         );
         assert_eq!(items[0].1, "Mac Studio is waiting for approval.");
         assert!(attention_items(&[], &[], false).is_empty());
@@ -3623,7 +3962,10 @@ mod tests {
 
     #[test]
     fn a_new_account_gets_a_name_no_account_of_its_harness_uses() {
-        assert_eq!(unique_account_name("Codex · me@x.io", &[]), "Codex · me@x.io");
+        assert_eq!(
+            unique_account_name("Codex · me@x.io", &[]),
+            "Codex · me@x.io"
+        );
         assert_eq!(unique_account_name("Work", &["Work"]), "Work 2");
         assert_eq!(unique_account_name("Work", &["Work", "Work 2"]), "Work 3");
     }
@@ -3640,17 +3982,17 @@ mod tests {
             &[device.id.clone()],
         )
         .unwrap();
-        let ids: Vec<&str> = recipients.iter().map(|recipient| recipient.id.as_str()).collect();
+        let ids: Vec<&str> = recipients
+            .iter()
+            .map(|recipient| recipient.id.as_str())
+            .collect();
         assert_eq!(ids, vec!["rt_1", "cdev_1"]);
     }
 
     #[test]
     fn a_refresh_login_never_reaches_encryption() {
         let mut value = r#"{"claudeAiOauth":{"refreshToken":"x"}}"#.to_owned();
-        assert_eq!(
-            refresh_token_refusal(&value),
-            Some(REFRESH_TOKEN_REFUSAL)
-        );
+        assert_eq!(refresh_token_refusal(&value), Some(REFRESH_TOKEN_REFUSAL));
         value.zeroize();
         assert!(value.is_empty());
     }
@@ -3660,7 +4002,8 @@ mod tests {
         // The screen's crypto is the shared implementation; this guards against
         // accidentally wiring the wrong AAD or envelope shape into the UI.
         let vault_key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
-        let ciphertext = encrypt_harness_credential(vault_key, "sk-ant-oat01-ui-test", None).unwrap();
+        let ciphertext =
+            encrypt_harness_credential(vault_key, "sk-ant-oat01-ui-test", None).unwrap();
         assert_eq!(
             decrypt_harness_credential(vault_key, &ciphertext).unwrap(),
             "sk-ant-oat01-ui-test"

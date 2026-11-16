@@ -28,7 +28,8 @@ pub trait Contract: DeserializeOwned {
 /// Validate and normalise `value`, then read it as `T`.
 pub fn parse<T: Contract>(value: &Value) -> Result<T, ContractError> {
     let normalized = T::schema().parse(value)?;
-    serde_json::from_value(normalized).map_err(|err| ContractError::single(IssueCode::Custom, Vec::new(), err.to_string()))
+    serde_json::from_value(normalized)
+        .map_err(|err| ContractError::single(IssueCode::Custom, Vec::new(), err.to_string()))
 }
 
 /// Like [`parse`], for a value that may be absent (a missing payload is `{}`, as in zod's `payload ?? {}`).
@@ -111,7 +112,12 @@ pub struct Issue {
 
 impl Issue {
     pub fn custom(path: Vec<PathSegment>, message: impl Into<String>) -> Self {
-        Issue { code: IssueCode::Custom, path, message: message.into(), fatal: false }
+        Issue {
+            code: IssueCode::Custom,
+            path,
+            message: message.into(),
+            fatal: false,
+        }
     }
 }
 
@@ -124,12 +130,22 @@ pub struct ContractError {
 
 impl ContractError {
     pub fn single(code: IssueCode, path: Vec<PathSegment>, message: impl Into<String>) -> Self {
-        ContractError { issues: vec![Issue { code, path, message: message.into(), fatal: true }] }
+        ContractError {
+            issues: vec![Issue {
+                code,
+                path,
+                message: message.into(),
+                fatal: true,
+            }],
+        }
     }
 
     /// The first issue's message, which is what a 400 response carries.
     pub fn message(&self) -> &str {
-        self.issues.first().map(|issue| issue.message.as_str()).unwrap_or("invalid input")
+        self.issues
+            .first()
+            .map(|issue| issue.message.as_str())
+            .unwrap_or("invalid input")
     }
 }
 
@@ -162,7 +178,11 @@ pub enum StringCheck {
     Lowercase,
     Min(Bound<usize>),
     Max(Bound<usize>),
-    Regex { regex: Regex, display: String, message: Option<String> },
+    Regex {
+        regex: Regex,
+        display: String,
+        message: Option<String>,
+    },
     StartsWith(String),
 }
 
@@ -182,7 +202,10 @@ pub struct Field {
 
 impl Field {
     pub fn new(name: impl Into<String>, schema: Schema) -> Self {
-        Field { name: name.into(), schema }
+        Field {
+            name: name.into(),
+            schema,
+        }
     }
 
     pub fn name(&self) -> &str {
@@ -194,20 +217,33 @@ impl Field {
 #[derive(Clone)]
 pub enum Schema {
     String(Vec<StringCheck>),
-    Number { int: bool, checks: Vec<NumberCheck> },
+    Number {
+        int: bool,
+        checks: Vec<NumberCheck>,
+    },
     Boolean,
     Unknown,
     Literal(Value),
     Enum(Vec<String>),
-    Array { item: Box<Schema>, min: Option<Bound<usize>>, max: Option<Bound<usize>> },
-    Record { key: Option<Box<Schema>>, value: Box<Schema> },
+    Array {
+        item: Box<Schema>,
+        min: Option<Bound<usize>>,
+        max: Option<Bound<usize>>,
+    },
+    Record {
+        key: Option<Box<Schema>>,
+        value: Box<Schema>,
+    },
     Object(Vec<Field>),
     /// `z.looseObject`: unknown keys are kept, after the declared ones.
     LooseObject(Vec<Field>),
     Optional(Box<Schema>),
     Nullable(Box<Schema>),
     Default(Box<Schema>, Value),
-    DiscriminatedUnion { key: String, variants: Vec<(String, &'static Schema)> },
+    DiscriminatedUnion {
+        key: String,
+        variants: Vec<(String, &'static Schema)>,
+    },
     Union(Vec<Schema>),
     Refine(Box<Schema>, Refinement),
     /// `z.coerce.number()`: `Number(input)` before the number checks.
@@ -239,7 +275,11 @@ impl fmt::Debug for Schema {
             Schema::Nullable(inner) => write!(f, "nullable({inner:?})"),
             Schema::Default(inner, value) => write!(f, "default({inner:?}, {value})"),
             Schema::DiscriminatedUnion { key, variants } => {
-                write!(f, "discriminatedUnion({key}, {:?})", variants.iter().map(|(tag, _)| tag).collect::<Vec<_>>())
+                write!(
+                    f,
+                    "discriminatedUnion({key}, {:?})",
+                    variants.iter().map(|(tag, _)| tag).collect::<Vec<_>>()
+                )
             }
             Schema::Union(members) => write!(f, "union({members:?})"),
             Schema::Refine(inner, _) => write!(f, "refine({inner:?})"),
@@ -260,11 +300,17 @@ impl Schema {
     }
 
     pub fn number() -> Self {
-        Schema::Number { int: false, checks: Vec::new() }
+        Schema::Number {
+            int: false,
+            checks: Vec::new(),
+        }
     }
 
     pub fn int() -> Self {
-        Schema::Number { int: true, checks: Vec::new() }
+        Schema::Number {
+            int: true,
+            checks: Vec::new(),
+        }
     }
 
     pub fn boolean() -> Self {
@@ -280,20 +326,35 @@ impl Schema {
     }
 
     pub fn enumeration<S: AsRef<str>>(values: &[S]) -> Self {
-        Schema::Enum(values.iter().map(|value| value.as_ref().to_string()).collect())
+        Schema::Enum(
+            values
+                .iter()
+                .map(|value| value.as_ref().to_string())
+                .collect(),
+        )
     }
 
     pub fn array(item: Schema) -> Self {
-        Schema::Array { item: Box::new(item), min: None, max: None }
+        Schema::Array {
+            item: Box::new(item),
+            min: None,
+            max: None,
+        }
     }
 
     pub fn record(value: Schema) -> Self {
-        Schema::Record { key: None, value: Box::new(value) }
+        Schema::Record {
+            key: None,
+            value: Box::new(value),
+        }
     }
 
     /// `z.record(keySchema, value)`: every key is validated (and normalised) too.
     pub fn record_keyed(key: Schema, value: Schema) -> Self {
-        Schema::Record { key: Some(Box::new(key)), value: Box::new(value) }
+        Schema::Record {
+            key: Some(Box::new(key)),
+            value: Box::new(value),
+        }
     }
 
     pub fn loose_object(fields: Vec<Field>) -> Self {
@@ -326,10 +387,16 @@ impl Schema {
 
     /// `z.discriminatedUnion(key, ...)`: each variant is an object schema
     /// without the key, which this union checks and writes first.
-    pub fn discriminated_union<S: Into<String>>(key: &str, variants: Vec<(S, &'static Schema)>) -> Self {
+    pub fn discriminated_union<S: Into<String>>(
+        key: &str,
+        variants: Vec<(S, &'static Schema)>,
+    ) -> Self {
         Schema::DiscriminatedUnion {
             key: key.to_string(),
-            variants: variants.into_iter().map(|(tag, schema)| (tag.into(), schema)).collect(),
+            variants: variants
+                .into_iter()
+                .map(|(tag, schema)| (tag.into(), schema))
+                .collect(),
         }
     }
 
@@ -347,7 +414,10 @@ impl Schema {
     /// with the discriminator as a literal first field (`MemoryAssessSchema`
     /// beside `MemoryToolSchema`).
     pub fn with_tag(key: &str, tag: &str, variant: &'static Schema) -> Self {
-        let mut fields = vec![Field::new(key, Schema::literal(Value::String(tag.to_string())))];
+        let mut fields = vec![Field::new(
+            key,
+            Schema::literal(Value::String(tag.to_string())),
+        )];
         fields.extend(Schema::object_fields(variant));
         Schema::Object(fields)
     }
@@ -395,7 +465,11 @@ impl Schema {
     /// `.regex(/pattern/flags)`. The pattern is shared with the TypeScript
     /// source, so the message quotes it exactly as zod does.
     pub fn regex(self, pattern: &str, flags: &str, message: Option<&str>) -> Self {
-        let compiled = if flags.contains('i') { format!("(?i){pattern}") } else { pattern.to_string() };
+        let compiled = if flags.contains('i') {
+            format!("(?i){pattern}")
+        } else {
+            pattern.to_string()
+        };
         let regex = Regex::new(&compiled).expect("contract regex compiles");
         self.push_string(StringCheck::Regex {
             regex,
@@ -409,7 +483,10 @@ impl Schema {
     }
 
     pub fn nonnegative(self) -> Self {
-        self.push_number(NumberCheck::Min(Bound { value: 0.0, message: None }))
+        self.push_number(NumberCheck::Min(Bound {
+            value: 0.0,
+            message: None,
+        }))
     }
 
     pub fn min<B: IntoBound>(self, value: B) -> Self {
@@ -443,7 +520,12 @@ impl Schema {
     }
 
     /// `None` input is an absent key (`undefined`); a `None` output omits it.
-    fn run(&self, input: Option<&Value>, path: &mut Vec<PathSegment>, issues: &mut Vec<Issue>) -> Option<Value> {
+    fn run(
+        &self,
+        input: Option<&Value>,
+        path: &mut Vec<PathSegment>,
+        issues: &mut Vec<Issue>,
+    ) -> Option<Value> {
         match self {
             Schema::Ref(inner) => inner.run(input, path, issues),
             Schema::Optional(inner) => match input {
@@ -463,7 +545,10 @@ impl Schema {
                     issues.push(Issue {
                         code: IssueCode::InvalidType,
                         path: path.clone(),
-                        message: "Invalid input: expected nonoptional, received undefined".to_string(), fatal: true });
+                        message: "Invalid input: expected nonoptional, received undefined"
+                            .to_string(),
+                        fatal: true,
+                    });
                     None
                 }
                 Some(value) => Some(value.clone()),
@@ -499,17 +584,28 @@ impl Schema {
                 }
             }
             Schema::Enum(values) => match input {
-                Some(Value::String(text)) if values.iter().any(|value| value == text) => Some(Value::String(text.clone())),
+                Some(Value::String(text)) if values.iter().any(|value| value == text) => {
+                    Some(Value::String(text.clone()))
+                }
                 _ => {
                     let message = if values.len() == 1 {
                         format!("Invalid input: expected {}", js_string(&values[0]))
                     } else {
                         format!(
                             "Invalid option: expected one of {}",
-                            values.iter().map(|value| js_string(value)).collect::<Vec<_>>().join("|")
+                            values
+                                .iter()
+                                .map(|value| js_string(value))
+                                .collect::<Vec<_>>()
+                                .join("|")
                         )
                     };
-                    issues.push(Issue { code: IssueCode::InvalidValue, path: path.clone(), message, fatal: true });
+                    issues.push(Issue {
+                        code: IssueCode::InvalidValue,
+                        path: path.clone(),
+                        message,
+                        fatal: true,
+                    });
                     None
                 }
             },
@@ -527,10 +623,9 @@ impl Schema {
                             code: IssueCode::TooBig,
                             fatal: true,
                             path: path.clone(),
-                            message: max
-                                .message
-                                .clone()
-                                .unwrap_or_else(|| format!("Too big: expected array to have <={} items", max.value)),
+                            message: max.message.clone().unwrap_or_else(|| {
+                                format!("Too big: expected array to have <={} items", max.value)
+                            }),
                         });
                         return None;
                     }
@@ -548,16 +643,18 @@ impl Schema {
                             code: IssueCode::TooSmall,
                             fatal: false,
                             path: path.clone(),
-                            message: min
-                                .message
-                                .clone()
-                                .unwrap_or_else(|| format!("Too small: expected array to have >={} items", min.value)),
+                            message: min.message.clone().unwrap_or_else(|| {
+                                format!("Too small: expected array to have >={} items", min.value)
+                            }),
                         });
                     }
                 }
                 Some(Value::Array(output))
             }
-            Schema::Record { key: key_schema, value: value_schema } => {
+            Schema::Record {
+                key: key_schema,
+                value: value_schema,
+            } => {
                 let Some(Value::Object(map)) = input else {
                     invalid_type(issues, path, "record", input);
                     return None;
@@ -568,8 +665,14 @@ impl Schema {
                     let mut key = key.clone();
                     if let Some(key_schema) = key_schema {
                         let mut key_issues = Vec::new();
-                        match key_schema.run(Some(&Value::String(key.clone())), &mut Vec::new(), &mut key_issues) {
-                            Some(Value::String(normalized)) if key_issues.is_empty() => key = normalized,
+                        match key_schema.run(
+                            Some(&Value::String(key.clone())),
+                            &mut Vec::new(),
+                            &mut key_issues,
+                        ) {
+                            Some(Value::String(normalized)) if key_issues.is_empty() => {
+                                key = normalized
+                            }
                             _ => {
                                 issues.push(Issue {
                                     code: IssueCode::InvalidKey,
@@ -615,10 +718,16 @@ impl Schema {
                     return None;
                 };
                 let tag = map.get(key).and_then(Value::as_str);
-                let Some((tag, variant)) = variants.iter().find(|(name, _)| Some(name.as_str()) == tag) else {
+                let Some((tag, variant)) =
+                    variants.iter().find(|(name, _)| Some(name.as_str()) == tag)
+                else {
                     let mut at = path.clone();
                     at.push(PathSegment::Key(key.clone()));
-                    let expected = variants.iter().map(|(name, _)| format!("'{name}'")).collect::<Vec<_>>().join(" | ");
+                    let expected = variants
+                        .iter()
+                        .map(|(name, _)| format!("'{name}'"))
+                        .collect::<Vec<_>>()
+                        .join(" | ");
                     issues.push(Issue {
                         code: IssueCode::InvalidUnion,
                         fatal: true,
@@ -629,7 +738,9 @@ impl Schema {
                 };
                 let mut output = Map::new();
                 output.insert(key.clone(), Value::String(tag.clone()));
-                if let Some(Value::Object(rest)) = variant.run(Some(&Value::Object(map.clone())), path, issues) {
+                if let Some(Value::Object(rest)) =
+                    variant.run(Some(&Value::Object(map.clone())), path, issues)
+                {
                     output.extend(rest);
                 }
                 Some(Value::Object(output))
@@ -642,7 +753,12 @@ impl Schema {
                         return parsed;
                     }
                 }
-                issues.push(Issue { code: IssueCode::InvalidUnion, path: path.clone(), message: "Invalid input".to_string(), fatal: true });
+                issues.push(Issue {
+                    code: IssueCode::InvalidUnion,
+                    path: path.clone(),
+                    message: "Invalid input".to_string(),
+                    fatal: true,
+                });
                 None
             }
             Schema::Coerce(inner) => {
@@ -680,7 +796,12 @@ impl Schema {
     }
 }
 
-fn run_fields(fields: &[Field], map: &Map<String, Value>, path: &mut Vec<PathSegment>, issues: &mut Vec<Issue>) -> Map<String, Value> {
+fn run_fields(
+    fields: &[Field],
+    map: &Map<String, Value>,
+    path: &mut Vec<PathSegment>,
+    issues: &mut Vec<Issue>,
+) -> Map<String, Value> {
     let mut output = Map::new();
     for field in fields {
         path.push(PathSegment::Key(field.name.clone()));
@@ -692,7 +813,12 @@ fn run_fields(fields: &[Field], map: &Map<String, Value>, path: &mut Vec<PathSeg
     output
 }
 
-fn run_string(text: &str, checks: &[StringCheck], path: &[PathSegment], issues: &mut Vec<Issue>) -> String {
+fn run_string(
+    text: &str,
+    checks: &[StringCheck],
+    path: &[PathSegment],
+    issues: &mut Vec<Issue>,
+) -> String {
     let mut value = text.to_string();
     for check in checks {
         match check {
@@ -704,10 +830,12 @@ fn run_string(text: &str, checks: &[StringCheck], path: &[PathSegment], issues: 
                         code: IssueCode::TooSmall,
                         fatal: false,
                         path: path.to_vec(),
-                        message: bound
-                            .message
-                            .clone()
-                            .unwrap_or_else(|| format!("Too small: expected string to have >={} characters", bound.value)),
+                        message: bound.message.clone().unwrap_or_else(|| {
+                            format!(
+                                "Too small: expected string to have >={} characters",
+                                bound.value
+                            )
+                        }),
                     });
                 }
             }
@@ -717,20 +845,28 @@ fn run_string(text: &str, checks: &[StringCheck], path: &[PathSegment], issues: 
                         code: IssueCode::TooBig,
                         fatal: false,
                         path: path.to_vec(),
-                        message: bound
-                            .message
-                            .clone()
-                            .unwrap_or_else(|| format!("Too big: expected string to have <={} characters", bound.value)),
+                        message: bound.message.clone().unwrap_or_else(|| {
+                            format!(
+                                "Too big: expected string to have <={} characters",
+                                bound.value
+                            )
+                        }),
                     });
                 }
             }
-            StringCheck::Regex { regex, display, message } => {
+            StringCheck::Regex {
+                regex,
+                display,
+                message,
+            } => {
                 if !regex.is_match(&value) {
                     issues.push(Issue {
                         code: IssueCode::InvalidFormat,
                         fatal: false,
                         path: path.to_vec(),
-                        message: message.clone().unwrap_or_else(|| format!("Invalid string: must match pattern {display}")),
+                        message: message.clone().unwrap_or_else(|| {
+                            format!("Invalid string: must match pattern {display}")
+                        }),
                     });
                 }
             }
@@ -782,7 +918,12 @@ fn length_checks_after_abort(
                 code: IssueCode::TooSmall,
                 fatal: false,
                 path: path.to_vec(),
-                message: min.message.clone().unwrap_or_else(|| format!("Too small: expected {origin} to have >={} {unit}", min.value)),
+                message: min.message.clone().unwrap_or_else(|| {
+                    format!(
+                        "Too small: expected {origin} to have >={} {unit}",
+                        min.value
+                    )
+                }),
             });
         }
     }
@@ -792,7 +933,9 @@ fn length_checks_after_abort(
                 code: IssueCode::TooBig,
                 fatal: false,
                 path: path.to_vec(),
-                message: max.message.clone().unwrap_or_else(|| format!("Too big: expected {origin} to have <={} {unit}", max.value)),
+                message: max.message.clone().unwrap_or_else(|| {
+                    format!("Too big: expected {origin} to have <={} {unit}", max.value)
+                }),
             });
         }
     }
@@ -815,7 +958,9 @@ fn run_number(
             issues.push(Issue {
                 code: IssueCode::InvalidType,
                 path: path.to_vec(),
-                message: "Invalid input: expected int, received number".to_string(), fatal: true });
+                message: "Invalid input: expected int, received number".to_string(),
+                fatal: true,
+            });
             return None;
         }
         // Out of the safe range is reported but does not stop the bounds below.
@@ -823,13 +968,16 @@ fn run_number(
             issues.push(Issue {
                 code: IssueCode::TooBig,
                 path: path.to_vec(),
-                message: "Too big: expected int to be <=9007199254740991".to_string(), fatal: false });
-        }
-        else if value < -MAX_SAFE_INTEGER {
+                message: "Too big: expected int to be <=9007199254740991".to_string(),
+                fatal: false,
+            });
+        } else if value < -MAX_SAFE_INTEGER {
             issues.push(Issue {
                 code: IssueCode::TooSmall,
                 path: path.to_vec(),
-                message: "Too small: expected int to be >=-9007199254740991".to_string(), fatal: false });
+                message: "Too small: expected int to be >=-9007199254740991".to_string(),
+                fatal: false,
+            });
         }
     }
     for check in checks {
@@ -838,24 +986,30 @@ fn run_number(
                 code: IssueCode::TooSmall,
                 fatal: false,
                 path: path.to_vec(),
-                message: bound
-                    .message
-                    .clone()
-                    .unwrap_or_else(|| format!("Too small: expected number to be >={}", js_number(bound.value))),
+                message: bound.message.clone().unwrap_or_else(|| {
+                    format!(
+                        "Too small: expected number to be >={}",
+                        js_number(bound.value)
+                    )
+                }),
             }),
             NumberCheck::Max(bound) if value > bound.value => issues.push(Issue {
                 code: IssueCode::TooBig,
                 fatal: false,
                 path: path.to_vec(),
-                message: bound
-                    .message
-                    .clone()
-                    .unwrap_or_else(|| format!("Too big: expected number to be <={}", js_number(bound.value))),
+                message: bound.message.clone().unwrap_or_else(|| {
+                    format!(
+                        "Too big: expected number to be <={}",
+                        js_number(bound.value)
+                    )
+                }),
             }),
             NumberCheck::Positive if value <= 0.0 => issues.push(Issue {
                 code: IssueCode::TooSmall,
                 path: path.to_vec(),
-                message: "Too small: expected number to be >0".to_string(), fatal: false }),
+                message: "Too small: expected number to be >0".to_string(),
+                fatal: false,
+            }),
             _ => {}
         }
     }
@@ -872,10 +1026,20 @@ impl IntoBound for usize {
     fn apply_min(self, schema: Schema, message: Option<String>) -> Schema {
         match schema {
             Schema::String(mut checks) => {
-                checks.push(StringCheck::Min(Bound { value: self, message }));
+                checks.push(StringCheck::Min(Bound {
+                    value: self,
+                    message,
+                }));
                 Schema::String(checks)
             }
-            Schema::Array { item, max, .. } => Schema::Array { item, min: Some(Bound { value: self, message }), max },
+            Schema::Array { item, max, .. } => Schema::Array {
+                item,
+                min: Some(Bound {
+                    value: self,
+                    message,
+                }),
+                max,
+            },
             Schema::Number { .. } => (self as f64).apply_min(schema, message),
             _ => panic!("min on a schema without a length"),
         }
@@ -884,10 +1048,20 @@ impl IntoBound for usize {
     fn apply_max(self, schema: Schema, message: Option<String>) -> Schema {
         match schema {
             Schema::String(mut checks) => {
-                checks.push(StringCheck::Max(Bound { value: self, message }));
+                checks.push(StringCheck::Max(Bound {
+                    value: self,
+                    message,
+                }));
                 Schema::String(checks)
             }
-            Schema::Array { item, min, .. } => Schema::Array { item, min, max: Some(Bound { value: self, message }) },
+            Schema::Array { item, min, .. } => Schema::Array {
+                item,
+                min,
+                max: Some(Bound {
+                    value: self,
+                    message,
+                }),
+            },
             Schema::Number { .. } => (self as f64).apply_max(schema, message),
             _ => panic!("max on a schema without a length"),
         }
@@ -896,11 +1070,17 @@ impl IntoBound for usize {
 
 impl IntoBound for f64 {
     fn apply_min(self, schema: Schema, message: Option<String>) -> Schema {
-        schema.push_number(NumberCheck::Min(Bound { value: self, message }))
+        schema.push_number(NumberCheck::Min(Bound {
+            value: self,
+            message,
+        }))
     }
 
     fn apply_max(self, schema: Schema, message: Option<String>) -> Schema {
-        schema.push_number(NumberCheck::Max(Bound { value: self, message }))
+        schema.push_number(NumberCheck::Max(Bound {
+            value: self,
+            message,
+        }))
     }
 }
 
@@ -920,12 +1100,20 @@ fn received(value: Option<&Value>) -> &'static str {
     }
 }
 
-fn invalid_type(issues: &mut Vec<Issue>, path: &[PathSegment], expected: &str, input: Option<&Value>) {
+fn invalid_type(
+    issues: &mut Vec<Issue>,
+    path: &[PathSegment],
+    expected: &str,
+    input: Option<&Value>,
+) {
     issues.push(Issue {
         code: IssueCode::InvalidType,
         fatal: true,
         path: path.to_vec(),
-        message: format!("Invalid input: expected {expected}, received {}", received(input)),
+        message: format!(
+            "Invalid input: expected {expected}, received {}",
+            received(input)
+        ),
     });
 }
 
@@ -953,7 +1141,11 @@ pub fn js_string_to_number(text: &str) -> f64 {
     if text.is_empty() {
         return 0.0;
     }
-    let radix = |digits: &str, radix: u32| u64::from_str_radix(digits, radix).map(|value| value as f64).unwrap_or(f64::NAN);
+    let radix = |digits: &str, radix: u32| {
+        u64::from_str_radix(digits, radix)
+            .map(|value| value as f64)
+            .unwrap_or(f64::NAN)
+    };
     let lower = text.to_ascii_lowercase();
     if let Some(digits) = lower.strip_prefix("0x") {
         return radix(digits, 16);
@@ -970,7 +1162,9 @@ pub fn js_string_to_number(text: &str) -> f64 {
         _ => {}
     }
     // Rust also accepts `inf` and `nan`; JavaScript does not.
-    let decimal = text.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-'));
+    let decimal = text
+        .bytes()
+        .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-'));
     if !decimal {
         return f64::NAN;
     }
@@ -980,9 +1174,15 @@ pub fn js_string_to_number(text: &str) -> f64 {
 /// Integral floats as JavaScript writes them (`0`, not `0.0`), throughout a value.
 fn js_numbers(value: Value) -> Value {
     match value {
-        Value::Number(number) if number.is_f64() => json_number(number.as_f64().unwrap_or(f64::NAN)),
+        Value::Number(number) if number.is_f64() => {
+            json_number(number.as_f64().unwrap_or(f64::NAN))
+        }
         Value::Array(items) => Value::Array(items.into_iter().map(js_numbers).collect()),
-        Value::Object(map) => Value::Object(map.into_iter().map(|(key, item)| (key, js_numbers(item))).collect()),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(key, item)| (key, js_numbers(item)))
+                .collect(),
+        ),
         other => other,
     }
 }
@@ -991,7 +1191,9 @@ fn json_number(value: f64) -> Value {
     if value.fract() == 0.0 && value.abs() <= MAX_SAFE_INTEGER {
         Value::from(value as i64)
     } else {
-        serde_json::Number::from_f64(value).map(Value::Number).unwrap_or(Value::Null)
+        serde_json::Number::from_f64(value)
+            .map(Value::Number)
+            .unwrap_or(Value::Null)
     }
 }
 
@@ -1006,8 +1208,18 @@ pub fn js_length(value: &str) -> usize {
 pub fn js_is_whitespace(ch: char) -> bool {
     matches!(
         ch,
-        '\u{0009}' | '\u{000B}' | '\u{000C}' | '\u{0020}' | '\u{00A0}' | '\u{FEFF}' | '\u{000A}' | '\u{000D}' | '\u{2028}'
-            | '\u{2029}' | '\u{1680}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
+        '\u{0009}'
+            | '\u{000B}'
+            | '\u{000C}'
+            | '\u{0020}'
+            | '\u{00A0}'
+            | '\u{FEFF}'
+            | '\u{000A}'
+            | '\u{000D}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
     )
 }
 
@@ -1051,10 +1263,16 @@ mod tests {
     fn trims_before_checking_length_and_counts_code_points() {
         // zod 4 measures string bounds in code points, not UTF-16 units.
         let schema = Schema::string().trim().min(1).max(3);
-        assert_eq!(first(&schema, json!("   ")).1, "Too small: expected string to have >=1 characters");
+        assert_eq!(
+            first(&schema, json!("   ")).1,
+            "Too small: expected string to have >=1 characters"
+        );
         assert_eq!(schema.parse(&json!("  ab ")).unwrap(), json!("ab"));
         assert!(Schema::string().max(3).parse(&json!("😀😀😀")).is_ok());
-        assert_eq!(first(&Schema::string().max(3), json!("😀😀😀😀")).1, "Too big: expected string to have <=3 characters");
+        assert_eq!(
+            first(&Schema::string().max(3), json!("😀😀😀😀")).1,
+            "Too big: expected string to have <=3 characters"
+        );
     }
 
     #[test]
@@ -1066,7 +1284,13 @@ mod tests {
         ]);
         let out = schema.parse(&json!({ "z": 1, "b": "x" })).unwrap();
         assert_eq!(serde_json::to_string(&out).unwrap(), r#"{"b":"x","a":"d"}"#);
-        assert_eq!(first(&schema, json!({})), (vec!["b".into()], "Invalid input: expected string, received undefined".into()));
+        assert_eq!(
+            first(&schema, json!({})),
+            (
+                vec!["b".into()],
+                "Invalid input: expected string, received undefined".into()
+            )
+        );
     }
 
     #[test]
@@ -1074,14 +1298,26 @@ mod tests {
         let schema = Schema::array(Schema::string().min(2)).max(1);
         let err = schema.parse(&json!(["a", "b"])).unwrap_err();
         assert_eq!(err.issues.len(), 1);
-        assert_eq!(err.issues[0].message, "Too big: expected array to have <=1 items");
+        assert_eq!(
+            err.issues[0].message,
+            "Too big: expected array to have <=1 items"
+        );
     }
 
     #[test]
     fn enums_and_literals_quote_like_zod() {
-        assert_eq!(first(&Schema::enumeration(&["a", "b"]), json!("c")).1, r#"Invalid option: expected one of "a"|"b""#);
-        assert_eq!(first(&Schema::enumeration(&["x"]), json!("c")).1, r#"Invalid input: expected "x""#);
-        assert_eq!(first(&Schema::literal(json!(true)), json!(false)).1, "Invalid input: expected true");
+        assert_eq!(
+            first(&Schema::enumeration(&["a", "b"]), json!("c")).1,
+            r#"Invalid option: expected one of "a"|"b""#
+        );
+        assert_eq!(
+            first(&Schema::enumeration(&["x"]), json!("c")).1,
+            r#"Invalid input: expected "x""#
+        );
+        assert_eq!(
+            first(&Schema::literal(json!(true)), json!(false)).1,
+            "Invalid input: expected true"
+        );
     }
 
     #[test]
@@ -1089,7 +1325,13 @@ mod tests {
         let schema = Schema::int().min(1.0).max(8.0);
         let err = schema.parse(&json!(0.5)).unwrap_err();
         assert_eq!(err.issues.len(), 1);
-        assert_eq!(err.issues[0].message, "Invalid input: expected int, received number");
-        assert_eq!(first(&schema, json!(9)).1, "Too big: expected number to be <=8");
+        assert_eq!(
+            err.issues[0].message,
+            "Invalid input: expected int, received number"
+        );
+        assert_eq!(
+            first(&schema, json!(9)).1,
+            "Too big: expected number to be <=8"
+        );
     }
 }

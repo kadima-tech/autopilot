@@ -55,12 +55,22 @@ const TOOL_KEY_PATTERN: &str = "^[a-z0-9][a-z0-9._-]{0,79}$";
 const TOOL_KEY_MESSAGE: &str = "Use lowercase letters, digits, dots, _ or -";
 const PERMISSION_PATTERN: &str = "^[a-z0-9][a-z0-9._:-]{0,119}$";
 const PERMISSION_MESSAGE: &str = "Use lowercase scope names such as change_request:write";
-const SECRET_REF_PATTERN: &str = "^(env:[A-Za-z_][A-Za-z0-9_]*|integration:[a-z0-9][a-z0-9_-]*:[A-Za-z_][A-Za-z0-9_]*)$";
+const SECRET_REF_PATTERN: &str =
+    "^(env:[A-Za-z_][A-Za-z0-9_]*|integration:[a-z0-9][a-z0-9_-]*:[A-Za-z_][A-Za-z0-9_]*)$";
 
 /// One argument in a tool's call contract.
 #[contract]
 pub struct ToolParameter {
-    #[contract(trim, min = 1, max = 64, regex("^[A-Za-z_][A-Za-z0-9_-]*$", "", "Use a letter or underscore, then letters, digits, _ or -"))]
+    #[contract(
+        trim,
+        min = 1,
+        max = 64,
+        regex(
+            "^[A-Za-z_][A-Za-z0-9_-]*$",
+            "",
+            "Use a letter or underscore, then letters, digits, _ or -"
+        )
+    )]
     pub name: String,
     #[contract(rename = "type", default)]
     pub kind: ToolParameterType,
@@ -74,7 +84,11 @@ pub struct ToolParameter {
 /// `ToolSecretRefSchema`: a reference into an existing secret store
 /// (`env:NAME` or `integration:provider:field`).
 pub fn tool_secret_ref_schema() -> Schema {
-    Schema::string().trim().max(200usize).regex(SECRET_REF_PATTERN, "", Some("Use env:NAME or integration:provider:field"))
+    Schema::string().trim().max(200usize).regex(
+        SECRET_REF_PATTERN,
+        "",
+        Some("Use env:NAME or integration:provider:field"),
+    )
 }
 
 fn secret_ref() -> Schema {
@@ -82,15 +96,25 @@ fn secret_ref() -> Schema {
 }
 
 fn tool_key() -> Schema {
-    Schema::string().trim().min(1usize).max(80usize).regex(TOOL_KEY_PATTERN, "", Some(TOOL_KEY_MESSAGE))
+    Schema::string().trim().min(1usize).max(80usize).regex(
+        TOOL_KEY_PATTERN,
+        "",
+        Some(TOOL_KEY_MESSAGE),
+    )
 }
 
 fn permission() -> Schema {
-    Schema::string().trim().min(1usize).max(120usize).regex(PERMISSION_PATTERN, "", Some(PERMISSION_MESSAGE))
+    Schema::string().trim().min(1usize).max(120usize).regex(
+        PERMISSION_PATTERN,
+        "",
+        Some(PERMISSION_MESSAGE),
+    )
 }
 
 pub fn is_tool_secret_ref(value: &str) -> bool {
-    tool_secret_ref_schema().parse(&serde_json::Value::String(value.to_string())).is_ok()
+    tool_secret_ref_schema()
+        .parse(&serde_json::Value::String(value.to_string()))
+        .is_ok()
 }
 
 /// A parsed secret reference.
@@ -106,9 +130,16 @@ pub fn parse_tool_secret_ref(value: &str) -> Option<ToolSecretRef> {
     }
     let mut parts = value.split(':');
     match (parts.next(), parts.next(), parts.next()) {
-        (Some("env"), Some(name), _) if !name.is_empty() => Some(ToolSecretRef::Env { name: name.to_string() }),
-        (Some("integration"), Some(provider), Some(field)) if !provider.is_empty() && !field.is_empty() => {
-            Some(ToolSecretRef::Integration { provider: provider.to_string(), field: field.to_string() })
+        (Some("env"), Some(name), _) if !name.is_empty() => Some(ToolSecretRef::Env {
+            name: name.to_string(),
+        }),
+        (Some("integration"), Some(provider), Some(field))
+            if !provider.is_empty() && !field.is_empty() =>
+        {
+            Some(ToolSecretRef::Integration {
+                provider: provider.to_string(),
+                field: field.to_string(),
+            })
         }
         _ => None,
     }
@@ -264,10 +295,18 @@ mod tests {
 
     #[test]
     fn secret_refs_parse() {
-        assert_eq!(parse_tool_secret_ref("env:API_KEY"), Some(ToolSecretRef::Env { name: "API_KEY".into() }));
+        assert_eq!(
+            parse_tool_secret_ref("env:API_KEY"),
+            Some(ToolSecretRef::Env {
+                name: "API_KEY".into()
+            })
+        );
         assert_eq!(
             parse_tool_secret_ref("integration:linear:apiKey"),
-            Some(ToolSecretRef::Integration { provider: "linear".into(), field: "apiKey".into() })
+            Some(ToolSecretRef::Integration {
+                provider: "linear".into(),
+                field: "apiKey".into()
+            })
         );
         assert_eq!(parse_tool_secret_ref("plain"), None);
     }

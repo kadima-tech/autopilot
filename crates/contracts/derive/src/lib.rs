@@ -32,8 +32,8 @@ use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::{
-    parenthesized, parse_macro_input, Attribute, Data, DeriveInput, Expr, Fields, GenericArgument, LitStr, Path,
-    PathArguments, Token, Type,
+    parenthesized, parse_macro_input, Attribute, Data, DeriveInput, Expr, Fields, GenericArgument,
+    LitStr, Path, PathArguments, Token, Type,
 };
 
 #[proc_macro_attribute]
@@ -61,7 +61,10 @@ fn expand(mode: Mode, attr: TokenStream, item: TokenStream) -> TokenStream {
     let result = match &input.data {
         Data::Struct(_) => expand_struct(mode, options, input),
         Data::Enum(_) => expand_enum(options, input),
-        Data::Union(_) => Err(syn::Error::new(input.span(), "contract types are structs or enums")),
+        Data::Union(_) => Err(syn::Error::new(
+            input.span(),
+            "contract types are structs or enums",
+        )),
     };
     result.unwrap_or_else(|err| err.to_compile_error()).into()
 }
@@ -106,7 +109,12 @@ impl Parse for ContainerOptions {
                     let paths = content.parse_terminated(Path::parse, Token![,])?;
                     options.derives.extend(paths);
                 }
-                other => return Err(syn::Error::new(key.span(), format!("unknown contract option `{other}`"))),
+                other => {
+                    return Err(syn::Error::new(
+                        key.span(),
+                        format!("unknown contract option `{other}`"),
+                    ))
+                }
             }
             if !input.is_empty() {
                 input.parse::<Token![,]>()?;
@@ -157,7 +165,11 @@ fn parse_check(meta: &syn::meta::ParseNestedMeta, checks: &mut Vec<Check>) -> sy
         "nonnegative" => checks.push(Check::Nonnegative),
         "min" | "max" => {
             let (value, message) = bound(meta)?;
-            checks.push(if name == "min" { Check::Min(value, message) } else { Check::Max(value, message) });
+            checks.push(if name == "min" {
+                Check::Min(value, message)
+            } else {
+                Check::Max(value, message)
+            });
         }
         "starts_with" => checks.push(Check::StartsWith(meta.value()?.parse()?)),
         "regex" => {
@@ -209,7 +221,11 @@ fn field_options(attrs: &mut Vec<Attribute>) -> syn::Result<FieldOptions> {
             if parse_check(&meta, &mut options.checks)? {
                 return Ok(());
             }
-            let name = meta.path.get_ident().map(|ident| ident.to_string()).unwrap_or_default();
+            let name = meta
+                .path
+                .get_ident()
+                .map(|ident| ident.to_string())
+                .unwrap_or_default();
             match name.as_str() {
                 "rename" => options.rename = Some(meta.value()?.parse::<LitStr>()?.value()),
                 "nullable" => options.nullable = true,
@@ -221,7 +237,11 @@ fn field_options(attrs: &mut Vec<Attribute>) -> syn::Result<FieldOptions> {
                 "literal" => options.literal = Some(meta.value()?.parse()?),
                 "schema" => options.schema = Some(meta.value()?.parse()?),
                 "default" => {
-                    options.default = Some(if meta.input.peek(Token![=]) { Some(meta.value()?.parse()?) } else { None });
+                    options.default = Some(if meta.input.peek(Token![=]) {
+                        Some(meta.value()?.parse()?)
+                    } else {
+                        None
+                    });
                 }
                 "items" => {
                     meta.parse_nested_meta(|inner| {
@@ -296,11 +316,15 @@ fn classify(ty: &Type) -> Kind {
         "String" => Kind::Str,
         "bool" => Kind::Bool,
         "f64" | "f32" => Kind::Float,
-        "i64" | "i32" | "i16" | "i8" | "u64" | "u32" | "u16" | "u8" | "usize" | "isize" => Kind::Int,
+        "i64" | "i32" | "i16" | "i8" | "u64" | "u32" | "u16" | "u8" | "usize" | "isize" => {
+            Kind::Int
+        }
         "Value" => Kind::Value,
         "Vec" if args.len() == 1 => Kind::Vec(Box::new(classify(args[0]))),
         "Option" if args.len() == 1 => Kind::Option(Box::new(classify(args[0]))),
-        "BTreeMap" | "HashMap" | "IndexMap" if args.len() == 2 => Kind::Map(Box::new(classify(args[1]))),
+        "BTreeMap" | "HashMap" | "IndexMap" if args.len() == 2 => {
+            Kind::Map(Box::new(classify(args[1])))
+        }
         "Map" if args.len() == 2 => Kind::Map(Box::new(classify(args[1]))),
         "Box" if args.len() == 1 => classify(args[0]),
         _ => Kind::Other(Box::new(ty.clone())),
@@ -318,15 +342,22 @@ fn check_tokens(checks: &[Check], numeric: bool) -> TokenStream2 {
             Check::Trim => quote!(.trim()),
             Check::Lowercase => quote!(.lowercase()),
             Check::Min(value, None) if numeric => quote!(.min((#value) as f64)),
-            Check::Min(value, Some(message)) if numeric => quote!(.min_msg((#value) as f64, #message)),
+            Check::Min(value, Some(message)) if numeric => {
+                quote!(.min_msg((#value) as f64, #message))
+            }
             Check::Max(value, None) if numeric => quote!(.max((#value) as f64)),
-            Check::Max(value, Some(message)) if numeric => quote!(.max_msg((#value) as f64, #message)),
+            Check::Max(value, Some(message)) if numeric => {
+                quote!(.max_msg((#value) as f64, #message))
+            }
             Check::Min(value, None) => quote!(.min((#value) as usize)),
             Check::Min(value, Some(message)) => quote!(.min_msg((#value) as usize, #message)),
             Check::Max(value, None) => quote!(.max((#value) as usize)),
             Check::Max(value, Some(message)) => quote!(.max_msg((#value) as usize, #message)),
             Check::Regex(pattern, flags, message) => {
-                let flags = flags.as_ref().map(|flags| flags.value()).unwrap_or_default();
+                let flags = flags
+                    .as_ref()
+                    .map(|flags| flags.value())
+                    .unwrap_or_default();
                 let message = match message {
                     Some(message) => quote!(::core::option::Option::Some(#message)),
                     None => quote!(::core::option::Option::None),
@@ -341,7 +372,12 @@ fn check_tokens(checks: &[Check], numeric: bool) -> TokenStream2 {
     out
 }
 
-fn base_schema(kind: &Kind, checks: &[Check], options: &FieldOptions, span: Span) -> syn::Result<TokenStream2> {
+fn base_schema(
+    kind: &Kind,
+    checks: &[Check],
+    options: &FieldOptions,
+    span: Span,
+) -> syn::Result<TokenStream2> {
     let k = krate();
     let s = quote!(#k::schema::Schema);
     Ok(match kind {
@@ -368,10 +404,18 @@ fn base_schema(kind: &Kind, checks: &[Check], options: &FieldOptions, span: Span
             let value = base_schema(inner, &options.value_checks, &FieldOptions::default(), span)?;
             quote!(#s::record(#value))
         }
-        Kind::Option(_) => return Err(syn::Error::new(span, "nested Option is only supported as Option<Option<T>>")),
+        Kind::Option(_) => {
+            return Err(syn::Error::new(
+                span,
+                "nested Option is only supported as Option<Option<T>>",
+            ))
+        }
         Kind::Other(ty) => {
             if !checks.is_empty() {
-                return Err(syn::Error::new(span, "rules on a nested contract belong on its own fields"));
+                return Err(syn::Error::new(
+                    span,
+                    "rules on a nested contract belong on its own fields",
+                ));
             }
             quote!(#s::reference(<#ty as #k::schema::Contract>::schema()))
         }
@@ -437,19 +481,37 @@ fn variant_wire_name(ident: &str, rename_all: &str) -> String {
 /* Structs                                                             */
 /* ------------------------------------------------------------------ */
 
-fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) -> syn::Result<TokenStream2> {
+fn expand_struct(
+    mode: Mode,
+    options: ContainerOptions,
+    mut input: DeriveInput,
+) -> syn::Result<TokenStream2> {
     if !input.generics.params.is_empty() {
-        return Err(syn::Error::new(input.generics.span(), "contract types cannot be generic"));
+        return Err(syn::Error::new(
+            input.generics.span(),
+            "contract types cannot be generic",
+        ));
     }
     if options.tag.is_some() || options.untagged {
-        return Err(syn::Error::new(input.span(), "`tag`/`untagged` apply to enums"));
+        return Err(syn::Error::new(
+            input.span(),
+            "`tag`/`untagged` apply to enums",
+        ));
     }
     let k = krate();
     let name = input.ident.clone();
-    let rename_all = options.rename_all.clone().unwrap_or_else(|| "camelCase".to_string());
-    let Data::Struct(data) = &mut input.data else { unreachable!() };
+    let rename_all = options
+        .rename_all
+        .clone()
+        .unwrap_or_else(|| "camelCase".to_string());
+    let Data::Struct(data) = &mut input.data else {
+        unreachable!()
+    };
     let Fields::Named(fields) = &mut data.fields else {
-        return Err(syn::Error::new(name.span(), "contract structs have named fields"));
+        return Err(syn::Error::new(
+            name.span(),
+            "contract structs have named fields",
+        ));
     };
 
     let mut schema_fields = Vec::new();
@@ -459,7 +521,10 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
         let span = field.span();
         let opts = field_options(&mut field.attrs)?;
         let ident = field.ident.clone().expect("named field");
-        let wire = opts.rename.clone().unwrap_or_else(|| field_wire_name(&ident.to_string(), &rename_all));
+        let wire = opts
+            .rename
+            .clone()
+            .unwrap_or_else(|| field_wire_name(&ident.to_string(), &rename_all));
         let mut serde_attrs: Vec<TokenStream2> = Vec::new();
         if opts.rename.is_some() {
             serde_attrs.push(quote!(rename = #wire));
@@ -472,7 +537,9 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
         }
         if opts.flatten {
             serde_attrs.push(quote!(flatten));
-            field.attrs.push(syn::parse_quote!(#[serde(#(#serde_attrs),*)]));
+            field
+                .attrs
+                .push(syn::parse_quote!(#[serde(#(#serde_attrs),*)]));
             if mode == Mode::Contract {
                 let ty = &field.ty;
                 schema_fields.push(quote!(fields.extend(#k::schema::Schema::object_fields(<#ty as #k::schema::Contract>::schema()));));
@@ -482,17 +549,23 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
 
         let kind = classify(&field.ty);
         match &kind {
-            Kind::Float => serde_attrs.push(quote!(serialize_with = "::autopilot_contracts::serde_helpers::js_number")),
-            Kind::Option(inner) if matches!(inner.as_ref(), Kind::Float) => {
-                serde_attrs.push(quote!(serialize_with = "::autopilot_contracts::serde_helpers::js_number_opt"))
-            }
+            Kind::Float => serde_attrs.push(quote!(
+                serialize_with = "::autopilot_contracts::serde_helpers::js_number"
+            )),
+            Kind::Option(inner) if matches!(inner.as_ref(), Kind::Float) => serde_attrs.push(
+                quote!(serialize_with = "::autopilot_contracts::serde_helpers::js_number_opt"),
+            ),
             _ => {}
         }
         // Defaults are produced by a named function so serde and the schema
         // share the one expression.
         let default_value = match &opts.default {
             Some(Some(expr)) => {
-                let helper = format_ident!("__contract_default_{}_{}", name, ident.to_string().trim_start_matches("r#"));
+                let helper = format_ident!(
+                    "__contract_default_{}_{}",
+                    name,
+                    ident.to_string().trim_start_matches("r#")
+                );
                 let ty = &field.ty;
                 helpers.push(quote! {
                     #[doc(hidden)]
@@ -519,7 +592,11 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
                 };
                 let base = field_base(inner_kind, &opts, span)?;
                 if double {
-                    serde_attrs.push(quote!(default, skip_serializing_if = "Option::is_none", with = "::autopilot_contracts::serde_helpers::double_option"));
+                    serde_attrs.push(quote!(
+                        default,
+                        skip_serializing_if = "Option::is_none",
+                        with = "::autopilot_contracts::serde_helpers::double_option"
+                    ));
                     quote!(#k::schema::Schema::optional(#k::schema::Schema::nullable(#base)))
                 } else if mode == Mode::View {
                     if default_value.is_none() {
@@ -547,7 +624,10 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
             }
             other => {
                 if mode == Mode::View && opts.optional && default_value.is_none() {
-                    return Err(syn::Error::new(span, "an optional view field is an Option or has a default"));
+                    return Err(syn::Error::new(
+                        span,
+                        "an optional view field is an Option or has a default",
+                    ));
                 }
                 field_base(other, &opts, span)?
             }
@@ -562,7 +642,9 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
             None => schema,
         };
         if !serde_attrs.is_empty() {
-            field.attrs.push(syn::parse_quote!(#[serde(#(#serde_attrs),*)]));
+            field
+                .attrs
+                .push(syn::parse_quote!(#[serde(#(#serde_attrs),*)]));
         }
         if mode == Mode::Contract {
             schema_fields.push(quote!(fields.push(#k::schema::Field::new(#wire, #schema));));
@@ -572,7 +654,9 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
     let derives = &options.derives;
     let attrs = &input.attrs;
     let vis = &input.vis;
-    let Data::Struct(data) = &input.data else { unreachable!() };
+    let Data::Struct(data) = &input.data else {
+        unreachable!()
+    };
     let body = &data.fields;
     let header = quote! {
         #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize #(, #derives)*)]
@@ -584,8 +668,15 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
     if mode == Mode::View {
         return Ok(header);
     }
-    let refine = options.refine.as_ref().map(|path| quote!(let schema = #k::schema::Schema::refine(schema, #path);));
-    let object = if loose { quote!(#k::schema::Schema::loose_object(fields)) } else { quote!(#k::schema::Schema::object(fields)) };
+    let refine = options
+        .refine
+        .as_ref()
+        .map(|path| quote!(let schema = #k::schema::Schema::refine(schema, #path);));
+    let object = if loose {
+        quote!(#k::schema::Schema::loose_object(fields))
+    } else {
+        quote!(#k::schema::Schema::object(fields))
+    };
     Ok(quote! {
         #header
         impl #k::schema::Contract for #name {
@@ -626,15 +717,28 @@ fn field_base(kind: &Kind, opts: &FieldOptions, span: Span) -> syn::Result<Token
 fn expand_enum(options: ContainerOptions, mut input: DeriveInput) -> syn::Result<TokenStream2> {
     let k = krate();
     let name = input.ident.clone();
-    let Data::Enum(data) = &mut input.data else { unreachable!() };
-    let unit = data.variants.iter().all(|variant| matches!(variant.fields, Fields::Unit));
-    let rename_all = options.rename_all.clone().unwrap_or_else(|| if unit { "snake_case" } else { "camelCase" }.to_string());
+    let Data::Enum(data) = &mut input.data else {
+        unreachable!()
+    };
+    let unit = data
+        .variants
+        .iter()
+        .all(|variant| matches!(variant.fields, Fields::Unit));
+    let rename_all = options
+        .rename_all
+        .clone()
+        .unwrap_or_else(|| if unit { "snake_case" } else { "camelCase" }.to_string());
 
     let mut wires = Vec::new();
     for variant in data.variants.iter_mut() {
         let opts = field_options(&mut variant.attrs)?;
-        let wire = opts.rename.clone().unwrap_or_else(|| variant_wire_name(&variant.ident.to_string(), &rename_all));
-        variant.attrs.push(syn::parse_quote!(#[serde(rename = #wire)]));
+        let wire = opts
+            .rename
+            .clone()
+            .unwrap_or_else(|| variant_wire_name(&variant.ident.to_string(), &rename_all));
+        variant
+            .attrs
+            .push(syn::parse_quote!(#[serde(rename = #wire)]));
         wires.push((variant.ident.clone(), wire, variant.fields.clone()));
     }
     let derives = &options.derives;
@@ -687,14 +791,21 @@ fn expand_enum(options: ContainerOptions, mut input: DeriveInput) -> syn::Result
     let mut members = Vec::new();
     for (ident, wire, fields) in &wires {
         let Fields::Unnamed(unnamed) = fields else {
-            return Err(syn::Error::new(ident.span(), "union variants wrap one contract type: `Variant(Type)`"));
+            return Err(syn::Error::new(
+                ident.span(),
+                "union variants wrap one contract type: `Variant(Type)`",
+            ));
         };
         if unnamed.unnamed.len() != 1 {
-            return Err(syn::Error::new(ident.span(), "union variants wrap exactly one contract type"));
+            return Err(syn::Error::new(
+                ident.span(),
+                "union variants wrap exactly one contract type",
+            ));
         }
         let ty = &unnamed.unnamed[0].ty;
         arms.push(quote!((#wire, <#ty as #k::schema::Contract>::schema())));
-        members.push(quote!(#k::schema::Schema::reference(<#ty as #k::schema::Contract>::schema())));
+        members
+            .push(quote!(#k::schema::Schema::reference(<#ty as #k::schema::Contract>::schema())));
     }
     let (serde_tag, schema) = match (&options.tag, options.untagged) {
         (Some(tag), false) => (
@@ -705,7 +816,12 @@ fn expand_enum(options: ContainerOptions, mut input: DeriveInput) -> syn::Result
             quote!(#[serde(untagged)]),
             quote!(#k::schema::Schema::union(::std::vec![#(#members),*])),
         ),
-        _ => return Err(syn::Error::new(name.span(), "a contract union needs `tag = \"...\"` or `untagged`")),
+        _ => {
+            return Err(syn::Error::new(
+                name.span(),
+                "a contract union needs `tag = \"...\"` or `untagged`",
+            ))
+        }
     };
     let schema = match &options.refine {
         Some(path) => quote!(#k::schema::Schema::refine(#schema, #path)),

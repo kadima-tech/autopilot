@@ -31,7 +31,10 @@ impl ProjectsScreen {
             self.settings_focus = pages.iter().map(|_| cx.focus_handle()).collect();
         }
         let selected = pages.iter().position(|page| *page == self.tab).unwrap_or(0);
-        let labels: Vec<String> = pages.iter().map(|page| self.page_label(*page, project, cx)).collect();
+        let labels: Vec<String> = pages
+            .iter()
+            .map(|page| self.page_label(*page, project, cx))
+            .collect();
         let narrow = f32::from(window.viewport_size().width) - LIST_WIDTH < SIDE_LIST_MIN;
 
         let mut nav = Tabs::new("project-settings-nav")
@@ -87,9 +90,10 @@ impl ProjectsScreen {
     /// A page's name in the list, with how many it holds where that is known.
     fn page_label(&self, page: ProjectPage, project: &Project, cx: &mut Context<Self>) -> String {
         let count = match page.tab() {
-            Some(DetailTab::Environments) => {
-                self.environments.as_ref().map(|ledger| ledger.environments.len())
-            }
+            Some(DetailTab::Environments) => self
+                .environments
+                .as_ref()
+                .map(|ledger| ledger.environments.len()),
             Some(DetailTab::Repositories) => Some(project.repositories.len()),
             Some(DetailTab::Harnesses) => Some(self.harness_assigned(project, cx)),
             Some(DetailTab::Integrations) => {
@@ -159,7 +163,10 @@ impl ProjectsScreen {
                 .flex_wrap()
                 .gap(px(14.))
                 .child(fact("Stage", Stage::of(project).label()))
-                .child(fact("Organisation", project.organization_label().to_owned()))
+                .child(fact(
+                    "Organisation",
+                    project.organization_label().to_owned(),
+                ))
                 .child(fact("Source", source_label(project))),
         )
         .child(

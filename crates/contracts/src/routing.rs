@@ -109,7 +109,11 @@ pub struct RoutingSample {
 pub type RoutingTaskContext = RoutingSampleTask;
 
 pub fn routing_sample_from_task(prompt: &str, task: RoutingTaskContext) -> RoutingSample {
-    RoutingSample { prompt: prompt.to_string(), task, attributes: None }
+    RoutingSample {
+        prompt: prompt.to_string(),
+        task,
+        attributes: None,
+    }
 }
 
 #[view]
@@ -199,7 +203,12 @@ pub struct RoutingNodeRegistry {
 
 fn kind_id_pattern() -> &'static (Regex, Regex) {
     static PATTERNS: OnceLock<(Regex, Regex)> = OnceLock::new();
-    PATTERNS.get_or_init(|| (Regex::new(r"^[a-z][a-z0-9]*(\.[a-z][a-z0-9-]*)+$").unwrap(), Regex::new(r"^[a-z][a-z0-9-]*$").unwrap()))
+    PATTERNS.get_or_init(|| {
+        (
+            Regex::new(r"^[a-z][a-z0-9]*(\.[a-z][a-z0-9-]*)+$").unwrap(),
+            Regex::new(r"^[a-z][a-z0-9-]*$").unwrap(),
+        )
+    })
 }
 
 impl RoutingNodeRegistry {
@@ -207,7 +216,10 @@ impl RoutingNodeRegistry {
         let (kind_id, port_id) = kind_id_pattern();
         let d = &kind.descriptor;
         if !kind_id.is_match(&d.id) {
-            return Err(format!("Node kind \"{}\" must look like \"group.name\" (lowercase, dot-separated).", d.id));
+            return Err(format!(
+                "Node kind \"{}\" must look like \"group.name\" (lowercase, dot-separated).",
+                d.id
+            ));
         }
         if self.kinds.contains_key(&d.id) {
             return Err(format!("Node kind \"{}\" is already registered.", d.id));
@@ -219,24 +231,42 @@ impl RoutingNodeRegistry {
             return Err(format!("Node kind \"{}\" needs a description.", d.id));
         }
         if d.terminal && !d.outputs.is_empty() {
-            return Err(format!("Node kind \"{}\" is terminal but declares outputs.", d.id));
+            return Err(format!(
+                "Node kind \"{}\" is terminal but declares outputs.",
+                d.id
+            ));
         }
         if !d.terminal && d.outputs.is_empty() {
-            return Err(format!("Node kind \"{}\" must declare an output or be terminal.", d.id));
+            return Err(format!(
+                "Node kind \"{}\" must declare an output or be terminal.",
+                d.id
+            ));
         }
         if d.start && !d.inputs.is_empty() {
-            return Err(format!("Node kind \"{}\" starts a policy but declares inputs.", d.id));
+            return Err(format!(
+                "Node kind \"{}\" starts a policy but declares inputs.",
+                d.id
+            ));
         }
         let mut seen = HashSet::new();
         for port in d.inputs.iter().chain(&d.outputs) {
             if !port_id.is_match(&port.id) {
-                return Err(format!("Node kind \"{}\" has an invalid port id \"{}\".", d.id, port.id));
+                return Err(format!(
+                    "Node kind \"{}\" has an invalid port id \"{}\".",
+                    d.id, port.id
+                ));
             }
             if crate::js::trim(&port.label).is_empty() {
-                return Err(format!("Port \"{}\" on \"{}\" needs a label.", port.id, d.id));
+                return Err(format!(
+                    "Port \"{}\" on \"{}\" needs a label.",
+                    port.id, d.id
+                ));
             }
             if !seen.insert(port.id.clone()) {
-                return Err(format!("Node kind \"{}\" declares port \"{}\" more than once.", d.id, port.id));
+                return Err(format!(
+                    "Node kind \"{}\" declares port \"{}\" more than once.",
+                    d.id, port.id
+                ));
             }
         }
         self.kinds.insert(d.id.clone(), kind);
@@ -266,13 +296,22 @@ pub fn config_record(value: &Value) -> Map<String, Value> {
 }
 
 fn config_string(config: &Map<String, Value>, key: &str) -> String {
-    config.get(key).and_then(Value::as_str).map(crate::js::trim).unwrap_or_default().to_string()
+    config
+        .get(key)
+        .and_then(Value::as_str)
+        .map(crate::js::trim)
+        .unwrap_or_default()
+        .to_string()
 }
 
 fn config_string_list(config: &Map<String, Value>, key: &str) -> Vec<String> {
     let raw: Vec<String> = match config.get(key) {
         Some(Value::String(text)) => text.split(',').map(str::to_string).collect(),
-        Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect(),
         _ => Vec::new(),
     };
     let mut out: Vec<String> = Vec::new();
@@ -297,7 +336,10 @@ pub fn config_attributes(config: &Map<String, Value>) -> Vec<RoutingAttribute> {
         Some(Value::Array(items)) => items
             .iter()
             .map(config_record)
-            .map(|entry| RoutingAttribute { key: config_string(&entry, "key"), value: config_string(&entry, "value") })
+            .map(|entry| RoutingAttribute {
+                key: config_string(&entry, "key"),
+                value: config_string(&entry, "value"),
+            })
             .filter(|entry| !entry.key.is_empty())
             .collect(),
         Some(Value::Object(map)) => map
@@ -307,7 +349,9 @@ pub fn config_attributes(config: &Map<String, Value>) -> Vec<RoutingAttribute> {
                 key: crate::js::trim(key).to_string(),
                 value: match value {
                     Value::String(text) => crate::js::trim(text).to_string(),
-                    other => crate::js::to_string(Some(other)).unwrap_or_else(|| "null".to_string()),
+                    other => {
+                        crate::js::to_string(Some(other)).unwrap_or_else(|| "null".to_string())
+                    }
                 },
             })
             .collect(),
@@ -316,7 +360,13 @@ pub fn config_attributes(config: &Map<String, Value>) -> Vec<RoutingAttribute> {
 }
 
 fn options(pairs: &[(&str, &str)]) -> Vec<RoutingConfigOption> {
-    pairs.iter().map(|(value, label)| RoutingConfigOption { value: value.to_string(), label: label.to_string() }).collect()
+    pairs
+        .iter()
+        .map(|(value, label)| RoutingConfigOption {
+            value: value.to_string(),
+            label: label.to_string(),
+        })
+        .collect()
 }
 
 const ATTRIBUTES: &[(&str, &str)] = &[
@@ -329,13 +379,25 @@ const ATTRIBUTES: &[(&str, &str)] = &[
     ("attribute", "Input attribute"),
 ];
 
-const OPERATORS: &[(&str, &str)] =
-    &[("contains", "contains"), ("equals", "equals"), ("startsWith", "starts with"), ("notContains", "does not contain")];
+const OPERATORS: &[(&str, &str)] = &[
+    ("contains", "contains"),
+    ("equals", "equals"),
+    ("startsWith", "starts with"),
+    ("notContains", "does not contain"),
+];
 
-const RISKS: &[(&str, &str)] = &[("low", "Low"), ("medium", "Medium"), ("high", "High"), ("critical", "Critical")];
+const RISKS: &[(&str, &str)] = &[
+    ("low", "Low"),
+    ("medium", "Medium"),
+    ("high", "High"),
+    ("critical", "Critical"),
+];
 
 fn label_of(table: &'static [(&'static str, &'static str)], value: &str) -> Option<&'static str> {
-    table.iter().find(|(key, _)| *key == value).map(|(_, label)| *label)
+    table
+        .iter()
+        .find(|(key, _)| *key == value)
+        .map(|(_, label)| *label)
 }
 
 fn has_option(table: &[(&str, &str)], value: &str) -> bool {
@@ -344,7 +406,10 @@ fn has_option(table: &[(&str, &str)], value: &str) -> bool {
 
 fn secret_key() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
-    PATTERN.get_or_init(|| Regex::new(r"(?i)(secret|token|password|api[_-]?key|credential|authorization|bearer)").unwrap())
+    PATTERN.get_or_init(|| {
+        Regex::new(r"(?i)(secret|token|password|api[_-]?key|credential|authorization|bearer)")
+            .unwrap()
+    })
 }
 
 fn no_secrets(config: &Map<String, Value>, kind: &str) -> Vec<String> {
@@ -367,7 +432,11 @@ pub const MODEL_TARGET: &str = "model.target";
 pub const FALLBACK: &str = "model.fallback";
 
 fn port(id: &str, label: &str, kind: RoutingPortType) -> RoutingPort {
-    RoutingPort { id: id.into(), label: label.into(), kind }
+    RoutingPort {
+        id: id.into(),
+        label: label.into(),
+        kind,
+    }
 }
 
 fn field(key: &str, label: &str, kind: RoutingConfigFieldKind) -> RoutingConfigField {
@@ -410,7 +479,10 @@ fn descriptor(
 
 fn context_ports(outputs: bool) -> Vec<RoutingPort> {
     if outputs {
-        vec![port("match", "Match", RoutingPortType::Context), port("no-match", "No match", RoutingPortType::Context)]
+        vec![
+            port("match", "Match", RoutingPortType::Context),
+            port("no-match", "No match", RoutingPortType::Context),
+        ]
     } else {
         vec![port("in", "Context", RoutingPortType::Context)]
     }
@@ -429,9 +501,13 @@ impl RoutingNodeBehaviour for InputContext {
     }
 
     fn evaluate(&self, input: &RoutingNodeEvaluatorInput) -> RoutingNodeResult {
-        let RoutingValue::Context { context } = input.value else { return RoutingNodeResult::default() };
-        let mut attributes: IndexMap<String, String> =
-            config_attributes(input.config).into_iter().map(|attribute| (attribute.key, attribute.value)).collect();
+        let RoutingValue::Context { context } = input.value else {
+            return RoutingNodeResult::default();
+        };
+        let mut attributes: IndexMap<String, String> = config_attributes(input.config)
+            .into_iter()
+            .map(|attribute| (attribute.key, attribute.value))
+            .collect();
         for (key, value) in context.attributes.iter().flatten() {
             attributes.insert(key.clone(), value.clone());
         }
@@ -450,9 +526,15 @@ impl RoutingNodeBehaviour for InputContext {
 
 fn input_context_kind() -> RoutingNodeKind {
     let mut prompt = field("prompt", "Routing prompt", RoutingConfigFieldKind::Textarea);
-    prompt.placeholder = Some("Optional extra routing guidance. The dry run uses its own sample prompt.".into());
-    prompt.help = Some("Stored with the policy only. It does not start work or call a model.".into());
-    let mut attributes = field("attributes", "Default attributes", RoutingConfigFieldKind::Attributes);
+    prompt.placeholder =
+        Some("Optional extra routing guidance. The dry run uses its own sample prompt.".into());
+    prompt.help =
+        Some("Stored with the policy only. It does not start work or call a model.".into());
+    let mut attributes = field(
+        "attributes",
+        "Default attributes",
+        RoutingConfigFieldKind::Attributes,
+    );
     attributes.help = Some("key=value pairs available to a condition's Input attribute.".into());
     RoutingNodeKind {
         descriptor: descriptor(
@@ -489,7 +571,12 @@ fn attribute_value(context: &RoutingSample, attribute: &str, key: &str) -> Strin
         "task.risk" => context.task.risk.clone(),
         "task.project" => context.task.project_id.clone().unwrap_or_default(),
         "task.tags" => context.task.tags.clone().unwrap_or_default().join(", "),
-        "attribute" => context.attributes.as_ref().and_then(|attributes| attributes.get(key)).cloned().unwrap_or_default(),
+        "attribute" => context
+            .attributes
+            .as_ref()
+            .and_then(|attributes| attributes.get(key))
+            .cloned()
+            .unwrap_or_default(),
         _ => String::new(),
     }
 }
@@ -509,26 +596,42 @@ impl RoutingNodeBehaviour for ConditionMatch {
         if config_string(config, "value").is_empty() {
             errors.push("A condition needs a value to compare against.".into());
         }
-        if config_string(config, "attribute") == "attribute" && config_string(config, "key").is_empty() {
+        if config_string(config, "attribute") == "attribute"
+            && config_string(config, "key").is_empty()
+        {
             errors.push("An Input attribute condition needs an attribute key.".into());
         }
         errors
     }
 
     fn evaluate(&self, input: &RoutingNodeEvaluatorInput) -> RoutingNodeResult {
-        let RoutingValue::Context { context } = input.value else { return RoutingNodeResult::default() };
+        let RoutingValue::Context { context } = input.value else {
+            return RoutingNodeResult::default();
+        };
         let attribute = config_string(input.config, "attribute");
         let operator = config_string(input.config, "operator");
         let expected = config_string(input.config, "value");
         let key = config_string(input.config, "key");
-        let matched = match_text(&attribute_value(context, &attribute, &key), &operator, &expected);
-        let label = label_of(ATTRIBUTES, &attribute).map(str::to_string).unwrap_or(attribute);
-        let verb = label_of(OPERATORS, &operator).map(str::to_string).unwrap_or(operator);
+        let matched = match_text(
+            &attribute_value(context, &attribute, &key),
+            &operator,
+            &expected,
+        );
+        let label = label_of(ATTRIBUTES, &attribute)
+            .map(str::to_string)
+            .unwrap_or(attribute);
+        let verb = label_of(OPERATORS, &operator)
+            .map(str::to_string)
+            .unwrap_or(operator);
         RoutingNodeResult {
             outputs: vec![RoutingOutput {
                 port: if matched { "match" } else { "no-match" }.into(),
                 value: input.value.clone(),
-                detail: if matched { format!("{label} {verb} \"{expected}\".") } else { format!("{label} does not {verb} \"{expected}\".") },
+                detail: if matched {
+                    format!("{label} {verb} \"{expected}\".")
+                } else {
+                    format!("{label} does not {verb} \"{expected}\".")
+                },
             }],
             terminal: None,
         }
@@ -581,7 +684,9 @@ impl RoutingNodeBehaviour for ConditionRisk {
     }
 
     fn evaluate(&self, input: &RoutingNodeEvaluatorInput) -> RoutingNodeResult {
-        let RoutingValue::Context { context } = input.value else { return RoutingNodeResult::default() };
+        let RoutingValue::Context { context } = input.value else {
+            return RoutingNodeResult::default();
+        };
         let selected = config_string_list(input.config, "risks");
         let risk = &context.task.risk;
         let matched = selected.contains(risk);
@@ -590,7 +695,11 @@ impl RoutingNodeBehaviour for ConditionRisk {
             outputs: vec![RoutingOutput {
                 port: if matched { "match" } else { "no-match" }.into(),
                 value: input.value.clone(),
-                detail: if matched { format!("Risk \"{risk}\" is in {list}.") } else { format!("Risk \"{risk}\" is not in {list}.") },
+                detail: if matched {
+                    format!("Risk \"{risk}\" is in {list}.")
+                } else {
+                    format!("Risk \"{risk}\" is not in {list}.")
+                },
             }],
             terminal: None,
         }
@@ -662,7 +771,13 @@ impl RoutingNodeBehaviour for SelectJev {
     }
 
     fn model_refs(&self, config: &Map<String, Value>) -> Vec<RoutingModelRef> {
-        config_string_list(config, "eligible").into_iter().map(|value| RoutingModelRef { field: "eligible".into(), value }).collect()
+        config_string_list(config, "eligible")
+            .into_iter()
+            .map(|value| RoutingModelRef {
+                field: "eligible".into(),
+                value,
+            })
+            .collect()
     }
 
     fn evaluate(&self, input: &RoutingNodeEvaluatorInput) -> RoutingNodeResult {
@@ -671,7 +786,9 @@ impl RoutingNodeBehaviour for SelectJev {
         }
         let mut fallback: Option<RoutingValueModel> = None;
         for value in config_string_list(input.config, "eligible") {
-            let Some((adapter, model)) = parse_qualified_model(&value) else { continue };
+            let Some((adapter, model)) = parse_qualified_model(&value) else {
+                continue;
+            };
             let candidate = model_value(input.catalog, &adapter, &model);
             match model_support(input.catalog, &adapter, &model) {
                 RoutingModelSupport::Supported => {
@@ -696,7 +813,11 @@ impl RoutingNodeBehaviour for SelectJev {
                 fallback.adapter, fallback.model
             );
             return RoutingNodeResult {
-                outputs: vec![RoutingOutput { port: "selected".into(), value: RoutingValue::Model(fallback), detail }],
+                outputs: vec![RoutingOutput {
+                    port: "selected".into(),
+                    value: RoutingValue::Model(fallback),
+                    detail,
+                }],
                 terminal: None,
             };
         }
@@ -712,10 +833,15 @@ impl RoutingNodeBehaviour for SelectJev {
 }
 
 fn select_jev_kind() -> RoutingNodeKind {
-    let mut eligible = field("eligible", "Eligible models", RoutingConfigFieldKind::Models);
+    let mut eligible = field(
+        "eligible",
+        "Eligible models",
+        RoutingConfigFieldKind::Models,
+    );
     eligible.multiple = Some(true);
     eligible.required = Some(true);
-    eligible.help = Some("In priority order. A model the live catalog no longer reports blocks save.".into());
+    eligible.help =
+        Some("In priority order. A model the live catalog no longer reports blocks save.".into());
     RoutingNodeKind {
         descriptor: descriptor(
             SELECT_JEV,
@@ -742,7 +868,10 @@ impl RoutingNodeBehaviour for ModelTarget {
 
     fn evaluate(&self, input: &RoutingNodeEvaluatorInput) -> RoutingNodeResult {
         match input.value {
-            RoutingValue::Model(model) => RoutingNodeResult { outputs: vec![], terminal: Some(model.clone()) },
+            RoutingValue::Model(model) => RoutingNodeResult {
+                outputs: vec![],
+                terminal: Some(model.clone()),
+            },
             _ => RoutingNodeResult::default(),
         }
     }
@@ -785,7 +914,10 @@ impl RoutingNodeBehaviour for Fallback {
         if value.is_empty() {
             vec![]
         } else {
-            vec![RoutingModelRef { field: "model".into(), value }]
+            vec![RoutingModelRef {
+                field: "model".into(),
+                value,
+            }]
         }
     }
 
@@ -793,10 +925,14 @@ impl RoutingNodeBehaviour for Fallback {
         if !matches!(input.value, RoutingValue::Context { .. }) {
             return RoutingNodeResult::default();
         }
-        let Some((adapter, model)) = parse_qualified_model(&config_string(input.config, "model")) else {
+        let Some((adapter, model)) = parse_qualified_model(&config_string(input.config, "model"))
+        else {
             return RoutingNodeResult::default();
         };
-        RoutingNodeResult { outputs: vec![], terminal: Some(model_value(input.catalog, &adapter, &model)) }
+        RoutingNodeResult {
+            outputs: vec![],
+            terminal: Some(model_value(input.catalog, &adapter, &model)),
+        }
     }
 }
 
@@ -822,7 +958,14 @@ fn fallback_kind() -> RoutingNodeKind {
 
 /// Register every v1 kind. A new kind is one more `register` call.
 pub fn register_built_in_routing_nodes(registry: &mut RoutingNodeRegistry) -> Result<(), String> {
-    for kind in [input_context_kind(), condition_match_kind(), condition_risk_kind(), select_jev_kind(), model_target_kind(), fallback_kind()] {
+    for kind in [
+        input_context_kind(),
+        condition_match_kind(),
+        condition_risk_kind(),
+        select_jev_kind(),
+        model_target_kind(),
+        fallback_kind(),
+    ] {
         registry.register(kind)?;
     }
     Ok(())
@@ -830,7 +973,8 @@ pub fn register_built_in_routing_nodes(registry: &mut RoutingNodeRegistry) -> Re
 
 pub fn create_routing_registry() -> RoutingNodeRegistry {
     let mut registry = RoutingNodeRegistry::default();
-    register_built_in_routing_nodes(&mut registry).expect("the built-in routing kinds are well-formed");
+    register_built_in_routing_nodes(&mut registry)
+        .expect("the built-in routing kinds are well-formed");
     registry
 }
 
@@ -840,8 +984,12 @@ pub fn routing_node_registry() -> &'static RoutingNodeRegistry {
     REGISTRY.get_or_init(create_routing_registry)
 }
 
-pub fn describe_routing_node_kinds(registry: Option<&RoutingNodeRegistry>) -> Vec<RoutingNodeKindDescriptor> {
-    registry.unwrap_or_else(|| routing_node_registry()).describe()
+pub fn describe_routing_node_kinds(
+    registry: Option<&RoutingNodeRegistry>,
+) -> Vec<RoutingNodeKindDescriptor> {
+    registry
+        .unwrap_or_else(|| routing_node_registry())
+        .describe()
 }
 
 /* ------------------------------------------------------------------ */
@@ -930,7 +1078,9 @@ pub enum RoutingModelSupport {
 }
 
 pub fn model_support(catalog: &RoutingCatalog, adapter: &str, model: &str) -> RoutingModelSupport {
-    let Some(entry) = catalog.get(adapter) else { return RoutingModelSupport::UnknownHarness };
+    let Some(entry) = catalog.get(adapter) else {
+        return RoutingModelSupport::UnknownHarness;
+    };
     if entry.status != crate::harness::HarnessModelStatus::Ok || entry.models.is_empty() {
         return RoutingModelSupport::Unverified;
     }
@@ -942,7 +1092,11 @@ pub fn model_support(catalog: &RoutingCatalog, adapter: &str, model: &str) -> Ro
 }
 
 pub fn model_label(catalog: &RoutingCatalog, adapter: &str, model: &str) -> Option<String> {
-    let found = catalog.get(adapter)?.models.iter().find(|candidate| candidate.id == model)?;
+    let found = catalog
+        .get(adapter)?
+        .models
+        .iter()
+        .find(|candidate| candidate.id == model)?;
     Some(found.label.clone().unwrap_or_else(|| found.id.clone()))
 }
 
@@ -953,7 +1107,13 @@ pub fn routing_catalog_from_entries(entries: &[RoutingCatalogEntry]) -> RoutingC
         if adapter.is_empty() {
             continue;
         }
-        catalog.insert(adapter.to_string(), RoutingCatalogEntry { adapter: adapter.to_string(), ..entry.clone() });
+        catalog.insert(
+            adapter.to_string(),
+            RoutingCatalogEntry {
+                adapter: adapter.to_string(),
+                ..entry.clone()
+            },
+        );
     }
     catalog
 }
@@ -988,15 +1148,26 @@ pub struct RoutingValidationOptions {
 }
 
 fn issue(code: &str, message: String) -> RoutingIssue {
-    RoutingIssue { code: code.into(), message, node_id: None, edge_id: None }
+    RoutingIssue {
+        code: code.into(),
+        message,
+        node_id: None,
+        edge_id: None,
+    }
 }
 
 fn node_issue(code: &str, message: String, node: &str) -> RoutingIssue {
-    RoutingIssue { node_id: Some(node.into()), ..issue(code, message) }
+    RoutingIssue {
+        node_id: Some(node.into()),
+        ..issue(code, message)
+    }
 }
 
 fn edge_issue(code: &str, message: String, edge: &str) -> RoutingIssue {
-    RoutingIssue { edge_id: Some(edge.into()), ..issue(code, message) }
+    RoutingIssue {
+        edge_id: Some(edge.into()),
+        ..issue(code, message)
+    }
 }
 
 /// `label || fallback`.
@@ -1023,16 +1194,28 @@ pub fn validate_routing_policy(
         errors.push(issue("name", "A policy needs a name.".into()));
     }
     if crate::js::length(name) > 120 {
-        errors.push(issue("name", "A policy name must be 120 characters or fewer.".into()));
+        errors.push(issue(
+            "name",
+            "A policy name must be 120 characters or fewer.".into(),
+        ));
     }
     if crate::js::length(&policy.description) > 2000 {
-        errors.push(issue("description", "A policy description must be 2000 characters or fewer.".into()));
+        errors.push(issue(
+            "description",
+            "A policy description must be 2000 characters or fewer.".into(),
+        ));
     }
     if policy.nodes.is_empty() {
-        errors.push(issue("empty", "A policy needs at least an input node.".into()));
+        errors.push(issue(
+            "empty",
+            "A policy needs at least an input node.".into(),
+        ));
     }
     if !policy.position.is_finite() {
-        errors.push(issue("position", "The policy order must be a number.".into()));
+        errors.push(issue(
+            "position",
+            "The policy order must be a number.".into(),
+        ));
     }
 
     let mut nodes: IndexMap<&str, &RoutingNode> = IndexMap::new();
@@ -1042,24 +1225,50 @@ pub fn validate_routing_policy(
             continue;
         }
         if nodes.contains_key(node.id.as_str()) {
-            errors.push(node_issue("node-duplicate", format!("Node id \"{}\" appears more than once.", node.id), &node.id));
+            errors.push(node_issue(
+                "node-duplicate",
+                format!("Node id \"{}\" appears more than once.", node.id),
+                &node.id,
+            ));
             continue;
         }
         nodes.insert(&node.id, node);
         if crate::js::trim(&node.label).is_empty() {
-            errors.push(node_issue("node-label", format!("Node \"{}\" needs a label.", node.id), &node.id));
+            errors.push(node_issue(
+                "node-label",
+                format!("Node \"{}\" needs a label.", node.id),
+                &node.id,
+            ));
         }
         let Some(kind) = registry.get(&node.kind) else {
-            errors.push(node_issue("node-kind", format!("Node \"{}\" uses unknown node kind \"{}\".", node.id, node.kind), &node.id));
+            errors.push(node_issue(
+                "node-kind",
+                format!(
+                    "Node \"{}\" uses unknown node kind \"{}\".",
+                    node.id, node.kind
+                ),
+                &node.id,
+            ));
             continue;
         };
         let d = &kind.descriptor;
         let shown = or(&node.label, &d.label);
         for message in kind.behaviour.validate_config(&node.config) {
-            errors.push(node_issue("node-config", format!("{shown}: {message}"), &node.id));
+            errors.push(node_issue(
+                "node-config",
+                format!("{shown}: {message}"),
+                &node.id,
+            ));
         }
         if !node.position.x.is_finite() || !node.position.y.is_finite() {
-            errors.push(node_issue("node-position", format!("Node \"{}\" has an invalid position.", or(&node.label, &node.id)), &node.id));
+            errors.push(node_issue(
+                "node-position",
+                format!(
+                    "Node \"{}\" has an invalid position.",
+                    or(&node.label, &node.id)
+                ),
+                &node.id,
+            ));
         }
         if d.terminal && policy.edges.iter().any(|edge| edge.from_node == node.id) {
             errors.push(node_issue(
@@ -1070,7 +1279,11 @@ pub fn validate_routing_policy(
         }
         if !d.terminal {
             for output in &d.outputs {
-                if !policy.edges.iter().any(|edge| edge.from_node == node.id && edge.from_port == output.id) {
+                if !policy
+                    .edges
+                    .iter()
+                    .any(|edge| edge.from_node == node.id && edge.from_port == output.id)
+                {
                     errors.push(node_issue(
                         "port-unconnected",
                         format!("{shown}'s \"{}\" output is not connected, so a rule can stop without a model.", output.label),
@@ -1080,10 +1293,16 @@ pub fn validate_routing_policy(
             }
         }
         for reference in kind.behaviour.model_refs(&node.config) {
-            let Some((adapter, model)) = parse_qualified_model(&reference.value) else { continue };
+            let Some((adapter, model)) = parse_qualified_model(&reference.value) else {
+                continue;
+            };
             if let Some(allowed) = allowed {
                 if adapter != "scripted" && !allowed.contains(&adapter) {
-                    errors.push(node_issue("model-not-allowed", format!("{shown} names {adapter}, which this project has not assigned."), &node.id));
+                    errors.push(node_issue(
+                        "model-not-allowed",
+                        format!("{shown} names {adapter}, which this project has not assigned."),
+                        &node.id,
+                    ));
                     continue;
                 }
             }
@@ -1115,12 +1334,19 @@ pub fn validate_routing_policy(
             errors.push(issue("edge-id", "Every connection needs an id.".into()));
         }
         if !edge_ids.insert(edge.id.as_str()) {
-            errors.push(edge_issue("edge-duplicate", format!("Connection id \"{}\" appears more than once.", edge.id), &edge.id));
+            errors.push(edge_issue(
+                "edge-duplicate",
+                format!("Connection id \"{}\" appears more than once.", edge.id),
+                &edge.id,
+            ));
         }
         let Some(from) = nodes.get(edge.from_node.as_str()) else {
             errors.push(edge_issue(
                 "edge-node",
-                format!("Connection \"{}\" starts at node \"{}\", which does not exist.", edge.id, edge.from_node),
+                format!(
+                    "Connection \"{}\" starts at node \"{}\", which does not exist.",
+                    edge.id, edge.from_node
+                ),
                 &edge.id,
             ));
             continue;
@@ -1128,24 +1354,50 @@ pub fn validate_routing_policy(
         let Some(to) = nodes.get(edge.to_node.as_str()) else {
             errors.push(edge_issue(
                 "edge-node",
-                format!("Connection \"{}\" ends at node \"{}\", which does not exist.", edge.id, edge.to_node),
+                format!(
+                    "Connection \"{}\" ends at node \"{}\", which does not exist.",
+                    edge.id, edge.to_node
+                ),
                 &edge.id,
             ));
             continue;
         };
-        let (Some(from_kind), Some(to_kind)) = (registry.get(&from.kind), registry.get(&to.kind)) else { continue };
-        let Some(output) = from_kind.descriptor.outputs.iter().find(|port| port.id == edge.from_port) else {
+        let (Some(from_kind), Some(to_kind)) = (registry.get(&from.kind), registry.get(&to.kind))
+        else {
+            continue;
+        };
+        let Some(output) = from_kind
+            .descriptor
+            .outputs
+            .iter()
+            .find(|port| port.id == edge.from_port)
+        else {
             errors.push(edge_issue(
                 "edge-port",
-                format!("Connection \"{}\" leaves \"{}\" through an unknown port \"{}\".", edge.id, or(&from.label, &from.kind), edge.from_port),
+                format!(
+                    "Connection \"{}\" leaves \"{}\" through an unknown port \"{}\".",
+                    edge.id,
+                    or(&from.label, &from.kind),
+                    edge.from_port
+                ),
                 &edge.id,
             ));
             continue;
         };
-        let Some(input) = to_kind.descriptor.inputs.iter().find(|port| port.id == edge.to_port) else {
+        let Some(input) = to_kind
+            .descriptor
+            .inputs
+            .iter()
+            .find(|port| port.id == edge.to_port)
+        else {
             errors.push(edge_issue(
                 "edge-port",
-                format!("Connection \"{}\" enters \"{}\" through an unknown port \"{}\".", edge.id, or(&to.label, &to.kind), edge.to_port),
+                format!(
+                    "Connection \"{}\" enters \"{}\" through an unknown port \"{}\".",
+                    edge.id,
+                    or(&to.label, &to.kind),
+                    edge.to_port
+                ),
                 &edge.id,
             ));
             continue;
@@ -1165,25 +1417,59 @@ pub fn validate_routing_policy(
                 &edge.id,
             ));
         }
-        if policy.edges.iter().filter(|other| other.from_node == edge.from_node && other.from_port == edge.from_port).count() > 1 {
-            errors.push(edge_issue("output-fanout", format!("{from_shown}'s \"{}\" output can only have one connection.", output.label), &edge.id));
+        if policy
+            .edges
+            .iter()
+            .filter(|other| other.from_node == edge.from_node && other.from_port == edge.from_port)
+            .count()
+            > 1
+        {
+            errors.push(edge_issue(
+                "output-fanout",
+                format!(
+                    "{from_shown}'s \"{}\" output can only have one connection.",
+                    output.label
+                ),
+                &edge.id,
+            ));
         }
     }
 
-    let starts: Vec<&RoutingNode> =
-        policy.nodes.iter().filter(|node| registry.get(&node.kind).is_some_and(|kind| kind.descriptor.start)).collect();
+    let starts: Vec<&RoutingNode> = policy
+        .nodes
+        .iter()
+        .filter(|node| {
+            registry
+                .get(&node.kind)
+                .is_some_and(|kind| kind.descriptor.start)
+        })
+        .collect();
     if starts.is_empty() {
-        errors.push(issue("start-missing", "A policy needs one Context / input node to start from.".into()));
+        errors.push(issue(
+            "start-missing",
+            "A policy needs one Context / input node to start from.".into(),
+        ));
     }
     if starts.len() > 1 {
-        errors.push(issue("start-multiple", "A policy can only have one Context / input node.".into()));
+        errors.push(issue(
+            "start-multiple",
+            "A policy can only have one Context / input node.".into(),
+        ));
     }
 
     // Reachability and cycles are properties of the graph, not of a sample.
-    let mut adjacency: HashMap<&str, Vec<&str>> = policy.nodes.iter().map(|node| (node.id.as_str(), Vec::new())).collect();
+    let mut adjacency: HashMap<&str, Vec<&str>> = policy
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), Vec::new()))
+        .collect();
     for edge in &policy.edges {
-        if nodes.contains_key(edge.from_node.as_str()) && nodes.contains_key(edge.to_node.as_str()) {
-            adjacency.entry(edge.from_node.as_str()).or_default().push(edge.to_node.as_str());
+        if nodes.contains_key(edge.from_node.as_str()) && nodes.contains_key(edge.to_node.as_str())
+        {
+            adjacency
+                .entry(edge.from_node.as_str())
+                .or_default()
+                .push(edge.to_node.as_str());
         }
     }
     if starts.len() == 1 {
@@ -1197,13 +1483,26 @@ pub fn validate_routing_policy(
         }
         for node in &policy.nodes {
             if !seen.contains(node.id.as_str()) {
-                errors.push(node_issue("unreachable", format!("{} is unreachable from Context / input.", or(&node.label, &node.id)), &node.id));
+                errors.push(node_issue(
+                    "unreachable",
+                    format!(
+                        "{} is unreachable from Context / input.",
+                        or(&node.label, &node.id)
+                    ),
+                    &node.id,
+                ));
             }
         }
     }
 
     // Colours: 0 unvisited, 1 on the stack, 2 done.
-    fn visit<'a>(id: &'a str, adjacency: &HashMap<&'a str, Vec<&'a str>>, color: &mut HashMap<&'a str, u8>, stack: &mut Vec<&'a str>, cycle: &mut Option<Vec<&'a str>>) {
+    fn visit<'a>(
+        id: &'a str,
+        adjacency: &HashMap<&'a str, Vec<&'a str>>,
+        color: &mut HashMap<&'a str, u8>,
+        stack: &mut Vec<&'a str>,
+        cycle: &mut Option<Vec<&'a str>>,
+    ) {
         if cycle.is_some() {
             return;
         }
@@ -1229,25 +1528,56 @@ pub fn validate_routing_policy(
     let mut color = HashMap::new();
     let mut cycle = None;
     for node in &policy.nodes {
-        visit(&node.id, &adjacency, &mut color, &mut Vec::new(), &mut cycle);
+        visit(
+            &node.id,
+            &adjacency,
+            &mut color,
+            &mut Vec::new(),
+            &mut cycle,
+        );
     }
     if let Some(cycle) = cycle {
-        let labels: Vec<&str> = cycle.iter().map(|id| nodes.get(id).map(|node| or(&node.label, id)).unwrap_or(id)).collect();
-        errors.push(issue("cycle", format!("The policy contains a cycle: {}.", labels.join(" → "))));
+        let labels: Vec<&str> = cycle
+            .iter()
+            .map(|id| nodes.get(id).map(|node| or(&node.label, id)).unwrap_or(id))
+            .collect();
+        errors.push(issue(
+            "cycle",
+            format!("The policy contains a cycle: {}.", labels.join(" → ")),
+        ));
     }
 
-    let fallbacks = policy.nodes.iter().filter(|node| node.kind == FALLBACK).count();
+    let fallbacks = policy
+        .nodes
+        .iter()
+        .filter(|node| node.kind == FALLBACK)
+        .count();
     if fallbacks == 0 {
-        errors.push(issue("fallback-missing", "A policy needs a Fallback node so it can always choose a model.".into()));
+        errors.push(issue(
+            "fallback-missing",
+            "A policy needs a Fallback node so it can always choose a model.".into(),
+        ));
     }
     if fallbacks > 1 {
-        warnings.push(issue("fallback-multiple", "More than one Fallback is configured; the dry run shows which one a path reaches.".into()));
+        warnings.push(issue(
+            "fallback-multiple",
+            "More than one Fallback is configured; the dry run shows which one a path reaches."
+                .into(),
+        ));
     }
-    if policy.nodes.iter().any(|node| node.config.keys().any(|key| secret_key().is_match(key))) {
+    if policy
+        .nodes
+        .iter()
+        .any(|node| node.config.keys().any(|key| secret_key().is_match(key)))
+    {
         errors.push(issue("secret", "A node config may not contain credentials. Jev credentials come from the existing secret store.".into()));
     }
 
-    RoutingValidationReport { ok: errors.is_empty(), errors, warnings }
+    RoutingValidationReport {
+        ok: errors.is_empty(),
+        errors,
+        warnings,
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1331,47 +1661,90 @@ pub fn dry_run_routing_policy(
     if !validation.ok {
         return base;
     }
-    let Some(start) = definition.nodes.iter().find(|node| registry.get(&node.kind).is_some_and(|kind| kind.descriptor.start)) else {
+    let Some(start) = definition.nodes.iter().find(|node| {
+        registry
+            .get(&node.kind)
+            .is_some_and(|kind| kind.descriptor.start)
+    }) else {
         return base;
     };
-    let nodes: HashMap<&str, &RoutingNode> = definition.nodes.iter().map(|node| (node.id.as_str(), node)).collect();
+    let nodes: HashMap<&str, &RoutingNode> = definition
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), node))
+        .collect();
     let mut path = Vec::new();
     let mut taken = HashSet::new();
     let mut current = Some(start);
-    let mut value = RoutingValue::Context { context: sample.clone() };
+    let mut value = RoutingValue::Context {
+        context: sample.clone(),
+    };
     let mut terminal: Option<RoutingValueModel> = None;
     let limit = definition.nodes.len() + 1;
     let mut step_index = 0;
 
     while let Some(node) = current.filter(|_| step_index < limit) {
         step_index += 1;
-        let Some(kind) = registry.get(&node.kind) else { break };
+        let Some(kind) = registry.get(&node.kind) else {
+            break;
+        };
         taken.insert(node.id.clone());
         let label = or(&node.label, &kind.descriptor.label).to_string();
-        let step = |port: Option<String>, port_label: Option<String>, detail: String| RoutingEvaluationStep {
-            node_id: node.id.clone(),
-            kind: node.kind.clone(),
-            label: label.clone(),
-            port,
-            port_label,
-            detail,
+        let step = |port: Option<String>, port_label: Option<String>, detail: String| {
+            RoutingEvaluationStep {
+                node_id: node.id.clone(),
+                kind: node.kind.clone(),
+                label: label.clone(),
+                port,
+                port_label,
+                detail,
+            }
         };
-        let result = kind.behaviour.evaluate(&RoutingNodeEvaluatorInput { config: &node.config, value: &value, catalog: &options.catalog });
+        let result = kind.behaviour.evaluate(&RoutingNodeEvaluatorInput {
+            config: &node.config,
+            value: &value,
+            catalog: &options.catalog,
+        });
         if let Some(resolved) = result.terminal {
-            path.push(step(None, None, format!("Resolved to {}/{}.", resolved.adapter, resolved.model)));
+            path.push(step(
+                None,
+                None,
+                format!("Resolved to {}/{}.", resolved.adapter, resolved.model),
+            ));
             terminal = Some(resolved);
             break;
         }
         let Some(output) = result.outputs.into_iter().next() else {
-            path.push(step(None, None, "The node produced no output, so the policy cannot continue.".into()));
+            path.push(step(
+                None,
+                None,
+                "The node produced no output, so the policy cannot continue.".into(),
+            ));
             break;
         };
-        let port_label = kind.descriptor.outputs.iter().find(|candidate| candidate.id == output.port).map(|port| port.label.clone());
+        let port_label = kind
+            .descriptor
+            .outputs
+            .iter()
+            .find(|candidate| candidate.id == output.port)
+            .map(|port| port.label.clone());
         let port_label = port_label.unwrap_or_else(|| output.port.clone());
-        path.push(step(Some(output.port.clone()), Some(port_label.clone()), output.detail.clone()));
+        path.push(step(
+            Some(output.port.clone()),
+            Some(port_label.clone()),
+            output.detail.clone(),
+        ));
         value = output.value;
-        let Some(edge) = definition.edges.iter().find(|candidate| candidate.from_node == node.id && candidate.from_port == output.port) else {
-            path.push(step(Some(output.port.clone()), Some(port_label), "This output is not connected, so the path stops here.".into()));
+        let Some(edge) = definition
+            .edges
+            .iter()
+            .find(|candidate| candidate.from_node == node.id && candidate.from_port == output.port)
+        else {
+            path.push(step(
+                Some(output.port.clone()),
+                Some(port_label),
+                "This output is not connected, so the path stops here.".into(),
+            ));
             break;
         };
         current = nodes.get(edge.to_node.as_str()).copied();
@@ -1385,7 +1758,10 @@ pub fn dry_run_routing_policy(
     }
     base.path = path;
     let Some(terminal) = terminal else {
-        base.errors.push(issue("no-model", "The path did not reach a model target or fallback.".into()));
+        base.errors.push(issue(
+            "no-model",
+            "The path did not reach a model target or fallback.".into(),
+        ));
         return base;
     };
     RoutingDryRun {
@@ -1420,11 +1796,19 @@ pub struct RoutingSelection {
 }
 
 pub fn automatic_routing() -> RoutingSelection {
-    RoutingSelection { mode: RoutingSelectionMode::Automatic, policy_id: None, account_id: None }
+    RoutingSelection {
+        mode: RoutingSelectionMode::Automatic,
+        policy_id: None,
+        account_id: None,
+    }
 }
 
 fn trimmed_string(raw: &Map<String, Value>, key: &str) -> Option<String> {
-    raw.get(key).and_then(Value::as_str).map(crate::js::trim).filter(|text| !text.is_empty()).map(str::to_string)
+    raw.get(key)
+        .and_then(Value::as_str)
+        .map(crate::js::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
 }
 
 /// Read `project.configuration.routing`, tolerating older/hand-edited shapes.
@@ -1435,13 +1819,24 @@ pub fn project_routing_selection(configuration: &Value) -> RoutingSelection {
     let policy_id = trimmed_string(&raw, "policyId");
     let account_id = trimmed_string(&raw, "accountId").map(Some);
     match (policy, policy_id) {
-        (true, Some(policy_id)) => RoutingSelection { mode: RoutingSelectionMode::Policy, policy_id: Some(policy_id), account_id },
-        _ => RoutingSelection { mode: RoutingSelectionMode::Automatic, policy_id: None, account_id },
+        (true, Some(policy_id)) => RoutingSelection {
+            mode: RoutingSelectionMode::Policy,
+            policy_id: Some(policy_id),
+            account_id,
+        },
+        _ => RoutingSelection {
+            mode: RoutingSelectionMode::Automatic,
+            policy_id: None,
+            account_id,
+        },
     }
 }
 
 /// A new configuration with the selection written canonically.
-pub fn with_project_routing_selection(configuration: &Value, selection: &RoutingSelection) -> Map<String, Value> {
+pub fn with_project_routing_selection(
+    configuration: &Value,
+    selection: &RoutingSelection,
+) -> Map<String, Value> {
     let mut config = config_record(configuration);
     let routing = match (&selection.mode, &selection.policy_id) {
         (RoutingSelectionMode::Policy, Some(policy_id)) if !policy_id.is_empty() => {
@@ -1466,18 +1861,34 @@ mod tests {
     use super::*;
 
     fn node(id: &str, kind: &str, config: Value) -> RoutingNode {
-        RoutingNode { id: id.into(), kind: kind.into(), label: id.into(), config: config_record(&config), position: RoutingPosition { x: 0.0, y: 0.0 } }
+        RoutingNode {
+            id: id.into(),
+            kind: kind.into(),
+            label: id.into(),
+            config: config_record(&config),
+            position: RoutingPosition { x: 0.0, y: 0.0 },
+        }
     }
 
     fn edge(id: &str, from: &str, port: &str, to: &str, to_port: &str) -> RoutingEdge {
-        RoutingEdge { id: id.into(), from_node: from.into(), from_port: port.into(), to_node: to.into(), to_port: to_port.into() }
+        RoutingEdge {
+            id: id.into(),
+            from_node: from.into(),
+            from_port: port.into(),
+            to_node: to.into(),
+            to_port: to_port.into(),
+        }
     }
 
     fn catalog() -> RoutingCatalog {
         routing_catalog_from_entries(&[RoutingCatalogEntry {
             adapter: "claude".into(),
             status: crate::harness::HarnessModelStatus::Ok,
-            models: vec![RoutingCatalogModel { id: "sonnet".into(), label: Some("Sonnet".into()), default: None }],
+            models: vec![RoutingCatalogModel {
+                id: "sonnet".into(),
+                label: Some("Sonnet".into()),
+                default: None,
+            }],
             detail: None,
         }])
     }
@@ -1491,7 +1902,11 @@ mod tests {
                 position: 0.0,
                 nodes: vec![
                     node("in", INPUT_CONTEXT, json!({})),
-                    node("risk", CONDITION_RISK, json!({ "risks": ["high", "critical"] })),
+                    node(
+                        "risk",
+                        CONDITION_RISK,
+                        json!({ "risks": ["high", "critical"] }),
+                    ),
                     node("jev", SELECT_JEV, json!({ "eligible": ["claude/sonnet"] })),
                     node("target", MODEL_TARGET, json!({})),
                     node("fallback", FALLBACK, json!({ "model": "claude/sonnet" })),
@@ -1514,27 +1929,56 @@ mod tests {
 
     #[test]
     fn a_complete_policy_validates_and_dry_runs() {
-        let options = RoutingValidationOptions { catalog: catalog(), ..Default::default() };
-        let report = validate_routing_policy(&policy().definition, routing_node_registry(), &options);
+        let options = RoutingValidationOptions {
+            catalog: catalog(),
+            ..Default::default()
+        };
+        let report =
+            validate_routing_policy(&policy().definition, routing_node_registry(), &options);
         assert!(report.ok, "{:?}", report.errors);
         let sample = routing_sample_from_task(
             "go",
-            RoutingSampleTask { title: "t".into(), objective: "o".into(), risk: "high".into(), project_id: None, tags: None },
+            RoutingSampleTask {
+                title: "t".into(),
+                objective: "o".into(),
+                risk: "high".into(),
+                project_id: None,
+                tags: None,
+            },
         );
         let run = dry_run_routing_policy(&policy(), routing_node_registry(), &sample, &options);
         assert!(run.ok);
         assert_eq!(run.qualified_model.as_deref(), Some("claude/sonnet"));
         assert_eq!(run.model_label.as_deref(), Some("Sonnet"));
-        assert_eq!(run.path.iter().map(|step| step.node_id.as_str()).collect::<Vec<_>>(), vec!["in", "risk", "jev", "target"]);
+        assert_eq!(
+            run.path
+                .iter()
+                .map(|step| step.node_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["in", "risk", "jev", "target"]
+        );
     }
 
     #[test]
     fn validation_names_the_problems() {
         let mut broken = policy().definition;
         broken.edges.retain(|edge| edge.id != "e5");
-        broken.nodes.push(node("secret", CONDITION_MATCH, json!({ "apiKey": "x" })));
-        let report = validate_routing_policy(&broken, routing_node_registry(), &RoutingValidationOptions { catalog: catalog(), ..Default::default() });
-        let codes: Vec<&str> = report.errors.iter().map(|issue| issue.code.as_str()).collect();
+        broken
+            .nodes
+            .push(node("secret", CONDITION_MATCH, json!({ "apiKey": "x" })));
+        let report = validate_routing_policy(
+            &broken,
+            routing_node_registry(),
+            &RoutingValidationOptions {
+                catalog: catalog(),
+                ..Default::default()
+            },
+        );
+        let codes: Vec<&str> = report
+            .errors
+            .iter()
+            .map(|issue| issue.code.as_str())
+            .collect();
         assert!(codes.contains(&"port-unconnected"));
         assert!(codes.contains(&"unreachable"));
         assert!(codes.contains(&"secret"));
@@ -1544,11 +1988,21 @@ mod tests {
     fn selection_round_trips() {
         let config = with_project_routing_selection(
             &json!({ "theme": "dark" }),
-            &RoutingSelection { mode: RoutingSelectionMode::Policy, policy_id: Some("pol".into()), account_id: Some(Some("acc".into())) },
+            &RoutingSelection {
+                mode: RoutingSelectionMode::Policy,
+                policy_id: Some("pol".into()),
+                account_id: Some(Some("acc".into())),
+            },
         );
-        assert_eq!(Value::Object(config.clone()), json!({ "theme": "dark", "routing": { "mode": "policy", "policyId": "pol", "accountId": "acc" } }));
+        assert_eq!(
+            Value::Object(config.clone()),
+            json!({ "theme": "dark", "routing": { "mode": "policy", "policyId": "pol", "accountId": "acc" } })
+        );
         let selection = project_routing_selection(&Value::Object(config));
         assert_eq!(selection.policy_id.as_deref(), Some("pol"));
-        assert_eq!(project_routing_selection(&json!({ "routing": { "mode": "policy" } })).mode, RoutingSelectionMode::Automatic);
+        assert_eq!(
+            project_routing_selection(&json!({ "routing": { "mode": "policy" } })).mode,
+            RoutingSelectionMode::Automatic
+        );
     }
 }

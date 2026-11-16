@@ -12,9 +12,16 @@ fn every_constant_has_the_same_rust_value() {
     for (name, expected) in constants::all() {
         match constant(name) {
             None => problems.push(format!("{name}: no Rust value")),
-            Some(actual) if actual != *expected => problems.push(format!("{name}:\n    ts:   {expected}\n    rust: {actual}")),
+            Some(actual) if actual != *expected => {
+                problems.push(format!("{name}:\n    ts:   {expected}\n    rust: {actual}"))
+            }
             Some(_) => {}
         }
     }
-    assert!(problems.is_empty(), "{} constants differ:\n{}", problems.len(), problems.join("\n"));
+    assert!(
+        problems.is_empty(),
+        "{} constants differ:\n{}",
+        problems.len(),
+        problems.join("\n")
+    );
 }

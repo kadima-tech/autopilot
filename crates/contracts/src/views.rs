@@ -8,17 +8,20 @@ use serde_json::{Map, Value};
 use crate::attachments::ImageOutput;
 use crate::change_request::ChangeRequestStatus;
 use crate::credential_broker::{BillingMode, BillingSource};
-use crate::design_review::{DesignGate, DesignIntent, DesignOutputMode, DesignReviewStatus, DesignStage};
-use crate::events::Diffstat;
-use crate::domain::{
-    NoteRoutingInfo, ProjectIntegrationProvider, ProjectNoteStatus, ProjectNoteTransfer, ProjectStage, ProjectTaskAssignee,
-    ProjectTaskKind, ProjectTaskStatus, RunStatus, WorkstreamStatus,
+use crate::design_review::{
+    DesignGate, DesignIntent, DesignOutputMode, DesignReviewStatus, DesignStage,
 };
+use crate::domain::{
+    NoteRoutingInfo, ProjectIntegrationProvider, ProjectNoteStatus, ProjectNoteTransfer,
+    ProjectStage, ProjectTaskAssignee, ProjectTaskKind, ProjectTaskStatus, RunStatus,
+    WorkstreamStatus,
+};
+use crate::events::Diffstat;
 use crate::harness::normalize_harness_model;
 use crate::harness_settings::{HarnessSettingKey, HarnessSettingSource, HarnessSettings};
 use crate::runtime_identity::RuntimeApprovalState;
-use crate::visual_evidence::VisualEvidence;
 use crate::view;
+use crate::visual_evidence::VisualEvidence;
 
 #[crate::contract]
 pub enum AttentionKind {
@@ -619,22 +622,44 @@ fn unavailable_reason(label: &str, integration: Option<&ProjectIntegrationView>)
         return format!("No {label} connection is configured for this project; the Autopilot board is the source of truth.");
     };
     if !integration.enabled {
-        return format!("The {label} connection is disabled; the Autopilot board is the source of truth.");
+        return format!(
+            "The {label} connection is disabled; the Autopilot board is the source of truth."
+        );
     }
     if integration.auth.state == ProjectIntegrationAuthState::NeedsReauth {
-        let detail = integration.auth.message.as_deref().filter(|m| !m.is_empty()).map(|m| format!(" {m}")).unwrap_or_default();
+        let detail = integration
+            .auth
+            .message
+            .as_deref()
+            .filter(|m| !m.is_empty())
+            .map(|m| format!(" {m}"))
+            .unwrap_or_default();
         return format!(
             "{label} needs reauthorization before it can sync tickets.{detail} The Autopilot board is the source of truth until then."
         );
     }
     if !integration.configured {
-        return format!("The {label} connection is not configured; the Autopilot board is the source of truth.");
+        return format!(
+            "The {label} connection is not configured; the Autopilot board is the source of truth."
+        );
     }
-    let detail = integration.status.message.as_deref().filter(|m| !m.is_empty()).map(|m| format!(": {m}")).unwrap_or_default();
-    format!("The {label} connection is not usable{detail}; the Autopilot board is the source of truth.")
+    let detail = integration
+        .status
+        .message
+        .as_deref()
+        .filter(|m| !m.is_empty())
+        .map(|m| format!(": {m}"))
+        .unwrap_or_default();
+    format!(
+        "The {label} connection is not usable{detail}; the Autopilot board is the source of truth."
+    )
 }
 
-fn platform(provider: Option<String>, reason: String, needs_reauthorization: bool) -> ProjectTaskDelivery {
+fn platform(
+    provider: Option<String>,
+    reason: String,
+    needs_reauthorization: bool,
+) -> ProjectTaskDelivery {
     ProjectTaskDelivery {
         source: "platform".to_string(),
         label: "Platform".to_string(),
@@ -647,15 +672,26 @@ fn platform(provider: Option<String>, reason: String, needs_reauthorization: boo
 
 /// Which delivery state wins right now. The platform is the fallback, not an
 /// error: only a task linked to a working tracker in effect hands status to it.
-pub fn project_task_delivery(external_source: Option<&str>, integrations: &[ProjectIntegrationView], trackers: &TrackerLabels) -> ProjectTaskDelivery {
-    let label = |provider: &str| trackers.get(provider).cloned().unwrap_or_else(|| provider.to_string());
+pub fn project_task_delivery(
+    external_source: Option<&str>,
+    integrations: &[ProjectIntegrationView],
+    trackers: &TrackerLabels,
+) -> ProjectTaskDelivery {
+    let label = |provider: &str| {
+        trackers
+            .get(provider)
+            .cloned()
+            .unwrap_or_else(|| provider.to_string())
+    };
     let source = external_source.filter(|source| !source.is_empty());
     let external = source.filter(|source| trackers.contains_key(*source));
     if let (Some(source), None) = (source, external) {
         return platform(None, format!("\"{source}\" is not a supported tracker; the Autopilot board is the source of truth."), false);
     }
     if let Some(external) = external {
-        let integration = integrations.iter().find(|candidate| candidate.provider == external);
+        let integration = integrations
+            .iter()
+            .find(|candidate| candidate.provider == external);
         if integration.is_some_and(tracker_usable) {
             return ProjectTaskDelivery {
                 source: external.to_string(),
@@ -666,10 +702,19 @@ pub fn project_task_delivery(external_source: Option<&str>, integrations: &[Proj
                 needs_reauthorization: false,
             };
         }
-        let reauth = integration.is_some_and(|integration| integration.auth.state == ProjectIntegrationAuthState::NeedsReauth);
-        return platform(Some(external.to_string()), unavailable_reason(&label(external), integration), reauth);
+        let reauth = integration.is_some_and(|integration| {
+            integration.auth.state == ProjectIntegrationAuthState::NeedsReauth
+        });
+        return platform(
+            Some(external.to_string()),
+            unavailable_reason(&label(external), integration),
+            reauth,
+        );
     }
-    let usable: Vec<_> = integrations.iter().filter(|integration| tracker_usable(integration)).collect();
+    let usable: Vec<_> = integrations
+        .iter()
+        .filter(|integration| tracker_usable(integration))
+        .collect();
     if usable.len() == 1 {
         let provider = &usable[0].provider;
         return platform(
@@ -685,13 +730,21 @@ pub fn project_task_delivery(external_source: Option<&str>, integrations: &[Proj
             false,
         );
     }
-    if let Some(broken) = integrations.iter().find(|candidate| candidate.auth.state == ProjectIntegrationAuthState::NeedsReauth) {
-        return platform(Some(broken.provider.clone()), unavailable_reason(&label(&broken.provider), Some(broken)), true);
+    if let Some(broken) = integrations
+        .iter()
+        .find(|candidate| candidate.auth.state == ProjectIntegrationAuthState::NeedsReauth)
+    {
+        return platform(
+            Some(broken.provider.clone()),
+            unavailable_reason(&label(&broken.provider), Some(broken)),
+            true,
+        );
     }
     platform(
         None,
         if integrations.is_empty() {
-            "No issue tracker is configured; the Autopilot board is the source of truth.".to_string()
+            "No issue tracker is configured; the Autopilot board is the source of truth."
+                .to_string()
         } else {
             "The configured tracker connection is not usable; the Autopilot board is the source of truth.".to_string()
         },
@@ -738,7 +791,8 @@ pub struct ProjectRoutingView {
 }
 
 fn first_present<'a>(config: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a Value> {
-    keys.iter().find_map(|key| config.get(*key).filter(|value| !value.is_null()))
+    keys.iter()
+        .find_map(|key| config.get(*key).filter(|value| !value.is_null()))
 }
 
 /// Only string values survive; a malformed entry is ignored.
@@ -747,7 +801,9 @@ fn string_map(value: Option<&Value>) -> IndexMap<String, String> {
     if let Some(Value::Object(map)) = value {
         for (key, entry) in map {
             let adapter = crate::js::trim(key);
-            let Some(entry) = entry.as_str() else { continue };
+            let Some(entry) = entry.as_str() else {
+                continue;
+            };
             let profile = crate::js::trim(entry);
             if !adapter.is_empty() && !profile.is_empty() {
                 out.insert(adapter.to_string(), profile.to_string());
@@ -762,7 +818,10 @@ fn string_map(value: Option<&Value>) -> IndexMap<String, String> {
 pub fn project_harness_policy(configuration: &Value) -> ProjectHarnessPolicy {
     let empty = Map::new();
     let config = configuration.as_object().unwrap_or(&empty);
-    let allowed = first_present(config, &["allowedHarnesses", "harnesses", "allowedAdapters"]);
+    let allowed = first_present(
+        config,
+        &["allowedHarnesses", "harnesses", "allowedAdapters"],
+    );
     let default = first_present(config, &["defaultHarness", "defaultAdapter"]);
     ProjectHarnessPolicy {
         allowed_harnesses: allowed.and_then(crate::harness_settings::string_list),
@@ -781,11 +840,18 @@ pub fn project_harness_policy(configuration: &Value) -> ProjectHarnessPolicy {
 /// Whether a project may run an adapter. `scripted` is the platform's own
 /// test double and is always allowed.
 pub fn project_allows_harness(policy: &ProjectHarnessPolicy, adapter: &str) -> bool {
-    adapter == "scripted" || policy.allowed_harnesses.as_ref().is_none_or(|allowed| allowed.iter().any(|a| a == adapter))
+    adapter == "scripted"
+        || policy
+            .allowed_harnesses
+            .as_ref()
+            .is_none_or(|allowed| allowed.iter().any(|a| a == adapter))
 }
 
 /// The imported account (profile id) this project pins for an adapter.
-pub fn project_harness_account<'a>(policy: &'a ProjectHarnessPolicy, adapter: &str) -> Option<&'a str> {
+pub fn project_harness_account<'a>(
+    policy: &'a ProjectHarnessPolicy,
+    adapter: &str,
+) -> Option<&'a str> {
     policy.harness_accounts.get(adapter).map(String::as_str)
 }
 
@@ -794,7 +860,10 @@ pub fn project_harness_account<'a>(policy: &'a ProjectHarnessPolicy, adapter: &s
 ///
 /// [`HARNESS_DEFAULT_MODEL`]: crate::harness::HARNESS_DEFAULT_MODEL
 pub fn project_harness_model(policy: &ProjectHarnessPolicy, adapter: &str) -> Option<String> {
-    normalize_harness_model(policy.harness_models.get(adapter).map(String::as_str), Some(adapter))
+    normalize_harness_model(
+        policy.harness_models.get(adapter).map(String::as_str),
+        Some(adapter),
+    )
 }
 
 #[view]
@@ -992,7 +1061,10 @@ mod tests {
             "accounts": { "claude": " p1 ", "codex": 3 },
             "autoRoute": false
         }));
-        assert_eq!(policy.allowed_harnesses, Some(vec!["claude".to_string(), "codex".to_string()]));
+        assert_eq!(
+            policy.allowed_harnesses,
+            Some(vec!["claude".to_string(), "codex".to_string()])
+        );
         assert_eq!(policy.default_harness.as_deref(), Some("codex"));
         assert_eq!(project_harness_account(&policy, "claude"), Some("p1"));
         assert_eq!(project_harness_account(&policy, "codex"), None);
@@ -1005,13 +1077,20 @@ mod tests {
     #[test]
     fn delivery_falls_back_to_the_platform_honestly() {
         assert_eq!(
-            project_task_delivery(None, &[], &TrackerLabels::new()).reason.as_deref(),
+            project_task_delivery(None, &[], &TrackerLabels::new())
+                .reason
+                .as_deref(),
             Some("No issue tracker is configured; the Autopilot board is the source of truth.")
         );
-        let trackers: TrackerLabels = [("linear".to_string(), "Linear".to_string())].into_iter().collect();
+        let trackers: TrackerLabels = [("linear".to_string(), "Linear".to_string())]
+            .into_iter()
+            .collect();
         let unsupported = project_task_delivery(Some("jira"), &[], &trackers);
         assert_eq!(unsupported.source, "platform");
-        assert!(unsupported.reason.unwrap().starts_with("\"jira\" is not a supported tracker"));
+        assert!(unsupported
+            .reason
+            .unwrap()
+            .starts_with("\"jira\" is not a supported tracker"));
         assert_eq!(
             project_task_delivery(Some("linear"), &[], &trackers).reason.as_deref(),
             Some("No Linear connection is configured for this project; the Autopilot board is the source of truth.")

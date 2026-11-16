@@ -49,11 +49,15 @@ pub fn parse_image_output(value: &Value) -> Option<ImageOutput> {
 /// Malformed entries are dropped rather than failing the whole run, and a
 /// duplicate id never paints the same image twice.
 pub fn parse_image_outputs(value: &Value) -> Vec<ImageOutput> {
-    let Some(items) = value.as_array() else { return Vec::new() };
+    let Some(items) = value.as_array() else {
+        return Vec::new();
+    };
     let mut seen = std::collections::HashSet::new();
     let mut images = Vec::new();
     for item in items {
-        let Some(image) = parse_image_output(item) else { continue };
+        let Some(image) = parse_image_output(item) else {
+            continue;
+        };
         if seen.insert(image.attachment.id.clone()) {
             images.push(image);
         }

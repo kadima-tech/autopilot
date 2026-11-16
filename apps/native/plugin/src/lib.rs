@@ -324,7 +324,8 @@ pub trait View {
 
 pub type ViewFactory = Rc<dyn Fn(ViewContext, &mut Window, &mut App) -> Box<dyn View>>;
 /// Builds a panel: a view about one thing, placed inside another view's slot.
-pub type PanelFactory = Rc<dyn Fn(ViewContext, PanelSubject, &mut Window, &mut App) -> Box<dyn View>>;
+pub type PanelFactory =
+    Rc<dyn Fn(ViewContext, PanelSubject, &mut Window, &mut App) -> Box<dyn View>>;
 
 /// What a panel is about. The view that owns the slot says; a panel reads the
 /// thing itself from the [`Workspace`], so it stays current.
@@ -534,7 +535,10 @@ mod tests {
         assert!(!registry.has_view("view"));
         assert!(!registry.has_view("autopilot.planning/view"));
         assert!(registry.has_tab("acme.kanban/cards"));
-        assert!(!registry.has_view("acme.kanban/cards"), "a tab is not a view");
+        assert!(
+            !registry.has_view("acme.kanban/cards"),
+            "a tab is not a view"
+        );
     }
 
     #[test]
@@ -564,6 +568,9 @@ mod tests {
         assert_eq!(intent.index("index"), Some(2));
         assert_eq!(intent.text("missing"), None);
         assert_eq!(intent.scope, Some(ProjectScope::Project("proj_1".into())));
-        assert_eq!(Intent::new(intents::BOARD_OPEN).in_all_work().scope, Some(ProjectScope::All));
+        assert_eq!(
+            Intent::new(intents::BOARD_OPEN).in_all_work().scope,
+            Some(ProjectScope::All)
+        );
     }
 }

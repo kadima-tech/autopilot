@@ -5,6 +5,8 @@
 //! The controls are live: tabs, segments, groups and the list (click, or
 //! focus it and use ↓/j ↑/k) change state, and the field takes text.
 
+use autopilot_shared::design::ProjectTask;
+use autopilot_shared::task_refs::TaskDirectory;
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme, UI_FONT};
 use autopilot_ui::{
@@ -17,8 +19,6 @@ use gpui::{
     Focusable, FontWeight, SharedString, TitlebarOptions, UniformListScrollHandle, Window,
     WindowBounds, WindowOptions,
 };
-use autopilot_shared::design::ProjectTask;
-use autopilot_shared::task_refs::TaskDirectory;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;

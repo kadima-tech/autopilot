@@ -1,9 +1,9 @@
 //! The planning chat's widgets: proposal and outcome cards, refinement
 //! sessions, breakout cards and focus links, over the shared chat registry.
 
-use autopilot_kit::cards::{self, card, decide, hint, row, title};
 use autopilot_chat::widgets::{detail, tone_line};
 use autopilot_chat::{ChatWidget, WidgetCx, WidgetRegistry};
+use autopilot_kit::cards::{self, card, decide, hint, row, title};
 use autopilot_shared::chat::ChatEntry;
 use autopilot_shared::de::text_at;
 use autopilot_shared::planning::{

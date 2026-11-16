@@ -9,10 +9,19 @@ pub const SUPERVISOR_ID: &str = "head-of-product";
 pub const SUPERVISOR_LIMITS: &str = "I consolidate PM reports and route your instructions to a named project manager. I do not do engineering, approve requests, merge, deploy or change project autonomy. A queued instruction is not a completed outcome.";
 
 fn reply_needs_project(value: &serde_json::Value) -> Vec<Issue> {
-    let source = value.get("sourceSeq").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
-    let project = value.get("projectId").and_then(serde_json::Value::as_str).is_some_and(|id| !id.is_empty());
+    let source = value
+        .get("sourceSeq")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(0.0);
+    let project = value
+        .get("projectId")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|id| !id.is_empty());
     if source != 0.0 && !project {
-        vec![Issue::custom(Vec::new(), "An escalation reply needs its originating project")]
+        vec![Issue::custom(
+            Vec::new(),
+            "An escalation reply needs its originating project",
+        )]
     } else {
         Vec::new()
     }
@@ -131,7 +140,8 @@ pub fn project_conditions(
 
 pub fn supervisor_status_text(overview: &SupervisorOverview) -> String {
     if overview.projects.is_empty() {
-        return "No projects are visible in this control plane yet. Create a project to begin.".to_string();
+        return "No projects are visible in this control plane yet. Create a project to begin."
+            .to_string();
     }
     let lines: Vec<String> = overview
         .projects
@@ -140,17 +150,32 @@ pub fn supervisor_status_text(overview: &SupervisorOverview) -> String {
             let reports = project
                 .reports
                 .iter()
-                .map(|report| format!("  PM: {} (source {})", report.report.text, report.report.occurred_at))
+                .map(|report| {
+                    format!(
+                        "  PM: {} (source {})",
+                        report.report.text, report.report.occurred_at
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join("\n");
-            let conditions = project.conditions.iter().map(|condition| condition.as_str()).collect::<Vec<_>>().join(", ").replace('_', " ");
+            let conditions = project
+                .conditions
+                .iter()
+                .map(|condition| condition.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+                .replace('_', " ");
             format!(
                 "{} — {conditions} · stage {} · {} active · {} source coverage\n{}",
                 project.name,
                 project.stage,
                 project.active_work,
                 project.coverage.as_str(),
-                if reports.is_empty() { "  No PM report yet; health is unknown.".to_string() } else { reports }
+                if reports.is_empty() {
+                    "  No PM report yet; health is unknown.".to_string()
+                } else {
+                    reports
+                }
             )
         })
         .collect();

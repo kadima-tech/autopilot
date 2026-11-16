@@ -2,8 +2,8 @@
 //! the scopes, "who you are" and the empty-board note.
 
 use super::{field, icon_button, read, set_text};
-use autopilot_kit::cards::{hint, title};
 use crate::PlanningScreen;
+use autopilot_kit::cards::{hint, title};
 use autopilot_kit::screen::section_head;
 use autopilot_shared::planning::board::{BoardFilters, BoardScope, BoardView, BoardViewer};
 use autopilot_ui::theme::{color, text, theme, translucent};

@@ -109,13 +109,13 @@ impl Recorder {
                 let on_error = |e| eprintln!("autopilot voice: {e}");
                 let stream = match config.sample_format() {
                     cpal::SampleFormat::F32 => device.build_input_stream(
-                        &config.into(),
+                        config.into(),
                         move |data: &[f32], _| push(&sink, data, channels),
                         on_error,
                         None,
                     ),
                     cpal::SampleFormat::I16 => device.build_input_stream(
-                        &config.into(),
+                        config.into(),
                         move |data: &[i16], _| {
                             let floats: Vec<f32> =
                                 data.iter().map(|s| *s as f32 / i16::MAX as f32).collect();

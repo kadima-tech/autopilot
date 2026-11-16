@@ -4,8 +4,8 @@
 use super::{AppWindow, KEY_CONTEXT};
 use crate::palette::{CommandPalette, PaletteEvent};
 use autopilot_kit::new_task::{NewTaskDialog, NewTaskEvent};
-use autopilot_shared::present::palette::{palette_commands, PaletteTarget};
 use autopilot_plugin::{intents, Intent};
+use autopilot_shared::present::palette::{palette_commands, PaletteTarget};
 use autopilot_shared::present::ProjectScope;
 use gpui::IntoElement;
 use gpui::{actions, AnyElement, AppContext, Context, Entity, KeyBinding, Subscription, Window};
@@ -61,9 +61,8 @@ impl AppWindow {
         let commands = palette_commands(&app.config, |reference| {
             self.registry.command(reference).is_some()
         });
-        let entity = cx.new(|cx| {
-            CommandPalette::new(&commands, &app.projects, &app.workstreams, window, cx)
-        });
+        let entity = cx
+            .new(|cx| CommandPalette::new(&commands, &app.projects, &app.workstreams, window, cx));
         let subscription = cx.subscribe_in(
             &entity,
             window,
@@ -106,7 +105,11 @@ impl AppWindow {
                     .intent_view(intents::PROJECT_OPEN)
                     .is_some_and(|view| view.id == self.active);
                 if pages {
-                    self.dispatch(Intent::new(intents::PROJECT_OPEN).with("id", id), window, cx);
+                    self.dispatch(
+                        Intent::new(intents::PROJECT_OPEN).with("id", id),
+                        window,
+                        cx,
+                    );
                 }
             }
             PaletteTarget::Workstream { id, project_id } => self.dispatch(

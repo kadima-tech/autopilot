@@ -102,8 +102,8 @@ pub fn write<T: TrackerPanel>(
         move |client| Ok(run_command(&client, kind, payload, &fallback)),
         move |this: &mut T, result, cx| {
             let outcome = result.map_err(|e| e.message()).and_then(|r| r);
-            let refresh = outcome.is_ok()
-                || (this.refresh_after_failed_sync() && kind.ends_with(".sync"));
+            let refresh =
+                outcome.is_ok() || (this.refresh_after_failed_sync() && kind.ends_with(".sync"));
             match outcome {
                 Ok(result) => {
                     let note = done(this, result, cx);
@@ -425,7 +425,8 @@ impl GenericTrackerPanel {
         if current != self.read_from {
             self.read_from = current;
             let text = settings_text(row(self));
-            self.settings.update(cx, |input, cx| input.set_text(text, cx));
+            self.settings
+                .update(cx, |input, cx| input.set_text(text, cx));
             self.confirming = false;
         }
     }
@@ -493,7 +494,11 @@ impl Render for GenericTrackerPanel {
         right.push(
             Button::new(
                 SharedString::from(format!("{}-save", self.tracker.id)),
-                if connected { "Save connection" } else { "Connect" },
+                if connected {
+                    "Save connection"
+                } else {
+                    "Connect"
+                },
             )
             .primary()
             .disabled(busy)
@@ -602,7 +607,12 @@ impl TrackerPanels {
     }
 
     /// The panels for `project_id`, made on first show.
-    pub fn elements(&mut self, project_id: &str, window: &mut Window, cx: &mut App) -> Vec<AnyView> {
+    pub fn elements(
+        &mut self,
+        project_id: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyView> {
         let Some(context) = &self.context else {
             return Vec::new();
         };
@@ -643,6 +653,8 @@ mod tests {
         let parsed = parse_settings(r#"{"token":"t","team":7}"#).expect("an object");
         assert_eq!(parsed.get("team"), Some(&json!(7)));
         assert!(parse_settings("[1]").is_err());
-        assert!(parse_settings("{nope").unwrap_err().starts_with("That is not valid JSON"));
+        assert!(parse_settings("{nope")
+            .unwrap_err()
+            .starts_with("That is not valid JSON"));
     }
 }

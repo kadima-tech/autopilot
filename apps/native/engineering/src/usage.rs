@@ -6,8 +6,8 @@
 //! bar and the existing harness rows both open this same inspector, so no
 //! entry point loses the detail it used to lead to.
 
-use autopilot_kit::screen::{self, section_head};
 use crate::shell::status_bar::{HarnessSegment, UsageSegment};
+use autopilot_kit::screen::{self, section_head};
 use autopilot_shared::api::{ApiClient, Harness, UsageReport};
 use autopilot_shared::harness::shared_usage_groups;
 use autopilot_shared::present::{self, harness_tone, now_seconds, plural, short};
@@ -359,9 +359,7 @@ impl UsagePanel {
                 .into_any_element(),
         );
 
-        elements.push(
-            section_head("Harness allowance", Some("Every account")).into_any_element(),
-        );
+        elements.push(section_head("Harness allowance", Some("Every account")).into_any_element());
         let installed: Vec<&Harness> = self.harnesses.iter().filter(|h| h.installed).collect();
         if installed.is_empty() {
             elements.push(
@@ -405,10 +403,13 @@ impl UsagePanel {
                         .items_center()
                         .gap(px(6.))
                         .child(group.account.clone())
-                        .when(group.credential_ready, |el| el.child(Tag::new("credential ready")))
-                        .when(group.credential_status.as_deref() == Some("unreadable"), |el| {
-                            el.child(Tag::new("cannot decrypt"))
+                        .when(group.credential_ready, |el| {
+                            el.child(Tag::new("credential ready"))
                         })
+                        .when(
+                            group.credential_status.as_deref() == Some("unreadable"),
+                            |el| el.child(Tag::new("cannot decrypt")),
+                        )
                         .into_any_element(),
                     div()
                         .text_size(text::small())

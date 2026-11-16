@@ -18,14 +18,14 @@ use autopilot_shared::api::{ApiClient, Project};
 use autopilot_shared::projects::github::{self, Reconnect, Repository, Step};
 use autopilot_shared::projects::github_status;
 use autopilot_shared::projects::integrations::{
-    github_saved, last_synced, oauth_available_flag, remove_question, task_delivery,
-    GithubAccount, GithubDraft, SyncToggles, GITHUB, OAUTH_UNAVAILABLE_HINT,
+    github_saved, last_synced, oauth_available_flag, remove_question, task_delivery, GithubAccount,
+    GithubDraft, SyncToggles, GITHUB, OAUTH_UNAVAILABLE_HINT,
 };
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{hint_text, mono, Banner, Button, Field, Pill, TextInput};
 use gpui::{
-    div, prelude::*, px, AnyElement, AnyView, App, AppContext, ClickEvent, ClipboardItem,
-    Context, Entity, Subscription, Task, Window,
+    div, prelude::*, px, AnyElement, AnyView, App, AppContext, ClickEvent, ClipboardItem, Context,
+    Entity, Subscription, Task, Window,
 };
 
 pub const PLUGIN: &str = "autopilot.github";
@@ -379,11 +379,7 @@ impl GithubPanel {
         cx.notify();
     }
 
-    fn render_reconnect(
-        &self,
-        account: &GithubAccount,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_reconnect(&self, account: &GithubAccount, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
         let state = &self.reconnect;
         let unavailable = self.oauth_available == Some(false);
@@ -422,11 +418,7 @@ impl GithubPanel {
                             .child(
                                 Button::new(
                                     "github-copy-code",
-                                    if self.copied {
-                                        "Copied"
-                                    } else {
-                                        "Copy code"
-                                    },
+                                    if self.copied { "Copied" } else { "Copy code" },
                                 )
                                 .on_click(cx.listener(
                                     move |this, _: &ClickEvent, _, cx| {
@@ -443,11 +435,9 @@ impl GithubPanel {
                                     "github-open-device",
                                     "Open GitHub device authorization ↗",
                                 )
-                                .on_click(cx.listener(
-                                    move |_, _: &ClickEvent, _, cx| {
-                                        cx.open_url(&url)
-                                    },
-                                )),
+                                .on_click(
+                                    cx.listener(move |_, _: &ClickEvent, _, cx| cx.open_url(&url)),
+                                ),
                             )
                             .child(Button::new("github-reconnect-cancel", "Cancel").on_click(
                                 cx.listener(|this, _: &ClickEvent, _, cx| {

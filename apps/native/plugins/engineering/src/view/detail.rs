@@ -2,11 +2,11 @@
 //! Memory tabs, and the writes and reads behind them.
 
 use super::{EngineeringScreen, Tab};
-use autopilot_kit::cards::hint;
 use crate::chat_source::WorkstreamChatSource;
+use autopilot_chat::ChatView;
+use autopilot_kit::cards::hint;
 use autopilot_kit::screen;
 use autopilot_kit::screen::section_head;
-use autopilot_chat::ChatView;
 use autopilot_shared::actions::{self, ActionContext, ActionKind, Command};
 use autopilot_shared::api::{command_outcome, ChangeRequest, Diff, Workstream};
 use autopilot_shared::memory::WorkerMemoryContext;
@@ -386,15 +386,15 @@ impl EngineeringScreen {
                             .chain(self.others.titles()),
                     )
                     .selected(selected)
-                    .on_select(cx.listener(move |this, ix: &usize, window, cx| {
-                        match tabs.get(*ix) {
+                    .on_select(cx.listener(
+                        move |this, ix: &usize, window, cx| match tabs.get(*ix) {
                             Some(tab) => this.set_tab(*tab, cx),
                             None => {
                                 this.others.open(*ix - tabs.len(), window, cx);
                                 cx.notify();
                             }
-                        }
-                    }))
+                        },
+                    ))
             })
     }
 

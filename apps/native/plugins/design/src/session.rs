@@ -4,9 +4,9 @@
 //! forward and whether a prototype is actually clickable.
 
 use super::DesignScreen;
+use autopilot_chat::Outcome;
 use autopilot_kit::cards::hint;
 use autopilot_kit::screen;
-use autopilot_chat::Outcome;
 use autopilot_shared::api::{run_command, ApiClient, ApiResult};
 use autopilot_shared::design::{
     carried_forward_label, count_label, count_payload, prototype_payload, prototype_state_label,

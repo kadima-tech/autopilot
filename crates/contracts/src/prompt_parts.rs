@@ -76,7 +76,9 @@ pub fn supervisor_rules() -> &'static str {
 /// Static prompt text by part; `design.handoff` is rendered from the pinned
 /// design and `context.file` has no text.
 pub fn prompt_part(part: PromptPartId) -> Option<&'static str> {
-    constants::value("PROMPT_PARTS").get(part.as_str()).and_then(serde_json::Value::as_str)
+    constants::value("PROMPT_PARTS")
+        .get(part.as_str())
+        .and_then(serde_json::Value::as_str)
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -126,7 +128,11 @@ pub fn plugin_tools_prompt(tools: &[PluginToolUsage]) -> String {
         return String::new();
     }
     let mut lines = vec!["Additional tools for this run. Call one with `autopilot tool <key> '<json input>'`; it prints the result as JSON.".to_string()];
-    lines.extend(tools.iter().map(|tool| format!("- {}: {}", tool.id, tool.usage)));
+    lines.extend(
+        tools
+            .iter()
+            .map(|tool| format!("- {}: {}", tool.id, tool.usage)),
+    );
     lines.join("\n")
 }
 
@@ -160,7 +166,9 @@ pub fn compose_prompt(parts: &[PromptPartId], ctx: &PromptContext) -> ComposedPr
     let tools = ctx.tools.as_ref();
     let has_url = |url: Option<&str>| url.is_some_and(|url| !url.is_empty());
 
-    let role = [P::RoleSupervisor, P::RoleDesign, P::RoleBreakout, P::RolePm].into_iter().find(|role| has(*role));
+    let role = [P::RoleSupervisor, P::RoleDesign, P::RoleBreakout, P::RolePm]
+        .into_iter()
+        .find(|role| has(*role));
     if let Some(role) = role {
         let tools = match role {
             P::RolePm => Some(P::ToolPlanningPm),
@@ -179,20 +187,35 @@ pub fn compose_prompt(parts: &[PromptPartId], ctx: &PromptContext) -> ComposedPr
         pieces.push(title.unwrap_or_default());
         pieces.push(objective.unwrap_or_default());
         let task = pieces.join("\n\n");
-        return ComposedPrompt { combined: format!("{rules}\n\n{task}"), system: rules, task };
+        return ComposedPrompt {
+            combined: format!("{rules}\n\n{task}"),
+            system: rules,
+            task,
+        };
     }
 
     let conflict_fix = has(P::RulesConflictFix);
     let image = has(P::ToolImage) && has_url(tools.and_then(|t| t.image_url));
     let memory = has(P::ToolMemory) && has_url(tools.and_then(|t| t.memory_url));
-    let design = if has(P::DesignHandoff) { ctx.task.as_ref().and_then(|task| task.design) } else { None };
+    let design = if has(P::DesignHandoff) {
+        ctx.task.as_ref().and_then(|task| task.design)
+    } else {
+        None
+    };
     let handoff = design_handoff_section(design);
 
-    let system = if conflict_fix { format!("{}\n\n{}", autopilot_rules(), conflict_fix_rules()) } else { autopilot_rules().to_string() };
+    let system = if conflict_fix {
+        format!("{}\n\n{}", autopilot_rules(), conflict_fix_rules())
+    } else {
+        autopilot_rules().to_string()
+    };
     let mut task: Vec<String> = vec![
         title.unwrap_or_default().to_string(),
         String::new(),
-        objective.filter(|text| !text.is_empty()).unwrap_or("Complete the task described above.").to_string(),
+        objective
+            .filter(|text| !text.is_empty())
+            .unwrap_or("Complete the task described above.")
+            .to_string(),
     ];
     if !handoff.is_empty() {
         task.extend([String::new(), handoff]);
@@ -240,5 +263,9 @@ pub fn compose_prompt(parts: &[PromptPartId], ctx: &PromptContext) -> ComposedPr
     if !plugins.is_empty() {
         combined.extend([String::new(), plugins]);
     }
-    ComposedPrompt { system, task: task.join("\n"), combined: combined.join("\n") }
+    ComposedPrompt {
+        system,
+        task: task.join("\n"),
+        combined: combined.join("\n"),
+    }
 }

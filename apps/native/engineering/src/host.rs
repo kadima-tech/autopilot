@@ -52,10 +52,7 @@ use switcher::{ProjectSwitcher, SwitcherEvent};
 /// The key context of the whole window.
 pub const KEY_CONTEXT: &str = "Engineering";
 
-actions!(
-    host,
-    [ShowActivity, ShowChanges, FocusList, ImportProjects]
-);
+actions!(host, [ShowActivity, ShowChanges, FocusList, ImportProjects]);
 
 /// Show a view of the main window by its layout id.
 #[derive(Clone, PartialEq, Default, gpui::Action)]
@@ -301,7 +298,12 @@ impl AppWindow {
             capture,
             bug_report,
             usage,
-            _subscriptions: vec![capture_events, switcher_events, usage_events, catalog_events],
+            _subscriptions: vec![
+                capture_events,
+                switcher_events,
+                usage_events,
+                catalog_events,
+            ],
         };
         view.apply_layout(cx);
         let wanted = wanted.map(|id| id.as_str().to_owned());

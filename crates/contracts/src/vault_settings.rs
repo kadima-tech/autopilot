@@ -3,7 +3,9 @@
 use serde_json::{Map, Value};
 
 use crate::computers::ComputerView;
-use crate::harness_credentials::{CredentialCiphertext, RecoveryWrap, SealedBoxEnvelope, VaultRecipientKind, VaultView};
+use crate::harness_credentials::{
+    CredentialCiphertext, RecoveryWrap, SealedBoxEnvelope, VaultRecipientKind, VaultView,
+};
 use crate::runtime_identity::RuntimeApprovalState;
 use crate::view;
 

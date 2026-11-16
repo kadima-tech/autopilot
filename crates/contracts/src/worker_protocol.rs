@@ -9,7 +9,9 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde::Serialize;
 
-use crate::chat::{ChatActivityMode, ChatOutputKind, ChatOutputSpec, ChatSurface, ChatWorkspace, ToolGrantId};
+use crate::chat::{
+    ChatActivityMode, ChatOutputKind, ChatOutputSpec, ChatSurface, ChatWorkspace, ToolGrantId,
+};
 use crate::prompt_parts::PromptPartId;
 use crate::tools::LeaseToolGrant;
 use crate::{contract, view};
@@ -194,7 +196,8 @@ pub struct LeaseChatOptions<'a> {
 pub fn lease_chat(surface: ChatSurface, options: &LeaseChatOptions) -> LeaseChat {
     use PromptPartId as P;
     let lease = surface_lease(surface);
-    let mut parts: Vec<PromptPartId> = if surface == ChatSurface::Workstream && options.conflict_fix {
+    let mut parts: Vec<PromptPartId> = if surface == ChatSurface::Workstream && options.conflict_fix
+    {
         let mut parts = vec![P::RulesWorktree, P::RulesConflictFix];
         parts.extend_from_slice(&lease.prompt_parts[1..]);
         parts
@@ -208,7 +211,12 @@ pub fn lease_chat(surface: ChatSurface, options: &LeaseChatOptions) -> LeaseChat
             .iter()
             .filter_map(|id| {
                 let url = options.tools?.url(*id)?;
-                Some(LeaseToolGrant { id: id.as_str().to_string(), url: url.to_string(), version: None, usage: None })
+                Some(LeaseToolGrant {
+                    id: id.as_str().to_string(),
+                    url: url.to_string(),
+                    version: None,
+                    usage: None,
+                })
             })
             .collect(),
     };
@@ -219,11 +227,15 @@ pub fn lease_chat(surface: ChatSurface, options: &LeaseChatOptions) -> LeaseChat
             P::ToolPr => granted("pr.open"),
             P::ToolImage => granted("image.add"),
             P::ToolMemory => granted("memory.propose"),
-            P::ToolPlanningPm | P::ToolPlanningBreakout => tool_grants.iter().any(|grant| grant.id.starts_with("planning.")),
+            P::ToolPlanningPm | P::ToolPlanningBreakout => tool_grants
+                .iter()
+                .any(|grant| grant.id.starts_with("planning.")),
             _ => true,
         });
     } else if surface == ChatSurface::Workstream
-        && options.tools.is_some_and(|tools| tools.url(ToolGrantId::MemoryPropose).is_some())
+        && options
+            .tools
+            .is_some_and(|tools| tools.url(ToolGrantId::MemoryPropose).is_some())
         && !parts.contains(&P::ToolMemory)
     {
         parts.push(P::ToolMemory);
@@ -232,10 +244,22 @@ pub fn lease_chat(surface: ChatSurface, options: &LeaseChatOptions) -> LeaseChat
         surface,
         prompt_parts: parts,
         tool_grants,
-        instructions: options.instructions.clone().filter(|instructions| !instructions.is_empty()),
+        instructions: options
+            .instructions
+            .clone()
+            .filter(|instructions| !instructions.is_empty()),
         workspace: lease.workspace,
-        context_file: lease.context_file.map(|(file, objective)| LeaseContextFile { file: file.into(), objective: objective.into() }),
-        output: lease.output.map(|(file, max_bytes)| ChatOutputSpec { kind: ChatOutputKind::JsonFile, file: file.into(), max_bytes }),
+        context_file: lease
+            .context_file
+            .map(|(file, objective)| LeaseContextFile {
+                file: file.into(),
+                objective: objective.into(),
+            }),
+        output: lease.output.map(|(file, max_bytes)| ChatOutputSpec {
+            kind: ChatOutputKind::JsonFile,
+            file: file.into(),
+            max_bytes,
+        }),
         activity: lease.activity,
     }
 }
@@ -261,10 +285,22 @@ pub fn purpose_for_surface(surface: ChatSurface) -> Option<LeasePurpose> {
 }
 
 /// A lease's `chat`, derived from v1 fields when the control plane predates v2.
-pub fn chat_for_lease(chat: Option<&LeaseChat>, purpose: Option<LeasePurpose>, conflict_fix: bool, tools: Option<&LeaseToolUrls>) -> LeaseChat {
+pub fn chat_for_lease(
+    chat: Option<&LeaseChat>,
+    purpose: Option<LeasePurpose>,
+    conflict_fix: bool,
+    tools: Option<&LeaseToolUrls>,
+) -> LeaseChat {
     match chat {
         Some(chat) => chat.clone(),
-        None => lease_chat(surface_for_purpose(purpose), &LeaseChatOptions { conflict_fix, tools, ..Default::default() }),
+        None => lease_chat(
+            surface_for_purpose(purpose),
+            &LeaseChatOptions {
+                conflict_fix,
+                tools,
+                ..Default::default()
+            },
+        ),
     }
 }
 
@@ -294,11 +330,21 @@ fn legacy_prefix(surface: ChatSurface) -> &'static str {
 }
 
 /// The header a worker puts on a lease message for a control plane speaking `protocol`.
-pub fn lease_message_header(kind: LeaseMessageKind, surface: ChatSurface, protocol: i64) -> LeaseMessageHeader {
+pub fn lease_message_header(
+    kind: LeaseMessageKind,
+    surface: ChatSurface,
+    protocol: i64,
+) -> LeaseMessageHeader {
     if protocol >= 2 {
-        LeaseMessageHeader { kind: kind.as_str().to_string(), surface: Some(surface) }
+        LeaseMessageHeader {
+            kind: kind.as_str().to_string(),
+            surface: Some(surface),
+        }
     } else {
-        LeaseMessageHeader { kind: format!("{}{}", legacy_prefix(surface), kind.as_str()), surface: None }
+        LeaseMessageHeader {
+            kind: format!("{}{}", legacy_prefix(surface), kind.as_str()),
+            surface: None,
+        }
     }
 }
 
@@ -312,20 +358,37 @@ pub struct LeaseMessage {
 }
 
 /// Read a lease message; `None` for messages that are not about a lease.
-pub fn read_lease_message(kind: Option<&serde_json::Value>, surface: Option<&serde_json::Value>) -> Option<LeaseMessage> {
+pub fn read_lease_message(
+    kind: Option<&serde_json::Value>,
+    surface: Option<&serde_json::Value>,
+) -> Option<LeaseMessage> {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
-    let pattern = PATTERN.get_or_init(|| Regex::new(r"^(?:(planning|design|supervisor)\.)?(heartbeat|event|complete)$").unwrap());
+    let pattern = PATTERN.get_or_init(|| {
+        Regex::new(r"^(?:(planning|design|supervisor)\.)?(heartbeat|event|complete)$").unwrap()
+    });
     let text = crate::js::to_string(kind).unwrap_or_default();
     let captures = pattern.captures(&text)?;
     let kind = LeaseMessageKind::from_wire(captures.get(2)?.as_str())?;
     if let Some(prefix) = captures.get(1) {
-        return Some(LeaseMessage { kind, surface: ChatSurface::from_wire(prefix.as_str()), protocol: 1 });
+        return Some(LeaseMessage {
+            kind,
+            surface: ChatSurface::from_wire(prefix.as_str()),
+            protocol: 1,
+        });
     }
     match surface {
-        None => Some(LeaseMessage { kind, surface: Some(ChatSurface::Workstream), protocol: 1 }),
+        None => Some(LeaseMessage {
+            kind,
+            surface: Some(ChatSurface::Workstream),
+            protocol: 1,
+        }),
         Some(value) => {
             let name = crate::js::to_string(Some(value)).unwrap_or_else(|| "null".to_string());
-            Some(LeaseMessage { kind, surface: ChatSurface::from_wire(&name), protocol: 2 })
+            Some(LeaseMessage {
+                kind,
+                surface: ChatSurface::from_wire(&name),
+                protocol: 2,
+            })
         }
     }
 }
@@ -337,12 +400,30 @@ mod tests {
 
     #[test]
     fn surfaces_get_their_parts_and_tools() {
-        let parts = |surface, conflict_fix| lease_chat(surface, &LeaseChatOptions { conflict_fix, ..Default::default() }).prompt_parts;
+        let parts = |surface, conflict_fix| {
+            lease_chat(
+                surface,
+                &LeaseChatOptions {
+                    conflict_fix,
+                    ..Default::default()
+                },
+            )
+            .prompt_parts
+        };
         use PromptPartId as P;
-        assert_eq!(parts(ChatSurface::Workstream, false), vec![P::RulesWorktree, P::DesignHandoff, P::ToolPr, P::ToolImage]);
+        assert_eq!(
+            parts(ChatSurface::Workstream, false),
+            vec![P::RulesWorktree, P::DesignHandoff, P::ToolPr, P::ToolImage]
+        );
         assert_eq!(
             parts(ChatSurface::Workstream, true),
-            vec![P::RulesWorktree, P::RulesConflictFix, P::DesignHandoff, P::ToolPr, P::ToolImage]
+            vec![
+                P::RulesWorktree,
+                P::RulesConflictFix,
+                P::DesignHandoff,
+                P::ToolPr,
+                P::ToolImage
+            ]
         );
         let tools = LeaseToolUrls {
             open_change_url: Some(None),
@@ -350,21 +431,54 @@ mod tests {
             memory_url: Some(Some("http://mem".into())),
             ..Default::default()
         };
-        let chat = lease_chat(ChatSurface::Workstream, &LeaseChatOptions { tools: Some(&tools), ..Default::default() });
-        assert_eq!(chat.tool_grants.iter().map(|grant| grant.id.as_str()).collect::<Vec<_>>(), vec!["image.add", "memory.propose"]);
+        let chat = lease_chat(
+            ChatSurface::Workstream,
+            &LeaseChatOptions {
+                tools: Some(&tools),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            chat.tool_grants
+                .iter()
+                .map(|grant| grant.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["image.add", "memory.propose"]
+        );
         assert_eq!(chat.prompt_parts.last(), Some(&P::ToolMemory));
     }
 
     #[test]
     fn lease_messages_read_both_protocols() {
-        assert_eq!(serde_json::to_value(lease_message_header(LeaseMessageKind::Event, ChatSurface::Breakout, 1)).unwrap(), json!({ "type": "planning.event" }));
         assert_eq!(
-            serde_json::to_value(lease_message_header(LeaseMessageKind::Complete, ChatSurface::Design, 2)).unwrap(),
+            serde_json::to_value(lease_message_header(
+                LeaseMessageKind::Event,
+                ChatSurface::Breakout,
+                1
+            ))
+            .unwrap(),
+            json!({ "type": "planning.event" })
+        );
+        assert_eq!(
+            serde_json::to_value(lease_message_header(
+                LeaseMessageKind::Complete,
+                ChatSurface::Design,
+                2
+            ))
+            .unwrap(),
             json!({ "type": "complete", "surface": "design" })
         );
         let read = read_lease_message(Some(&json!("design.heartbeat")), None).unwrap();
-        assert_eq!((read.kind, read.surface, read.protocol), (LeaseMessageKind::Heartbeat, Some(ChatSurface::Design), 1));
-        assert_eq!(read_lease_message(Some(&json!("event")), Some(&json!("nope"))).unwrap().surface, None);
+        assert_eq!(
+            (read.kind, read.surface, read.protocol),
+            (LeaseMessageKind::Heartbeat, Some(ChatSurface::Design), 1)
+        );
+        assert_eq!(
+            read_lease_message(Some(&json!("event")), Some(&json!("nope")))
+                .unwrap()
+                .surface,
+            None
+        );
         assert!(read_lease_message(Some(&json!("hello")), None).is_none());
     }
 }

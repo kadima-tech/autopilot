@@ -6,14 +6,22 @@
 
 use serde_json::Value;
 
-use crate::harnesses::{harness_broker_method, harness_definitions, harness_short_name, CredentialStorage, HarnessBrokerProvider};
+use crate::harnesses::{
+    harness_broker_method, harness_definitions, harness_short_name, CredentialStorage,
+    HarnessBrokerProvider,
+};
 use crate::{contract, view};
 
 /// Harnesses in effect with a broker sign-in method.
 pub fn subscription_harnesses() -> Vec<String> {
     harness_definitions()
         .iter()
-        .filter(|definition| definition.credentials().iter().any(|method| method.storage == CredentialStorage::Broker))
+        .filter(|definition| {
+            definition
+                .credentials()
+                .iter()
+                .any(|method| method.storage == CredentialStorage::Broker)
+        })
         .map(|definition| definition.id().to_string())
         .collect()
 }
@@ -49,7 +57,9 @@ impl BillingMode {
 
     pub fn description(self) -> &'static str {
         match self {
-            BillingMode::Subscription => "Draws on the subscription account connected to the credential broker.",
+            BillingMode::Subscription => {
+                "Draws on the subscription account connected to the credential broker."
+            }
             BillingMode::Credits => "Billed per token against the profile's API key.",
         }
     }
@@ -80,7 +90,10 @@ impl BillingSource {
 
 fn billing_field(settings: &Value) -> Option<BillingMode> {
     let record = settings.as_object()?;
-    let value = record.get("billingMode").filter(|value| !value.is_null()).or_else(|| record.get("billing"))?;
+    let value = record
+        .get("billingMode")
+        .filter(|value| !value.is_null())
+        .or_else(|| record.get("billing"))?;
     normalize_billing_mode(value)
 }
 
@@ -105,7 +118,9 @@ impl BillingEvidence {
     pub fn label(self) -> &'static str {
         match self {
             BillingEvidence::Recorded => "Live billing test recorded",
-            BillingEvidence::Unverified => "Live billing test not recorded — credit-backed until proven",
+            BillingEvidence::Unverified => {
+                "Live billing test not recorded — credit-backed until proven"
+            }
         }
     }
 
@@ -151,11 +166,15 @@ pub fn reconnect_instruction(harness_id: &str) -> String {
 /// Why the account needs a reconnect, when the broker knows.
 pub fn reconnect_reason_label(code: Option<&str>) -> &'static str {
     match code {
-        Some("refresh_token_reused") => "The refresh token was already used (a second refresher spent it).",
+        Some("refresh_token_reused") => {
+            "The refresh token was already used (a second refresher spent it)."
+        }
         Some("refresh_token_expired") => "The refresh token expired.",
         Some("refresh_token_invalidated") => "The vendor revoked the refresh token.",
         Some("refresh_rejected") => "The vendor refused the refresh.",
-        Some("crash_during_refresh") => "Autopilot stopped during a refresh, so the rotated token could not be saved.",
+        Some("crash_during_refresh") => {
+            "Autopilot stopped during a refresh, so the rotated token could not be saved."
+        }
         Some("vault_unavailable") => "The broker could not open the vault key.",
         _ => "The last refresh did not succeed.",
     }
@@ -309,8 +328,12 @@ pub fn broker_provider_defaults(harness_id: &str) -> Option<BrokerProviderDefaul
 }
 
 /// Vendor error codes that are terminal: the account must reconnect.
-pub const TERMINAL_REFRESH_ERROR_CODES: &[&str] =
-    &["refresh_token_reused", "refresh_token_expired", "refresh_token_invalidated", "invalid_grant"];
+pub const TERMINAL_REFRESH_ERROR_CODES: &[&str] = &[
+    "refresh_token_reused",
+    "refresh_token_expired",
+    "refresh_token_invalidated",
+    "invalid_grant",
+];
 
 pub fn is_terminal_refresh_error(code: Option<&str>) -> bool {
     code.is_some_and(|code| TERMINAL_REFRESH_ERROR_CODES.contains(&code))
@@ -346,22 +369,37 @@ mod tests {
     fn subscription_harnesses_come_from_broker_methods() {
         crate::harnesses::register_fixture_definitions();
         assert_eq!(subscription_harnesses(), vec!["codex", "grok"]);
-        assert!(broker_provider_defaults("codex").unwrap().token_endpoint.starts_with("https://auth.openai.com"));
+        assert!(broker_provider_defaults("codex")
+            .unwrap()
+            .token_endpoint
+            .starts_with("https://auth.openai.com"));
         assert_eq!(broker_provider_defaults("claude"), None);
     }
 
     #[test]
     fn billing_mode_is_read_without_guessing() {
-        assert_eq!(normalize_billing_mode(&json!(" Subscription ")), Some(BillingMode::Subscription));
+        assert_eq!(
+            normalize_billing_mode(&json!(" Subscription ")),
+            Some(BillingMode::Subscription)
+        );
         assert_eq!(normalize_billing_mode(&json!("free")), None);
-        assert_eq!(profile_billing_mode(&json!({ "billing": "credits" })), Some(BillingMode::Credits));
+        assert_eq!(
+            profile_billing_mode(&json!({ "billing": "credits" })),
+            Some(BillingMode::Credits)
+        );
         assert_eq!(project_billing_mode(&json!([])), None);
     }
 
     #[test]
     fn vendor_error_codes_prefer_the_top_level() {
-        assert_eq!(vendor_refresh_error_code(&json!({ "error": { "code": "refresh_token_reused" } })), "refresh_token_reused");
-        assert_eq!(vendor_refresh_error_code(&json!({ "error": "invalid_grant" })), "invalid_grant");
+        assert_eq!(
+            vendor_refresh_error_code(&json!({ "error": { "code": "refresh_token_reused" } })),
+            "refresh_token_reused"
+        );
+        assert_eq!(
+            vendor_refresh_error_code(&json!({ "error": "invalid_grant" })),
+            "invalid_grant"
+        );
         assert_eq!(vendor_refresh_error_code(&json!(null)), "refresh_rejected");
     }
 }

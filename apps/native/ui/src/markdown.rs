@@ -425,7 +425,9 @@ mod tests {
         document(markdown)
             .iter()
             .map(|block| match block {
-                Block::Paragraph(spans) => spans.iter().map(|s| shown(s, tasks).0).collect::<String>(),
+                Block::Paragraph(spans) => {
+                    spans.iter().map(|s| shown(s, tasks).0).collect::<String>()
+                }
                 Block::Code { text, .. } => text.clone(),
                 other => panic!("{other:?}"),
             })
@@ -445,7 +447,8 @@ mod tests {
 
     #[test]
     fn task_references_show_titles_and_code_stays_literal() {
-        let message = "Blocked by ptask_92e782f4a3 and ptask_0000000000; see (ptask_92e782f4a3).\n\n\
+        let message =
+            "Blocked by ptask_92e782f4a3 and ptask_0000000000; see (ptask_92e782f4a3).\n\n\
             Run `ptask_92e782f4a3` first.\n\n```\nptask_92e782f4a3\n```";
         let shown = shown_text(message, &directory("Ship login"));
         assert_eq!(

@@ -232,11 +232,17 @@ pub fn short_commit(commit: Option<&str>, length: usize) -> Option<String> {
         return None;
     }
     let sha = (7..=40).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_hexdigit());
-    Some(if sha { value[..length.min(value.len())].to_string() } else { value.to_string() })
+    Some(if sha {
+        value[..length.min(value.len())].to_string()
+    } else {
+        value.to_string()
+    })
 }
 
 pub fn environment_is_stale(checked_at: Option<&str>, now_ms: f64, stale_after_ms: f64) -> bool {
-    let Some(checked_at) = checked_at.filter(|at| !at.is_empty()) else { return false };
+    let Some(checked_at) = checked_at.filter(|at| !at.is_empty()) else {
+        return false;
+    };
     match crate::js::parse_date_ms(checked_at) {
         Some(at) => now_ms - at > stale_after_ms,
         None => true,
@@ -258,7 +264,11 @@ pub fn environment_state_line(state: &EnvironmentStateView) -> String {
 
 /// A production candidate's identity, or the reason there is none.
 pub fn candidate_label(candidate: &ReleaseCandidateView) -> String {
-    candidate.version.clone().filter(|version| !version.is_empty()).unwrap_or_else(|| "No merged change is ready".to_string())
+    candidate
+        .version
+        .clone()
+        .filter(|version| !version.is_empty())
+        .unwrap_or_else(|| "No merged change is ready".to_string())
 }
 
 /// One line for a blocker.
@@ -295,10 +305,16 @@ pub fn release_confirmation_issue(input: &ReleaseConfirmationInput) -> Option<St
         return Some("Confirm the release before sending it.".to_string());
     }
     if crate::js::trim(&input.confirm_environment) != input.environment_name {
-        return Some(format!("Type the environment name exactly ({}) to confirm.", input.environment_name));
+        return Some(format!(
+            "Type the environment name exactly ({}) to confirm.",
+            input.environment_name
+        ));
     }
     if crate::js::trim(&input.confirm_version) != input.version {
-        return Some(format!("Type the version exactly ({}) to confirm.", input.version));
+        return Some(format!(
+            "Type the version exactly ({}) to confirm.",
+            input.version
+        ));
     }
     None
 }
@@ -324,7 +340,10 @@ mod tests {
 
     #[test]
     fn short_commits_cut_only_shas() {
-        assert_eq!(short_commit(Some(" a1b2c3d4e5f6 "), 7).as_deref(), Some("a1b2c3d"));
+        assert_eq!(
+            short_commit(Some(" a1b2c3d4e5f6 "), 7).as_deref(),
+            Some("a1b2c3d")
+        );
         assert_eq!(short_commit(Some("v1.2.3"), 7).as_deref(), Some("v1.2.3"));
         assert_eq!(short_commit(Some("  "), 7), None);
     }
@@ -332,9 +351,21 @@ mod tests {
     #[test]
     fn staleness_follows_the_reading_time() {
         let now = crate::js::parse_date_ms("2026-11-16T10:00:00Z").unwrap();
-        assert!(!environment_is_stale(Some("2026-11-16T09:50:00Z"), now, ENVIRONMENT_STALE_AFTER_MS));
-        assert!(environment_is_stale(Some("2026-11-16T09:40:00Z"), now, ENVIRONMENT_STALE_AFTER_MS));
-        assert!(environment_is_stale(Some("garbage"), now, ENVIRONMENT_STALE_AFTER_MS));
+        assert!(!environment_is_stale(
+            Some("2026-11-16T09:50:00Z"),
+            now,
+            ENVIRONMENT_STALE_AFTER_MS
+        ));
+        assert!(environment_is_stale(
+            Some("2026-11-16T09:40:00Z"),
+            now,
+            ENVIRONMENT_STALE_AFTER_MS
+        ));
+        assert!(environment_is_stale(
+            Some("garbage"),
+            now,
+            ENVIRONMENT_STALE_AFTER_MS
+        ));
         assert!(!environment_is_stale(None, now, ENVIRONMENT_STALE_AFTER_MS));
     }
 }

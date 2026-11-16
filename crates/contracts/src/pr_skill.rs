@@ -27,7 +27,9 @@ pub struct AgentPromptInput<'a> {
 
 /// Which design version is authoritative and how to read it.
 pub fn design_handoff_section(design: Option<&DesignHandoffReference>) -> String {
-    let Some(design) = design else { return String::new() };
+    let Some(design) = design else {
+        return String::new();
+    };
     [
         "## Pinned design (authoritative)".to_string(),
         String::new(),
@@ -59,7 +61,13 @@ pub fn compose_agent_prompt(input: &AgentPromptInput) -> String {
     let workstream_branch = trimmed(input.workstream_branch).or(input.branch);
     let objective = trimmed(input.objective).unwrap_or("Complete the task described above.");
     let design = design_handoff_section(input.design);
-    let mut lines: Vec<String> = vec!["# Task".into(), String::new(), input.title.unwrap_or_default().into(), String::new(), objective.into()];
+    let mut lines: Vec<String> = vec![
+        "# Task".into(),
+        String::new(),
+        input.title.unwrap_or_default().into(),
+        String::new(),
+        objective.into(),
+    ];
     if !design.is_empty() {
         lines.push(String::new());
         lines.push(design);
@@ -68,7 +76,10 @@ pub fn compose_agent_prompt(input: &AgentPromptInput) -> String {
         String::new(),
         "## Workspace".into(),
         String::new(),
-        format!("- Worktree: `{}` (work only here)", template(input.worktree)),
+        format!(
+            "- Worktree: `{}` (work only here)",
+            template(input.worktree)
+        ),
         format!("- Run branch: `{}`", template(input.branch)),
         format!("- Workstream branch: `{}`", template(workstream_branch)),
         format!("- Target base: `{base_branch}`"),

@@ -10,7 +10,8 @@ use std::sync::OnceLock;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
-const CONSTANTS_JSON: &str = include_str!("../../../packages/contracts/src/fixtures/constants.json");
+const CONSTANTS_JSON: &str =
+    include_str!("../../../packages/contracts/src/fixtures/constants.json");
 
 /// Every generated constant, by its TypeScript name.
 pub fn all() -> &'static Map<String, Value> {
@@ -21,12 +22,16 @@ pub fn all() -> &'static Map<String, Value> {
 /// One constant's value. Panics on an unknown name: the name is a compile-time
 /// reference into the generated file, so a miss is a stale port.
 pub fn value(name: &str) -> &'static Value {
-    all().get(name).unwrap_or_else(|| panic!("constants.json has no {name}; regenerate the fixtures"))
+    all()
+        .get(name)
+        .unwrap_or_else(|| panic!("constants.json has no {name}; regenerate the fixtures"))
 }
 
 /// A text constant (a prompt or rule block).
 pub fn text(name: &str) -> &'static str {
-    value(name).as_str().unwrap_or_else(|| panic!("{name} is not a string"))
+    value(name)
+        .as_str()
+        .unwrap_or_else(|| panic!("{name} is not a string"))
 }
 
 /// A table constant read into its Rust type once.
@@ -41,5 +46,6 @@ macro_rules! constant_table {
 
 #[doc(hidden)]
 pub fn decode<T: DeserializeOwned>(name: &str) -> T {
-    serde_json::from_value(value(name).clone()).unwrap_or_else(|err| panic!("{name} does not match its Rust type: {err}"))
+    serde_json::from_value(value(name).clone())
+        .unwrap_or_else(|err| panic!("{name} does not match its Rust type: {err}"))
 }

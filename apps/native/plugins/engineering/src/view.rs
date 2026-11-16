@@ -14,8 +14,8 @@ mod plugin;
 pub use plugin::EngineeringPlugin;
 
 use crate::fork::ForkDialog;
-use autopilot_kit::widgets;
 use autopilot_chat::WidgetRegistry;
+use autopilot_kit::widgets;
 use autopilot_kit::OtherTabs;
 use autopilot_plugin::{Host, ViewContext, Workspace};
 use autopilot_shared::api::{ApiClient, Workstream};

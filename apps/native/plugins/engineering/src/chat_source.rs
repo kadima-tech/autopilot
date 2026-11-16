@@ -2,8 +2,8 @@
 //! plus the live stream, its writes as `/api/commands`.
 
 use autopilot_chat::widgets::{ALWAYS_ALLOW, APPROVE, AUTO_APPROVE, DENY};
-use autopilot_kit::widgets::{ATTENTION, RETRY};
 use autopilot_chat::{ChatSource, ChatViewModel, HarnessChoice, Outcome, SendMode};
+use autopilot_kit::widgets::{ATTENTION, RETRY};
 use autopilot_shared::actions::{self, Command};
 use autopilot_shared::api::{ApiClient, ApiResult, EventPage, StoredEvent, Workstream};
 use autopilot_shared::attachments::Attachment;
@@ -400,7 +400,10 @@ mod tests {
         })));
         let approval = chat.view().pinned[0].widget_data();
         assert!(approval.is_tool_approval());
-        assert_eq!(approval.always_allow_label().as_deref(), Some("pnpm install"));
+        assert_eq!(
+            approval.always_allow_label().as_deref(),
+            Some("pnpm install")
+        );
     }
 
     #[test]

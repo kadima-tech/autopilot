@@ -28,7 +28,9 @@ impl HarnessSettingKey {
     /// Older names a stored configuration may use for the same setting.
     pub fn aliases(self) -> &'static [&'static str] {
         match self {
-            HarnessSettingKey::AllowedHarnesses => &["allowedHarnesses", "harnesses", "allowedAdapters"],
+            HarnessSettingKey::AllowedHarnesses => {
+                &["allowedHarnesses", "harnesses", "allowedAdapters"]
+            }
             HarnessSettingKey::DefaultHarness => &["defaultHarness", "defaultAdapter"],
             HarnessSettingKey::HarnessAccounts => &["harnessAccounts", "accounts"],
             HarnessSettingKey::HarnessModels => &["harnessModels", "models"],
@@ -39,7 +41,10 @@ impl HarnessSettingKey {
     }
 
     fn is_map(self) -> bool {
-        matches!(self, HarnessSettingKey::HarnessAccounts | HarnessSettingKey::HarnessModels)
+        matches!(
+            self,
+            HarnessSettingKey::HarnessAccounts | HarnessSettingKey::HarnessModels
+        )
     }
 }
 
@@ -81,7 +86,9 @@ pub struct EffectiveHarnessSettings {
 /// An object, or a JSON string holding one; anything else is empty.
 fn record(value: &Value) -> Map<String, Value> {
     match value {
-        Value::String(text) => serde_json::from_str::<Value>(text).map(|parsed| record(&parsed)).unwrap_or_default(),
+        Value::String(text) => serde_json::from_str::<Value>(text)
+            .map(|parsed| record(&parsed))
+            .unwrap_or_default(),
         Value::Object(map) => map.clone(),
         _ => Map::new(),
     }
@@ -90,7 +97,10 @@ fn record(value: &Value) -> Map<String, Value> {
 /// A list, or a comma-separated string. An empty list is a real choice (none).
 pub(crate) fn string_list(value: &Value) -> Option<Vec<String>> {
     let raw: Vec<Value> = match value {
-        Value::String(text) => text.split(',').map(|part| Value::String(part.to_string())).collect(),
+        Value::String(text) => text
+            .split(',')
+            .map(|part| Value::String(part.to_string()))
+            .collect(),
         Value::Array(items) => items.clone(),
         _ => return None,
     };
@@ -110,7 +120,11 @@ fn string_map(value: &Value) -> Option<IndexMap<String, String>> {
     let mut out = IndexMap::new();
     for (key, entry) in record(value) {
         let key = crate::js::trim(&key).to_string();
-        let entry = entry.as_str().map(crate::js::trim).unwrap_or_default().to_string();
+        let entry = entry
+            .as_str()
+            .map(crate::js::trim)
+            .unwrap_or_default()
+            .to_string();
         if !key.is_empty() && !entry.is_empty() {
             out.insert(key, entry);
         }
@@ -120,7 +134,9 @@ fn string_map(value: &Value) -> Option<IndexMap<String, String>> {
 
 fn parse_value(key: HarnessSettingKey, value: &Value) -> Option<Value> {
     match key {
-        HarnessSettingKey::AllowedHarnesses => string_list(value).map(|list| serde_json::json!(list)),
+        HarnessSettingKey::AllowedHarnesses => {
+            string_list(value).map(|list| serde_json::json!(list))
+        }
         HarnessSettingKey::DefaultHarness => value
             .as_str()
             .map(crate::js::trim)
@@ -129,8 +145,12 @@ fn parse_value(key: HarnessSettingKey, value: &Value) -> Option<Value> {
         HarnessSettingKey::HarnessAccounts | HarnessSettingKey::HarnessModels => {
             string_map(value).map(|map| serde_json::to_value(map).unwrap())
         }
-        HarnessSettingKey::AutoRouteModels | HarnessSettingKey::AutoApproveTools => value.as_bool().map(Value::Bool),
-        HarnessSettingKey::BillingMode => normalize_billing_mode(value).map(|mode| Value::String(mode.as_str().to_string())),
+        HarnessSettingKey::AutoRouteModels | HarnessSettingKey::AutoApproveTools => {
+            value.as_bool().map(Value::Bool)
+        }
+        HarnessSettingKey::BillingMode => {
+            normalize_billing_mode(value).map(|mode| Value::String(mode.as_str().to_string()))
+        }
     }
 }
 
@@ -139,7 +159,9 @@ fn pick_values(configuration: &Value) -> Map<String, Value> {
     let mut out = Map::new();
     for key in HarnessSettingKey::ALL {
         for alias in key.aliases() {
-            let Some(raw) = config.get(*alias) else { continue };
+            let Some(raw) = config.get(*alias) else {
+                continue;
+            };
             if let Some(value) = parse_value(*key, raw) {
                 out.insert(key.as_str().to_string(), value);
                 break;
@@ -151,7 +173,8 @@ fn pick_values(configuration: &Value) -> Map<String, Value> {
 
 /// The harness settings a configuration sets, under their current names.
 pub fn pick_harness_settings(configuration: &Value) -> HarnessSettings {
-    serde_json::from_value(Value::Object(pick_values(configuration))).expect("picked settings are well-formed")
+    serde_json::from_value(Value::Object(pick_values(configuration)))
+        .expect("picked settings are well-formed")
 }
 
 /// A configuration with its harness settings (and their old names) removed.
@@ -168,7 +191,10 @@ pub fn without_harness_settings(configuration: &Value) -> Map<String, Value> {
 /// Resolve a project's harness settings against the global defaults. Account
 /// and model maps merge per harness; a project's harness list replaces the
 /// global one.
-pub fn effective_project_configuration(global_defaults: Option<&HarnessSettings>, project_configuration: &Value) -> EffectiveHarnessSettings {
+pub fn effective_project_configuration(
+    global_defaults: Option<&HarnessSettings>,
+    project_configuration: &Value,
+) -> EffectiveHarnessSettings {
     let own = pick_values(project_configuration);
     let global = match global_defaults {
         Some(settings) => pick_values(&serde_json::to_value(settings).unwrap()),
@@ -202,7 +228,10 @@ pub fn effective_project_configuration(global_defaults: Option<&HarnessSettings>
             }
         }
     }
-    EffectiveHarnessSettings { configuration, sources }
+    EffectiveHarnessSettings {
+        configuration,
+        sources,
+    }
 }
 
 /// Validate global harness defaults; an error message or the clean value.
@@ -210,7 +239,10 @@ pub fn parse_harness_defaults(value: &Value) -> Result<HarnessSettings, String> 
     let Some(object) = value.as_object() else {
         return Err("harnessDefaults must be an object".to_string());
     };
-    if let Some(unknown) = object.keys().find(|key| HarnessSettingKey::from_wire(key).is_none()) {
+    if let Some(unknown) = object
+        .keys()
+        .find(|key| HarnessSettingKey::from_wire(key).is_none())
+    {
         return Err(format!("Unknown harness setting \"{unknown}\""));
     }
     let picked = pick_values(value);
@@ -240,17 +272,35 @@ mod tests {
             &json!({ "accounts": { "claude": " p9 " }, "harnesses": "codex", "theme": "dark" }),
         );
         assert_eq!(effective.configuration["theme"], json!("dark"));
-        assert_eq!(effective.configuration["allowedHarnesses"], json!(["codex"]));
-        assert_eq!(effective.configuration["harnessAccounts"], json!({ "claude": "p9", "codex": "p2" }));
-        assert_eq!(effective.sources[&HarnessSettingKey::BillingMode], HarnessSettingSource::Global);
-        assert_eq!(effective.sources[&HarnessSettingKey::AutoRouteModels], HarnessSettingSource::Default);
+        assert_eq!(
+            effective.configuration["allowedHarnesses"],
+            json!(["codex"])
+        );
+        assert_eq!(
+            effective.configuration["harnessAccounts"],
+            json!({ "claude": "p9", "codex": "p2" })
+        );
+        assert_eq!(
+            effective.sources[&HarnessSettingKey::BillingMode],
+            HarnessSettingSource::Global
+        );
+        assert_eq!(
+            effective.sources[&HarnessSettingKey::AutoRouteModels],
+            HarnessSettingSource::Default
+        );
         assert!(!effective.configuration.contains_key("accounts"));
     }
 
     #[test]
     fn defaults_reject_unknown_and_invalid_values() {
-        assert_eq!(parse_harness_defaults(&json!([])).unwrap_err(), "harnessDefaults must be an object");
-        assert_eq!(parse_harness_defaults(&json!({ "nope": 1 })).unwrap_err(), "Unknown harness setting \"nope\"");
+        assert_eq!(
+            parse_harness_defaults(&json!([])).unwrap_err(),
+            "harnessDefaults must be an object"
+        );
+        assert_eq!(
+            parse_harness_defaults(&json!({ "nope": 1 })).unwrap_err(),
+            "Unknown harness setting \"nope\""
+        );
         assert_eq!(
             parse_harness_defaults(&json!({ "billingMode": "free" })).unwrap_err(),
             "harnessDefaults.billingMode has an invalid value"

@@ -65,12 +65,21 @@ impl PluginSettings {
     }
 
     fn set_enabled(&mut self, id: String, enabled: bool, cx: &mut Context<Self>) {
-        let kind = if enabled { "plugin.enable" } else { "plugin.disable" };
+        let kind = if enabled {
+            "plugin.enable"
+        } else {
+            "plugin.disable"
+        };
         self.send(kind, json!({ "pluginId": id }), CHANGE_FAILED, cx);
     }
 
     fn uninstall(&mut self, id: String, cx: &mut Context<Self>) {
-        self.send("plugin.uninstall", json!({ "pluginId": id }), CHANGE_FAILED, cx);
+        self.send(
+            "plugin.uninstall",
+            json!({ "pluginId": id }),
+            CHANGE_FAILED,
+            cx,
+        );
     }
 
     /// Send an install with what was approved for it, and withdraw the
@@ -88,7 +97,10 @@ impl PluginSettings {
         let url = self.source_url.read(cx).text().trim().to_owned();
         let rev = self.source_rev.read(cx).text().trim().to_owned();
         self.invalid = None;
-        self.send_install(json!({ "source": { "kind": "git", "url": url, "rev": rev } }), cx);
+        self.send_install(
+            json!({ "source": { "kind": "git", "url": url, "rev": rev } }),
+            cx,
+        );
         self.source_url.update(cx, |input, cx| input.clear(cx));
         self.source_rev.update(cx, |input, cx| input.clear(cx));
         cx.notify();
@@ -149,12 +161,15 @@ impl PluginSettings {
         };
         let uninstall = (!plugin.builtin).then(|| {
             let id = id.clone();
-            Button::new(SharedString::from(format!("plugin-uninstall-{id}")), "Uninstall")
-                .danger()
-                .disabled(busy)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.uninstall(id.clone(), cx)
-                }))
+            Button::new(
+                SharedString::from(format!("plugin-uninstall-{id}")),
+                "Uninstall",
+            )
+            .danger()
+            .disabled(busy)
+            .on_click(
+                cx.listener(move |this, _: &ClickEvent, _, cx| this.uninstall(id.clone(), cx)),
+            )
         });
         // Only code this computer could fetch and build is offered.
         let install_here = manifest
@@ -163,10 +178,13 @@ impl PluginSettings {
             .filter(|_| missing)
             .and_then(|_| local_plugins::approval_key(&manifest.id, &manifest.source))
             .map(|key| {
-                Button::new(SharedString::from(format!("plugin-here-{id}")), "Install on this computer")
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.install_here(key.clone(), cx)
-                    }))
+                Button::new(
+                    SharedString::from(format!("plugin-here-{id}")),
+                    "Install on this computer",
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.install_here(key.clone(), cx)
+                }))
             });
         let source = match &manifest.source {
             PluginSource::Builtin => "Built in".to_owned(),
@@ -191,10 +209,16 @@ impl PluginSettings {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .child(div().text_color(color(base.text)).child(manifest.name.clone()))
+                            .child(
+                                div()
+                                    .text_color(color(base.text))
+                                    .child(manifest.name.clone()),
+                            )
                             .child(mono(manifest.version.clone()))
                             .when(!plugin.enabled, |el| el.child(Tag::new("Off")))
-                            .when(missing, |el| el.child(Tag::new("Not installed on this computer"))),
+                            .when(missing, |el| {
+                                el.child(Tag::new("Not installed on this computer"))
+                            }),
                     )
                     .when(!manifest.description.is_empty(), |el| {
                         el.child(
@@ -282,7 +306,9 @@ impl Render for PluginSettings {
             }))
             .child(
                 panel("Installed", Some(plugins.len()), Vec::new())
-                    .when(rows.is_empty(), |el| el.child(empty("No plugins are installed.")))
+                    .when(rows.is_empty(), |el| {
+                        el.child(empty("No plugins are installed."))
+                    })
                     .children(rows),
             )
             .child(

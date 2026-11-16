@@ -117,18 +117,30 @@ fn named_schema_value(name: &str) -> Option<&'static Schema> {
     static MEMORY_ASSESS: OnceLock<Schema> = OnceLock::new();
     static MEMORY_SEARCH: OnceLock<Schema> = OnceLock::new();
     match name {
-        "schema:ToolSecretRefSchema" => Some(SECRET_REF.get_or_init(crate::tools::tool_secret_ref_schema)),
-        "schema:ProjectIntegrationProvider" => Some(PROVIDER.get_or_init(crate::domain::project_integration_provider_schema)),
+        "schema:ToolSecretRefSchema" => {
+            Some(SECRET_REF.get_or_init(crate::tools::tool_secret_ref_schema))
+        }
+        "schema:ProjectIntegrationProvider" => {
+            Some(PROVIDER.get_or_init(crate::domain::project_integration_provider_schema))
+        }
         "schema:MemoryAssessSchema" => Some(MEMORY_ASSESS.get_or_init(|| {
-            Schema::with_tag("operation", "assess", <crate::memory::MemoryAssess as Contract>::schema())
+            Schema::with_tag(
+                "operation",
+                "assess",
+                <crate::memory::MemoryAssess as Contract>::schema(),
+            )
         })),
         "schema:MemorySearchSchema" => Some(MEMORY_SEARCH.get_or_init(|| {
-            Schema::with_tag("operation", "search", <crate::memory::MemorySearch as Contract>::schema())
+            Schema::with_tag(
+                "operation",
+                "search",
+                <crate::memory::MemorySearch as Contract>::schema(),
+            )
         })),
         "schema:Id" => Some(ID.get_or_init(|| Schema::string().min(1usize))),
-        "schema:HarnessCredentialKindSchema" => {
-            Some(CREDENTIAL_KIND.get_or_init(crate::harness_credentials::harness_credential_kind_schema))
-        }
+        "schema:HarnessCredentialKindSchema" => Some(
+            CREDENTIAL_KIND.get_or_init(crate::harness_credentials::harness_credential_kind_schema),
+        ),
         _ => None,
     }
 }
@@ -149,8 +161,21 @@ pub fn named_schema(name: &str) -> Option<&'static Schema> {
 /* ------------------------------------------------------------------ */
 
 /// `Record<Enum, string>` label maps, rebuilt from the Rust enum.
-fn labels<T: Copy>(all: &[T], wire: fn(T) -> &'static str, label: impl Fn(T) -> String) -> serde_json::Value {
-    serde_json::Value::Object(all.iter().map(|value| (wire(*value).to_string(), serde_json::Value::String(label(*value)))).collect())
+fn labels<T: Copy>(
+    all: &[T],
+    wire: fn(T) -> &'static str,
+    label: impl Fn(T) -> String,
+) -> serde_json::Value {
+    serde_json::Value::Object(
+        all.iter()
+            .map(|value| {
+                (
+                    wire(*value).to_string(),
+                    serde_json::Value::String(label(*value)),
+                )
+            })
+            .collect(),
+    )
 }
 
 fn value<T: serde::Serialize>(value: T) -> serde_json::Value {

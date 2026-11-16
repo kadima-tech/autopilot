@@ -188,7 +188,8 @@ impl LayoutSettings {
                         .checked(entry.shown)
                         .disabled(busy || entry.required)
                         .on_toggle(cx.listener(move |this, shown: &bool, _, cx| {
-                            let (slot, reference, shown) = (slot.clone(), reference.clone(), *shown);
+                            let (slot, reference, shown) =
+                                (slot.clone(), reference.clone(), *shown);
                             this.edit(
                                 move |layout| set_slot_entry(layout, &slot, &reference, shown),
                                 cx,
@@ -213,8 +214,11 @@ impl LayoutSettings {
                     .gap(px(8.))
                     .child(div().flex_1().child(toggle))
                     .when(entry.shown, |el| {
-                        el.child(step("slot-up", -1, ix == 0))
-                            .child(step("slot-down", 1, ix == last))
+                        el.child(step("slot-up", -1, ix == 0)).child(step(
+                            "slot-down",
+                            1,
+                            ix == last,
+                        ))
                     })
                     .into_any_element()
             })
