@@ -494,6 +494,10 @@ impl ChatSource for ApiChatSource {
         &self.composer
     }
 
+    fn project_id(&self) -> Option<String> {
+        self.backend.project_id()
+    }
+
     fn harness(&self, cx: &App) -> Option<HarnessChoice> {
         if !self.composer.harness_picker {
             return None;

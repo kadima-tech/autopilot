@@ -909,6 +909,11 @@ impl<S: ChatSource> Render for ChatView<S> {
         .locked_text(placeholder)
         .blocked(blocked)
         .advisory(advisory);
+        let approve_state = self.source.read(cx).auto_approve(cx);
+        let approve_source = self.source.clone();
+        composer = composer.auto_approve(approve_state, move |on, _, cx| {
+            approve_source.update(cx, |source, cx| source.set_auto_approve(on, cx))
+        });
         let model_picker = picker.clone();
         composer = composer.harness(
             harness,

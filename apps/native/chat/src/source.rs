@@ -14,6 +14,7 @@ use autopilot_shared::chat::{
     PendingMessage,
 };
 use autopilot_shared::harness::{InstanceChoice, PickerView};
+use autopilot_ui::harness_picker;
 use gpui::{App, Context, Task};
 use std::collections::HashSet;
 
@@ -94,6 +95,28 @@ pub trait ChatSource: Sized + 'static {
     /// shows it disabled rather than dropping the control.
     fn harness(&self, _cx: &App) -> Option<HarnessChoice> {
         None
+    }
+
+    /// The project whose tool auto-approve the composer toggles; none hides
+    /// the toggle.
+    fn project_id(&self) -> Option<String> {
+        None
+    }
+
+    /// Whether the chat's project auto-approves tool calls, where the
+    /// composer offers the toggle.
+    fn auto_approve(&self, cx: &App) -> Option<bool> {
+        let id = self.project_id()?;
+        let catalog = harness_picker::catalog(cx)?;
+        let catalog = catalog.read(cx);
+        catalog.knows_project(&id).then(|| catalog.policy(Some(&id)).auto_approve_tools)
+    }
+
+    fn set_auto_approve(&mut self, on: bool, cx: &mut Context<Self>) {
+        let (Some(id), Some(catalog)) = (self.project_id(), harness_picker::catalog(cx)) else {
+            return;
+        };
+        catalog.update(cx, |catalog, cx| catalog.set_auto_approve(&id, on, cx));
     }
 
     /// Use another harness instance for the next turn; its model resets

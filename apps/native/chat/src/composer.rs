@@ -13,7 +13,7 @@ use autopilot_ui::attachments::{ATTACH_LABEL, DROP_HINT};
 use autopilot_ui::harness_picker::{self, HarnessPicker};
 use autopilot_ui::text_input::Paste;
 use autopilot_ui::theme::{color, text, theme, translucent};
-use autopilot_ui::{Button, TextInput};
+use autopilot_ui::{Button, Checkbox, TextInput};
 use gpui::{
     div, prelude::*, px, AnyElement, App, ClickEvent, Entity, ExternalPaths, FocusHandle,
     Focusable, Pixels, SharedString, Window,
@@ -25,6 +25,7 @@ type Submit = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type Stop = Rc<dyn Fn(&mut Window, &mut App)>;
 type PickInstance = Rc<dyn Fn(InstanceChoice, &mut Window, &mut App)>;
 type PickModel = Rc<dyn Fn(String, &mut Window, &mut App)>;
+type ToggleApprove = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type DropFiles = Rc<dyn Fn(Vec<PathBuf>, &mut Window, &mut App)>;
 type TakePaste = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
@@ -109,6 +110,7 @@ pub struct Composer {
     advisory: Option<SharedString>,
     locked: SharedString,
     harness: Option<HarnessControl>,
+    auto_approve: Option<(bool, ToggleApprove)>,
     images: Option<ComposerImages>,
     focus: ComposerFocus,
     on_submit: Submit,
@@ -141,6 +143,7 @@ impl Composer {
             advisory: None,
             locked: SharedString::default(),
             harness: None,
+            auto_approve: None,
             images: None,
             focus,
             on_submit,
@@ -174,6 +177,16 @@ impl Composer {
             on_instance: Rc::new(on_instance),
             on_model: Rc::new(on_model),
         });
+        self
+    }
+
+    /// The tool auto-approve switch beside the picker; `None` hides it.
+    pub fn auto_approve(
+        mut self,
+        state: Option<bool>,
+        on_toggle: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.auto_approve = state.map(|on| (on, Rc::new(on_toggle) as ToggleApprove));
         self
     }
 
@@ -323,6 +336,12 @@ impl RenderOnce for Composer {
                 .on_model(move |model, window, cx| on_model(model, window, cx))
         });
 
+        let approve = self.auto_approve.map(|(on, toggle)| {
+            Checkbox::new("chat-auto-approve", "Auto-approve")
+                .checked(on)
+                .on_toggle(move |checked: &bool, window, cx| toggle(*checked, window, cx))
+        });
+
         let (strip, image_error, drop, paste) = match images {
             Some(images) => (
                 images.strip,
@@ -442,7 +461,17 @@ impl RenderOnce for Composer {
                     .items_end()
                     .gap(px(8.))
                     .min_w_0()
-                    .child(div().flex_1().min_w_0().children(selector))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .flex_wrap()
+                            .gap(px(12.))
+                            .children(selector)
+                            .children(approve),
+                    )
                     .child(actions),
             );
 

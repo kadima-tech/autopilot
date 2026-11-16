@@ -17,6 +17,8 @@ use crate::theme::{color, text, theme};
 use crate::tooltip;
 use autopilot_shared::api::{run_command, ApiClient, Harness, Project, Runtime};
 use autopilot_shared::harness::catalog::refresh_payload;
+use autopilot_shared::projects::harness::{save_payload, with_auto_approve};
+use serde_json::{Map, Value};
 use autopilot_shared::harness::{
     HarnessPolicy, InstanceChoice, ModelPart, NoteTone, PickerContext, PickerSpec, PickerView,
 };
@@ -33,6 +35,7 @@ pub struct HarnessCatalog {
     harnesses: Vec<Harness>,
     runtimes: Vec<Runtime>,
     policies: HashMap<String, HarnessPolicy>,
+    configurations: HashMap<String, Map<String, Value>>,
     loaded: bool,
     loading: bool,
     again: bool,
@@ -52,6 +55,7 @@ pub fn init(client: ApiClient, cx: &mut App) -> Entity<HarnessCatalog> {
             harnesses: Vec::new(),
             runtimes: Vec::new(),
             policies: HashMap::new(),
+            configurations: HashMap::new(),
             loaded: false,
             loading: false,
             again: false,
@@ -97,14 +101,65 @@ impl HarnessCatalog {
         projects: impl IntoIterator<Item = &'a Project>,
         cx: &mut Context<Self>,
     ) {
+        let projects: Vec<&Project> = projects.into_iter().collect();
         let next: HashMap<String, HarnessPolicy> = projects
-            .into_iter()
+            .iter()
             .map(|p| (p.id.clone(), HarnessPolicy::read(&p.configuration)))
+            .collect();
+        self.configurations = projects
+            .iter()
+            .map(|p| (p.id.clone(), p.configuration.clone()))
             .collect();
         if next != self.policies {
             self.policies = next;
             cx.notify();
         }
+    }
+
+    /// Whether the catalog has read this project's configuration yet.
+    pub fn knows_project(&self, project_id: &str) -> bool {
+        self.configurations.contains_key(project_id)
+    }
+
+    /// Switch a project's tool auto-approve on or off. The new value shows at
+    /// once; the project's own update then confirms it, and a failure puts the
+    /// old value back.
+    pub fn set_auto_approve(&mut self, project_id: &str, on: bool, cx: &mut Context<Self>) {
+        let Some(configuration) = self.configurations.get(project_id).cloned() else {
+            return;
+        };
+        let previous = self.policies.get(project_id).cloned();
+        let next = with_auto_approve(&configuration, on);
+        self.policies
+            .insert(project_id.to_owned(), HarnessPolicy::read(&next));
+        self.configurations.insert(project_id.to_owned(), next.clone());
+        cx.notify();
+        let client = self.client.clone();
+        let payload = save_payload(project_id, next);
+        let id = project_id.to_owned();
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    run_command(
+                        &client,
+                        "project.update",
+                        payload,
+                        "Could not change auto-approve.",
+                    )
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if outcome.is_err() {
+                    this.configurations.insert(id.clone(), configuration);
+                    if let Some(previous) = previous {
+                        this.policies.insert(id, previous);
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Re-read `/api/harnesses` and `/api/runtimes`. A call while a read is
