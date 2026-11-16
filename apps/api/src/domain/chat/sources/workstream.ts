@@ -16,7 +16,8 @@ import type { GitGrant } from "../../git-http";
 import { baseRefFor, type RepoManager } from "../../repo-manager";
 import type { MemoryService } from "../../memory";
 import type { EventStore } from "../../store";
-import { checkHarnessAccess, OPENSHELL_UNAVAILABLE, openShellAvailable } from "../harness-resolver";
+import { configuredAccounts } from "../../accounts";
+import { checkHarnessAccess, queuedWithoutAccount, OPENSHELL_UNAVAILABLE, openShellAvailable } from "../harness-resolver";
 import { HARNESS_SPECS } from "../specs";
 import type { ClaimOptions, EndedTurn, LeaseCompleteMessage, LeaseEventMessage, LeaseFence, LeaseGrant, TurnSource } from "../turn-source";
 import { effectiveConfiguration } from "../../app-settings";
@@ -354,8 +355,11 @@ export class WorkstreamTurnSource implements TurnSource {
       projectHarnessPolicy(configuration),
       { adapter: String(run.adapter), profileId: run.profile_id ? String(run.profile_id) : null },
       (id) => profilePayload(this.db, id),
+      await configuredAccounts(this.db),
     );
     if ("error" in access) throw new Error(access.error);
+    // The lease delivers the run's own account, so a run queued without one cannot take another's here.
+    if (!run.profile_id && access.profileId) throw new Error(queuedWithoutAccount(String(run.adapter)));
     if (access.sandboxRequested && !openShellAvailable(await this.db.rows<Row>(`select capabilities from runtimes where status = 'online'`))) {
       throw new Error(OPENSHELL_UNAVAILABLE);
     }

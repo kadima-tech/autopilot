@@ -12,6 +12,23 @@ import type { BillingMode } from "./credential-broker";
 export type AccountKind = "vault" | "broker" | "local";
 export type AccountStatus = "ready" | "needs_reconnect" | "revoked" | "no_credential";
 
+/** What kind of account a profile is and whether it can be used, as far as the control plane knows. */
+export interface AccountState {
+  kind: AccountKind;
+  status: AccountStatus;
+}
+
+/**
+ * Whether an account is configured: it has a credential stored through its
+ * harness (a vault token or key, or a connected subscription) that is in
+ * working order. Only a configured account is offered for a run, because it
+ * is the only kind every approved computer can use. A config found on, or
+ * imported from, one computer is a candidate to set up, not an account.
+ */
+export function isConfiguredAccount(account: AccountState | null | undefined): boolean {
+  return Boolean(account) && account!.kind !== "local" && account!.status === "ready";
+}
+
 export interface AccountView {
   /** The profile id, which runs and projects pin; null for a subscription connected before accounts were profiles. */
   profileId: string | null;

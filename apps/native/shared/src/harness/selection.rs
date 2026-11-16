@@ -505,7 +505,7 @@ impl HarnessSelection {
 mod tests {
     use super::*;
     use crate::api::HarnessModel;
-    use crate::harness::instances::tests::{claude, harness};
+    use crate::harness::instances::tests::{account, claude, harness};
     use serde_json::json;
 
     fn with_models(mut h: Harness, ids: &[&str]) -> Harness {
@@ -527,7 +527,13 @@ mod tests {
     fn fleet() -> Vec<Harness> {
         vec![
             with_models(claude(), &["opus", "sonnet"]),
-            with_models(harness("codex", "Codex", "codex"), &["gpt-5"]),
+            with_models(
+                Harness {
+                    profiles: vec![account("prof_codex", "team")],
+                    ..harness("codex", "Codex", "codex")
+                },
+                &["gpt-5"],
+            ),
         ]
     }
 
@@ -563,8 +569,7 @@ mod tests {
                 "Project default",
                 "Claude Code · sjaak@kadima.tech — Claude Max",
                 "Claude Code · home",
-                "Claude Code · me@example.com — Claude Max",
-                "Codex · ambient config",
+                "Codex · team",
             ]
         );
         assert_eq!(view.instance_selected, Some(0));
@@ -596,9 +601,12 @@ mod tests {
         assert_eq!(view.adapter, "claude");
         assert_eq!(view.refresh, Some("Refresh"));
         // The project's saved model applies to a newly chosen harness.
-        selection.choose(InstanceChoice::Instance("codex".into()), &ctx);
+        selection.choose(InstanceChoice::Instance("codex:prof_codex".into()), &ctx);
         assert_eq!(selection.model, "gpt-5");
-        assert_eq!(selection.request(&ctx).unwrap().profile_id, None);
+        assert_eq!(
+            selection.request(&ctx).unwrap().profile_id.as_deref(),
+            Some("prof_codex")
+        );
         // And the model picked earlier comes back with its instance.
         selection.choose(InstanceChoice::Instance("claude:prof_work".into()), &ctx);
         assert_eq!(selection.model, "opus");
@@ -610,7 +618,7 @@ mod tests {
         let policy = HarnessPolicy::default();
         let spec = PickerSpec::chat();
         let ctx = ctx(&harnesses, &policy, &spec);
-        let selection = HarnessSelection::new(InstanceChoice::Instance("claude".into()), "haiku");
+        let selection = HarnessSelection::new(InstanceChoice::Instance("claude:prof_work".into()), "haiku");
         let view = selection.view(&ctx);
         let ModelPart::Select {
             labels, selected, ..
@@ -634,7 +642,7 @@ mod tests {
         let policy = HarnessPolicy::default();
         let spec = PickerSpec::chat();
         let ctx = ctx(&harnesses, &policy, &spec);
-        let selection = HarnessSelection::new(InstanceChoice::Instance("claude".into()), "opus");
+        let selection = HarnessSelection::new(InstanceChoice::Instance("claude:prof_work".into()), "opus");
         assert!(selection
             .advisory(&ctx)
             .unwrap()
@@ -702,7 +710,7 @@ mod tests {
         assert_eq!(view.model, ModelPart::Hint(AUTO_HINT.into()));
         assert_eq!(auto.request(&ctx_open).unwrap(), RequestFields::default());
         // A concrete harness without a saved model stays unset, so routing picks.
-        auto.choose(InstanceChoice::Instance("codex".into()), &ctx_open);
+        auto.choose(InstanceChoice::Instance("codex:prof_codex".into()), &ctx_open);
         assert_eq!(auto.model, "");
         assert_eq!(auto.view(&ctx_open).model_label, NOT_SET_ROUTED);
         assert_eq!(auto.request(&ctx_open).unwrap().model, None);
@@ -748,9 +756,9 @@ mod tests {
         let policy = policy(json!({ "allowedHarnesses": ["codex"] }));
         let spec = PickerSpec::project_harness("claude");
         let ctx = ctx(&harnesses, &policy, &spec);
-        let selection = HarnessSelection::new(InstanceChoice::Instance("claude".into()), "");
+        let selection = HarnessSelection::new(InstanceChoice::Instance("claude:prof_work".into()), "");
         let view = selection.view(&ctx);
-        assert_eq!(view.instance_labels.len(), 3);
+        assert_eq!(view.instance_labels.len(), 2);
         assert_eq!(view.model_label, NOT_SET_PROJECT);
         let ModelPart::Select { labels, .. } = &view.model else {
             panic!()

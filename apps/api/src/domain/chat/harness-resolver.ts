@@ -1,6 +1,7 @@
 import { offeredCapabilities } from "../runtime-capabilities";
 import { projectAllowsHarness, projectHarnessAccount, projectHarnessModel, type HarnessModelCatalog, type ProjectHarnessPolicy } from "@autopilot/contracts";
 import { catalogForAdapter, catalogsFromRuntimes, defaultModelFor, validateModelChoice } from "../model-selection";
+import type { HarnessAccounts } from "../accounts";
 import type { HarnessPolicySpec } from "./specs";
 
 export interface HarnessReport {
@@ -11,7 +12,10 @@ export interface HarnessReport {
 
 /** What the online fleet reported, in detection order (most recently seen runtime first). */
 export interface HarnessAvailability {
+  /** Harnesses a run can use: an online runtime drives it and it has a configured account. */
   ready: Map<string, { runtimeName: string }>;
+  /** Harnesses an online runtime drives that have no configured account, so nothing may run on them. */
+  withoutAccount: Set<string>;
   /** Keyed by harness id and adapter id, so a request for either name gets an accurate explanation. */
   reported: Map<string, HarnessReport>;
   catalogs: Map<string, HarnessModelCatalog>;
@@ -22,14 +26,16 @@ export interface RuntimeRow {
   capabilities?: unknown;
 }
 
-export function harnessAvailability(runtimes: RuntimeRow[]): HarnessAvailability {
+export function harnessAvailability(runtimes: RuntimeRow[], accounts: HarnessAccounts): HarnessAvailability {
   const ready = new Map<string, { runtimeName: string }>();
+  const withoutAccount = new Set<string>();
   const reported = new Map<string, HarnessReport>();
   for (const runtime of runtimes) {
     const caps = offeredCapabilities(runtime.capabilities);
     for (const adapter of Array.isArray(caps.adapters) ? caps.adapters : []) {
       if (adapter === "scripted") continue;
-      if (!ready.has(adapter)) ready.set(adapter, { runtimeName: String(runtime.name ?? "") });
+      if (!accounts.get(adapter)?.length) withoutAccount.add(adapter);
+      else if (!ready.has(adapter)) ready.set(adapter, { runtimeName: String(runtime.name ?? "") });
     }
     for (const harness of Array.isArray(caps.harnesses) ? caps.harnesses : []) {
       if (!harness?.id) continue;
@@ -42,8 +48,21 @@ export function harnessAvailability(runtimes: RuntimeRow[]): HarnessAvailability
       if (harness.adapter) reported.set(harness.adapter, entry);
     }
   }
-  return { ready, reported, catalogs: catalogsFromRuntimes(runtimes) };
+  return { ready, withoutAccount, reported, catalogs: catalogsFromRuntimes(runtimes) };
 }
+
+/** Why nothing can run on a harness that has no configured account. */
+export const accountRequired = (adapter: string) =>
+  `"${adapter}" has no account set up. Add one in Settings → Accounts, then try again.`;
+
+/** Why a chosen account cannot be used: it has no working stored credential. */
+export const accountNotConfigured = (adapter: string) =>
+  `The account chosen for "${adapter}" has no working stored credential, so it cannot be relied on. ` +
+  "Finish setting it up in Settings → Accounts, or choose another account.";
+
+/** Why a run queued before accounts were required cannot start. */
+export const queuedWithoutAccount = (adapter: string) =>
+  `This run was queued without an account for "${adapter}". Send it again to run on a configured account.`;
 
 export interface HarnessCandidate {
   adapter: string;
@@ -202,12 +221,18 @@ function resolveFresh(
       };
     }
     const candidate = find(adapter);
+    if (!candidate && availability.withoutAccount.has(adapter) && projectAllowsHarness(policy, adapter)) {
+      return { error: accountRequired(adapter) };
+    }
     if (!candidate) return { error: messages.overrideUnavailable({ adapter, policy, availability, candidates }) };
     return pick(candidate, "override");
   }
 
   if (spec.surfacePin && request.surface?.adapter) {
     const candidate = find(request.surface.adapter);
+    if (!candidate && availability.withoutAccount.has(request.surface.adapter)) {
+      return { error: accountRequired(request.surface.adapter) };
+    }
     if (!candidate) return { error: messages.surfaceUnavailable(request.surface.adapter) };
     return pick(candidate, "surface");
   }
@@ -247,21 +272,30 @@ export type HarnessAccountResult<P> =
 
 /**
  * Resolve the account (harness profile) a turn runs under: an explicit
- * per-turn profile wins, otherwise the project's account for the harness.
+ * per-turn profile wins, then the project's account for the harness, then
+ * the harness's first configured account. A run always has a configured
+ * account; only the scripted test double has none.
  */
 export async function resolveHarnessAccount<P extends HarnessProfileLike>(
   spec: HarnessPolicySpec,
   input: { adapter: string; explicitProfileId?: string | null; projectProfileId: string | null },
   load: (profileId: string) => Promise<P | null>,
+  accounts: HarnessAccounts,
 ): Promise<HarnessAccountResult<P>> {
   const explicit = Boolean(input.explicitProfileId);
-  const profileId = input.explicitProfileId || input.projectProfileId;
-  if (!profileId) return { profileId: null, profile: null, sandboxRequested: false };
+  const configured = accounts.get(input.adapter) ?? [];
+  const profileId = input.explicitProfileId || input.projectProfileId || configured[0] || null;
+  if (!profileId) {
+    if (input.adapter === "scripted") return { profileId: null, profile: null, sandboxRequested: false };
+    return { error: accountRequired(input.adapter) };
+  }
   const profile = await load(profileId);
   if (!profile) return { error: spec.messages.accountMissing({ adapter: input.adapter, explicit }) };
   if (profile.harnessId !== input.adapter) {
     return { error: spec.messages.accountMismatch({ adapter: input.adapter, profileHarness: profile.harnessId, explicit }) };
   }
+  // The scripted double runs without a credential, so any profile of its own will do.
+  if (input.adapter !== "scripted" && !configured.includes(profileId)) return { error: accountNotConfigured(input.adapter) };
   const sandboxRequested = profile.settings?.openshell === true || String(profile.settings?.openshell ?? "") === "true";
   if (sandboxRequested && !spec.allowOpenShell) return { error: spec.messages.openShellRefused };
   return { profileId, profile, sandboxRequested };
@@ -278,6 +312,7 @@ export async function checkHarnessAccess<P extends HarnessProfileLike>(
   policy: ProjectHarnessPolicy,
   input: { adapter: string; profileId: string | null },
   load: (profileId: string) => Promise<P | null>,
+  accounts: HarnessAccounts,
 ): Promise<HarnessAccountResult<P>> {
   if (!projectAllowsHarness(policy, input.adapter)) return { error: spec.messages.notAllowed(input.adapter) };
   const projectProfileId = projectHarnessAccount(policy, input.adapter);
@@ -286,6 +321,7 @@ export async function checkHarnessAccess<P extends HarnessProfileLike>(
     spec,
     { adapter: input.adapter, explicitProfileId: explicit ? input.profileId : null, projectProfileId: explicit ? null : input.profileId },
     load,
+    accounts,
   );
 }
 

@@ -740,8 +740,13 @@ pub struct Harness {
     pub runtime_id: Option<String>,
     #[serde(deserialize_with = "de::vec")]
     pub others: Vec<String>,
+    /// The configured accounts a run can use, with usage where a machine reported it.
     #[serde(deserialize_with = "de::vec")]
     pub instances: Vec<HarnessInstance>,
+    /// Sign-ins and config folders found on machines that are not configured
+    /// accounts: candidates to set up, never offered for a run.
+    #[serde(deserialize_with = "de::vec")]
+    pub found: Vec<HarnessInstance>,
     #[serde(deserialize_with = "de::vec")]
     pub profiles: Vec<HarnessProfile>,
     /// `None` when the runtime predates model discovery; the web treats that
@@ -771,6 +776,31 @@ pub struct HarnessProfile {
     pub credential_status: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub credential_detail: Option<String>,
+    /// What kind of account this is and whether it is usable. Absent on a
+    /// server from before accounts had to be configured, which then offers none.
+    pub account: Option<AccountState>,
+}
+
+/// `AccountState`: an account's kind (`vault`, `broker` or `local`) and status.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AccountState {
+    #[serde(deserialize_with = "de::string")]
+    pub kind: String,
+    #[serde(deserialize_with = "de::string")]
+    pub status: String,
+}
+
+impl HarnessProfile {
+    /// `isConfiguredAccount`: it has a working credential stored through its
+    /// harness, so every approved computer can run on it. Only such an account
+    /// is offered for a run; a config found on, or imported from, one computer
+    /// is a candidate to set up.
+    pub fn is_configured(&self) -> bool {
+        self.account
+            .as_ref()
+            .is_some_and(|account| account.kind != "local" && account.status == "ready")
+    }
 }
 
 /// One account/config of a harness on one machine.

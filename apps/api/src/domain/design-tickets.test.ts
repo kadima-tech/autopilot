@@ -15,7 +15,7 @@ import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
 import { EventStore } from "./store";
 import { DesignAgentService } from "./design-agent";
 import { loadDesignReviewView } from "./design-review";
-import { openMemoryDb } from "../db/testing";
+import { openMemoryDb, seedAccounts } from "../db/testing";
 
 async function seedProject(db: Db): Promise<void> {
   await db.rows(
@@ -76,7 +76,7 @@ async function designTicketFor(db: Db, featureId: string): Promise<any> {
 }
 
 test("Needs design creates exactly one linked design ticket with intent and mode", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seedProject(db);
   const commands = service(db);
@@ -125,7 +125,7 @@ test("Needs design creates exactly one linked design ticket with intent and mode
 });
 
 test("a feature is blocked by an unapproved design and approved designs stop blocking", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seedProject(db);
   const commands = service(db);
@@ -167,7 +167,7 @@ test("a feature is blocked by an unapproved design and approved designs stop blo
 });
 
 test("clearing Needs design before work starts leaves no orphan", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seedProject(db);
   const commands = service(db);
@@ -185,7 +185,7 @@ test("clearing Needs design before work starts leaves no orphan", async (t) => {
 });
 
 test("clearing Needs design after work starts is refused instead of deleting history", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seedProject(db);
   const commands = service(db);
@@ -207,7 +207,7 @@ test("clearing Needs design after work starts is refused instead of deleting his
 });
 
 test("moving a design ticket starts design and never creates engineering work", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seedProject(db);
   const commands = service(db);
@@ -239,7 +239,7 @@ test("moving a design ticket starts design and never creates engineering work", 
 });
 
 test("start pauses at G1/G2/G3, pinning hands the spec to the linked feature, and no worker starts", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seedProject(db);
   const commands = service(db);
@@ -323,7 +323,7 @@ test("start pauses at G1/G2/G3, pinning hands the spec to the linked feature, an
 });
 
 test("new-feature and iteration intents compile different brief, critique and spec artifacts", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seedProject(db);
   const commands = service(db);
@@ -410,7 +410,7 @@ test("new-feature and iteration intents compile different brief, critique and sp
 });
 
 test("legacy project-level reviews are migrated to design tickets instead of stranded", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seedProject(db);
   await db.rows(
@@ -505,7 +505,7 @@ function runtimeArtifact(stage: string, body = "# A real design output") {
 }
 
 async function agentSetup(t: any, settings: Record<string, unknown> = {}) {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seedProject(db);
   const commands = service(db);

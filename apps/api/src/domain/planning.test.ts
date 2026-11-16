@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PLANNING_CONTEXT_MAX_LINE_LENGTH } from "@autopilot/contracts";
-import { openMemoryDb } from "../db/testing";
+import { configureAccount, openMemoryDb, seedAccounts } from "../db/testing";
 import { PlanningService } from "./planning";
 import { EventStore } from "./store";
 import { CommandService } from "./commands";
 import { MemoryService } from "./memory";
 
 async function fixture() {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   await db.rows(`insert into projects(id,name,slug) values('p1','One','one'),('p2','Two','two')`);
   await db.rows(`insert into project_tasks(id,project_id,title) values('task1','p1','First task'),('task2','p2','Other project')`);
   await db.rows(`insert into runtimes(id,name,token,status,capabilities) values('rt','Runtime','secret','online',$1::jsonb)`,[JSON.stringify({adapters:["codex"],models:["codex/default"]})]);
@@ -120,6 +120,7 @@ test('PM honors project harness accounts and pages a bounded conversation histor
  const f=await fixture();t.after(f.close);
  await f.service.cancel(f.conversation.id);
  await f.db.rows(`insert into harness_profiles(id,harness_id,name,source_path,config_dir_env,config,settings) values('profile','codex','Work','/test/codex-work','CODEX_HOME','{}','{}')`);
+ await configureAccount(f.db,'profile','codex');
  await f.db.rows(`update projects set configuration=$1::jsonb where id='p1'`,[JSON.stringify({harnessAccounts:{codex:'profile'},planning:{autonomy:'review',maxWorkers:2,instructions:'Design pass before visual implementation.'}})]);
  await f.service.message(f.conversation.id,{text:'Continue',requestId:'account'});
  const lease=(await f.service.lease('rt',['codex']))!;
@@ -138,6 +139,7 @@ test('a PM turn runs on the account the composer chose, recorded on the turn',as
  const f=await fixture();t.after(f.close);
  await f.service.cancel(f.conversation.id);
  await f.db.rows(`insert into harness_profiles(id,harness_id,name,source_path,config_dir_env,config,settings) values('work','codex','Work','/test/codex-work','CODEX_HOME','{}','{}'),('home','codex','Home','/test/codex-home','CODEX_HOME','{}','{}')`);
+ await configureAccount(f.db,'work','codex');await configureAccount(f.db,'home','codex');
  await f.db.rows(`update projects set configuration=$1::jsonb where id='p1'`,[JSON.stringify({harnessAccounts:{codex:'work'}})]);
  await assert.rejects(f.service.message(f.conversation.id,{text:'No harness',requestId:'orphan',profileId:'home'}),/Choose the harness/);
  const {turnId}=await f.service.message(f.conversation.id,{text:'Use home',requestId:'home',adapter:'codex',profileId:'home'});
@@ -453,7 +455,7 @@ test('PM turns keep the full agent stream while the PM transcript reads one answ
 
 
 test("planning context reads the whole project without a task id and stays scoped with one",async t=>{
-  const db=await openMemoryDb();t.after(()=>db.close());
+  const db=await seedAccounts(await openMemoryDb());t.after(()=>db.close());
   await db.rows(`insert into projects(id,name,slug) values('p1','One','one')`);
   await db.rows(`insert into project_tasks(id,project_id,title,status) values('task1','p1','Ship onboarding','planned')`);
   await db.rows(`insert into project_notes(id,project_id,title,body,status) values('note1','p1','Onboarding note','First-run setup is too long.','raw')`);

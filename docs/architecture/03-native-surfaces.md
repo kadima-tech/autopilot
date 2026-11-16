@@ -144,7 +144,7 @@ sends for a harness and a model; nothing else defines them.
 | Module | What it holds |
 |---|---|
 | `harness::policy` | `HarnessPolicy` (`projectHarnessPolicy` with the legacy keys), `allows_harness`, `account`, `model` (`projectAllowsHarness`, `projectHarnessAccount`, `projectHarnessModel`) |
-| `harness::instances` | `HarnessInstanceOption` (a ready harness × account) and `harness_instance_options`, the port of the contracts' `harnessInstanceOptions` (imported configs, the project's assigned one first, then the ambient config unless the project pins an account; harnesses not ready or not allowed left out), `harness_instance_key`, the one label (`label()` "Harness · account", `label_with_usage()`), `harness_accounts` (every account of one harness, for the Harnesses tab), `find_instance` / `run_label` (what a run or turn used) and `usage_summary` |
+| `harness::instances` | `HarnessInstanceOption` (a ready harness × account) and `harness_instance_options` (the configured accounts, the project's assigned one first; harnesses that are not ready, not allowed or have no configured account are left out, and a computer's own sign-in is never an option), `found_candidates` (the sign-ins and folders computers have that are not accounts, for Settings → Accounts), `harness_instance_key`, the one label (`label()` "Harness · account", `label_with_usage()`), `harness_accounts` (every account of one harness, for the Harnesses tab), `find_instance` / `run_label` (what a run or turn used) and `usage_summary` |
 | `harness::catalog` | The port of `apps/web/src/lib/models.ts`: `safe_catalog`, `catalog_for_adapter` (the harness row's catalog while it has models, else the best runtime report in `capabilities.harnesses`, else the legacy flat `capabilities.models`, else an explicit unavailable catalog), `CatalogState` (ready / stale / unavailable / unusable), `model_support`, `model_options` and `model_option_label` (`ModelPicker`'s options), `catalog_freshness`, `status_notes` (`ModelCatalogStatus`), `refresh_label` and the `harness.models.refresh` payload |
 | `harness::selection` | `HarnessSelection` (an `InstanceChoice` — the surface default, an instance key or Scripted — and a model) with `PickerSpec` per surface (`chat`, `new_task`, `fork`, `project_harness`). Defaults resolve in one place: an explicit choice, else `project_default` (the project's default harness on its assigned account and saved model), else `from_run` (the last run or turn, its account defaulting to the project's assigned one). `choose` resets the model to the one last picked for that instance, else the project's saved model, else the surface's reset value. `support` / `blocking_error` / `advisory` validate against the live catalog (unsupported blocks, unavailable warns), `request` builds `{adapter, profileId, model}` (`ModelWire::Qualified` sends `{adapter}/default` where the API needs it), and `view` builds the `PickerView` the picker renders |
 
@@ -165,7 +165,7 @@ as stacked fields or as the composer's inline row.
 | Design composer | `chat` | `design.message.send` `{harness, profileId?, model}` once picked |
 | Workstream composer | `chat`, fixed (the run's instance and model, disabled) | nothing: a follow-up keeps its harness |
 | New task | `new_task` (Auto, instances, Scripted) | `task.create` `{adapter?, profileId?, model?}` |
-| Continue in new workstream | `fork` (Same as this run, instances, Scripted) | `workstream.forkTranscript` `{adapter?, profileId ("" ambient), model ({adapter}/default)}` |
+| Continue in new workstream | `fork` (Same as this run, instances, Scripted) | `workstream.forkTranscript` `{adapter?, profileId, model ({adapter}/default)}` |
 | Project Harnesses tab | `project_harness(adapter)` per assigned harness (its accounts, its model with "Not set") | the draft's `harnessAccounts` / `harnessModels` via `project.update` |
 | Status bar | `run_label` of the active turn or run | — |
 
@@ -435,7 +435,7 @@ The deprecated Tauri shell's own remote mode is described in
     allows with its usage, then Scripted, and the model. It posts
     `workstream.forkTranscript` `{workstreamId, archiveSource: true, adapter?,
     model?, profileId?}`; "Same" sends neither adapter nor profile, an
-    instance sends its adapter and profile id (`""` for the ambient config),
+    account sends its adapter and profile id,
     Scripted sends `scripted` and `""`. The model resets to the harness
     default when the choice changes, the default is sent as
     `{adapter}/default`, and Continue is blocked while the model is

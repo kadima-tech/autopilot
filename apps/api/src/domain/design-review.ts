@@ -69,6 +69,7 @@ import {
   setDesignTicketStatus,
 } from "./design-tickets";
 import { newId } from "./ids";
+import { configuredAccounts } from "./accounts";
 import { checkHarnessAccess, harnessAvailability, resolveHarness } from "./chat/harness-resolver";
 import { profilePayload } from "./harness-profiles";
 import { DESIGN_TURN_COLUMNS, finishTurn } from "./chat/turn-store";
@@ -1456,6 +1457,7 @@ export async function runDesignStage(
   // The model belongs to the chosen harness, so it is validated against that
   // harness's live catalog. A removed model blocks the run with the valid
   // alternatives instead of failing inside the provider with an opaque error.
+  const accounts = await configuredAccounts(db);
   const resolved = resolveHarness(
     withFallbackOrder(HARNESS_SPECS.design, await loadHarnessFallbackOrder(db)),
     policy,
@@ -1464,8 +1466,12 @@ export async function runDesignStage(
       model: payload.model,
       context: { stageLabel: DESIGN_STAGE_LABELS[payload.stage], modeLabel: designModeLabel(mode!.id) },
     },
-    harnessAvailability([]),
-    () => qualified.map((harness) => ({ adapter: harness.adapter, name: harness.name, catalog: safeModelCatalog(harness.models) })),
+    harnessAvailability([], accounts),
+    // A design harness needs a configured account like any other.
+    () =>
+      qualified
+        .filter((harness) => accounts.get(harness.adapter)?.length)
+        .map((harness) => ({ adapter: harness.adapter, name: harness.name, catalog: safeModelCatalog(harness.models) })),
   );
   const block = async (error: string): Promise<DesignCommandResult> => {
     await db.rows(`update design_reviews set status = 'blocked', last_error = $2, updated_at = now() where id = $1`, [
@@ -1478,15 +1484,17 @@ export async function runDesignStage(
   if (payload.profileId && payload.harness !== resolved.adapter) {
     return { ok: false, error: "Choose the harness for this account before sending." };
   }
-  const profileId = payload.profileId ?? projectHarnessAccount(policy, resolved.adapter);
+  let profileId = payload.profileId ?? projectHarnessAccount(policy, resolved.adapter);
   if (execution.artifact === undefined) {
     const access = await checkHarnessAccess(
       HARNESS_SPECS.design,
       policy,
       { adapter: resolved.adapter, profileId },
       (id) => profilePayload(db, id),
+      accounts,
     );
     if ("error" in access) return block(access.error);
+    profileId = access.profileId;
   }
   const selectedModel = resolved.model;
 

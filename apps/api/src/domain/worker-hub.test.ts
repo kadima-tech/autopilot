@@ -14,7 +14,7 @@ import {
   type ControlToWorker,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
-import { openMemoryDb } from "../db/testing";
+import { openMemoryDb, seedAccounts } from "../db/testing";
 import { CommandService } from "./commands";
 import { DesignAgentService } from "./design-agent";
 import { PlanningService } from "./planning";
@@ -121,7 +121,7 @@ async function until(check: () => Promise<boolean>, timeoutMs = 5000): Promise<v
 }
 
 async function fixture(t: { after: (fn: () => Promise<void>) => void }): Promise<Fixture> {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   const store = new EventStore(db);
   const completed: Fixture["completed"] = [];
   const commands = {

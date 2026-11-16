@@ -23,6 +23,7 @@ export * from "./routing";
 export * from "./tool-approval";
 import { VisualEvidence } from "./visual-evidence";
 import { Layout, PluginManifest, PluginSource, type WorkerPluginPackage } from "./workspace";
+import type { AccountState } from "./accounts";
 import { AttachmentRef, Id, ImageOutput, MAX_ATTACHMENTS, type AttachmentData } from "./attachments";
 export * from "./attachments";
 import {
@@ -3321,6 +3322,8 @@ export interface HarnessProfile {
    */
   credentialStatus?: HarnessCredentialStatus;
   credentialDetail?: string | null;
+  /** What kind of account this is and whether it is usable; see `isConfiguredAccount`. Filled where harnesses are listed. */
+  account?: AccountState;
   createdAt: string;
 }
 
@@ -3339,8 +3342,13 @@ export interface HarnessView extends DetectedHarness {
   configCandidates: HarnessConfigCandidate[];
   /** Configurations already imported for this harness. */
   profiles: HarnessProfile[];
-  /** Accounts/configs detected on the reporting machines, with usage. */
+  /** The configured accounts a run can use, one row each, with usage where a machine reported it. */
   instances: HarnessInstance[];
+  /**
+   * Sign-ins and config folders found on the reporting machines that are not
+   * configured accounts. They are candidates to set up, never offered for a run.
+   */
+  found?: HarnessInstance[];
   /** Fields this harness accepts, common + specific. Drives the settings form. */
   settingsFields: HarnessSettingField[];
   /** Sandbox runtime available on the machine that reported this harness. */
@@ -3730,7 +3738,6 @@ export * from "./design-review";
 export * from "./mcp";
 
 export * from "./bug-report";
-export * from "./harness-instances";
 export * from "./credential-broker";
 
 export * from "./prompt-parts";

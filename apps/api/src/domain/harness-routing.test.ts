@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ProjectHarnessPolicy } from "@autopilot/contracts";
 import type { Db } from "../db";
+import { seededAccountRows } from "../db/testing";
 import type { AppUpdater } from "./app-update";
 import { CommandService } from "./commands";
 import type { RepoManager } from "./repo-manager";
@@ -26,7 +27,8 @@ function runtime(adapters: string[]) {
 
 function serviceWithRuntimes(runtimes: unknown[]): CommandService {
   const db = {
-    rows: async (sql: string) => (sql.includes("from runtimes") ? runtimes : []),
+    // Every harness has one connected account: a run needs a configured account as well as a runtime.
+    rows: async (sql: string) => (sql.includes("from runtimes") ? runtimes : (seededAccountRows(sql) ?? [])),
   } as unknown as Db;
   return new CommandService(db, {} as EventStore, {} as RepoManager, {} as AppUpdater);
 }

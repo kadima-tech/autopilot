@@ -1,9 +1,9 @@
 {
   "manifestVersion": 1,
   "id": "autopilot.harness-detect",
-  "name": "Detected harnesses",
+  "name": "Other coding agents",
   "version": "1.0.0",
-  "description": "Recognises other coding agents installed on a computer, without running them.",
+  "description": "Lists other coding agents found on a computer (Gemini CLI, Cursor Agent, Crush, Amp, Aider, Goose, Qwen Code, Droid). Autopilot recognises them but does not run them. The accounts found for the harnesses it does run are not part of this plugin.",
   "source": {
     "kind": "builtin"
   },

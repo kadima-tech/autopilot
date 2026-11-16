@@ -360,7 +360,7 @@ impl UsagePanel {
         );
 
         elements.push(
-            section_head("Harness allowance", Some("Every detected account")).into_any_element(),
+            section_head("Harness allowance", Some("Every account")).into_any_element(),
         );
         let installed: Vec<&Harness> = self.harnesses.iter().filter(|h| h.installed).collect();
         if installed.is_empty() {

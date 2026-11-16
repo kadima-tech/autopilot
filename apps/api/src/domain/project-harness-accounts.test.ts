@@ -5,7 +5,7 @@ import type { Db } from "../db";
 import { CommandService } from "./commands";
 import type { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
-import { openMemoryDb } from "../db/testing";
+import { configureAccount, openMemoryDb, seedAccounts } from "../db/testing";
 
 /**
  * Project-level account assignments (harness profiles) are resolved by the
@@ -45,6 +45,9 @@ async function seed(db: Db, configuration: Record<string, unknown>): Promise<voi
        ('prof_personal','claude','Personal','/Users/me/.claude','CLAUDE_CONFIG_DIR','{}','{}'),
        ('prof_codex','codex','Codex','/Users/me/.codex','CODEX_HOME','{}','{}')`,
   );
+  for (const [profile, harness] of [["prof_work", "claude"], ["prof_personal", "claude"], ["prof_codex", "codex"]] as const) {
+    await configureAccount(db, profile, harness);
+  }
   await db.rows(
     `insert into runtimes (id, name, status, token, capabilities)
      values ('rt_1','test','online','token',$1::jsonb)`,
@@ -69,7 +72,7 @@ function createTask(
 }
 
 test("task creation applies the project's account for the routed harness", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => {
     await db.close();
   });
@@ -96,7 +99,7 @@ test("task creation applies the project's account for the routed harness", async
 });
 
 test("an explicit per-task account wins over the project assignment", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => {
     await db.close();
   });
@@ -111,7 +114,7 @@ test("an explicit per-task account wins over the project assignment", async (t) 
 });
 
 test("a stale project account fails closed instead of using another sign-in", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => {
     await db.close();
   });
@@ -125,7 +128,7 @@ test("a stale project account fails closed instead of using another sign-in", as
 });
 
 test("a project account for a different harness is rejected", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => {
     await db.close();
   });

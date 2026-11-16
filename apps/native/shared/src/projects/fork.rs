@@ -119,7 +119,8 @@ impl ForkDraft {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{HarnessInstance, HarnessModel, HarnessProfile, HarnessUsage, ModelCatalog};
+    use crate::api::{HarnessInstance, HarnessModel, HarnessUsage, ModelCatalog};
+    use crate::harness::instances::tests::account;
     use crate::harness::HarnessPolicy;
 
     fn claude() -> Harness {
@@ -128,15 +129,8 @@ mod tests {
             name: "Claude Code".into(),
             status: "ready".into(),
             adapter: Some("claude".into()),
-            profiles: vec![HarnessProfile {
-                id: "prof_work".into(),
-                name: "work".into(),
-                file_count: 3,
-                credentials: Vec::new(),
-                ..Default::default()
-            }],
-            instances: vec![
-                HarnessInstance {
+            profiles: vec![account("prof_work", "work")],
+            instances: vec![HarnessInstance {
                     account: Some("sjaak@kadima.tech".into()),
                     config_path: Some("~/.claude-work".into()),
                     profile_id: Some("prof_work".into()),
@@ -146,12 +140,12 @@ mod tests {
                         ..Default::default()
                     },
                     ..Default::default()
-                },
-                HarnessInstance {
-                    account: Some("me@example.com".into()),
-                    ..Default::default()
-                },
-            ],
+            }],
+            // The machine's own sign-in: a candidate, never an option.
+            found: vec![HarnessInstance {
+                account: Some("me@example.com".into()),
+                ..Default::default()
+            }],
             models: Some(ModelCatalog {
                 status: "ok".into(),
                 models: vec![HarnessModel {
@@ -226,7 +220,6 @@ mod tests {
             [
                 "Same as this run (Claude Code · sjaak@kadima.tech)",
                 "Claude Code · sjaak@kadima.tech — Claude Max",
-                "Claude Code · me@example.com",
                 "Scripted (deterministic)",
             ]
         );
@@ -240,7 +233,8 @@ mod tests {
         );
         assert_eq!(
             same_label(&workstream("failed", Some(None)), &[claude()]),
-            "Same as this run (Claude Code · me@example.com)"
+            "Same as this run (claude)",
+            "a run from before accounts were required is named by its adapter"
         );
         assert_eq!(
             same_label(&workstream("failed", Some(Some("gone"))), &[claude()]),
@@ -281,13 +275,14 @@ mod tests {
                 "model": "claude/default",
             })
         );
-        let payload = with_ctx(&draft.clone(), &ws, &fleet, |ctx| {
+        // A harness named without an account is not a choice any more.
+        let refused = with_ctx(&draft.clone(), &ws, &fleet, |ctx| {
             draft
                 .selection
                 .choose(InstanceChoice::Instance("claude".into()), ctx);
             draft.payload(ctx)
         });
-        assert_eq!(payload.unwrap()["profileId"], json!(""));
+        assert!(refused.is_err());
     }
 
     #[test]

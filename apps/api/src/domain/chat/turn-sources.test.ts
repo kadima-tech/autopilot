@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Db } from "../../db";
-import { openMemoryDb } from "../../db/testing";
+import { openMemoryDb, seedAccounts } from "../../db/testing";
 import { CommandService } from "../commands";
 import { DesignAgentService } from "../design-agent";
 import { StaleLeaseError } from "../lease-fence";
@@ -103,7 +103,7 @@ interface Fixture {
 }
 
 async function fixture(t: { after: (fn: () => Promise<void>) => void }): Promise<Fixture> {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   const store = new EventStore(db);
   const planning = new PlanningService(db, store, new CommandService(db, store, {} as any, {} as any), "/tmp/autopilot-source-tests", "http://127.0.0.1:0");

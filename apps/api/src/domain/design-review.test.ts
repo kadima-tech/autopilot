@@ -9,7 +9,7 @@ import { DesignAgentService } from "./design-agent";
 import { loadDesignReviewView, listDesignReviewSummaries, runDesignStage } from "./design-review";
 import type { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
-import { openMemoryDb } from "../db/testing";
+import { configureAccount, openMemoryDb, seedAccounts } from "../db/testing";
 
 type Row = Record<string, any>;
 
@@ -142,7 +142,7 @@ async function advanceToSpec(db: Db, commands: CommandService) {
 }
 
 test("the three human gates enforce stage order and hand off exactly one ticket", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seed(db, { withTask: true });
   const commands = service(db);
@@ -227,7 +227,7 @@ test("the three human gates enforce stage order and hand off exactly one ticket"
 });
 
 test("a Spec rerun after G3 cannot move the pinned spec", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seed(db, { withTask: true });
   const commands = service(db);
@@ -254,7 +254,7 @@ test("a Spec rerun after G3 cannot move the pinned spec", async (t) => {
 });
 
 test("modes and harnesses are offered only when a ready, allowed harness qualifies", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seed(db, { adapters: [], withTask: true });
   const commands = service(db);
@@ -325,7 +325,7 @@ test("modes and harnesses are offered only when a ready, allowed harness qualifi
 });
 
 test("unregistered and unrunnable packs are never faked", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seed(db, { withTask: true });
   const commands = service(db);
@@ -379,7 +379,7 @@ test("unregistered and unrunnable packs are never faked", async (t) => {
 });
 
 test("reviews are attached to a project and ticket without creating a board column", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seed(db, { withTask: true });
   const commands = service(db);
@@ -416,7 +416,7 @@ test("reviews are attached to a project and ticket without creating a board colu
  * "Unexpected server error", so Critique never produced an artifact.
  */
 test("a stage dispatches the operator's model, or none at all", async () => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   await seed(db, { withTask: true });
   // The catalog is what makes a model "known" to design-review's validation.
   await db.rows(
@@ -442,13 +442,14 @@ test("a stage dispatches the operator's model, or none at all", async () => {
 });
 
 test("later design stages retain the selected harness, model and account", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await seed(db, { withTask: true, adapters: ["claude", "codex"] });
   await db.rows(`update runtimes set capabilities = jsonb_set(capabilities, '{models}', $1::jsonb)`,
     [JSON.stringify(["claude/default", "codex/default", "codex/gpt-5"])]);
   await db.rows(`insert into harness_profiles (id, harness_id, name, source_path, config_dir_env, config, settings)
     values ('prof_codex','codex','Codex','/test/codex','CODEX_HOME','{}','{}')`);
+  await configureAccount(db, "prof_codex", "codex");
   const reviewId = String(reviewOf(await start(service(db))).id);
   const agent = new DesignAgentService(db, new EventStore(db), ".data");
   const first = await runDesignStage(db, { reviewId, stage: "brief", harness: "codex", model: "codex/gpt-5", profileId: "prof_codex" }, agent.execution);
@@ -475,7 +476,7 @@ test("later design stages retain the selected harness, model and account", async
 });
 
 test("discovery produces four visual designs and a studio transcript", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seed(db, { withTask: true });
   const commands = service(db);
@@ -497,7 +498,7 @@ test("discovery produces four visual designs and a studio transcript", async (t)
 });
 
 test("picking one design records G2 and pins the chosen option through handoff", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seed(db, { withTask: true });
   const commands = service(db);
@@ -531,7 +532,7 @@ test("picking one design records G2 and pins the chosen option through handoff",
 });
 
 test("a studio reply becomes the notes for a fresh set of designs", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seed(db, { withTask: true });
   const commands = service(db);
@@ -556,7 +557,7 @@ test("a studio reply becomes the notes for a fresh set of designs", async (t) =>
 });
 
 test("a studio message is stored with its turn and rendered once before the response", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seed(db, { withTask: true });
   const store = new EventStore(db);
@@ -621,13 +622,14 @@ test("a studio message is stored with its turn and rendered once before the resp
 });
 
 test("a design turn runs on the account the composer chose", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seed(db, { withTask: true });
   await db.rows(
     `insert into harness_profiles (id, harness_id, name, source_path, config_dir_env, config, settings)
      values ('prof_home','claude','Home','/Users/me/.claude-home','CLAUDE_CONFIG_DIR','{}','{}')`,
   );
+  await configureAccount(db, "prof_home", "claude");
   const store = new EventStore(db);
   const commands = new CommandService(db, store, fakeRepos(), {} as AppUpdater);
   const reviewId = String(reviewOf(await start(commands)).id);
@@ -650,7 +652,7 @@ test("a design turn runs on the account the composer chose", async (t) => {
 });
 
 test("a harness artifact that fails validation blocks the review with a readable reason", async () => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   await seed(db, { withTask: true });
   const commands = service(db);
   const reviewId = String(reviewOf(await start(commands)).id);
@@ -681,7 +683,7 @@ test("a harness artifact that fails validation blocks the review with a readable
 });
 
 test("an iteration can ask for a different count and change it between sets", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seed(db, { withTask: true });
   const commands = service(db);
@@ -724,7 +726,7 @@ test("an iteration can ask for a different count and change it between sets", as
 });
 
 test("keeping and discarding explicit directions carries forward and survives a reread", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seed(db, { withTask: true });
   const commands = service(db);
@@ -782,7 +784,7 @@ test("keeping and discarding explicit directions carries forward and survives a 
 });
 
 test("a kept direction yields a linked clickable prototype without pinning G3", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seed(db, { withTask: true });
   const commands = service(db);
@@ -827,7 +829,7 @@ test("a kept direction yields a linked clickable prototype without pinning G3", 
 });
 
 test("a prototype that cannot be clickable is reported, never faked", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seed(db, { withTask: true });
   const commands = service(db);
@@ -938,7 +940,7 @@ test("a prototype that cannot be clickable is reported, never faked", async (t) 
 });
 
 test("iterations retain conversation, selection notes and kept visual options", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seed(db, { withTask: true });
   const commands = service(db);

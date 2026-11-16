@@ -9,6 +9,7 @@ use crate::screen::{self, ScreenEvent};
 use autopilot_shared::api::{run_command, Harness, Project};
 use autopilot_shared::harness::instances::harness_accounts;
 use autopilot_shared::harness::{
+    accounts_unreported, CONTROL_PLANE_OUTDATED,
     harness_instance_key, ready_harnesses, HarnessInstanceOption, HarnessPolicy, HarnessSelection,
     InstanceChoice, PickerSpec,
 };
@@ -169,9 +170,10 @@ impl HarnessEditor {
     fn harness_assigned(&self, project: &Project) -> usize {
         let draft = self.harness_draft(project);
         let ready = self.ready();
-        account_options(&ready)
+        let options = account_options(&ready);
+        options
             .iter()
-            .filter(|option| draft.selected(option))
+            .filter(|option| draft.selected(option, &options))
             .count()
     }
 
@@ -349,7 +351,7 @@ impl HarnessEditor {
         let policy = HarnessPolicy::read(effective(project));
         let draft = self.harness_draft(project);
         let options = account_options(&ready);
-        let selected_count = options.iter().filter(|o| draft.selected(o)).count();
+        let selected_count = options.iter().filter(|o| draft.selected(o, &options)).count();
         let status = if self.edit.project_id == project.id {
             self.edit.status.clone()
         } else {
@@ -380,16 +382,20 @@ impl HarnessEditor {
             );
         }
         let mut section = panel(
-            "Harness instances available to this project",
+            "Accounts available to this project",
             Some(selected_count),
             trailing,
         );
 
         if ready.is_empty() {
-            section = section.child(empty("No harness is detected and ready on this machine. Install or sign in to one from the harness panel; project-level assignment will appear here."));
+            section = section.child(empty(if accounts_unreported(&self.harnesses) {
+                CONTROL_PLANE_OUTDATED
+            } else {
+                "No harness has an account set up. Add one in Settings → Accounts; a harness needs an account before a project can run on it."
+            }));
         } else {
             let cards = options.iter().enumerate().map(|(ix, option)| {
-                let selected = draft.selected(option);
+                let selected = draft.selected(option, &options);
                 let is_default =
                     selected && draft.configured_default() == Some(option.adapter.as_str());
                 let (project_id, key) = (pid.clone(), option.key.clone());
@@ -425,11 +431,11 @@ impl HarnessEditor {
                                         this.edit_harness(
                                             &project_id,
                                             move |d, ready| {
-                                                if let Some(o) = account_options(ready)
-                                                    .iter()
-                                                    .find(|o| o.key == key)
+                                                let options = account_options(ready);
+                                                if let Some(o) =
+                                                    options.iter().find(|o| o.key == key)
                                                 {
-                                                    d.toggle(o, on);
+                                                    d.toggle(o, on, &options);
                                                 }
                                             },
                                             cx,
@@ -512,7 +518,7 @@ impl HarnessEditor {
                             this.edit_harness(&default_pid, move |d, _| d.default_harness = value, cx)
                         })),
                 )
-                .hint("New tasks start here when the project is auto-routed; the selected instance for that harness supplies its account. A worker can still pick another for one task."),
+                .hint("New tasks start here when the project is auto-routed; on the account selected for that harness above. A task can still be started on another account."),
             )
             .child(
                 Field::new(
@@ -533,7 +539,7 @@ impl HarnessEditor {
                             )
                         })),
                 )
-                .hint("Stated on every run before it spends. “Subscription usage” runs Codex and Grok on the account connected in Settings; other harnesses keep their own sign-in. It is labelled unverified until a live billing test is recorded, and a failed refresh never switches to API credits."),
+                .hint("Stated on every run before it spends. “Subscription usage” runs Codex and Grok on the account connected in Settings; other harnesses use the credential stored with their account. It is labelled unverified until a live billing test is recorded, and a failed refresh never switches to API credits."),
             );
 
         if !allowed.is_empty() {
@@ -588,7 +594,7 @@ impl HarnessEditor {
                                             .flat_map(|h| harness_accounts(h))
                                             .collect::<Vec<_>>();
                                         if let Some(o) = accounts.iter().find(|o| o.key == key) {
-                                            d.toggle(o, true);
+                                            d.toggle(o, true, &accounts);
                                         }
                                     },
                                     cx,
@@ -679,7 +685,7 @@ impl HarnessEditor {
                 .items_center()
                 .gap(px(8.))
                 .child(div().flex_1().child(hint_text(format!(
-                    "{selected_count} of {} detected instance{} assigned to this project.",
+                    "{selected_count} of {} account{} assigned to this project.",
                     options.len(),
                     plural(options.len())
                 ))))

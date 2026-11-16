@@ -784,13 +784,18 @@ environment variables, security notes and limitations.
 
 ### Harness accounts and allowances
 
-A harness row is an **instance**, not an installation. Each enabled config directory
-is shown separately, so two Claude accounts appear as two rows (`Default`, `work`, …)
-with their own plan and usage instead of one opaque "Claude Code" row. An imported
-profile becomes the instance: it can be edited or removed in place. Until an
-instance is enabled the detected ambient/variant configs are shown; afterwards only
-the enabled set is displayed, and further directories stay in the panel's **Add an
-instance** list.
+A run uses a **configured account**: one added in Settings → Accounts with a
+credential stored through its harness (a token or API key in the vault, or a
+connected subscription). Only configured accounts are offered in pickers and on a
+project's Harnesses tab, and only a harness that has one is routed to, because a
+configured account is the only kind every approved computer can use.
+
+What a computer merely has (its own sign-in, a config folder such as
+`~/.claude-work`, a folder imported without a credential) is a **candidate**. It
+is listed under "Found on your computers" in Settings → Accounts with a Set up
+button, and nothing runs on it until it is added as an account. Each account is
+its own row, so two Claude accounts appear separately with their own plan and
+usage.
 
 Usage comes from the harness's own local sign-in, which is the only place that
 already knows the answer. Each row reads the credentials belonging to its own
@@ -800,12 +805,15 @@ per-directory keychain item Claude Code stores (`Claude Code-credentials` for
 imported profile link that same directory's credentials into the run, so selecting
 a work profile cannot silently use the personal login.
 
-A project can pin one imported account per harness by selecting its instance on the
-project's **Harnesses** tab. Tasks that route to that harness start on the pinned
-account, even when the caller did not send a `profileId`; `task.create` rejects a
-task when the pinned profile has been deleted or belongs to another harness instead
-of falling back to the ambient sign-in. An explicit per-task account still wins, and
-retries keep the account the task was created with.
+A project can assign one account per harness by selecting it on the project's
+**Harnesses** tab. Tasks that route to that harness start on the assigned account,
+even when the caller did not send a `profileId`; with none assigned they start on
+the harness's first account. A run always has an account: `task.create` rejects a
+task when the harness has none, or when the assigned account has been deleted,
+belongs to another harness or has no working credential, instead of falling back
+to a computer's own sign-in. An explicit per-task account still wins, and retries
+keep the account the task was created with. Only the `scripted` test double runs
+without one.
 
 | Harness | Subscription | Allowance |
 |---|---|---|

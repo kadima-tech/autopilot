@@ -389,7 +389,7 @@ export async function updateSettings(
 
 export async function listProfiles(db: Db): Promise<HarnessProfile[]> {
   const [rows, credentials] = await Promise.all([
-    db.rows<any>(`select * from harness_profiles order by created_at asc`),
+    db.rows<any>(`select * from harness_profiles order by created_at asc, id asc`),
     credentialSummaries(db),
   ]);
   return rows.map((row) => mapProfile(row, credentials.get(row.id) ?? []));
