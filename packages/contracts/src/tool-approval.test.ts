@@ -30,7 +30,7 @@ test("a segment outside the rules sends the whole command for approval", () => {
   assert.equal(allowedByDefault("pnpm test && rm -rf node_modules"), false);
   assert.equal(allowedByDefault("echo hi & curl https://example.com"), false);
   assert.equal(allowedByDefault("ls | xargs rm"), false);
-  assert.equal(allowedByDefault("pnpm install"), false);
+  assert.equal(allowedByDefault("pnpm add left-pad"), false);
 });
 
 test("substitution and file redirects are never covered by a rule", () => {
@@ -43,15 +43,15 @@ test("substitution and file redirects are never covered by a rule", () => {
 });
 
 test("always-allow proposes the program and subcommand not already covered", () => {
-  assert.equal(bash("pnpm install --frozen-lockfile").rule, "bash:pnpm install");
+  assert.equal(bash("pnpm add left-pad --save-dev").rule, "bash:pnpm add");
   assert.equal(bash("cd web && docker compose up -d").rule, "bash:docker compose");
   assert.equal(bash("node --check script.js").rule, "bash:node");
-  assert.equal(bash("pnpm install && docker ps").rule, null);
-  assert.equal(toolApprovalRuleLabel("bash:pnpm install"), "pnpm install");
+  assert.equal(bash("pnpm add left-pad && docker ps").rule, null);
+  assert.equal(toolApprovalRuleLabel("bash:pnpm add"), "pnpm add");
 
-  const remembered = ["bash:pnpm install"];
-  assert.equal(toolApprovalAllowed(bash("pnpm install --frozen-lockfile"), remembered), true);
-  assert.equal(toolApprovalAllowed(bash("pnpm installer"), remembered), false);
+  const remembered = ["bash:pnpm add"];
+  assert.equal(toolApprovalAllowed(bash("pnpm add left-pad --save-dev"), remembered), true);
+  assert.equal(toolApprovalAllowed(bash("pnpm addx"), remembered), false);
 });
 
 test("non-shell tools are approved per tool", () => {

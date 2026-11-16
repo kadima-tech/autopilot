@@ -52,7 +52,7 @@ test("tests and typecheck run without asking", async (t) => {
 test("an uncovered command waits for the user, and always-allow covers the next one", async (t) => {
   const { ask, status, commands, projection } = await runWithToken(t);
 
-  const first = await ask("pnpm install --frozen-lockfile");
+  const first = await ask("pnpm add left-pad --save-dev");
   assert.equal(first.ok, true, first.error);
   const { decision, approvalId } = first.result as { decision: string; approvalId: string };
   assert.equal(decision, "pending");
@@ -67,8 +67,8 @@ test("an uncovered command waits for the user, and always-allow covers the next 
   assert.deepEqual((await status(approvalId)).result, { decision: "allow", note: undefined });
   assert.equal((await projection()).attentions.length, 0);
 
-  assert.deepEqual((await ask("pnpm install")).result, { decision: "allow" });
-  assert.equal(((await ask("pnpm add left-pad")).result as { decision: string }).decision, "pending");
+  assert.deepEqual((await ask("pnpm add")).result, { decision: "allow" });
+  assert.equal(((await ask("pnpm remove left-pad")).result as { decision: string }).decision, "pending");
 });
 
 test("a denied call reports the decision, and a finished run cannot be approved", async (t) => {
@@ -92,7 +92,7 @@ test("a denied call reports the decision, and a finished run cannot be approved"
 
 test("auto-approve allows every later call and releases the calls already waiting", async (t) => {
   const { ask, status, commands, db, projection } = await runWithToken(t);
-  const first = (await ask("pnpm install")).result as { approvalId: string };
+  const first = (await ask("pnpm add")).result as { approvalId: string };
   const second = (await ask("docker ps")).result as { approvalId: string };
 
   const resolved = await commands.execute({
