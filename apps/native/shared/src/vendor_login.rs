@@ -136,11 +136,32 @@ pub fn parse_login_file(json: &str, spec: &SignInSpec, vendor: &str) -> Result<V
 }
 
 /// The credential in a CLI's output, by the declared pattern; colour codes are ignored.
+///
+/// A terminal wraps a long token over several lines, and a match that stopped
+/// at the first line break would be a truncated token the vendor rejects. So a
+/// match that runs to the end of its line takes in the lines after it for as
+/// long as each is nothing but more of the same characters.
 pub fn find_in_output(output: &str, pattern: &str) -> Option<String> {
     let ansi = regex::Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]").ok()?;
-    let clean = ansi.replace_all(output, "");
-    let found = regex::Regex::new(pattern).ok()?.find(&clean)?;
-    Some(found.as_str().to_owned())
+    let clean = ansi.replace_all(output, "").replace('\r', "");
+    let pattern = regex::Regex::new(pattern).ok()?;
+    let found = pattern.find(&clean)?;
+    let mut secret = found.as_str().to_owned();
+    let mut rest = &clean[found.end()..];
+    while let Some(after_break) = rest.strip_prefix('\n') {
+        let line = after_break.lines().next().unwrap_or("");
+        let piece = line.trim();
+        // A continuation is a whole line the pattern accepts as more of the token.
+        let joined = format!("{secret}{piece}");
+        let continues = !piece.is_empty()
+            && pattern.find(&joined).is_some_and(|m| m.start() == 0 && m.end() == joined.len());
+        if !continues {
+            break;
+        }
+        secret = joined;
+        rest = &after_break[line.len()..];
+    }
+    Some(secret)
 }
 
 /* ------------------------------------------------------------------ */
@@ -394,6 +415,21 @@ mod tests {
             Some("sk-ant-oat01-AbC_123-xyz")
         );
         assert_eq!(find_in_output("nothing here", "sk-ant-oat01-[A-Za-z0-9_-]+"), None);
+    }
+
+    #[test]
+    fn a_token_the_terminal_wrapped_is_read_whole() {
+        let pattern = "sk-ant-oat01-[A-Za-z0-9_-]+";
+        let wrapped = "Your token:\r\n\r\n  sk-ant-oat01-AbC_123\r\n  xyz-456_DEF\r\n  789\r\n\r\nStore it securely. Keep it secret.\r\n";
+        assert_eq!(
+            find_in_output(wrapped, pattern).as_deref(),
+            Some("sk-ant-oat01-AbC_123xyz-456_DEF789")
+        );
+        // A following line of words, or a blank one, is not part of the token.
+        let spaced = "sk-ant-oat01-AbC_123\nAll done now\n";
+        assert_eq!(find_in_output(spaced, pattern).as_deref(), Some("sk-ant-oat01-AbC_123"));
+        let blank = "sk-ant-oat01-AbC_123\n\nxyz\n";
+        assert_eq!(find_in_output(blank, pattern).as_deref(), Some("sk-ant-oat01-AbC_123"));
     }
 
     #[test]

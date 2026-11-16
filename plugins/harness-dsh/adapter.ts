@@ -61,6 +61,23 @@ async function ensureRoute(
   }
 }
 
+/** The route that authenticates with an API key. */
+const KEY_ROUTE = "deepseek-official";
+/** The route that authenticates through the desktop app's own sign-in. */
+const ACCOUNT_ROUTE = "deepseek-account";
+
+/**
+ * Which DSH route a run takes. An account's stored key can only authenticate
+ * the key route, so it wins over the saved setting: a new account's settings
+ * start at the field's default, the account route, which then refused every
+ * run with "Sign in to DeepSeek". Without a stored key the setting decides,
+ * and an unset one follows whether the machine has a key of its own.
+ */
+export function dshRoute(saved: string | undefined, usingVault: boolean, hasApiKey: boolean): string {
+  if (usingVault) return KEY_ROUTE;
+  return saved ?? (hasApiKey ? KEY_ROUTE : ACCOUNT_ROUTE);
+}
+
 export const runDsh: Adapter = async (ctx: AdapterContext) => {
   const binary =
     harnessBinary("dsh", "dsh");
@@ -126,7 +143,7 @@ export const runDsh: Adapter = async (ctx: AdapterContext) => {
     home = process.env.DSH_HOME || path.join(process.env.HOME ?? "", ".dsh");
   }
 
-  const provider = setting(ctx, "provider") ?? (hasApiKey ? "deepseek-official" : "deepseek-account");
+  const provider = dshRoute(setting(ctx, "provider"), usingVault, hasApiKey);
   await ensureRoute(home, profile, provider, setting(ctx, "effort"), ctx.log);
   if (usingVault) {
     ctx.emit("run.progress", {
