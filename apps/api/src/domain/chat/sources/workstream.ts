@@ -2,7 +2,7 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import type { AgentToolAccess, ChatRef, EventInput, LeaseGit } from "@autopilot/contracts";
 import { leaseChat, parseEvent, profileBillingMode, projectBillingMode, projectHarnessPolicy } from "@autopilot/contracts";
 import type { Db } from "../../../db";
-import { attachmentPayloads } from "../../attachments";
+import { attachmentPayloads, runInputAttachmentIds } from "../../attachments";
 import type { CommandService } from "../../commands";
 import { buildWorkerKickoffTask } from "../../design-handoff";
 import { profilePayload } from "../../harness-profiles";
@@ -528,11 +528,8 @@ export class WorkstreamTurnSource implements TurnSource {
 
     // Attachments are part of the work, not UI decoration: the worker needs the
     // bytes to materialise them for the harness.
-    const attachmentRows = await this.db.rows<Row>(
-      `select id from attachments where task_id = $1 order by created_at asc`,
-      [run.task_id],
-    );
-    const attachments = (await attachmentPayloads(this.db, attachmentRows.map((row) => String(row.id)))).map((attachment) => ({
+    // A follow-up keeps the images the work started from, not only its own.
+    const attachments = (await attachmentPayloads(this.db, await runInputAttachmentIds(this.db, String(run.task_id)))).map((attachment) => ({
       id: attachment.id,
       name: attachment.name,
       mimeType: attachment.mimeType,
