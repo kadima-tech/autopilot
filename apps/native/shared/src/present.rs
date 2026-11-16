@@ -455,7 +455,10 @@ mod tests {
 
     #[test]
     fn one_paragraph_joins_lines_and_collapses_whitespace() {
-        assert_eq!(one_paragraph("First line\n\n  second\tline \n"), "First line second line");
+        assert_eq!(
+            one_paragraph("First line\n\n  second\tline \n"),
+            "First line second line"
+        );
         assert_eq!(one_paragraph("   "), "");
     }
 

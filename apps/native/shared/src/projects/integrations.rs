@@ -786,9 +786,13 @@ mod tests {
         );
         let account = GithubAccount::read(Some(&github));
         assert!(account.shared);
-        assert_eq!(account.summary(), "Connected as @octo · shared by every project");
+        assert_eq!(
+            account.summary(),
+            "Connected as @octo · shared by every project"
+        );
 
-        let status = json!({ "available": true, "account": { "login": "octo", "scopes": ["repo"] } });
+        let status =
+            json!({ "available": true, "account": { "login": "octo", "scopes": ["repo"] } });
         let shared = GithubAccount::shared(&status).expect("an authorized account");
         assert!(shared.has_token && shared.shared && !shared.needs_reauth);
         assert_eq!(shared.reconnect_label(), "Reconnect with GitHub");

@@ -644,10 +644,19 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(Shown::engineering(None).route, "engineering");
-        assert_eq!(Shown::engineering(Some(ws)).route, "engineering/workstream/ws_1");
+        assert_eq!(
+            Shown::engineering(Some(ws)).route,
+            "engineering/workstream/ws_1"
+        );
         assert_eq!(Shown::design(None, None).route, "design");
-        assert_eq!(Shown::design(Some("ptask_1".into()), None).route, "design/task/ptask_1");
-        assert_eq!(Shown::planning("conversation").route, "planning/conversation");
+        assert_eq!(
+            Shown::design(Some("ptask_1".into()), None).route,
+            "design/task/ptask_1"
+        );
+        assert_eq!(
+            Shown::planning("conversation").route,
+            "planning/conversation"
+        );
         assert_eq!(Shown::projects(None).route, "projects");
         assert_eq!(
             Shown::projects(Some(("proj_1", "overview"))).route,
@@ -712,7 +721,10 @@ mod tests {
     fn the_project_a_view_has_open_comes_before_the_window_scope() {
         let mut snapshot = snapshot(Shown::projects(Some(("proj_1", "harnesses"))), &[]);
         snapshot.project_filter = Some("proj_2".into());
-        assert_eq!(context(snapshot).selection.project.expect("project").id, "proj_1");
+        assert_eq!(
+            context(snapshot).selection.project.expect("project").id,
+            "proj_1"
+        );
     }
 
     #[test]

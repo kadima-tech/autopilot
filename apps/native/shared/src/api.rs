@@ -1192,7 +1192,12 @@ impl ApiClient {
     }
 
     /// `command` on another agent, for a command that may run for minutes.
-    pub fn command_on(&self, agent: &ureq::Agent, kind: &str, payload: Value) -> ApiResult<CommandResponse> {
+    pub fn command_on(
+        &self,
+        agent: &ureq::Agent,
+        kind: &str,
+        payload: Value,
+    ) -> ApiResult<CommandResponse> {
         let body = serde_json::json!({ "type": kind, "payload": payload });
         let outcome = self
             .request_on(agent, "POST", "/api/commands")
@@ -1451,7 +1456,10 @@ impl ApiClient {
     }
 
     /// Seal the install vault key to the broker's X25519 public key.
-    pub fn seal_broker_vault_key(&self, envelope: &crate::harness_credentials::SealedBoxEnvelope) -> ApiResult<()> {
+    pub fn seal_broker_vault_key(
+        &self,
+        envelope: &crate::harness_credentials::SealedBoxEnvelope,
+    ) -> ApiResult<()> {
         self.send_json(
             "POST",
             "/api/broker/vault-key",
@@ -1487,7 +1495,11 @@ impl ApiClient {
                 "ciphertext": ciphertext,
             }),
         )
-        .and_then(|value| serde_json::from_value::<Body>(value).map(|body| body.account).map_err(|err| ApiError::Decode(err.to_string())))
+        .and_then(|value| {
+            serde_json::from_value::<Body>(value)
+                .map(|body| body.account)
+                .map_err(|err| ApiError::Decode(err.to_string()))
+        })
     }
 
     /// Every account across harnesses (`GET /api/accounts`).
@@ -1497,7 +1509,8 @@ impl ApiClient {
             #[serde(default)]
             accounts: Vec<AccountView>,
         }
-        self.get_json::<Body>("/api/accounts").map(|body| body.accounts)
+        self.get_json::<Body>("/api/accounts")
+            .map(|body| body.accounts)
     }
 
     /// Create the profile an account is added as; returns its id.
@@ -1514,7 +1527,10 @@ impl ApiClient {
     }
 
     pub fn delete_harness_profile(&self, profile_id: &str) -> ApiResult<()> {
-        let _: Value = self.command_json("harness.profile.delete", serde_json::json!({ "profileId": profile_id }))?;
+        let _: Value = self.command_json(
+            "harness.profile.delete",
+            serde_json::json!({ "profileId": profile_id }),
+        )?;
         Ok(())
     }
 
@@ -1534,7 +1550,11 @@ impl ApiClient {
             &format!("/api/broker/accounts/{}/reconnect", encode(id)),
             serde_json::json!({ "ciphertext": ciphertext, "planType": plan_type }),
         )
-        .and_then(|value| serde_json::from_value::<Body>(value).map(|body| body.account).map_err(|err| ApiError::Decode(err.to_string())))
+        .and_then(|value| {
+            serde_json::from_value::<Body>(value)
+                .map(|body| body.account)
+                .map_err(|err| ApiError::Decode(err.to_string()))
+        })
     }
 
     pub fn revoke_broker_account(&self, id: &str) -> ApiResult<()> {
@@ -1593,8 +1613,14 @@ impl ApiClient {
 
     /// Install a harness CLI on one computer's worker. npm may take minutes, so
     /// this waits as long as the control plane does (10 minutes).
-    pub fn install_harness(&self, runtime_id: &str, harness_id: &str) -> ApiResult<CommandResponse> {
-        let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(11 * 60)).build();
+    pub fn install_harness(
+        &self,
+        runtime_id: &str,
+        harness_id: &str,
+    ) -> ApiResult<CommandResponse> {
+        let agent = ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(11 * 60))
+            .build();
         self.command_on(
             &agent,
             "harness.install",
@@ -1631,7 +1657,7 @@ impl ApiClient {
             payload["machineId"] = serde_json::json!(machine_id);
         }
         self.command_json::<Body>("device.register", payload)
-        .map(|body| body.device)
+            .map(|body| body.device)
     }
 
     pub fn approve_client_device(&self, id: &str) -> ApiResult<()> {
@@ -2299,7 +2325,8 @@ mod tests {
         }))
         .expect("run");
         assert_eq!(recorded.billing_label(), "Subscription usage (unverified)");
-        let legacy: Run = serde_json::from_value(json!({ "id": "run_2", "status": "done" })).expect("run");
+        let legacy: Run =
+            serde_json::from_value(json!({ "id": "run_2", "status": "done" })).expect("run");
         assert_eq!(legacy.billing.as_ref().map(|b| b.mode.as_str()), None);
         assert_eq!(legacy.billing_label(), "Billing not recorded");
     }

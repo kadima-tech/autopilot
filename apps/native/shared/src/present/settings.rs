@@ -4,7 +4,9 @@
 //! row reads. Keeping it here means the credential list, the revoke warning and
 //! the rotation offer are testable without a window.
 
-use crate::harness_credentials::{ComputerView, HarnessCredentialView, VaultAuditEntry, VaultDeviceView};
+use crate::harness_credentials::{
+    ComputerView, HarnessCredentialView, VaultAuditEntry, VaultDeviceView,
+};
 use crate::present::{plural, relative_time};
 use crate::runtime_identity::RuntimeApprovalState;
 
@@ -13,12 +15,18 @@ pub fn profiles_label(profiles: &[crate::harness_credentials::CredentialProfileR
     if profiles.is_empty() {
         "No profile".to_owned()
     } else {
-        profiles.iter().map(|profile| profile.name.clone()).collect::<Vec<_>>().join(", ")
+        profiles
+            .iter()
+            .map(|profile| profile.name.clone())
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }
 
 /// `Used by work` / `Used by work and 2 other profiles`.
-pub fn credential_profiles_line(profiles: &[crate::harness_credentials::CredentialProfileRef]) -> String {
+pub fn credential_profiles_line(
+    profiles: &[crate::harness_credentials::CredentialProfileRef],
+) -> String {
     match profiles.len() {
         0 => "Not attached to a profile".to_owned(),
         1 => format!("Used by {}", profiles[0].name),
@@ -81,7 +89,11 @@ pub fn device_detail(device: &VaultDeviceView, now: i64) -> String {
     }
     if device.online {
         parts.push("online".to_owned());
-    } else if let Some(last) = device.last_seen.as_deref().filter(|value| !value.is_empty()) {
+    } else if let Some(last) = device
+        .last_seen
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
         parts.push(format!("seen {}", relative_time(last, now)));
     } else {
         parts.push("never seen".to_owned());
@@ -90,7 +102,11 @@ pub fn device_detail(device: &VaultDeviceView, now: i64) -> String {
 }
 
 pub fn device_fingerprint(device: &VaultDeviceView) -> &str {
-    device.fingerprint.as_deref().filter(|value| !value.is_empty()).unwrap_or("No key presented")
+    device
+        .fingerprint
+        .as_deref()
+        .filter(|value| !value.is_empty())
+        .unwrap_or("No key presented")
 }
 
 /// `Approved by local-user 3m ago` / `Pending approval`.
@@ -116,9 +132,7 @@ pub fn device_vault_label(device: &VaultDeviceView) -> String {
         "Vault key wrapped".to_owned()
     } else if device.public_key.is_none() {
         "No device key yet".to_owned()
-    } else if device.approval_state
-        != RuntimeApprovalState::Approved
-    {
+    } else if device.approval_state != RuntimeApprovalState::Approved {
         "Not shared until approved".to_owned()
     } else {
         "Vault key not wrapped".to_owned()
@@ -127,8 +141,12 @@ pub fn device_vault_label(device: &VaultDeviceView) -> String {
 
 /// "App and worker", "Worker" or "App": what this computer does for the install.
 pub fn computer_roles_label(computer: &ComputerView) -> &'static str {
-    let worker = computer.roles.contains(&crate::harness_credentials::ComputerRole::Worker);
-    let app = computer.roles.contains(&crate::harness_credentials::ComputerRole::App);
+    let worker = computer
+        .roles
+        .contains(&crate::harness_credentials::ComputerRole::Worker);
+    let app = computer
+        .roles
+        .contains(&crate::harness_credentials::ComputerRole::App);
     match (app, worker) {
         (true, true) => "App and worker",
         (false, true) => "Worker",
@@ -146,7 +164,11 @@ pub fn computer_detail(computer: &ComputerView, now: i64) -> String {
         .collect();
     if computer.online {
         parts.push("online".to_owned());
-    } else if let Some(last) = computer.last_seen.as_deref().filter(|value| !value.is_empty()) {
+    } else if let Some(last) = computer
+        .last_seen
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
         parts.push(format!("seen {}", relative_time(last, now)));
     } else {
         parts.push("never seen".to_owned());
@@ -156,7 +178,10 @@ pub fn computer_detail(computer: &ComputerView, now: i64) -> String {
 
 /// What work this computer can take, in one sentence.
 pub fn computer_work_line(computer: &ComputerView) -> String {
-    if !computer.roles.contains(&crate::harness_credentials::ComputerRole::Worker) {
+    if !computer
+        .roles
+        .contains(&crate::harness_credentials::ComputerRole::Worker)
+    {
         return "Runs the Autopilot app; takes no work.".to_owned();
     }
     if computer.harnesses.is_empty() {
@@ -224,13 +249,29 @@ pub fn audit_subject(entry: &VaultAuditEntry) -> String {
     };
     match entry.action.as_str() {
         "vault.rotate" => {
-            let credentials = entry.detail.get("credentials").and_then(|value| value.as_u64()).unwrap_or(0);
-            let recipients = entry.detail.get("recipients").and_then(|value| value.as_u64()).unwrap_or(0);
-            let broker = entry.detail.get("brokerAccounts").and_then(|value| value.as_u64()).unwrap_or(0);
+            let credentials = entry
+                .detail
+                .get("credentials")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0);
+            let recipients = entry
+                .detail
+                .get("recipients")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0);
+            let broker = entry
+                .detail
+                .get("brokerAccounts")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0);
             if broker > 0 {
                 format!("{label} · {credentials} credential{}, {broker} subscription account{}, {recipients} device{}", plural(credentials as usize), plural(broker as usize), plural(recipients as usize))
             } else {
-                format!("{label} · {credentials} credential{}, {recipients} device{}", plural(credentials as usize), plural(recipients as usize))
+                format!(
+                    "{label} · {credentials} credential{}, {recipients} device{}",
+                    plural(credentials as usize),
+                    plural(recipients as usize)
+                )
             }
         }
         _ => label.to_owned(),
@@ -238,13 +279,19 @@ pub fn audit_subject(entry: &VaultAuditEntry) -> String {
 }
 
 pub fn audit_actor(entry: &VaultAuditEntry) -> String {
-    format!("by {} · {}", entry.actor_id, relative_time(&entry.created_at, crate::present::now_seconds()))
+    format!(
+        "by {} · {}",
+        entry.actor_id,
+        relative_time(&entry.created_at, crate::present::now_seconds())
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harness_credentials::{ComputerView, CredentialProfileRef, HarnessCredentialView, VaultAuditEntry, VaultDeviceView};
+    use crate::harness_credentials::{
+        ComputerView, CredentialProfileRef, HarnessCredentialView, VaultAuditEntry, VaultDeviceView,
+    };
 
     fn computer(roles: &[&str], harnesses: &[&str], state: &str) -> ComputerView {
         ComputerView {
@@ -253,7 +300,10 @@ mod tests {
             host: Some("mbp.home".into()),
             os: Some("darwin".into()),
             arch: Some("arm64".into()),
-            roles: roles.iter().map(|role| crate::harness_credentials::ComputerRole::from_wire(role).unwrap()).collect(),
+            roles: roles
+                .iter()
+                .map(|role| crate::harness_credentials::ComputerRole::from_wire(role).unwrap())
+                .collect(),
             online: true,
             last_seen: None,
             approval_state: RuntimeApprovalState::from_wire(state).unwrap(),
@@ -265,17 +315,30 @@ mod tests {
 
     #[test]
     fn a_computer_says_what_it_does_in_plain_words() {
-        let both = computer(&["worker", "app"], &["Claude Code", "Codex CLI"], "approved");
+        let both = computer(
+            &["worker", "app"],
+            &["Claude Code", "Codex CLI"],
+            "approved",
+        );
         assert_eq!(computer_roles_label(&both), "App and worker");
-        assert_eq!(computer_work_line(&both), "Takes work with Claude Code, Codex CLI.");
+        assert_eq!(
+            computer_work_line(&both),
+            "Takes work with Claude Code, Codex CLI."
+        );
         assert_eq!(computer_state_label(&both), None);
         assert_eq!(computer_detail(&both, 0), "darwin · arm64 · online");
         let app = computer(&["app"], &[], "pending");
         assert_eq!(computer_roles_label(&app), "App");
-        assert_eq!(computer_work_line(&app), "Runs the Autopilot app; takes no work.");
+        assert_eq!(
+            computer_work_line(&app),
+            "Runs the Autopilot app; takes no work."
+        );
         assert_eq!(computer_state_label(&app), Some("Waiting for approval"));
         let idle = computer(&["worker"], &[], "removed");
-        assert_eq!(computer_work_line(&idle), "Takes work, but no harness is installed and ready yet.");
+        assert_eq!(
+            computer_work_line(&idle),
+            "Takes work, but no harness is installed and ready yet."
+        );
         assert_eq!(computer_state_label(&idle), Some("Removed"));
     }
 
@@ -329,7 +392,10 @@ mod tests {
         assert_eq!(credential_used_line(&one, 0), "Never used");
         assert!(WRITE_ONLY_HINT.contains("never be read back"));
         let three = credential(vec!["work", "personal", "review"]);
-        assert_eq!(credential_profiles_line(&three.profiles), "Used by work and 2 other profiles");
+        assert_eq!(
+            credential_profiles_line(&three.profiles),
+            "Used by work and 2 other profiles"
+        );
     }
 
     #[test]
@@ -365,7 +431,10 @@ mod tests {
             subject_id: "vault_install".into(),
             subject_label: "Credential vault".into(),
             actor_id: "local-user".into(),
-            detail: serde_json::json!({ "credentials": 2, "recipients": 3 }).as_object().unwrap().clone(),
+            detail: serde_json::json!({ "credentials": 2, "recipients": 3 })
+                .as_object()
+                .unwrap()
+                .clone(),
             created_at: "2026-01-01T00:00:00.000Z".into(),
         };
         assert!(audit_subject(&entry).contains("2 credentials, 3 devices"));

@@ -126,10 +126,19 @@ mod tests {
 
     #[test]
     fn an_older_control_plane_is_told_apart_from_having_no_accounts() {
-        let with = |profiles: Vec<crate::api::HarnessProfile>| Harness { profiles, ..Default::default() };
+        let with = |profiles: Vec<crate::api::HarnessProfile>| Harness {
+            profiles,
+            ..Default::default()
+        };
         let stated = instances::tests::account("a", "a");
-        let unstated = crate::api::HarnessProfile { account: None, ..stated.clone() };
-        assert!(!accounts_unreported(&[with(Vec::new())]), "no profiles at all is simply no accounts");
+        let unstated = crate::api::HarnessProfile {
+            account: None,
+            ..stated.clone()
+        };
+        assert!(
+            !accounts_unreported(&[with(Vec::new())]),
+            "no profiles at all is simply no accounts"
+        );
         assert!(accounts_unreported(&[with(vec![unstated.clone()])]));
         assert!(!accounts_unreported(&[with(vec![unstated, stated])]));
     }

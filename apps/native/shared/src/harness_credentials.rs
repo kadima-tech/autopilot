@@ -10,8 +10,9 @@ use zeroize::Zeroize;
 pub use autopilot_contracts::computers::{ComputerRole, ComputerView, InstallableHarness};
 pub use autopilot_contracts::harness_credentials::*;
 pub use autopilot_contracts::vault_settings::{
-    CredentialProfileRef, HarnessCredentialView, RotatedCredential, VaultAuditEntry, VaultAuditSubjectKind, VaultDeviceView,
-    VaultRotationBrokerAccount, VaultRotationCredential, VaultRotationRecipientRef, VaultRotationView, VaultSettingsView,
+    CredentialProfileRef, HarnessCredentialView, RotatedCredential, VaultAuditEntry,
+    VaultAuditSubjectKind, VaultDeviceView, VaultRotationBrokerAccount, VaultRotationCredential,
+    VaultRotationRecipientRef, VaultRotationView, VaultSettingsView,
 };
 
 /* ------------------------------------------------------------------ */
@@ -42,10 +43,16 @@ impl CredentialSpec {
         Some(Self {
             harness_id: harness.id.clone(),
             kind: method.kind.clone()?,
-            label: method.field_label.clone().unwrap_or_else(|| method.label.clone()),
+            label: method
+                .field_label
+                .clone()
+                .unwrap_or_else(|| method.label.clone()),
             env_var: method.env_var.clone()?,
             placeholder: method.placeholder.clone().unwrap_or_default(),
-            help: method.help.clone().unwrap_or_else(|| method.description.clone()),
+            help: method
+                .help
+                .clone()
+                .unwrap_or_else(|| method.description.clone()),
             max_length: method.max_length.unwrap_or(4096),
             sign_in: method.sign_in.clone(),
         })
@@ -62,7 +69,10 @@ pub const AGENT_LIMITS: [i64; 10] = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32];
 /// The choices for one computer's limit: "follow the default" first, then
 /// [`AGENT_LIMITS`], plus the current setting when it is not one of them.
 /// Returns the labels, the value each stands for, and the one selected.
-pub fn agent_limit_choices(setting: Option<i64>, effective: i64) -> (Vec<String>, Vec<Option<i64>>, usize) {
+pub fn agent_limit_choices(
+    setting: Option<i64>,
+    effective: i64,
+) -> (Vec<String>, Vec<Option<i64>>, usize) {
     let mut values: Vec<Option<i64>> = vec![None];
     values.extend(AGENT_LIMITS.iter().copied().map(Some));
     if let Some(custom) = setting.filter(|value| !AGENT_LIMITS.contains(value)) {
@@ -78,7 +88,10 @@ pub fn agent_limit_choices(setting: Option<i64>, effective: i64) -> (Vec<String>
             Some(limit) => limit.to_string(),
         })
         .collect();
-    let selected = values.iter().position(|value| *value == setting).unwrap_or(0);
+    let selected = values
+        .iter()
+        .position(|value| *value == setting)
+        .unwrap_or(0);
     (labels, values, selected)
 }
 
@@ -237,7 +250,10 @@ mod tests {
 
     #[test]
     fn a_pasted_token_loses_the_line_breaks_a_terminal_added() {
-        assert_eq!(pasted_secret("  sk-ant-oat01-AbC\n  dEf_123\r\n  xyz \n"), "sk-ant-oat01-AbCdEf_123xyz");
+        assert_eq!(
+            pasted_secret("  sk-ant-oat01-AbC\n  dEf_123\r\n  xyz \n"),
+            "sk-ant-oat01-AbCdEf_123xyz"
+        );
         assert_eq!(pasted_secret("sk-live-1"), "sk-live-1");
         assert_eq!(pasted_secret(" \n"), "");
     }
@@ -259,13 +275,19 @@ mod tests {
             }
         }))
         .unwrap();
-        let spec = CredentialSpec::for_harness(&harness).expect("the vault method becomes the spec");
+        let spec =
+            CredentialSpec::for_harness(&harness).expect("the vault method becomes the spec");
         assert_eq!(spec.kind, "acme_api_key");
         assert_eq!(spec.env_var, "ACME_API_KEY");
         assert_eq!(spec.label, "Acme API key");
         assert_eq!(spec.max_length, 128);
-        let bare: crate::api::Harness = serde_json::from_value(serde_json::json!({"id": "plain", "name": "Plain"})).unwrap();
-        assert_eq!(CredentialSpec::for_harness(&bare), None, "no definition, no credential");
+        let bare: crate::api::Harness =
+            serde_json::from_value(serde_json::json!({"id": "plain", "name": "Plain"})).unwrap();
+        assert_eq!(
+            CredentialSpec::for_harness(&bare),
+            None,
+            "no definition, no credential"
+        );
     }
 
     #[test]
@@ -297,8 +319,9 @@ mod tests {
         assert_eq!(prepared.recipients.len(), 1);
 
         // The remaining device opens the new key and reads the new ciphertext.
-        let opened = open_sealed_vault_key(&prepared.recipients[0].envelope, &v.recipient_a.secret_key)
-            .expect("the new key opens on the remaining device");
+        let opened =
+            open_sealed_vault_key(&prepared.recipients[0].envelope, &v.recipient_a.secret_key)
+                .expect("the new key opens on the remaining device");
         assert_eq!(opened, prepared.vault_key);
         assert_eq!(
             decrypt_harness_credential(&opened, &prepared.credentials[0].ciphertext).unwrap(),
@@ -311,7 +334,9 @@ mod tests {
 
         // The old key cannot read the rotated value, and the recovery key still
         // restores the new vault key.
-        assert!(decrypt_harness_credential(&v.vault_key, &prepared.credentials[0].ciphertext).is_err());
+        assert!(
+            decrypt_harness_credential(&v.vault_key, &prepared.credentials[0].ciphertext).is_err()
+        );
         assert_eq!(
             restore_vault_key(&prepared.recovery_wrap, &v.recovery.key).unwrap(),
             prepared.vault_key

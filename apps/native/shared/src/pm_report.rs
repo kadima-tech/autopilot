@@ -123,7 +123,10 @@ mod tests {
         }}));
         assert!(view.decision_required);
         assert_eq!(view.pill_status(), "needs_action");
-        assert_eq!(view.pm_handles, "I can: File the outcome as a follow-up note.");
+        assert_eq!(
+            view.pm_handles,
+            "I can: File the outcome as a follow-up note."
+        );
         assert_eq!(view.escalated, "Only you can: Retry the run.");
         assert_eq!(
             view.user_action,

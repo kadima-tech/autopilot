@@ -1645,7 +1645,10 @@ mod tests {
         let mut fresh = review(None);
         fresh.versions.clear();
         fresh.executions.push(asked());
-        assert_eq!(fresh.open_questions().map(|job| job.id.as_str()), Some("t1"));
+        assert_eq!(
+            fresh.open_questions().map(|job| job.id.as_str()),
+            Some("t1")
+        );
         assert_eq!(next_step(&fresh), None);
 
         let mut answered = fresh.clone();
@@ -1669,7 +1672,10 @@ mod tests {
                 "questions": [{ "id": "q1", "prompt": "Which tier?", "options": ["Free", "Pro"] }] }],
         }))
         .unwrap();
-        assert_eq!(parsed.open_questions().unwrap().questions[0].options, vec!["Free", "Pro"]);
+        assert_eq!(
+            parsed.open_questions().unwrap().questions[0].options,
+            vec!["Free", "Pro"]
+        );
     }
 
     #[test]

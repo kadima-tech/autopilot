@@ -175,7 +175,11 @@ mod tests {
             let css_value = css
                 .get(name)
                 .unwrap_or_else(|| panic!("--{name} missing from styles.css"));
-            assert_eq!(hex(css_value), value, "--{name} drifted from theme.tokens.css");
+            assert_eq!(
+                hex(css_value),
+                value,
+                "--{name} drifted from theme.tokens.css"
+            );
         }
         assert_eq!(css.get("radius").map(String::as_str), Some("6px"));
     }

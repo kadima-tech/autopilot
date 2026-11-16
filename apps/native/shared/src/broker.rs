@@ -143,12 +143,9 @@ pub fn broker_unavailable_banner(settings: &BrokerSettingsView) -> Option<String
     if settings.available {
         return None;
     }
-    Some(
-        settings
-            .detail
-            .clone()
-            .unwrap_or_else(|| "The credential broker is not configured; subscription runs cannot start.".to_owned()),
-    )
+    Some(settings.detail.clone().unwrap_or_else(|| {
+        "The credential broker is not configured; subscription runs cannot start.".to_owned()
+    }))
 }
 
 /// The seal prompt: the broker cannot open the vault key until the app seals it.
@@ -221,7 +218,10 @@ mod tests {
             billing_label: "Subscription usage (unverified)".into(),
             action: None,
         };
-        assert_eq!(harness_billing_label(&harness), "Subscription usage (unverified)");
+        assert_eq!(
+            harness_billing_label(&harness),
+            "Subscription usage (unverified)"
+        );
         let recorded = BrokerHarnessView {
             account: Some(account("active", "recorded")),
             ..harness
@@ -244,7 +244,9 @@ mod tests {
             detail: Some("Set AUTOPILOT_BROKER_SECRET_KEY".into()),
             ..Default::default()
         };
-        assert!(broker_unavailable_banner(&unavailable).unwrap().contains("AUTOPILOT_BROKER_SECRET_KEY"));
+        assert!(broker_unavailable_banner(&unavailable)
+            .unwrap()
+            .contains("AUTOPILOT_BROKER_SECRET_KEY"));
         let unsealed = BrokerSettingsView {
             available: true,
             public_key: Some("x25519:key".into()),

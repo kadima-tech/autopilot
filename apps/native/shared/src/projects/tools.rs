@@ -168,7 +168,6 @@ impl ToolDefinition {
     pub fn version(&self, version: i64) -> Option<&ToolVersion> {
         self.versions.iter().find(|entry| entry.version == version)
     }
-
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

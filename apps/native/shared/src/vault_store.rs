@@ -123,7 +123,11 @@ pub fn restore_vault(
 /* Platform stores                                                     */
 /* ------------------------------------------------------------------ */
 
-fn run(command: &str, args: &[&str], input: Option<&str>) -> Result<(bool, String, String), String> {
+fn run(
+    command: &str,
+    args: &[&str],
+    input: Option<&str>,
+) -> Result<(bool, String, String), String> {
     let mut child = Command::new(command)
         .args(args)
         .stdin(Stdio::piped())
@@ -181,7 +185,9 @@ impl SecretStore for KeychainStore {
         // denied prompt) must fail: treating it as missing would overwrite the
         // user's vault with a fresh key.
         if stderr.to_ascii_lowercase().contains("could not be found")
-            || stderr.to_ascii_lowercase().contains("specified item could not be found")
+            || stderr
+                .to_ascii_lowercase()
+                .contains("specified item could not be found")
         {
             return Ok(None);
         }
@@ -223,13 +229,7 @@ impl SecretStore for LibsecretStore {
     fn read(&self, account: &str) -> Result<Option<String>, String> {
         let (ok, stdout, _) = run(
             "secret-tool",
-            &[
-                "lookup",
-                "service",
-                VAULT_SERVICE,
-                "account",
-                account,
-            ],
+            &["lookup", "service", VAULT_SERVICE, "account", account],
             None,
         )?;
         if !ok {
@@ -282,7 +282,13 @@ impl FileStore {
     fn file(&self, account: &str) -> PathBuf {
         let safe: String = account
             .chars()
-            .map(|ch| if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' || ch == '.' { ch } else { '_' })
+            .map(|ch| {
+                if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' || ch == '.' {
+                    ch
+                } else {
+                    '_'
+                }
+            })
             .collect();
         self.dir.join(format!("{safe}.key"))
     }
@@ -313,7 +319,8 @@ impl SecretStore for FileStore {
             let _ = std::fs::set_permissions(&self.dir, std::fs::Permissions::from_mode(0o700));
         }
         let file = self.file(account);
-        std::fs::write(&file, secret).map_err(|_| "could not write the vault key file".to_owned())?;
+        std::fs::write(&file, secret)
+            .map_err(|_| "could not write the vault key file".to_owned())?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -364,7 +371,10 @@ impl MemoryStore {
     }
 
     pub fn contains(&self, account: &str) -> bool {
-        self.items.lock().map(|items| items.contains_key(account)).unwrap_or(false)
+        self.items
+            .lock()
+            .map(|items| items.contains_key(account))
+            .unwrap_or(false)
     }
 }
 
@@ -408,7 +418,8 @@ pub fn vault_dir() -> PathBuf {
         let appdata = std::env::var("APPDATA").unwrap_or_else(|_| home.clone());
         Path::new(&appdata).join("autopilot").join("native-vault")
     } else {
-        let data = std::env::var("XDG_DATA_HOME").unwrap_or_else(|_| format!("{home}/.local/share"));
+        let data =
+            std::env::var("XDG_DATA_HOME").unwrap_or_else(|_| format!("{home}/.local/share"));
         Path::new(&data).join("autopilot").join("native-vault")
     }
 }
@@ -542,7 +553,10 @@ mod tests {
         assert!(load_vault(&fresh).unwrap().is_none());
         let restored = restore_vault(&fresh, &created.vault_key, &created.recovery_key).unwrap();
         assert_eq!(restored.vault_key, created.vault_key);
-        assert_eq!(load_vault(&fresh).unwrap().unwrap().vault_key, created.vault_key);
+        assert_eq!(
+            load_vault(&fresh).unwrap().unwrap().vault_key,
+            created.vault_key
+        );
     }
 
     #[test]
@@ -563,11 +577,18 @@ mod tests {
         let store = FileStore::new(&dir);
         assert!(store.read(VAULT_KEY_ACCOUNT).unwrap().is_none());
         store.write(VAULT_KEY_ACCOUNT, "secret").unwrap();
-        assert_eq!(store.read(VAULT_KEY_ACCOUNT).unwrap().as_deref(), Some("secret"));
+        assert_eq!(
+            store.read(VAULT_KEY_ACCOUNT).unwrap().as_deref(),
+            Some("secret")
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(dir.join("vault-key.key")).unwrap().permissions().mode() & 0o777;
+            let mode = std::fs::metadata(dir.join("vault-key.key"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
             assert_eq!(mode, 0o600);
         }
         let _ = std::fs::remove_dir_all(&dir);

@@ -51,11 +51,20 @@ mod tests {
 
     #[test]
     fn an_update_replaces_in_place_and_keeps_the_newest_first() {
-        let mut list = vec![ws("a", "2026-01-02", "running"), ws("b", "2026-01-01", "running")];
+        let mut list = vec![
+            ws("a", "2026-01-02", "running"),
+            ws("b", "2026-01-01", "running"),
+        ];
         assert!(!upsert(&mut list, ws("b", "2026-01-03", "running"), None));
         assert_eq!(ids(&list), ["b", "a"]);
-        assert!(upsert(&mut list, ws("a", "2026-01-04", "done"), None), "status changed");
-        assert!(upsert(&mut list, ws("c", "2026-01-05", "queued"), None), "new");
+        assert!(
+            upsert(&mut list, ws("a", "2026-01-04", "done"), None),
+            "status changed"
+        );
+        assert!(
+            upsert(&mut list, ws("c", "2026-01-05", "queued"), None),
+            "new"
+        );
         assert_eq!(ids(&list), ["c", "a", "b"]);
     }
 

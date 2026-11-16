@@ -13,6 +13,7 @@
 pub mod config;
 pub mod pending;
 pub mod project;
+pub mod status;
 pub mod workstream;
 
 use crate::de;
@@ -26,6 +27,7 @@ pub use config::{
 };
 pub use pending::{held_line, Delivery, DeliveryMode, PendingAction, PendingMessage};
 pub use project::{latest_thinking_line, ChatEventRow};
+pub use status::{turn_status, TurnPhase, TurnStatus};
 pub use workstream::{workstream_composer, workstream_entries};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -31,13 +31,18 @@ impl EnvironmentLedger {
     /// The production environment, falling back to a row the server sent in
     /// `environments` when the convenience field is absent.
     pub fn production_environment(&self) -> Option<&EnvironmentView> {
-        self.production
-            .as_ref()
-            .or_else(|| self.environments.iter().find(|env| env.kind == "production"))
+        self.production.as_ref().or_else(|| {
+            self.environments
+                .iter()
+                .find(|env| env.kind == "production")
+        })
     }
 
     pub fn candidate_label(&self) -> String {
-        self.candidate.as_ref().map(candidate_label).unwrap_or_else(|| "No merged change is ready".to_owned())
+        self.candidate
+            .as_ref()
+            .map(candidate_label)
+            .unwrap_or_else(|| "No merged change is ready".to_owned())
     }
 
     /// A release is offered only when every blocker has cleared and a
@@ -307,7 +312,10 @@ pub fn state_line(state: &EnvironmentState) -> String {
     if state.source == "unknown" {
         return format!("{identity} · state unknown");
     }
-    format!("{identity} · {}", health_label(&state.health).to_lowercase())
+    format!(
+        "{identity} · {}",
+        health_label(&state.health).to_lowercase()
+    )
 }
 
 /// The line under an environment's name in the inventory.
@@ -340,7 +348,11 @@ pub fn blocker_line(blocker: &EnvironmentBlocker) -> String {
 }
 
 pub fn release_blocker_line(blocker: &EnvironmentBlocker) -> String {
-    format!("{} · {}", blocker_kind_label(&blocker.kind), blocker_line(blocker))
+    format!(
+        "{} · {}",
+        blocker_kind_label(&blocker.kind),
+        blocker_line(blocker)
+    )
 }
 
 /// The candidate's short version, or the honest "nothing ready" sentence.
@@ -567,7 +579,10 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(ledger.environments.len(), 2);
-        assert_eq!(ledger.candidate.as_ref().unwrap().features[0].title, "Checkout");
+        assert_eq!(
+            ledger.candidate.as_ref().unwrap().features[0].title,
+            "Checkout"
+        );
         assert_eq!(ledger.releases[0].triggered_by, "alice");
         assert_eq!(ledger.production_environment().unwrap().id, "env_1");
         assert!(!ledger.release_ready());
@@ -601,7 +616,10 @@ mod tests {
     fn checked_and_release_labels_are_readable() {
         let now = crate::present::parse_iso_seconds("2026-11-13T12:00:00.000Z").unwrap();
         assert_eq!(checked_label(&state(json!({})), now), "Checked 1m ago");
-        assert_eq!(checked_label(&state(json!({ "checkedAt": null })), now), "Never checked");
+        assert_eq!(
+            checked_label(&state(json!({ "checkedAt": null })), now),
+            "Never checked"
+        );
         let release = ReleaseRecord {
             status: "failed".into(),
             version: "a1b2c3d".into(),
@@ -665,10 +683,19 @@ mod tests {
     #[test]
     fn requirement_keys_prefills_an_edit_form() {
         let requirements = vec![
-            EnvironmentRequirement { key: "smoke".into(), label: "smoke".into() },
-            EnvironmentRequirement { key: "health".into(), label: "Health check".into() },
+            EnvironmentRequirement {
+                key: "smoke".into(),
+                label: "smoke".into(),
+            },
+            EnvironmentRequirement {
+                key: "health".into(),
+                label: "Health check".into(),
+            },
         ];
-        assert_eq!(requirement_keys(&requirements), "smoke, health=Health check");
+        assert_eq!(
+            requirement_keys(&requirements),
+            "smoke, health=Health check"
+        );
     }
 
     #[test]

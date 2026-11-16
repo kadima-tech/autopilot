@@ -102,10 +102,21 @@ mod tests {
             approval_key("acme.kanban", &git("v1")).as_deref(),
             Some("acme.kanban|git|https://example.com/acme/kanban.git|v1")
         );
-        assert_ne!(approval_key("acme.kanban", &git("v1")), approval_key("acme.kanban", &git("v2")));
-        let path = PluginSource::Path { path: "/src/kanban".to_owned() };
-        assert_eq!(approval_key("acme.kanban", &path).as_deref(), Some("acme.kanban|path|/src/kanban"));
-        assert_eq!(approval_key("autopilot.planning", &PluginSource::Builtin), None);
+        assert_ne!(
+            approval_key("acme.kanban", &git("v1")),
+            approval_key("acme.kanban", &git("v2"))
+        );
+        let path = PluginSource::Path {
+            path: "/src/kanban".to_owned(),
+        };
+        assert_eq!(
+            approval_key("acme.kanban", &path).as_deref(),
+            Some("acme.kanban|path|/src/kanban")
+        );
+        assert_eq!(
+            approval_key("autopilot.planning", &PluginSource::Builtin),
+            None
+        );
     }
 
     #[test]

@@ -576,7 +576,10 @@ mod tests {
             ]
         );
         assert_eq!(DetailTab::parse("harnesses"), Some(DetailTab::Harnesses));
-        assert_eq!(DetailTab::parse("environments"), Some(DetailTab::Environments));
+        assert_eq!(
+            DetailTab::parse("environments"),
+            Some(DetailTab::Environments)
+        );
     }
 
     #[test]

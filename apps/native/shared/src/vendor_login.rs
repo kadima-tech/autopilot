@@ -71,7 +71,9 @@ fn path_segments(path: &str) -> Vec<String> {
         }
     }
     out.push(current);
-    out.into_iter().filter(|segment| !segment.is_empty()).collect()
+    out.into_iter()
+        .filter(|segment| !segment.is_empty())
+        .collect()
 }
 
 /// Follow segments; `*` takes the first object entry where the rest resolves.
@@ -80,7 +82,10 @@ fn walk<'a>(value: &'a Value, segments: &[String]) -> Option<&'a Value> {
         return Some(value);
     };
     if head == "*" {
-        return value.as_object()?.values().find_map(|entry| walk(entry, rest));
+        return value
+            .as_object()?
+            .values()
+            .find_map(|entry| walk(entry, rest));
     }
     walk(value.get(head.as_str())?, rest)
 }
@@ -106,7 +111,11 @@ fn read_path(root: &Value, path: &str) -> Option<String> {
         }
         None => walk(root, &path_segments(path))?,
     };
-    value.as_str().map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned)
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
 }
 
 /// The first of `paths` that resolves to a non-empty string.
@@ -115,18 +124,21 @@ fn first(root: &Value, paths: &[String]) -> Option<String> {
 }
 
 /// Read a login file the way its spec declares.
-pub fn parse_login_file(json: &str, spec: &SignInSpec, vendor: &str) -> Result<VendorLogin, String> {
-    let fields = spec
-        .fields
-        .as_ref()
-        .ok_or_else(|| format!("{vendor} does not declare where its sign-in keeps the credential."))?;
-    let root: Value =
-        serde_json::from_str(json).map_err(|_| format!("{vendor} wrote a login Autopilot could not read."))?;
+pub fn parse_login_file(
+    json: &str,
+    spec: &SignInSpec,
+    vendor: &str,
+) -> Result<VendorLogin, String> {
+    let fields = spec.fields.as_ref().ok_or_else(|| {
+        format!("{vendor} does not declare where its sign-in keeps the credential.")
+    })?;
+    let root: Value = serde_json::from_str(json)
+        .map_err(|_| format!("{vendor} wrote a login Autopilot could not read."))?;
     let secret = first(&root, &fields.secret).ok_or_else(|| {
         format!("The {vendor} sign-in finished without the expected credential. Sign in with your subscription, not an API key.")
     })?;
-    let account_id =
-        first(&root, &fields.account_id).ok_or_else(|| format!("The {vendor} login has no account id."))?;
+    let account_id = first(&root, &fields.account_id)
+        .ok_or_else(|| format!("The {vendor} login has no account id."))?;
     Ok(VendorLogin {
         secret,
         account_id,
@@ -155,7 +167,8 @@ pub struct Found {
 /// not ended may be a token cut off at whatever had been written so far.
 pub fn scan_output(output: &str, pattern: &str) -> Option<Found> {
     // CSI sequences (colour, cursor movement) and OSC ones (hyperlinks, titles).
-    let escapes = regex::Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)").ok()?;
+    let escapes =
+        regex::Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)").ok()?;
     let clean = escapes.replace_all(output, "").replace('\r', "");
     let pattern = regex::Regex::new(pattern).ok()?;
     let found = pattern.find(&clean)?;
@@ -173,7 +186,9 @@ pub fn scan_output(output: &str, pattern: &str) -> Option<Found> {
         let piece = after_break[..length].trim();
         let joined = format!("{secret}{piece}");
         let continues = !piece.is_empty()
-            && pattern.find(&joined).is_some_and(|m| m.start() == 0 && m.end() == joined.len());
+            && pattern
+                .find(&joined)
+                .is_some_and(|m| m.start() == 0 && m.end() == joined.len());
         if !continues {
             break true;
         }
@@ -201,7 +216,8 @@ impl ThrowawayHome {
         getrandom::getrandom(&mut random).map_err(|error| error.to_string())?;
         let name: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
         let path = std::env::temp_dir().join(format!("autopilot-signin-{name}"));
-        std::fs::create_dir(&path).map_err(|error| format!("Could not create a sign-in folder: {error}"))?;
+        std::fs::create_dir(&path)
+            .map_err(|error| format!("Could not create a sign-in folder: {error}"))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -220,7 +236,10 @@ impl Drop for ThrowawayHome {
 
 fn expand_home(path: &str) -> PathBuf {
     match path.strip_prefix("~/") {
-        Some(rest) => std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(rest),
+        Some(rest) => std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default()
+            .join(rest),
         None => PathBuf::from(path),
     }
 }
@@ -229,18 +248,29 @@ fn expand_home(path: &str) -> PathBuf {
 /// must not hide a working install. The harness's declared extra paths count.
 fn working_binary(name: &str, extra: &[String]) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|path| std::env::split_paths(&path).map(|dir| dir.join(name)).collect())
+        .map(|path| {
+            std::env::split_paths(&path)
+                .map(|dir| dir.join(name))
+                .collect()
+        })
         .unwrap_or_default();
     candidates.extend(extra.iter().map(|path| expand_home(path)));
-    candidates.extend(["/opt/homebrew/bin", "/usr/local/bin"].iter().map(|dir| Path::new(dir).join(name)));
-    candidates.into_iter().filter(|path| path.is_file()).find(|path| {
-        Command::new(path)
-            .arg("--version")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
-    })
+    candidates.extend(
+        ["/opt/homebrew/bin", "/usr/local/bin"]
+            .iter()
+            .map(|dir| Path::new(dir).join(name)),
+    );
+    candidates
+        .into_iter()
+        .filter(|path| path.is_file())
+        .find(|path| {
+            Command::new(path)
+                .arg("--version")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        })
 }
 
 fn wait(mut child: std::process::Child, vendor: &str) -> Result<(), String> {
@@ -251,7 +281,9 @@ fn wait(mut child: std::process::Child, vendor: &str) -> Result<(), String> {
             Some(_) => return Err(format!("The {vendor} sign-in was cancelled or failed.")),
             None if started.elapsed() > SIGN_IN_TIMEOUT => {
                 let _ = child.kill();
-                return Err(format!("The {vendor} sign-in did not finish within 10 minutes."));
+                return Err(format!(
+                    "The {vendor} sign-in did not finish within 10 minutes."
+                ));
             }
             None => std::thread::sleep(Duration::from_millis(300)),
         }
@@ -322,7 +354,9 @@ fn terminal_capture(
         }
         std::thread::sleep(Duration::from_millis(500));
     }
-    Err(format!("The {vendor} sign-in did not finish within 10 minutes."))
+    Err(format!(
+        "The {vendor} sign-in did not finish within 10 minutes."
+    ))
 }
 
 /// Sign in with `method` of `harness` and return the fresh credential. Blocks
@@ -333,16 +367,21 @@ pub fn sign_in(harness: &Harness, method: &CredentialMethod) -> Result<VendorLog
         .as_ref()
         .ok_or_else(|| format!("{} is not declared by this control plane.", harness.name))?;
     let vendor = definition.short_name().to_owned();
-    let spec = method
-        .sign_in
-        .as_ref()
-        .ok_or_else(|| format!("{} has no automatic sign-in; paste the value instead.", method.label))?;
+    let spec = method.sign_in.as_ref().ok_or_else(|| {
+        format!(
+            "{} has no automatic sign-in; paste the value instead.",
+            method.label
+        )
+    })?;
     let (program, args) = spec
         .command
         .split_first()
         .ok_or_else(|| format!("{vendor} declares an empty sign-in command."))?;
     let binary = working_binary(program, &definition.extra_paths).ok_or_else(|| {
-        format!("{} is not installed on this computer. Install it and try again.", definition.name)
+        format!(
+            "{} is not installed on this computer. Install it and try again.",
+            definition.name
+        )
     })?;
     let home = ThrowawayHome::create()?;
 
@@ -361,7 +400,12 @@ pub fn sign_in(harness: &Harness, method: &CredentialMethod) -> Result<VendorLog
             text.zeroize();
             found.ok_or_else(|| format!("The {vendor} sign-in printed no credential."))?
         };
-        return Ok(VendorLogin { secret, account_id: String::new(), email: None, plan: None });
+        return Ok(VendorLogin {
+            secret,
+            account_id: String::new(),
+            email: None,
+            plan: None,
+        });
     }
 
     let login_file = spec
@@ -412,13 +456,18 @@ mod tests {
 
     #[test]
     fn declared_paths_read_nested_keys_jwt_claims_and_quoted_names() {
-        let id_token = jwt(r#"{"email":"me@example.com","https://api.openai.com/auth":{"chatgpt_plan_type":"plus","chatgpt_account_id":"acct-claim"}}"#);
+        let id_token = jwt(
+            r#"{"email":"me@example.com","https://api.openai.com/auth":{"chatgpt_plan_type":"plus","chatgpt_account_id":"acct-claim"}}"#,
+        );
         let json = format!(r#"{{"tokens":{{"id_token":"{id_token}","refresh_token":"rt-1"}}}}"#);
         let login = parse_login_file(
             &json,
             &spec(
                 &["tokens.refresh_token"],
-                &["tokens.account_id", r#"jwt:tokens.id_token#"https://api.openai.com/auth".chatgpt_account_id"#],
+                &[
+                    "tokens.account_id",
+                    r#"jwt:tokens.id_token#"https://api.openai.com/auth".chatgpt_account_id"#,
+                ],
                 &["jwt:tokens.id_token#email"],
                 &[r#"jwt:tokens.id_token#"https://api.openai.com/auth".chatgpt_plan_type"#],
             ),
@@ -426,7 +475,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(login.secret, "rt-1");
-        assert_eq!(login.account_id, "acct-claim", "falls through to the JWT claim");
+        assert_eq!(
+            login.account_id, "acct-claim",
+            "falls through to the JWT claim"
+        );
         assert_eq!(login.email.as_deref(), Some("me@example.com"));
         assert_eq!(login.plan.as_deref(), Some("plus"));
         assert_eq!(login.label("Vendor"), "Vendor · me@example.com");
@@ -435,17 +487,31 @@ mod tests {
     #[test]
     fn a_star_takes_the_first_entry_that_has_the_field() {
         let json = r#"{"https://issuer::client":{"refresh_token":"rt-g","user_id":"u-1","email":"me@x.ai"}}"#;
-        let login = parse_login_file(json, &spec(&["*.refresh_token"], &["*.user_id"], &["*.email"], &[]), "V").unwrap();
+        let login = parse_login_file(
+            json,
+            &spec(&["*.refresh_token"], &["*.user_id"], &["*.email"], &[]),
+            "V",
+        )
+        .unwrap();
         assert_eq!(login.secret, "rt-g");
         assert_eq!(login.account_id, "u-1");
-        assert!(parse_login_file("{}", &spec(&["*.refresh_token"], &["*.user_id"], &[], &[]), "V").is_err());
+        assert!(parse_login_file(
+            "{}",
+            &spec(&["*.refresh_token"], &["*.user_id"], &[], &[]),
+            "V"
+        )
+        .is_err());
     }
 
     #[test]
     fn a_missing_secret_says_to_sign_in_with_the_subscription() {
-        let error = parse_login_file(r#"{"OPENAI_API_KEY":"sk-x"}"#, &spec(&["tokens.refresh_token"], &["x"], &[], &[]), "Vendor")
-            .err()
-            .unwrap();
+        let error = parse_login_file(
+            r#"{"OPENAI_API_KEY":"sk-x"}"#,
+            &spec(&["tokens.refresh_token"], &["x"], &[], &[]),
+            "Vendor",
+        )
+        .err()
+        .unwrap();
         assert!(error.contains("not an API key"), "{error}");
     }
 
@@ -456,7 +522,10 @@ mod tests {
             find_in_output(output, "sk-ant-oat01-[A-Za-z0-9_-]+").as_deref(),
             Some("sk-ant-oat01-AbC_123-xyz")
         );
-        assert_eq!(find_in_output("nothing here", "sk-ant-oat01-[A-Za-z0-9_-]+"), None);
+        assert_eq!(
+            find_in_output("nothing here", "sk-ant-oat01-[A-Za-z0-9_-]+"),
+            None
+        );
     }
 
     #[test]
@@ -472,13 +541,22 @@ mod tests {
         );
         assert_eq!(
             scan_output(&session, pattern),
-            Some(Found { secret: "sk-ant-oat01-AbC_123xyz-456_DEF789".into(), ended: true })
+            Some(Found {
+                secret: "sk-ant-oat01-AbC_123xyz-456_DEF789".into(),
+                ended: true
+            })
         );
         // A following line of words, or a blank one, is not part of the token.
         let spaced = "sk-ant-oat01-AbC_123\nAll done now\n";
-        assert_eq!(find_in_output(spaced, pattern).as_deref(), Some("sk-ant-oat01-AbC_123"));
+        assert_eq!(
+            find_in_output(spaced, pattern).as_deref(),
+            Some("sk-ant-oat01-AbC_123")
+        );
         let blank = "sk-ant-oat01-AbC_123\n\nxyz\n";
-        assert_eq!(find_in_output(blank, pattern).as_deref(), Some("sk-ant-oat01-AbC_123"));
+        assert_eq!(
+            find_in_output(blank, pattern).as_deref(),
+            Some("sk-ant-oat01-AbC_123")
+        );
     }
 
     #[test]
@@ -493,7 +571,10 @@ mod tests {
         // Only a finished line that is not more of it shows where it stops.
         assert_eq!(
             scan_output("Your token:\n sk-ant-oat01-AbC\n xyz\n\n", pattern),
-            Some(Found { secret: "sk-ant-oat01-AbCxyz".into(), ended: true })
+            Some(Found {
+                secret: "sk-ant-oat01-AbCxyz".into(),
+                ended: true
+            })
         );
         assert_eq!(ended("token=sk-ant-oat01-AbC\" rest"), Some(true));
         assert_eq!(ended("nothing here"), None);
@@ -502,7 +583,10 @@ mod tests {
     #[test]
     fn hyperlinks_around_output_are_ignored() {
         let linked = "\x1b]8;id=1;https://example.com\x07sk-ant-oat01-AbC\x1b]8;;\x07\n\n";
-        assert_eq!(find_in_output(linked, "sk-ant-oat01-[A-Za-z0-9_-]+").as_deref(), Some("sk-ant-oat01-AbC"));
+        assert_eq!(
+            find_in_output(linked, "sk-ant-oat01-[A-Za-z0-9_-]+").as_deref(),
+            Some("sk-ant-oat01-AbC")
+        );
     }
 
     #[test]

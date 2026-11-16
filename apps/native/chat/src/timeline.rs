@@ -3,7 +3,7 @@
 
 use crate::registry::WidgetCx;
 use crate::source::ChatViewModel;
-use autopilot_shared::chat::{transcript_items, ChatEntry, TranscriptItem};
+use autopilot_shared::chat::{transcript_items, ChatEntry, TranscriptItem, TurnPhase};
 use autopilot_shared::present;
 use autopilot_ui::theme::{color, text, theme, MONO_FONT};
 use autopilot_ui::{Button, Collapsible, CountTone, DotTone, EmptyNote, StatusDot};
@@ -79,20 +79,7 @@ pub fn render(
                     }
                 }),
         )
-        .children(model.status.clone().map(|status| {
-            row(
-                "",
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .text_size(text::control())
-                    .text_color(color(theme().base.dim))
-                    .child(StatusDot::new(DotTone::Live))
-                    .child(status)
-                    .into_any_element(),
-            )
-        }))
+        .children(turn_status_row(model, ctx))
         .children(model.turn_error.clone().map(|error| {
             row(
                 "",
@@ -104,6 +91,56 @@ pub fn render(
             )
         }))
         .into_any_element()
+}
+
+/// Key of the turn status's clock in the chat view's clocks.
+pub const STATUS_CLOCK: &str = "turn-status";
+
+fn phase_tone(phase: TurnPhase) -> DotTone {
+    match phase {
+        TurnPhase::Queued => DotTone::Idle,
+        TurnPhase::Working => DotTone::Live,
+        TurnPhase::Waiting => DotTone::Warning,
+        TurnPhase::Completed => DotTone::Accent,
+        TurnPhase::Failed => DotTone::Error,
+        TurnPhase::Interrupted => DotTone::Warning,
+    }
+}
+
+/// One row under the transcript: the state of the latest turn, what it did
+/// last, and how long it has run (or ran). Live states say why when the
+/// control plane does; a stopped turn never shows a live clock.
+fn turn_status_row(model: &ChatViewModel, ctx: &WidgetCx) -> Option<AnyElement> {
+    let status = model.turn_status.as_ref()?;
+    let phase = status.phase;
+    let label = match (&model.status, phase) {
+        (Some(line), TurnPhase::Queued | TurnPhase::Working) => line.clone(),
+        _ => phase.label().to_owned(),
+    };
+    let faint = color(theme().base.faint);
+    let body = div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_size(text::control())
+        .text_color(color(theme().base.dim))
+        .child(StatusDot::new(phase_tone(phase)))
+        .child(label)
+        .children(ctx.clocks.get(STATUS_CLOCK).cloned())
+        .children(
+            status
+                .recent
+                .clone()
+                .filter(|_| phase != TurnPhase::Failed)
+                .map(|recent| {
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_color(faint)
+                        .child(format!("· {recent}"))
+                }),
+        );
+    Some(row("", body.into_any_element()))
 }
 
 /// A folded run of PM reports that ask for a decision: one row with the

@@ -131,15 +131,15 @@ mod tests {
             adapter: Some("claude".into()),
             profiles: vec![account("prof_work", "work")],
             instances: vec![HarnessInstance {
-                    account: Some("sjaak@kadima.tech".into()),
-                    config_path: Some("~/.claude-work".into()),
-                    profile_id: Some("prof_work".into()),
-                    usage: HarnessUsage {
-                        status: "ok".into(),
-                        plan: Some("Claude Max".into()),
-                        ..Default::default()
-                    },
+                account: Some("sjaak@kadima.tech".into()),
+                config_path: Some("~/.claude-work".into()),
+                profile_id: Some("prof_work".into()),
+                usage: HarnessUsage {
+                    status: "ok".into(),
+                    plan: Some("Claude Max".into()),
                     ..Default::default()
+                },
+                ..Default::default()
             }],
             // The machine's own sign-in: a candidate, never an option.
             found: vec![HarnessInstance {

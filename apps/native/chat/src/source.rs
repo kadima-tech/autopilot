@@ -11,7 +11,7 @@ use crate::write::Outcome;
 use autopilot_shared::attachments::Attachment;
 use autopilot_shared::chat::{
     ChatEntry, ChatSpec, ChatTurnState, ComposerSpec, ConfigurationScope, PendingAction,
-    PendingMessage,
+    PendingMessage, TurnStatus,
 };
 use autopilot_shared::harness::{InstanceChoice, PickerView};
 use gpui::{App, Context, Task};
@@ -34,6 +34,8 @@ pub struct ChatViewModel {
     pub error: Option<String>,
     /// Targets (approval ids, run ids) still waiting for a decision.
     pub open_decisions: HashSet<String>,
+    /// Where the latest turn stands, under the transcript.
+    pub turn_status: Option<TurnStatus>,
     /// What the running turn is doing, under the transcript.
     pub status: Option<String>,
     /// Why the last turn failed, under the transcript.

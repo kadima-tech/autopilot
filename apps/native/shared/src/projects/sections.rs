@@ -158,7 +158,9 @@ impl ProjectPage {
     /// One line on what the page changes, under its title.
     pub fn summary(self) -> &'static str {
         match self {
-            ProjectPage::General => "Name, description, stage and where the project sits in the list.",
+            ProjectPage::General => {
+                "Name, description, stage and where the project sits in the list."
+            }
             ProjectPage::Tab(DetailTab::Repositories) => "The checkouts this project owns.",
             ProjectPage::Tab(DetailTab::Environments) => {
                 "Where the project is deployed, what each environment runs and releases."
@@ -175,9 +177,15 @@ impl ProjectPage {
             ProjectPage::Tab(DetailTab::Integrations) => {
                 "Issue trackers, forges and repository links for this project."
             }
-            ProjectPage::Tab(DetailTab::Rules) => "The guardrails every run in this project follows.",
-            ProjectPage::Tab(DetailTab::Skills) => "Reusable instructions attached to this project.",
-            ProjectPage::Tab(DetailTab::Overview) => "What the project is and what is happening in it.",
+            ProjectPage::Tab(DetailTab::Rules) => {
+                "The guardrails every run in this project follows."
+            }
+            ProjectPage::Tab(DetailTab::Skills) => {
+                "Reusable instructions attached to this project."
+            }
+            ProjectPage::Tab(DetailTab::Overview) => {
+                "What the project is and what is happening in it."
+            }
             ProjectPage::Tab(DetailTab::Design) => "Design reviews for this project.",
         }
     }
@@ -260,7 +268,10 @@ impl Scope {
 pub fn areas(tabs: &[DetailTab]) -> Vec<Area> {
     let mut areas: Vec<Area> = [Area::Overview, Area::Design]
         .into_iter()
-        .filter(|area| tabs.iter().any(|tab| ProjectPage::Tab(*tab).area() == *area))
+        .filter(|area| {
+            tabs.iter()
+                .any(|tab| ProjectPage::Tab(*tab).area() == *area)
+        })
         .collect();
     areas.push(Area::Settings);
     areas
@@ -335,7 +346,11 @@ mod tests {
             .iter()
             .filter(|tab| ProjectPage::Tab(**tab).area() == Area::Settings)
             .count();
-        assert_eq!(grouped.len(), settings + 1, "each setting once, plus General");
+        assert_eq!(
+            grouped.len(),
+            settings + 1,
+            "each setting once, plus General"
+        );
     }
 
     #[test]
@@ -349,7 +364,10 @@ mod tests {
             labels,
             [
                 ("Project", vec!["General", "Environments", "Repositories"]),
-                ("Harnesses & agents", vec!["Model routing", "Harnesses", "Agents & tools"]),
+                (
+                    "Harnesses & agents",
+                    vec!["Model routing", "Harnesses", "Agents & tools"]
+                ),
                 ("Connections", vec!["Integrations"]),
                 ("Rules & skills", vec!["Rules", "Skills"]),
             ]
@@ -361,7 +379,10 @@ mod tests {
         let groups = settings_pages(&[DetailTab::Overview]);
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].1, vec![ProjectPage::General]);
-        assert_eq!(areas(&[DetailTab::Overview]), vec![Area::Overview, Area::Settings]);
+        assert_eq!(
+            areas(&[DetailTab::Overview]),
+            vec![Area::Overview, Area::Settings]
+        );
         assert_eq!(areas(&[]), vec![Area::Settings]);
     }
 
@@ -420,7 +441,10 @@ mod tests {
     #[test]
     fn listed_pages_follow_the_layout() {
         assert!(is_listed(ProjectPage::General, &[]));
-        assert!(!is_listed(DetailTab::Routing.into(), &[DetailTab::Overview]));
+        assert!(!is_listed(
+            DetailTab::Routing.into(),
+            &[DetailTab::Overview]
+        ));
         assert!(is_listed(DetailTab::Routing.into(), &DetailTab::ALL));
     }
 }
