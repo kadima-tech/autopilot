@@ -411,6 +411,17 @@ pub fn save_overrides(
     (next, saved)
 }
 
+/// The configuration with auto-approve switched on or off and everything else
+/// kept; the composer's toggle saves this without opening the harness editor.
+pub fn with_auto_approve(
+    configuration: &Map<String, Value>,
+    on: bool,
+) -> Map<String, Value> {
+    let mut next = configuration.clone();
+    next.insert(AUTO_APPROVE_TOOLS_KEY.into(), json!(on));
+    next
+}
+
 /// `project.update` with the new configuration, as the web posts it.
 pub fn save_payload(project_id: &str, configuration: Map<String, Value>) -> Value {
     json!({ "projectId": project_id, "configuration": configuration })
@@ -546,6 +557,16 @@ mod tests {
             save_payload("proj-1", next.clone()),
             json!({ "projectId": "proj-1", "configuration": next })
         );
+    }
+
+    #[test]
+    fn the_composer_toggle_changes_only_auto_approve() {
+        let configuration = config(json!({ "theme": "dark", "autoApproveTools": false }));
+        let on = with_auto_approve(&configuration, true);
+        assert_eq!(on["theme"], json!("dark"));
+        assert!(HarnessPolicy::read(&on).auto_approve_tools);
+        assert!(!HarnessPolicy::read(&with_auto_approve(&on, false)).auto_approve_tools);
+        assert!(HarnessPolicy::read(&with_auto_approve(&Map::new(), true)).auto_approve_tools);
     }
 
     #[test]

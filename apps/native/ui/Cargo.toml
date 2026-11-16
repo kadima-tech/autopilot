@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 autopilot-shared = { path = "../shared" }
+serde_json = { version = "1", features = ["preserve_order"] }
 unicode-segmentation = "1"
 # runtime_shaders compiles the Metal shaders at launch, so a build does not
 # need Xcode's separately-downloaded Metal toolchain.

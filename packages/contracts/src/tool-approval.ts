@@ -55,6 +55,8 @@ export const DEFAULT_TOOL_APPROVAL_RULES: readonly string[] = [
     `yarn ${script}`,
     `bun run ${script}`,
   ]),
+  // Installing dependencies writes only to the worktree and the package cache; a run cannot work without it.
+  ...["pnpm install", "pnpm i", "pnpm fetch", "npm install", "npm ci", "yarn install", "bun install", "cargo fetch"],
   ...["pnpm native:test", "pnpm native:build", "pnpm native:clippy", "bun test"],
   ...["pnpm exec tsc", "pnpm exec vitest", "npx tsc", "npx vitest", "tsc", "vitest", "tsx --test"],
   ...["cargo test", "cargo check", "cargo build", "cargo clippy", "cargo fmt"],

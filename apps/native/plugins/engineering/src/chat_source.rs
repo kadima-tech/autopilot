@@ -237,6 +237,10 @@ impl ChatSource for WorkstreamChatSource {
         &self.composer
     }
 
+    fn project_id(&self) -> Option<String> {
+        Some(self.chat.workstream().project_id.clone())
+    }
+
     /// The instance and model the workstream runs on, fixed: a follow-up
     /// keeps its harness.
     fn harness(&self, cx: &App) -> Option<HarnessChoice> {
