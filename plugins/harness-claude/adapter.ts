@@ -9,7 +9,7 @@ import {
 } from "./claude-credentials";
 import { openshellEnabled } from "../../workers/runtime-agent/src/openshell";
 import { agentToolEnv } from "../../workers/runtime-agent/src/tools";
-import { claudeRunSettings } from "./approvals";
+import { CLAUDE_BASE_SETTINGS, claudeRunSettings } from "./approvals";
 import {
   extraArgs,
   failMessage,
@@ -102,12 +102,11 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
   const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile, ctx.workspaceKind) : {};
   const toolEnv = await agentToolEnv(ctx);
   // Headless Claude denies any command outside its allowlist.
-  const runSettings = permissionMode === "bypassPermissions" ? null : claudeRunSettings(ctx);
-  if (runSettings) {
-    const settingsFile = path.join(home, "autopilot-approvals.json");
-    await writeFile(settingsFile, JSON.stringify(runSettings), "utf8");
-    args.push("--settings", settingsFile);
-  }
+  const runSettings =
+    permissionMode === "bypassPermissions" ? CLAUDE_BASE_SETTINGS : claudeRunSettings(ctx);
+  const settingsFile = path.join(home, "autopilot-approvals.json");
+  await writeFile(settingsFile, JSON.stringify(runSettings), "utf8");
+  args.push("--settings", settingsFile);
   const configDir = profileEnv.CLAUDE_CONFIG_DIR ?? home;
   const linked = usingVault ? [] : await linkInto(configDir, credentials);
   if (linked.length) ctx.emit("run.progress", { message: `Claude credentials linked: ${linked.join(", ")}` });

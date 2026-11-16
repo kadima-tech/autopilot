@@ -6,7 +6,7 @@ import { claudeRunSettings } from "./approvals";
 const ctx = (tools: Partial<NonNullable<AdapterContext["tools"]>> | undefined) => ({ tools }) as AdapterContext;
 
 test("Claude gets the approval hook only when the run has an approval endpoint", () => {
-  assert.equal(claudeRunSettings(ctx(undefined)), null);
+  assert.deepEqual(claudeRunSettings(ctx(undefined)), { sandbox: { enabled: false } });
   assert.equal((claudeRunSettings(ctx({})) as any).hooks, undefined);
   const settings = claudeRunSettings(ctx({ approvalUrl: "http://127.0.0.1:9/approval" })) as any;
   assert.equal(settings.hooks.PreToolUse[0].hooks[0].command, "autopilot approval hook");
