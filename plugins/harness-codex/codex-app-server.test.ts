@@ -48,7 +48,7 @@ async function options(t: test.TestContext, mintCalls: { count: number; forced?:
       },
       onEvent: (event: CodexAppServerEvent) => events.push(event),
       log: (line: string) => logs.push(line),
-      timeoutMs: 5_000,
+      limits: { idleMs: 5_000, maxMs: 5_000 },
     },
   };
 }

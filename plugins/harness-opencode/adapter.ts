@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { applyProfile } from "../../workers/runtime-agent/src/profile";
 import { agentToolEnv } from "../../workers/runtime-agent/src/tools";
-import { credentialEnv, finalizeRun, harnessBinary, runHarness, sessionHome } from "../../workers/runtime-agent/src/adapters/shared";
+import { credentialEnv, failMessage, finalizeRun, harnessBinary, runHarness, sessionHome } from "../../workers/runtime-agent/src/adapters/shared";
 import type { Adapter, AdapterContext } from "../../workers/runtime-agent/src/adapters/types";
 
 /**
@@ -42,8 +42,6 @@ interface OpenCodeEvent {
     };
   };
 }
-
-const DEFAULT_TIMEOUT_MS = 20 * 60 * 1000;
 
 /**
  * Real harness adapter.
@@ -86,8 +84,6 @@ export const runOpenCode: Adapter = async (ctx: AdapterContext) => {
     NO_COLOR: "1",
     CI: "1",
   };
-
-  const timeoutMs = Number(process.env.AUTOPILOT_HARNESS_TIMEOUT_MS ?? DEFAULT_TIMEOUT_MS);
 
   let stdoutError = "";
   let lastText = "";
@@ -176,13 +172,12 @@ export const runOpenCode: Adapter = async (ctx: AdapterContext) => {
     cwd: ctx.worktree,
     env,
     signal: ctx.signal,
-    timeoutMs,
     onLine,
     ctx,
   });
 
   if (result.aborted) throw new Error("cancelled by user");
-  if (result.timedOut) throw new Error(`opencode timed out after ${Math.round(timeoutMs / 1000)}s`);
+  if (result.timeout) throw new Error(failMessage(result, "opencode", ""));
   if (result.code !== 0) {
     // The CLI reports actionable failures on stdout as error events, not stderr.
     const detail = stdoutError || result.stderr.split("\n").filter(Boolean).slice(-6).join("\n") || "no output";
