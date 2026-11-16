@@ -9,10 +9,11 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 /// `MCP_SCOPES` with `MCP_SCOPE_LABELS`, in grant order.
-pub const SCOPES: [(&str, &str); 4] = [
+pub const SCOPES: [(&str, &str); 5] = [
     ("project:read", "Read project state"),
     ("ticket:read", "Read ticket state"),
     ("note:create", "Create project notes"),
+    ("note:read", "Read project notes"),
     ("work:propose", "Propose or start eligible work"),
 ];
 

@@ -112,7 +112,7 @@ test("MCP authenticates, discovers scoped tools and never echoes the token", asy
   }>;
   assert.deepEqual(
     tools.map((entry) => entry.name),
-    ["list_projects", "read_project", "list_tickets", "read_ticket", "create_note", "propose_work"],
+    ["list_projects", "read_project", "list_tickets", "read_ticket", "list_notes", "read_note", "create_note", "propose_work"],
   );
   assert.deepEqual(
     tools.find((entry) => entry.name === "create_note")?._meta.autopilot.requiredScopes,
@@ -244,6 +244,113 @@ test("MCP note creation is attributed to the client and idempotent", async (t) =
     assert.equal(call.tool, "create_note");
     assert.equal(call.outcome, "ok");
   }
+});
+
+test("MCP note reads default to unrefined notes and need the note:read scope", async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  await f.db.rows(
+    `insert into project_tasks(id,project_id,title,objective,status) values('tk-made','p1','Made ticket','x','backlog'),('tk-made2','p1','Second ticket','x','backlog')`,
+  );
+  await f.db.rows(
+    `insert into project_notes(id,project_id,title,body,status,created_by,updated_by)
+     values ('n-raw','p1','Raw one','raw body','raw','u','u'),
+            ('n-shape','p1','Shaping one','shaping body','shaping','u','u'),
+            ('n-other','p2','Other project','elsewhere','raw','u','u')`,
+  );
+  await f.db.rows(
+    `insert into project_notes(id,project_id,title,body,status,promoted_task_id,promoted_at,created_by,updated_by)
+     values ('n-prom','p1','Promoted one','promoted body','promoted','tk-made',now(),'u','u'),
+            ('n-arch','p1','Archived after promotion','arch body','archived','tk-made2',now(),'u','u')`,
+  );
+  await f.db.rows(
+    `insert into project_note_tickets(id,project_id,note_id,task_id)
+     values ('l1','p1','n-prom','tk-made'),('l2','p1','n-arch','tk-made2')`,
+  );
+  await f.db.rows(
+    `insert into project_notes(id,project_id,title,body,status,dismissed_at,dismissed_reason,created_by,updated_by)
+     values ('n-dis','p1','Dismissed one','dismissed body','dismissed',now(),'Duplicate of another note','u','u')`,
+  );
+
+  // Without note:read the call is refused and nothing is returned.
+  await f.db.rows(
+    `update mcp_grants set scopes = '["project:read","note:create"]'::jsonb where client_id = $1`,
+    [f.client.id],
+  );
+  const denied = await tool(f.mcp, f.token, "list_notes", { projectId: "p1" });
+  assert.equal(denied.isError, true);
+  assert.match(denied.content[0]!.text, /note:read/);
+
+  // Note read is separable from note creation.
+  await f.db.rows(
+    `update mcp_grants set scopes = '["note:read"]'::jsonb where client_id = $1`,
+    [f.client.id],
+  );
+  const byDefault = await tool(f.mcp, f.token, "list_notes", { projectId: "p1" });
+  assert.equal(byDefault.isError, false, byDefault.content[0]!.text);
+  assert.deepEqual(
+    byDefault.structuredContent.notes.map((n: any) => n.id).sort(),
+    ["n-raw", "n-shape"],
+  );
+  const first = byDefault.structuredContent.notes.find((n: any) => n.id === "n-raw");
+  assert.equal(first.title, "Raw one");
+  assert.equal(first.status, "raw");
+  assert.equal(first.excerpt, "raw body");
+  assert.ok(first.updatedAt);
+  assert.equal(first.body, undefined);
+
+  const promoted = await tool(f.mcp, f.token, "list_notes", { projectId: "p1", includePromoted: true });
+  assert.deepEqual(
+    promoted.structuredContent.notes.map((n: any) => n.id).sort(),
+    ["n-arch", "n-prom", "n-raw", "n-shape"],
+  );
+  const prom = promoted.structuredContent.notes.find((n: any) => n.id === "n-arch");
+  assert.equal(prom.status, "promoted");
+  assert.deepEqual(prom.producedTickets, [{ id: "tk-made2", title: "Second ticket", status: "backlog" }]);
+
+  const dismissed = await tool(f.mcp, f.token, "list_notes", { projectId: "p1", includeDismissed: true });
+  assert.deepEqual(
+    dismissed.structuredContent.notes.map((n: any) => n.id).sort(),
+    ["n-dis", "n-raw", "n-shape"],
+  );
+  assert.equal(
+    dismissed.structuredContent.notes.find((n: any) => n.id === "n-dis").dismissedReason,
+    "Duplicate of another note",
+  );
+
+  // Single read: full body, state gated on an explicit request, project scoped.
+  const read = await tool(f.mcp, f.token, "read_note", { projectId: "p1", noteId: "n-raw" });
+  assert.equal(read.isError, false);
+  assert.equal(read.structuredContent.note.body, "raw body");
+  const hidden = await tool(f.mcp, f.token, "read_note", { projectId: "p1", noteId: "n-dis" });
+  assert.equal(hidden.isError, true);
+  assert.match(hidden.content[0]!.text, /includeDismissed/);
+  const shown = await tool(f.mcp, f.token, "read_note", {
+    projectId: "p1",
+    noteId: "n-dis",
+    includeDismissed: true,
+  });
+  assert.equal(shown.structuredContent.note.dismissedReason, "Duplicate of another note");
+  const unknown = await tool(f.mcp, f.token, "read_note", { projectId: "p1", noteId: "nope" });
+  assert.match(unknown.content[0]!.text, /Unknown note/);
+  const crossProject = await tool(f.mcp, f.token, "read_note", { projectId: "p1", noteId: "n-other" });
+  assert.match(crossProject.content[0]!.text, /Unknown note/);
+  const noProject = await tool(f.mcp, f.token, "list_notes", { projectId: "p2" });
+  assert.equal(noProject.isError, true);
+
+  // Every call is attributed; revoking the grant stops reads.
+  const calls = await f.db.rows<any>(`select client_id, tool, outcome from mcp_calls`);
+  assert.ok(calls.length >= 9);
+  for (const call of calls) assert.equal(call.client_id, f.client.id);
+  assert.ok(calls.some((call) => call.tool === "read_note" && call.outcome === "refused"));
+  await revokeMcpClient(f.db, f.client.id);
+  const afterRevoke = await handleMcpRequest(f.mcp, `Bearer ${f.token}`, {
+    jsonrpc: "2.0",
+    id: 9,
+    method: "tools/call",
+    params: { name: "list_notes", arguments: { projectId: "p1" } },
+  });
+  assert.equal(afterRevoke.status, 401);
 });
 
 test("MCP work follows existing autonomy instead of inventing a start path", async (t) => {

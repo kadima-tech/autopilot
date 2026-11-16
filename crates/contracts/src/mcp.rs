@@ -12,6 +12,8 @@ pub enum McpScope {
     TicketRead,
     #[contract(rename = "note:create")]
     NoteCreate,
+    #[contract(rename = "note:read")]
+    NoteRead,
     #[contract(rename = "work:propose")]
     WorkPropose,
 }
@@ -24,6 +26,7 @@ impl McpScope {
             McpScope::ProjectRead => "Read project state",
             McpScope::TicketRead => "Read ticket state",
             McpScope::NoteCreate => "Create project notes",
+            McpScope::NoteRead => "Read project notes",
             McpScope::WorkPropose => "Propose or start eligible work",
         }
     }
