@@ -429,6 +429,13 @@ impl ApiChatSource {
                 (None, _) => self.backend.working().to_owned(),
             }
         });
+        self.view.turn_status = turn.and_then(|turn| {
+            autopilot_shared::chat::turn_status(
+                turn,
+                &self.view.entries,
+                !self.view.open_decisions.is_empty(),
+            )
+        });
         self.view.turn_error = turn
             .and_then(turn_error)
             .or_else(|| self.extras.error.clone());

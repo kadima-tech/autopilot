@@ -23,7 +23,8 @@ pub enum ConfigurationScope {
 }
 
 impl ConfigurationScope {
-    pub const ALL: [ConfigurationScope; 2] = [ConfigurationScope::Project, ConfigurationScope::Account];
+    pub const ALL: [ConfigurationScope; 2] =
+        [ConfigurationScope::Project, ConfigurationScope::Account];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -183,11 +184,7 @@ impl ConfigurationRequestView {
 
     /// What the protected reply says it will do with the submitted value.
     pub fn submit_line(&self, scope: ConfigurationScope) -> String {
-        format!(
-            "Saving to {} · {}",
-            self.destination_line(),
-            scope.hint()
-        )
+        format!("Saving to {} · {}", self.destination_line(), scope.hint())
     }
 }
 
@@ -274,7 +271,10 @@ mod tests {
     #[test]
     fn validation_refuses_blank_and_oversized_values_without_echoing_them() {
         let view = ConfigurationRequestView::from_data(&request()).expect("request");
-        assert_eq!(view.validate("   ").as_deref(), Some("Enter a value before saving."));
+        assert_eq!(
+            view.validate("   ").as_deref(),
+            Some("Enter a value before saving.")
+        );
         let long = "x".repeat(MAX_CONFIGURATION_VALUE + 1);
         let error = view.validate(&long).expect("error");
         assert!(!error.contains(&long));
@@ -290,9 +290,6 @@ mod tests {
             save_payload("cfg_1", "secret", ConfigurationScope::Account),
             json!({ "requestId": "cfg_1", "value": "secret", "scope": "account" })
         );
-        assert_eq!(
-            revoke_payload("cfg_1"),
-            json!({ "requestId": "cfg_1" })
-        );
+        assert_eq!(revoke_payload("cfg_1"), json!({ "requestId": "cfg_1" }));
     }
 }

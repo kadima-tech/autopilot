@@ -383,7 +383,10 @@ fn instance_usage_key(instance: &crate::api::HarnessInstance) -> String {
     if let Some(path) = non_empty(instance.config_path.as_deref()) {
         return format!("config:{}:{}", instance.harness_id, path.to_lowercase());
     }
-    format!("runtime:{}", instance.runtime_id.as_deref().unwrap_or("unknown"))
+    format!(
+        "runtime:{}",
+        instance.runtime_id.as_deref().unwrap_or("unknown")
+    )
 }
 
 fn merge_window(left: &mut UsageWindow, right: &UsageWindow) {
@@ -425,7 +428,11 @@ fn merge_usage(left: &HarnessUsage, right: &HarnessUsage) -> HarnessUsage {
         merged.fetched_at = right.fetched_at.clone();
     }
     for window in &right.windows {
-        match merged.windows.iter_mut().find(|existing| existing.key == window.key) {
+        match merged
+            .windows
+            .iter_mut()
+            .find(|existing| existing.key == window.key)
+        {
             Some(existing) => merge_window(existing, window),
             None => merged.windows.push(window.clone()),
         }
@@ -460,7 +467,10 @@ pub fn shared_usage_groups(harness: &Harness) -> Vec<SharedUsageGroup> {
                     .clone()
                     .or_else(|| instance.credential_status.clone());
             }
-            let runtime = instance.runtime_id.clone().unwrap_or_else(|| "unknown".into());
+            let runtime = instance
+                .runtime_id
+                .clone()
+                .unwrap_or_else(|| "unknown".into());
             if !group.runtimes.contains(&runtime) {
                 group.runtimes.push(runtime);
             }
@@ -470,14 +480,21 @@ pub fn shared_usage_groups(harness: &Harness) -> Vec<SharedUsageGroup> {
             key,
             account,
             usage: instance.usage.clone(),
-            runtimes: vec![instance.runtime_id.clone().unwrap_or_else(|| "unknown".into())],
+            runtimes: vec![instance
+                .runtime_id
+                .clone()
+                .unwrap_or_else(|| "unknown".into())],
             credential_ready: ready,
             credential_status: instance.credential_status.clone(),
             config_path: instance.config_path.clone(),
             needs_sign_in: instance.usage.needs_sign_in() && !ready,
         });
     }
-    groups.sort_by(|left, right| left.account.cmp(&right.account).then_with(|| left.key.cmp(&right.key)));
+    groups.sort_by(|left, right| {
+        left.account
+            .cmp(&right.account)
+            .then_with(|| left.key.cmp(&right.key))
+    });
     groups
 }
 
@@ -529,15 +546,15 @@ pub(crate) mod tests {
         Harness {
             profiles: vec![account("prof_work", "work"), account("prof_home", "home")],
             instances: vec![HarnessInstance {
-                    id: "i1".into(),
-                    harness_id: "claude".into(),
-                    runtime_id: Some("rt_1".into()),
-                    name: "work".into(),
-                    account: Some("sjaak@kadima.tech".into()),
-                    config_path: Some("~/.claude-work".into()),
-                    profile_id: Some("prof_work".into()),
-                    usage: usage(),
-                    ..Default::default()
+                id: "i1".into(),
+                harness_id: "claude".into(),
+                runtime_id: Some("rt_1".into()),
+                name: "work".into(),
+                account: Some("sjaak@kadima.tech".into()),
+                config_path: Some("~/.claude-work".into()),
+                profile_id: Some("prof_work".into()),
+                usage: usage(),
+                ..Default::default()
             }],
             found: vec![HarnessInstance {
                 id: "i0".into(),
@@ -609,8 +626,14 @@ pub(crate) mod tests {
         assert!(!state("broker", "needs_reconnect").is_configured());
         assert!(!state("vault", "no_credential").is_configured());
         assert!(!state("local", "ready").is_configured());
-        let unknown = HarnessProfile { account: None, ..account("p", "p") };
-        assert!(!unknown.is_configured(), "an older server says nothing, so nothing is offered");
+        let unknown = HarnessProfile {
+            account: None,
+            ..account("p", "p")
+        };
+        assert!(
+            !unknown.is_configured(),
+            "an older server says nothing, so nothing is offered"
+        );
     }
 
     #[test]
@@ -652,15 +675,22 @@ pub(crate) mod tests {
             ..Default::default()
         });
         // The same sign-ins on a harness with no way to add an account are not offered for setup.
-        let no_methods = Harness { found: found_folder.found.clone(), ..harness("dsh", "DSH", "dsh") };
-        let rows: Vec<(String, String)> = found_candidates(&[takes_accounts(found_folder), no_methods])
-            .into_iter()
-            .map(|candidate| (candidate.title, candidate.detail))
-            .collect();
+        let no_methods = Harness {
+            found: found_folder.found.clone(),
+            ..harness("dsh", "DSH", "dsh")
+        };
+        let rows: Vec<(String, String)> =
+            found_candidates(&[takes_accounts(found_folder), no_methods])
+                .into_iter()
+                .map(|candidate| (candidate.title, candidate.detail))
+                .collect();
         assert_eq!(
             rows,
             [
-                ("me@example.com".to_owned(), "This computer's own sign-in · rt_1".to_owned()),
+                (
+                    "me@example.com".to_owned(),
+                    "This computer's own sign-in · rt_1".to_owned()
+                ),
                 ("personal".to_owned(), "~/.claude-personal".to_owned()),
             ]
         );
@@ -744,7 +774,10 @@ pub(crate) mod tests {
             ..Default::default()
         };
         // The same account as a second runtime reports it.
-        let second = HarnessInstance { id: "i2".into(), ..harness.instances[0].clone() };
+        let second = HarnessInstance {
+            id: "i2".into(),
+            ..harness.instances[0].clone()
+        };
         harness.instances.push(second);
         harness.instances[1].usage_key = Some("credential:prof_work".into());
         harness.instances[1].credential_status = Some("ready".into());
@@ -755,10 +788,18 @@ pub(crate) mod tests {
             ..Default::default()
         };
         let groups = shared_usage_groups(&harness);
-        assert_eq!(groups.len(), 1, "two runtimes on one credential are one account");
+        assert_eq!(
+            groups.len(),
+            1,
+            "two runtimes on one credential are one account"
+        );
         assert_eq!(groups[0].runtimes.len(), 2);
         assert_eq!(groups[0].runtime_note(), "Shared by 2 runtimes");
-        assert_eq!(groups[0].usage.windows[0].used_percent, Some(67.), "the worst reading wins");
+        assert_eq!(
+            groups[0].usage.windows[0].used_percent,
+            Some(67.),
+            "the worst reading wins"
+        );
         assert!(groups[0].credential_ready);
         assert_eq!(groups[0].summary(), "Claude Max · 5h 67%");
     }
@@ -769,7 +810,10 @@ pub(crate) mod tests {
         harness.instances[0].credential_status = Some("ready".into());
         harness.instances[0].config_path = None;
         let options = harness_instance_options(&[harness], &policy(json!({})));
-        let work = options.iter().find(|o| o.profile_id.as_deref() == Some("prof_work")).unwrap();
+        let work = options
+            .iter()
+            .find(|o| o.profile_id.as_deref() == Some("prof_work"))
+            .unwrap();
         assert!(work.credential_ready());
         assert_eq!(work.identity(), "Profile credential (vault)");
         assert_eq!(work.credential_note(), Some("credential ready"));

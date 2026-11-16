@@ -45,9 +45,13 @@ impl HarnessPolicy {
             accounts: policy.harness_accounts.into_iter().collect(),
             models: policy.harness_models.into_iter().collect(),
             auto_route_models: policy.auto_route_models,
-            auto_approve_tools: autopilot_contracts::tool_approval::project_auto_approves_tools(&configuration),
-            billing_mode: autopilot_contracts::credential_broker::project_billing_mode(&configuration)
-                .map(|mode| mode.as_str().to_owned()),
+            auto_approve_tools: autopilot_contracts::tool_approval::project_auto_approves_tools(
+                &configuration,
+            ),
+            billing_mode: autopilot_contracts::credential_broker::project_billing_mode(
+                &configuration,
+            )
+            .map(|mode| mode.as_str().to_owned()),
         }
     }
 

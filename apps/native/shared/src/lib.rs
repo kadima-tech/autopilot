@@ -83,10 +83,10 @@ pub mod surface;
 pub mod task_refs;
 pub mod text;
 pub mod theme;
-pub mod vendor_login;
-pub mod view_state;
 pub mod usage;
 pub mod vault_store;
+pub mod vendor_login;
+pub mod view_state;
 pub mod visual_evidence;
 
 pub mod supervisor;

@@ -31,14 +31,16 @@ impl HarnessDefinition {
     }
 
     pub fn broker_method(&self) -> Option<&CredentialMethod> {
-        self.credentials.iter().find(|method| method.storage == "broker")
+        self.credentials
+            .iter()
+            .find(|method| method.storage == "broker")
     }
 
     /// The vault method a profile credential uses: the first one declared.
     pub fn vault_method(&self) -> Option<&CredentialMethod> {
-        self.credentials
-            .iter()
-            .find(|method| method.storage == "vault" && method.kind.is_some() && method.env_var.is_some())
+        self.credentials.iter().find(|method| {
+            method.storage == "vault" && method.kind.is_some() && method.env_var.is_some()
+        })
     }
 }
 

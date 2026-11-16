@@ -64,7 +64,12 @@ pub fn change_noun(provider: Option<&str>) -> &'static str {
 }
 
 pub fn blocker(change: &ChangeRequest, noun: &str) -> Option<String> {
-    autopilot_contracts::change_request::blocker_for(readiness(Some(change)), &change.provider, &change.mergeable_state, noun)
+    autopilot_contracts::change_request::blocker_for(
+        readiness(Some(change)),
+        &change.provider,
+        &change.mergeable_state,
+        noun,
+    )
 }
 
 /// The number of a linked PR/MR, preferring the stored number over the URL.

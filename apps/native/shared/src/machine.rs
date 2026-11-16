@@ -15,7 +15,9 @@ pub use autopilot_contracts::computers::machine_id_from_raw;
 
 /// macOS `IOPlatformUUID` from `ioreg` output.
 pub fn parse_ioreg_platform_uuid(output: &str) -> Option<String> {
-    let line = output.lines().find(|line| line.contains("\"IOPlatformUUID\""))?;
+    let line = output
+        .lines()
+        .find(|line| line.contains("\"IOPlatformUUID\""))?;
     let value = line.split('=').nth(1)?.trim().trim_matches('"').trim();
     (!value.is_empty()).then(|| value.to_owned())
 }
@@ -73,7 +75,10 @@ mod tests {
     fn the_machine_id_matches_the_contract_vector() {
         // Same vector as `machineIdFromRaw` in packages/contracts/src/computers.test.ts.
         let raw = "6F1C2A5E-0B9D-4C8E-9F3A-2D7E1B4C5A60";
-        assert_eq!(machine_id_from_raw(raw).as_deref(), Some("mach_822afc3128d4558f09f2"));
+        assert_eq!(
+            machine_id_from_raw(raw).as_deref(),
+            Some("mach_822afc3128d4558f09f2")
+        );
         assert_eq!(
             machine_id_from_raw(&format!(" {}\n", raw.to_lowercase())).as_deref(),
             Some("mach_822afc3128d4558f09f2")

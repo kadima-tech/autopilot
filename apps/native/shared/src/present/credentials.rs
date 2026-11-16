@@ -46,8 +46,15 @@ pub fn credential_profiles(harnesses: &[Harness]) -> Vec<CredentialProfile> {
     out
 }
 
-fn profile_row(harness: &Harness, profile: &HarnessProfile, spec: CredentialSpec) -> CredentialProfile {
-    let attached = profile.credentials.iter().find(|credential| credential.kind == spec.kind);
+fn profile_row(
+    harness: &Harness,
+    profile: &HarnessProfile,
+    spec: CredentialSpec,
+) -> CredentialProfile {
+    let attached = profile
+        .credentials
+        .iter()
+        .find(|credential| credential.kind == spec.kind);
     CredentialProfile {
         harness_id: harness.id.clone(),
         harness_name: if harness.name.is_empty() {
@@ -200,7 +207,11 @@ mod tests {
     use super::*;
     use crate::harness_credentials::{VaultRecipientSummary, VaultView};
 
-    fn profile(id: &str, name: &str, credentials: Vec<crate::harness_credentials::HarnessCredentialSummary>) -> HarnessProfile {
+    fn profile(
+        id: &str,
+        name: &str,
+        credentials: Vec<crate::harness_credentials::HarnessCredentialSummary>,
+    ) -> HarnessProfile {
         HarnessProfile {
             id: id.into(),
             name: name.into(),
@@ -270,23 +281,38 @@ mod tests {
         let key = "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
         let fingerprint = "rtfp-E805-33A1-553B-90EF-3A88";
         assert_eq!(
-            runtime_vault_state(&runtime("approved", Some(key), Some(fingerprint)), Some(&vault(Some(fingerprint)))),
+            runtime_vault_state(
+                &runtime("approved", Some(key), Some(fingerprint)),
+                Some(&vault(Some(fingerprint)))
+            ),
             RuntimeVaultState::Wrapped
         );
         assert_eq!(
-            runtime_vault_state(&runtime("approved", Some(key), Some(fingerprint)), Some(&vault(Some("rtfp-0000-0000-0000-0000-0000")))),
+            runtime_vault_state(
+                &runtime("approved", Some(key), Some(fingerprint)),
+                Some(&vault(Some("rtfp-0000-0000-0000-0000-0000")))
+            ),
             RuntimeVaultState::Missing
         );
         assert_eq!(
-            runtime_vault_state(&runtime("approved", Some(key), Some(fingerprint)), Some(&vault(None))),
+            runtime_vault_state(
+                &runtime("approved", Some(key), Some(fingerprint)),
+                Some(&vault(None))
+            ),
             RuntimeVaultState::Missing
         );
         assert_eq!(
-            runtime_vault_state(&runtime("approved", None, None), Some(&vault(Some(fingerprint)))),
+            runtime_vault_state(
+                &runtime("approved", None, None),
+                Some(&vault(Some(fingerprint)))
+            ),
             RuntimeVaultState::NoKey
         );
         assert_eq!(
-            runtime_vault_state(&runtime("pending", Some(key), Some(fingerprint)), Some(&vault(Some(fingerprint)))),
+            runtime_vault_state(
+                &runtime("pending", Some(key), Some(fingerprint)),
+                Some(&vault(Some(fingerprint)))
+            ),
             RuntimeVaultState::NotApproved
         );
         assert!(!RuntimeVaultState::NotApproved.wrapped());
@@ -301,17 +327,31 @@ mod tests {
             created_at: "2026-01-01T00:00:00.000Z".into(),
         };
         let harnesses = vec![
-            harness("codex", "Codex CLI", vec![profile("prof_c", "work", vec![])]),
+            harness(
+                "codex",
+                "Codex CLI",
+                vec![profile("prof_c", "work", vec![])],
+            ),
             harness(
                 "claude",
                 "Claude Code",
-                vec![profile("prof_b", "work", vec![attached]), profile("prof_a", "home", vec![])],
+                vec![
+                    profile("prof_b", "work", vec![attached]),
+                    profile("prof_a", "home", vec![]),
+                ],
             ),
-            harness("antigravity", "Antigravity", vec![profile("prof_d", "default", vec![])]),
+            harness(
+                "antigravity",
+                "Antigravity",
+                vec![profile("prof_d", "default", vec![])],
+            ),
         ];
         let rows = credential_profiles(&harnesses);
         assert_eq!(rows.len(), 3);
-        let claude: Vec<_> = rows.iter().filter(|row| row.harness_id == "claude").collect();
+        let claude: Vec<_> = rows
+            .iter()
+            .filter(|row| row.harness_id == "claude")
+            .collect();
         assert_eq!(claude[0].profile_name, "home");
         assert!(claude[1].attached());
         assert_eq!(claude[1].status(), "Stored · CLAUDE_CODE_OAUTH_TOKEN");
@@ -328,7 +368,10 @@ mod tests {
             runtime("approved", Some(key), Some(fingerprint)),
             runtime("pending", Some(key), Some(fingerprint)),
         ];
-        assert_eq!(wrapped_runtime_count(&runtimes, Some(&vault(Some(fingerprint)))), 1);
+        assert_eq!(
+            wrapped_runtime_count(&runtimes, Some(&vault(Some(fingerprint)))),
+            1
+        );
         assert_eq!(
             vault_summary(&runtimes, Some(&vault(Some(fingerprint)))),
             "Vault key wrapped for 1 of 1 approved runtime"

@@ -106,7 +106,11 @@ impl HarnessDraft {
     /// Whether `option` is the account the project runs its harness on: the
     /// one it assigned, or, with none assigned, the harness's first account
     /// in `options`, which is the one the control plane then uses.
-    pub fn selected(&self, option: &HarnessInstanceOption, options: &[HarnessInstanceOption]) -> bool {
+    pub fn selected(
+        &self,
+        option: &HarnessInstanceOption,
+        options: &[HarnessInstanceOption],
+    ) -> bool {
         if !self.allows(&option.adapter) {
             return false;
         }
@@ -327,12 +331,23 @@ pub fn setting_label(key: &str) -> &'static str {
 /// A draft's value for one setting, comparable with an inherited one.
 fn draft_value(draft: &HarnessDraft, key: &str, ready: &[String]) -> Value {
     match key {
-        "allowedHarnesses" => json!(sorted(&draft.allowed.iter().filter(|a| ready.contains(a)).cloned().collect::<Vec<_>>())),
+        "allowedHarnesses" => json!(sorted(
+            &draft
+                .allowed
+                .iter()
+                .filter(|a| ready.contains(a))
+                .cloned()
+                .collect::<Vec<_>>()
+        )),
         "defaultHarness" => json!(draft.configured_default().unwrap_or("")),
         "harnessAccounts" => json!(draft.accounts),
         "harnessModels" => json!(draft.models),
         "autoRouteModels" => json!(draft.auto_route_models),
-        "billingMode" => json!(if draft.billing_mode == "subscription" { "subscription" } else { "credits" }),
+        "billingMode" => json!(if draft.billing_mode == "subscription" {
+            "subscription"
+        } else {
+            "credits"
+        }),
         _ => json!(draft.auto_approve_tools),
     }
 }
@@ -343,7 +358,11 @@ fn inherited_draft(inherited: &HarnessPolicy, ready: &[String]) -> HarnessDraft 
 }
 
 /// Settings where the draft differs from what the project would inherit.
-pub fn overridden_keys(draft: &HarnessDraft, inherited: &HarnessPolicy, ready: &[String]) -> Vec<&'static str> {
+pub fn overridden_keys(
+    draft: &HarnessDraft,
+    inherited: &HarnessPolicy,
+    ready: &[String],
+) -> Vec<&'static str> {
     let base = inherited_draft(inherited, ready);
     OVERRIDABLE_KEYS
         .into_iter()
@@ -355,7 +374,8 @@ pub fn overridden_keys(draft: &HarnessDraft, inherited: &HarnessPolicy, ready: &
                 } else {
                     (&draft.models, &base.models)
                 };
-                mine.iter().any(|(adapter, value)| theirs.get(adapter) != Some(value))
+                mine.iter()
+                    .any(|(adapter, value)| theirs.get(adapter) != Some(value))
             }
             _ => draft_value(draft, key, ready) != draft_value(&base, key, ready),
         })
@@ -400,13 +420,22 @@ pub fn save_overrides(
             "harnessModels" => (&saved.models, &base.models),
             _ => continue,
         };
-        let differing: BTreeMap<&String, &String> =
-            mine.iter().filter(|(adapter, value)| theirs.get(*adapter) != Some(value)).collect();
+        let differing: BTreeMap<&String, &String> = mine
+            .iter()
+            .filter(|(adapter, value)| theirs.get(*adapter) != Some(value))
+            .collect();
         next.insert(key.into(), json!(differing));
     }
     // "API credits" is the built-in default; an override to it is stored explicitly.
     if overridden.contains(&"billingMode") {
-        next.insert("billingMode".into(), json!(if saved.billing_mode == "subscription" { "subscription" } else { "credits" }));
+        next.insert(
+            "billingMode".into(),
+            json!(if saved.billing_mode == "subscription" {
+                "subscription"
+            } else {
+                "credits"
+            }),
+        );
     }
     (next, saved)
 }
@@ -621,7 +650,10 @@ mod tests {
 
     #[test]
     fn a_project_stores_only_what_differs_from_the_global_defaults() {
-        let ready_list = [harness("claude", "claude", &["prof_home", "prof_work"]), harness("codex", "codex", &["prof_gpt"])];
+        let ready_list = [
+            harness("claude", "claude", &["prof_home", "prof_work"]),
+            harness("codex", "codex", &["prof_gpt"]),
+        ];
         let ready: Vec<&Harness> = ready_list.iter().collect();
         let adapters = ready_adapters(&ready);
         let global = HarnessPolicy::read(&config(json!({
@@ -634,7 +666,10 @@ mod tests {
         assert!(overridden_keys(&untouched, &global, &adapters).is_empty());
         let stored = config(json!({"planning": {"autonomy": "delegate"}}));
         let (next, _) = save_overrides(&stored, &global, &global, &untouched, &ready);
-        assert_eq!(next, stored, "other configuration is kept and no harness key is written");
+        assert_eq!(
+            next, stored,
+            "other configuration is kept and no harness key is written"
+        );
 
         // Pinning one account and paying with credits stores just those.
         let mut draft = untouched.clone();
@@ -643,13 +678,20 @@ mod tests {
         let overridden = overridden_keys(&draft, &global, &adapters);
         assert_eq!(overridden, vec!["harnessAccounts", "billingMode"]);
         let (next, _) = save_overrides(&stored, &global, &global, &draft, &ready);
-        assert_eq!(next.get("harnessAccounts"), Some(&json!({"claude": "prof_work"})), "only the differing entry");
+        assert_eq!(
+            next.get("harnessAccounts"),
+            Some(&json!({"claude": "prof_work"})),
+            "only the differing entry"
+        );
         assert_eq!(next.get("billingMode"), Some(&json!("credits")));
         assert_eq!(next.get("defaultHarness"), None);
 
         // Reset puts the inherited value back, and saving removes the override.
         reset_key(&mut draft, "harnessAccounts", &global, &adapters);
-        assert_eq!(overridden_keys(&draft, &global, &adapters), vec!["billingMode"]);
+        assert_eq!(
+            overridden_keys(&draft, &global, &adapters),
+            vec!["billingMode"]
+        );
         let (next, _) = save_overrides(&stored, &global, &global, &draft, &ready);
         assert_eq!(next.get("harnessAccounts"), None);
     }

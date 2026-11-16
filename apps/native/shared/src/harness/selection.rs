@@ -618,7 +618,8 @@ mod tests {
         let policy = HarnessPolicy::default();
         let spec = PickerSpec::chat();
         let ctx = ctx(&harnesses, &policy, &spec);
-        let selection = HarnessSelection::new(InstanceChoice::Instance("claude:prof_work".into()), "haiku");
+        let selection =
+            HarnessSelection::new(InstanceChoice::Instance("claude:prof_work".into()), "haiku");
         let view = selection.view(&ctx);
         let ModelPart::Select {
             labels, selected, ..
@@ -642,7 +643,8 @@ mod tests {
         let policy = HarnessPolicy::default();
         let spec = PickerSpec::chat();
         let ctx = ctx(&harnesses, &policy, &spec);
-        let selection = HarnessSelection::new(InstanceChoice::Instance("claude:prof_work".into()), "opus");
+        let selection =
+            HarnessSelection::new(InstanceChoice::Instance("claude:prof_work".into()), "opus");
         assert!(selection
             .advisory(&ctx)
             .unwrap()
@@ -710,7 +712,10 @@ mod tests {
         assert_eq!(view.model, ModelPart::Hint(AUTO_HINT.into()));
         assert_eq!(auto.request(&ctx_open).unwrap(), RequestFields::default());
         // A concrete harness without a saved model stays unset, so routing picks.
-        auto.choose(InstanceChoice::Instance("codex:prof_codex".into()), &ctx_open);
+        auto.choose(
+            InstanceChoice::Instance("codex:prof_codex".into()),
+            &ctx_open,
+        );
         assert_eq!(auto.model, "");
         assert_eq!(auto.view(&ctx_open).model_label, NOT_SET_ROUTED);
         assert_eq!(auto.request(&ctx_open).unwrap().model, None);
@@ -756,7 +761,8 @@ mod tests {
         let policy = policy(json!({ "allowedHarnesses": ["codex"] }));
         let spec = PickerSpec::project_harness("claude");
         let ctx = ctx(&harnesses, &policy, &spec);
-        let selection = HarnessSelection::new(InstanceChoice::Instance("claude:prof_work".into()), "");
+        let selection =
+            HarnessSelection::new(InstanceChoice::Instance("claude:prof_work".into()), "");
         let view = selection.view(&ctx);
         assert_eq!(view.instance_labels.len(), 2);
         assert_eq!(view.model_label, NOT_SET_PROJECT);

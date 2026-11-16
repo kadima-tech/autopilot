@@ -4,8 +4,8 @@
 //! view kept for a disabled plugin survives an unrelated edit.
 
 use crate::layout::{
-    contribution_ref, Layout, LayoutView, PluginManifest, WorkspaceConfig, KIND_COMMAND,
-    KIND_VIEW, KIND_WIDGETS, PALETTE_SLOT, PLACEMENT_MAIN,
+    contribution_ref, Layout, LayoutView, PluginManifest, WorkspaceConfig, KIND_COMMAND, KIND_VIEW,
+    KIND_WIDGETS, PALETTE_SLOT, PLACEMENT_MAIN,
 };
 use std::collections::BTreeSet;
 
@@ -115,12 +115,20 @@ fn slot_label(config: &WorkspaceConfig, slot: &str) -> String {
 /// The entries the layout shows in `slot`, in order. A slot whose owner's
 /// tabs are all unlisted shows every one of them (`Layout::slot_tabs`), so
 /// those come first here too, ahead of what other plugins add.
-fn shown_entries(config: &WorkspaceConfig, slot: &str, candidates: &[(String, String)]) -> Vec<String> {
+fn shown_entries(
+    config: &WorkspaceConfig,
+    slot: &str,
+    candidates: &[(String, String)],
+) -> Vec<String> {
     let listed: Vec<String> = config
         .layout
         .slot(slot)
         .iter()
-        .filter(|reference| candidates.iter().any(|(candidate, _)| candidate == *reference))
+        .filter(|reference| {
+            candidates
+                .iter()
+                .any(|(candidate, _)| candidate == *reference)
+        })
         .cloned()
         .collect();
     let owned = |reference: &String| owner(reference) == owner(slot);
@@ -376,11 +384,17 @@ mod tests {
     fn views_move_among_the_main_window_views_only() {
         let mut layout = config().layout;
         move_view(&mut layout, "planning", -1);
-        assert_eq!(main_ids(&layout), ["engineering", "planning", "design", "projects"]);
+        assert_eq!(
+            main_ids(&layout),
+            ["engineering", "planning", "design", "projects"]
+        );
         move_view(&mut layout, "engineering", -1);
         move_view(&mut layout, "projects", 1);
         move_view(&mut layout, "settings", -1);
-        assert_eq!(main_ids(&layout), ["engineering", "planning", "design", "projects"]);
+        assert_eq!(
+            main_ids(&layout),
+            ["engineering", "planning", "design", "projects"]
+        );
         assert_eq!(layout.views.last().map(|v| v.id.as_str()), Some("settings"));
     }
 
@@ -396,7 +410,10 @@ mod tests {
         assert!(!can_remove_view(&layout, "projects"));
         remove_view(&mut layout, "projects");
         assert_eq!(main_ids(&layout), ["projects"]);
-        assert!(!can_remove_view(&layout, "settings"), "not a main-window view");
+        assert!(
+            !can_remove_view(&layout, "settings"),
+            "not a main-window view"
+        );
     }
 
     #[test]
@@ -406,19 +423,41 @@ mod tests {
         let view = layout.view("planning").expect("view");
         assert_eq!(view.contribution, "acme.kanban/view");
         assert_eq!(view.shortcut.as_deref(), Some("cmd-2"));
-        assert_eq!(main_ids(&layout), ["engineering", "design", "planning", "projects"]);
-        assert_eq!(layout.intents.get("task.open").map(String::as_str), Some("planning"));
+        assert_eq!(
+            main_ids(&layout),
+            ["engineering", "design", "planning", "projects"]
+        );
+        assert_eq!(
+            layout.intents.get("task.open").map(String::as_str),
+            Some("planning")
+        );
     }
 
     #[test]
     fn an_added_view_gets_a_unique_id_and_only_unrouted_intents() {
         let config = config();
         let mut layout = config.layout.clone();
-        assert_eq!(add_view(&mut layout, &config, "acme.kanban/view").as_deref(), Some("kanban"));
-        assert_eq!(add_view(&mut layout, &config, "acme.kanban/view").as_deref(), Some("kanban-2"));
-        assert_eq!(layout.intents.get("task.open").map(String::as_str), Some("planning"));
-        assert_eq!(layout.intents.get("cards.open").map(String::as_str), Some("kanban"));
-        assert_eq!(add_view(&mut layout, &config, "acme.kanban/cards"), None, "a tab is not a view");
+        assert_eq!(
+            add_view(&mut layout, &config, "acme.kanban/view").as_deref(),
+            Some("kanban")
+        );
+        assert_eq!(
+            add_view(&mut layout, &config, "acme.kanban/view").as_deref(),
+            Some("kanban-2")
+        );
+        assert_eq!(
+            layout.intents.get("task.open").map(String::as_str),
+            Some("planning")
+        );
+        assert_eq!(
+            layout.intents.get("cards.open").map(String::as_str),
+            Some("kanban")
+        );
+        assert_eq!(
+            add_view(&mut layout, &config, "acme.kanban/cards"),
+            None,
+            "a tab is not a view"
+        );
         set_default_view(&mut layout, "kanban");
         assert_eq!(layout.default_view, "kanban");
         set_default_view(&mut layout, "settings");
@@ -433,7 +472,14 @@ mod tests {
         };
         assert_eq!(
             titles(&config),
-            ["Engineering", "Design", "Planning", "Projects", "Settings", "Kanban"]
+            [
+                "Engineering",
+                "Design",
+                "Planning",
+                "Projects",
+                "Settings",
+                "Kanban"
+            ]
         );
         config.plugins.last_mut().unwrap().enabled = false;
         assert!(!titles(&config).contains(&"Kanban".to_owned()));
@@ -523,7 +569,10 @@ mod tests {
         let tabs = "autopilot.planning/tabs";
         config.layout.slots.insert(
             tabs.into(),
-            vec!["autopilot.planning/board".into(), "acme.kanban/cards".into()],
+            vec![
+                "autopilot.planning/board".into(),
+                "acme.kanban/cards".into(),
+            ],
         );
         let choices = slot_choices(&config);
         let required: Vec<(&str, bool)> = slot(&choices, tabs)
@@ -556,7 +605,14 @@ mod tests {
             .collect();
         assert_eq!(
             shown,
-            ["Conversation", "Breakouts", "Board", "Notes", "Memory", "Cards"]
+            [
+                "Conversation",
+                "Breakouts",
+                "Board",
+                "Notes",
+                "Memory",
+                "Cards"
+            ]
         );
     }
 }

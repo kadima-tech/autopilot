@@ -155,7 +155,10 @@ pub struct PluginServerStatus {
 impl InstalledPlugin {
     /// Why the plugin's server half is not working, for a plugin that is on.
     pub fn server_problem(&self) -> Option<String> {
-        let server = self.server.as_ref().filter(|server| server.state == "failed")?;
+        let server = self
+            .server
+            .as_ref()
+            .filter(|server| server.state == "failed")?;
         Some(match &server.error {
             Some(error) => format!("Its server code could not start: {error}"),
             None => "Its server code could not start.".to_owned(),
@@ -331,7 +334,9 @@ impl WorkspaceConfig {
         let mut entries = Vec::new();
         for plugin in self.plugins.iter().filter(|plugin| plugin.enabled) {
             let prefix = format!("{}/", plugin.manifest.id);
-            let panel = panels.iter().find(|reference| reference.starts_with(&prefix));
+            let panel = panels
+                .iter()
+                .find(|reference| reference.starts_with(&prefix));
             for tracker in &plugin.provides.trackers {
                 if let Some(panel) = panel {
                     if drawn.contains(&panel) {
@@ -488,11 +493,19 @@ mod tests {
         assert!(config.trackers(SLOT).is_empty());
         config.plugins.extend([
             tracker_plugin("autopilot.linear", &["linear"], true, true),
-            tracker_plugin("acme.tickets", &["acme.tickets.a", "acme.tickets.b"], false, true),
+            tracker_plugin(
+                "acme.tickets",
+                &["acme.tickets.a", "acme.tickets.b"],
+                false,
+                true,
+            ),
             tracker_plugin("acme.multi", &["acme.multi.a", "acme.multi.b"], true, true),
             tracker_plugin("acme.off", &["acme.off.a"], true, false),
         ]);
-        assert_eq!(config.panels(SLOT), ["autopilot.linear/connection", "acme.multi/connection"]);
+        assert_eq!(
+            config.panels(SLOT),
+            ["autopilot.linear/connection", "acme.multi/connection"]
+        );
         let listed: Vec<(String, Option<String>)> = config
             .trackers(SLOT)
             .into_iter()
@@ -501,18 +514,30 @@ mod tests {
         assert_eq!(
             listed,
             [
-                ("linear".to_owned(), Some("autopilot.linear/connection".to_owned())),
+                (
+                    "linear".to_owned(),
+                    Some("autopilot.linear/connection".to_owned())
+                ),
                 ("acme.tickets.a".to_owned(), None),
                 ("acme.tickets.b".to_owned(), None),
                 // One panel draws both of its plugin's trackers.
-                ("acme.multi.a".to_owned(), Some("acme.multi/connection".to_owned())),
+                (
+                    "acme.multi.a".to_owned(),
+                    Some("acme.multi/connection".to_owned())
+                ),
             ]
         );
         config.resolved.slots.insert(
             SLOT.to_owned(),
-            vec!["acme.multi/connection".to_owned(), "autopilot.linear/connection".to_owned()],
+            vec![
+                "acme.multi/connection".to_owned(),
+                "autopilot.linear/connection".to_owned(),
+            ],
         );
-        assert_eq!(config.panels(SLOT), ["acme.multi/connection", "autopilot.linear/connection"]);
+        assert_eq!(
+            config.panels(SLOT),
+            ["acme.multi/connection", "autopilot.linear/connection"]
+        );
     }
 
     #[test]
@@ -539,7 +564,10 @@ mod tests {
             "Planning"
         );
         assert_eq!(
-            config.resolved.intent_view("task.open").map(|v| v.id.as_str()),
+            config
+                .resolved
+                .intent_view("task.open")
+                .map(|v| v.id.as_str()),
             Some("planning")
         );
         assert_eq!(
@@ -558,9 +586,8 @@ mod tests {
     fn a_views_tabs_follow_the_layout_and_never_come_out_empty() {
         let mut layout = WorkspaceConfig::default().resolved;
         let all = ["activity", "changes", "memory"];
-        let tabs = |layout: &Layout| {
-            layout.slot_tabs("autopilot.engineering", "detail", &all, |tab| tab)
-        };
+        let tabs =
+            |layout: &Layout| layout.slot_tabs("autopilot.engineering", "detail", &all, |tab| tab);
         assert_eq!(tabs(&layout), all);
         layout.slots.insert(
             "autopilot.engineering/detail".into(),
@@ -605,7 +632,9 @@ mod tests {
             provides: Default::default(),
         });
         let slot = "autopilot.planning/tabs";
-        assert!(config.contributed_tabs(slot, "autopilot.planning").is_empty());
+        assert!(config
+            .contributed_tabs(slot, "autopilot.planning")
+            .is_empty());
         config.resolved.slots.get_mut(slot).unwrap().extend([
             "acme.kanban/cards".to_owned(),
             "acme.kanban/view".to_owned(),
@@ -627,7 +656,11 @@ mod tests {
         let start = |wanted| layout.start_view(wanted).map(|view| view.id.as_str());
         assert_eq!(start(Some("design")), Some("design"));
         assert_eq!(start(Some("gone")), Some("engineering"));
-        assert_eq!(start(Some("settings")), Some("engineering"), "not a main view");
+        assert_eq!(
+            start(Some("settings")),
+            Some("engineering"),
+            "not a main view"
+        );
         assert_eq!(start(None), Some("engineering"));
     }
 
@@ -701,11 +734,22 @@ mod tests {
         assert_eq!(manifest.client.as_ref().map(|c| c.sdk), Some(3));
         assert_eq!(manifest.contributes[0].kind, "dock.item");
         assert_eq!(manifest.requires, ["autopilot.planning"]);
-        let main: Vec<&str> = config.resolved.main_views().map(|v| v.id.as_str()).collect();
-        assert_eq!(main, ["planning"], "a placement this build lacks is not a main view");
+        let main: Vec<&str> = config
+            .resolved
+            .main_views()
+            .map(|v| v.id.as_str())
+            .collect();
+        assert_eq!(
+            main,
+            ["planning"],
+            "a placement this build lacks is not a main view"
+        );
         assert_eq!(config.resolved.preferences_view(), None);
         let saved = serde_json::to_value(&config.resolved).expect("json");
-        assert_eq!(saved["theme"], "paper", "fields this build does not know survive a save");
+        assert_eq!(
+            saved["theme"], "paper",
+            "fields this build does not know survive a save"
+        );
         assert_eq!(saved["views"][1]["pinned"], true);
         assert_eq!(saved["views"][1]["placement"], "sidebar");
     }
@@ -719,10 +763,17 @@ mod tests {
             .expect("plugin")
         };
         assert_eq!(plugin("").server_problem(), None);
-        assert_eq!(plugin(r#", "server": { "state": "running" }"#).server_problem(), None);
-        assert_eq!(plugin(r#", "server": { "state": "off" }"#).server_problem(), None);
         assert_eq!(
-            plugin(r#", "server": { "state": "failed", "error": "no entry module" }"#).server_problem(),
+            plugin(r#", "server": { "state": "running" }"#).server_problem(),
+            None
+        );
+        assert_eq!(
+            plugin(r#", "server": { "state": "off" }"#).server_problem(),
+            None
+        );
+        assert_eq!(
+            plugin(r#", "server": { "state": "failed", "error": "no entry module" }"#)
+                .server_problem(),
             Some("Its server code could not start: no entry module".to_owned())
         );
     }

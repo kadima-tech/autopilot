@@ -177,9 +177,12 @@ pub fn harness_status(
         };
     }
 
-    let selected = profile
-        .flatten()
-        .and_then(|profile_id| harness.instances.iter().find(|row| row.profile_id.as_deref() == Some(profile_id)));
+    let selected = profile.flatten().and_then(|profile_id| {
+        harness
+            .instances
+            .iter()
+            .find(|row| row.profile_id.as_deref() == Some(profile_id))
+    });
     if selected.and_then(|row| row.credential_status.as_deref()) == Some("unreadable") {
         return HarnessStatusView {
             label,
@@ -187,7 +190,10 @@ pub fn harness_status(
             health: HarnessHealth::NeedsAttention,
             detail: selected
                 .and_then(|row| row.credential_detail.clone())
-                .unwrap_or_else(|| "The profile credential cannot be decrypted; rewrap the vault for this runtime.".to_owned()),
+                .unwrap_or_else(|| {
+                    "The profile credential cannot be decrypted; rewrap the vault for this runtime."
+                        .to_owned()
+                }),
         };
     }
     // A credential-ready profile is ready even when no local login exists: the
@@ -458,24 +464,15 @@ mod tests {
             detail: Some("No Claude sign-in found — run `claude /login` to enable usage.".into()),
             ..Default::default()
         };
-        let status = harness_status(
-            &harnesses,
-            Some("claude"),
-            Some(Some("prof_work")),
-            None,
-        );
+        let status = harness_status(&harnesses, Some("claude"), Some(Some("prof_work")), None);
         assert_eq!(status.health, HarnessHealth::Healthy);
         assert!(status.detail.contains("profile credential ready"));
 
         harnesses[0].instances[0].profile_id = Some("prof_work".into());
         harnesses[0].instances[0].credential_status = Some("unreadable".into());
-        harnesses[0].instances[0].credential_detail = Some("Rewrap the vault for this runtime.".into());
-        let attention = harness_status(
-            &harnesses,
-            Some("claude"),
-            Some(Some("prof_work")),
-            None,
-        );
+        harnesses[0].instances[0].credential_detail =
+            Some("Rewrap the vault for this runtime.".into());
+        let attention = harness_status(&harnesses, Some("claude"), Some(Some("prof_work")), None);
         assert_eq!(attention.health, HarnessHealth::NeedsAttention);
         assert_eq!(attention.detail, "Rewrap the vault for this runtime.");
     }

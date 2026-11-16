@@ -247,6 +247,17 @@ impl<S: ChatSource> ChatView<S> {
             })
             .filter(|(_, _, live, finished)| *live || !finished.is_empty())
             .collect();
+        let mut activities = activities;
+        if let Some(status) = self.source.read(cx).view().turn_status.as_ref() {
+            if let Some(started) = &status.started_at {
+                activities.push((
+                    timeline::STATUS_CLOCK.to_owned(),
+                    started.clone(),
+                    status.phase.is_live(),
+                    status.finished_in.clone(),
+                ));
+            }
+        }
         self.clocks
             .retain(|key, _| activities.iter().any(|(activity, ..)| activity == key));
         for (key, started_at, live, finished) in activities {
@@ -339,9 +350,9 @@ impl<S: ChatSource> ChatView<S> {
             return;
         }
         let scope = self.config_scope;
-        let task = self
-            .source
-            .update(cx, |source, cx| source.save_config(&request.id, value, scope, cx));
+        let task = self.source.update(cx, |source, cx| {
+            source.save_config(&request.id, value, scope, cx)
+        });
         self.run(
             save_config_key(&request.id),
             task,
@@ -386,12 +397,8 @@ impl<S: ChatSource> ChatView<S> {
         let scope = self.config_scope;
 
         let entity = cx.entity().downgrade();
-        let (save_to, cancel_to, revoke_to, scope_to) = (
-            entity.clone(),
-            entity.clone(),
-            entity.clone(),
-            entity,
-        );
+        let (save_to, cancel_to, revoke_to, scope_to) =
+            (entity.clone(), entity.clone(), entity.clone(), entity);
         let on_save = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
             let _ = save_to.update(cx, |this, cx| this.config_submit(cx));
         };
@@ -414,7 +421,11 @@ impl<S: ChatSource> ChatView<S> {
         };
 
         let scope_control = Segmented::new("config-scope")
-            .items(ConfigurationScope::ALL.iter().map(|scope| scope.label().to_owned()))
+            .items(
+                ConfigurationScope::ALL
+                    .iter()
+                    .map(|scope| scope.label().to_owned()),
+            )
             .selected(match scope {
                 ConfigurationScope::Project => 0,
                 ConfigurationScope::Account => 1,
@@ -426,7 +437,11 @@ impl<S: ChatSource> ChatView<S> {
         } else {
             format!("Set {}", request.name)
         };
-        let save_label = if request.is_set() { "Replace" } else { "Save value" };
+        let save_label = if request.is_set() {
+            "Replace"
+        } else {
+            "Save value"
+        };
 
         div()
             .id("chat-config")
@@ -463,9 +478,9 @@ impl<S: ChatSource> ChatView<S> {
                     .text_size(text::small())
                     .text_color(color(base.dim))
                     .child(format!(
-                        "Destination: {} — the value is not added to the chat, model context or logs.",
-                        request.destination_line()
-                    )),
+                    "Destination: {} — the value is not added to the chat, model context or logs.",
+                    request.destination_line()
+                )),
             )
             .child(
                 div()
@@ -891,9 +906,7 @@ impl<S: ChatSource> Render for ChatView<S> {
         });
 
         let harness = self.source.read(cx).harness(cx);
-        let blocked = harness
-            .as_ref()
-            .and_then(|choice| choice.blocking_error());
+        let blocked = harness.as_ref().and_then(|choice| choice.blocking_error());
         let advisory = harness.as_ref().and_then(|choice| choice.advisory());
         let picker = self.source.clone();
         let mut composer = Composer::new(
@@ -934,7 +947,7 @@ impl<S: ChatSource> Render for ChatView<S> {
                     .flex()
                     .flex_col()
                     .child(bottom)
-                    .children(viewer)
+                    .children(viewer);
             }
             Transcript::Full => (None, SharedString::default()),
             Transcript::Only { keep, empty } => (Some(keep.clone()), empty.clone()),
@@ -1017,12 +1030,29 @@ impl<S: ChatSource> Render for ChatView<S> {
             composer.into_any_element()
         };
 
+        let behind = keep.is_none()
+            && !model.entries.is_empty()
+            && !timeline::at_bottom(self.scroll.offset(), self.scroll.max_offset());
+        let jump = behind.then(|| {
+            let this = cx.entity().downgrade();
+            div().flex_none().flex().justify_center().pb(px(6.)).child(
+                Button::new("jump-to-latest", "Jump to latest").on_click(
+                    move |_: &gpui::ClickEvent, _, cx| {
+                        let _ = this.update(cx, |this, cx| {
+                            this.scroll.scroll_to_bottom();
+                            cx.notify();
+                        });
+                    },
+                ),
+            )
+        });
         div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
             .child(timeline)
+            .children(jump)
             .when(!pinned.is_empty(), |el| {
                 el.child(
                     div()

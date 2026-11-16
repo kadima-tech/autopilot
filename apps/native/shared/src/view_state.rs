@@ -146,7 +146,10 @@ mod tests {
         assert_eq!(engineering.groups.get("archived"), Some(&true));
 
         let planning: PlanningState = state.view(ViewId::PLANNING);
-        assert_eq!(planning.conversations.get("proj_1").map(String::as_str), Some("conv_1"));
+        assert_eq!(
+            planning.conversations.get("proj_1").map(String::as_str),
+            Some("conv_1")
+        );
         assert_eq!(planning.tab.as_deref(), Some("board"));
         assert!(planning.context_hidden);
         assert_eq!(planning.board.query, "checkout");

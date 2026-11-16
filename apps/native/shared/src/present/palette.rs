@@ -19,7 +19,10 @@ pub enum PaletteTarget {
     /// A plugin's command, by contribution reference.
     Command(String),
     Project(String),
-    Workstream { id: String, project_id: String },
+    Workstream {
+        id: String,
+        project_id: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -217,22 +220,29 @@ mod tests {
                 .map(|command| command.title)
                 .collect()
         };
-        assert_eq!(titles(&config, &|_| true), ["All Work", "Projects overview"]);
         assert_eq!(
-            titles(&config, &|reference| reference.starts_with("autopilot.projects/")),
+            titles(&config, &|_| true),
+            ["All Work", "Projects overview"]
+        );
+        assert_eq!(
+            titles(&config, &|reference| reference
+                .starts_with("autopilot.projects/")),
             ["Projects overview"],
             "no code here for the other"
         );
-        config
-            .resolved
-            .slots
-            .insert(PALETTE_SLOT.into(), vec!["autopilot.projects/portfolio".into()]);
+        config.resolved.slots.insert(
+            PALETTE_SLOT.into(),
+            vec!["autopilot.projects/portfolio".into()],
+        );
         assert_eq!(titles(&config, &|_| true), ["Projects overview"]);
         config
             .resolved
             .slots
             .insert(PALETTE_SLOT.into(), vec!["autopilot.planning/view".into()]);
-        assert!(titles(&config, &|_| true).is_empty(), "a view is not a command");
+        assert!(
+            titles(&config, &|_| true).is_empty(),
+            "a view is not a command"
+        );
     }
 
     #[test]

@@ -66,8 +66,7 @@ pub fn ensure_client_identity(store: &dyn SecretStore) -> Result<ClientIdentity,
         return identity_from_secret(raw);
     }
     let mut raw = [0u8; 32];
-    getrandom::getrandom(&mut raw)
-        .map_err(|_| "the OS random source is unavailable".to_owned())?;
+    getrandom::getrandom(&mut raw).map_err(|_| "the OS random source is unavailable".to_owned())?;
     let identity = identity_from_secret(raw)?;
     store.write(CLIENT_DEVICE_KEY_ACCOUNT, &URL_SAFE_NO_PAD.encode(raw))?;
     Ok(identity)
@@ -78,9 +77,8 @@ pub fn load_client_identity(store: &dyn SecretStore) -> Result<Option<ClientIden
     let Some(value) = store.read(CLIENT_DEVICE_KEY_ACCOUNT)? else {
         return Ok(None);
     };
-    let raw = decode_secret(&value).ok_or_else(|| {
-        format!("the client device key in {} is corrupt", store.kind())
-    })?;
+    let raw = decode_secret(&value)
+        .ok_or_else(|| format!("the client device key in {} is corrupt", store.kind()))?;
     identity_from_secret(raw).map(Some)
 }
 
@@ -121,7 +119,10 @@ mod tests {
         assert_eq!(load_client_identity(&store).unwrap(), None);
         let created = ensure_client_identity(&store).unwrap();
         assert_eq!(created.public_key.len(), "x25519:".len() + 43);
-        assert_eq!(runtime_fingerprint(&created.public_key).as_deref(), Some(created.fingerprint.as_str()));
+        assert_eq!(
+            runtime_fingerprint(&created.public_key).as_deref(),
+            Some(created.fingerprint.as_str())
+        );
         assert_eq!(load_client_identity(&store).unwrap(), Some(created.clone()));
         assert_eq!(ensure_client_identity(&store).unwrap(), created);
     }

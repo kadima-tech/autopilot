@@ -239,21 +239,34 @@ mod tests {
     fn login_commands_quote_only_when_needed() {
         let declared = |command: Option<(&str, &str)>| crate::api::Harness {
             definition: Some(crate::harness::definition::HarnessDefinition {
-                local_login: command.map(|(command, home_env)| crate::harness::definition::LocalLogin {
-                    command: command.into(),
-                    home_env: home_env.into(),
+                local_login: command.map(|(command, home_env)| {
+                    crate::harness::definition::LocalLogin {
+                        command: command.into(),
+                        home_env: home_env.into(),
+                    }
                 }),
                 ..Default::default()
             }),
             ..Default::default()
         };
-        assert_eq!(login_command(&declared(Some(("codex login", "CODEX_HOME"))), None).as_deref(), Some("codex login"));
         assert_eq!(
-            login_command(&declared(Some(("grok login", "GROK_HOME"))), Some("/h/.grok")).as_deref(),
+            login_command(&declared(Some(("codex login", "CODEX_HOME"))), None).as_deref(),
+            Some("codex login")
+        );
+        assert_eq!(
+            login_command(
+                &declared(Some(("grok login", "GROK_HOME"))),
+                Some("/h/.grok")
+            )
+            .as_deref(),
             Some("GROK_HOME=/h/.grok grok login")
         );
         assert_eq!(login_command(&declared(None), None), None);
-        assert_eq!(login_command(&crate::api::Harness::default(), None), None, "an older API serves no definition");
+        assert_eq!(
+            login_command(&crate::api::Harness::default(), None),
+            None,
+            "an older API serves no definition"
+        );
         assert_eq!(shell_quote("it's"), r"'it'\''s'");
     }
 
@@ -287,7 +300,10 @@ mod tests {
         ]))
         .unwrap();
         assert!(runtimes[0].is_pending());
-        assert_eq!(runtime_fingerprint(&runtimes[0]), "rtfp-E805-33A1-553B-90EF-3A88");
+        assert_eq!(
+            runtime_fingerprint(&runtimes[0]),
+            "rtfp-E805-33A1-553B-90EF-3A88"
+        );
         assert_eq!(
             runtime_approval_detail(&runtimes[0]),
             "Waiting for approval in this app. It is connected but receives no leases."

@@ -3,7 +3,7 @@
 //! retrieval, selection and the write path; this module never invents a
 //! memory and never writes one directly.
 
-use crate::api::{encode, ApiError, ApiClient, ApiResult};
+use crate::api::{encode, ApiClient, ApiError, ApiResult};
 use crate::de;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -239,7 +239,10 @@ pub const MEMORY_FILTERS: [(&str, &str); 4] = [
 ];
 
 pub fn filter_value(index: usize) -> &'static str {
-    MEMORY_FILTERS.get(index).map(|(_, value)| *value).unwrap_or("active")
+    MEMORY_FILTERS
+        .get(index)
+        .map(|(_, value)| *value)
+        .unwrap_or("active")
 }
 
 /// A short result line; the score/reasons are the search contract, so show
@@ -270,7 +273,10 @@ pub fn index_label(index: &MemoryIndexState) -> String {
                 .unwrap_or_default()
         ),
         _ => match index.indexed_at.as_deref() {
-            Some(at) => format!("Keyword index ready · {}", at.chars().take(16).collect::<String>()),
+            Some(at) => format!(
+                "Keyword index ready · {}",
+                at.chars().take(16).collect::<String>()
+            ),
             None => "Keyword index ready".to_owned(),
         },
     }
@@ -325,7 +331,12 @@ fn query_value(value: &str) -> String {
 impl ApiClient {
     /// One page of the project's memory search/list. An empty query lists by
     /// importance/recency; a query uses the server's local keyword index.
-    pub fn memories(&self, project_id: &str, query: &str, status: &str) -> ApiResult<MemorySearchResponse> {
+    pub fn memories(
+        &self,
+        project_id: &str,
+        query: &str,
+        status: &str,
+    ) -> ApiResult<MemorySearchResponse> {
         let mut path = format!(
             "/api/projects/{}/memories?status={}",
             encode(project_id),
@@ -409,7 +420,10 @@ impl ApiClient {
         }
         let value = self.send_json(
             "POST",
-            &format!("/api/projects/{}/memories/rebuild-index", encode(project_id)),
+            &format!(
+                "/api/projects/{}/memories/rebuild-index",
+                encode(project_id)
+            ),
             json!({}),
         )?;
         serde_json::from_value::<Body>(value)
@@ -433,7 +447,10 @@ impl ApiClient {
 
     /// The immutable memory snapshot one workstream's latest worker started
     /// with. `None` means that run predates memory or nothing was selected.
-    pub fn workstream_memory_context(&self, workstream_id: &str) -> ApiResult<Option<WorkerMemoryContext>> {
+    pub fn workstream_memory_context(
+        &self,
+        workstream_id: &str,
+    ) -> ApiResult<Option<WorkerMemoryContext>> {
         #[derive(Deserialize, Default)]
         #[serde(default)]
         struct Body {
@@ -469,7 +486,10 @@ mod tests {
             ..Default::default()
         };
         assert!(memory.heading().starts_with("Retry transient"));
-        assert_eq!(memory.provenance(), "mem_1 · v2 · claude / sonnet · 2026-11-12");
+        assert_eq!(
+            memory.provenance(),
+            "mem_1 · v2 · claude / sonnet · 2026-11-12"
+        );
         memory.title = "Backoff".into();
         assert_eq!(memory.heading(), "Backoff");
     }
@@ -499,8 +519,14 @@ mod tests {
             error: Some("no table".into()),
             ..Default::default()
         };
-        assert_eq!(index_label(&unavailable), "Index unavailable: no table · retry");
-        assert_eq!(index_label(&MemoryIndexState::default()), "Keyword index ready");
+        assert_eq!(
+            index_label(&unavailable),
+            "Index unavailable: no table · retry"
+        );
+        assert_eq!(
+            index_label(&MemoryIndexState::default()),
+            "Keyword index ready"
+        );
     }
 
     #[test]
