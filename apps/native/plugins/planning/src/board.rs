@@ -15,7 +15,9 @@ use super::PlanningScreen;
 use autopilot_kit::screen::{self, ScreenEvent};
 use autopilot_shared::api::command_outcome;
 use autopilot_shared::design::ProjectTask;
-use autopilot_shared::planning::board::{board_view, BoardFilters, DropPosition};
+use autopilot_shared::planning::board::{
+    board_view, overlay_moves, BoardFilters, DropPosition, TaskMove,
+};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{tooltip, Banner, Button, EmptyNote, InputEvent, KeyedList, TextInput};
 use column::board_columns;
@@ -26,6 +28,15 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 const COLUMN_WIDTH: f32 = 250.;
+
+/// A move the board shows ahead of the server. `settled` is the count of
+/// reads started when the server accepted it; the next read to start after
+/// that already includes it, so it stops being replayed.
+struct PendingMove {
+    id: u64,
+    mv: TaskMove,
+    settled: Option<u64>,
+}
 
 /// The board's own state inside the Planning screen.
 pub struct BoardState {
@@ -43,6 +54,12 @@ pub struct BoardState {
     owner_name: Entity<TextInput>,
     owner_email: Entity<TextInput>,
     owner_id: Entity<TextInput>,
+    /// Moves shown but not yet in a read that started after they settled.
+    moves: Vec<PendingMove>,
+    reads_started: u64,
+    next_move: u64,
+    /// The last read, before pending moves were replayed over it.
+    server: Vec<ProjectTask>,
     dragging: Option<String>,
     drop_status: Option<&'static str>,
     drop_target: Option<(String, &'static str, DropPosition)>,
@@ -100,6 +117,10 @@ impl BoardState {
             owner_name,
             owner_email,
             owner_id,
+            moves: Vec::new(),
+            reads_started: 0,
+            next_move: 0,
+            server: Vec::new(),
             dragging: None,
             drop_status: None,
             drop_target: None,
@@ -118,6 +139,37 @@ impl BoardState {
 
     pub fn focus(&mut self, task: String) {
         self.focused = Some(task);
+    }
+
+    /// A read began; returns its sequence number.
+    pub(super) fn read_started(&mut self) -> u64 {
+        self.reads_started += 1;
+        self.reads_started
+    }
+
+    /// The tasks to show for a server read `seq`: moves the server has taken
+    /// into a read that started after they settled are dropped, the rest are
+    /// replayed over it, so parallel changes arrive without reverting ours.
+    pub(super) fn reconcile(&mut self, server: &[ProjectTask], seq: u64) -> Vec<ProjectTask> {
+        self.moves.retain(|m| m.settled.is_none_or(|at| at >= seq));
+        self.server = server.to_vec();
+        self.shown()
+    }
+
+    fn shown(&self) -> Vec<ProjectTask> {
+        let moves: Vec<TaskMove> = self.moves.iter().map(|m| m.mv.clone()).collect();
+        overlay_moves(&self.server, &moves)
+    }
+
+    pub(super) fn next_move_id(&mut self) -> u64 {
+        self.next_move += 1;
+        self.next_move
+    }
+
+    /// Forget a refused move and show the last read with the others replayed.
+    pub(super) fn refuse(&mut self, id: u64) -> Vec<ProjectTask> {
+        self.moves.retain(|m| m.id != id);
+        self.shown()
     }
 
     fn end_drag(&mut self) {

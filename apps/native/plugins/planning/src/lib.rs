@@ -19,13 +19,13 @@ pub use plugin::PlanningPlugin;
 
 pub use widgets::breakout_card;
 
-use autopilot_kit::screen::{self, ScreenEvent};
 use autopilot_chat::{ApiChatSource, ChatSource, ChatView, Transcript, WidgetRegistry};
+use autopilot_kit::screen::{self, ScreenEvent};
 use autopilot_kit::OtherTabs;
 use autopilot_plugin::ChatSlot;
-use autopilot_shared::layout::WorkspaceConfig;
 use autopilot_shared::api::{ApiClient, Workstream};
 use autopilot_shared::design::ProjectTask;
+use autopilot_shared::layout::WorkspaceConfig;
 use autopilot_shared::memory::{MemoryDetail, MemorySearchResponse, WorkerMemoryContext};
 use autopilot_shared::planning::{
     open_decisions, PlanningConversation, PlanningDetail, PlanningOverview, PlanningTab,
@@ -406,17 +406,18 @@ impl PlanningScreen {
         if !self.tasks_read.start() {
             return;
         }
+        let seq = self.board.read_started();
         screen::fetch(
             &self.client,
             cx,
             |client| client.project_tasks(),
-            |this, result, cx| {
+            move |this, result, cx| {
                 if this.tasks_read.finish() {
                     this.load_tasks(cx);
                 }
                 match result {
                     Ok(tasks) => {
-                        this.tasks.value = Some(tasks);
+                        this.tasks.value = Some(this.board.reconcile(&tasks, seq));
                         this.tasks.error = None;
                     }
                     Err(error) => this.tasks.error = Some(error.to_string()),
@@ -593,9 +594,10 @@ impl PlanningScreen {
                 el.child(div().px(px(20.)).pt(px(8.)).child(Banner::error(error)))
             })
             .children(body)
-            .when_some(chat.filter(|_| on_own_tab && self.tab.keeps_composer()), |el, chat| {
-                el.child(chat)
-            })
+            .when_some(
+                chat.filter(|_| on_own_tab && self.tab.keeps_composer()),
+                |el, chat| el.child(chat),
+            )
             .into_any_element()
     }
 }

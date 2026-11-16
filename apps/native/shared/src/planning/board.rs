@@ -621,6 +621,15 @@ pub fn apply_move(tasks: &[ProjectTask], mv: &TaskMove) -> Option<(Vec<ProjectTa
     Some((next, ordered))
 }
 
+/// The server's `tasks` with each not-yet-confirmed move replayed on top in
+/// order, so a read that lands while a move is in flight (or just settled)
+/// does not snap the card back. A move whose task is gone is skipped.
+pub fn overlay_moves(tasks: &[ProjectTask], moves: &[TaskMove]) -> Vec<ProjectTask> {
+    moves.iter().fold(tasks.to_vec(), |current, mv| {
+        apply_move(&current, mv).map_or(current, |(next, _)| next)
+    })
+}
+
 pub fn reorder_payload(mv: &TaskMove, ordered: &[String]) -> Value {
     json!({
         "taskId": mv.task_id,
@@ -948,6 +957,26 @@ mod tests {
             (right.status.as_str(), right.trigger),
             ("planned", MoveTrigger::Keyboard)
         );
+    }
+
+    #[test]
+    fn a_pending_move_is_replayed_over_a_fresh_read() {
+        let server = vec![
+            task("a", "backlog", 0.),
+            task("b", "planned", 0.),
+            task("c", "backlog", 1.),
+        ];
+        let mv = column_drop("a", "planned");
+        let shown = overlay_moves(&server, &[mv.clone(), column_drop("missing", "done")]);
+        assert_eq!(
+            shown.iter().find(|t| t.id == "a").unwrap().status,
+            "planned"
+        );
+        assert_eq!(
+            shown.iter().find(|t| t.id == "c").unwrap().status,
+            "backlog"
+        );
+        assert_eq!(overlay_moves(&server, &[]), server);
     }
 
     #[test]
