@@ -1,0 +1,23 @@
+{
+  "manifestVersion": 1,
+  "id": "autopilot.github",
+  "name": "GitHub",
+  "version": "1.0.0",
+  "description": "GitHub Issues as a tracker, GitHub as a forge for pull requests, and bug reports filed as GitHub issues.",
+  "source": {
+    "kind": "builtin"
+  },
+  "permissions": [],
+  "server": {
+    "entry": "server.ts",
+    "api": 1
+  },
+  "contributes": [
+    {
+      "id": "connection",
+      "kind": "panel",
+      "title": "GitHub Issues",
+      "slot": "autopilot.projects/integrations"
+    }
+  ]
+}

@@ -12,7 +12,7 @@ import { PlanningService } from "../planning";
 import type { RepoManager } from "../repo-manager";
 import { EventStore } from "../store";
 import { WorkstreamTurnSource } from "./sources/workstream";
-import { DEFAULT_HARNESS_FALLBACK_ORDER } from "./specs";
+import { defaultHarnessFallbackOrder } from "./specs";
 
 /**
  * Harness resolution matrix, exercised through each surface's real entry
@@ -137,7 +137,9 @@ test("workstream: auto-routing, project default and fallback", async () => {
   });
   assert.equal((await route([caps(["opencode", "codex"])], {})).adapter, "codex");
   assert.equal((await route([caps(["opencode", "mystery"])], {})).adapter, "opencode");
-  assert.equal((await route([caps(["mystery"])], {})).adapter, "mystery");
+  assert.equal((await route([caps(["dsh"])], {})).adapter, "dsh");
+  // An adapter no plugin in effect defines is not offered, whatever a worker reports.
+  assert.equal((await route([caps(["mystery"])], {})).adapter, "scripted");
   assert.equal((await route([caps(["claude", "opencode"])], {}, undefined, undefined, ["opencode"])).adapter, "opencode");
   assert.deepEqual(await route([caps(["claude", "codex"])], {}), {
     adapter: "claude",
@@ -209,8 +211,8 @@ test("workstream: per-task override", async () => {
     { error: `"grok" is installed but unusable: token expired` },
   );
   assert.deepEqual(
-    await route([caps(["claude"], { harnesses: [{ id: "cursor", status: "ready" }] })], {}, "cursor"),
-    { error: `"cursor" is detected on a runtime, but no adapter drives it yet (available: claude)` },
+    await route([caps(["claude"], { harnesses: [{ id: "cursor-agent", status: "ready" }] })], {}, "cursor-agent"),
+    { error: `"cursor-agent" is detected on a runtime, but no adapter drives it yet (available: claude)` },
   );
 });
 
@@ -499,7 +501,7 @@ test("planning: fallback order, defaults and the PM setting", async (t) => {
   assert.equal((await (await planningFixture(t, {}, [caps(["opencode", "codex"])])).send()).adapter, "codex");
   assert.equal((await (await planningFixture(t, {}, [caps(["opencode", "grok"])])).send()).adapter, "opencode");
   assert.equal((await (await planningFixture(t, {}, [caps(["mystery", "grok"])])).send()).adapter, "grok");
-  assert.equal((await (await planningFixture(t, {}, [caps(["mystery"])])).send()).adapter, "mystery");
+  assert.equal((await (await planningFixture(t, {}, [caps(["dsh"])])).send()).adapter, "dsh");
   assert.equal(
     (await (await planningFixture(t, { allowedHarnesses: ["opencode"] }, [caps(["codex", "opencode"])])).send()).adapter,
     "opencode",
@@ -764,8 +766,8 @@ test("every surface follows the one global fallback order from app settings", as
 test("the global fallback order is saved through app settings", async (t) => {
   const db = await openMemoryDb();
   t.after(() => db.close());
-  assert.deepEqual(await loadHarnessFallbackOrder(db), [...DEFAULT_HARNESS_FALLBACK_ORDER]);
-  assert.deepEqual(DEFAULT_HARNESS_FALLBACK_ORDER.slice(0, 3), ["claude", "codex", "opencode"]);
+  assert.deepEqual(await loadHarnessFallbackOrder(db), defaultHarnessFallbackOrder());
+  assert.deepEqual(defaultHarnessFallbackOrder().slice(0, 3), ["claude", "codex", "opencode"]);
   const saved = await commandsFor(db).execute({
     type: "app.settings.update",
     payload: { harnessFallbackOrder: ["codex", " claude ", "codex"] },
@@ -773,7 +775,7 @@ test("the global fallback order is saved through app settings", async (t) => {
   assert.equal(saved.ok, true, saved.error);
   assert.deepEqual(await loadHarnessFallbackOrder(db), ["codex", "claude"]);
   assert.equal((await saveAppSettings(db, { harnessFallbackOrder: [] })).ok, true);
-  assert.deepEqual(await loadHarnessFallbackOrder(db), [...DEFAULT_HARNESS_FALLBACK_ORDER]);
+  assert.deepEqual(await loadHarnessFallbackOrder(db), defaultHarnessFallbackOrder());
   assert.equal(
     (await saveAppSettings(db, { harnessFallbackOrder: "codex" as unknown as string[] })).error,
     "harnessFallbackOrder must be a list of harness ids",

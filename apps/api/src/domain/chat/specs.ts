@@ -156,9 +156,12 @@ const designMessages: HarnessMessages = {
 
 /**
  * One order for every chat surface, overridable in app settings
- * (`harnessFallbackOrder`): Claude, Codex, OpenCode, then the rest of the catalog.
+ * (`harnessFallbackOrder`): the ranked harnesses, then the rest of the catalog.
+ * Read when it is needed, because the harnesses in effect can change.
  */
-export const DEFAULT_HARNESS_FALLBACK_ORDER: readonly string[] = harnessFallbackOrder();
+export function defaultHarnessFallbackOrder(): string[] {
+  return harnessFallbackOrder();
+}
 
 export function withFallbackOrder(spec: HarnessPolicySpec, order: readonly string[]): HarnessPolicySpec {
   return { ...spec, fallbackOrder: [...order] };
@@ -167,7 +170,9 @@ export function withFallbackOrder(spec: HarnessPolicySpec, order: readonly strin
 export const HARNESS_SPECS: Record<HarnessSurface, HarnessPolicySpec> = {
   workstream: {
     surface: "workstream",
-    fallbackOrder: [...DEFAULT_HARNESS_FALLBACK_ORDER],
+    get fallbackOrder() {
+      return defaultHarnessFallbackOrder();
+    },
     allowOpenShell: true,
     allowPerTurnOverride: true,
     inheritFromPreviousTurn: true,
@@ -178,7 +183,9 @@ export const HARNESS_SPECS: Record<HarnessSurface, HarnessPolicySpec> = {
   },
   planning: {
     surface: "planning",
-    fallbackOrder: [...DEFAULT_HARNESS_FALLBACK_ORDER],
+    get fallbackOrder() {
+      return defaultHarnessFallbackOrder();
+    },
     allowOpenShell: false,
     allowPerTurnOverride: true,
     inheritFromPreviousTurn: false,
@@ -189,7 +196,9 @@ export const HARNESS_SPECS: Record<HarnessSurface, HarnessPolicySpec> = {
   },
   design: {
     surface: "design",
-    fallbackOrder: [...DEFAULT_HARNESS_FALLBACK_ORDER],
+    get fallbackOrder() {
+      return defaultHarnessFallbackOrder();
+    },
     allowOpenShell: false,
     allowPerTurnOverride: true,
     qualify: "design-mode",

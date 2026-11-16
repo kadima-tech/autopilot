@@ -1,79 +1,24 @@
 import type { ProjectTaskStatus } from "@autopilot/contracts";
 import type { Db } from "../db";
-import { parseJson } from "./project-integrations";
+import { trackerDriver, type DeliveryTicket } from "./trackers";
+
+export type { DeliveryTicket };
 
 type Row = Record<string, any>;
 
 /**
- * The ticket a change request delivers against.
- *
- * `reference` is what the title/body shows (for GitHub a same-repository issue
- * stays `#42`, a cross-repository one is fully qualified). `key` is what the
- * provider's native closing phrase accepts (`#42` or `ENG-123`).
- */
-export interface DeliveryTicket {
-  provider: "github" | "linear";
-  reference: string;
-  key: string;
-  url: string | null;
-  /** `owner/repo` for GitHub, null for Linear. */
-  repository: string | null;
-}
-
-function text(value: unknown): string {
-  return typeof value === "string" ? value.trim() : "";
-}
-
-/**
  * Read the ticket identity that a planning task already carries.
  *
- * This deliberately uses the same fields the sync drivers write
- * (`external_source`, `external_identifier`, `external_number`,
- * `external_metadata`), so the PR template and the issue sync cannot disagree
+ * The tracker the task came from reads it, from the same fields its sync
+ * writes, so the pull-request template and the issue sync cannot disagree
  * about which ticket a branch belongs to.
  */
-export function ticketForProjectTask(
-  task: Row,
-  repositorySlug: string | null,
-): DeliveryTicket | null {
-  const source = text(task?.external_source);
-  const url = text(task?.external_url) || null;
-  if (source === "github") {
-    const metadata = parseJson(task?.external_metadata) as Record<string, any>;
-    const repositoryMeta =
-      metadata.repository && typeof metadata.repository === "object"
-        ? (metadata.repository as Record<string, any>)
-        : {};
-    const identifier = text(task?.external_identifier);
-    const match = /^([^/]+)\/([^#]+)#(\d+)$/.exec(identifier);
-    const owner = text(repositoryMeta.owner) || text(metadata.owner) || match?.[1] || "";
-    const repo = text(repositoryMeta.repo) || text(metadata.repo) || match?.[2] || "";
-    const number = Number(task?.external_number ?? metadata.number ?? match?.[3] ?? 0);
-    if (!owner || !repo || !Number.isFinite(number) || number <= 0) return null;
-    const repository = `${owner}/${repo}`;
-    const sameRepository =
-      text(repositorySlug).toLowerCase() === repository.toLowerCase();
-    const reference = sameRepository ? `#${number}` : `${repository}#${number}`;
-    return { provider: "github", reference, key: `#${number}`, url, repository };
-  }
-
-  if (source === "linear") {
-    const identifier = text(task?.external_identifier);
-    if (!identifier) return null;
-    return {
-      provider: "linear",
-      reference: identifier,
-      key: identifier,
-      url,
-      repository: null,
-    };
-  }
-
-  return null;
+export function ticketForProjectTask(task: Row, repositorySlug: string | null): DeliveryTicket | null {
+  return trackerDriver(task?.external_source)?.ticket?.(task, repositorySlug) ?? null;
 }
 
 /**
- * The provider's own closing keyword.
+ * The tracker's own closing keyword.
  *
  * A merge closes a completed ticket (`Closes #N`, `Fixes KEY`). Partial work
  * must not claim completion, so it uses the non-closing form (`Part of #N`,
@@ -81,10 +26,7 @@ export function ticketForProjectTask(
  * provider-confirmed merge.
  */
 export function deliveryClosingPhrase(ticket: DeliveryTicket, partial: boolean): string {
-  if (ticket.provider === "github") {
-    return partial ? `Part of ${ticket.reference}` : `Closes ${ticket.reference}`;
-  }
-  return partial ? `Refs ${ticket.reference}` : `Fixes ${ticket.reference}`;
+  return partial ? ticket.partOf : ticket.closes;
 }
 
 const CLOSING_LINE =

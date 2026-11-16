@@ -75,7 +75,7 @@ test("a non-visual change expects nothing and says so", () => {
 });
 
 test("a screenshot the agent attached counts as visual even when the paths look backend-only", () => {
-  const evidence = visualEvidenceFor({ changedPaths: ["apps/native/engineering/src/planning/board/card.rs"], images: 1 });
+  const evidence = visualEvidenceFor({ changedPaths: ["apps/native/plugins/planning/src/board/card.rs"], images: 1 });
   assert.equal(evidence.status, "attached");
   assert.deepEqual(evidence.visualPaths, []);
 });

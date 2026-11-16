@@ -1,0 +1,14 @@
+{
+  "name": "@autopilot/plugin-harness-claude",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsx --import ../../workers/runtime-agent/src/test-setup.ts --test *.test.ts"
+  },
+  "dependencies": {
+    "@autopilot/contracts": "workspace:*",
+    "@autopilot/plugin-api": "workspace:*"
+  }
+}

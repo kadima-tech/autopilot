@@ -8,7 +8,7 @@
  */
 
 import type { BrokerMintedToken, LeaseBrokerCapability } from "@autopilot/contracts";
-import { CODEX_REFRESH_BUDGET_MS, GROK_HELPER_BUDGET_MS, isSubscriptionHarness } from "@autopilot/contracts";
+import { BROKER_REFRESH_BUDGET_MS, isSubscriptionHarness } from "@autopilot/contracts";
 
 export interface BrokerMintOptions {
   controlBase: string | null | undefined;
@@ -50,7 +50,7 @@ export async function mintAccessToken(options: BrokerMintOptions): Promise<Broke
     return { ok: false, code: "broker_unavailable", error: "the worker has no control-plane URL for the credential broker" };
   }
   const fetchImpl = options.fetchImpl ?? fetch;
-  const timeoutMs = options.timeoutMs ?? CODEX_REFRESH_BUDGET_MS;
+  const timeoutMs = options.timeoutMs ?? BROKER_REFRESH_BUDGET_MS;
   let response: Response;
   try {
     response = await fetchImpl(url, {
@@ -103,6 +103,3 @@ export async function mintAccessToken(options: BrokerMintOptions): Promise<Broke
     },
   };
 }
-
-/** The Grok helper's tighter budget, exported so the script and tests agree. */
-export const GROK_BROKER_BUDGET_MS = GROK_HELPER_BUDGET_MS;

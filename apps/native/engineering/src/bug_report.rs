@@ -5,7 +5,7 @@
 //! `POST /api/bug-reports`. Wording, context and the request are
 //! `autopilot_shared::bug_report`.
 
-use crate::screen;
+use autopilot_kit::screen;
 use autopilot_shared::api::ApiClient;
 use autopilot_shared::bug_report::{self as rules, Context as Report, Filed};
 use autopilot_ui::theme::{color, text, theme, MONO_FONT};

@@ -6,7 +6,7 @@ import {
   type RecoveryWrap,
   type SealedBoxEnvelope,
   CREDENTIAL_AAD,
-  HARNESS_CREDENTIAL_SPECS,
+  harnessCredentialSpecs,
   REFRESH_TOKEN_REFUSAL,
   VaultRecipientSchema,
   createRecoveryKey,
@@ -49,11 +49,11 @@ const bytes = (start: number, length: number): Uint8Array =>
 const b64 = (value: Uint8Array): string => Buffer.from(value).toString("base64url");
 
 test("every harness that accepts a headless credential has exactly one spec", () => {
-  const harnesses = HARNESS_CREDENTIAL_SPECS.map((spec) => spec.harnessId);
+  const harnesses = harnessCredentialSpecs().map((spec) => spec.harnessId);
   // Declared by each harness module; listed in catalog order.
   assert.deepEqual([...harnesses].sort(), ["claude", "codex", "dsh", "grok", "opencode"]);
   assert.equal(new Set(harnesses).size, harnesses.length);
-  for (const spec of HARNESS_CREDENTIAL_SPECS) {
+  for (const spec of harnessCredentialSpecs()) {
     assert.equal(credentialSpecForHarness(spec.harnessId)?.envVar, spec.envVar);
     assert.equal(credentialSpecForKind(spec.kind)?.harnessId, spec.harnessId);
     assert.equal(isHarnessCredentialKind(spec.kind), true);

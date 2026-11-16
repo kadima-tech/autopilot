@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { github } from "./providers/github";
+import { forgeGitEnv } from "./providers";
 
 const run = promisify(execFile);
 
@@ -110,7 +110,7 @@ export class RepoManager {
       if (!present) {
         if (!remoteUrl) throw new Error("No remote URL or local source path to clone from");
         await mkdir(path.dirname(target), { recursive: true });
-        await git(["clone", "--bare", remoteUrl, target], undefined, await github.gitEnv(remoteUrl));
+        await git(["clone", "--bare", remoteUrl, target], undefined, await forgeGitEnv(remoteUrl));
       }
       await this.ensureMirrorConfig(target);
       return target;
@@ -196,7 +196,7 @@ export class RepoManager {
   async fetchBase(repoPath: string, remoteUrl: string, baseBranch: string): Promise<{ sha: string; ref: string }> {
     const ref = `refs/remotes/origin/${baseBranch}`;
     return this.withLock(repoPath, async () => {
-      await git(["-C", repoPath, "fetch", "--no-tags", remoteUrl, `+refs/heads/${baseBranch}:${ref}`], undefined, await github.gitEnv(remoteUrl));
+      await git(["-C", repoPath, "fetch", "--no-tags", remoteUrl, `+refs/heads/${baseBranch}:${ref}`], undefined, await forgeGitEnv(remoteUrl));
       return { sha: await git(["-C", repoPath, "rev-parse", `${ref}^{commit}`]), ref };
     });
   }
@@ -217,7 +217,7 @@ export class RepoManager {
         "--no-tags",
         from,
         `+refs/heads/${branch}:refs/heads/${branch}`,
-      ], undefined, await github.gitEnv(from));
+      ], undefined, await forgeGitEnv(from));
     });
   }
 

@@ -4,7 +4,8 @@
 
 use autopilot_shared::api::{Project, Workstream};
 use autopilot_shared::present::palette::{
-    filter_palette, palette_items, step_active, PaletteItem, PaletteTarget, NO_MATCHES,
+    filter_palette, palette_items, step_active, PaletteCommand, PaletteItem, PaletteTarget,
+    NO_MATCHES,
     PALETTE_PLACEHOLDER,
 };
 use autopilot_ui::text_input::{Down, Up};
@@ -39,6 +40,7 @@ impl EventEmitter<PaletteEvent> for CommandPalette {}
 
 impl CommandPalette {
     pub fn new(
+        commands: &[PaletteCommand],
         projects: &[Project],
         workstreams: &[Workstream],
         window: &mut Window,
@@ -60,7 +62,7 @@ impl CommandPalette {
             }
         });
         Self {
-            items: palette_items(projects, workstreams),
+            items: palette_items(commands, projects, workstreams),
             query,
             last_query: String::new(),
             active: 0,
@@ -92,7 +94,7 @@ impl Render for CommandPalette {
             .into_iter()
             .map(|item| PaletteRow {
                 label: item.label.clone().into(),
-                kind: item.kind.into(),
+                kind: item.kind.clone().into(),
             })
             .collect();
         let (hover, choose, dismiss) = (

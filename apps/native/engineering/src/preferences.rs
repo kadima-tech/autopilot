@@ -2,18 +2,17 @@
 //!
 //! Opened from the app menu (Settings…, ⌘,) or File → Preferences…, the way
 //! desktop applications do it. One window is reused: opening it again brings
-//! the existing one forward. It hosts the same `SettingsScreen` entity the
-//! main window keeps up to date, so both always show the same state.
+//! the existing one forward. It hosts the view the layout places in
+//! Preferences, which the main window keeps up to date.
 
-use crate::settings::SettingsScreen;
 use autopilot_ui::theme::{color, theme};
 use gpui::{
-    div, point, prelude::*, px, size, App, Bounds, Context, Entity, Render, TitlebarOptions, Window,
+    div, point, prelude::*, px, size, AnyView, App, Bounds, Context, Render, TitlebarOptions, Window,
     WindowBounds, WindowHandle, WindowOptions,
 };
 
 pub struct PreferencesWindow {
-    screen: Entity<SettingsScreen>,
+    screen: AnyView,
 }
 
 impl Render for PreferencesWindow {
@@ -34,7 +33,7 @@ impl Render for PreferencesWindow {
 /// Bring the open Preferences window forward, or open one on `screen`.
 pub fn open(
     existing: Option<WindowHandle<PreferencesWindow>>,
-    screen: Entity<SettingsScreen>,
+    screen: AnyView,
     cx: &mut App,
 ) -> Option<WindowHandle<PreferencesWindow>> {
     if let Some(handle) = existing {
@@ -57,5 +56,6 @@ pub fn open(
         },
         |_, cx| cx.new(|_| PreferencesWindow { screen }),
     )
+    .inspect_err(|error| eprintln!("[native] could not open Preferences: {error}"))
     .ok()
 }

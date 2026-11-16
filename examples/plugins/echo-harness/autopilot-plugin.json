@@ -1,0 +1,11 @@
+{
+  "manifestVersion": 1,
+  "id": "example.echo-harness",
+  "name": "Echo harness",
+  "version": "0.1.0",
+  "description": "An example harness: it writes the task into a note and commits it, without calling a model.",
+  "source": { "kind": "path", "path": "." },
+  "permissions": ["worker:execute"],
+  "server": { "entry": "server.mjs", "api": 1 },
+  "worker": { "entry": "worker.mjs", "api": 1 }
+}

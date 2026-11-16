@@ -87,6 +87,8 @@ export interface HarnessBrokerProvider {
   tokenEndpoint: string;
   clientId: string;
   scope: string | null;
+  /** Where a refreshed id token says which account and plan it is for: a claim holding an object with these keys. */
+  identity?: { claim: string; accountId: string; planType: string };
 }
 
 /**
@@ -126,6 +128,8 @@ export interface HarnessDesignCapability {
 }
 
 export interface HarnessDefinition extends HarnessSpec {
+  /** Where it sits in the catalog; lower comes first, and one without it comes after those with. */
+  catalogOrder?: number;
   /** Other names for this harness in imported data (Conductor's `agent_type`). */
   aliases?: string[];
   /** Short vendor-facing name for labels ("Codex" where `name` is "Codex CLI"). */

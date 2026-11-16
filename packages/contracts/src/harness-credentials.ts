@@ -59,45 +59,41 @@ export interface HarnessCredentialSpec {
   maxLength: number;
 }
 
-/** The vault credentials each harness declares, one per harness, in catalog order. */
-export const HARNESS_CREDENTIAL_SPECS: readonly HarnessCredentialSpec[] = HARNESS_DEFINITIONS.flatMap((definition) => {
-  const method = (definition.credentials ?? []).find((entry) => entry.storage === "vault" && entry.kind && entry.envVar);
-  if (!method) return [];
-  return [
-    {
-      harnessId: definition.id,
-      kind: method.kind as string,
-      label: method.fieldLabel ?? method.label,
-      envVar: method.envVar as string,
-      placeholder: method.placeholder ?? "",
-      help: method.help ?? method.description,
-      maxLength: method.maxLength ?? 4096,
-    },
-  ];
-});
-
-const BY_HARNESS = new Map(HARNESS_CREDENTIAL_SPECS.map((spec) => [spec.harnessId, spec]));
-const BY_KIND = new Map(HARNESS_CREDENTIAL_SPECS.map((spec) => [spec.kind, spec]));
+/** The vault credentials each harness in effect declares, one per harness, in catalog order. */
+export function harnessCredentialSpecs(): HarnessCredentialSpec[] {
+  return HARNESS_DEFINITIONS.flatMap((definition) => {
+    const method = (definition.credentials ?? []).find((entry) => entry.storage === "vault" && entry.kind && entry.envVar);
+    if (!method) return [];
+    return [
+      {
+        harnessId: definition.id,
+        kind: method.kind as string,
+        label: method.fieldLabel ?? method.label,
+        envVar: method.envVar as string,
+        placeholder: method.placeholder ?? "",
+        help: method.help ?? method.description,
+        maxLength: method.maxLength ?? 4096,
+      },
+    ];
+  });
+}
 
 export function credentialSpecForHarness(harnessId: unknown): HarnessCredentialSpec | null {
-  return typeof harnessId === "string" ? (BY_HARNESS.get(harnessId) ?? null) : null;
+  return harnessCredentialSpecs().find((spec) => spec.harnessId === harnessId) ?? null;
 }
 
 export function credentialSpecForKind(kind: unknown): HarnessCredentialSpec | null {
-  return typeof kind === "string" ? (BY_KIND.get(kind as HarnessCredentialKind) ?? null) : null;
+  return harnessCredentialSpecs().find((spec) => spec.kind === kind) ?? null;
 }
 
 export function isHarnessCredentialKind(value: unknown): value is HarnessCredentialKind {
   return credentialSpecForKind(value) !== null;
 }
 
-export const HarnessCredentialKindSchema = z.enum([
-  "claude_code_oauth_token",
-  "openai_api_key",
-  "opencode_api_key",
-  "xai_api_key",
-  "deepseek_api_key",
-]);
+/** A credential kind some harness in effect declares. Checked when a value is parsed, not when this module loads. */
+export const HarnessCredentialKindSchema = z
+  .string()
+  .refine(isHarnessCredentialKind, "No harness in effect stores a credential of this kind");
 
 /* ------------------------------------------------------------------ */
 /* Refresh-token refusal                                               */

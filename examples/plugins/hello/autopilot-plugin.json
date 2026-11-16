@@ -1,0 +1,30 @@
+{
+  "manifestVersion": 1,
+  "id": "example.hello",
+  "name": "Hello",
+  "version": "0.1.0",
+  "description": "An example plugin: two tools that keep notes in the plugin's own storage, a line added to the engineering agent's instructions, and a view for the native app.",
+  "source": {
+    "kind": "path",
+    "path": "."
+  },
+  "permissions": [
+    "agents:extend"
+  ],
+  "server": {
+    "entry": "server.mjs",
+    "api": 1
+  },
+  "client": {
+    "crate": "autopilot-example-hello",
+    "path": "client",
+    "sdk": 1
+  },
+  "contributes": [
+    {
+      "id": "view",
+      "kind": "view",
+      "title": "Hello"
+    }
+  ]
+}

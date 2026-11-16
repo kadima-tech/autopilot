@@ -86,6 +86,9 @@ insert into worktrees (id, workstream_id, run_id, path, branch, base_ref) values
   ('wt_1', 'ws_1', 'run_1', '${FROM}/worktrees/ws_1/home', 'agent/build-it', 'origin/main');
 insert into command_log (idempotency_key, command, response) values ('cmd_1', 'workstream.create', '{"ok": true}');
 insert into app_settings (key, value) values ('theme', '"dark"');
+insert into plugins (id, manifest, enabled, builtin) values ('acme.kanban', '{"id": "acme.kanban"}', true, false);
+insert into workspace_layouts (id, layout, revision) values ('default', null, 2);
+insert into plugin_storage (plugin_id, collection, key, value) values ('acme.kanban', 'cards', 'one', '{"n": 1}');
 insert into tool_approval_rules (project_id, rule, created_by) values ('proj_1', 'npm test', 'local-user');
 insert into mcp_clients (id, name, token_hash, token_prefix) values ('mcp_1', 'cli', 'hash', 'ap_');
 insert into mcp_grants (id, client_id, project_id) values ('grant_1', 'mcp_1', 'proj_1');

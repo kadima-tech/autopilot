@@ -1,0 +1,21 @@
+{
+  "manifestVersion": 1,
+  "id": "autopilot.harness-dsh",
+  "name": "DeepSeek Harness",
+  "version": "1.0.0",
+  "description": "Runs the DeepSeek harness.",
+  "source": {
+    "kind": "builtin"
+  },
+  "permissions": [
+    "worker:execute"
+  ],
+  "server": {
+    "entry": "server.ts",
+    "api": 1
+  },
+  "worker": {
+    "entry": "worker.ts",
+    "api": 1
+  }
+}

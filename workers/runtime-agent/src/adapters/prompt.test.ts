@@ -225,3 +225,50 @@ test("the supervisor prompt has no engineering rules or project tools", () => {
   assert.match(prompt,/Do not run commands/);
   assert.doesNotMatch(prompt,/# Pull request skill/);
 });
+
+test("a run is told about the plugin tools it was granted, and nothing changes without any", () => {
+  const chat = leaseChat("workstream", { tools: null });
+  const without = composeRunPrompt(chat, { task });
+  const granted = composeRunPrompt(
+    {
+      ...chat,
+      toolGrants: [
+        { id: "pr.open", url: "http://control.test/open-change" },
+        { id: "example.hello.remember", url: "http://control.test/call", usage: "Keep a fact a later run will need." },
+      ],
+    },
+    { task },
+  );
+  const line = "- example.hello.remember: Keep a fact a later run will need.";
+  assert.ok(granted.task.includes("autopilot tool <key>"));
+  assert.ok(granted.task.includes(line));
+  assert.ok(granted.combined.includes(line));
+  assert.ok(!granted.task.includes("- pr.open:"), "built-in tools keep their own prompt parts");
+  assert.ok(!without.task.includes("Additional tools"));
+  assert.ok(!without.combined.includes("Additional tools"));
+
+  const pm = composeRunPrompt(
+    { ...leaseChat("planning"), toolGrants: [{ id: "example.hello.recall", url: "http://control.test/call", usage: "Read the notes." }] },
+    { task },
+  );
+  assert.ok(pm.task.includes("- example.hello.recall: Read the notes."));
+  assert.equal(pm.system, PLANNING_RULES);
+});
+
+test("a plugin's instructions for the agent are in its prompt, before the plugin tools", () => {
+  const task = { title: "Add a flag", objective: "Add the flag.", risk: "low" };
+  const added = "This project keeps notes between runs.";
+  const chat = leaseChat("workstream", {
+    toolGrants: [{ id: "example.hello.recall", url: "http://control.test/call", usage: "Read the notes." }],
+    instructions: [added],
+  });
+  assert.deepEqual(chat.instructions, [added]);
+  const prompt = composeRunPrompt(chat, { task });
+  for (const text of [prompt.task, prompt.combined]) {
+    assert.ok(text.includes(added));
+    assert.ok(text.indexOf(added) < text.indexOf("- example.hello.recall"));
+  }
+  const plain = leaseChat("workstream", { toolGrants: [], instructions: [] });
+  assert.equal("instructions" in plain, false);
+  assert.ok(!composeRunPrompt(plain, { task }).combined.includes(added));
+});

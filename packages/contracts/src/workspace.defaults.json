@@ -1,0 +1,418 @@
+{
+  "plugins": [
+    {
+      "id": "autopilot.engineering",
+      "name": "Engineering",
+      "version": "1.0.0",
+      "description": "Workstreams, their activity, changes and memory.",
+      "source": {
+        "kind": "builtin"
+      },
+      "permissions": [],
+      "contributes": [
+        {
+          "id": "view",
+          "kind": "view",
+          "title": "Engineering",
+          "handles": [
+            "workstream.open"
+          ]
+        },
+        {
+          "id": "activity",
+          "kind": "tab",
+          "title": "Activity",
+          "slot": "autopilot.engineering/detail"
+        },
+        {
+          "id": "changes",
+          "kind": "tab",
+          "title": "Changes",
+          "slot": "autopilot.engineering/detail"
+        },
+        {
+          "id": "memory",
+          "kind": "tab",
+          "title": "Memory",
+          "slot": "autopilot.engineering/detail"
+        },
+        {
+          "id": "all-work",
+          "kind": "command",
+          "title": "All Work",
+          "group": "Project",
+          "slot": "autopilot/palette"
+        }
+      ]
+    },
+    {
+      "id": "autopilot.design",
+      "name": "Design",
+      "version": "1.0.0",
+      "description": "Design tasks, previews and reviews.",
+      "source": {
+        "kind": "builtin"
+      },
+      "permissions": [],
+      "contributes": [
+        {
+          "id": "view",
+          "kind": "view",
+          "title": "Design",
+          "handles": [
+            "design.task.open"
+          ]
+        },
+        {
+          "id": "conversation",
+          "kind": "tab",
+          "title": "Conversation",
+          "slot": "autopilot.design/tabs"
+        },
+        {
+          "id": "history",
+          "kind": "tab",
+          "title": "History",
+          "slot": "autopilot.design/tabs"
+        },
+        {
+          "id": "options",
+          "kind": "tab",
+          "title": "Options",
+          "slot": "autopilot.design/tabs"
+        },
+        {
+          "id": "brief",
+          "kind": "tab",
+          "title": "Brief",
+          "slot": "autopilot.design/tabs"
+        },
+        {
+          "id": "current",
+          "kind": "tab",
+          "title": "Current state",
+          "slot": "autopilot.design/tabs"
+        },
+        {
+          "id": "spec",
+          "kind": "tab",
+          "title": "Spec",
+          "slot": "autopilot.design/tabs"
+        }
+      ]
+    },
+    {
+      "id": "autopilot.planning",
+      "name": "Planning",
+      "version": "1.0.0",
+      "description": "The PM, the board, notes and the Head of Product.",
+      "source": {
+        "kind": "builtin"
+      },
+      "permissions": [],
+      "contributes": [
+        {
+          "id": "view",
+          "kind": "view",
+          "title": "Planning",
+          "handles": [
+            "task.open",
+            "notes.open",
+            "pm.open",
+            "board.open",
+            "supervisor.open"
+          ]
+        },
+        {
+          "id": "conversation",
+          "kind": "tab",
+          "title": "Conversation",
+          "slot": "autopilot.planning/tabs"
+        },
+        {
+          "id": "breakouts",
+          "kind": "tab",
+          "title": "Breakouts",
+          "slot": "autopilot.planning/tabs"
+        },
+        {
+          "id": "board",
+          "kind": "tab",
+          "title": "Board",
+          "slot": "autopilot.planning/tabs"
+        },
+        {
+          "id": "notes",
+          "kind": "tab",
+          "title": "Notes",
+          "slot": "autopilot.planning/tabs"
+        },
+        {
+          "id": "memory",
+          "kind": "tab",
+          "title": "Memory",
+          "slot": "autopilot.planning/tabs"
+        }
+      ]
+    },
+    {
+      "id": "autopilot.projects",
+      "name": "Projects",
+      "version": "1.0.0",
+      "description": "The project portfolio and each project's setup.",
+      "source": {
+        "kind": "builtin"
+      },
+      "permissions": [],
+      "contributes": [
+        {
+          "id": "view",
+          "kind": "view",
+          "title": "Projects",
+          "handles": [
+            "project.open",
+            "project.close",
+            "project.settings.open",
+            "project.import"
+          ]
+        },
+        {
+          "id": "overview",
+          "kind": "tab",
+          "title": "Overview",
+          "slot": "autopilot.projects/detail"
+        },
+        {
+          "id": "environments",
+          "kind": "tab",
+          "title": "Environments",
+          "slot": "autopilot.projects/detail"
+        },
+        {
+          "id": "design",
+          "kind": "tab",
+          "title": "Design",
+          "slot": "autopilot.projects/detail"
+        },
+        {
+          "id": "routing",
+          "kind": "tab",
+          "title": "Routing",
+          "slot": "autopilot.projects/detail"
+        },
+        {
+          "id": "repositories",
+          "kind": "tab",
+          "title": "Repositories",
+          "slot": "autopilot.projects/detail"
+        },
+        {
+          "id": "harnesses",
+          "kind": "tab",
+          "title": "Harnesses",
+          "slot": "autopilot.projects/detail"
+        },
+        {
+          "id": "integrations",
+          "kind": "tab",
+          "title": "Integrations",
+          "slot": "autopilot.projects/detail"
+        },
+        {
+          "id": "agents",
+          "kind": "tab",
+          "title": "Agents",
+          "slot": "autopilot.projects/detail"
+        },
+        {
+          "id": "rules",
+          "kind": "tab",
+          "title": "Rules",
+          "slot": "autopilot.projects/detail"
+        },
+        {
+          "id": "skills",
+          "kind": "tab",
+          "title": "Skills",
+          "slot": "autopilot.projects/detail"
+        },
+        {
+          "id": "portfolio",
+          "kind": "command",
+          "title": "Projects overview",
+          "group": "View",
+          "slot": "autopilot/palette"
+        }
+      ]
+    },
+    {
+      "id": "autopilot.settings",
+      "name": "Settings",
+      "version": "1.0.0",
+      "description": "Accounts, computers, harness defaults and security.",
+      "source": {
+        "kind": "builtin"
+      },
+      "permissions": [],
+      "contributes": [
+        {
+          "id": "view",
+          "kind": "view",
+          "title": "Settings",
+          "handles": []
+        },
+        {
+          "id": "accounts",
+          "kind": "tab",
+          "title": "Accounts",
+          "slot": "autopilot.settings/sections"
+        },
+        {
+          "id": "computers",
+          "kind": "tab",
+          "title": "Computers",
+          "slot": "autopilot.settings/sections"
+        },
+        {
+          "id": "harness-defaults",
+          "kind": "tab",
+          "title": "Harness defaults",
+          "slot": "autopilot.settings/sections"
+        },
+        {
+          "id": "security",
+          "kind": "tab",
+          "title": "Security",
+          "slot": "autopilot.settings/sections"
+        },
+        {
+          "id": "activity",
+          "kind": "tab",
+          "title": "Activity",
+          "slot": "autopilot.settings/sections"
+        }
+      ]
+    },
+    {
+      "id": "autopilot.workspace",
+      "name": "Workspace",
+      "version": "1.0.0",
+      "description": "The Layout and Plugins settings: how the app is put together.",
+      "source": {
+        "kind": "builtin"
+      },
+      "permissions": [],
+      "requires": [
+        "autopilot.settings"
+      ],
+      "contributes": [
+        {
+          "id": "layout",
+          "kind": "tab",
+          "title": "Layout",
+          "slot": "autopilot.settings/sections"
+        },
+        {
+          "id": "plugins",
+          "kind": "tab",
+          "title": "Plugins",
+          "slot": "autopilot.settings/sections"
+        }
+      ]
+    }
+  ],
+  "layout": {
+    "version": 1,
+    "views": [
+      {
+        "id": "engineering",
+        "contribution": "autopilot.engineering/view",
+        "placement": "main",
+        "shortcut": "cmd-1"
+      },
+      {
+        "id": "design",
+        "contribution": "autopilot.design/view",
+        "placement": "main"
+      },
+      {
+        "id": "planning",
+        "contribution": "autopilot.planning/view",
+        "placement": "main",
+        "shortcut": "cmd-2"
+      },
+      {
+        "id": "projects",
+        "contribution": "autopilot.projects/view",
+        "placement": "main",
+        "shortcut": "cmd-3"
+      },
+      {
+        "id": "settings",
+        "contribution": "autopilot.settings/view",
+        "placement": "preferences"
+      }
+    ],
+    "defaultView": "engineering",
+    "slots": {
+      "autopilot.engineering/detail": [
+        "autopilot.engineering/activity",
+        "autopilot.engineering/changes",
+        "autopilot.engineering/memory"
+      ],
+      "autopilot.design/tabs": [
+        "autopilot.design/conversation",
+        "autopilot.design/history",
+        "autopilot.design/options",
+        "autopilot.design/brief",
+        "autopilot.design/current",
+        "autopilot.design/spec"
+      ],
+      "autopilot.planning/tabs": [
+        "autopilot.planning/conversation",
+        "autopilot.planning/breakouts",
+        "autopilot.planning/board",
+        "autopilot.planning/notes",
+        "autopilot.planning/memory"
+      ],
+      "autopilot.projects/detail": [
+        "autopilot.projects/overview",
+        "autopilot.projects/environments",
+        "autopilot.projects/design",
+        "autopilot.projects/routing",
+        "autopilot.projects/repositories",
+        "autopilot.projects/harnesses",
+        "autopilot.projects/integrations",
+        "autopilot.projects/agents",
+        "autopilot.projects/rules",
+        "autopilot.projects/skills"
+      ],
+      "autopilot.settings/sections": [
+        "autopilot.settings/accounts",
+        "autopilot.settings/computers",
+        "autopilot.settings/harness-defaults",
+        "autopilot.settings/security",
+        "autopilot.settings/activity",
+        "autopilot.workspace/layout",
+        "autopilot.workspace/plugins"
+      ],
+      "autopilot/palette": [
+        "autopilot.engineering/all-work",
+        "autopilot.projects/portfolio"
+      ]
+    },
+    "intents": {
+      "workstream.open": "engineering",
+      "design.task.open": "design",
+      "task.open": "planning",
+      "notes.open": "planning",
+      "pm.open": "planning",
+      "board.open": "planning",
+      "supervisor.open": "planning",
+      "project.open": "projects",
+      "project.close": "projects",
+      "project.settings.open": "projects",
+      "project.import": "projects"
+    }
+  }
+}

@@ -30,6 +30,8 @@ export interface LeaseChat {
    * the lease was issued; a later library change does not alter this lease.
    */
   toolGrants: LeaseToolGrant[];
+  /** What plugins add to this agent's instructions, one entry per plugin. Absent when none do. */
+  instructions?: string[];
   workspace: "git-worktree" | "scratch";
   /**
    * The lease's task objective is written to `file` in the workspace, and the
@@ -159,6 +161,8 @@ export function leaseChat(
      * list. Each grant keeps the version pinned at lease time.
      */
     toolGrants?: LeaseToolGrant[];
+    /** What plugins add to the agent's instructions for this role. */
+    instructions?: string[];
   } = {},
 ): LeaseChat {
   const { tools: grantable, promptParts, ...rest } = SURFACE_LEASES[surface];
@@ -192,7 +196,7 @@ export function leaseChat(
   if (!options.toolGrants && surface === "workstream" && options.tools?.memoryUrl && !visibleParts.includes("tool.memory")) {
     visibleParts.push("tool.memory");
   }
-  return { ...rest, promptParts: visibleParts, toolGrants };
+  return { ...rest, promptParts: visibleParts, toolGrants, ...(options.instructions?.length ? { instructions: options.instructions } : {}) };
 }
 
 export function surfaceForPurpose(purpose: LeasePurpose | undefined): ChatSurface {

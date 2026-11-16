@@ -468,6 +468,7 @@ export class WorkstreamTurnSource implements TurnSource {
     const resolvedTools = await resolveLeaseToolGrants(this.db, {
       projectId: String(project?.project_id ?? ""),
       role: "engineering",
+      apiBaseUrl: this.apiBaseUrl,
       endpoints: {
         "pr.open": tools.openChangeUrl,
         "image.add": tools.imageUrl,
@@ -655,6 +656,7 @@ export class WorkstreamTurnSource implements TurnSource {
         conflictFix: run.mode === "conflict_fix",
         tools: agentTools,
         toolGrants: resolvedTools.grants,
+        instructions: resolvedTools.instructions,
       }),
       // Conflict-resolution runs get one narrow Git exception in their prompt.
       conflictFix: run.mode === "conflict_fix",

@@ -1,0 +1,8 @@
+{
+  "id": "test.probe",
+  "name": "Probe",
+  "version": "1.0.0",
+  "source": { "kind": "path", "path": "." },
+  "permissions": ["tasks:write"],
+  "server": { "entry": "server.mjs", "api": 1 }
+}

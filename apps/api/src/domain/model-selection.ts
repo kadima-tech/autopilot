@@ -1,3 +1,4 @@
+import { offeredCapabilities } from "./runtime-capabilities";
 import {
   HARNESS_DEFAULT_MODEL,
   emptyHarnessModelCatalog,
@@ -132,7 +133,7 @@ export function catalogsFromRuntimes(runtimes: RuntimeCapabilitiesRow[]): Map<st
     catalog.status === "ok" ? 3 : catalog.models.length > 0 ? 2 : catalog.status === "error" ? 1 : 0;
 
   for (const runtime of runtimes) {
-    const caps = recordOf(runtime.capabilities) ?? {};
+    const caps = offeredCapabilities(runtime.capabilities);
     const legacyModels = caps.models;
     for (const raw of Array.isArray(caps.harnesses) ? caps.harnesses : []) {
       const harness = recordOf(raw);

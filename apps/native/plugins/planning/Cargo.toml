@@ -1,0 +1,18 @@
+[package]
+name = "autopilot-plugin-planning"
+version = "0.1.0"
+description = "The Planning view: the PM, the board, notes and the Head of Product"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+autopilot-chat = { path = "../../chat" }
+autopilot-kit = { path = "../../kit" }
+autopilot-plugin = { path = "../../plugin" }
+autopilot-shared = { path = "../../shared" }
+autopilot-ui = { path = "../../ui" }
+serde_json = "1"
+# runtime_shaders compiles the Metal shaders at launch, so a build does not
+# need Xcode's separately-downloaded Metal toolchain.
+gpui = { version = "=0.2.2", features = ["runtime_shaders"] }

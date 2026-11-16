@@ -4,11 +4,11 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import {
-  BROKER_PROVIDER_DEFAULTS,
+  brokerProviderDefaults,
   HARNESS_CATALOG,
-  HARNESS_CREDENTIAL_SPECS,
+  harnessCredentialSpecs,
   HARNESS_DEFINITIONS,
-  SUBSCRIPTION_HARNESSES,
+  subscriptionHarnesses,
   harnessByName,
   harnessCredentialMethods,
   harnessFallbackOrder,
@@ -50,12 +50,12 @@ test("the old tables are derived from the harness modules", () => {
   const vaultHarnesses = HARNESS_DEFINITIONS.filter((definition) =>
     (definition.credentials ?? []).some((method) => method.storage === "vault"),
   ).map((definition) => definition.id);
-  assert.deepEqual(HARNESS_CREDENTIAL_SPECS.map((spec) => spec.harnessId), vaultHarnesses);
+  assert.deepEqual(harnessCredentialSpecs().map((spec) => spec.harnessId), vaultHarnesses);
   const brokerHarnesses = HARNESS_DEFINITIONS.filter((definition) =>
     (definition.credentials ?? []).some((method) => method.storage === "broker"),
   ).map((definition) => definition.id);
-  assert.deepEqual([...SUBSCRIPTION_HARNESSES], brokerHarnesses);
-  assert.deepEqual(Object.keys(BROKER_PROVIDER_DEFAULTS), brokerHarnesses);
+  assert.deepEqual(subscriptionHarnesses(), brokerHarnesses);
+  assert.deepEqual(brokerHarnesses.filter((id) => brokerProviderDefaults(id) !== null), brokerHarnesses);
   assert.deepEqual(harnessFallbackOrder().slice(0, 3), ["claude", "codex", "opencode"], "ranked harnesses lead");
 });
 
@@ -68,53 +68,48 @@ test("other tools' names and login files resolve through the modules", () => {
   assert.equal(refreshTokenLoginFile("settings.json"), null);
 });
 
-test("shared code names no harness: only its own module does", () => {
+/** Lines under `paths` that match `pattern`, untracked files included; "" when none do. */
+function grepSource(pattern: string, paths: string[]): string {
   const root = path.resolve(import.meta.dirname, "../../..");
-  const ids = HARNESS_DEFINITIONS.filter((definition) => definition.adapter).map((definition) => definition.id);
-  const pattern = `["'](${ids.join("|")})["']`;
-  let out = "";
   try {
-    out = execFileSync(
-    "git",
-    [
-      "grep",
-      "-nE",
-      pattern,
-      "--",
-      "packages/contracts/src",
-      "apps/api/src",
-      "workers/runtime-agent/src",
-      // A harness's worker module and its adapter are where its name belongs.
-      ":!workers/runtime-agent/src/harness-modules/**",
-      ":!workers/runtime-agent/src/adapters/**",
-      ":!*.test.ts",
-      ":!packages/contracts/src/harnesses/**",
-      ":!packages/contracts/src/fixtures/**",
-      // Demo seed data for a fresh install, not harness logic.
-      ":!apps/api/src/seed.ts",
-    ],
-    { cwd: root, encoding: "utf8" },
-    );
+    return execFileSync("git", ["grep", "--untracked", "-nE", pattern, "--", ...paths], { cwd: root, encoding: "utf8" }).trim();
   } catch (err) {
     // git grep exits 1 when nothing matches: that is the passing case.
     if ((err as { status?: number }).status !== 1) throw err;
+    return "";
   }
-  assert.equal(out.trim(), "", `harness ids in shared code:\n${out}`);
+}
+
+const drivenIds = () => HARNESS_DEFINITIONS.filter((definition) => definition.adapter).map((definition) => definition.id);
+const quoted = (ids: string[]) => `["'](${ids.join("|")})["']`;
+
+test("shared code names no harness: only its own plugin does", () => {
+  const out = grepSource(quoted(drivenIds()), [
+    "packages/contracts/src",
+    "packages/plugin-api/src",
+    "apps/api/src",
+    "workers/runtime-agent/src",
+    ":!*.test.ts",
+    ":!packages/contracts/src/fixtures/**",
+    // Demo seed data for a fresh install, not harness logic.
+    ":!apps/api/src/seed.ts",
+  ]);
+  assert.equal(out, "", `harness ids in shared code:\n${out}`);
+});
+
+test("a harness plugin names no other harness", () => {
+  const ids = drivenIds();
+  for (const id of ids) {
+    const out = grepSource(quoted(ids.filter((other) => other !== id)), [`plugins/harness-${id}`, ":!*.test.ts"]);
+    assert.equal(out, "", `plugins/harness-${id} names another harness:\n${out}`);
+  }
+  const others = grepSource(quoted(ids), ["plugins", ":!plugins/harness-*/**", ":!*.test.ts"]);
+  assert.equal(others, "", `harness ids in a plugin that is not a harness:\n${others}`);
 });
 
 test("the native app names no harness outside its tests", () => {
   const root = path.resolve(import.meta.dirname, "../../..");
-  const ids = HARNESS_DEFINITIONS.filter((definition) => definition.adapter).map((definition) => definition.id);
-  let out = "";
-  try {
-    out = execFileSync(
-      "git",
-      ["grep", "-nE", `"(${ids.join("|")})"`, "--", "apps/native/shared/src", "apps/native/engineering/src", "apps/native/ui/src", "apps/native/chat/src"],
-      { cwd: root, encoding: "utf8" },
-    );
-  } catch (err) {
-    if ((err as { status?: number }).status !== 1) throw err;
-  }
+  const out = grepSource(`"(${drivenIds().join("|")})"`, ["apps/native/shared/src", "apps/native/engineering/src", "apps/native/ui/src", "apps/native/chat/src", "apps/native/plugin/src", "apps/native/kit/src", "apps/native/plugins"]);
   // Rust tests live in the same file below `#[cfg(test)]`; only code above it counts.
   const testStart = new Map<string, number>();
   const offending = out

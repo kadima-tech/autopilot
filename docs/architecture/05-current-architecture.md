@@ -72,7 +72,7 @@ durable scheduler/state boundary — not a new UI or a new event model.
 | **API** | HTTP validation, command dispatch, event append, projection, read models, SSE, worker socket/leases, dispatch/fairness, repo mirrors/worktrees, branch integration, approvals, forge providers, change sync, chat engine | Harness process execution; harness credentials; native rendering; filesystem isolation between users | `apps/api/src/server.ts`, `routes.ts`, `domain/commands.ts`, `domain/worker-hub.ts`, `domain/store.ts`, `domain/projector.ts` |
 | **Worker / runtime** | Runtime registration and capability reports, harness detection, adapter execution, prompt/profile materialisation, run-scoped harness home, commit in the worktree, git push in git mode, OpenShell sandbox, usage capture | Scheduling policy, branch merge/PR, approval decision, durable run state | `workers/runtime-agent/src/index.ts`, `chat-runner.ts`, `adapters/*`, `git-workspace.ts`, `openshell.ts` |
 | **Harness adapters** | One function per CLI: build args/env, parse the harness's stream into `EventInput`, call `finalizeRun` | Shared protocol; the adapter is a plain function, not a capability-negotiating object | `workers/runtime-agent/src/adapters/types.ts`; registry in `index.ts:43-51` |
-| **Native app** | Rendering, local UI state, command forms, SSE cursor/reconnect, local chat projection, attention and sidebar grouping | Domain state, scheduling, git, credentials | `apps/native/engineering/src/view.rs`, `view/data.rs`, `chat_source.rs`; `apps/native/shared/src/api.rs`, `stream.rs`, `present/sidebar.rs` |
+| **Native app** | Rendering, local UI state, command forms, SSE cursor/reconnect, local chat projection, attention and sidebar grouping | Domain state, scheduling, git, credentials | `apps/native/plugins/engineering/src/view.rs`, `view/data.rs`, `chat_source.rs`; `apps/native/shared/src/api.rs`, `stream.rs`, `present/sidebar.rs` |
 | **Contracts** | Zod command/event/read schemas, worker wire types, chat projection helpers, prompt parts, PR skill, tool policy | Runtime component behaviour; native types are not generated from these | `packages/contracts/src/index.ts`, `chat.ts`, `worker-protocol.ts`, `harness-instances.ts`, `tools.ts`, `pr-skill.ts` |
 | **Data / evidence** | DB, event log, attachments, mirrors, worktrees, sessions, native state file | — | `apps/api/src/db/schema.ts`, `db/index.ts`, `domain/attachments.ts`, `domain/repo-manager.ts` |
 | **Forge providers** | GitHub/GitLab/local detection, push, PR/MR open/merge, mergeability polling | Harness execution | `apps/api/src/domain/providers/*`, `domain/change-sync.ts`, `domain/delivery.ts` |
@@ -224,7 +224,7 @@ native workstream.message
 ```
 
 1. **Native send.** `WorkstreamChatSource::send()`
-   (`apps/native/engineering/src/chat_source.rs:267-280`) builds
+   (`apps/native/plugins/engineering/src/chat_source.rs:267-280`) builds
    `Command::message()`. That produces the legacy `workstream.message` payload
    with `workstreamId`, `text`, `attachments` and optional `interrupt`
    (`apps/native/shared/src/actions.rs:413-427`). `ApiClient::command()` POSTs
@@ -304,7 +304,7 @@ native workstream.message
 12. **Harness execution and commit.** For example, Claude's adapter builds
     `claude -p … --output-format stream-json` and maps system/init, assistant
     text, thinking and tool blocks into `session.started`, `agent.message`,
-    `agent.thinking` and `tool.call` (`adapters/claude.ts:39-203`). All adapters
+    `agent.thinking` and `tool.call` (`plugins/harness-claude/adapter.ts:39-203`). All adapters
     use `runHarness()` to spawn the CLI and stream stdout lines
     (`adapters/shared.ts:300-378`). `finalizeRun()` commits the worktree, emits
     `git.commit` and `file.changed`, and returns the summary (`shared.ts:399-430`).
@@ -339,7 +339,7 @@ native workstream.message
     `LiveStream` parses SSE and reconnects with backoff from the highest seq
     (`apps/native/shared/src/stream.rs:149-215`).
     `EngineeringView::handle_inbound()` applies snapshots, workstreams and events
-    (`engineering/src/view/data.rs:301-346`), and `WorkstreamChat::apply_event()`
+    (`plugins/engineering/src/view/data.rs:301-346`), and `WorkstreamChat::apply_event()`
     merges the event and rebuilds the local transcript
     (`chat_source.rs:69-76, 101-130`).
 
@@ -555,7 +555,7 @@ The good parts are real:
 The limits are equally real:
 
 - The adapter environment starts from `...process.env`
-  (`adapters/claude.ts:111-120`; `runHarness` passes it through), so every run
+  (`plugins/harness-claude/adapter.ts:111-120`; `runHarness` passes it through), so every run
   can read every environment secret the worker holds — model keys, provider
   keys, anything else in the container.
 - Profile credentials are symlinked from the live config directory into the run.

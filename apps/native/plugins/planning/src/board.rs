@@ -1,0 +1,286 @@
+//! The Planning screen's Board tab, a port of the web's `ProjectTaskBoard`
+//! for the selected project: search, the design-blocked and ignored reveals,
+//! the scoped views with "who you are", cards that drag between and within
+//! columns (or move with their ← ↑ ↓ → buttons), and each card's owner.
+//! Moves post `projectTask.reorder` with the full destination order and show
+//! at once; a refusal restores the board and says why.
+
+mod card;
+mod column;
+mod drag;
+mod toolbar;
+
+use super::PlanningScreen;
+use autopilot_kit::screen::{self, ScreenEvent};
+use autopilot_shared::api::command_outcome;
+use autopilot_shared::design::ProjectTask;
+use autopilot_shared::planning::board::{board_view, BoardFilters, DropPosition};
+use autopilot_ui::theme::{color, text, theme};
+use autopilot_ui::{tooltip, Banner, Button, EmptyNote, InputEvent, KeyedList, TextInput};
+use column::board_columns;
+use gpui::{
+    div, prelude::*, px, AnyElement, App, ClickEvent, Context, Entity, SharedString, Window,
+};
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+const COLUMN_WIDTH: f32 = 250.;
+
+/// The board's own state inside the Planning screen.
+pub struct BoardState {
+    filters: BoardFilters,
+    search: Entity<TextInput>,
+    identity_open: bool,
+    identity_error: Option<String>,
+    viewer_name: Entity<TextInput>,
+    viewer_email: Entity<TextInput>,
+    viewer_id: Entity<TextInput>,
+    /// The card whose owner editor is open, and whether its form shows.
+    owner: Option<(String, bool)>,
+    owner_busy: bool,
+    owner_error: Option<String>,
+    owner_name: Entity<TextInput>,
+    owner_email: Entity<TextInput>,
+    owner_id: Entity<TextInput>,
+    dragging: Option<String>,
+    drop_status: Option<&'static str>,
+    drop_target: Option<(String, &'static str, DropPosition)>,
+    error: Option<String>,
+    notice: Option<String>,
+    /// The card a task reference opened.
+    focused: Option<String>,
+    /// Each column's virtualized card list, by status.
+    lists: RefCell<HashMap<&'static str, KeyedList>>,
+}
+
+impl BoardState {
+    pub fn new(cx: &mut Context<PlanningScreen>) -> Self {
+        let search = cx.new(|cx| TextInput::new("Filter tasks…", cx));
+        cx.observe(&search, |this, input, cx| {
+            let query = input.read(cx).text().to_owned();
+            if query != this.board.filters.query {
+                this.board.filters.query = query;
+                cx.emit(ScreenEvent::Changed);
+                cx.notify();
+            }
+        })
+        .detach();
+        let field = |placeholder: &'static str, cx: &mut Context<PlanningScreen>| {
+            cx.new(|cx| TextInput::new(placeholder, cx))
+        };
+        let viewer_name = field("e.g. Ada Lovelace", cx);
+        let viewer_email = field("ada@example.com", cx);
+        let viewer_id = field("Linear user id", cx);
+        for input in [&viewer_name, &viewer_email, &viewer_id] {
+            cx.subscribe(input, |this, _, _: &InputEvent, cx| this.save_identity(cx))
+                .detach();
+        }
+        let owner_name = field("Unassigned", cx);
+        let owner_email = field("Optional", cx);
+        let owner_id = field("Linear user id — used when claiming or syncing", cx);
+        for input in [&owner_name, &owner_email, &owner_id] {
+            cx.subscribe(input, |this, _, _: &InputEvent, cx| this.save_owner(cx))
+                .detach();
+        }
+        Self {
+            filters: BoardFilters::default(),
+            search,
+            identity_open: false,
+            identity_error: None,
+            viewer_name,
+            viewer_email,
+            viewer_id,
+            owner: None,
+            owner_busy: false,
+            owner_error: None,
+            owner_name,
+            owner_email,
+            owner_id,
+            dragging: None,
+            drop_status: None,
+            drop_target: None,
+            error: None,
+            notice: None,
+            focused: None,
+            lists: RefCell::default(),
+        }
+    }
+
+    pub fn filters(&self) -> &BoardFilters {
+        &self.filters
+    }
+
+    pub fn focus(&mut self, task: String) {
+        self.focused = Some(task);
+    }
+
+    fn end_drag(&mut self) {
+        self.dragging = None;
+        self.drop_status = None;
+        self.drop_target = None;
+    }
+}
+
+fn set_text(input: &Entity<TextInput>, text_: &str, cx: &mut Context<PlanningScreen>) {
+    let text_ = text_.to_owned();
+    input.update(cx, |input, cx| input.set_text(text_, cx));
+}
+
+fn read(input: &Entity<TextInput>, cx: &Context<PlanningScreen>) -> String {
+    input.read(cx).text().to_owned()
+}
+
+fn field(label: &'static str, input: &Entity<TextInput>) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(3.))
+        .text_size(text::small())
+        .text_color(color(theme().base.dim))
+        .child(label)
+        .child(input.clone())
+        .into_any_element()
+}
+
+/// A `.icon-btn.tiny` with a glyph and a tooltip.
+fn icon_button(
+    id: SharedString,
+    glyph: &'static str,
+    title_: String,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let base = theme().base;
+    div()
+        .id(id)
+        .flex_none()
+        .w(px(18.))
+        .h(px(18.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.))
+        .text_size(px(11.))
+        .text_color(color(base.faint))
+        .tooltip(tooltip(title_))
+        .when(enabled, |el| {
+            el.cursor_pointer()
+                .hover(|el| el.bg(color(base.panel_3)).text_color(color(base.text)))
+                .on_click(on_click)
+        })
+        .when(!enabled, |el| el.opacity(0.35))
+        .child(glyph)
+        .into_any_element()
+}
+
+impl PlanningScreen {
+    pub fn board_filters(&self) -> &BoardFilters {
+        self.board.filters()
+    }
+
+    pub fn with_board_filters(mut self, filters: BoardFilters, cx: &mut Context<Self>) -> Self {
+        set_text(&self.board.search, &filters.query, cx);
+        self.board.filters = filters;
+        self
+    }
+
+    fn set_filters(&mut self, change: impl FnOnce(&mut BoardFilters), cx: &mut Context<Self>) {
+        change(&mut self.board.filters);
+        cx.emit(ScreenEvent::Changed);
+        cx.notify();
+    }
+
+    fn task(&self, id: &str) -> Option<&ProjectTask> {
+        self.tasks.value.as_ref()?.iter().find(|t| t.id == id)
+    }
+
+    /// Send a board command, show its refusal on the board, and re-read.
+    fn board_command(
+        &mut self,
+        kind: &'static str,
+        payload: serde_json::Value,
+        fallback: &'static str,
+        done: impl FnOnce(&mut Self, Result<(), String>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.command(kind, payload),
+            move |this, result, cx| {
+                done(this, command_outcome(result, fallback).map(|_| ()), cx);
+                this.load_tasks(cx);
+            },
+        );
+    }
+
+    pub(super) fn render_board(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(project) = self.project.clone() else {
+            return EmptyNote::new("Choose a project to see its board.").into_any_element();
+        };
+        let Some(tasks) = &self.tasks.value else {
+            return screen::tab_body("planning-board")
+                .child(EmptyNote::new(match &self.tasks.error {
+                    Some(error) => format!("Could not load the board: {error}"),
+                    None => "Loading the board…".to_owned(),
+                }))
+                .into_any_element();
+        };
+        let filters = self.board.filters.clone();
+        let view = board_view(tasks, &project, &self.project_name(), &filters);
+        let banners = self
+            .board
+            .error
+            .clone()
+            .map(|error| {
+                Banner::error(error).action(Button::new("board-error-dismiss", "Dismiss").on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.board.error = None;
+                        cx.notify();
+                    }),
+                ))
+            })
+            .or_else(|| {
+                self.board.notice.clone().map(|notice| {
+                    Banner::neutral(notice).action(
+                        Button::new("board-notice-dismiss", "Dismiss").on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| {
+                                this.board.notice = None;
+                                cx.notify();
+                            },
+                        )),
+                    )
+                })
+            });
+        let positions: HashMap<&str, usize> = tasks
+            .iter()
+            .enumerate()
+            .map(|(index, task)| (task.id.as_str(), index))
+            .collect();
+        let columns: Vec<AnyElement> = view
+            .columns
+            .iter()
+            .map(|column| self.render_column(column, &positions, &filters, cx))
+            .collect();
+        div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(self.render_board_head(&view, &filters, cx))
+            .child(self.render_scope_bar(&view, &filters, cx))
+            .when(self.board.identity_open, |el| {
+                el.child(self.render_identity(cx))
+            })
+            .when_some(banners, |el, banner| {
+                el.child(div().flex_none().px(px(20.)).pb(px(8.)).child(banner))
+            })
+            .when(view.shown == 0, |el| {
+                el.child(self.render_empty(&view, &filters, cx))
+            })
+            .child(board_columns(columns))
+            .into_any_element()
+    }
+}

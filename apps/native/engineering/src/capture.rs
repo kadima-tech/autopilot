@@ -4,7 +4,7 @@
 //! toast for a filed note (`CaptureNotice`). The wording, payloads and status
 //! rules are `autopilot_shared::capture`.
 
-use crate::screen;
+use autopilot_kit::screen;
 use autopilot_shared::api::ApiClient;
 use autopilot_shared::capture::{self as rules, NoteCapture, Status};
 use autopilot_shared::stream::StreamMessage;

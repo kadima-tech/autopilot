@@ -3,7 +3,6 @@ import { chmod, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { AdapterContext } from "./adapters/types";
-import type { ToolGrantId } from "@autopilot/contracts";
 
 const run = promisify(execFile);
 
@@ -37,6 +36,7 @@ const TOOL_SCRIPT = String.raw`#!/usr/bin/env node
  *   autopilot image unavailable --reason "..."
  *   autopilot screenshot <file> [--caption "..."]
  *   autopilot memory propose --input JSON | --input-file FILE
+ *   autopilot tool <key> [JSON | --input-file FILE]
  */
 const fs = require("node:fs");
 const path = require("node:path");
@@ -67,6 +67,7 @@ function usage(message) {
   console.error('  autopilot image unavailable --reason "..."');
   console.error('  autopilot screenshot <file> [--caption "..."]');
   console.error('  autopilot planning context|focus|action|plan|refine|note|config [--input JSON | --input-file FILE]');
+  console.error('  autopilot tool <key> [JSON | --input-file FILE]');
   process.exit(2);
 }
 
@@ -238,6 +239,18 @@ function planningTool(argv, url) {
   }
   post(url, { tool, input }, data => console.log(JSON.stringify(data)));
 }
+/** A tool a plugin provides: its key is the grant, its input one JSON value. */
+function pluginTool(argv, url) {
+  argv.shift();
+  let input = {};
+  if (argv.length) {
+    const fromFile = argv[0] === "--input-file";
+    if (argv.length !== (fromFile ? 2 : 1)) usage("pass the input as one JSON argument or --input-file FILE");
+    try { input = JSON.parse(fromFile ? fs.readFileSync(argv[1], "utf8") : argv[0]); }
+    catch { usage("invalid JSON input"); }
+  }
+  post(url, { input }, data => console.log(JSON.stringify(data.result === undefined ? data : data.result)));
+}
 /**
  * Claude Code PreToolUse hook: ask Autopilot whether the call may run, and wait
  * for the user when it is not covered by an approval rule. Any failure denies
@@ -301,6 +314,15 @@ const VERBS = [
     refusal: (args) => "planning " + args[0] + " is not available on this run",
     run: planningTool,
   },
+  {
+    words: ["tool"],
+    grant: (args) => {
+      if (!args[0]) usage("tool needs the tool's key");
+      return args[0];
+    },
+    refusal: (args) => "the tool " + args[0] + " is not available on this run",
+    run: pluginTool,
+  },
 ];
 
 const argv = process.argv.slice(2);
@@ -316,30 +338,7 @@ else usage("unknown command");
 `;
 
 /** How long a tool call waits for the user before the hook denies it. */
-const APPROVAL_WAIT_MS = 25 * 60 * 1000;
-
-/** Claude tools that need a permission in `acceptEdits` mode; edits and reads never do. */
-const CLAUDE_APPROVAL_MATCHER = "Bash|WebFetch|WebSearch|mcp__.*";
-
-/**
- * Claude Code settings that route permission-gated tool calls through
- * `autopilot approval hook` (on PATH via `agentToolEnv`). Null when the run has
- * no approval endpoint, which leaves Claude's own permission mode in charge.
- */
-export function claudeApprovalSettings(ctx: AdapterContext): Record<string, unknown> | null {
-  if (!ctx.tools?.approvalUrl) return null;
-  return {
-    hooks: {
-      PreToolUse: [
-        {
-          matcher: CLAUDE_APPROVAL_MATCHER,
-          // Seconds; longer than the hook's own wait so it can answer before Claude gives up.
-          hooks: [{ type: "command", command: "autopilot approval hook", timeout: APPROVAL_WAIT_MS / 1000 + 60 }],
-        },
-      ],
-    },
-  };
-}
+export const APPROVAL_WAIT_MS = 25 * 60 * 1000;
 
 const WRAPPER = (nodePath: string) => `#!/bin/sh\nexec ${JSON.stringify(nodePath)} "$(dirname "$0")/autopilot.cjs" "$@"\n`;
 
@@ -353,7 +352,7 @@ const WRAPPER = (nodePath: string) => `#!/bin/sh\nexec ${JSON.stringify(nodePath
  */
 export async function agentToolEnv(ctx: AdapterContext): Promise<Record<string, string>> {
   if (!ctx.tools) return {};
-  const grants: Partial<Record<ToolGrantId, string>> = Object.fromEntries((ctx.toolGrants ?? []).map((grant) => [grant.id, grant.url]));
+  const grants: Record<string, string> = Object.fromEntries((ctx.toolGrants ?? []).map((grant) => [grant.id, grant.url]));
   const gitDir = ctx.workspaceKind === "scratch"
     ? path.join(ctx.worktree, ".autopilot")
     : (await run("git", ["rev-parse", "--absolute-git-dir"], { cwd: ctx.worktree })).stdout.trim();

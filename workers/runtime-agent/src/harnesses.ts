@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { access, constants, realpath } from "node:fs/promises";
 import path from "node:path";
-import { HARNESS_CATALOG, HARNESS_DEFINITIONS, type DetectedHarness, type HarnessConfigCandidate, type HarnessSpec } from "@autopilot/contracts";
+import { HARNESS_CATALOG, harnessDefinition, type DetectedHarness, type HarnessConfigCandidate, type HarnessSpec } from "@autopilot/contracts";
 import { readdir, stat } from "node:fs/promises";
 
 /**
@@ -208,13 +208,8 @@ export function usableAdapters(harnesses: DetectedHarness[]): string[] {
  * "import a config" is a copy plus an env var, not a schema of Claude's
  * settings.
  */
-const CONFIG_LAYOUT: Record<string, { dirs: string[]; files?: string[]; configDirEnv: string | null; subdir: string | null }> =
-  Object.fromEntries(
-    HARNESS_DEFINITIONS.flatMap((definition) => (definition.configLayout ? [[definition.id, definition.configLayout]] : [])),
-  );
-
-export function configLayout(harnessId: string) {
-  return CONFIG_LAYOUT[harnessId] ?? { dirs: [], files: [], configDirEnv: null, subdir: null };
+export function configLayout(harnessId: string): { dirs: string[]; files?: string[]; configDirEnv: string | null; subdir: string | null } {
+  return harnessDefinition(harnessId)?.configLayout ?? { dirs: [], files: [], configDirEnv: null, subdir: null };
 }
 
 async function countEntries(dir: string): Promise<number> {

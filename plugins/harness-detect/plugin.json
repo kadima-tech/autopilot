@@ -1,0 +1,19 @@
+{
+  "manifestVersion": 1,
+  "id": "autopilot.harness-detect",
+  "name": "Detected harnesses",
+  "version": "1.0.0",
+  "description": "Recognises other coding agents installed on a computer, without running them.",
+  "source": {
+    "kind": "builtin"
+  },
+  "permissions": [],
+  "server": {
+    "entry": "server.ts",
+    "api": 1
+  },
+  "worker": {
+    "entry": "worker.ts",
+    "api": 1
+  }
+}

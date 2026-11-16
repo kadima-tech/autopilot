@@ -13,6 +13,18 @@ import {
 } from "./delivery";
 import { EventStore } from "./store";
 import { openMemoryDb } from "../db/testing";
+import { startBuiltinPlugins } from "../plugins/testing";
+import { trackerLabels } from "./trackers";
+
+// The ticket wording and the tracker names come from the trackers in effect,
+// so the built-in plugins are loaded the way the control plane loads them.
+let TRACKERS: ReturnType<typeof trackerLabels> = {};
+test.before(async () => {
+  const db = await openMemoryDb();
+  await startBuiltinPlugins(db);
+  await db.close();
+  TRACKERS = trackerLabels();
+});
 
 function githubTask(overrides: Record<string, unknown> = {}) {
   return {
@@ -120,14 +132,14 @@ test("a task with no issue has no delivery ticket", () => {
 });
 
 test("the platform owns delivery when no integration is configured", () => {
-  const delivery = projectTaskDelivery({ externalSource: null }, []);
+  const delivery = projectTaskDelivery({ externalSource: null }, [], TRACKERS);
   assert.equal(delivery.source, "platform");
   assert.equal(delivery.active, false);
   assert.match(delivery.reason ?? "", /No issue tracker is configured/);
 });
 
 test("a working tracker owns delivery, and an unusable one falls back to the platform", () => {
-  const active = projectTaskDelivery({ externalSource: "github" }, [integration()]);
+  const active = projectTaskDelivery({ externalSource: "github" }, [integration()], TRACKERS);
   assert.equal(active.source, "github");
   assert.equal(active.label, "GitHub Issues");
   assert.equal(active.active, true);
@@ -138,7 +150,7 @@ test("a working tracker owns delivery, and an unusable one falls back to the pla
     integration({ configured: false }),
     integration({ status: { state: "error", message: "Bad credentials" } }),
   ]) {
-    const delivery = projectTaskDelivery({ externalSource: "github" }, [broken]);
+    const delivery = projectTaskDelivery({ externalSource: "github" }, [broken], TRACKERS);
     assert.equal(delivery.source, "platform");
     assert.equal(delivery.active, false);
     assert.match(delivery.reason ?? "", /Autopilot board is the source of truth/);
@@ -154,7 +166,7 @@ test("a credential that needs reauthorization says so and offers repair, not a g
     },
     status: { state: "error", message: "Bad credentials" },
   });
-  const delivery = projectTaskDelivery({ externalSource: "github" }, [reauth]);
+  const delivery = projectTaskDelivery({ externalSource: "github" }, [reauth], TRACKERS);
   assert.equal(delivery.source, "platform");
   assert.equal(delivery.active, false);
   assert.equal(delivery.needsReauthorization, true);
@@ -164,7 +176,7 @@ test("a credential that needs reauthorization says so and offers repair, not a g
 });
 
 test("a local card stays on the platform until a tracker adopts it", () => {
-  const delivery = projectTaskDelivery({ externalSource: null }, [integration()]);
+  const delivery = projectTaskDelivery({ externalSource: null }, [integration()], TRACKERS);
   assert.equal(delivery.source, "platform");
   assert.equal(delivery.provider, "github");
   assert.match(delivery.reason ?? "", /No ticket is linked yet/);
