@@ -689,6 +689,66 @@ pub fn pending_proposals(session: &Value) -> Vec<String> {
         .collect()
 }
 
+/// A refinement draft's parts in reading order, as the session shows them:
+/// (label, text), skipping empty parts. `action` is the proposal's ledger
+/// action (`{ action: { kind: "refine_note", … } }`).
+pub fn draft_parts(action: &Value) -> Vec<(&'static str, String)> {
+    let input = &action["action"];
+    let design = match text_at(input, "designDecision").as_str() {
+        "required" => "Design required",
+        "not_required" => "No design needed",
+        _ => "",
+    };
+    let reason = text_at(input, "designReason");
+    [
+        ("Outcome", text_at(input, "outcome")),
+        ("Boundaries", text_at(input, "boundaries")),
+        ("Acceptance criteria", text_at(input, "acceptanceCriteria")),
+        (
+            "Design",
+            match (design.is_empty(), reason.is_empty()) {
+                (true, _) => String::new(),
+                (false, true) => design.to_owned(),
+                (false, false) => format!("{design}: {reason}"),
+            },
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, text)| !text.trim().is_empty())
+    .collect()
+}
+
+/// One line saying what the discussion did to a draft and why.
+pub fn revision_line(revision: &Value) -> String {
+    let reason = text_at(revision, "reason");
+    let fields: Vec<String> = array(revision, "fields")
+        .iter()
+        .filter_map(|field| field.as_str())
+        .map(|field| {
+            let mut spaced = String::new();
+            for ch in field.chars() {
+                if ch.is_uppercase() {
+                    spaced.push(' ');
+                }
+                spaced.push(ch.to_ascii_lowercase());
+            }
+            spaced
+        })
+        .collect();
+    let what = match text_at(revision, "kind").as_str() {
+        "split" => "Split".to_owned(),
+        "merged" => "Merged".to_owned(),
+        "dropped" => "Dropped".to_owned(),
+        _ if fields.is_empty() => "Revised".to_owned(),
+        _ => format!("Revised {}", fields.join(", ")),
+    };
+    if reason.is_empty() {
+        what
+    } else {
+        format!("{what} — {reason}")
+    }
+}
+
 /// A proposal card's title, as the web's `ActionList` picks it.
 pub fn action_title(action: &Value) -> String {
     let input = &action["action"];
@@ -758,6 +818,18 @@ fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or(&[])
+}
+
+/// The `{ breakout }` body a breakout-opening endpoint answers with.
+fn decode_breakout(value: Value) -> ApiResult<PlanningBreakout> {
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Body {
+        breakout: PlanningBreakout,
+    }
+    serde_json::from_value::<Body>(value)
+        .map(|body| body.breakout)
+        .map_err(|error| crate::api::ApiError::Decode(error.to_string()))
 }
 
 fn conversation_path(id: &str) -> String {
@@ -842,19 +914,27 @@ impl ApiClient {
         title: &str,
         problem: &str,
     ) -> ApiResult<PlanningBreakout> {
-        #[derive(Deserialize, Default)]
-        #[serde(default)]
-        struct Body {
-            breakout: PlanningBreakout,
-        }
         let value = self.send_json(
             "POST",
             &format!("{}/breakouts", conversation_path(conversation_id)),
             json!({ "title": title, "problem": problem }),
         )?;
-        serde_json::from_value::<Body>(value)
-            .map(|body| body.breakout)
-            .map_err(|error| crate::api::ApiError::Decode(error.to_string()))
+        decode_breakout(value)
+    }
+
+    /// Start a refinement working session for `note_ids` (`POST …/:id/refinements`):
+    /// a breakout holding the notes and their drafts. Creates no ticket.
+    pub fn planning_start_refinement(
+        &self,
+        conversation_id: &str,
+        note_ids: &[String],
+    ) -> ApiResult<PlanningBreakout> {
+        let value = self.send_json(
+            "POST",
+            &format!("{}/refinements", conversation_path(conversation_id)),
+            json!({ "noteIds": note_ids }),
+        )?;
+        decode_breakout(value)
     }
 
     /// Every note in the project, archived and dismissed included, as the
@@ -1022,6 +1102,33 @@ mod tests {
         assert_eq!(PlanningTarget::parse("action:c1"), None);
         assert_eq!(PlanningTarget::parse("approval:x"), None);
         assert_eq!(PlanningTarget::parse("nonsense"), None);
+    }
+
+    #[test]
+    fn a_draft_reads_in_order_and_revisions_say_what_and_why() {
+        let action = json!({ "action": {
+            "kind": "refine_note", "outcome": "Users finish setup", "boundaries": "",
+            "acceptanceCriteria": "Setup completes", "designDecision": "required",
+            "designReason": "New first-run screens"
+        } });
+        assert_eq!(
+            draft_parts(&action),
+            vec![
+                ("Outcome", "Users finish setup".to_owned()),
+                ("Acceptance criteria", "Setup completes".to_owned()),
+                ("Design", "Design required: New first-run screens".to_owned()),
+            ]
+        );
+        let revision = json!({ "kind": "revised", "reason": "Tour is out of scope",
+            "fields": ["acceptanceCriteria", "designDecision"] });
+        assert_eq!(
+            revision_line(&revision),
+            "Revised acceptance criteria, design decision — Tour is out of scope"
+        );
+        assert_eq!(
+            revision_line(&json!({ "kind": "split", "reason": "Ship apart", "fields": [] })),
+            "Split — Ship apart"
+        );
     }
 
     #[test]

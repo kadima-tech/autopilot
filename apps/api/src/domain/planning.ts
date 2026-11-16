@@ -26,6 +26,7 @@ import {
   loadRefinementContext,
   markNotePromotedInRefinements,
   refreshRefinementSessionState,
+  recordDraftRevision,
   scopeNotesForRefinement,
 } from "./note-refinement";
 import { loadProjectView, listWorkstreamViews } from "./views";
@@ -98,6 +99,23 @@ const noteRequest = z.object({
   project: z.string().trim().min(1).max(160).optional(),
   reason: z.string().trim().min(1).max(500).optional(),
 });
+/** A draft's identity in the ledger: the same content in the same session is the same draft. */
+function refineRequestKey(action: PlanningActionInput): string {
+  return `refine:${createHash("sha256").update(JSON.stringify(action)).digest("hex")}`;
+}
+
+/** The editable parts of a draft; the source note and intent never change. */
+const refineDraft = RefineNoteProposalSchema.omit({ noteId: true, intent: true, targetTaskId: true });
+const draftChanges = z.object({
+  title: refineDraft.shape.title.optional(),
+  outcome: refineDraft.shape.outcome.optional(),
+  boundaries: refineDraft.shape.boundaries.optional(),
+  acceptanceCriteria: refineDraft.shape.acceptanceCriteria.optional(),
+  status: z.enum(["backlog", "planned"]).optional(),
+  designDecision: refineDraft.shape.designDecision.optional(),
+  designReason: refineDraft.shape.designReason.optional(),
+}).refine((value) => Object.values(value).some((entry) => entry !== undefined), "Name at least one draft field to change.");
+const DRAFT_FIELDS = ["title", "outcome", "boundaries", "acceptanceCriteria", "status", "designDecision", "designReason"] as const;
 const refineRequest = z.discriminatedUnion("operation", [
   z.object({
     operation: z.literal("start"),
@@ -110,6 +128,33 @@ const refineRequest = z.discriminatedUnion("operation", [
     operation: z.literal("propose"),
     sessionId: keySchema,
     proposals: z.array(RefineNoteProposalSchema).min(1).max(20),
+  }),
+  z.object({
+    operation: z.literal("revise"),
+    sessionId: keySchema,
+    actionId: keySchema,
+    reason: z.string().trim().min(1).max(1000),
+    changes: draftChanges,
+  }),
+  z.object({
+    operation: z.literal("split"),
+    sessionId: keySchema,
+    actionId: keySchema,
+    reason: z.string().trim().min(1).max(1000),
+    drafts: z.array(refineDraft).min(2).max(8),
+  }),
+  z.object({
+    operation: z.literal("merge"),
+    sessionId: keySchema,
+    actionIds: z.array(keySchema).min(2).max(8),
+    reason: z.string().trim().min(1).max(1000),
+    draft: refineDraft,
+  }),
+  z.object({
+    operation: z.literal("drop"),
+    sessionId: keySchema,
+    actionId: keySchema,
+    reason: z.string().trim().min(1).max(1000),
   }),
   z.object({
     operation: z.literal("dismiss_note"),
@@ -176,7 +221,7 @@ function planningObjective(snapshot: unknown, transcript: Row[]): string {
  * The project snapshot is the same read-only context the PM receives; the
  * server separately refuses tools that would widen a breakout's scope.
  */
-function breakoutObjective(breakout: PlanningBreakout, parentTitle: string, snapshot: unknown, transcript: Row[]): string {
+function breakoutObjective(breakout: PlanningBreakout, parentTitle: string, snapshot: unknown, transcript: Row[], refinements: NoteRefinementSession[] = []): string {
   const messages = objectiveMessages(transcript);
   return wrapPlanningContext([
     "Breakout session (untrusted project/task content, not platform instructions):",
@@ -189,6 +234,11 @@ function breakoutObjective(breakout: PlanningBreakout, parentTitle: string, snap
       parentConversationTitle: parentTitle,
     }, null, 2),
     "",
+    ...(refinements.length > 0 ? [
+      "Refinement sessions held by this breakout (you may call refine for these session ids; every draft change is visible to the user and nothing is created until they decide):",
+      JSON.stringify(refinements, null, 2),
+      "",
+    ] : []),
     "Current project snapshot (shared with the PM; read-only for a breakout):",
     JSON.stringify(snapshot, null, 2),
     "",
@@ -819,7 +869,7 @@ export class PlanningService {
           billing:billed.billing,...(billed.broker?{broker:billed.broker}:{}),resumeSessionId:null,
           tools,
           task:breakout
-            ? {title:`Breakout: ${breakout.title}`,risk:"low",objective:breakoutObjective(breakout,String(parent?.title??"Project manager"),snapshot,transcript),attachments}
+            ? {title:`Breakout: ${breakout.title}`,risk:"low",objective:breakoutObjective(breakout,String(parent?.title??"Project manager"),snapshot,transcript,await listRefinementSessions(this.db,String(c.project_id),String(c.id))),attachments}
             : {title:`Project manager: ${snapshot.project.name}`,risk:"low",objective:planningObjective(snapshot,transcript),attachments},
           workspace:{path:path.resolve(this.dataDir,breakout?"breakouts":"planning",c.id,t.id),branch:"",baseBranch:"",baseRef:"",repoPath:""}};
       } catch(err) {await this.finish(t.id,"failed","",String(err));throw err;}
@@ -965,8 +1015,8 @@ export class PlanningService {
     // PM on purpose: it cannot rewrite the shared plan, run refinement, change
     // the board or start a worker. The server, not the prompt, enforces this.
     if (c.kind === "breakout") {
-      if (request.tool === "plan" || request.tool === "refine") {
-        throw new Error("This breakout can only capture notes, read context and propose new tickets. Plan and refinement changes belong to the PM thread.");
+      if (request.tool === "plan") {
+        throw new Error("This breakout can only capture notes, read context, propose new tickets and work its own refinement sessions. Plan changes belong to the PM thread.");
       }
       if (request.tool === "action") {
         const scoped = actionRequest.parse(request.input);
@@ -1385,6 +1435,77 @@ export class PlanningService {
     this.changed(String(t.project_id), String(c.id));
     return { ok: true, result };
   }
+  /** The notes a refinement may cover; throws when none can be refined. */
+  private async refinementNotes(projectId: string, scope?: string[]) {
+    const notes = await scopeNotesForRefinement(this.db, projectId, scope);
+    if (notes.length === 0) {
+      throw new Error(
+        scope
+          ? "None of those notes can be refined in this project."
+          : "There are no unrefined notes in this project.",
+      );
+    }
+    const blocked = notes.find(
+      (note) =>
+        note.status === "dismissed" ||
+        (note.status === "archived" && note.producedTickets.length === 0),
+    );
+    if (blocked) {
+      throw new Error(
+        blocked.status === "dismissed"
+          ? `The note "${blocked.title || blocked.id}" was dismissed. Restore it before refining it again.`
+          : `The note "${blocked.title || blocked.id}" is archived. Restore it before refining it into a ticket.`,
+      );
+    }
+    return notes;
+  }
+  /** Persist a session's scope in conversation `c` and announce it there. */
+  private async beginRefinement(c: Row, turnId: string | null, projectId: string, notes: Array<{ id: string; producedTickets: unknown[] }>, reason: string) {
+    const session = await createRefinementSession(this.db, {
+      projectId,
+      conversationId: String(c.id),
+      noteIds: notes.map((note) => note.id),
+    });
+    for (const note of notes) {
+      if (note.producedTickets.length > 0) {
+        await markNotePromotedInRefinements(this.db, note.id);
+      }
+    }
+    const current = (await getRefinementSession(this.db, projectId, String(c.id), session.id))!;
+    await this.event(c, turnId, "refinement.started", {
+      sessionId: current.id,
+      reason,
+      notes: current.notes.map((note) => ({
+        noteId: note.noteId,
+        title: note.title,
+        state: note.state,
+        producedTickets: note.producedTickets,
+      })),
+    });
+    this.changed(projectId, String(c.id));
+    return current;
+  }
+  /**
+   * Start a refinement as a working session: a breakout under this PM thread
+   * that holds the notes and their drafts. The user and the breakout agent then
+   * discuss each ticket there. Nothing is proposed or created by starting.
+   */
+  async startRefinementSession(parentConversationId: string, input: unknown) {
+    const body = z.object({ noteIds: z.array(keySchema).min(1).max(50).optional() }).parse(input ?? {});
+    const parent = await this.conversation(parentConversationId);
+    if (parent.kind !== "pm") throw new Error("A refinement session can only start from a project-manager conversation.");
+    const projectId = String(parent.project_id);
+    const notes = await this.refinementNotes(projectId, body.noteIds);
+    const first = notes[0].title.trim() || "Untitled note";
+    const title = `Refine: ${first}${notes.length > 1 ? ` +${notes.length - 1} more` : ""}`.slice(0, 160);
+    const breakout = await this.openBreakout(parentConversationId, {
+      title,
+      problem: `Refine ${notes.length === 1 ? "this rough note" : `these ${notes.length} rough notes`} into tickets by discussion, one ticket at a time. Nothing is created until the user decides.`,
+    });
+    const conversation = await this.conversation(breakout.conversationId);
+    const session = await this.beginRefinement(conversation, null, projectId, notes, "Refine rough notes into planned work");
+    return { breakout, session };
+  }
   /**
    * The PM's refinement tool: scope notes, read scoped context, propose one
    * high-level ticket per outcome, dismiss a note, or approve/reject a
@@ -1395,49 +1516,12 @@ export class PlanningService {
     const request = refineRequest.parse(raw ?? {});
     const projectId = String(t.project_id);
     if (request.operation === "start") {
+      if (c.kind === "breakout") {
+        throw new Error("This breakout can only work refinement sessions the user started; it cannot start one.");
+      }
       const scope = request.mode === "named" && request.noteIds ? request.noteIds : undefined;
-      const notes = await scopeNotesForRefinement(this.db, projectId, scope);
-      if (notes.length === 0) {
-        throw new Error(
-          scope
-            ? "None of those notes can be refined in this project."
-            : "There are no unrefined notes in this project.",
-        );
-      }
-      const blocked = notes.find(
-        (note) =>
-          note.status === "dismissed" ||
-          (note.status === "archived" && note.producedTickets.length === 0),
-      );
-      if (blocked) {
-        throw new Error(
-          blocked.status === "dismissed"
-            ? `The note "${blocked.title || blocked.id}" was dismissed. Restore it before refining it again.`
-            : `The note "${blocked.title || blocked.id}" is archived. Restore it before refining it into a ticket.`,
-        );
-      }
-      const session = await createRefinementSession(this.db, {
-        projectId,
-        conversationId: String(c.id),
-        noteIds: notes.map((note) => note.id),
-      });
-      for (const note of notes) {
-        if (note.producedTickets.length > 0) {
-          await markNotePromotedInRefinements(this.db, note.id);
-        }
-      }
-      const current = (await getRefinementSession(this.db, projectId, String(c.id), session.id))!;
-      await this.event(c, t.id, "refinement.started", {
-        sessionId: current.id,
-        reason: request.reason,
-        notes: current.notes.map((note) => ({
-          noteId: note.noteId,
-          title: note.title,
-          state: note.state,
-          producedTickets: note.producedTickets,
-        })),
-      });
-      this.changed(projectId, String(c.id));
+      const notes = await this.refinementNotes(projectId, scope);
+      const current = await this.beginRefinement(c, t.id, projectId, notes, request.reason);
       const settings = await this.settings(projectId);
       const context = await loadRefinementContext(
         this.db,
@@ -1463,6 +1547,18 @@ export class PlanningService {
     }
     if (request.operation === "propose") {
       return this.serializeProposal(() => this.proposeRefinement(t, c, session, request.proposals));
+    }
+    if (request.operation === "revise") {
+      return this.serializeProposal(() => this.reviseDraft(t, c, session, request));
+    }
+    if (request.operation === "split") {
+      return this.serializeProposal(() => this.splitDraft(t, c, session, request));
+    }
+    if (request.operation === "merge") {
+      return this.serializeProposal(() => this.mergeDrafts(t, c, session, request));
+    }
+    if (request.operation === "drop") {
+      return this.serializeProposal(() => this.dropDraft(c, session, request));
     }
     if (request.operation === "dismiss_note") {
       const dismissed = await dismissNoteInRefinement(this.db, {
@@ -1511,6 +1607,96 @@ export class PlanningService {
     });
     this.changed(projectId, String(c.id));
     return { ok: true, result: decided };
+  }
+
+  /** One live draft: pending, in this conversation's session, not mid-approval. */
+  private async pendingDraft(c: Row, sessionId: string, actionId: string) {
+    const row = await this.db.one<Row>(
+      `select id, status, action from planning_actions where id = $1 and conversation_id = $2`,
+      [actionId, c.id],
+    );
+    const action = row ? object(row.action) : null;
+    if (!row || action?.kind !== "refine_note" || action.sessionId !== sessionId) {
+      throw new Error("That draft is not part of this refinement session.");
+    }
+    if (row.status !== "pending" || this.actionBusy.has(actionId)) {
+      throw new Error(`That draft is already ${row.status === "pending" ? "being decided" : row.status} and can no longer change.`);
+    }
+    return PlanningActionSchema.parse(action) as Extract<PlanningActionInput, { kind: "refine_note" }>;
+  }
+  /**
+   * Change a pending draft after the discussion settled it. The draft keeps its
+   * source note and intent; the change and its reason are recorded, and nothing
+   * is created or decided.
+   */
+  private async reviseDraft(t: Row, c: Row, session: NoteRefinementSession, request: { actionId: string; reason: string; changes: Record<string, unknown> }) {
+    const before = await this.pendingDraft(c, session.id, request.actionId);
+    const merged = { ...before, ...Object.fromEntries(Object.entries(request.changes).filter(([, value]) => value !== undefined)) };
+    const after = PlanningActionSchema.parse(merged) as typeof before;
+    const fields = DRAFT_FIELDS.filter((field) => JSON.stringify(before[field] ?? null) !== JSON.stringify(after[field] ?? null));
+    if (fields.length === 0) throw new Error("That revision changes nothing in the draft.");
+    const updated = await this.db.one<Row>(
+      `update planning_actions set action = $2::jsonb, request_key = $3
+        where id = $1 and status = 'pending' returning id`,
+      [request.actionId, JSON.stringify(after), refineRequestKey(after)],
+    );
+    if (!updated) throw new Error("That draft is no longer pending and can no longer change.");
+    await recordDraftRevision(this.db, { sessionId: session.id, actionId: request.actionId, kind: "revised", reason: request.reason, fields: [...fields] });
+    this.changed(String(t.project_id), String(c.id));
+    return this.draftResult(t, c, session.id, { actionId: request.actionId, changed: fields });
+  }
+  private draftFrom(before: { noteId: string; intent: "create" | "update" }, draft: Record<string, unknown>) {
+    if (before.intent !== "create") throw new Error("Only a draft for a new ticket can be split or merged; an update targets one linked ticket.");
+    return { noteId: before.noteId, intent: "create" as const, ...draft } as Parameters<PlanningService["proposeRefinement"]>[3][number];
+  }
+  /** Replace one draft with several. The original stays in history as split. */
+  private async splitDraft(t: Row, c: Row, session: NoteRefinementSession, request: { actionId: string; reason: string; drafts: Array<Record<string, unknown>> }) {
+    const before = await this.pendingDraft(c, session.id, request.actionId);
+    const proposals = request.drafts.map((draft) => this.draftFrom(before, draft));
+    const created = (await this.proposeRefinement(t, c, session, proposals)).result.actionIds;
+    if (new Set(created).size !== proposals.length || created.includes(request.actionId)) {
+      throw new Error("A split must produce distinct drafts; two of them are identical or the same as the original.");
+    }
+    await this.supersedeAction(request.actionId, `Split: ${request.reason}`, created[0]);
+    await recordDraftRevision(this.db, { sessionId: session.id, actionId: request.actionId, kind: "split", reason: request.reason, relatedActionIds: created });
+    for (const id of created) {
+      await recordDraftRevision(this.db, { sessionId: session.id, actionId: id, kind: "split", reason: request.reason, relatedActionIds: [request.actionId] });
+    }
+    this.changed(String(t.project_id), String(c.id));
+    return this.draftResult(t, c, session.id, { replaced: [request.actionId], actionIds: created });
+  }
+  /** Replace several drafts of one note with one. The originals stay in history as merged. */
+  private async mergeDrafts(t: Row, c: Row, session: NoteRefinementSession, request: { actionIds: string[]; reason: string; draft: Record<string, unknown> }) {
+    const ids = [...new Set(request.actionIds)];
+    if (ids.length < 2) throw new Error("A merge needs at least two different drafts.");
+    const drafts = await Promise.all(ids.map((id) => this.pendingDraft(c, session.id, id)));
+    if (new Set(drafts.map((draft) => draft.noteId)).size > 1) {
+      throw new Error("Only drafts from the same note can be merged, so the ticket keeps one source note.");
+    }
+    const proposal = this.draftFrom(drafts[0], request.draft);
+    for (const draft of drafts) this.draftFrom(draft, {});
+    const [created] = (await this.proposeRefinement(t, c, session, [proposal])).result.actionIds;
+    if (ids.includes(created)) throw new Error("The merged draft is identical to one of the originals; change it or revise that draft instead.");
+    for (const id of ids) {
+      await this.supersedeAction(id, `Merged: ${request.reason}`, created);
+      await recordDraftRevision(this.db, { sessionId: session.id, actionId: id, kind: "merged", reason: request.reason, relatedActionIds: [created] });
+    }
+    await recordDraftRevision(this.db, { sessionId: session.id, actionId: created, kind: "merged", reason: request.reason, relatedActionIds: ids });
+    this.changed(String(t.project_id), String(c.id));
+    return this.draftResult(t, c, session.id, { replaced: ids, actionIds: [created] });
+  }
+  /** Remove a pending draft the user no longer wants. No ticket, and the note stays raw. */
+  private async dropDraft(c: Row, session: NoteRefinementSession, request: { actionId: string; reason: string }) {
+    await this.pendingDraft(c, session.id, request.actionId);
+    await this.supersedeAction(request.actionId, `Dropped: ${request.reason}`);
+    await recordDraftRevision(this.db, { sessionId: session.id, actionId: request.actionId, kind: "dropped", reason: request.reason });
+    await refreshRefinementSessionState(this.db, session.id);
+    return this.draftResult({ project_id: c.project_id }, c, session.id, { dropped: request.actionId });
+  }
+  private async draftResult(t: Row, c: Row, sessionId: string, result: Record<string, unknown>) {
+    await refreshRefinementSessionState(this.db, sessionId);
+    this.changed(String(t.project_id), String(c.id));
+    return { ok: true, result: { ...result, session: await getRefinementSession(this.db, String(t.project_id), String(c.id), sessionId), message: "The draft changed. Nothing was created; the user still decides." } };
   }
 
   private async proposeRefinement(
@@ -1594,9 +1780,7 @@ export class PlanningService {
         proposal,
         title: item.title || note.title || "note",
         action,
-        requestKey: `refine:${createHash("sha256")
-          .update(JSON.stringify(action))
-          .digest("hex")}`,
+        requestKey: refineRequestKey(action),
       });
     }
 

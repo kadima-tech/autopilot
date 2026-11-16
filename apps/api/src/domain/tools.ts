@@ -179,7 +179,7 @@ const BUILTIN_TOOLS: BuildinTool[] = [
     description: "Turn a rough note into a structured ticket proposal.",
     permission: "planning:write",
     parameters: [param("noteId", "string", "The rough note to refine.")],
-    roles: ["pm"],
+    roles: ["pm", "breakout"],
   },
   {
     key: "planning.note",

@@ -101,7 +101,7 @@ test("a breakout agent gets a focused lease and narrower tools", async (t) => {
   await f.service.tool(token, { tool: "focus", input: { panel: "board", reason: "Review the board" } });
 
   await assert.rejects(f.service.tool(token, { tool: "plan", input: { body: "Changed", expectedRevision: 0, summary: "No" } }), /breakout can only capture/);
-  await assert.rejects(f.service.tool(token, { tool: "refine", input: { operation: "start" } }), /breakout can only capture/);
+  await assert.rejects(f.service.tool(token, { tool: "refine", input: { operation: "start" } }), /cannot start one/);
   await assert.rejects(f.service.tool(token, action("delegate", { kind: "delegate", taskId: "task1", objective: "Build it" })), /only propose new tickets/);
   await assert.rejects(f.service.tool(token, action("update", { kind: "update_task", taskId: "task1", title: "Move it" })), /only propose new tickets/);
 

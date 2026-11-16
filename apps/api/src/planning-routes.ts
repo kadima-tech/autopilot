@@ -20,6 +20,8 @@ export function registerPlanningRoutes(app: FastifyInstance, planning: PlanningS
   app.get<{Params:{id:string};Querystring:{before?:string}}>("/api/planning/conversations/:id",(req,reply)=>respond(reply,()=>planning.detail(req.params.id,req.query.before?z.coerce.number().int().positive().parse(req.query.before):undefined)));
   /** Open one focused breakout from a PM conversation; the link is recorded there. */
   app.post<{Params:{id:string}}>("/api/planning/conversations/:id/breakouts",(req,reply)=>respond(reply,async()=>({ok:true,breakout:await planning.openBreakout(req.params.id,req.body)})));
+  /** Start a refinement working session (a breakout holding the notes and their drafts). Creates no ticket. */
+  app.post<{Params:{id:string}}>("/api/planning/conversations/:id/refinements",(req,reply)=>respond(reply,async()=>({ok:true,...await planning.startRefinementSession(req.params.id,req.body)})));
   /** Send the reviewed summary back to the PM thread. Nothing is applied here. */
   app.post<{Params:{id:string}}>("/api/planning/breakouts/:id/return",(req,reply)=>respond(reply,async()=>({ok:true,breakout:await planning.returnBreakout(req.params.id,req.body)})));
   /** Alias of chat.send for a PM or breakout conversation. */

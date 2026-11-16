@@ -7,8 +7,8 @@ use autopilot_chat::{ChatWidget, WidgetCx, WidgetRegistry};
 use autopilot_shared::chat::ChatEntry;
 use autopilot_shared::de::text_at;
 use autopilot_shared::planning::{
-    action_kind, action_title, apply_label, outcome_title, pending_proposals, PlanningTarget,
-    APPLY, DISMISS, OPEN,
+    action_kind, action_title, apply_label, draft_parts, outcome_title, pending_proposals,
+    revision_line, PlanningTarget, APPLY, DISMISS, OPEN,
 };
 use autopilot_shared::present::Tone;
 use autopilot_ui::theme::{color, theme};
@@ -115,6 +115,7 @@ impl ChatWidget for Refinement {
         let session = &data.data["session"];
         let session_id = text_at(session, "id");
         let notes = session["notes"].as_array().cloned().unwrap_or_default();
+        let actions = data.data["actions"].as_array().cloned().unwrap_or_default();
         let completed = text_at(session, "status") == "completed";
         let pending = pending_proposals(session);
         let all = PlanningTarget::Refinement {
@@ -161,6 +162,15 @@ impl ChatWidget for Refinement {
                     }
                     .key();
                     let status = text_at(proposal, "status");
+                    // The live draft sits under its title so the discussion and
+                    // the ticket it shapes are read together; a replaced or
+                    // rejected draft keeps its title and history only.
+                    let draft = actions
+                        .iter()
+                        .find(|action| text_at(action, "id") == action_id)
+                        .map(draft_parts)
+                        .unwrap_or_default();
+                    let revisions = proposal["revisions"].as_array().cloned().unwrap_or_default();
                     div()
                         .flex()
                         .flex_col()
@@ -176,6 +186,16 @@ impl ChatWidget for Refinement {
                                 .child(div().flex_1())
                                 .child(hint(status.clone())),
                         )
+                        .when(status == "pending", |el| {
+                            el.children(draft.iter().map(|(label, body)| {
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(hint(*label))
+                                    .child(cards::dim(body.clone()))
+                            }))
+                        })
+                        .children(revisions.iter().map(|revision| hint(revision_line(revision))))
                         .when(status == "pending" && ctx.is_open(&target), |el| {
                             el.child(cards::buttons(vec![
                                 decide(ctx, &target, APPLY, "Approve proposal")
@@ -207,7 +227,7 @@ impl ChatWidget for Refinement {
                     ))),
             )
             .child(hint(
-                "One proposal per high-level ticket. Nothing is created until you approve it.",
+                "One draft per ticket. Discuss, revise, split or merge it in the conversation; nothing is created until you approve it.",
             ))
             .children(note_cards)
             .when(!pending.is_empty() && ctx.is_open(&all), |el| {
