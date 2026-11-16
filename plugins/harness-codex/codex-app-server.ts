@@ -13,6 +13,7 @@
  * routing), before any user turn, so the handler is installed first.
  */
 
+import { sandboxConfig } from "./sandbox-config";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { BrokerMintedToken } from "@autopilot/contracts";
 
@@ -61,6 +62,11 @@ interface Pending {
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
+/** How the app-server is started: its sandbox configuration applies to every thread it runs. */
+export function appServerArgs(sandbox: string): string[] {
+  return ["app-server", ...sandboxConfig(sandbox), "--listen", "stdio://"];
+}
+
 class JsonRpcConnection {
   private child: ChildProcessWithoutNullStreams;
   private nextId = 1;
@@ -71,8 +77,8 @@ class JsonRpcConnection {
   private onNotification: (method: string, params: any) => void = () => {};
   private onRequest: (method: string, params: any, id: number) => void = () => {};
 
-  constructor(binary: string, options: { cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal }) {
-    this.child = spawn(binary, ["app-server", "--listen", "stdio://"], {
+  constructor(binary: string, options: { cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal; sandbox: string }) {
+    this.child = spawn(binary, appServerArgs(options.sandbox), {
       cwd: options.cwd,
       env: options.env,
       stdio: ["pipe", "pipe", "pipe"],
@@ -272,6 +278,7 @@ export async function runCodexAppServer(options: CodexAppServerOptions): Promise
     cwd: options.cwd,
     env: options.env,
     signal: options.signal,
+    sandbox: options.sandbox,
   });
   let lastText = "";
   let toolCalls = 0;
