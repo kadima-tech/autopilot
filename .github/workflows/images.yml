@@ -5,13 +5,25 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+    # The native app, docs and prose are not part of either image, and nothing
+    # in this workflow tests them. Main still builds every commit: deploys wait
+    # for an image of the commit they deploy.
+    paths-ignore:
+      - "apps/native/**"
+      - "docs/**"
+      - "**/*.md"
   workflow_dispatch:
 
+# A newer push to a pull request cancels its older run. Every main commit runs
+# to completion and in parallel with the previous one; only publishing is
+# serialised (see the publish job), so a main run no longer queues behind the
+# previous run's tests.
 concurrency:
-  group: images-${{ github.ref }}
+  group: images-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Typecheck plus the small suites; the API suite runs beside it in shards.
   check:
     runs-on: ubuntu-latest
     steps:
@@ -25,7 +37,33 @@ jobs:
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       - run: pnpm typecheck
-      - run: pnpm test
+      - run: pnpm --filter @autopilot/contracts test
+      - run: pnpm --filter @autopilot/runtime-agent test
+      - run: pnpm --filter "./plugins/*" test
+      - run: pnpm --filter @autopilot/desktop test
+
+  # The API suite is most of the test time; Node's own sharding splits its
+  # files across runners.
+  api-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/2", "2/2"]
+    name: api-tests (${{ matrix.shard }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - run: pnpm --filter @autopilot/api test
+        env:
+          TEST_SHARD: ${{ matrix.shard }}
 
   smoke:
     runs-on: ubuntu-latest
@@ -35,6 +73,9 @@ jobs:
         with:
           node-version: 22
       - uses: docker/setup-buildx-action@v3
+      # The same daily value as publish, so both reuse the harness-CLI layer.
+      - id: day
+        run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - name: Build api (amd64)
         uses: docker/build-push-action@v6
         with:
@@ -55,14 +96,21 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: autopilot-worker:smoke
-          build-args: AUTOPILOT_COMMIT=${{ github.sha }}
+          build-args: |
+            AUTOPILOT_COMMIT=${{ github.sha }}
+            HARNESS_CLI_REFRESH=${{ steps.day.outputs.date }}
           cache-from: type=gha,scope=autopilot-worker
       - run: deploy/docker/smoke-test.sh autopilot-api:smoke autopilot-worker:smoke
 
   publish:
     if: github.event_name != 'pull_request'
-    needs: [check, smoke]
+    needs: [check, api-tests, smoke]
     runs-on: ubuntu-latest
+    # Publishes run one at a time per ref; a newer commit's publish replaces a
+    # waiting older one, so `latest` always ends on the newest commit.
+    concurrency:
+      group: images-publish-${{ github.ref }}-${{ matrix.target }}
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
@@ -81,6 +129,8 @@ jobs:
       - run: gcloud auth configure-docker ${{ vars.GCP_REGION }}-docker.pkg.dev --quiet
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
+      - id: day
+        run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - id: meta
         uses: docker/metadata-action@v5
         with:
@@ -98,6 +148,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          build-args: AUTOPILOT_COMMIT=${{ github.sha }}
+          build-args: |
+            AUTOPILOT_COMMIT=${{ github.sha }}
+            HARNESS_CLI_REFRESH=${{ steps.day.outputs.date }}
           cache-from: type=gha,scope=autopilot-${{ matrix.target }}
           cache-to: type=gha,mode=max,scope=autopilot-${{ matrix.target }}
