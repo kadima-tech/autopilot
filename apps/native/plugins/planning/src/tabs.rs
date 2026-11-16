@@ -259,7 +259,16 @@ impl PlanningScreen {
         body.into_any_element()
     }
 
-    pub(super) fn render_notes(&self, _cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_notes(&self, cx: &mut Context<Self>) -> AnyElement {
+        let refining = self.busy == Some(Busy::Refinement);
+        let refinable: Vec<String> = self
+            .notes
+            .value
+            .iter()
+            .flatten()
+            .filter(|n| matches!(n.status.as_str(), "raw" | "shaping"))
+            .map(|n| n.id.clone())
+            .collect();
         let head = div()
             .flex()
             .items_center()
@@ -270,7 +279,17 @@ impl PlanningScreen {
                 el.child(Count::new(notes.iter().filter(|n| n.is_open()).count()))
             })
             .child(hint("Capture an idea before it becomes a ticket."))
-            .child(div().flex_1());
+            .child(div().flex_1())
+            .when(refinable.len() > 1, |el| {
+                let ids = refinable.clone();
+                el.child(
+                    Button::new("notes-refine-all", format!("Refine all {}", ids.len()))
+                        .pending(refining)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.start_refinement(ids.clone(), cx)
+                        })),
+                )
+            });
         let body = tab_body("planning-notes").child(head);
         let Some(notes) = &self.notes.value else {
             return body
@@ -289,6 +308,7 @@ impl PlanningScreen {
             ))
         })
         .children(open.into_iter().map(|n| {
+            let id = n.id.clone();
             card()
                 .flex_none()
                 .child(
@@ -301,7 +321,14 @@ impl PlanningScreen {
                             other => other.to_owned(),
                         }))
                         .child(div().flex_1())
-                        .child(hint(relative_time(&n.updated_at, now))),
+                        .child(hint(relative_time(&n.updated_at, now)))
+                        .child(
+                            Button::new(SharedString::from(format!("refine-{id}")), "Refine")
+                                .pending(refining)
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.start_refinement(vec![id.clone()], cx)
+                                })),
+                        ),
                 )
                 .when(!n.excerpt.trim().is_empty(), |el| {
                     el.child(cards::dim(n.excerpt.trim().to_owned()))

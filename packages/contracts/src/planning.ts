@@ -243,6 +243,17 @@ export interface NoteRefinementItem {
   proposals: NoteRefinementProposal[];
 }
 
+/** One change the discussion made to a draft, with the reason it was made. */
+export interface RefinementDraftRevision {
+  kind: "revised" | "split" | "merged" | "dropped";
+  reason: string;
+  /** Draft fields that changed (revised), or an empty list for lineage entries. */
+  fields: string[];
+  /** The other drafts this one was split from/into or merged with. */
+  relatedActionIds: string[];
+  createdAt: string;
+}
+
 /** A proposal pointer; the full action stays in the planning_actions ledger. */
 export interface NoteRefinementProposal {
   actionId: string;
@@ -250,6 +261,8 @@ export interface NoteRefinementProposal {
   title: string;
   status: PlanningAction["status"];
   taskId: string | null;
+  /** What the discussion changed in this draft and why, oldest first. */
+  revisions: RefinementDraftRevision[];
 }
 
 /** A refinement session as the conversation renders it after a reload. */

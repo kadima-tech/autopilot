@@ -5,8 +5,9 @@ use super::backend::PlanningBackend;
 use super::{Busy, PlanningScreen};
 use autopilot_kit::screen::{self, ScreenEvent};
 use autopilot_chat::{chat_view, ApiChatSource, ChatIntent};
+use autopilot_shared::api::ApiResult;
 use autopilot_shared::planning::{
-    autonomy_settings, PlanningConversation, PlanningTab, PlanningTarget,
+    autonomy_settings, PlanningBreakout, PlanningConversation, PlanningTab, PlanningTarget,
 };
 use gpui::{prelude::*, Context};
 use std::sync::Arc;
@@ -162,20 +163,66 @@ impl PlanningScreen {
             cx,
             move |client| client.planning_breakout(&parent, &title, &problem),
             |this, result, cx| {
-                this.busy = None;
-                match result {
-                    Ok(breakout) => {
-                        this.breakout_title.update(cx, |input, cx| input.clear(cx));
-                        this.breakout_problem
-                            .update(cx, |input, cx| input.clear(cx));
-                        this.want = Some(breakout.conversation_id);
-                        this.tab = PlanningTab::Conversation;
-                        this.load(cx);
-                        cx.emit(ScreenEvent::Changed);
-                    }
-                    Err(error) => this.write_error = Some(error.message()),
+                if result.is_ok() {
+                    this.breakout_title.update(cx, |input, cx| input.clear(cx));
+                    this.breakout_problem
+                        .update(cx, |input, cx| input.clear(cx));
                 }
+                this.finish_breakout(result, cx);
             },
         );
+    }
+
+    /// The PM thread a refinement session hangs from: the open one, or the
+    /// parent of the open breakout, else the newest PM thread.
+    fn pm_thread_id(&self) -> Option<String> {
+        let (conversation, _) = self.chat.as_ref()?;
+        if conversation.is_breakout() {
+            self.overview
+                .iter()
+                .flat_map(|o| &o.breakouts)
+                .find(|b| b.conversation_id == conversation.id)
+                .map(|b| b.parent_conversation_id.clone())
+        } else if conversation.is_external() {
+            self.default_conversation()
+        } else {
+            Some(conversation.id.clone())
+        }
+    }
+
+    /// Start a refinement working session for `note_ids` and open it. The
+    /// session is a breakout, so the list, history and run states are the
+    /// breakout surface's own; starting creates no ticket.
+    pub(super) fn start_refinement(&mut self, note_ids: Vec<String>, cx: &mut Context<Self>) {
+        let Some(parent) = self.pm_thread_id() else {
+            return;
+        };
+        if note_ids.is_empty() || self.busy.is_some() {
+            return;
+        }
+        self.busy = Some(Busy::Refinement);
+        self.write_error = None;
+        cx.notify();
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.planning_start_refinement(&parent, &note_ids),
+            |this, result, cx| this.finish_breakout(result, cx),
+        );
+    }
+
+    /// Land on a newly opened breakout, or show why it could not open.
+    fn finish_breakout(&mut self, result: ApiResult<PlanningBreakout>, cx: &mut Context<Self>) {
+        self.busy = None;
+        match result {
+            Ok(breakout) => {
+                self.want = Some(breakout.conversation_id);
+                self.tab = PlanningTab::Conversation;
+                self.load(cx);
+                cx.emit(ScreenEvent::Changed);
+            }
+            Err(error) => self.write_error = Some(error.message()),
+        }
+        cx.notify();
     }
 }

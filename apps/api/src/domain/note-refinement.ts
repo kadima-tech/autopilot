@@ -2,6 +2,7 @@ import {
   type NoteRefinementItem,
   type NoteRefinementProposal,
   type NoteRefinementSession,
+  type RefinementDraftRevision,
   type ProjectNoteView,
   type ProjectTaskStatus,
 } from "@autopilot/contracts";
@@ -32,6 +33,11 @@ export interface RefinementScopedContext {
   notes: ProjectNoteView[];
   relatedTickets: Array<RefinementRelatedTicket & { noteId: string }>;
   conventions: string;
+}
+
+function jsonList(value: unknown): string[] {
+  const parsed = typeof value === "string" ? JSON.parse(value) : value;
+  return Array.isArray(parsed) ? parsed.map(String) : [];
 }
 
 function sessionStatus(value: unknown): NoteRefinementSession["status"] {
@@ -105,6 +111,24 @@ export async function listRefinementSessions(
       order by a.created_at asc, a.id asc`,
     [conversationId, ...sessionIds],
   );
+  const revisionRows = await db.rows<Row>(
+    `select * from note_refinement_revisions
+      where session_id in (${sessionIds.map((_, index) => `$${index + 1}`).join(", ")})
+      order by created_at asc, id asc`,
+    sessionIds,
+  );
+  const revisions = new Map<string, RefinementDraftRevision[]>();
+  for (const row of revisionRows) {
+    const list = revisions.get(String(row.action_id)) ?? [];
+    list.push({
+      kind: String(row.kind) as RefinementDraftRevision["kind"],
+      reason: String(row.reason ?? ""),
+      fields: jsonList(row.fields),
+      relatedActionIds: jsonList(row.related_action_ids),
+      createdAt: toIso(row.created_at) ?? new Date().toISOString(),
+    });
+    revisions.set(String(row.action_id), list);
+  }
   const noteIds = [...new Set(items.map((row) => String(row.note_id)))];
   const links = await loadNoteTicketLinks(db, projectId, noteIds);
 
@@ -129,6 +153,7 @@ export async function listRefinementSessions(
           : typeof action.targetTaskId === "string"
             ? action.targetTaskId
             : null,
+      revisions: revisions.get(String(row.id)) ?? [],
     });
     proposals.set(key, list);
   }
@@ -196,6 +221,33 @@ export async function createRefinementSession(
   const session = await getRefinementSession(db, input.projectId, input.conversationId, sessionId);
   if (!session) throw new Error("The refinement session could not be read back.");
   return session;
+}
+
+/** Record what the discussion did to one draft, so the session can show it. */
+export async function recordDraftRevision(
+  db: Db,
+  input: {
+    sessionId: string;
+    actionId: string;
+    kind: RefinementDraftRevision["kind"];
+    reason: string;
+    fields?: string[];
+    relatedActionIds?: string[];
+  },
+): Promise<void> {
+  await db.rows(
+    `insert into note_refinement_revisions(id, session_id, action_id, kind, reason, fields, related_action_ids)
+     values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb)`,
+    [
+      newId("nrev"),
+      input.sessionId,
+      input.actionId,
+      input.kind,
+      input.reason,
+      JSON.stringify(input.fields ?? []),
+      JSON.stringify(input.relatedActionIds ?? []),
+    ],
+  );
 }
 
 /** Mark every open session item for a note as promoted after a ticket is created. */

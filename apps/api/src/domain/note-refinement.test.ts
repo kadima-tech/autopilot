@@ -491,3 +491,85 @@ test("an existing feature that lacks a design pass can be given one by an update
     1,
   );
 });
+
+test("a refinement session is a breakout the user works through: drafts are revised, split, merged and dropped before any decision", async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const noteA = await f.createNote("Onboarding idea", "Make the first run obvious and add a tour.");
+  const noteB = await f.createNote("Billing idea", "Show usage on the invoice.");
+
+  const started = await f.service.startRefinementSession(f.conversation.id, { noteIds: [noteA.id, noteB.id] });
+  assert.match(started.breakout.title, /^Refine: Onboarding idea \+1 more/);
+  assert.equal(started.session.conversationId, started.breakout.conversationId);
+  assert.equal(started.session.notes.length, 2);
+  // Starting creates nothing: no proposal, no ticket, notes stay raw.
+  assert.equal(Number((await f.db.one<any>(`select count(*)::int as n from planning_actions where action->>'kind' = 'refine_note'`))?.n), 0);
+  assert.equal((await getProjectNoteView(f.db, "p1", noteA.id))?.status, "raw");
+  const pm = await f.service.detail(f.conversation.id);
+  assert.equal(pm.refinements.length, 0);
+  assert.equal(pm.breakouts[0]?.id, started.breakout.id);
+  await assert.rejects(f.service.startRefinementSession(started.breakout.conversationId, {}), /project-manager/);
+
+  await f.service.message(started.breakout.conversationId, { text: "Let's shape the onboarding note", requestId: "b1" });
+  const lease = (await f.service.lease("rt", ["codex"]))!;
+  assert.equal(lease.purpose, "breakout");
+  assert.match(lease.task.objective, new RegExp(started.session.id));
+  const refine = async (input: unknown) => (await f.service.tool(lease.tools!.token, { tool: "refine", input })).result as any;
+  const sessionId = started.session.id;
+
+  const proposed = await refine({ operation: "propose", sessionId, proposals: [proposal(noteA.id, "Guided onboarding")] });
+  const original = proposed.actionIds[0] as string;
+
+  // Revise: the draft changes in place, with the reason and fields recorded.
+  const revised = await refine({
+    operation: "revise", sessionId, actionId: original, reason: "User asked to keep the tour out of scope",
+    changes: { boundaries: "No product tour.", designDecision: "required", designReason: "First-run screens change." },
+  });
+  assert.deepEqual(revised.changed, ["boundaries", "designDecision", "designReason"]);
+  const action = (await f.service.detail(started.breakout.conversationId)).actions.find((a) => a.id === original)!;
+  assert.equal(action.status, "pending");
+  assert.equal((action.action as any).boundaries, "No product tour.");
+  assert.equal((action.action as any).designDecision, "required");
+  const draftItem = revised.session.notes.find((n: any) => n.noteId === noteA.id);
+  assert.equal(draftItem.proposals[0].revisions[0].kind, "revised");
+  assert.match(draftItem.proposals[0].revisions[0].reason, /tour/);
+  await assert.rejects(refine({ operation: "revise", sessionId, actionId: original, reason: "Same", changes: { boundaries: "No product tour." } }), /changes nothing/);
+
+  // Split: two drafts, the original is replaced, never silently.
+  const split = await refine({
+    operation: "split", sessionId, actionId: original, reason: "Tour and first-run copy ship separately",
+    drafts: [proposal(noteA.id, "First-run copy"), proposal(noteA.id, "Product tour")].map(({ noteId: _n, intent: _i, ...draft }) => draft),
+  });
+  assert.equal(split.actionIds.length, 2);
+  const detail = await f.service.detail(started.breakout.conversationId);
+  assert.equal(detail.actions.find((a) => a.id === original)?.status, "superseded");
+  const [first, second] = split.actionIds as string[];
+
+  // Merge: back into one draft; the note link is kept.
+  const merged = await refine({
+    operation: "merge", sessionId, actionIds: [first, second], reason: "Shipping together after all",
+    draft: { title: "Onboarding", outcome: "o", boundaries: "b", acceptanceCriteria: "a", status: "backlog", designDecision: "not_required", designReason: "No new surface." },
+  });
+  assert.equal(merged.actionIds.length, 1);
+  const mergedId = merged.actionIds[0] as string;
+  await assert.rejects(refine({ operation: "revise", sessionId, actionId: first, reason: "x", changes: { title: "Late" } }), /superseded/);
+
+  // A draft from the other note cannot be merged with it; drop works and creates nothing.
+  const other = (await refine({ operation: "propose", sessionId, proposals: [proposal(noteB.id, "Usage on invoice")] })).actionIds[0] as string;
+  await assert.rejects(refine({ operation: "merge", sessionId, actionIds: [mergedId, other], reason: "x", draft: { title: "t", outcome: "o", boundaries: "b", acceptanceCriteria: "a", designDecision: "not_required", designReason: "r" } }), /same note/);
+  await refine({ operation: "drop", sessionId, actionId: other, reason: "Not now" });
+  assert.equal((await f.service.detail(started.breakout.conversationId)).actions.find((a) => a.id === other)?.status, "superseded");
+  assert.equal(Number((await f.db.one<any>(`select count(*)::int as n from project_tasks where id <> 'existing'`))?.n), 0);
+
+  // Nothing applied itself; only an explicit decision creates exactly one ticket, once.
+  const decided = await f.service.decideRefinement(started.breakout.conversationId, sessionId, "approve", [mergedId]);
+  assert.equal(decided.results[0].ok, true);
+  assert.equal(Number((await f.db.one<any>(`select count(*)::int as n from project_tasks where kind = 'feature' and id <> 'existing'`))?.n), 1);
+  const again = await f.service.decideRefinement(started.breakout.conversationId, sessionId, "approve").catch(() => null);
+  assert.equal(Number((await f.db.one<any>(`select count(*)::int as n from project_tasks where kind = 'feature' and id <> 'existing'`))?.n), 1);
+  void again;
+  const finalSession = decided.session!;
+  const itemA = finalSession.notes.find((n) => n.noteId === noteA.id)!;
+  assert.equal(itemA.state, "promoted");
+  assert.equal(itemA.producedTickets.length, 1);
+});

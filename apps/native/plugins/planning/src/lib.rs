@@ -45,6 +45,7 @@ type Chat = Entity<ChatView<ApiChatSource>>;
 enum Busy {
     Autonomy,
     Breakout,
+    Refinement,
 }
 
 /// A read the screen loads on demand, kept per key (a project or a

@@ -1017,6 +1017,21 @@ create table if not exists note_refinement_items (
 );
 create index if not exists note_refinement_items_note_idx
   on note_refinement_items (note_id);
+-- What the discussion changed in a draft (revise, split, merge, drop) and why.
+-- The draft itself stays in planning_actions; this is only its history.
+create table if not exists note_refinement_revisions (
+ id text primary key,
+ session_id text not null references note_refinement_sessions(id) on delete cascade,
+ action_id text not null,
+ kind text not null,
+ reason text not null default '',
+ fields jsonb not null default '[]'::jsonb,
+ related_action_ids jsonb not null default '[]'::jsonb,
+ created_at timestamptz not null default now(),
+ check (kind in ('revised','split','merged','dropped'))
+);
+create index if not exists note_refinement_revisions_session_idx
+  on note_refinement_revisions (session_id, created_at);
 
 -- Design reviews belong to one design ticket. They are deliberately not a
 -- board column and they never change a ticket's status by themselves: the ticket
@@ -1702,6 +1717,19 @@ export const MIGRATIONS: string[] = [
    )`,
   `create index if not exists note_refinement_items_note_idx
      on note_refinement_items (note_id)`,
+  `create table if not exists note_refinement_revisions (
+     id text primary key,
+     session_id text not null references note_refinement_sessions(id) on delete cascade,
+     action_id text not null,
+     kind text not null,
+     reason text not null default '',
+     fields jsonb not null default '[]'::jsonb,
+     related_action_ids jsonb not null default '[]'::jsonb,
+     created_at timestamptz not null default now(),
+     check (kind in ('revised','split','merged','dropped'))
+   )`,
+  `create index if not exists note_refinement_revisions_session_idx
+     on note_refinement_revisions (session_id, created_at)`,
 
   // Global capture extends the existing note model additively. The note content
   // still lands in project_notes; only routing/provenance columns are added.

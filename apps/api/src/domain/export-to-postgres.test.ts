@@ -105,6 +105,7 @@ insert into planning_breakouts (id, project_id, parent_conversation_id, conversa
   ('brk_1', 'proj_1', 'pconv_1', 'pconv_2', 'Focus', 'A problem');
 insert into note_refinement_sessions (id, project_id, conversation_id) values ('nrs_1', 'proj_1', 'pconv_1');
 insert into note_refinement_items (id, session_id, note_id) values ('nri_1', 'nrs_1', 'note_1');
+insert into note_refinement_revisions (id, session_id, action_id, kind, reason) values ('nrr_1', 'nrs_1', 'pa_1', 'revised', 'Tightened boundaries');
 insert into pm_reports (dedupe_key, project_id, conversation_id, workstream_id, source_seq, kind, disposition) values
   ('pmr_1', 'proj_1', 'pconv_1', 'ws_1', 1, 'run_completed', 'noted');
 insert into pm_report_cursor (id, seq) values ('default', 1);

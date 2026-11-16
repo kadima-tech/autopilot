@@ -424,6 +424,24 @@ pub struct NoteRefinementItem {
     pub proposals: Vec<NoteRefinementProposal>,
 }
 
+/// One change the discussion made to a draft, with the reason it was made.
+#[view]
+pub struct RefinementDraftRevision {
+    pub kind: RefinementRevisionKind,
+    pub reason: String,
+    pub fields: Vec<String>,
+    pub related_action_ids: Vec<String>,
+    pub created_at: String,
+}
+
+#[contract]
+pub enum RefinementRevisionKind {
+    Revised,
+    Split,
+    Merged,
+    Dropped,
+}
+
 /// A proposal pointer; the full action stays in the planning_actions ledger.
 #[view]
 pub struct NoteRefinementProposal {
@@ -432,6 +450,7 @@ pub struct NoteRefinementProposal {
     pub title: String,
     pub status: PlanningActionStatus,
     pub task_id: Option<String>,
+    pub revisions: Vec<RefinementDraftRevision>,
 }
 
 #[contract]
