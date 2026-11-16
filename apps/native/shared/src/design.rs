@@ -270,6 +270,17 @@ impl ProjectTask {
         self.design.as_ref()?.awaiting_gate.as_deref()
     }
 
+    /// The design run failed and stopped (`design.status == "blocked"`); it
+    /// cannot continue until the user acts.
+    pub fn is_blocked(&self) -> bool {
+        self.awaiting().is_none() && self.design.as_ref().is_some_and(|d| d.status == "blocked")
+    }
+
+    /// Whether the design waits on the user: a gate to decide or a failed run.
+    pub fn needs_you(&self) -> bool {
+        self.awaiting().is_some() || self.is_blocked()
+    }
+
     /// The card's source tag (`sourceLabel`, or `Platform`).
     pub fn source_label(&self) -> String {
         let platform = self
@@ -381,7 +392,7 @@ impl DesignGroup {
 
     /// Port of `designWorkspaceGroup`.
     pub fn of(task: &ProjectTask) -> Self {
-        if task.awaiting().is_some() {
+        if task.needs_you() {
             DesignGroup::NeedsYou
         } else if matches!(task.status.as_str(), "done" | "cancelled") {
             DesignGroup::Recent
@@ -402,7 +413,7 @@ pub fn design_tasks<'a>(
 ) -> Vec<&'a ProjectTask> {
     let needle = query.trim().to_lowercase();
     let priority = |task: &ProjectTask| {
-        if task.awaiting().is_some() {
+        if task.needs_you() {
             0
         } else if task.status == "in_progress" {
             1
@@ -467,6 +478,7 @@ pub fn row_meta(task: &ProjectTask) -> String {
     let status = match task.awaiting() {
         Some("g2") => "Pick a design".to_owned(),
         Some(_) => "Needs your feedback".to_owned(),
+        None if task.is_blocked() => "Blocked".to_owned(),
         None => task.status.replace('_', " "),
     };
     let stage = task
@@ -480,7 +492,7 @@ pub fn row_meta(task: &ProjectTask) -> String {
 /// Port of the web's row `statusTone`. The web's default is blue (the
 /// accent); its violet for `in_review` has no dot tone, so it shares the accent.
 pub fn row_tone(task: &ProjectTask) -> Tone {
-    if task.awaiting().is_some() {
+    if task.needs_you() {
         Tone::Amber
     } else {
         match task.status.as_str() {
@@ -1529,6 +1541,17 @@ mod tests {
         );
         assert_eq!(empty_note(true, "zzz", true), Some("No matching designs."));
         assert_eq!(empty_note(true, "gate", false), None);
+    }
+
+    #[test]
+    fn a_blocked_design_lands_in_needs_you() {
+        let mut ticket = task("d", "in_progress", None, "");
+        ticket.design.as_mut().unwrap().status = "blocked".into();
+        assert_eq!(DesignGroup::of(&ticket), DesignGroup::NeedsYou);
+        assert_eq!(row_meta(&ticket), "Blocked · Directions");
+        assert_eq!(row_tone(&ticket), Tone::Amber);
+        let running = task("r", "in_progress", None, "");
+        assert_eq!(DesignGroup::of(&running), DesignGroup::Designing);
     }
 
     #[test]
