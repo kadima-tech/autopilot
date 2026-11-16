@@ -159,7 +159,7 @@ export const PLANNING_TOOLS = `Tools (JSON input can also be supplied with --inp
   autopilot planning focus --input '{"panel":"workers","workstreamId":"<actual workstream id>","reason":"This worker needs attention"}'
   autopilot planning action --input '{"requestKey":"<stable descriptive key>","reason":"<why>","action":{"kind":"create_task","title":"...","objective":"...","status":"backlog","designDecision":"required","designReason":"<why design is or is not needed>"}}'
   autopilot planning action --input '{"requestKey":"...","reason":"...","action":{"kind":"update_task","taskId":"...","status":"planned","designDecision":"not_required","designReason":"<why design is or is not needed>"}}'
-  autopilot planning action --input '{"requestKey":"...","reason":"...","action":{"kind":"delegate","taskId":"...","objective":"<scoped work and required output>","risk":"low"}}'
+  autopilot planning action --input '{"requestKey":"...","reason":"...","action":{"kind":"delegate","taskId":"...","repoId":"<id of the repository from the context; required when the project has several>","objective":"<scoped work and required output>","risk":"low"}}'
   autopilot planning refine --input '{"operation":"start","noteIds":["<note id>"],"reason":"Refine the onboarding note"}'
   autopilot planning refine --input '{"operation":"start","mode":"unrefined","reason":"Triage my unrefined notes"}'
   autopilot planning refine --input '{"operation":"context","sessionId":"<session id>"}'

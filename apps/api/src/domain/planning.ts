@@ -913,6 +913,25 @@ export class PlanningService {
       workstreamId: null,
     };
   }
+  /**
+   * The repository a delegation works in. A project with several has no
+   * meaningful default, so the PM must name one; the id or the name both work.
+   */
+  private async delegationRepo(projectId: string, requested?: string): Promise<string | undefined> {
+    const repos = await this.db.rows<Row>(
+      `select id,name from repos where project_id=$1 order by sort_order asc, created_at asc`,
+      [projectId],
+    );
+    const choices = () => repos.map((repo) => `${repo.name} (${repo.id})`).join(", ");
+    const wanted = requested?.trim();
+    if (!wanted) {
+      if (repos.length > 1) throw new Error(`This project has ${repos.length} repositories. Set repoId to the one this work belongs in: ${choices()}.`);
+      return undefined;
+    }
+    const match = repos.find((repo) => repo.id === wanted) ?? repos.find((repo) => String(repo.name).toLowerCase() === wanted.toLowerCase());
+    if (!match) throw new Error(`Repository does not belong to this project. Choose one of: ${choices()}.`);
+    return String(match.id);
+  }
   private async taskInProject(id:string,projectId:string) {
     // The PM sees both the internal id and the tracker identifier (e.g. COR-12)
     // on every ticket and may use either; the internal id always wins.
@@ -1008,7 +1027,7 @@ export class PlanningService {
       // Store the internal id so every later check keys on it.
       input.action.taskId=String(task.id);
     }
-    if(input.action.kind==="delegate" && input.action.repoId && !(await this.db.one(`select id from repos where id=$1 and project_id=$2`,[input.action.repoId,t.project_id])))throw new Error("Repository does not belong to this project");
+    if(input.action.kind==="delegate") input.action.repoId=await this.delegationRepo(String(t.project_id),input.action.repoId);
     if(input.action.kind==="delegate") return await this.proposeDelegation(t,c,input,task!);
     const actionId=newId("paction");
     await this.db.rows(`insert into planning_actions(id,conversation_id,turn_id,request_key,action,reason,expected_updated_at,project_task_id) values($1,$2,$3,$4,$5::jsonb,$6,(select updated_at from project_tasks where id=$7),$7)`,[actionId,c.id,t.id,input.requestKey,JSON.stringify(input.action),input.reason,task?.id??null]);

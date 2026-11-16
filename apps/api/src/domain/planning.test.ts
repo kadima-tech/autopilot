@@ -507,3 +507,14 @@ test("planning context reads the whole project without a task id and stays scope
     (db as any).rows=rows;
   }
 });
+
+test('a PM delegation in a project with several repositories must name one',async t=>{
+ const f=await fixture();t.after(f.close);
+ await f.db.rows(`insert into repos(id,project_id,name,mirror_path,sort_order) values('r1','p1','api','/tmp/r1.git',0),('r2','p1','web','/tmp/r2.git',1)`);
+ await assert.rejects(f.service.tool(f.token,action('no-repo',{kind:'delegate',taskId:'task1',objective:'Build it'})),/2 repositories.*api \(r1\), web \(r2\)/);
+ await assert.rejects(f.service.tool(f.token,action('wrong-repo',{kind:'delegate',taskId:'task1',objective:'Build it'
+ ,repoId:'elsewhere'})),/does not belong.*web \(r2\)/);
+ await f.service.tool(f.token,action('by-name',{kind:'delegate',taskId:'task1',objective:'Build it',repoId:'Web'}));
+ const detail=await f.service.detail(f.conversation.id);
+ assert.equal((detail.actions.find(a=>a.action.kind==='delegate')?.action as {repoId?:string}).repoId,'r2');
+});

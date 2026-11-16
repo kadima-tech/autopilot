@@ -1264,9 +1264,21 @@ export class CommandService {
       return {
         repo,
         repoPath: null,
-        error: `Could not prepare repository "${repo.name}": ${detail}. Add a remote or local source path to it and retry.`,
+        error: `Could not prepare repository "${repo.name}": ${detail}. ${await this.cloneAdvice(repo.remote_url)}`,
       };
     }
+  }
+
+  /** What to change when the control plane could not clone a repository. */
+  private async cloneAdvice(remoteUrl: string | null): Promise<string> {
+    if (!remoteUrl) return "Add a remote or local source path to it and retry.";
+    const provider = await providerForRemote(remoteUrl);
+    const status = await provider.detect().catch(() => null);
+    if (!status?.account) {
+      const signIn = provider.id === "local" ? "sign-in" : `${provider.label} sign-in`;
+      return `The control plane has no ${signIn} that can read ${remoteUrl}. Connect an account in Settings, or add a local source path to the repository.`;
+    }
+    return `The control plane cloned ${remoteUrl} as ${provider.label} account ${status.account}. Check that account can read the repository; an organisation may also need to approve Autopilot's sign-in. Or add a local source path to the repository.`;
   }
 
   /**
