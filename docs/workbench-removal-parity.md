@@ -147,6 +147,5 @@ proposed for the capabilities that are still useful:
 6. Harness detail panel (including the OpenShell install action) and the project filter menu.
 7. All-projects planning board.
 
-The removed deprecated hosts (`apps/desktop`, `apps/tauri`) still load a URL
-and therefore cannot host the removed workbench. They are left in place for a
-separate removal decision, as the ticket requires.
+The deprecated hosts (`apps/desktop`, `apps/tauri`) loaded a URL and could not
+host anything once the workbench was gone. They have since been removed.

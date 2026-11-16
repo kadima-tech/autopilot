@@ -7,4 +7,3 @@ packages:
 # esbuild ships a platform binary and needs its install script to be run.
 allowBuilds:
   esbuild: true
-  electron: true

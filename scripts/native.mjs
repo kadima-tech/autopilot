@@ -21,7 +21,7 @@ import path from "node:path";
 import { PLUGIN_BUILD_BINARY, syncPlugins } from "./plugins.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
-const manifest = path.join(root, "apps/native/Cargo.toml");
+const manifest = path.join(root, "Cargo.toml");
 const apiPort = Number(process.env.PORT ?? 3001);
 const STARTUP_TIMEOUT_MS = 60_000;
 
@@ -98,7 +98,7 @@ async function ensureStack() {
   throw new Error(`the stack did not become healthy within ${STARTUP_TIMEOUT_MS / 1000}s`);
 }
 
-const targetDir = path.join(root, "apps/native/target");
+const targetDir = path.join(root, "target");
 /** The app's exit code that asks for a rebuild and a restart. Mirrors `local_plugins::RELAUNCH_EXIT_CODE`. */
 const RELAUNCH_EXIT_CODE = 75;
 

@@ -21,6 +21,7 @@ import type {
   DesignStage,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
+import { attachmentPayloads } from "./attachments";
 import { newId } from "./ids";
 
 type Row = Record<string, any>;
@@ -930,6 +931,67 @@ export async function ensureDesignGrounding(
     JSON.stringify(grounding),
   ]);
   return grounding;
+}
+
+/* ------------------------------------------------------------------ */
+/* Delivery to the model                                               */
+/* ------------------------------------------------------------------ */
+
+export type GroundingImage = { id: string; name: string; mimeType: string; size: number; data: string };
+
+export interface GroundingDelivery {
+  /** The captured screenshots, as the same image payloads a reviewer's attachments use. */
+  images: GroundingImage[];
+  /** Prompt text naming each attached image and any that could not be attached. */
+  note: string;
+}
+
+/**
+ * The grounding pack's screenshots as model input.
+ *
+ * A pack stores screenshots as ordinary attachments, but only the reviewer's own
+ * attachments reached a design lease, so the model saw a URL in JSON and no
+ * pixels. This reads the pack's captured screens through the existing
+ * attachment store and says exactly which images are attached, so the prompt
+ * and the artifact's provenance describe the same set. A screen that was
+ * captured but cannot be read is named as missing, never dropped silently.
+ */
+export async function deliverDesignGrounding(
+  db: Db,
+  grounding: DesignGrounding | null,
+  exclude: ReadonlySet<string> = new Set(),
+): Promise<GroundingDelivery> {
+  if (!grounding) {
+    return {
+      images: [],
+      note: "\nCurrent-product grounding: NONE. No screenshots or references were supplied. Any proposal is provisional and must say it is not based on the current app; do not present invented UI as existing.",
+    };
+  }
+  const captured = grounding.screens.filter((screen) => screen.captured && screen.attachmentId);
+  const ids = captured.map((screen) => String(screen.attachmentId)).filter((id) => !exclude.has(id));
+  const payloads = await attachmentPayloads(db, ids);
+  const byId = new Map(payloads.map((payload) => [payload.id, payload]));
+  const lines: string[] = [];
+  const unreadable: string[] = [];
+  for (const screen of captured) {
+    const id = String(screen.attachmentId);
+    const payload = byId.get(id);
+    if (payload) lines.push(`- image "${payload.name}": ${screen.name} (${screen.route}) at ${grounding.provenance?.shortCommit ?? "unknown commit"}`);
+    else if (!exclude.has(id)) unreadable.push(`${screen.name} (${screen.route})`);
+  }
+  const missing = [
+    ...grounding.missing.map((entry) => entry.detail),
+    ...unreadable.map((name) => `Screenshot for ${name} was captured but could not be read from storage, so it is not attached.`),
+  ];
+  const provisional = grounding.provisional || unreadable.length > 0;
+  const note = [
+    `\nCurrent-product grounding (commit ${grounding.provenance?.commit ?? "unknown"}). Attached screenshots of the current app, in order:`,
+    lines.length ? lines.join("\n") : "- none attached",
+    `Existing components, tokens and conventions are in the grounding pack in the context JSON; reuse them.`,
+    missing.length ? `Missing grounding (state this in the artifact):\n${missing.map((m) => `- ${m}`).join("\n")}` : "",
+    provisional ? "Grounding is incomplete: keep the proposal provisional and ask for the missing input." : "",
+  ].filter(Boolean).join("\n");
+  return { images: payloads, note };
 }
 
 /* ------------------------------------------------------------------ */

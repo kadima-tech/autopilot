@@ -7,21 +7,11 @@
 //! raw id never leaves the machine), and a shared test vector keeps the two
 //! implementations in step.
 
-use sha2::{Digest, Sha256};
 use std::process::Command;
 
-const MACHINE_ID_DOMAIN: &str = "autopilot-machine-v1:";
-
-/// `mach_` + the first 20 hex digits of SHA-256 over the normalised raw id.
-pub fn machine_id_from_raw(raw: &str) -> Option<String> {
-    let normalized = raw.trim().to_lowercase();
-    if normalized.is_empty() {
-        return None;
-    }
-    let digest = Sha256::digest(format!("{MACHINE_ID_DOMAIN}{normalized}").as_bytes());
-    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    Some(format!("mach_{}", &hex[..20]))
-}
+/// `mach_` + the first 20 hex digits of SHA-256 over the normalised raw id;
+/// the contracts' derivation, shared with the worker.
+pub use autopilot_contracts::computers::machine_id_from_raw;
 
 /// macOS `IOPlatformUUID` from `ioreg` output.
 pub fn parse_ioreg_platform_uuid(output: &str) -> Option<String> {

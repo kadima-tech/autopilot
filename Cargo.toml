@@ -1,0 +1,32 @@
+# One Cargo workspace for every Rust crate in the repository: the shared
+# contracts, the native app and (next) the worker and the API.
+[workspace]
+resolver = "2"
+members = [
+    "crates/contracts",
+    "crates/contracts/derive",
+    "apps/native/shared",
+    "apps/native/ui",
+    "apps/native/chat",
+    "apps/native/plugin",
+    "apps/native/kit",
+    "apps/native/plugins/engineering",
+    "apps/native/plugins/planning",
+    "apps/native/plugins/design",
+    "apps/native/plugins/projects",
+    "apps/native/plugins/settings",
+    "apps/native/plugins/workspace",
+    "apps/native/plugins/linear",
+    "apps/native/plugins/github",
+    "apps/native/engineering",
+]
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.90"
+publish = false
+
+# GPUI's dependency tree is large; optimising dependencies keeps debug builds of
+# the native view responsive while our own crates stay quick to rebuild.
+[profile.dev.package."*"]
+opt-level = 2
