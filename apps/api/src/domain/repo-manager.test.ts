@@ -55,3 +55,39 @@ test("a bare mirror is configured so fetch origin <base> updates origin/<base>",
   const gc = await git(mirror, "config", "--get", "gc.auto");
   assert.equal(gc.stdout.trim(), "0", "auto-gc stays in the platform, not the sandboxed agent");
 });
+
+test("a branch that merged the base is mergeable; an unreadable head is unknown with git's reason", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-mirror-merge-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const work = path.join(root, "work");
+  await git(root, "init", "-q", "-b", "main", work);
+  await writeFile(path.join(work, "a.txt"), "base\n");
+  await git(work, "add", "-A");
+  await git(work, "commit", "-qm", "base");
+  const remote = path.join(root, "remote.git");
+  await git(root, "clone", "-q", "--bare", work, remote);
+  const manager = new RepoManager(path.join(root, "data"));
+  const mirror = await manager.ensureMirror("repo_merge", remote);
+
+  await git(work, "checkout", "-q", "-b", "feature");
+  await writeFile(path.join(work, "a.txt"), "feature\n");
+  await git(work, "commit", "-qam", "feature");
+  await git(work, "checkout", "-q", "main");
+  await writeFile(path.join(work, "a.txt"), "main\n");
+  await git(work, "commit", "-qam", "main");
+  await git(work, "push", "-q", remote, "main");
+  const base = await manager.fetchBase(mirror, remote, "main");
+  await git(work, "push", "-q", mirror, "feature:refs/heads/feature");
+  assert.equal((await manager.checkMerge(mirror, base.ref, "feature")).conflict, true);
+
+  await git(work, "checkout", "-q", "feature");
+  await git(work, "merge", "-q", "--no-commit", "main").catch(() => undefined);
+  await writeFile(path.join(work, "a.txt"), "resolved\n");
+  await git(work, "commit", "-qam", "merge main");
+  await git(work, "push", "-q", "-f", mirror, "feature:refs/heads/feature");
+  assert.equal((await manager.checkMerge(mirror, base.ref, "feature")).conflict, false);
+
+  const unknown = await manager.checkMerge(mirror, base.ref, "refs/heads/missing");
+  assert.equal(unknown.conflict, null);
+  assert.ok(unknown.detail, "git's reason is reported");
+});

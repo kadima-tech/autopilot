@@ -5437,13 +5437,13 @@ export class CommandService {
         try {
           const repoPath = this.repos.mirrorPath(repo.id);
           const base = await this.repos.fetchBase(repoPath, repo.remote_url, String(ws.base_branch ?? "main"));
-          const conflict = await this.repos.hasMergeConflict(repoPath, base.ref, run.branch);
+          const { conflict, detail } = await this.repos.checkMerge(repoPath, base.ref, run.branch);
           if (conflict !== false) {
             finalStatus = "failed";
             integrationError =
               conflict === true
                 ? `The conflict-fix run finished without making ${run.branch} mergeable: it still conflicts with origin/${ws.base_branch}. The branch was not pushed; the worktree was left unchanged.`
-                : `Could not verify whether ${run.branch} still conflicts with origin/${ws.base_branch}; the branch was not pushed.`;
+                : `Could not verify whether ${run.branch} still conflicts with origin/${ws.base_branch}; the branch was not pushed.${detail ? ` git said: ${detail}` : ""}`;
           }
         } catch (err) {
           finalStatus = "failed";
