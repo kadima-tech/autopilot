@@ -913,8 +913,14 @@ export class PlanningService {
     };
   }
   private async taskInProject(id:string,projectId:string) {
-    const task=await this.db.one<Row>(`select * from project_tasks where id=$1 and project_id=$2`,[id,projectId]);
-    if(!task)throw new Error("Task does not belong to this project");
+    // The PM sees both the internal id and the tracker identifier (e.g. COR-12)
+    // on every ticket and may use either; the internal id always wins.
+    const task=await this.db.one<Row>(
+      `select * from project_tasks where project_id=$2 and (id=$1 or upper(external_identifier)=upper($1))
+        order by (id=$1) desc limit 1`,
+      [id.trim(),projectId],
+    );
+    if(!task)throw new Error("Task does not belong to this project. Use the ticket's id or tracker identifier from the planning context.");
     return task;
   }
   async tool(token:string,body:unknown) {
@@ -959,7 +965,7 @@ export class PlanningService {
       }
       const query=parsed.data;
       try {
-        if(query.taskId) { await this.taskInProject(query.taskId,t.project_id); return {ok:true,result:{task:await getProjectTaskView(this.db,query.taskId)}}; }
+        if(query.taskId) { const found=await this.taskInProject(query.taskId,t.project_id); return {ok:true,result:{task:await getProjectTaskView(this.db,String(found.id))}}; }
         const memorySelection=this.memory?(await this.memory.selectForTask(t.project_id,"", "pm")).selection:undefined;
         const context=await this.context(t.project_id, memorySelection);
         const breakout=c.kind==="breakout"?await this.breakoutForConversation(String(c.id)):null;
@@ -986,7 +992,7 @@ export class PlanningService {
     if(request.tool==="config") return this.configTool(t,c,request.input);
     if(request.tool==="focus") {
       const focus=PlanningFocusSchema.parse(request.input);
-      if(focus.taskId) await this.taskInProject(focus.taskId,t.project_id);
+      if(focus.taskId) focus.taskId=String((await this.taskInProject(focus.taskId,t.project_id)).id);
       if(focus.workstreamId && !(await this.db.one(`select id from workstreams where id=$1 and project_id=$2`,[focus.workstreamId,t.project_id]))) throw new Error("Workstream does not belong to this project");
       if(focus.actionId && !(await this.db.one(`select id from planning_actions where id=$1 and conversation_id=$2`,[focus.actionId,c.id]))) throw new Error("Decision does not belong to this conversation");
       await this.event(c,t.id,"panel.focus",focus);this.changed(t.project_id,c.id);
@@ -996,7 +1002,11 @@ export class PlanningService {
     const existing=await this.db.one<Row>(`select id,status,result from planning_actions where conversation_id=$1 and request_key=$2`,[c.id,input.requestKey]);
     if(existing) return {ok:true,result:existing};
     let task:Row|null=null;
-    if("taskId" in input.action) task=await this.taskInProject(input.action.taskId,t.project_id);
+    if("taskId" in input.action) {
+      task=await this.taskInProject(input.action.taskId,t.project_id);
+      // Store the internal id so every later check keys on it.
+      input.action.taskId=String(task.id);
+    }
     if(input.action.kind==="delegate" && input.action.repoId && !(await this.db.one(`select id from repos where id=$1 and project_id=$2`,[input.action.repoId,t.project_id])))throw new Error("Repository does not belong to this project");
     if(input.action.kind==="delegate") return await this.proposeDelegation(t,c,input,task!);
     const actionId=newId("paction");
@@ -1139,7 +1149,17 @@ export class PlanningService {
       const settings = await this.settings(t.project_id);
       // Board autonomy still requires explicit human approval; only Delegate is automatic.
       const automatic = settings.autonomy === "delegate";
-      const outcome = automatic ? await this.applyAction(actionId) : null;
+      let outcome: { ok: boolean; error?: string; result?: unknown } | null = null;
+      if (automatic) {
+        try {
+          outcome = await this.applyAction(actionId);
+        } catch (err) {
+          // A worker limit, stale ticket or active worker refuses before the
+          // row is claimed. Resolve the card and tell the PM why, instead of
+          // leaving a pending proposal that could never start.
+          outcome = { ok: false, error: await this.failUnstartedDelegation(c, t.id, actionId, input.action, input.reason, err) };
+        }
+      }
       if (!automatic) await this.event(c, t.id, "panel.focus", { panel: "decision", actionId, reason: input.reason });
       this.changed(t.project_id, c.id);
       return { ok: true, result: { actionId, status: automatic ? (outcome?.ok ? "applied" : "failed") : "pending", outcome, message: automatic ? "Action result is in outcome." : "Waiting for human approval; no change applied." } };
@@ -1242,24 +1262,11 @@ export class PlanningService {
         try {
           outcome = await this.applyAction(String(row.id));
         } catch (err) {
-          // The shared apply path refuses before claiming the row when a
-          // worker limit, active worker or stale version blocks the start.
-          // Resolve the external proposal too, so it does not remain a live
-          // card that could never start work.
-          const message = err instanceof Error ? err.message : String(err);
-          await this.db.rows(
-            `update planning_actions set status='failed',result=$2::jsonb where id=$1 and status='pending'`,
-            [row.id, JSON.stringify({ ok: false, error: message })],
-          );
-          await this.event(c, turn.id, "action.result", {
-            actionId: row.id,
-            action,
-            reason: input.reason,
-            ok: false,
-            error: message,
-            actor: { kind: "mcp", id: input.clientId, name: input.clientName },
+          await this.failUnstartedDelegation(c, turn.id, String(row.id), action, input.reason, err, {
+            kind: "mcp",
+            id: input.clientId,
+            name: input.clientName,
           });
-          this.changed(input.projectId, String(c.id));
           throw err;
         }
       }
@@ -1277,6 +1284,28 @@ export class PlanningService {
       );
       return this.externalProposalResult(current ?? row, outcome);
     });
+  }
+  /**
+   * Resolve a delegation that the shared apply path refused before claiming
+   * it, so it does not remain a live card that could never start work.
+   */
+  private async failUnstartedDelegation(
+    c: Row,
+    turnId: unknown,
+    actionId: string,
+    action: PlanningActionInput,
+    reason: string,
+    err: unknown,
+    actor?: { kind: string; id: string; name: string },
+  ): Promise<string> {
+    const message = err instanceof Error ? err.message : String(err);
+    await this.db.rows(
+      `update planning_actions set status='failed',result=$2::jsonb where id=$1 and status='pending'`,
+      [actionId, JSON.stringify({ ok: false, error: message })],
+    );
+    await this.event(c, turnId, "action.result", { actionId, action, reason, ok: false, error: message, ...(actor ? { actor } : {}) });
+    this.changed(c.project_id, c.id);
+    return message;
   }
   private externalProposalResult(
     row: Row,
@@ -1783,7 +1812,7 @@ export class PlanningService {
           ? {type:"projectNote.refineUpdate",payload:{projectId:a.project_id,noteId:action.noteId,taskId:action.targetTaskId,title:action.title,outcome:action.outcome,boundaries:action.boundaries,acceptanceCriteria:action.acceptanceCriteria,designDecision,designReason}}
           : {type:"projectNote.refineCreate",payload:{projectId:a.project_id,noteId:action.noteId,proposalId:id,title:action.title,outcome:action.outcome,boundaries:action.boundaries,acceptanceCriteria:action.acceptanceCriteria,status:action.status,designDecision,designReason}};
       }
-      else {const settings=await this.settings(a.project_id);command={type:"task.create",payload:{adapter:settings.workerAdapter,model:settings.workerModel,projectId:a.project_id,projectTaskId:action.taskId,repoId:action.repoId,title:task!.title,objective:action.objective,risk:action.risk}};}
+      else {const settings=await this.settings(a.project_id);command={type:"task.create",payload:{adapter:settings.workerAdapter,model:settings.workerAdapter?settings.workerModel:undefined,projectId:a.project_id,projectTaskId:action.taskId,repoId:action.repoId,title:task!.title,objective:action.objective,risk:action.risk}};}
       // An MCP-originated proposal keeps its named client as the actor. A PM
       // proposal uses the conversation actor it always had. The approval path
       // is unchanged; this only preserves provenance on the resulting events.
