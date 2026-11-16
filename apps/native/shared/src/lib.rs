@@ -42,6 +42,8 @@
 //!   `--control` line protocol.
 //! - [`view_state`]: what each built-in view saves in the state file.
 //! - [`task_refs`]: `ptask_…` ids in agent text and the titles they render as.
+//! - [`voice`]: press-to-talk for the supervising agent: its lifecycle, wording
+//!   and what may be spoken aloud.
 //! - [`text`]: pointer selection in plain text (the word a double-click hits).
 //! - [`theme`]: the colour tokens, checked against `theme.tokens.css`.
 //! - [`usage`]: recorded run consumption and harness health, with honest
@@ -88,5 +90,6 @@ pub mod vault_store;
 pub mod vendor_login;
 pub mod view_state;
 pub mod visual_evidence;
+pub mod voice;
 
 pub mod supervisor;

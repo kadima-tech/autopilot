@@ -9,6 +9,7 @@ use crate::keymap::{Phase, Rules, SendMode};
 use crate::source::HarnessChoice;
 use crate::write::WriteState;
 use autopilot_shared::harness::InstanceChoice;
+use autopilot_shared::voice::{self, Voice};
 use autopilot_ui::attachments::{ATTACH_LABEL, DROP_HINT};
 use autopilot_ui::harness_picker::{self, HarnessPicker};
 use autopilot_ui::text_input::Paste;
@@ -27,6 +28,7 @@ type PickInstance = Rc<dyn Fn(InstanceChoice, &mut Window, &mut App)>;
 type PickModel = Rc<dyn Fn(String, &mut Window, &mut App)>;
 type ToggleApprove = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type DropFiles = Rc<dyn Fn(Vec<PathBuf>, &mut Window, &mut App)>;
+type VoiceCall = Rc<dyn Fn(&mut Window, &mut App)>;
 type TakePaste = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
 const DROP_GROUP: &str = "chat-composer-drop";
@@ -57,6 +59,7 @@ pub struct ComposerFocus {
     pub send: FocusHandle,
     pub send_now: FocusHandle,
     pub stop: FocusHandle,
+    pub talk: FocusHandle,
 }
 
 impl ComposerFocus {
@@ -69,8 +72,18 @@ impl ComposerFocus {
             send: tab(cx, 4),
             send_now: tab(cx, 5),
             stop: tab(cx, 6),
+            talk: tab(cx, 7),
         }
     }
+}
+
+/// Press-to-talk beside the field: the lifecycle to show and what each
+/// control does. Voice only fills the field; Send is still the user's.
+pub struct VoiceControl {
+    pub voice: Voice,
+    pub on_press: VoiceCall,
+    pub on_cancel: VoiceCall,
+    pub on_speak: ToggleApprove,
 }
 
 /// A harness/model choice and how it is changed.
@@ -112,6 +125,7 @@ pub struct Composer {
     harness: Option<HarnessControl>,
     auto_approve: Option<(bool, ToggleApprove)>,
     images: Option<ComposerImages>,
+    voice: Option<VoiceControl>,
     focus: ComposerFocus,
     on_submit: Submit,
     on_stop: Stop,
@@ -145,6 +159,7 @@ impl Composer {
             harness: None,
             auto_approve: None,
             images: None,
+            voice: None,
             focus,
             on_submit,
             on_stop,
@@ -160,6 +175,12 @@ impl Composer {
     /// Attach, drop and paste images, with the strip above the field.
     pub fn images(mut self, images: Option<ComposerImages>) -> Self {
         self.images = images;
+        self
+    }
+
+    /// Press-to-talk and spoken replies; `None` hides both.
+    pub fn voice(mut self, voice: Option<VoiceControl>) -> Self {
+        self.voice = voice;
         self
     }
 
@@ -213,6 +234,9 @@ impl Composer {
             .filter(|_| !locked)
             .map(|control| control.choice.view.summary());
         let mut actions = Vec::new();
+        if let Some(control) = self.voice.as_ref().filter(|_| !locked) {
+            actions.push(control.voice.button_label());
+        }
         if self.images.is_some() && !locked {
             actions.push(ATTACH_LABEL);
         }
@@ -270,6 +294,18 @@ impl RenderOnce for Composer {
         let submit_now = self.on_submit.clone();
         let stop = self.on_stop.clone();
         let images = self.images.filter(|_| rules.phase != Phase::Locked);
+        let voice = self.voice.filter(|_| rules.phase != Phase::Locked);
+        let talk = voice.as_ref().map(|control| {
+            let press = control.on_press.clone();
+            let recording = control.voice.is_recording();
+            let button = Button::new("chat-talk", control.voice.button_label());
+            let button = if recording { button.danger() } else { button };
+            button
+                .tooltip_text(voice::RETENTION)
+                .disabled(control.voice.is_busy())
+                .focus_handle(self.focus.talk.clone(), 7)
+                .on_click(move |_: &ClickEvent, window, cx| press(window, cx))
+        });
         let attach = images.as_ref().map(|images| {
             let pick = images.on_pick.clone();
             Button::new("chat-attach", ATTACH_LABEL)
@@ -313,6 +349,7 @@ impl RenderOnce for Composer {
             .flex()
             .items_center()
             .gap(px(6.))
+            .children(talk)
             .children(attach)
             .children(stop_button)
             .children(send_now_button)
@@ -342,6 +379,37 @@ impl RenderOnce for Composer {
                 .on_toggle(move |checked: &bool, window, cx| toggle(*checked, window, cx))
         });
 
+        let speak = voice.as_ref().map(|control| {
+            let toggle = control.on_speak.clone();
+            Checkbox::new("chat-speak-replies", voice::SPEAK_LABEL)
+                .checked(control.voice.speak_replies)
+                .on_toggle(move |checked: &bool, window, cx| toggle(*checked, window, cx))
+        });
+        let voice_status = voice.as_ref().and_then(|control| {
+            let message = control.voice.status()?;
+            let retry = control.voice.retry_label().map(|label| {
+                let press = control.on_press.clone();
+                Button::new("chat-voice-retry", label)
+                    .on_click(move |_: &ClickEvent, window, cx| press(window, cx))
+            });
+            let dismiss = {
+                let cancel = control.on_cancel.clone();
+                Button::new("chat-voice-dismiss", "Dismiss")
+                    .on_click(move |_: &ClickEvent, window, cx| cancel(window, cx))
+            };
+            let failed = retry.is_some();
+            let recording = control.voice.is_recording();
+            Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_color(color(if failed { base.red } else { base.dim }))
+                    .child(message)
+                    .children(retry)
+                    .when(failed || recording, |el| el.child(dismiss)),
+            )
+        });
         let (strip, image_error, drop, paste) = match images {
             Some(images) => (
                 images.strip,
@@ -435,6 +503,7 @@ impl RenderOnce for Composer {
                     .py(px(4.))
                     .child(field),
             )
+            .children(voice_status)
             .when(
                 status.is_some() || drop_hint.is_some() || image_error.is_some(),
                 |el| {
@@ -470,7 +539,8 @@ impl RenderOnce for Composer {
                             .flex_wrap()
                             .gap(px(12.))
                             .children(selector)
-                            .children(approve),
+                            .children(approve)
+                            .children(speak),
                     )
                     .child(actions),
             );
