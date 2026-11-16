@@ -2,12 +2,12 @@
 //! autonomy policy and the tabs, and the note when there is no conversation.
 
 use super::{Busy, PlanningScreen};
-use autopilot_kit::screen::header;
+use autopilot_kit::screen::{header, ScreenEvent};
 use autopilot_shared::planning::{PlanningTab, AUTONOMY};
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Button, EmptyNote, Segmented, Tabs, Tag};
-use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Focusable};
+use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Focusable, SharedString};
 
 impl PlanningScreen {
     pub(super) fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -165,6 +165,58 @@ impl PlanningScreen {
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.create(cx))),
                 )
             })
+            .into_any_element()
+    }
+
+    /// All Work: Planning is per project, so it asks for one. The Head of
+    /// Product, which this tab used to show, is named with its new home so
+    /// nobody is left looking for it here.
+    pub(super) fn render_all_work(&self, cx: &mut Context<Self>) -> AnyElement {
+        let picks = self.projects.iter().map(|(id, name)| {
+            let id = id.clone();
+            Button::new(SharedString::from(format!("all-work-{id}")), name.clone())
+                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    cx.emit(ScreenEvent::PickProject(id.clone()))
+                }))
+        });
+        div()
+            .id("planning-all-work")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(12.))
+            .p(px(24.))
+            .child(EmptyNote::new(if self.projects.is_empty() {
+                "No projects yet. Create one from Projects to start planning."
+            } else {
+                "Planning works on one project at a time. Choose a project."
+            }))
+            .child(
+                div()
+                    .max_w(px(640.))
+                    .flex()
+                    .flex_wrap()
+                    .justify_center()
+                    .gap(px(6.))
+                    .children(picks),
+            )
+            .child(
+                div()
+                    .max_w(px(520.))
+                    .text_size(text::small())
+                    .text_color(color(theme().base.faint))
+                    .child("The Head of Product, which supervises every project, is in Projects."),
+            )
+            .child(
+                Button::new("all-work-head-of-product", "Open Head of Product")
+                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                        cx.emit(ScreenEvent::OpenSupervisor)
+                    })),
+            )
             .into_any_element()
     }
 }

@@ -80,6 +80,17 @@ test("an intent whose view was removed moves to another view that handles it", (
   assert.equal(resolved.intents["notes.open"], undefined);
 });
 
+test("a saved intent target that no longer declares the intent follows the view that does", () => {
+  // A layout saved when the Head of Product lived in Planning.
+  const layout = Layout.parse({
+    ...DEFAULT_LAYOUT,
+    intents: { ...DEFAULT_LAYOUT.intents, "supervisor.open": "planning" },
+  });
+  const resolved = resolveLayout(layout, builtins());
+  assert.equal(resolved.intents["supervisor.open"], "projects");
+  assert.equal(resolved.intents["pm.open"], "planning");
+});
+
 test("a layout left without a main view falls back to the default views", () => {
   const layout = Layout.parse({
     version: 1,

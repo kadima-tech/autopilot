@@ -105,7 +105,7 @@
       "id": "autopilot.planning",
       "name": "Planning",
       "version": "1.0.0",
-      "description": "The PM, the board, notes and the Head of Product.",
+      "description": "The PM, the board, notes and memory.",
       "source": {
         "kind": "builtin"
       },
@@ -119,8 +119,7 @@
             "task.open",
             "notes.open",
             "pm.open",
-            "board.open",
-            "supervisor.open"
+            "board.open"
           ]
         },
         {
@@ -159,7 +158,7 @@
       "id": "autopilot.projects",
       "name": "Projects",
       "version": "1.0.0",
-      "description": "The project portfolio and each project's setup.",
+      "description": "The Head of Product, the project portfolio and each project's setup.",
       "source": {
         "kind": "builtin"
       },
@@ -173,7 +172,8 @@
             "project.open",
             "project.close",
             "project.settings.open",
-            "project.import"
+            "project.import",
+            "supervisor.open"
           ]
         },
         {
@@ -197,7 +197,7 @@
         {
           "id": "routing",
           "kind": "tab",
-          "title": "Routing",
+          "title": "Model routing",
           "slot": "autopilot.projects/detail"
         },
         {
@@ -221,7 +221,7 @@
         {
           "id": "agents",
           "kind": "tab",
-          "title": "Agents",
+          "title": "Agents & tools",
           "slot": "autopilot.projects/detail"
         },
         {
@@ -408,7 +408,7 @@
       "notes.open": "planning",
       "pm.open": "planning",
       "board.open": "planning",
-      "supervisor.open": "planning",
+      "supervisor.open": "projects",
       "project.open": "projects",
       "project.close": "projects",
       "project.settings.open": "projects",
