@@ -1545,11 +1545,16 @@ export const CommandPayloads = {
    */
   "design.message.send": z.object({
     reviewId: Id,
-    text: z.string().trim().min(1, "Write a message first").max(20000),
+    text: z.string().trim().max(20000).default(""),
+    /** Images attached to this reply, sent to the model with it. */
+    attachments: z.array(ImageAttachmentInput).max(MAX_ATTACHMENTS).default([]),
     harness: z.string().trim().min(1).optional(),
     model: z.string().trim().max(200).optional(),
     /** An imported account of `harness`; the project's assigned account when omitted. */
     profileId: z.string().trim().min(1).max(200).optional(),
+  }).refine((value) => value.text.length > 0 || value.attachments.length > 0, {
+    message: "Write a message first",
+    path: ["text"],
   }),
   /**
    * Finalize the design step by choosing one of the visual options.

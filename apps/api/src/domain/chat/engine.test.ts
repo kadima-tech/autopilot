@@ -145,7 +145,7 @@ test("design: a busy review refuses a reply, stop cancels the stage without bloc
 
   await assert.rejects(f.engine.decide(ref, { widget: "design.gate", targetId: "nope", decision: "approved" }), /not found/);
   await assert.rejects(f.engine.decide(ref, { widget: "approval", targetId: "x", decision: "approved" }), /no approval decisions/);
-  await assert.rejects(f.engine.send(ref, { text: "x", requestKey: "img", attachments: [{}] }), /attachments/);
+  await assert.rejects(f.engine.send(ref, { text: "x", requestKey: "img", attachments: [{}] }), /not a supported image type/);
   const view = await f.engine.view(ref);
   assert.equal(view.turn?.status, "cancelled");
   assert.equal(view.spec.output?.file, "design-artifact.json");

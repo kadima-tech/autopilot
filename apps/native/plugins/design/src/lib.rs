@@ -124,17 +124,15 @@ impl ChatBackend for DesignBackend {
     }
 
     fn send(&self, client: &ApiClient, request: &SendRequest) -> Outcome {
-        command(
-            client,
-            "design.message.send",
-            message_payload(
-                &self.review_id,
-                &request.text,
-                request.harness.adapter.as_deref(),
-                request.harness.profile_id.as_deref(),
-                request.harness.model.as_deref(),
-            ),
-        )
+        let mut payload = message_payload(
+            &self.review_id,
+            &request.text,
+            request.harness.adapter.as_deref(),
+            request.harness.profile_id.as_deref(),
+            request.harness.model.as_deref(),
+        );
+        payload["attachments"] = autopilot_shared::attachments::payload(&request.attachments);
+        command(client, "design.message.send", payload)
     }
 
     fn decide(&self, client: &ApiClient, target: &str, _: &str) -> Outcome {

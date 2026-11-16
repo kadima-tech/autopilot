@@ -55,7 +55,7 @@ impl ChatBackend for PlanningBackend {
         } else {
             DeliveryMode::Queue
         };
-        let body = message_body_with_mode(
+        let mut body = message_body_with_mode(
             &request.text,
             &request.request_key,
             request.harness.adapter.as_deref(),
@@ -63,6 +63,7 @@ impl ChatBackend for PlanningBackend {
             request.harness.model.as_deref(),
             mode,
         );
+        body["attachments"] = autopilot_shared::attachments::payload(&request.attachments);
         client
             .planning_message(&self.conversation.id, body)
             .map(|_| None)

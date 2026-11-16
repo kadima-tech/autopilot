@@ -3,7 +3,7 @@ import type { ChatDecisionWidget, ChatDelivery, ChatDeliveryMode, ChatEntry, Cha
 import type { Db } from "../../db";
 import type { EventStore, StreamMessage } from "../store";
 import { CHAT_SPECS } from "./specs";
-import { PendingMessages, pendingView } from "./pending";
+import { PendingMessages, pendingAttachments, pendingView } from "./pending";
 import { activeTurn, latestTurn } from "./turn-store";
 
 type Row = Record<string, any>;
@@ -189,6 +189,7 @@ export class ChatEngine {
     const row = await this.pending.add(ref, {
       requestKey: input.requestKey ?? randomUUID(),
       text: input.text,
+      attachments: input.attachments ?? [],
       mode,
       adapter: input.adapter,
       model: input.model,
@@ -241,6 +242,7 @@ export class ChatEngine {
             ref,
             {
               text: String(head.text),
+              attachments: pendingAttachments(head.attachments),
               requestKey: String(head.request_key),
               ...(head.adapter ? { adapter: String(head.adapter) } : {}),
               ...(head.model ? { model: String(head.model) } : {}),

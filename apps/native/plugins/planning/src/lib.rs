@@ -12,7 +12,6 @@ mod conversations;
 mod header;
 mod memory;
 mod plugin;
-mod supervisor;
 mod tabs;
 mod widgets;
 
@@ -69,8 +68,6 @@ impl<T> Default for Loaded<T> {
 }
 
 pub struct PlanningScreen {
-    supervisor: Entity<supervisor::SupervisorScreen>,
-    supervisor_open: bool,
     client: ApiClient,
     links: LinkHandler,
     registry: Rc<WidgetRegistry>,
@@ -126,9 +123,6 @@ impl EventEmitter<ScreenEvent> for PlanningScreen {}
 impl PlanningScreen {
     /// The open conversation's last turn, for the status bar.
     pub fn chat_turn(&self, cx: &gpui::App) -> Option<autopilot_shared::chat::ChatTurnState> {
-        if self.supervisor_open || self.project.is_none() {
-            return self.supervisor.read(cx).turn(cx);
-        }
         let (_, chat) = self.chat.as_ref()?;
         chat.read(cx).source().read(cx).view().turn.clone()
     }
@@ -169,21 +163,11 @@ impl PlanningScreen {
             }
         })
         .detach();
-        let supervisor = {
-            let widgets = registry.clone();
-            cx.new(|cx| supervisor::SupervisorScreen::new(client.clone(), links.clone(), widgets, cx))
-        };
-        cx.subscribe(&supervisor, |_, _, event: &ScreenEvent, cx| {
-            cx.emit(event.clone())
-        })
-        .detach();
         let board = board::BoardState::new(cx);
         let tabs = PlanningTab::PRIMARY.to_vec();
         let tab_focus = tabs.iter().map(|_| cx.focus_handle()).collect();
         let tabs_scroll = gpui::ScrollHandle::new();
         Self {
-            supervisor,
-            supervisor_open: true,
             client,
             links,
             registry,
@@ -276,7 +260,7 @@ impl PlanningScreen {
     }
 
     /// The projects for the picker and the selected project tab (`None` is
-    /// All Work, where the web asks for a project).
+    /// All Work, where Planning asks for a project).
     pub fn set_projects(
         &mut self,
         projects: Vec<(String, String)>,
@@ -285,7 +269,6 @@ impl PlanningScreen {
     ) {
         self.projects = projects;
         if project != self.project {
-            self.supervisor_open = project.is_none();
             self.project = project;
             self.overview = None;
             self.chat = None;
@@ -311,8 +294,6 @@ impl PlanningScreen {
 
     pub fn on_stream(&mut self, message: &StreamMessage, cx: &mut Context<Self>) {
         self.others.on_stream(message, cx);
-        self.supervisor
-            .update(cx, |screen, cx| screen.on_stream(message, cx));
         if let Some((_, chat)) = &self.chat {
             let source = chat.read(cx).source().clone();
             source.update(cx, |source, cx| source.on_stream(message, cx));
@@ -514,7 +495,6 @@ impl PlanningScreen {
 
     /// The Notes tab, where a filed capture lands.
     pub fn show_pm(&mut self, conversation: Option<String>, cx: &mut Context<Self>) {
-        self.supervisor_open = false;
         self.want = conversation.clone();
         self.set_tab(PlanningTab::Conversation, cx);
         if let Some(id) = conversation.filter(|id| self.conversation(id).is_some()) {
@@ -526,7 +506,6 @@ impl PlanningScreen {
     }
 
     pub fn show_board(&mut self, cx: &mut Context<Self>) {
-        self.supervisor_open = false;
         self.set_tab(PlanningTab::Board, cx);
     }
 
@@ -623,8 +602,8 @@ impl PlanningScreen {
 
 impl Render for PlanningScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = if self.supervisor_open || self.project.is_none() {
-            self.supervisor.clone().into_any_element()
+        let body = if self.project.is_none() {
+            self.render_all_work(cx)
         } else {
             div()
                 .flex_1()
@@ -637,8 +616,8 @@ impl Render for PlanningScreen {
                 })
                 .into_any_element()
         };
-        // The Head of Product and project-manager list lives on the Projects
-        // screen; here the All Work tab is the Head of Product.
+        // Planning works on one project. The Head of Product, who
+        // supervises every project, lives on the Projects screen.
         div().flex_1().min_h_0().min_w_0().flex().child(body)
     }
 }

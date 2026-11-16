@@ -135,33 +135,57 @@ pub fn parse_login_file(json: &str, spec: &SignInSpec, vendor: &str) -> Result<V
     })
 }
 
-/// The credential in a CLI's output, by the declared pattern; colour codes are ignored.
+/// A credential found in a CLI's output.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Found {
+    pub secret: String,
+    /// Whether the output shows where the credential stops: something other
+    /// than more of it follows. Until then the rest may not have been written.
+    pub ended: bool,
+}
+
+/// The credential in a CLI's output, by the declared pattern; colour codes
+/// and hyperlinks are ignored.
 ///
-/// A terminal wraps a long token over several lines, and a match that stopped
-/// at the first line break would be a truncated token the vendor rejects. So a
-/// match that runs to the end of its line takes in the lines after it for as
-/// long as each is nothing but more of the same characters.
-pub fn find_in_output(output: &str, pattern: &str) -> Option<String> {
-    let ansi = regex::Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]").ok()?;
-    let clean = ansi.replace_all(output, "").replace('\r', "");
+/// A terminal UI wraps a long token at the window's width, so one printed in
+/// an 80-column window arrives as several lines. A match that runs to the end
+/// of its line takes in each following line that is nothing but more of the
+/// same characters, and is `ended` only once a complete line that is not
+/// follows it. Reading a session while it is being written, a match that has
+/// not ended may be a token cut off at whatever had been written so far.
+pub fn scan_output(output: &str, pattern: &str) -> Option<Found> {
+    // CSI sequences (colour, cursor movement) and OSC ones (hyperlinks, titles).
+    let escapes = regex::Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)").ok()?;
+    let clean = escapes.replace_all(output, "").replace('\r', "");
     let pattern = regex::Regex::new(pattern).ok()?;
     let found = pattern.find(&clean)?;
     let mut secret = found.as_str().to_owned();
     let mut rest = &clean[found.end()..];
-    while let Some(after_break) = rest.strip_prefix('\n') {
-        let line = after_break.lines().next().unwrap_or("");
-        let piece = line.trim();
-        // A continuation is a whole line the pattern accepts as more of the token.
+    let ended = loop {
+        let Some(after_break) = rest.strip_prefix('\n') else {
+            // Something else on the same line ends it; nothing at all means it may still be arriving.
+            break !rest.is_empty();
+        };
+        let Some(length) = after_break.find('\n') else {
+            // The next line is not finished, so it cannot be judged yet.
+            break false;
+        };
+        let piece = after_break[..length].trim();
         let joined = format!("{secret}{piece}");
         let continues = !piece.is_empty()
             && pattern.find(&joined).is_some_and(|m| m.start() == 0 && m.end() == joined.len());
         if !continues {
-            break;
+            break true;
         }
         secret = joined;
-        rest = &after_break[line.len()..];
-    }
-    Some(secret)
+        rest = &after_break[length..];
+    };
+    Some(Found { secret, ended })
+}
+
+/// [`scan_output`]'s credential, for output that is complete.
+pub fn find_in_output(output: &str, pattern: &str) -> Option<String> {
+    scan_output(output, pattern).map(|found| found.secret)
 }
 
 /* ------------------------------------------------------------------ */
@@ -234,6 +258,10 @@ fn wait(mut child: std::process::Child, vendor: &str) -> Result<(), String> {
     }
 }
 
+/// How long a token with nothing after it must stay unchanged before it is
+/// taken as whole: a CLI may print it last and wait.
+const SETTLE: Duration = Duration::from_secs(3);
+
 /// Run `binary args` in Terminal under `script`, recording the session to
 /// `log`, and wait until `pattern` appears in it.
 fn terminal_capture(
@@ -252,8 +280,10 @@ fn terminal_capture(
         .collect::<Vec<_>>()
         .join(" ");
     let home_text = home.display().to_string();
+    // `-F`: the recording is otherwise flushed only every 30 seconds, so a
+    // printed token could sit unwritten, or half written, while this waits.
     let script = format!(
-        "cd {home} && {env}={home} script -q {log} {command}; exit",
+        "cd {home} && {env}={home} script -q -F {log} {command}; exit",
         home = quote(&home_text),
         env = home_env,
         log = quote(&log.display().to_string()),
@@ -270,12 +300,24 @@ fn terminal_capture(
         return Err("Could not open Terminal for the sign-in.".to_owned());
     }
     let started = Instant::now();
+    // The token as last read, and since when it has read the same: one the
+    // output does not yet show the end of is taken only after it stops growing.
+    let mut pending: Option<(String, Instant)> = None;
     while started.elapsed() < SIGN_IN_TIMEOUT {
         if let Ok(mut output) = std::fs::read_to_string(&log) {
-            let found = find_in_output(&output, pattern);
+            let found = scan_output(&output, pattern);
             output.zeroize();
-            if let Some(secret) = found {
-                return Ok(secret);
+            match found {
+                Some(found) if found.ended => return Ok(found.secret),
+                Some(found) => match &pending {
+                    Some((secret, since)) if *secret == found.secret => {
+                        if since.elapsed() >= SETTLE {
+                            return Ok(found.secret);
+                        }
+                    }
+                    _ => pending = Some((found.secret, Instant::now())),
+                },
+                None => pending = None,
             }
         }
         std::thread::sleep(Duration::from_millis(500));
@@ -420,16 +462,47 @@ mod tests {
     #[test]
     fn a_token_the_terminal_wrapped_is_read_whole() {
         let pattern = "sk-ant-oat01-[A-Za-z0-9_-]+";
-        let wrapped = "Your token:\r\n\r\n  sk-ant-oat01-AbC_123\r\n  xyz-456_DEF\r\n  789\r\n\r\nStore it securely. Keep it secret.\r\n";
+        // As Claude Code writes it to an 80-column window: each row coloured, ended with CR CR LF.
+        let row = |text: &str| format!("\x1b[38;2;255;193;7m {text}\x1b[39m\r\r\n");
+        let session = format!(
+            "\x1b[38;2;78;186;101m Long-lived authentication token created successfully!\x1b[39m\r\r\n\r\r\n{}{}{}\r\r\n\x1b[38;2;153;153;153m Store this token securely. You won't be able to see it again.\x1b[39m\r\r\n",
+            row("sk-ant-oat01-AbC_123"),
+            row("xyz-456_DEF"),
+            row("789"),
+        );
         assert_eq!(
-            find_in_output(wrapped, pattern).as_deref(),
-            Some("sk-ant-oat01-AbC_123xyz-456_DEF789")
+            scan_output(&session, pattern),
+            Some(Found { secret: "sk-ant-oat01-AbC_123xyz-456_DEF789".into(), ended: true })
         );
         // A following line of words, or a blank one, is not part of the token.
         let spaced = "sk-ant-oat01-AbC_123\nAll done now\n";
         assert_eq!(find_in_output(spaced, pattern).as_deref(), Some("sk-ant-oat01-AbC_123"));
         let blank = "sk-ant-oat01-AbC_123\n\nxyz\n";
         assert_eq!(find_in_output(blank, pattern).as_deref(), Some("sk-ant-oat01-AbC_123"));
+    }
+
+    #[test]
+    fn a_token_still_being_written_is_not_taken_as_whole() {
+        let pattern = "sk-ant-oat01-[A-Za-z0-9_-]+";
+        let ended = |output: &str| scan_output(output, pattern).map(|found| found.ended);
+        // Read part-way through: the first row, the first row and its line break, half of the next row.
+        assert_eq!(ended("Your token:\n sk-ant-oat01-AbC"), Some(false));
+        assert_eq!(ended("Your token:\n sk-ant-oat01-AbC\n"), Some(false));
+        assert_eq!(ended("Your token:\n sk-ant-oat01-AbC\n xy"), Some(false));
+        assert_eq!(ended("Your token:\n sk-ant-oat01-AbC\n xyz\n"), Some(false));
+        // Only a finished line that is not more of it shows where it stops.
+        assert_eq!(
+            scan_output("Your token:\n sk-ant-oat01-AbC\n xyz\n\n", pattern),
+            Some(Found { secret: "sk-ant-oat01-AbCxyz".into(), ended: true })
+        );
+        assert_eq!(ended("token=sk-ant-oat01-AbC\" rest"), Some(true));
+        assert_eq!(ended("nothing here"), None);
+    }
+
+    #[test]
+    fn hyperlinks_around_output_are_ignored() {
+        let linked = "\x1b]8;id=1;https://example.com\x07sk-ant-oat01-AbC\x1b]8;;\x07\n\n";
+        assert_eq!(find_in_output(linked, "sk-ant-oat01-[A-Za-z0-9_-]+").as_deref(), Some("sk-ant-oat01-AbC"));
     }
 
     #[test]

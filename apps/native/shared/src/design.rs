@@ -1309,7 +1309,7 @@ pub fn reference_draft(option: &DesignOption) -> String {
 /// The web's `DESIGN_COMPOSER`: a harness picker, no queue, interrupt or stop.
 pub fn design_composer() -> ComposerSpec {
     ComposerSpec {
-        attachments: false,
+        attachments: true,
         queue_while_running: false,
         interrupt: false,
         stop: false,

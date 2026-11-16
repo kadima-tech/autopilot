@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { deliveryNote, type ChatRef } from "@autopilot/contracts";
 import type { Db } from "../../db";
@@ -6,6 +9,7 @@ import { openMemoryDb, seedAccounts } from "../../db/testing";
 import { CommandService } from "../commands";
 import { PlanningService } from "../planning";
 import { EventStore } from "../store";
+import { configureAttachmentStore } from "../attachments";
 import { createChatEngine } from "./create-engine";
 import { ChatError, STEER_REASON } from "./engine";
 
@@ -235,6 +239,37 @@ test("a failed turn holds pending messages; a failed delivery is reported, kept,
   view = await f.engine.view(f.pm);
   assert.deepEqual(view.pending.map((p) => p.text), ["Behind it"]);
   assert.deepEqual((await userMessages(f.db, f.conversation.id)).map((m) => m.text), ["Go", "After the failure"]);
+});
+
+
+test("a PM image is stored with the message, previewed while queued, and handed to the model on the turn", async (t) => {
+  const store = mkdtempSync(path.join(os.tmpdir(), "autopilot-pm-attachments-"));
+  configureAttachmentStore(store);
+  t.after(() => rmSync(store, { recursive: true, force: true }));
+  const f = await fixture(t);
+  const image = { name: "checkout.png", mimeType: "image/png", data: Buffer.from("png").toString("base64") };
+  await f.engine.send(f.pm, { text: "Start", requestKey: "i0" });
+  const first = await lease(f);
+
+  const queued = await f.engine.send(f.pm, { text: "Match this", attachments: [image], requestKey: "i1" });
+  assert.equal(queued.queued, true);
+  let view = await f.engine.view(f.pm);
+  assert.equal(view.pending[0]?.attachments.length, 1, "the waiting message keeps its image");
+  assert.equal(view.pending[0]?.attachments[0]?.name, "checkout.png");
+
+  await complete(f, first);
+  const after = await f.engine.view(f.pm);
+  assert.deepEqual(after.pending.map((p) => [p.status, p.error]), [], "the image message was delivered, not held");
+  const delivered = await lease(f);
+  assert.deepEqual(delivered.task.attachments?.map((attachment) => attachment.name), ["checkout.png"]);
+  assert.equal(Buffer.from(delivered.task.attachments![0]!.data, "base64").toString(), "png", "the model receives the bytes");
+
+  view = await f.engine.view(f.pm);
+  const entry = view.entries.find((candidate) => candidate.text === "Match this");
+  assert.equal(entry?.attachments?.[0]?.name, "checkout.png", "the transcript records the image");
+  const stored = await f.db.one<Row>(`select id, size from attachments where name = 'checkout.png'`);
+  assert.equal(entry?.attachments?.[0]?.id, stored?.id, "the entry references the stored image");
+  assert.equal(Number(stored?.size), 3);
 });
 
 test("surfaces that keep their own queue are untouched: the engine refuses pending commands there", async (t) => {

@@ -5,7 +5,7 @@ import {
   MAX_ATTACHMENTS,
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENT_TOTAL_BYTES,
-  type AttachmentRef,
+  AttachmentRef,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 
@@ -137,7 +137,7 @@ export function attachmentRefs(prepared: PreparedAttachment[]): AttachmentRef[] 
 export async function insertAttachments(
   db: Db,
   prepared: PreparedAttachment[],
-  scope: { workstreamId: string; taskId?: string | null; runId?: string | null },
+  scope: { workstreamId?: string | null; taskId?: string | null; runId?: string | null },
 ): Promise<void> {
   for (const attachment of prepared) {
     const stored = await storeAttachmentBlob(attachment.data);
@@ -146,7 +146,7 @@ export async function insertAttachments(
        values ($1,$2,$3,$4,$5,$6,$7,'file',$8)`,
       [
         attachment.id,
-        scope.workstreamId,
+        scope.workstreamId ?? null,
         scope.taskId ?? null,
         scope.runId ?? null,
         attachment.name,
@@ -209,6 +209,41 @@ export async function readAttachment(db: Db, id: string): Promise<StoredAttachme
   const bytes = Buffer.from(String(row.data ?? ""), "base64");
   if (bytes.length === 0) return null;
   return { name: String(row.name), mimeType: String(row.mime_type), bytes };
+}
+
+/**
+ * Attachment references a turn's user message recorded. Planning, breakout,
+ * design and supervisor messages have no task row, so the event log is the
+ * record that says which images belong to the turn being leased.
+ */
+export async function attachmentRefsForTurn(
+  db: Db,
+  surface: string,
+  chatId: string,
+  turnId: string,
+): Promise<AttachmentRef[]> {
+  const row = await db.one<Record<string, any>>(
+    `select payload->'attachments' as attachments from events
+      where chat_surface = $1 and chat_id = $2 and turn_id = $3 and type = 'user.message'
+      order by seq desc limit 1`,
+    [surface, chatId, turnId],
+  );
+  const raw = Array.isArray(row?.attachments) ? row.attachments : [];
+  return raw.flatMap((value: unknown) => {
+    const parsed = AttachmentRef.safeParse(value);
+    return parsed.success ? [parsed.data] : [];
+  });
+}
+
+/** The attachments a turn's user message recorded, as base64 for its lease. */
+export async function attachmentPayloadsForTurn(
+  db: Db,
+  surface: string,
+  chatId: string,
+  turnId: string,
+): Promise<Array<{ id: string; name: string; mimeType: string; size: number; data: string }>> {
+  const refs = await attachmentRefsForTurn(db, surface, chatId, turnId);
+  return attachmentPayloads(db, refs.map((ref) => ref.id));
 }
 
 /** The attachments a lease hands to a worker, as base64. */
