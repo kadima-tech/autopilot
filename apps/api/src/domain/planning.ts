@@ -913,8 +913,14 @@ export class PlanningService {
     };
   }
   private async taskInProject(id:string,projectId:string) {
-    const task=await this.db.one<Row>(`select * from project_tasks where id=$1 and project_id=$2`,[id,projectId]);
-    if(!task)throw new Error("Task does not belong to this project");
+    // The PM sees both the internal id and the tracker identifier (e.g. COR-12)
+    // on every ticket and may use either; the internal id always wins.
+    const task=await this.db.one<Row>(
+      `select * from project_tasks where project_id=$2 and (id=$1 or upper(external_identifier)=upper($1))
+        order by (id=$1) desc limit 1`,
+      [id.trim(),projectId],
+    );
+    if(!task)throw new Error("Task does not belong to this project. Use the ticket's id or tracker identifier from the planning context.");
     return task;
   }
   async tool(token:string,body:unknown) {
@@ -959,7 +965,7 @@ export class PlanningService {
       }
       const query=parsed.data;
       try {
-        if(query.taskId) { await this.taskInProject(query.taskId,t.project_id); return {ok:true,result:{task:await getProjectTaskView(this.db,query.taskId)}}; }
+        if(query.taskId) { const found=await this.taskInProject(query.taskId,t.project_id); return {ok:true,result:{task:await getProjectTaskView(this.db,String(found.id))}}; }
         const memorySelection=this.memory?(await this.memory.selectForTask(t.project_id,"", "pm")).selection:undefined;
         const context=await this.context(t.project_id, memorySelection);
         const breakout=c.kind==="breakout"?await this.breakoutForConversation(String(c.id)):null;
@@ -986,7 +992,7 @@ export class PlanningService {
     if(request.tool==="config") return this.configTool(t,c,request.input);
     if(request.tool==="focus") {
       const focus=PlanningFocusSchema.parse(request.input);
-      if(focus.taskId) await this.taskInProject(focus.taskId,t.project_id);
+      if(focus.taskId) focus.taskId=String((await this.taskInProject(focus.taskId,t.project_id)).id);
       if(focus.workstreamId && !(await this.db.one(`select id from workstreams where id=$1 and project_id=$2`,[focus.workstreamId,t.project_id]))) throw new Error("Workstream does not belong to this project");
       if(focus.actionId && !(await this.db.one(`select id from planning_actions where id=$1 and conversation_id=$2`,[focus.actionId,c.id]))) throw new Error("Decision does not belong to this conversation");
       await this.event(c,t.id,"panel.focus",focus);this.changed(t.project_id,c.id);
@@ -996,7 +1002,11 @@ export class PlanningService {
     const existing=await this.db.one<Row>(`select id,status,result from planning_actions where conversation_id=$1 and request_key=$2`,[c.id,input.requestKey]);
     if(existing) return {ok:true,result:existing};
     let task:Row|null=null;
-    if("taskId" in input.action) task=await this.taskInProject(input.action.taskId,t.project_id);
+    if("taskId" in input.action) {
+      task=await this.taskInProject(input.action.taskId,t.project_id);
+      // Store the internal id so every later check keys on it.
+      input.action.taskId=String(task.id);
+    }
     if(input.action.kind==="delegate" && input.action.repoId && !(await this.db.one(`select id from repos where id=$1 and project_id=$2`,[input.action.repoId,t.project_id])))throw new Error("Repository does not belong to this project");
     if(input.action.kind==="delegate") return await this.proposeDelegation(t,c,input,task!);
     const actionId=newId("paction");
