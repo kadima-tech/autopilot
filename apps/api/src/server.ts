@@ -225,7 +225,7 @@ async function main() {
   // The interval is overridable and can be disabled with 0. The legacy Linear
   // variable is still honoured so existing installs keep their cadence.
   const trackerSyncMs = Number(
-    process.env.AUTOPILOT_TRACKER_SYNC_MS ?? process.env.AUTOPILOT_LINEAR_SYNC_MS ?? 60_000,
+    process.env.AUTOPILOT_TRACKER_SYNC_MS ?? process.env.AUTOPILOT_LINEAR_SYNC_MS ?? 15_000,
   );
   let trackerSyncTimer: NodeJS.Timeout | null = null;
   const syncTrackers = () => {
