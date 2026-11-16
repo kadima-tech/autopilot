@@ -2,18 +2,20 @@
 //! items, the composer and a widget registry, over any [`ChatSource`].
 
 use crate::clock::ActivityClock;
-use crate::composer::{Composer, ComposerFocus, ComposerImages, STOP_KEY};
+use crate::composer::{Composer, ComposerFocus, ComposerImages, VoiceControl, STOP_KEY};
 use crate::keymap::{has_content, Phase, Rules};
 use crate::pending::{Editing, PendingTray};
 use crate::registry::{ChatActions, WidgetCx, WidgetRegistry};
 use crate::source::ChatSource;
 use crate::timeline;
+use crate::voice::{self, Recorder, Session, Speech};
 use crate::write::{decide_key, Outcome, WriteState};
 use autopilot_shared::attachments::Attachment;
 use autopilot_shared::chat::{
     ChatEntry, ConfigurationRequestView, ConfigurationScope, PendingAction, PendingMessage,
 };
 use autopilot_shared::images::AttachmentRef;
+use autopilot_shared::voice::{self as speech_rules, Action};
 use autopilot_ui::attachments::{clipboard_images, picker_options, read_files, DraftImages};
 use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::prelude::*;
@@ -82,6 +84,8 @@ pub struct ChatView<S: ChatSource> {
     /// The pending message being edited in place, and its field.
     pending_edit: Option<String>,
     pending_input: Entity<TextInput>,
+    /// Press-to-talk and spoken replies, on chats that turn them on.
+    voice: Option<Session>,
 }
 
 /// The write key for storing a value; one protected reply at a time.
@@ -176,6 +180,7 @@ impl<S: ChatSource> ChatView<S> {
             config_scope: ConfigurationScope::Project,
             pending_edit: None,
             pending_input,
+            voice: None,
         };
         view.source_changed(cx);
         view
@@ -223,7 +228,170 @@ impl<S: ChatSource> ChatView<S> {
         }
         self.shown = count;
         self.sync_clocks(cx);
+        self.speak_latest_reply(cx);
         cx.notify();
+    }
+
+    /// Offer press-to-talk and spoken replies in this chat's composer. Voice
+    /// only fills the draft; the agent and conversation are unchanged.
+    pub fn enable_voice(&mut self, cx: &mut Context<Self>) {
+        if self.voice.is_none() {
+            self.voice = Some(Session::default());
+            cx.notify();
+        }
+    }
+
+    fn voice_control(&self, cx: &mut Context<Self>) -> Option<VoiceControl> {
+        let session = self.voice.as_ref()?;
+        let this = cx.entity().downgrade();
+        let (press, cancel, speak) = (this.clone(), this.clone(), this);
+        Some(VoiceControl {
+            voice: session.voice.clone(),
+            on_press: Rc::new(move |_, cx| {
+                let _ = press.update(cx, |this, cx| this.voice_press(cx));
+            }),
+            on_cancel: Rc::new(move |_, cx| {
+                let _ = cancel.update(cx, |this, cx| this.voice_cancel(cx));
+            }),
+            on_speak: Rc::new(move |on, _, cx| {
+                let _ = speak.update(cx, |this, cx| this.set_speak_replies(on, cx));
+            }),
+        })
+    }
+
+    fn voice_press(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.voice.as_mut() else {
+            return;
+        };
+        match session.voice.press() {
+            Some(Action::StartCapture) => {
+                session.speech = None;
+                cx.spawn(async move |this, cx| {
+                    let started = cx
+                        .background_executor()
+                        .spawn(async { Recorder::start() })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        if let Some(session) = this.voice.as_mut() {
+                            match started {
+                                Ok(recorder)
+                                    if session.voice.phase()
+                                        == &speech_rules::Phase::Requesting =>
+                                {
+                                    session.recorder = Some(recorder);
+                                    session.voice.capture_started();
+                                }
+                                Ok(_) => {}
+                                Err(failure) => session.voice.capture_failed(failure),
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            Some(Action::StopAndTranscribe) => match session.recorder.take().map(Recorder::stop) {
+                Some(Ok(clip)) => self.transcribe(clip, cx),
+                Some(Err(failure)) => session.voice.transcription_failed(failure),
+                None => session.voice.cancel().map_or((), |_| ()),
+            },
+            Some(Action::Transcribe) => match session.clip.clone() {
+                Some(clip) => self.transcribe(clip, cx),
+                None => session.voice.cancel().map_or((), |_| ()),
+            },
+            Some(Action::Discard) | None => {}
+        }
+        cx.notify();
+    }
+
+    fn transcribe(&mut self, clip: voice::Clip, cx: &mut Context<Self>) {
+        if let Some(session) = self.voice.as_mut() {
+            session.clip = Some(clip.clone());
+        }
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { voice::transcribe(&clip) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.transcribed(result, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// The engine's answer: text goes into the draft for the user to correct
+    /// and send; a failure adds nothing.
+    fn transcribed(
+        &mut self,
+        result: Result<String, speech_rules::Failure>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.voice.as_mut() else {
+            return;
+        };
+        match result {
+            Ok(transcript) => {
+                if let Some(text) = session.voice.transcribed(&transcript) {
+                    session.clip = None;
+                    let draft = speech_rules::merge_transcript(self.input.read(cx).text(), &text);
+                    self.input.update(cx, |input, cx| input.set_text(draft, cx));
+                } else {
+                    session.clip = None;
+                }
+            }
+            Err(failure) => {
+                if !failure.retains_audio() {
+                    session.clip = None;
+                }
+                session.voice.transcription_failed(failure);
+            }
+        }
+        cx.notify();
+    }
+
+    fn voice_cancel(&mut self, cx: &mut Context<Self>) {
+        if let Some(session) = self.voice.as_mut() {
+            session.voice.cancel();
+            session.discard_audio();
+            cx.notify();
+        }
+    }
+
+    fn set_speak_replies(&mut self, on: bool, cx: &mut Context<Self>) {
+        let latest = self.latest_reply_key(cx);
+        if let Some(session) = self.voice.as_mut() {
+            session.voice.speak_replies = on;
+            session.speech = None;
+            // Turning it on reads what comes next, not the history.
+            session.spoken = latest;
+            cx.notify();
+        }
+    }
+
+    fn latest_reply_key(&self, cx: &App) -> Option<String> {
+        let view = self.source.read(cx).view();
+        speech_rules::latest_reply(&view.entries, view.running()).map(|(key, _)| key.to_owned())
+    }
+
+    fn speak_latest_reply(&mut self, cx: &mut Context<Self>) {
+        let source = self.source.read(cx);
+        let view = source.view();
+        let Some((key, reply)) = speech_rules::latest_reply(&view.entries, view.running()) else {
+            return;
+        };
+        let Some(session) = self.voice.as_mut().filter(|s| s.voice.speak_replies) else {
+            return;
+        };
+        if session.spoken.as_deref() == Some(key) {
+            return;
+        }
+        session.spoken = Some(key.to_owned());
+        // Never talk over the user's own recording.
+        if session.voice.is_recording() {
+            return;
+        }
+        session.speech = speech_rules::speakable(reply).and_then(|text| Speech::start(&text));
     }
 
     /// Keep one clock per activity entry, following its start, live state and
@@ -919,6 +1087,7 @@ impl<S: ChatSource> Render for ChatView<S> {
             on_stop,
         )
         .images(self.composer_images(cx))
+        .voice(self.voice_control(cx))
         .locked_text(placeholder)
         .blocked(blocked)
         .advisory(advisory);
