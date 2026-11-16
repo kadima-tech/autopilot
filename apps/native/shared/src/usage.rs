@@ -5,7 +5,7 @@
 //! zero: it is `—` in a compact line and an explicit sentence in the detail.
 
 use crate::api::{Harness, HarnessUsage, RunUsage, UsageReport, UsageTotals};
-use crate::harness::instances::run_label;
+use crate::harness::instances::{active_usage_group, allowance_summary, run_label};
 use crate::harness::is_harness_default_model;
 use crate::present::{plural, Tone};
 
@@ -82,6 +82,35 @@ impl ActiveHarness {
             self.model.as_deref(),
         )
     }
+
+    /// The one instance whose allowance the compact bar shows: the active
+    /// account's own plan and windows, or the harness's first account when the
+    /// exact profile is unknown. `None` while routing is automatic.
+    pub fn allowance(&self, harnesses: &[Harness]) -> Option<ActiveAllowance> {
+        let adapter = self.adapter.as_deref().map(str::trim)?;
+        if adapter.is_empty() {
+            return None;
+        }
+        let harness = harnesses.iter().find(|harness| {
+            harness.installed
+                && (harness.adapter.as_deref() == Some(adapter) || harness.id == adapter)
+        })?;
+        let profile = self.profile.as_ref().and_then(|profile| profile.as_deref());
+        let group = active_usage_group(harness, profile)?;
+        Some(ActiveAllowance {
+            summary: allowance_summary(&group.usage),
+            tone: account_tone(&group.usage),
+            stale: group.usage.stale,
+        })
+    }
+}
+
+/// The compact bar's one-line allowance for the active instance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveAllowance {
+    pub summary: String,
+    pub tone: Tone,
+    pub stale: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -453,6 +482,35 @@ mod tests {
             ambient.model, None,
             "the default sentinel is not a model name"
         );
+    }
+
+    #[test]
+    fn the_active_instance_has_one_compact_allowance() {
+        let mut harnesses = harnesses();
+        harnesses[0].instances[0].usage.windows = vec![crate::api::UsageWindow {
+            key: "five_hour".into(),
+            label: "5-hour window".into(),
+            used_percent: Some(42.0),
+            ..Default::default()
+        }];
+        let active = ActiveHarness {
+            adapter: Some("claude".into()),
+            profile: Some(Some("prof_work".into())),
+            model: Some("claude/opus".into()),
+        };
+        // The profile is unknown to this fixture, so the harness's first
+        // account stands in rather than hiding the summary.
+        let allowance = active.allowance(&harnesses).unwrap();
+        assert_eq!(allowance.summary, "Max · 5h 42%");
+        assert_eq!(allowance.tone, Tone::Green);
+
+        let auto = ActiveHarness::default();
+        assert!(auto.allowance(&harnesses).is_none());
+        let missing = ActiveHarness {
+            adapter: Some("grok".into()),
+            ..Default::default()
+        };
+        assert!(missing.allowance(&harnesses).is_none());
     }
 
     #[test]

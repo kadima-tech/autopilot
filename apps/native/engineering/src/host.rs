@@ -258,10 +258,13 @@ impl AppWindow {
             },
         );
         let usage = {
-            let (client, focus) = (client.clone(), focus.clone());
-            cx.new(|cx| UsagePanel::new(client, focus, cx))
+            let client = client.clone();
+            cx.new(|cx| UsagePanel::new(client, cx))
         };
         let usage_events = cx.subscribe(&usage, Self::on_usage_event);
+        // The popover is rendered inside the status bar, so the window has to
+        // repaint when the panel's own state changes (open, fetch, close).
+        let usage_redraw = cx.observe(&usage, |_, _, cx| cx.notify());
         let tasks = Rc::new(RefCell::new(TaskDirectory::default()));
 
         // The layout last served stands in until the control plane answers,
@@ -304,7 +307,13 @@ impl AppWindow {
             capture,
             bug_report,
             usage,
-            _subscriptions: vec![capture_events, switcher_events, usage_events, catalog_events],
+            _subscriptions: vec![
+                capture_events,
+                switcher_events,
+                usage_events,
+                usage_redraw,
+                catalog_events,
+            ],
         };
         view.apply_layout(cx);
         let wanted = wanted.map(|id| id.as_str().to_owned());
@@ -384,6 +393,7 @@ impl Render for AppWindow {
             .on_action(cx.listener(Self::new_task_action))
             .on_action(cx.listener(Self::open_search))
             .on_action(cx.listener(Self::toggle_capture))
+            .on_action(cx.listener(Self::on_open_bug_report))
             .size_full()
             .flex()
             .flex_col()
@@ -393,11 +403,10 @@ impl Render for AppWindow {
             .text_size(px(13.))
             .child(self.render_top_bar(window, cx))
             .children(self.active_view().map(|view| view.element()))
-            .child(self.render_status_bar(cx))
+            .child(self.render_status_bar(window, cx))
             .children(self.render_overlays())
             .child(self.capture.clone())
             .child(self.bug_report.clone())
-            .child(self.usage.clone())
             .children(self.render_close_guard(cx))
     }
 }

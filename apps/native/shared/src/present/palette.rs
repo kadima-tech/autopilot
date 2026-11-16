@@ -10,12 +10,14 @@ pub const PALETTE_PLACEHOLDER: &str = "Search workstreams, projects, actions…"
 pub const NO_MATCHES: &str = "No matches.";
 pub const NEW_TASK: &str = "New task";
 pub const NEW_DESIGN: &str = "New design";
+pub const REPORT_BUG: &str = "Report a bug…";
 pub const PALETTE_LIMIT: usize = 12;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaletteTarget {
     NewTask,
     CaptureNote,
+    ReportBug,
     /// A plugin's command, by contribution reference.
     Command(String),
     Project(String),
@@ -90,6 +92,12 @@ pub fn palette_items(
             "Capture a note",
             "Action",
             PaletteTarget::CaptureNote,
+        ),
+        item(
+            "report-bug".into(),
+            REPORT_BUG,
+            "Action",
+            PaletteTarget::ReportBug,
         ),
     ];
     items.extend(commands.iter().map(|command| {
@@ -180,6 +188,7 @@ mod tests {
             [
                 ("New task", "Action"),
                 ("Capture a note", "Action"),
+                ("Report a bug…", "Action"),
                 ("All Work", "Project"),
                 ("Projects overview", "View"),
                 ("Autopilot", "Project"),
@@ -187,7 +196,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            items[5].target,
+            items[6].target,
             PaletteTarget::Workstream {
                 id: "w1".into(),
                 project_id: "p1".into()

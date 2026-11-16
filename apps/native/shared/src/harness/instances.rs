@@ -334,6 +334,23 @@ pub fn usage_summary(usage: &HarnessUsage) -> String {
         .join(" · ")
 }
 
+/// The compact allowance sentence for one instance: its plan and windows, or a
+/// plain statement that it reported none. A plan without windows never reads
+/// as if meters existed, and a detail says why nothing was reported.
+pub fn allowance_summary(usage: &HarnessUsage) -> String {
+    let summary = usage_summary(usage);
+    if !summary.is_empty() {
+        if usage.windows.is_empty() {
+            return format!("{summary} · no usage windows reported");
+        }
+        return summary;
+    }
+    match non_empty(usage.detail.as_deref()) {
+        Some(detail) => format!("usage not reported — {detail}"),
+        None => "no usage reported".to_owned(),
+    }
+}
+
 /// One account/credential's allowance, however many runtimes report it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SharedUsageGroup {
@@ -370,6 +387,36 @@ impl SharedUsageGroup {
     /// The plan followed by up to two meters, the same wording as a picker row.
     pub fn summary(&self) -> String {
         usage_summary(&self.usage)
+    }
+
+    /// One compact line: the harness and account, then this instance's own
+    /// plan and windows. Never empty, so an instance that reported nothing is
+    /// still listed.
+    pub fn allowance_line(&self, harness: &Harness) -> String {
+        format!(
+            "{} · {} — {}",
+            harness.name,
+            self.account,
+            allowance_summary(&self.usage)
+        )
+    }
+
+    /// Extra state appended to the line when it matters at a glance.
+    pub fn allowance_note(&self) -> Option<String> {
+        let mut parts: Vec<String> = Vec::new();
+        if self.usage.stale {
+            parts.push("stale".to_owned());
+        }
+        if self.needs_sign_in {
+            parts.push("sign-in needed".to_owned());
+        }
+        if self.credential_status.as_deref() == Some("unreadable") {
+            parts.push("cannot decrypt".to_owned());
+        }
+        if self.shared() {
+            parts.push(self.runtime_note().to_lowercase());
+        }
+        (!parts.is_empty()).then(|| parts.join(" · "))
     }
 }
 
@@ -496,6 +543,31 @@ pub fn shared_usage_groups(harness: &Harness) -> Vec<SharedUsageGroup> {
             .then_with(|| left.key.cmp(&right.key))
     });
     groups
+}
+
+/// The shared group the active account's allowance belongs to: the profile's
+/// own instance when it is known, otherwise the harness's first account. The
+/// status bar shows this one group; the inspector lists every group.
+pub fn active_usage_group(harness: &Harness, profile_id: Option<&str>) -> Option<SharedUsageGroup> {
+    let groups = shared_usage_groups(harness);
+    let instance = match profile_id {
+        Some(profile_id) => harness
+            .instances
+            .iter()
+            .find(|instance| instance.profile_id.as_deref() == Some(profile_id)),
+        // The ambient config is the instance without a profile.
+        None => harness
+            .instances
+            .iter()
+            .find(|instance| instance.profile_id.is_none()),
+    };
+    if let Some(instance) = instance {
+        let key = instance_usage_key(instance);
+        if let Some(group) = groups.iter().find(|group| group.key == key) {
+            return Some(group.clone());
+        }
+    }
+    groups.into_iter().next()
 }
 
 #[cfg(test)]
@@ -754,6 +826,95 @@ pub(crate) mod tests {
         };
         assert_eq!(usage_summary(&balance), "bal 3 credits · mont —");
         assert_eq!(usage_summary(&HarnessUsage::default()), "");
+    }
+
+    #[test]
+    fn an_instance_that_reports_nothing_still_says_so() {
+        assert_eq!(
+            allowance_summary(&HarnessUsage::default()),
+            "no usage reported"
+        );
+        let with_detail = HarnessUsage {
+            status: "error".into(),
+            detail: Some("sign in again".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            allowance_summary(&with_detail),
+            "usage not reported — sign in again"
+        );
+        let plan_only = HarnessUsage {
+            plan: Some("Claude Max".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            allowance_summary(&plan_only),
+            "Claude Max · no usage windows reported"
+        );
+        let windows = HarnessUsage {
+            plan: Some("Claude Max".into()),
+            windows: vec![UsageWindow {
+                key: "five_hour".into(),
+                label: "5-hour window".into(),
+                used_percent: Some(42.0),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(allowance_summary(&windows), "Claude Max · 5h 42%");
+    }
+
+    #[test]
+    fn one_line_names_the_harness_account_plan_and_note() {
+        let mut harness = claude();
+        harness.instances[0].usage = HarnessUsage {
+            plan: Some("Claude Max".into()),
+            windows: vec![UsageWindow {
+                key: "five_hour".into(),
+                label: "5-hour window".into(),
+                used_percent: Some(42.0),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let group = shared_usage_groups(&harness).remove(0);
+        assert_eq!(
+            group.allowance_line(&harness),
+            "Claude Code · sjaak@kadima.tech — Claude Max · 5h 42%"
+        );
+        assert_eq!(group.allowance_note(), None);
+
+        harness.instances[0].usage.stale = true;
+        harness.instances[0].usage.detail = Some("last refresh failed".into());
+        let stale = shared_usage_groups(&harness).remove(0);
+        assert_eq!(stale.allowance_note().as_deref(), Some("stale"));
+        assert!(!stale.allowance_line(&harness).contains("last refresh failed"));
+    }
+
+    #[test]
+    fn the_active_account_picks_its_own_shared_group() {
+        let mut harness = claude();
+        harness.instances.push(HarnessInstance {
+            id: "i2".into(),
+            name: "home".into(),
+            account: Some("home@kadima.tech".into()),
+            profile_id: Some("prof_home".into()),
+            usage_key: Some("credential:prof_home".into()),
+            usage: HarnessUsage {
+                plan: Some("Claude Pro".into()),
+                ..Default::default()
+            },
+            ..harness.instances[0].clone()
+        });
+        let work = active_usage_group(&harness, Some("prof_work")).unwrap();
+        assert_eq!(work.account, "sjaak@kadima.tech");
+        let home = active_usage_group(&harness, Some("prof_home")).unwrap();
+        assert_eq!(home.account, "home@kadima.tech");
+        // An unknown profile falls back to a reported account rather than
+        // hiding the compact summary.
+        let fallback = active_usage_group(&harness, Some("gone")).unwrap();
+        assert_eq!(fallback.account, "home@kadima.tech");
+        assert!(active_usage_group(&Harness::default(), None).is_none());
     }
 
     #[test]

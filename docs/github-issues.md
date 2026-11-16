@@ -263,11 +263,12 @@ connection. The forge/change-request providers are separate from issue trackers.
 
 ## In-app bug reports
 
-The **Report bug** button in the native status bar files an issue on
-`kadima-tech/autopilot` from any screen. The API (`POST /api/bug-reports`,
-`apps/api/src/domain/bug-report.ts`) creates the issue server-side with the
-install's own GitHub credential — `GITHUB_TOKEN`, `GH_TOKEN` or `gh auth token`,
-the same one used to open pull requests — so no token reaches the client.
+The **Report a Bug…** action in the native command palette and Help menu
+files an issue on `kadima-tech/autopilot` from any screen. The API
+(`POST /api/bug-reports`, `apps/api/src/domain/bug-report.ts`) creates the
+issue server-side with the install's own GitHub credential — `GITHUB_TOKEN`,
+`GH_TOKEN` or `gh auth token`, the same one used to open pull requests — so no
+token reaches the client.
 
 The issue body carries an `<!-- autopilot:bug-report v1 -->` marker, the
 description, the screen context the dialog previews (view, selection, commit,

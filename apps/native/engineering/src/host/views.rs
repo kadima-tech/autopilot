@@ -109,6 +109,10 @@ fn menus(config: &WorkspaceConfig) -> Vec<Menu> {
             name: "Window".into(),
             items: vec![MenuItem::action("Close Window", CloseWindow)],
         },
+        Menu {
+            name: "Help".into(),
+            items: vec![MenuItem::action("Report a Bug…", bug_report::OpenBugReport)],
+        },
     ]
 }
 

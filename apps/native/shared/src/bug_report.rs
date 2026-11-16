@@ -12,9 +12,6 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 
 pub const TITLE: &str = "Report a bug";
-pub const BUTTON: &str = "Report bug";
-pub const BUTTON_BUSY: &str = "Capturing…";
-pub const BUTTON_HINT: &str = "Report a bug from this screen";
 pub const TITLE_PLACEHOLDER: &str = "What went wrong?";
 pub const DESCRIPTION_PLACEHOLDER: &str =
     "What did you do, what did you expect, and what happened instead?";

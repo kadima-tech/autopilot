@@ -101,7 +101,7 @@ migration step.
 | `autopilot-plugin-linear`, `autopilot-plugin-github` | `plugins/linear/`, `plugins/github/` | yes | The client halves of the Linear and GitHub plugins: each tracker's connection panel in a project's Integrations tab |
 | `autopilot-plugin-settings` | `plugins/settings/` | yes | The Settings view, which the layout places in the Preferences window |
 | `autopilot-plugin-workspace` | `plugins/workspace/` | yes | Settings → Layout and Settings → Plugins, contributed into the Settings view's section slot. The rules behind them are in `shared/src/layout_edit.rs` |
-| `autopilot-engineering` | `engineering/` | yes | The app binary: entry point (`main.rs`), the test control channel (`control.rs`), the host window (`host.rs`, `host/`: the snapshot, live stream, control channel and state file in `host/data.rs`; views, intents, menus and shortcuts from the layout in `host/views.rs`, which also lists the plugins compiled into the build; the project tabs, top bar and status bar in `host/chrome.rs`; the palette and New task in `host/overlays.rs`) drawn with its chrome components (`shell/`), global note capture (`capture.rs`), the bug reporter, the usage inspector and the Preferences window |
+| `autopilot-engineering` | `engineering/` | yes | The app binary: entry point (`main.rs`), the test control channel (`control.rs`), the host window (`host.rs`, `host/`: the snapshot, live stream, control channel and state file in `host/data.rs`; views, intents, menus and shortcuts from the layout in `host/views.rs`, which also lists the plugins compiled into the build; the project tabs, top bar and status bar in `host/chrome.rs`; the palette and New task in `host/overlays.rs`) drawn with its chrome components (`shell/`), global note capture (`capture.rs`), the bug reporter, the harness/usage popover and the Preferences window |
 
 Dependencies point one way: `engineering → plugins/* → kit → plugin → ui →
 shared`, with `kit → chat → ui`. No plugin crate depends on another; what two
@@ -130,7 +130,7 @@ does not style primitives itself. Each built-in screen is a plugin: its
 | `present` | Status labels and `workstream_tone` (the web's `statusTone`), `harness_tone` (a harness's dot from its install status), `short` (the one rule for a label cut to one line: whitespace collapsed, at most `max` characters ending in "…"), `plural` / `count_noun`, relative and local time, unified-diff parsing, the sidebar's status groups and row subtitles (`sidebar_groups`, `SidebarRow::sub`, ports of `Sidebar.tsx`), the project-tab filter (`filter_projects`, `project_filter`, `ProjectScope`, ports of `store.ts`), the explicit open-project set (`OpenProjects`, persisted tab order, switcher rows and search), the close guard (`close_guard`, `CloseGuard`) and overflow split (`tab_layout`), the Runtimes / Harnesses rows (`harness_rows`, `login_command`, `runtime_detail`, `runtimes_online`) and `palette`: the command palette's items, filter (trimmed, case-insensitive substring, twelve rows) and active row (`palette_items`, `filter_palette`, `step_active`, a port of `CommandPalette.tsx`) |
 | `markdown` | Agent Markdown as a block/span tree for native layout; a `ptask_…` id in prose is its own span carrying the id (never in code or an existing link) |
 | `task_refs` | Task references: `find` (the id scanner), `TaskDirectory` (the visible tasks by id, rebuilt on every `board` / `projects` event) and `Resolved` (title, `loading task…` or `unavailable task`; the id is never the label) |
-| `usage` | Recorded run usage and harness health: the status bar's and inspector's wording, `HarnessHealth` and its `tone`, `report_tone` (the usage segment's dot) and `account_tone` (an account's dot) |
+| `usage` | Recorded run usage and harness health: the status bar's compact allowance and the popover's wording, `HarnessHealth` and its `tone`, `ActiveHarness::allowance` (the active instance's plan/windows) and `account_tone` (an account's dot) |
 | `actions` | Which write action a workstream offers (`workspaceAction`) and the `/api/commands` payloads |
 
 Nothing outside `apps/native` depends on these crates.
@@ -358,16 +358,22 @@ expands the same way.
     default open state, empty notes, one Needs Action row per attention item,
     Archived loaded the first time it opens), then Runtimes and Harnesses.
     j/k (↓/↑) walk the rows of the open groups.
-  - Status bar: connection, event cursor, runtimes online, visible
-    workstreams, a keycap, the API origin and **Report bug**
-    (`bug_report.rs`, `view/report.rs`). The window is captured before the
-    dialog opens (`harness::capture_window_png`, scaled down until it fits
-    the API's 8 MB limit), the dialog shows the screenshot and the context,
-    and "File bug" posts `/api/bug-reports` with the PNG as a data URL. The
-    context is the web's (`bugReportContextSchema`) with `app.shell:
-    "native"`; its route comes from the window state, its URL is the web deep
-    link for the screen, and its recent errors are the last 20 failed API
-    calls (404s excluded). `AUTOPILOT_BUG_REPORT_DRY_RUN=1` on the API files
+  - Status bar: connection (with the control plane's origin in its tooltip),
+    one combined harness and allowance control, and runtimes online. The
+    combined control shows the active instance's name/model and its plan and
+    daily/weekly windows; pressing it opens the anchored "Harness & usage"
+    popover with one compact line per harness × account/credential instance
+    (shared accounts appear once, an instance that reports nothing says so)
+    and the project's recorded usage. **Report bug** moved out of the bar to
+    the command palette and Help → Report a Bug… (`bug_report.rs`,
+    `view/report.rs`). The window is captured before the dialog opens
+    (`harness::capture_window_png`, scaled down until it fits the API's 8 MB
+    limit), the dialog shows the screenshot and the context, and "File bug"
+    posts `/api/bug-reports` with the PNG as a data URL. The context is the
+    web's (`bugReportContextSchema`) with `app.shell: "native"`; its route
+    comes from the window state, its URL is the web deep link for the screen,
+    and its recent errors are the last 20 failed API calls (404s excluded).
+    `AUTOPILOT_BUG_REPORT_DRY_RUN=1` on the API files
     nothing and returns the issue body.
   - The selected project tab, the open project tabs and their order, and the
     sections the user opened or closed are kept in the per-user `--state`

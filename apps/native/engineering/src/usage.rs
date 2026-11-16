@@ -1,29 +1,26 @@
 //! The status bar's harness and usage inspector.
 //!
-//! One dialog carries both the active harness's health and every detected
-//! account's reported allowance (the compact quota list), plus the project's
-//! recorded consumption broken down by task/run and harness/model. The status
-//! bar and the existing harness rows both open this same inspector, so no
-//! entry point loses the detail it used to lead to.
+//! Pressing the combined harness/allowance control opens an anchored popover,
+//! not a modal. It carries the active harness's health, one compact line for
+//! every detected harness × account/credential instance (an account several
+//! runtimes report appears once through the shared-usage grouping), and the
+//! project's recorded consumption broken down by task/run and harness/model.
+//! The status bar keeps only the active instance's one-line summary.
 
 use autopilot_kit::screen::{self, section_head};
-use crate::shell::status_bar::{HarnessSegment, UsageSegment};
+use crate::shell::status_bar::HarnessSegment;
 use autopilot_shared::api::{ApiClient, Harness, UsageReport};
 use autopilot_shared::harness::shared_usage_groups;
-use autopilot_shared::present::{self, harness_tone, now_seconds, plural, short};
+use autopilot_shared::present::{self, harness_tone, now_seconds, plural};
 use autopilot_shared::usage::{self, ActiveHarness};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{
-    hint_text, Banner, Button, ChoiceBuilder, Dialog, DotTone, EmptyNote, Segmented, StatusDot, Tag,
+    hint_text, popover, Banner, Button, ChoiceBuilder, DotTone, EmptyNote, Segmented, StatusDot, Tag,
 };
-use gpui::{
-    div, prelude::*, px, AnyElement, ClickEvent, Context, EventEmitter, FocusHandle, Window,
-};
+use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, ElementId, EventEmitter, Window};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const POLL: Duration = Duration::from_secs(30);
-/// A reading older than this is labelled stale even if the API still answers.
-const STALE_AFTER_SECONDS: i64 = 90;
 
 fn now_ms() -> i64 {
     SystemTime::now()
@@ -93,19 +90,9 @@ struct Fetch {
     fetched_at: Option<i64>,
 }
 
-impl Fetch {
-    fn stale(&self) -> bool {
-        match self.fetched_at {
-            Some(fetched_at) => now_seconds() - fetched_at / 1_000 > STALE_AFTER_SECONDS,
-            None => false,
-        }
-    }
-}
-
 pub struct UsagePanel {
     client: ApiClient,
-    host_focus: FocusHandle,
-    /// The app session's start; the compact bar is scoped to it.
+    /// The app session's start; the Session period is scoped to it.
     since_ms: i64,
     project_id: Option<String>,
     project_name: Option<String>,
@@ -113,15 +100,13 @@ pub struct UsagePanel {
     active: ActiveHarness,
     open: bool,
     period: UsagePeriod,
-    session: Fetch,
     detail: Fetch,
 }
 
 impl UsagePanel {
-    pub fn new(client: ApiClient, host_focus: FocusHandle, cx: &mut Context<Self>) -> Self {
-        let mut panel = Self {
+    pub fn new(client: ApiClient, cx: &mut Context<Self>) -> Self {
+        let panel = Self {
             client,
-            host_focus,
             since_ms: now_ms(),
             project_id: None,
             project_name: None,
@@ -129,20 +114,17 @@ impl UsagePanel {
             active: ActiveHarness::default(),
             open: false,
             period: UsagePeriod::Session,
-            session: Fetch::default(),
             detail: Fetch::default(),
         };
-        panel.fetch_session(cx);
-        // A run finishing elsewhere changes the numbers without a stream
-        // message of its own, so the compact summary refreshes on its own.
+        // The popover's recorded usage can change without a stream message of
+        // its own, so an open reading refreshes on its own.
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(POLL).await;
             let alive = this.update(cx, |this, cx| {
-                this.fetch_session(cx);
                 if this.open {
                     this.fetch_detail(cx);
+                    cx.notify();
                 }
-                cx.notify();
             });
             if alive.is_err() {
                 break;
@@ -170,42 +152,45 @@ impl UsagePanel {
         self.harnesses = harnesses;
         self.active = active;
         if project_changed {
-            self.session.report = None;
             self.detail.report = None;
-            self.fetch_session(cx);
             if self.open {
                 self.fetch_detail(cx);
             }
+            cx.notify();
         } else if harness_changed || active_changed {
             cx.notify();
         }
     }
 
-    pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Show the anchored allowance panel.
+    pub fn open(&mut self, cx: &mut Context<Self>) {
         if self.open {
             return;
         }
         self.open = true;
-        window.focus(&self.host_focus);
         self.fetch_detail(cx);
         cx.notify();
     }
 
-    pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open = false;
-        window.focus(&self.host_focus);
-        cx.notify();
-    }
-
-    /// Close without a window, for a navigation triggered by the dialog.
-    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
         self.open = false;
         cx.notify();
     }
 
-    /// Re-read both the compact session and the detail's period.
+    /// Open or close from the combined control.
+    pub fn toggle(&mut self, cx: &mut Context<Self>) {
+        if self.open {
+            self.close(cx);
+        } else {
+            self.open(cx);
+        }
+    }
+
+    /// Re-read the open period; the harness allowance comes from the catalog.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.fetch_session(cx);
         if self.open {
             self.fetch_detail(cx);
         }
@@ -220,32 +205,6 @@ impl UsagePanel {
         self.detail = Fetch::default();
         self.fetch_detail(cx);
         cx.notify();
-    }
-
-    fn fetch_session(&mut self, cx: &mut Context<Self>) {
-        if self.session.loading {
-            return;
-        }
-        self.session.loading = true;
-        self.session.error = None;
-        let project = self.project_id.clone();
-        let since = self.since_ms;
-        screen::fetch(
-            &self.client,
-            cx,
-            move |client| client.usage(project.as_deref(), Some(since), "session"),
-            |this, result, _| {
-                this.session.loading = false;
-                match result {
-                    Ok(report) => {
-                        this.session.report = Some(report);
-                        this.session.fetched_at = Some(now_ms());
-                        this.session.error = None;
-                    }
-                    Err(error) => this.session.error = Some(error.to_string()),
-                }
-            },
-        );
     }
 
     fn fetch_detail(&mut self, cx: &mut Context<Self>) {
@@ -276,25 +235,6 @@ impl UsagePanel {
                 }
             },
         );
-    }
-
-    /// The compact status-bar segment for the app session.
-    pub fn usage_segment(&self) -> UsageSegment {
-        if self.session.report.is_none() {
-            return match &self.session.error {
-                Some(error) => UsageSegment::unavailable(short(error, 48)),
-                None => UsageSegment::loading(),
-            };
-        }
-        let report = self.session.report.as_ref().expect("report checked above");
-        let summary = usage::usage_summary(report);
-        let stale = self.session.error.is_some() || self.session.stale();
-        UsageSegment {
-            label: summary,
-            tone: usage::report_tone(report, stale).into(),
-            stale,
-            unavailable: false,
-        }
     }
 
     fn project_label(&self) -> String {
@@ -399,110 +339,66 @@ impl UsagePanel {
             for group in shared_usage_groups(harness) {
                 let usage = &group.usage;
                 let tone: DotTone = usage::account_tone(usage).into();
-                let mut lines = vec![
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(group.account.clone())
-                        .when(group.credential_ready, |el| el.child(Tag::new("credential ready")))
-                        .when(group.credential_status.as_deref() == Some("unreadable"), |el| {
-                            el.child(Tag::new("cannot decrypt"))
-                        })
-                        .into_any_element(),
-                    div()
-                        .text_size(text::small())
-                        .text_color(color(base.faint))
-                        .child(
-                            [
-                                Some(harness.name.clone()),
-                                Some(group.runtime_note()),
-                                usage.plan_label().map(str::to_owned),
-                            ]
-                            .into_iter()
-                            .flatten()
-                            .collect::<Vec<_>>()
-                            .join(" · "),
-                        )
-                        .into_any_element(),
-                ];
-                let allowance = group.summary();
-                lines.push(
-                    div()
-                        .text_size(text::small())
-                        .text_color(color(if usage.stale { base.amber } else { base.dim }))
-                        .child(if allowance.is_empty() {
-                            usage
-                                .detail
-                                .clone()
-                                .unwrap_or_else(|| "This harness does not report usage.".to_owned())
-                        } else {
-                            allowance
-                        })
-                        .into_any_element(),
-                );
-                if let (true, Some(detail)) = (!usage.windows.is_empty(), usage.detail.as_ref()) {
-                    lines.push(
-                        div()
-                            .text_size(text::small())
-                            .text_color(color(if usage.status == "error" {
-                                base.red
-                            } else {
-                                base.faint
-                            }))
-                            .child(detail.clone())
-                            .into_any_element(),
-                    );
+                let mut line = group.allowance_line(harness);
+                if let Some(note) = group.allowance_note() {
+                    line.push_str(" · ");
+                    line.push_str(&note);
+                }
+                let mut hint = vec![group.runtime_note()];
+                if let Some(detail) = usage
+                    .detail
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|detail| !detail.is_empty())
+                {
+                    hint.push(detail.to_owned());
                 }
                 if usage.stale {
-                    lines.push(
-                        div()
-                            .text_size(text::small())
-                            .text_color(color(base.amber))
-                            .child("Showing the last known values; the latest refresh failed.")
-                            .into_any_element(),
+                    hint.push(
+                        "Showing the last known values; the latest refresh failed.".to_owned(),
                     );
                 }
                 if let Some(checked) = usage.fetched_at.as_deref() {
-                    lines.push(
-                        div()
-                            .text_size(text::small())
-                            .text_color(color(base.faint))
-                            .child(format!(
-                                "Checked {}",
-                                present::relative_time(checked, now_seconds())
-                            ))
-                            .into_any_element(),
-                    );
+                    hint.push(format!(
+                        "Checked {}",
+                        present::relative_time(checked, now_seconds())
+                    ));
                 }
                 if group.needs_sign_in {
                     if let Some(command) = autopilot_shared::present::login_command(
                         harness,
                         group.config_path.as_deref(),
                     ) {
-                        lines.push(
-                            div()
-                                .text_size(text::small())
-                                .text_color(color(base.dim))
-                                .child(autopilot_ui::mono(command))
-                                .into_any_element(),
-                        );
+                        hint.push(command);
                     }
                 }
+                let line_color = if usage.stale {
+                    base.amber
+                } else if usage.status == "error" {
+                    base.red
+                } else {
+                    base.dim
+                };
                 elements.push(
                     div()
                         .flex()
-                        .items_start()
+                        .items_center()
                         .gap(px(8.))
-                        .child(div().flex_none().pt(px(5.)).child(StatusDot::new(tone)))
+                        .py(px(3.))
+                        .child(div().flex_none().child(StatusDot::new(tone)))
                         .child(
                             div()
+                                .id(ElementId::Name(
+                                    format!("usage-allowance-{}", group.key).into(),
+                                ))
                                 .flex_1()
                                 .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.))
-                                .children(lines),
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_color(color(line_color))
+                                .tooltip(autopilot_ui::tooltip(hint.join(" · ")))
+                                .child(line),
                         )
                         .into_any_element(),
                 );
@@ -741,44 +637,127 @@ impl UsagePanel {
     }
 }
 
-impl Render for UsagePanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl UsagePanel {
+    /// The anchored allowance panel, rendered above the combined control.
+    pub fn popover(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<[AnyElement; 2]> {
         if !self.open {
-            return div().into_any_element();
+            return None;
         }
-        let harness = self.render_harness_section(cx);
-        let usage = self.render_usage_section(cx);
-        let mut dialog =
-            Dialog::new("usage-inspector", "Harness & usage")
-                .wide()
-                .on_close(cx.listener(|this, _: &ClickEvent, window, cx| this.close(window, cx)))
-                .children(harness)
-                .child(div().h(px(1.)).bg(color(theme().base.line)))
-                .children(usage)
-                .footer(Button::new("usage-retry", "Retry").on_click(cx.listener(
+        let base = theme().base;
+        let dismiss = cx.entity().downgrade();
+        let title = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(10.))
+            .px(px(14.))
+            .py(px(10.))
+            .border_b_1()
+            .border_color(color(base.line))
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(color(base.text))
+                            .child("Harness & usage"),
+                    )
+                    .child(hint_text(self.project_label())),
+            )
+            .child(
+                div()
+                    .id("usage-inspector-close")
+                    .flex_none()
+                    .px(px(6.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .text_color(color(base.faint))
+                    .hover(|el| el.bg(color(base.panel_3)).text_color(color(base.text)))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx)))
+                    .child("✕"),
+            );
+        let body = div()
+            .id("usage-inspector-body")
+            .flex_1()
+            .min_h_0()
+            .max_h(px(440.))
+            .overflow_y_scroll()
+            .p(px(14.))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .children(self.render_harness_section(cx))
+            .child(div().h(px(1.)).bg(color(base.line)))
+            .children(self.render_usage_section(cx));
+        let footer = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(14.))
+            .py(px(10.))
+            .border_t_1()
+            .border_color(color(base.line))
+            .when(self.detail.loading, |el| el.child(hint_text("Refreshing…")))
+            .child(div().flex_1())
+            .child(
+                Button::new("usage-retry", "Retry").on_click(cx.listener(
                     |this, _: &ClickEvent, _, cx| {
-                        this.fetch_session(cx);
-                        this.fetch_detail(cx);
+                        this.refresh(cx);
                     },
-                )))
-                .footer(Button::new("usage-close", "Close").primary().on_click(
-                    cx.listener(|this, _: &ClickEvent, window, cx| this.close(window, cx)),
-                ));
-        if self.detail.loading {
-            dialog = dialog.footer(hint_text("Refreshing…"));
-        }
-        div().child(dialog).into_any_element()
+                )),
+            )
+            .child(
+                Button::new("usage-close", "Close")
+                    .primary()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx))),
+            );
+        let panel = popover::surface("usage-inspector")
+            .w(px(560.))
+            .max_h(px(540.))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(title)
+            .child(body)
+            .child(footer);
+        Some(popover::popover_above(
+            "usage-inspector",
+            window,
+            move |_, cx| {
+                let _ = dismiss.update(cx, |this, cx| this.close(cx));
+            },
+            panel,
+        ))
     }
 }
 
-/// The status bar's harness readout, labelled as every picker labels it.
+/// The status bar's harness readout, labelled as every picker labels it, with
+/// the active instance's plan and windows in the same control.
 pub fn harness_segment(harnesses: &[Harness], active: &ActiveHarness) -> HarnessSegment {
     let status = active.status(harnesses);
+    let allowance = active.allowance(harnesses);
+    let (summary, tone, stale) = match &allowance {
+        Some(allowance) => (allowance.summary.clone(), allowance.tone.into(), allowance.stale),
+        None if active.adapter.is_none() => ("every account".to_owned(), DotTone::Idle, false),
+        None => ("usage not reported".to_owned(), DotTone::Idle, false),
+    };
     HarnessSegment {
         label: status.label,
         model: status.model,
         health: status.health,
         detail: status.detail,
+        allowance: summary,
+        allowance_tone: tone,
+        stale,
     }
 }
 

@@ -1,9 +1,12 @@
-//! "Report bug" in the status bar (`BugReportButton.tsx`): the window is
-//! captured before the dialog opens, so the screenshot shows the screen being
-//! reported; the dialog takes a title and description, shows the screenshot
-//! and the context that will be attached, and files a GitHub issue through
-//! `POST /api/bug-reports`. Wording, context and the request are
-//! `autopilot_shared::bug_report`.
+//! "Report a bug" (`BugReportButton.tsx`): the window is captured before the
+//! dialog opens, so the screenshot shows the screen being reported; the dialog
+//! takes a title and description, shows the screenshot and the context that
+//! will be attached, and files a GitHub issue through `POST /api/bug-reports`.
+//! Wording, context and the request are `autopilot_shared::bug_report`.
+//!
+//! The status bar no longer carries a standing button for this occasional
+//! action: it is offered by the command palette and the Help menu, the
+//! surfaces that own app-wide actions.
 
 use autopilot_kit::screen;
 use autopilot_shared::api::ApiClient;
@@ -13,14 +16,13 @@ use autopilot_ui::{
     harness, hint_text, Banner, Button, Checkbox, Dialog, Field, InputEvent, TextInput,
 };
 use gpui::{
-    actions, div, img, prelude::*, px, svg, AnyElement, App, ClickEvent, Context, Entity,
-    FocusHandle, Focusable, Image, ImageFormat, KeyBinding, ObjectFit, SharedString, Subscription,
-    Window,
+    actions, div, img, prelude::*, px, AnyElement, App, ClickEvent, Context, Entity, FocusHandle,
+    Focusable, Image, ImageFormat, KeyBinding, ObjectFit, SharedString, Subscription, Window,
 };
 use std::sync::Arc;
 use std::time::Duration;
 
-actions!(bug_report, [CloseBugReport, FileBugReport]);
+actions!(bug_report, [CloseBugReport, FileBugReport, OpenBugReport]);
 
 const CONTEXT: &str = "BugReport";
 pub const ICON: &str = "icons/bug.svg";
@@ -30,32 +32,6 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("escape", CloseBugReport, Some(CONTEXT)),
         KeyBinding::new("cmd-enter", FileBugReport, Some(CONTEXT)),
     ]
-}
-
-/// The status bar's button.
-pub fn trigger(preparing: bool, on_click: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
-    let base = theme().base;
-    div()
-        .id("bug-report-trigger")
-        .flex()
-        .items_center()
-        .gap(px(4.))
-        .px(px(5.))
-        .rounded(px(4.))
-        .cursor_pointer()
-        .text_color(color(base.faint))
-        .hover(|el| el.text_color(color(base.text)).bg(color(base.panel_2)))
-        .when(!preparing, |el| {
-            el.on_click(move |_: &ClickEvent, window, cx| on_click(window, cx))
-        })
-        .tooltip(autopilot_ui::tooltip(rules::BUTTON_HINT))
-        .child(svg().path(ICON).size(px(12.)).text_color(color(base.faint)))
-        .child(if preparing {
-            rules::BUTTON_BUSY
-        } else {
-            rules::BUTTON
-        })
-        .into_any_element()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,10 +117,6 @@ impl BugReporter {
             filed: None,
             _inputs: inputs,
         }
-    }
-
-    pub fn preparing(&self) -> bool {
-        self.phase == Phase::Preparing
     }
 
     /// Capture the window as it is now, then open with `report` once the

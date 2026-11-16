@@ -1,25 +1,35 @@
-//! The status bar, in the web's order: connection, event cursor, the active
-//! harness and its usage, then runtimes online, visible workstreams, a key
-//! hint and "Report bug". Harness status and usage are live controls: each
-//! opens the same inspector, and settings stay one action from there.
+//! The status bar: connection health on the left, one combined harness and
+//! allowance control beside it, and the online runtimes on the right. The
+//! combined control shows the active instance's plan and its daily/weekly
+//! windows in one line; pressing it opens the allowance of every harness
+//! instance in an anchored popover.
+//!
+//! Occasional actions do not live here: Report bug is in the command palette
+//! and the Help menu, the event cursor is not shown at all, and the control
+//! plane's origin is in the connection tooltip.
 
-use autopilot_shared::present::plural;
 use autopilot_shared::usage::HarnessHealth;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{mono, tooltip, DotTone, Keycap, StatusDot};
+use autopilot_ui::{tooltip, DotTone, StatusDot};
 use gpui::{div, prelude::*, px, AnyElement, App, SharedString, Window};
 use std::rc::Rc;
 
 /// A status-bar control's press handler.
 pub type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// The active harness as the bar shows it: name, model and health word.
+/// The combined harness + allowance control: the active instance's name,
+/// model, health and its own plan and windows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HarnessSegment {
     pub label: String,
     pub model: Option<String>,
     pub health: HarnessHealth,
     pub detail: String,
+    /// The active instance's plan and daily/weekly meters, or a plain
+    /// statement that it reported none.
+    pub allowance: String,
+    pub allowance_tone: DotTone,
+    pub stale: bool,
 }
 
 impl HarnessSegment {
@@ -34,34 +44,32 @@ impl HarnessSegment {
         }
         text_
     }
-}
 
-/// The compact usage summary, plus how fresh and how complete it is.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UsageSegment {
-    pub label: String,
-    pub tone: DotTone,
-    pub stale: bool,
-    pub unavailable: bool,
-}
+    /// Healthy is the default, so only a problem needs a word beside the dot.
+    fn health_word(&self) -> Option<&'static str> {
+        (self.health != HarnessHealth::Healthy).then(|| self.health.label())
+    }
 
-impl UsageSegment {
-    pub fn loading() -> Self {
-        Self {
-            label: "usage: loading…".to_owned(),
-            tone: DotTone::Idle,
-            stale: false,
-            unavailable: false,
+    fn allowance_color(&self) -> u32 {
+        let base = theme().base;
+        match self.allowance_tone {
+            DotTone::Live => base.green,
+            DotTone::Warning => base.amber,
+            DotTone::Error => base.red,
+            DotTone::Idle | DotTone::Accent => base.dim,
         }
     }
 
-    pub fn unavailable(reason: impl Into<String>) -> Self {
-        Self {
-            label: format!("usage unavailable — {}", reason.into()),
-            tone: DotTone::Error,
-            stale: false,
-            unavailable: true,
+    fn tooltip(&self) -> String {
+        let mut parts = vec![self.text(), self.allowance.clone()];
+        if self.stale {
+            parts.push("stale".to_owned());
         }
+        if !self.detail.trim().is_empty() {
+            parts.push(self.detail.clone());
+        }
+        parts.push("Press to see every account's allowance.".to_owned());
+        parts.join(" · ")
     }
 }
 
@@ -100,37 +108,74 @@ impl Connection {
 #[derive(IntoElement)]
 pub struct StatusBar {
     pub connection: Connection,
-    pub cursor: i64,
     pub runtimes: String,
-    pub workstreams: usize,
     pub origin: SharedString,
     pub note: Option<SharedString>,
-    pub report: Option<AnyElement>,
     pub harness: Option<HarnessSegment>,
-    pub usage: UsageSegment,
     pub on_harness: Option<OnPress>,
-    pub on_usage: Option<OnPress>,
+    /// The anchored allowance panel, rendered above the combined control.
+    pub usage_popover: Vec<AnyElement>,
 }
 
 impl RenderOnce for StatusBar {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let base = theme().base;
-        let (tone, label) = self.connection.dot();
-        let count = self.workstreams;
-        let harness = self.harness.map(|harness| {
-            let press = self.on_harness.clone();
-            let detail = harness.detail.clone();
-            let (tone, word, word_color) = (
+        let StatusBar {
+            connection,
+            runtimes,
+            origin,
+            note,
+            harness,
+            on_harness,
+            usage_popover,
+        } = self;
+        let (connection_tone, connection_label) = connection.dot();
+        let problem = connection.problem().map(str::to_owned);
+        let connection_hint = match &problem {
+            Some(problem) => format!("Control plane: {origin} · {problem}"),
+            None => format!("Control plane: {origin}"),
+        };
+        let connection_block = div()
+            .id("status-connection")
+            .flex_none()
+            .min_w_0()
+            .max_w(px(360.))
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .tooltip(tooltip(connection_hint))
+            .child(StatusDot::new(connection_tone))
+            .child(connection_label)
+            .when_some(problem, |el, problem| {
+                el.child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_color(color(base.amber))
+                        .child(problem),
+                )
+            });
+
+        let harness = harness.map(|harness| {
+            let press = on_harness;
+            let tooltip_text = harness.tooltip();
+            let (health_tone, health_word, health_color) = (
                 harness.tone(),
-                harness.health.label(),
+                harness.health_word(),
                 theme().tone(harness.health.tone()),
             );
-            let text_ = harness.text();
-            div()
+            let (text_, allowance, allowance_color, stale) = (
+                harness.text(),
+                harness.allowance.clone(),
+                harness.allowance_color(),
+                harness.stale,
+            );
+            let trigger = div()
                 .id("status-harness")
-                .flex_none()
                 .min_w_0()
-                .max_w(px(360.))
+                .max_w(px(620.))
                 .flex()
                 .items_center()
                 .gap(px(5.))
@@ -139,10 +184,10 @@ impl RenderOnce for StatusBar {
                     el.cursor_pointer()
                         .rounded(px(4.))
                         .hover(move |el| el.bg(color(base.panel_3)))
-                        .tooltip(tooltip(detail.clone()))
+                        .tooltip(tooltip(tooltip_text))
                         .on_click(move |_, window, cx| press(window, cx))
                 })
-                .child(div().flex_none().child(StatusDot::new(tone)))
+                .child(div().flex_none().child(StatusDot::new(health_tone)))
                 .child(
                     div()
                         .flex_none()
@@ -152,68 +197,49 @@ impl RenderOnce for StatusBar {
                 .child(
                     div()
                         .min_w_0()
+                        .max_w(px(240.))
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
                         .text_color(color(base.text))
                         .child(text_),
                 )
-                .child(div().flex_none().text_color(color(word_color)).child(word))
-        });
-        let usage = {
-            let press = self.on_usage.clone();
-            let segment = self.usage;
-            let mut line = segment.label.clone();
-            if segment.stale {
-                line.push_str(" · stale");
-            }
-            let segment_color = match segment.tone {
-                DotTone::Live => base.green,
-                DotTone::Warning => base.amber,
-                DotTone::Error => base.red,
-                DotTone::Idle | DotTone::Accent => base.dim,
-            };
-            div()
-                .id("status-usage")
-                .flex_none()
-                .min_w_0()
-                .max_w(px(420.))
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .overflow_hidden()
-                .when_some(press, |el, press| {
-                    el.cursor_pointer()
-                        .rounded(px(4.))
-                        .hover(move |el| el.bg(color(base.panel_3)))
-                        .tooltip(tooltip("Open harness and usage detail"))
-                        .on_click(move |_, window, cx| press(window, cx))
-                })
-                .child(div().flex_none().child(StatusDot::new(segment.tone)))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(color(base.faint))
-                        .child("usage"),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_color(color(segment_color))
-                        .child(line),
-                )
-                .when(segment.unavailable, |el| {
+                .when_some(health_word, |el, word| {
                     el.child(
                         div()
                             .flex_none()
-                            .text_color(color(base.accent))
-                            .child("retry"),
+                            .text_color(color(health_color))
+                            .child(word),
                     )
                 })
-        };
+                .child(div().flex_none().text_color(color(base.faint)).child("·"))
+                .child(
+                    div()
+                        .min_w_0()
+                        .max_w(px(320.))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_color(color(allowance_color))
+                        .child(allowance),
+                )
+                .when(stale, |el| {
+                    el.child(
+                        div()
+                            .flex_none()
+                            .text_color(color(base.amber))
+                            .child("stale"),
+                    )
+                });
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .max_w(px(620.))
+                .child(trigger)
+                .children(usage_popover)
+        });
+
         div()
             .h(px(24.))
             .flex_none()
@@ -228,38 +254,27 @@ impl RenderOnce for StatusBar {
             .text_color(color(base.faint))
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .items_center()
-                    .gap(px(5.))
-                    .child(StatusDot::new(tone))
-                    .child(label),
+                    .gap(px(10.))
+                    .child(connection_block)
+                    .when_some(harness, |el, harness| el.child(harness))
+                    .when_some(note, |el, note| {
+                        el.child(
+                            div()
+                                .min_w_0()
+                                .max_w(px(320.))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_color(color(base.dim))
+                                .child(note),
+                        )
+                    }),
             )
-            .child(format!("cursor {}", self.cursor))
-            .when_some(harness, |el, harness| el.child(harness))
-            .child(usage)
-            .when_some(
-                self.connection.problem().map(str::to_owned),
-                |el, problem| {
-                    el.child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_color(color(base.amber))
-                            .child(problem),
-                    )
-                },
-            )
-            .when_some(self.note, |el, note| {
-                el.child(div().text_color(color(base.dim)).child(note))
-            })
-            .child(div().flex_1())
-            .child(self.runtimes)
-            .child(format!("{count} workstream{}", plural(count)))
-            .child(Keycap::new("⌘O"))
-            .child(mono(self.origin))
-            .children(self.report)
+            .child(div().flex_none().child(runtimes))
     }
 }
 
@@ -267,43 +282,56 @@ impl RenderOnce for StatusBar {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_harness_segment_names_the_model_and_health_separately() {
-        let segment = HarnessSegment {
+    fn segment() -> HarnessSegment {
+        HarnessSegment {
             label: "Claude Code".to_owned(),
             model: Some("opus".to_owned()),
             health: HarnessHealth::Healthy,
-            detail: "v2.1".to_owned(),
-        };
+            detail: "v2.1 · 2 accounts".to_owned(),
+            allowance: "Claude Max · 5h 42% · wk 12%".to_owned(),
+            allowance_tone: DotTone::Live,
+            stale: false,
+        }
+    }
+
+    #[test]
+    fn one_control_names_the_model_and_its_allowance() {
+        let segment = segment();
         assert_eq!(segment.text(), "Claude Code · opus");
+        assert_eq!(segment.allowance, "Claude Max · 5h 42% · wk 12%");
         assert_eq!(segment.tone(), DotTone::Live);
+        assert_eq!(segment.health_word(), None, "healthy needs no word");
+        assert!(segment.tooltip().contains("every account"));
     }
 
     #[test]
-    fn health_states_have_distinct_tones() {
-        let tone = |health| {
-            HarnessSegment {
-                label: String::new(),
-                model: None,
-                health,
-                detail: String::new(),
-            }
-            .tone()
-        };
-        assert_eq!(tone(HarnessHealth::Healthy), DotTone::Live);
-        assert_eq!(tone(HarnessHealth::NeedsAttention), DotTone::Warning);
-        assert_eq!(tone(HarnessHealth::Unavailable), DotTone::Error);
+    fn health_problems_stay_text_not_only_colour() {
+        let mut segment = segment();
+        segment.health = HarnessHealth::NeedsAttention;
+        assert_eq!(segment.health_word(), Some("needs attention"));
+        assert_eq!(segment.tone(), DotTone::Warning);
+
+        segment.health = HarnessHealth::Unavailable;
+        assert_eq!(segment.health_word(), Some("unavailable"));
+        assert_eq!(segment.tone(), DotTone::Error);
     }
 
     #[test]
-    fn an_unavailable_usage_segment_says_so_and_offers_retry() {
-        let segment = UsageSegment::unavailable("control plane unreachable");
-        assert!(segment.unavailable);
+    fn a_stale_reading_is_marked_in_the_line_and_the_tooltip() {
+        let mut segment = segment();
+        segment.stale = true;
+        segment.allowance_tone = DotTone::Warning;
+        assert!(segment.tooltip().contains("stale"));
+    }
+
+    #[test]
+    fn connection_states_have_words_and_tones() {
+        assert_eq!(Connection::Live.label(), "live");
+        assert_eq!(Connection::Connecting.label(), "connecting");
         assert_eq!(
-            segment.label,
-            "usage unavailable — control plane unreachable"
+            Connection::Reconnecting("stream lost".into()).label(),
+            "reconnecting"
         );
-        assert_eq!(segment.tone, DotTone::Error);
-        assert_eq!(UsageSegment::loading().tone, DotTone::Idle);
+        assert_eq!(Connection::Offline("no answer".into()).label(), "offline");
     }
 }
