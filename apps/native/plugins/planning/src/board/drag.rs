@@ -1,7 +1,7 @@
 //! Moving cards: the drag payload and preview, the drop targets, and the
 //! `projectTask.reorder` write that shows at once and restores on refusal.
 
-use super::COLUMN_WIDTH;
+use super::{PendingMove, COLUMN_WIDTH};
 use crate::PlanningScreen;
 use autopilot_kit::screen;
 use autopilot_shared::api::command_outcome;
@@ -53,16 +53,23 @@ impl Render for CardDrag {
 
 impl PlanningScreen {
     /// Move a card: show it at once, post the full destination order, and
-    /// put the board back if the server refuses.
+    /// drop just this move if the server refuses. Reads that land meanwhile
+    /// replay pending moves, so neither they nor a refusal undo other changes.
     pub(super) fn move_task(&mut self, mv: TaskMove, cx: &mut Context<Self>) {
         self.board.end_drag();
-        let Some(previous) = self.tasks.value.clone() else {
+        let Some(current) = self.tasks.value.clone() else {
             return;
         };
-        let Some((next, ordered)) = apply_move(&previous, &mv) else {
+        let Some((next, ordered)) = apply_move(&current, &mv) else {
             return;
         };
         let design = self.task(&mv.task_id).is_some_and(|t| t.kind == "design");
+        let id = self.board.next_move_id();
+        self.board.moves.push(PendingMove {
+            id,
+            mv: mv.clone(),
+            settled: None,
+        });
         self.tasks.value = Some(next);
         self.board.error = None;
         self.board.notice = None;
@@ -75,9 +82,15 @@ impl PlanningScreen {
             move |this, result, cx| {
                 let failed = result.is_err();
                 match command_outcome(result, MOVE_REFUSED) {
-                    Ok(result) => this.board.notice = move_outcome(result.as_ref(), design),
+                    Ok(result) => {
+                        let started = this.board.reads_started;
+                        if let Some(m) = this.board.moves.iter_mut().find(|m| m.id == id) {
+                            m.settled = Some(started);
+                        }
+                        this.board.notice = move_outcome(result.as_ref(), design);
+                    }
                     Err(error) => {
-                        this.tasks.value = Some(previous);
+                        this.tasks.value = Some(this.board.refuse(id));
                         this.board.error = Some(move_error(&error, failed));
                     }
                 }
