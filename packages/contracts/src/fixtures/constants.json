@@ -958,18 +958,21 @@
     "project:read",
     "ticket:read",
     "note:create",
+    "note:read",
     "work:propose"
   ],
   "MCP_SCOPES": [
     "project:read",
     "ticket:read",
     "note:create",
+    "note:read",
     "work:propose"
   ],
   "MCP_SCOPE_LABELS": {
     "project:read": "Read project state",
     "ticket:read": "Read ticket state",
     "note:create": "Create project notes",
+    "note:read": "Read project notes",
     "work:propose": "Propose or start eligible work"
   },
   "MEMORY_CANDIDATE_PROMPT": "## Candidate learnings\n\nAt the end of the run you may surface at most five reusable project learnings for the PM to assess. This does not write memory and does not guarantee anything is stored; the PM decides.\n\n    autopilot memory propose --input '{\"statement\":\"<one durable claim>\",\"evidence\":\"<what showed it>\",\"tags\":[\"<tag>\"]}'\n\nWrite a concise claim, not a transcript, ticket text, repository content, code or a secret. Those are rejected by the server. Prefer lessons that will help a future worker on this project. Do not propose task status, plans or anything already recorded as a ticket or note.",

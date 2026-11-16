@@ -12,6 +12,7 @@ export const MCP_SCOPES = [
   "project:read",
   "ticket:read",
   "note:create",
+  "note:read",
   "work:propose",
 ] as const;
 
@@ -22,6 +23,7 @@ export const MCP_SCOPE_LABELS: Record<McpScope, string> = {
   "project:read": "Read project state",
   "ticket:read": "Read ticket state",
   "note:create": "Create project notes",
+  "note:read": "Read project notes",
   "work:propose": "Propose or start eligible work",
 };
 

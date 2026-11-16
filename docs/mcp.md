@@ -34,6 +34,8 @@ field, so discovery returns the permission before a call is made.
 | `read_project` | `project:read` | Project identity, bounded ticket summaries, active work and pending proposals. |
 | `list_tickets` | `ticket:read` | Bounded ticket summaries for one granted project. |
 | `read_ticket` | `ticket:read` | One ticket with objective, acceptance criteria, workstreams and result. |
+| `list_notes` | `note:read` | Bounded note summaries (id, title, status, excerpt, updated time). Only unrefined (raw/shaping) notes unless `includePromoted` / `includeDismissed` is set; promoted notes list the tickets they produced, dismissed notes their reason. |
+| `read_note` | `note:read` | One note in full, with its state, produced tickets and dismissal reason. Reads any state when the id is named. |
 | `create_note` | `note:create` | Writes one raw `project_notes` row, attributed to the client. Never creates a ticket or worker. |
 | `propose_work` | `work:propose` | Creates the same delegation proposal the PM uses. Delegate autonomy may start it; Review and Board leave it for a human. |
 

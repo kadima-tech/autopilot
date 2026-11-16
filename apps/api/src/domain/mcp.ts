@@ -4,12 +4,13 @@ import {
   MAX_PROJECT_NOTE_BODY,
   MAX_PROJECT_NOTE_TITLE,
   type McpScope,
+  type ProjectNoteSummary,
   type ProjectTaskSummary,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { newId } from "./ids";
 import { McpRefusal, recordMcpCall, requireMcpScope, authenticateMcpToken } from "./mcp-access";
-import { getProjectNoteView } from "./project-notes";
+import { getProjectNoteView, listProjectNoteViews } from "./project-notes";
 import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
 import { loadProjectView } from "./views";
 import type { EventStore } from "./store";
@@ -46,6 +47,22 @@ const listTicketsInput = z.object({
   limit: z.number().int().min(1).max(200).default(100),
 });
 const readTicketInput = z.object({ taskId: z.string().trim().min(1).max(120) });
+const noteStateFlags = {
+  /** Explicit every call: promoted notes (including those archived after promotion). */
+  includePromoted: z.boolean().default(false),
+  /** Explicit every call: dismissed notes. */
+  includeDismissed: z.boolean().default(false),
+};
+const listNotesInput = z.object({
+  projectId: z.string().trim().min(1).max(120),
+  limit: z.number().int().min(1).max(200).default(100),
+  ...noteStateFlags,
+});
+const readNoteInput = z.object({
+  projectId: z.string().trim().min(1).max(120),
+  noteId: z.string().trim().min(1).max(120),
+  ...noteStateFlags,
+});
 const createNoteInput = z.object({
   projectId: z.string().trim().min(1).max(120),
   title: z.string().max(MAX_PROJECT_NOTE_TITLE).default(""),
@@ -140,6 +157,44 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     requiredScopes: ["ticket:read"],
   },
   {
+    name: "list_notes",
+    title: "List project notes",
+    description:
+      "List a project's rough notes with id, title, status, a short excerpt and updated time. Requires the note:read scope for that project. By default only notes still awaiting refinement (raw or shaping) are returned; set includePromoted and/or includeDismissed to also see those notes, which then carry their produced tickets or dismissal reason. Read-only.",
+    inputSchema: {
+      type: OBJECT,
+      properties: {
+        projectId: { type: "string", description: "Project id." },
+        limit: { type: "number", description: "Maximum notes to return (1-200, default 100)." },
+        includePromoted: { type: "boolean", description: "Also return promoted notes (default false)." },
+        includeDismissed: { type: "boolean", description: "Also return dismissed notes (default false)." },
+      },
+      required: ["projectId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    requiredScopes: ["note:read"],
+  },
+  {
+    name: "read_note",
+    title: "Read one project note",
+    description:
+      "Read one note's full body and state. Requires the note:read scope for that project. A promoted or dismissed note is only returned when includePromoted or includeDismissed is set on this call. Read-only.",
+    inputSchema: {
+      type: OBJECT,
+      properties: {
+        projectId: { type: "string", description: "Project id." },
+        noteId: { type: "string", description: "Note id from list_notes." },
+        includePromoted: { type: "boolean", description: "Allow a promoted note (default false)." },
+        includeDismissed: { type: "boolean", description: "Allow a dismissed note (default false)." },
+      },
+      required: ["projectId", "noteId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    requiredScopes: ["note:read"],
+  },
+  {
     name: "create_note",
     title: "Create a project note",
     description:
@@ -205,6 +260,44 @@ function ticketSummary(task: ProjectTaskSummary) {
     externalUrl: task.externalUrl,
     progress: task.progress,
     updatedAt: task.updatedAt,
+  };
+}
+
+type NoteGroup = "open" | "promoted" | "dismissed" | "hidden";
+
+/** Promotion archives a note, so an archived note with a promotion time is still promoted. */
+function noteGroup(note: ProjectNoteSummary): NoteGroup {
+  if (note.status === "raw" || note.status === "shaping") return "open";
+  if (note.status === "dismissed") return "dismissed";
+  if (note.status === "promoted" || (note.status === "archived" && note.promotedAt)) return "promoted";
+  return "hidden";
+}
+
+function noteVisible(
+  note: ProjectNoteSummary,
+  flags: { includePromoted: boolean; includeDismissed: boolean },
+): boolean {
+  const group = noteGroup(note);
+  return (
+    group === "open" ||
+    (group === "promoted" && flags.includePromoted) ||
+    (group === "dismissed" && flags.includeDismissed)
+  );
+}
+
+function noteSummaryForMcp(note: ProjectNoteSummary) {
+  const group = noteGroup(note);
+  return {
+    id: note.id,
+    projectId: note.projectId,
+    title: note.title,
+    status: group === "promoted" ? "promoted" : note.status,
+    excerpt: note.excerpt,
+    updatedAt: note.updatedAt,
+    ...(group === "promoted" ? { producedTickets: note.producedTickets } : {}),
+    ...(group === "dismissed"
+      ? { dismissedAt: note.dismissedAt, dismissedReason: note.dismissedReason }
+      : {}),
   };
 }
 
@@ -299,6 +392,10 @@ export class McpService {
       };
     }
     if (name === "read_ticket") return { taskId: value.task?.id ?? null, projectId: value.task?.projectId ?? null };
+    if (name === "list_notes") {
+      return { projectId: value.projectId ?? null, count: Array.isArray(value.notes) ? value.notes.length : 0 };
+    }
+    if (name === "read_note") return { projectId: value.note?.projectId ?? null, noteId: value.note?.id ?? null };
     if (name === "create_note") {
       return { projectId: value.projectId ?? null, noteId: value.note?.id ?? null, existed: value.existed === true };
     }
@@ -317,6 +414,8 @@ export class McpService {
     if (name === "read_project") return this.readProject(client, parseArgs(readProjectInput, input, name));
     if (name === "list_tickets") return this.listTickets(client, parseArgs(listTicketsInput, input, name));
     if (name === "read_ticket") return this.readTicket(client, parseArgs(readTicketInput, input, name));
+    if (name === "list_notes") return this.listNotes(client, parseArgs(listNotesInput, input, name));
+    if (name === "read_note") return this.readNote(client, parseArgs(readNoteInput, input, name));
     if (name === "create_note") return this.createNote(client, parseArgs(createNoteInput, input, name));
     if (name === "propose_work") return this.proposeWork(client, parseArgs(proposeWorkInput, input, name));
     parseArgs(listProjectsInput, input, name);
@@ -414,6 +513,45 @@ export class McpService {
     if (!task) throw new McpRefusal("Unknown ticket.");
     await requireMcpScope(this.db, String(client.id), task.projectId, "ticket:read");
     return { task };
+  }
+
+  private async listNotes(client: Row, input: z.infer<typeof listNotesInput>) {
+    await requireMcpScope(this.db, String(client.id), input.projectId, "note:read");
+    const project = await this.db.one<Row>(`select id from projects where id = $1`, [input.projectId]);
+    if (!project) throw new McpRefusal("Unknown project.");
+    const all = await listProjectNoteViews(this.db, input.projectId, {
+      includeArchived: true,
+      includeDismissed: true,
+    });
+    const notes = all
+      .filter((note) => noteVisible(note, input))
+      .slice(0, input.limit)
+      .map(noteSummaryForMcp);
+    return { projectId: input.projectId, notes };
+  }
+
+  private async readNote(client: Row, input: z.infer<typeof readNoteInput>) {
+    await requireMcpScope(this.db, String(client.id), input.projectId, "note:read");
+    const note = await getProjectNoteView(this.db, input.projectId, input.noteId);
+    if (!note) throw new McpRefusal("Unknown note.");
+    if (!noteVisible(note, input)) {
+      const state = noteGroup(note);
+      if (state === "promoted") {
+        throw new McpRefusal("That note was promoted. Set includePromoted to read it.");
+      }
+      if (state === "dismissed") {
+        throw new McpRefusal("That note was dismissed. Set includeDismissed to read it.");
+      }
+      throw new McpRefusal("Unknown note.");
+    }
+    return {
+      note: {
+        ...noteSummaryForMcp(note),
+        body: note.body,
+        createdAt: note.createdAt,
+        createdBy: note.createdBy,
+      },
+    };
   }
 
   private async createNote(client: Row, input: z.infer<typeof createNoteInput>) {
