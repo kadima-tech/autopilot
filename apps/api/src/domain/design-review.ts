@@ -42,6 +42,7 @@ import {
   type DesignSessionStage,
   type DesignSessionView,
   type DesignSkillPack,
+  type AttachmentRef,
   type DesignStage,
   type DesignVersionView,
   projectHarnessAccount,
@@ -77,6 +78,7 @@ import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { loadHarnessFallbackOrder } from "./app-settings";
 import { catalogForAdapter, catalogsFromRuntimes, safeModelCatalog } from "./model-selection";
 import { effectiveConfiguration } from "./app-settings";
+import { attachmentRefs, insertAttachments, prepareAttachments } from "./attachments";
 
 type Row = Record<string, any>;
 
@@ -1025,6 +1027,8 @@ export async function listDesignReviewSummaries(
 export interface DesignStageRequest {
   reviewId: string;
   stage: DesignStage;
+  /** Images the reviewer attached to the reply that started this stage. */
+  attachments: AttachmentRef[];
   harness: string;
   /** The imported account the stage runs under; null for the ambient config. */
   profileId?: string | null;
@@ -1337,11 +1341,20 @@ export async function runDesignStage(
     count?: number;
     /** Explicit prototype run: the spec must be a click-through document. */
     prototype?: boolean;
+    /** Images attached to the reviewer's reply; a reply may be image-only. */
+    attachments?: unknown[];
   },
   execution: DesignStageExecution = {},
 ): Promise<DesignCommandResult> {
   const reviewRow = await db.one<Row>(`select * from design_reviews where id = $1`, [payload.reviewId]);
   if (!reviewRow) return { ok: false, error: "Unknown design review" };
+  let prepared: ReturnType<typeof prepareAttachments>;
+  try {
+    prepared = prepareAttachments(payload.attachments ?? []);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+  const attachments = attachmentRefs(prepared);
   if (reviewRow.status === "handed_off") {
     return { ok: false, error: "This design review is handed off; its pinned spec cannot change." };
   }
@@ -1635,6 +1648,7 @@ export async function runDesignStage(
     ? " This is an explicit clickable prototype run: the HTML must let a reviewer click through the flow in scope with real buttons, links or script. A static picture is not a prototype."
     : "";
   if (execution.enqueue) {
+    if (attachments.length) await insertAttachments(db, prepared, {});
     const objective = [
       prompt,
       `\nOutput contract:\n${designOutputContract(payload.stage, expectedArtifactFormat(payload.stage, String(reviewRow.mode)))}`,
@@ -1649,6 +1663,7 @@ export async function runDesignStage(
       await execution.enqueue({
         reviewId: payload.reviewId,
         stage: payload.stage,
+        attachments,
         harness: resolved.adapter,
         profileId: payload.profileId ?? null,
         // Empty means the harness picks. The old "<harness>/default" was not a
@@ -1660,6 +1675,9 @@ export async function runDesignStage(
         expectedVersion: nextVersion,
       });
     } catch (err) {
+      if (attachments.length) {
+        await db.rows(`delete from attachments where id = any($1::text[])`, [attachments.map((attachment) => attachment.id)]);
+      }
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
     await db.rows(`update design_reviews set status = 'in_progress', last_error = null, updated_at = now() where id = $1`, [payload.reviewId]);
@@ -2035,7 +2053,7 @@ export async function recordDesignQuestions(db: Db, turnId: string, reviewId: st
 
 export async function sendDesignMessage(
   db: Db,
-  payload: { reviewId: string; text: string; harness?: string; model?: string; profileId?: string },
+  payload: { reviewId: string; text: string; attachments?: unknown[]; harness?: string; model?: string; profileId?: string },
   execution: DesignStageExecution = {},
 ): Promise<DesignCommandResult> {
   const review = await loadDesignReviewView(db, payload.reviewId);
@@ -2060,6 +2078,7 @@ export async function sendDesignMessage(
       ...(payload.model?.trim() ? { model: payload.model.trim() } : {}),
       ...(payload.profileId ? { profileId: payload.profileId } : {}),
       notes: payload.text,
+      attachments: payload.attachments ?? [],
     },
     execution,
   );

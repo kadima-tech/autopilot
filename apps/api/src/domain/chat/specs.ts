@@ -214,7 +214,7 @@ const placeholder = (idle: string, running: string, locked: string) => ({ idle, 
 
 /** A message sent during a PM turn queues for the next turn; Cmd/Ctrl+Enter steers the running one. */
 const planningComposer: ChatSpec["composer"] = {
-  attachments: false,
+  attachments: true,
   queueWhileRunning: true,
   interrupt: true,
   stop: true,
@@ -292,7 +292,7 @@ export const CHAT_SPECS: Record<ChatSurface, ChatSpec> = {
     prompt: ["role.design"],
     widgets: ["design.brief", "design.stage", "design.question", "design.gate", "design.options", "run.progress", "error"],
     composer: {
-      attachments: false,
+      attachments: true,
       queueWhileRunning: false,
       interrupt: false,
       stop: true,

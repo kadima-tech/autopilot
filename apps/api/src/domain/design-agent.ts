@@ -13,6 +13,7 @@ import { billChatTurn } from "./credential-broker";
 import { effectiveConfiguration } from "./app-settings";
 import { recordDesignQuestions, runDesignStage, type DesignStageExecution, type DesignStageRequest } from "./design-review";
 import type { EventStore } from "./store";
+import { attachmentPayloadsForTurn } from "./attachments";
 
 const DESIGN = ["design"] as const;
 
@@ -46,13 +47,13 @@ export class DesignAgentService {
         [turnId, request.reviewId, request.harness, String(request.model ?? ""), request.profileId ?? null,
           JSON.stringify({ stage: request.stage, request, notes: request.notes ?? "" })],
       );
-      if (notes) {
+      if (notes || request.attachments.length) {
         storedMessages.push(
           await this.store.appendChat(
             { surface: "design", id: request.reviewId },
             turnId,
             "user.message",
-            { text: notes },
+            { text: notes, attachments: request.attachments },
             { db },
           ),
         );
@@ -117,6 +118,7 @@ export class DesignAgentService {
           continue;
         }
         this.changed();
+        const attachments = await attachmentPayloadsForTurn(this.db, "design", String(job.review_id), String(job.id));
         return {
           type: "lease", purpose: "design", chat: leaseChat("design"), runId: job.id, workstreamId: job.review_id,
           leaseId, epoch: Number(claimed.epoch), adapter: job.harness, model: String(object(job.request).model ?? ""),
@@ -124,7 +126,7 @@ export class DesignAgentService {
           billing: billed.billing,
           ...(billed.broker ? { broker: billed.broker } : {}),
           resumeSessionId: null,
-          task: { title: `Design: ${job.stage}`, objective: object(job.request).objective, risk: "low" },
+          task: { title: `Design: ${job.stage}`, objective: object(job.request).objective, risk: "low", attachments },
           workspace: { path: path.resolve(this.dataDir, "design", job.review_id, job.id), branch: "", baseBranch: "", baseRef: "", repoPath: "" },
         };
       } catch (err) {

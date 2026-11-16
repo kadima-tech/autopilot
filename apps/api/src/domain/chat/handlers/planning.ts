@@ -32,6 +32,7 @@ export class PlanningChatHandler implements ChatHandler {
   async enqueue(ref: ChatRef, input: ChatSendInput): Promise<ChatResult> {
     return this.planning.message(ref.id, {
       text: input.text,
+      attachments: input.attachments ?? [],
       requestId: input.requestKey ?? randomUUID(),
       ...(input.adapter ? { adapter: input.adapter } : {}),
       ...(input.model ? { model: input.model } : {}),

@@ -32,6 +32,9 @@ const RUNNING_POLL: Duration = Duration::from_secs(4);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SendRequest {
     pub text: String,
+    /// Images attached to this draft, sent with the message so the model
+    /// receives them rather than only the transcript recording them.
+    pub attachments: Vec<Attachment>,
     pub mode: SendMode,
     /// Stable across retries of the same draft, so the server can dedupe.
     pub request_key: String,
@@ -119,6 +122,22 @@ pub struct ChatIntent {
     pub decision: String,
 }
 
+/// The text and the attached bytes, so a retry is recognised but a replaced
+/// image is not mistaken for the same message. The hash is only compared
+/// within one app process; the server keeps the idempotency key it produced.
+fn draft_fingerprint(text: &str, attachments: &[Attachment]) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    attachments.len().hash(&mut hasher);
+    for attachment in attachments {
+        attachment.name.hash(&mut hasher);
+        attachment.mime_type.hash(&mut hasher);
+        attachment.bytes.hash(&mut hasher);
+    }
+    format!("{text}\u{0}{:x}", hasher.finish())
+}
+
 /// One request key per draft: a retry of the same text reuses it, a changed
 /// draft or harness gets a new one, an accepted send clears it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -127,12 +146,21 @@ pub struct RequestKeys {
 }
 
 impl RequestKeys {
-    pub fn for_text(&mut self, text: &str, make: impl FnOnce() -> String) -> String {
+    /// One key for the draft as it stands: the text plus the images attached.
+    /// Changing or replacing an image is a different message, so it gets a new
+    /// key; retrying an unchanged draft reuses the old one.
+    pub fn for_draft(
+        &mut self,
+        text: &str,
+        attachments: &[Attachment],
+        make: impl FnOnce() -> String,
+    ) -> String {
+        let draft = draft_fingerprint(text, attachments);
         match &self.current {
-            Some((draft, key)) if draft == text => key.clone(),
+            Some((current, key)) if current == &draft => key.clone(),
             _ => {
                 let key = make();
-                self.current = Some((text.to_owned(), key.clone()));
+                self.current = Some((draft, key.clone()));
                 key
             }
         }
@@ -498,7 +526,7 @@ impl ChatSource for ApiChatSource {
     fn send(
         &mut self,
         text: String,
-        _attachments: Vec<Attachment>,
+        attachments: Vec<Attachment>,
         mode: SendMode,
         cx: &mut Context<Self>,
     ) -> Task<Outcome> {
@@ -511,8 +539,9 @@ impl ChatSource for ApiChatSource {
             false => RequestFields::default(),
         };
         let request = SendRequest {
-            request_key: self.keys.for_text(&text, idempotency_key),
+            request_key: self.keys.for_draft(&text, &attachments, idempotency_key),
             text,
+            attachments,
             mode,
             harness,
         };
@@ -660,11 +689,23 @@ mod tests {
             n += 1;
             format!("k{n}")
         };
-        assert_eq!(keys.for_text("hi", &mut make), "k1");
-        assert_eq!(keys.for_text("hi", &mut make), "k1");
-        assert_eq!(keys.for_text("hi there", &mut make), "k2");
+        assert_eq!(keys.for_draft("hi", &[], &mut make), "k1");
+        assert_eq!(keys.for_draft("hi", &[], &mut make), "k1");
+        assert_eq!(keys.for_draft("hi there", &[], &mut make), "k2");
         keys.reset();
-        assert_eq!(keys.for_text("hi there", &mut make), "k3");
+        assert_eq!(keys.for_draft("hi there", &[], &mut make), "k3");
+        let image = Attachment {
+            name: "shot.png".into(),
+            mime_type: "image/png".into(),
+            bytes: vec![1, 2, 3],
+        };
+        let with_image = keys.for_draft("hi there", std::slice::from_ref(&image), &mut make);
+        assert_ne!(with_image, "k3", "a new image is a new message");
+        assert_eq!(
+            keys.for_draft("hi there", std::slice::from_ref(&image), &mut make),
+            with_image,
+            "retrying the same image reuses the key"
+        );
     }
 
     #[test]
