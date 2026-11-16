@@ -1,21 +1,23 @@
 //! The status bar's harness and usage inspector.
 //!
 //! Pressing the combined harness/allowance control opens an anchored popover,
-//! not a modal. It carries the active harness's health, one compact line for
-//! every detected harness × account/credential instance (an account several
-//! runtimes report appears once through the shared-usage grouping), and the
+//! not a modal. It carries the active harness's health, one row for every
+//! detected harness × account/credential instance (an account several runtimes
+//! report appears once through the shared-usage grouping) with a labelled bar
+//! and percentage per window or the money left for a credit account, and the
 //! project's recorded consumption broken down by task/run and harness/model.
-//! The status bar keeps only the active instance's one-line summary.
+//! The status bar keeps only the active instance's visual meters.
 
 use autopilot_kit::screen::{self, section_head};
 use crate::shell::status_bar::HarnessSegment;
 use autopilot_shared::api::{ApiClient, Harness, UsageReport};
+use autopilot_shared::harness::instances::{allowance_meters, AllowanceMeter};
 use autopilot_shared::harness::shared_usage_groups;
 use autopilot_shared::present::{self, harness_tone, now_seconds, plural, Tone};
 use autopilot_shared::usage::{self, ActiveHarness};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{
-    hint_text, popover, Banner, Button, ChoiceBuilder, DotTone, EmptyNote, Segmented, StatusDot, Tag,
+    hint_text, popover, Banner, Button, ChoiceBuilder, DotTone, EmptyNote, Meter, Segmented, StatusDot, Tag,
 };
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, ElementId, EventEmitter, Window};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -339,12 +341,8 @@ impl UsagePanel {
             for group in shared_usage_groups(harness) {
                 let usage = &group.usage;
                 let tone: DotTone = usage::account_tone(usage).into();
-                let mut line = group.allowance_line(harness);
-                if let Some(note) = group.allowance_note() {
-                    line.push_str(" · ");
-                    line.push_str(&note);
-                }
-                let mut hint = vec![group.runtime_note()];
+                let meters = allowance_meters(usage);
+                let mut hint = vec![group.allowance_line(harness), group.runtime_note()];
                 if let Some(detail) = usage
                     .detail
                     .as_deref()
@@ -372,37 +370,89 @@ impl UsagePanel {
                         hint.push(command);
                     }
                 }
-                let line_color = if usage.stale {
-                    base.amber
-                } else if usage.status == "error" {
-                    base.red
-                } else {
-                    base.dim
-                };
-                elements.push(
+                let mut lines = vec![
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
-                        .py(px(3.))
-                        .child(div().flex_none().child(StatusDot::new(tone)))
+                        .gap(px(6.))
                         .child(
                             div()
-                                .id(ElementId::Name(
-                                    format!("usage-allowance-{}", group.key).into(),
-                                ))
                                 .flex_1()
                                 .min_w_0()
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .text_color(color(line_color))
-                                .tooltip(autopilot_ui::tooltip(hint.join(" · ")))
-                                .child(line),
+                                .text_color(color(base.text))
+                                .child(format!("{} · {}", harness.name, group.title)),
                         )
+                        .when_some(usage.plan_label().map(str::to_owned), |el, plan| {
+                            el.child(Tag::new(plan))
+                        })
                         .when(group.shared(), |el| {
                             el.child(Tag::new(format!("{} runtimes", group.runtimes.len())))
                         })
+                        .into_any_element(),
+                ];
+                lines.push(
+                    if meters.is_empty() {
+                        div()
+                            .text_size(text::small())
+                            .text_color(color(base.faint))
+                            .child(
+                                usage
+                                    .detail
+                                    .clone()
+                                    .unwrap_or_else(|| "no usage reported".to_owned()),
+                            )
+                            .into_any_element()
+                    } else {
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(14.))
+                            .children(meters.into_iter().map(popover_meter))
+                            .into_any_element()
+                    },
+                );
+                if usage.stale {
+                    lines.push(
+                        div()
+                            .text_size(text::small())
+                            .text_color(color(base.amber))
+                            .child("Showing the last known values; the latest refresh failed.")
+                            .into_any_element(),
+                    );
+                }
+                if group.needs_sign_in {
+                    lines.push(
+                        div()
+                            .text_size(text::small())
+                            .text_color(color(base.amber))
+                            .child("Sign-in needed for this account.")
+                            .into_any_element(),
+                    );
+                }
+                elements.push(
+                    div()
+                        .id(ElementId::Name(
+                            format!("usage-allowance-{}", group.key).into(),
+                        ))
+                        .flex()
+                        .items_start()
+                        .gap(px(8.))
+                        .py(px(4.))
+                        .tooltip(autopilot_ui::tooltip(hint.join(" · ")))
+                        .child(div().flex_none().pt(px(3.)).child(StatusDot::new(tone)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(3.))
+                                .children(lines),
+                        )
                         .into_any_element(),
                 );
             }
@@ -746,15 +796,74 @@ impl UsagePanel {
     }
 }
 
-/// The status bar's harness readout, labelled as every picker labels it, with
-/// the active instance's plan and windows in the same control.
+/// One window in the popover: a labelled bar and its percentage, or the
+/// balance line for a credit-metered account.
+fn popover_meter(meter: AllowanceMeter) -> AnyElement {
+    let base = theme().base;
+    match meter.percent {
+        Some(percent) => div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(
+                div()
+                    .text_size(text::small())
+                    .text_color(color(base.faint))
+                    .child(meter.label),
+            )
+            .child(
+                Meter::new(percent / 100.)
+                    .width(px(64.))
+                    .height(px(5.))
+                    .tone(meter.tone),
+            )
+            .child(
+                div()
+                    .text_size(text::small())
+                    .text_color(color(theme().tone(meter.tone)))
+                    .child(meter.line),
+            )
+            .into_any_element(),
+        None => div()
+            .text_size(text::small())
+            .text_color(color(theme().tone(meter.tone)))
+            .child(meter.line)
+            .into_any_element(),
+    }
+}
+
+/// The status bar's harness readout, labelled by harness and model title, with
+/// the active instance's windows in the same control.
 pub fn harness_segment(harnesses: &[Harness], active: &ActiveHarness) -> HarnessSegment {
     let status = active.status(harnesses);
     let allowance = active.allowance(harnesses);
-    let (summary, tone, stale) = match &allowance {
-        Some(allowance) => (allowance.summary.clone(), allowance.tone, allowance.stale),
-        None if active.adapter.is_none() => ("every account".to_owned(), Tone::Faint, false),
-        None => ("usage not reported".to_owned(), Tone::Faint, false),
+    let (summary, compact, tone, stale, meters) = match &allowance {
+        Some(allowance) => (
+            allowance.summary.clone(),
+            if allowance.meters.is_empty() {
+                "no usage reported".to_owned()
+            } else {
+                String::new()
+            },
+            allowance.tone,
+            allowance.stale,
+            allowance.meters.clone(),
+        ),
+        None if active.adapter.is_none() => (
+            "every account".to_owned(),
+            "every account".to_owned(),
+            Tone::Faint,
+            false,
+            Vec::new(),
+        ),
+        None => (
+            "usage not reported".to_owned(),
+            "usage not reported".to_owned(),
+            Tone::Faint,
+            false,
+            Vec::new(),
+        ),
     };
     HarnessSegment {
         label: status.label,
@@ -762,6 +871,8 @@ pub fn harness_segment(harnesses: &[Harness], active: &ActiveHarness) -> Harness
         health: status.health,
         detail: status.detail,
         allowance: summary,
+        compact,
+        meters,
         allowance_tone: tone,
         stale,
     }

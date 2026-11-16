@@ -91,7 +91,6 @@ impl AppWindow {
         match target {
             PaletteTarget::NewTask => self.open_new_task(window, cx),
             PaletteTarget::CaptureNote => self.open_capture(window, cx),
-            PaletteTarget::ReportBug => self.report_bug(window, cx),
             PaletteTarget::Command(reference) => {
                 if let Some(run) = self.registry.command(&reference) {
                     run(&self.host());

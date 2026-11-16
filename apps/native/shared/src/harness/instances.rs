@@ -6,6 +6,7 @@
 
 use super::policy::HarnessPolicy;
 use crate::api::{Harness, HarnessUsage, UsageWindow};
+use crate::present::Tone;
 
 /// One account a run can use: a ready harness plus the imported config it
 /// reads, or the machine's ambient config when `profile_id` is `None`.
@@ -248,7 +249,9 @@ pub fn run_label(harnesses: &[Harness], adapter: &str, profile_id: Option<&str>)
         .unwrap_or_else(|| adapter.to_owned())
 }
 
-fn short_label(window: &UsageWindow) -> String {
+/// The short label a status bar or popover meter carries: `5h`, `wk`, or a
+/// four-letter fallback.
+pub fn window_short_label(window: &UsageWindow) -> String {
     let seconds = window.window_seconds;
     let key = window.key.as_str();
     if key == "five_hour" {
@@ -327,7 +330,7 @@ pub fn usage_summary(usage: &HarnessUsage) -> String {
                 .windows
                 .iter()
                 .take(2)
-                .map(|w| format!("{} {}", short_label(w), usage_value(w))),
+                .map(|w| format!("{} {}", window_short_label(w), usage_value(w))),
         )
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
@@ -351,13 +354,90 @@ pub fn allowance_summary(usage: &HarnessUsage) -> String {
     }
 }
 
+/// How one of an instance's windows is shown: a percentage bar, or a credit
+/// balance when the provider meters money/credits instead of a percentage.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AllowanceMeter {
+    /// `5h`, `wk`, or the window's short label.
+    pub label: String,
+    /// `None` for a credit/balance window.
+    pub percent: Option<f64>,
+    /// `67%` for a percentage window, `$12.50 left` for a credit window.
+    pub line: String,
+    pub tone: Tone,
+}
+
+/// The tones a percentage window earns as it fills.
+pub fn percent_tone(percent: f64) -> Tone {
+    if percent >= 100. {
+        Tone::Red
+    } else if percent >= 80. {
+        Tone::Amber
+    } else {
+        Tone::Green
+    }
+}
+
+fn money(value: f64, unit: Option<&str>) -> String {
+    match unit.map(str::trim).filter(|unit| !unit.is_empty()) {
+        Some(unit) if unit.eq_ignore_ascii_case("usd") || unit == "$" => {
+            format!("${value:.2}")
+        }
+        Some(unit) => format!("{} {unit}", number(value)),
+        None => format!("{} credits", number(value)),
+    }
+}
+
+/// A credit window's own wording: what is left, or the limit when that is all
+/// the provider reports.
+pub fn credit_line(window: &UsageWindow) -> Option<String> {
+    if window.unlimited {
+        return Some("unlimited".to_owned());
+    }
+    if let Some(remaining) = window.remaining {
+        return Some(format!("{} left", money(remaining, window.unit.as_deref())));
+    }
+    window
+        .limit
+        .map(|limit| format!("limit {}", money(limit, window.unit.as_deref())))
+}
+
+/// Every window that carries a percentage or a balance, in the provider's
+/// order. A plan alone has no meter.
+pub fn allowance_meters(usage: &HarnessUsage) -> Vec<AllowanceMeter> {
+    usage
+        .windows
+        .iter()
+        .filter_map(|window| {
+            if let Some(used) = window.used_percent {
+                let percent = used.clamp(0., 100.);
+                return Some(AllowanceMeter {
+                    label: window_short_label(window),
+                    percent: Some(percent),
+                    line: format!("{}%", percent.round()),
+                    tone: percent_tone(percent),
+                });
+            }
+            credit_line(window).map(|line| AllowanceMeter {
+                label: window_short_label(window),
+                percent: None,
+                line,
+                tone: Tone::Faint,
+            })
+        })
+        .collect()
+}
+
 /// One account/credential's allowance, however many runtimes report it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SharedUsageGroup {
     /// `usage_key` from the control plane, or the local fallback that names the account.
     pub key: String,
-    /// The account label the harness reports.
+    /// The account label the harness reports; the grouping key uses it.
     pub account: String,
+    /// The title the user set for this account, for display. Never the email
+    /// the harness reports.
+    pub title: String,
     pub usage: HarnessUsage,
     /// Runtimes that reported this same account/credential.
     pub runtimes: Vec<String>,
@@ -396,7 +476,7 @@ impl SharedUsageGroup {
         format!(
             "{} · {} — {}",
             harness.name,
-            self.account,
+            self.title,
             allowance_summary(&self.usage)
         )
     }
@@ -498,6 +578,9 @@ pub fn shared_usage_groups(harness: &Harness) -> Vec<SharedUsageGroup> {
         let account = non_empty(instance.account.as_deref())
             .map(str::to_owned)
             .unwrap_or_else(|| instance.name.clone());
+        let title = non_empty(Some(instance.name.as_str()))
+            .map(str::to_owned)
+            .unwrap_or_else(|| account.clone());
         let ready = instance.credential_status.as_deref() == Some("ready");
         if let Some(group) = groups.iter_mut().find(|group| group.key == key) {
             group.usage = merge_usage(&group.usage, &instance.usage);
@@ -524,6 +607,7 @@ pub fn shared_usage_groups(harness: &Harness) -> Vec<SharedUsageGroup> {
         groups.push(SharedUsageGroup {
             key,
             account,
+            title,
             usage: instance.usage.clone(),
             runtimes: vec![instance
                 .runtime_id
@@ -878,8 +962,10 @@ pub(crate) mod tests {
         let group = shared_usage_groups(&harness).remove(0);
         assert_eq!(
             group.allowance_line(&harness),
-            "Claude Code · sjaak@kadima.tech — Claude Max · 5h 42%"
+            "Claude Code · work — Claude Max · 5h 42%"
         );
+        assert_eq!(group.title, "work");
+        assert!(!group.allowance_line(&harness).contains('@'));
         assert_eq!(group.allowance_note(), None);
 
         harness.instances[0].usage.stale = true;
@@ -887,6 +973,40 @@ pub(crate) mod tests {
         let stale = shared_usage_groups(&harness).remove(0);
         assert_eq!(stale.allowance_note().as_deref(), Some("stale"));
         assert!(!stale.allowance_line(&harness).contains("last refresh failed"));
+    }
+
+    #[test]
+    fn allowance_meters_are_percentage_bars_or_credit_balances() {
+        let window = |key: &str, used: Option<f64>, remaining: Option<f64>, unit: Option<&str>| {
+            UsageWindow {
+                key: key.into(),
+                label: key.into(),
+                used_percent: used,
+                remaining,
+                unit: unit.map(str::to_owned),
+                ..Default::default()
+            }
+        };
+        let usage = HarnessUsage {
+            windows: vec![
+                window("five_hour", Some(42.), None, None),
+                window("seven_day", Some(85.), None, None),
+                window("credits", None, Some(12.5), Some("USD")),
+                window("credits", None, Some(3.), Some("credits")),
+            ],
+            ..Default::default()
+        };
+        let meters = allowance_meters(&usage);
+        assert_eq!(meters[0].label, "5h");
+        assert_eq!(meters[0].percent, Some(42.));
+        assert_eq!(meters[0].line, "42%");
+        assert_eq!(meters[0].tone, Tone::Green);
+        assert_eq!(meters[1].label, "wk");
+        assert_eq!(meters[1].tone, Tone::Amber);
+        assert_eq!(meters[2].percent, None);
+        assert_eq!(meters[2].line, "$12.50 left");
+        assert_eq!(meters[3].line, "3 credits left");
+        assert_eq!(percent_tone(100.), Tone::Red);
     }
 
     #[test]

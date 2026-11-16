@@ -9,9 +9,10 @@
 //! plane's origin is in the connection tooltip.
 
 use autopilot_shared::present::Tone;
+use autopilot_shared::harness::instances::AllowanceMeter;
 use autopilot_shared::usage::HarnessHealth;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{tooltip, DotTone, StatusDot};
+use autopilot_ui::{tooltip, DotTone, Meter, StatusDot};
 use gpui::{div, prelude::*, px, AnyElement, App, SharedString, Window};
 use std::rc::Rc;
 
@@ -20,15 +21,19 @@ pub type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The combined harness + allowance control: the active instance's name,
 /// model, health and its own plan and windows.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct HarnessSegment {
     pub label: String,
     pub model: Option<String>,
     pub health: HarnessHealth,
     pub detail: String,
-    /// The active instance's plan and daily/weekly meters, or a plain
-    /// statement that it reported none.
+    /// The full plan/windows sentence for the tooltip, or a plain statement
+    /// that the instance reported none.
     pub allowance: String,
+    /// The plan-free text used when there is no meter to draw.
+    pub compact: String,
+    /// The visual meters: percentages as bars, balances as money left.
+    pub meters: Vec<AllowanceMeter>,
     pub allowance_tone: Tone,
     pub stale: bool,
 }
@@ -88,6 +93,12 @@ impl Connection {
         self.dot().1
     }
 
+    /// Live is the default, so its word is redundant beside the dot; a
+    /// connecting, reconnecting or offline state still says so in words.
+    fn word(&self) -> Option<&'static str> {
+        (!matches!(self, Connection::Live)).then(|| self.label())
+    }
+
     fn problem(&self) -> Option<&str> {
         match self {
             Connection::Reconnecting(error) | Connection::Offline(error) => Some(error),
@@ -106,6 +117,8 @@ pub struct StatusBar {
     pub on_harness: Option<OnPress>,
     /// The anchored allowance panel, rendered above the combined control.
     pub usage_popover: Vec<AnyElement>,
+    /// The standing Report bug action at the right end.
+    pub report: Option<AnyElement>,
 }
 
 impl RenderOnce for StatusBar {
@@ -119,8 +132,9 @@ impl RenderOnce for StatusBar {
             harness,
             on_harness,
             usage_popover,
+            report,
         } = self;
-        let (connection_tone, connection_label) = connection.dot();
+        let (connection_tone, connection_word) = (connection.dot().0, connection.word());
         let problem = connection.problem().map(str::to_owned);
         let connection_hint = match &problem {
             Some(problem) => format!("Control plane: {origin} · {problem}"),
@@ -136,7 +150,7 @@ impl RenderOnce for StatusBar {
             .gap(px(5.))
             .tooltip(tooltip(connection_hint))
             .child(StatusDot::new(connection_tone))
-            .child(connection_label)
+            .when_some(connection_word, |el, word| el.child(word))
             .when_some(problem, |el, problem| {
                 el.child(
                     div()
@@ -157,12 +171,32 @@ impl RenderOnce for StatusBar {
                 harness.health_word(),
                 theme().tone(harness.health.tone()),
             );
-            let (text_, allowance, allowance_color, stale) = (
+            let (text_, compact, allowance_color, stale, meters) = (
                 harness.text(),
-                harness.allowance.clone(),
+                harness.compact.clone(),
                 theme().tone(harness.allowance_tone),
                 harness.stale,
+                harness.meters,
             );
+            let allowance_el = if meters.is_empty() {
+                div()
+                    .min_w_0()
+                    .max_w(px(320.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_color(color(allowance_color))
+                    .child(compact)
+                    .into_any_element()
+            } else {
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .children(meters.into_iter().map(compact_meter))
+                    .into_any_element()
+            };
             let trigger = div()
                 .id("status-harness")
                 .min_w_0()
@@ -204,16 +238,7 @@ impl RenderOnce for StatusBar {
                     )
                 })
                 .child(div().flex_none().text_color(color(base.faint)).child("·"))
-                .child(
-                    div()
-                        .min_w_0()
-                        .max_w(px(320.))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_color(color(allowance_color))
-                        .child(allowance),
-                )
+                .child(allowance_el)
                 .when(stale, |el| {
                     el.child(
                         div()
@@ -266,6 +291,39 @@ impl RenderOnce for StatusBar {
                     }),
             )
             .child(div().flex_none().child(runtimes))
+            .children(report)
+    }
+}
+
+/// One window in the compact bar: a labelled bar for a percentage, or the
+/// balance line for a credit-metered harness. No numbers in the bar itself.
+fn compact_meter(meter: AllowanceMeter) -> AnyElement {
+    let base = theme().base;
+    match meter.percent {
+        Some(percent) => div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(9.5))
+                    .text_color(color(base.faint))
+                    .child(meter.label),
+            )
+            .child(
+                Meter::new(percent / 100.)
+                    .width(px(28.))
+                    .height(px(4.))
+                    .tone(meter.tone),
+            )
+            .into_any_element(),
+        None => div()
+            .flex_none()
+            .text_color(color(theme().tone(meter.tone)))
+            .child(meter.line)
+            .into_any_element(),
     }
 }
 
@@ -280,6 +338,8 @@ mod tests {
             health: HarnessHealth::Healthy,
             detail: "v2.1 · 2 accounts".to_owned(),
             allowance: "Claude Max · 5h 42% · wk 12%".to_owned(),
+            compact: "no usage reported".to_owned(),
+            meters: Vec::new(),
             allowance_tone: Tone::Green,
             stale: false,
         }
@@ -292,6 +352,7 @@ mod tests {
         assert_eq!(segment.allowance, "Claude Max · 5h 42% · wk 12%");
         assert_eq!(segment.tone(), DotTone::Live);
         assert_eq!(segment.health_word(), None, "healthy needs no word");
+        assert!(!segment.text().contains('@'), "the account email is not the label");
         assert!(segment.tooltip().contains("every account"));
     }
 
@@ -318,6 +379,8 @@ mod tests {
     #[test]
     fn connection_states_have_words_and_tones() {
         assert_eq!(Connection::Live.label(), "live");
+        assert_eq!(Connection::Live.word(), None, "the live word is redundant");
+        assert_eq!(Connection::Connecting.word(), Some("connecting"));
         assert_eq!(Connection::Connecting.label(), "connecting");
         assert_eq!(
             Connection::Reconnecting("stream lost".into()).label(),

@@ -6,16 +6,6 @@ use autopilot_shared::surface::Route;
 use gpui::{Context, Window};
 
 impl AppWindow {
-    /// Help → Report a Bug…: the same dialog the command palette opens.
-    pub(super) fn on_open_bug_report(
-        &mut self,
-        _: &crate::bug_report::OpenBugReport,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.report_bug(window, cx);
-    }
-
     pub(super) fn report_bug(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let app = self.app(cx).clone();
         let shown = self

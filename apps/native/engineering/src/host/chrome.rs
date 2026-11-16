@@ -267,6 +267,13 @@ impl AppWindow {
         let press = Rc::new(move |window: &mut Window, cx: &mut App| {
             let _ = view.update(cx, |view, cx| view.open_usage(window, cx));
         });
+        let report_view = cx.entity().downgrade();
+        let report = crate::bug_report::trigger(
+            self.bug_report.read(cx).preparing(),
+            move |window, cx| {
+                let _ = report_view.update(cx, |view, cx| view.report_bug(window, cx));
+            },
+        );
         StatusBar {
             connection,
             runtimes,
@@ -275,6 +282,7 @@ impl AppWindow {
             harness: Some(harness),
             on_harness: Some(press),
             usage_popover,
+            report: Some(report),
         }
     }
 }

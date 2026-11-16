@@ -358,15 +358,17 @@ expands the same way.
     default open state, empty notes, one Needs Action row per attention item,
     Archived loaded the first time it opens), then Runtimes and Harnesses.
     j/k (↓/↑) walk the rows of the open groups.
-  - Status bar: connection (with the control plane's origin in its tooltip),
-    one combined harness and allowance control, and runtimes online. The
-    combined control shows the active instance's name/model and its plan and
-    daily/weekly windows; pressing it opens the anchored "Harness & usage"
-    popover with one compact line per harness × account/credential instance
-    (shared accounts appear once, an instance that reports nothing says so)
-    and the project's recorded usage. **Report bug** moved out of the bar to
-    the command palette and Help → Report a Bug… (`bug_report.rs`,
-    `view/report.rs`). The window is captured before the dialog opens
+  - Status bar: connection (with the control plane's origin in its tooltip,
+    and no word while live), one combined harness and allowance control, and
+    runtimes online plus **Report bug** (`bug_report.rs`, `view/report.rs`).
+    The combined control names the active harness and model title and shows
+    the 5h/weekly windows as small visual meters, with no plan or percentages;
+    pressing it opens the anchored "Harness & usage" popover with one row per
+    harness × account/credential instance (named by the account title, not its
+    email; shared accounts appear once, an instance that reports nothing says
+    so). Percentage rows pair a labelled bar with the percentage; a
+    credit-metered harness shows how much money is left. The project's
+    recorded usage follows. The window is captured before the dialog opens
     (`harness::capture_window_png`, scaled down until it fits the API's 8 MB
     limit), the dialog shows the screenshot and the context, and "File bug"
     posts `/api/bug-reports` with the PNG as a data URL. The context is the

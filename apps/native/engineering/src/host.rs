@@ -396,7 +396,6 @@ impl Render for AppWindow {
             .on_action(cx.listener(Self::new_task_action))
             .on_action(cx.listener(Self::open_search))
             .on_action(cx.listener(Self::toggle_capture))
-            .on_action(cx.listener(Self::on_open_bug_report))
             .size_full()
             .flex()
             .flex_col()
