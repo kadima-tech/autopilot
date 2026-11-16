@@ -716,9 +716,9 @@ export class CommandService {
         }
         case "design.message.send": {
           if (this.chat) {
-            const { reviewId, text, harness, model, profileId } = input.payload;
+            const { reviewId, text, attachments, harness, model, profileId } = input.payload;
             return await this.viaChat((engine) =>
-              engine.send({ surface: "design", id: reviewId }, { text, ...(harness ? { adapter: harness } : {}), ...(model ? { model } : {}), ...(profileId ? { profileId } : {}), actorId }),
+              engine.send({ surface: "design", id: reviewId }, { text, attachments, ...(harness ? { adapter: harness } : {}), ...(model ? { model } : {}), ...(profileId ? { profileId } : {}), actorId }),
             );
           }
           return await this.sendDesignMessageNow(input.payload);
@@ -2008,7 +2008,7 @@ export class CommandService {
   }
 
   /** Run the next design stage with this reply as its notes. */
-  async sendDesignMessageNow(payload: { reviewId: string; text: string; harness?: string; model?: string; profileId?: string }): Promise<CommandResult> {
+  async sendDesignMessageNow(payload: { reviewId: string; text: string; attachments?: unknown[]; harness?: string; model?: string; profileId?: string }): Promise<CommandResult> {
     const sent = await sendDesignMessage(this.db, payload, this.designStageExecution());
     if (!sent.ok) return { ok: false, error: sent.error };
     if (sent.contactedBoard) {

@@ -434,3 +434,26 @@ test("a configuration request shows masked presence and folds later writes", () 
   assert.equal("value" in data.request, false);
   assert.equal(JSON.stringify(entries).includes("super-secret"), false);
 });
+
+test("a planning message keeps the images it carried", () => {
+  const attached = planningEvent(50, "user.message", {
+    text: "This one",
+    attachments: [{ id: "att_1", name: "screen.png", mimeType: "image/png", size: 12 }],
+  }, 20);
+  const entries = chatEntriesFromPlanning([...planningEvents, attached], planningDetail);
+  const entry = entries.find((candidate) => candidate.key === "event-50");
+  assert.deepEqual(entry?.attachments, [{ id: "att_1", name: "screen.png", mimeType: "image/png", size: 12 }]);
+});
+
+test("a design reply keeps the images it carried", () => {
+  const rows = [{
+    seq: 1,
+    type: "user.message",
+    payload: { text: "Match this", attachments: [{ id: "att_2", name: "brief.png", mimeType: "image/png", size: 9 }] },
+    createdAt: at(1),
+    turnId: "turn_1",
+  }];
+  const entries = chatEntriesFromDesignEvents(review, rows);
+  const entry = entries.find((candidate) => candidate.key === "event-1");
+  assert.deepEqual(entry?.attachments, [{ id: "att_2", name: "brief.png", mimeType: "image/png", size: 9 }]);
+});

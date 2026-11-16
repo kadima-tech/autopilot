@@ -1339,6 +1339,7 @@ create table if not exists chat_pending_messages (
   request_key   text not null,
   position      bigint not null,
   text          text not null,
+  attachments   jsonb not null default '[]'::jsonb,
   mode          text not null default 'queue',
   status        text not null default 'pending',
   error         text,
@@ -1367,6 +1368,8 @@ export const MIGRATIONS: string[] = [
   // Distinguish a conflict-resolution turn from ordinary work. Old rows are
   // ordinary work, which is the safe default.
   `alter table runs add column if not exists mode text not null default 'work'`,
+  // Images wait with the message they were sent with.
+  `alter table chat_pending_messages add column if not exists attachments jsonb not null default '[]'::jsonb`,
   `create table if not exists planning_plans (
  project_id text primary key references projects(id) on delete cascade,
  body text not null, revision integer not null default 1,

@@ -36,11 +36,12 @@ export class DesignChatHandler implements ChatHandler {
 
   async enqueue(ref: ChatRef, input: ChatSendInput): Promise<ChatResult> {
     const text = input.text.trim();
-    if (!text) throw new ChatError("Write a message first");
+    if (!text && !input.attachments?.length) throw new ChatError("Write a message first");
     return unwrap(
       await this.commands.sendDesignMessageNow({
         reviewId: ref.id,
         text,
+        attachments: input.attachments ?? [],
         ...(input.adapter ? { harness: input.adapter } : {}),
         ...(input.model ? { model: input.model } : {}),
         ...(input.profileId ? { profileId: input.profileId } : {}),

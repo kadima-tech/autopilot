@@ -28,6 +28,7 @@ import {
   type GitTransportConfig,
 } from "./git-workspace";
 import { writePlanningContext } from "./planning-context";
+import { prepareAttachments } from "./attachments";
 
 export type Lease = Extract<ControlToWorker, { type: "lease" }>;
 
@@ -147,6 +148,26 @@ export async function runChatLease(lease: Lease, controller: AbortController, de
     log(`lease ${runId} adapter=${adapter} worktree=${worktree} transport=${transport}`);
 
     if (chat.workspace === "scratch") await mkdir(worktree, { recursive: true });
+
+    // Images travel with the lease and are written into the turn's workspace.
+    // The prompt names their absolute paths so a vision-capable harness can
+    // read them; the transcript already carries the reference by id.
+    if (task.attachments?.length) {
+      const prepared = await prepareAttachments(worktree, task.attachments);
+      const paths = new Map(prepared.files.map((file) => [file.id, file.path] as const));
+      task = {
+        ...task,
+        objective: [task.objective, prepared.objective].filter(Boolean).join("\n\n"),
+        attachments: task.attachments.map((attachment) => ({
+          ...attachment,
+          path: paths.get(attachment.id),
+        })),
+      };
+      emit("run.progress", {
+        message: `Prepared ${prepared.files.length} attached image${prepared.files.length === 1 ? "" : "s"}`,
+      });
+      log(`materialised ${prepared.files.length} attachment(s) for ${runId}`);
+    }
 
     let adapterTask = task;
     if (chat.contextFile) {

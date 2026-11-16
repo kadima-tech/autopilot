@@ -14,16 +14,23 @@ const ORDER = `(mode = 'steer') desc, position asc, created_at asc, id asc`;
 export interface PendingInput {
   requestKey: string;
   text: string;
+  attachments?: unknown[];
   mode: ChatDeliveryMode;
   adapter?: string;
   model?: string;
   profileId?: string;
 }
 
+export function pendingAttachments(value: unknown): ChatPendingMessage["attachments"] {
+  const parsed = typeof value === "string" ? (() => { try { return JSON.parse(value); } catch { return []; } })() : value;
+  return Array.isArray(parsed) ? parsed : [];
+}
+
 export function pendingView(row: Row): ChatPendingMessage {
   return {
     id: String(row.id),
     text: String(row.text),
+    attachments: pendingAttachments(row.attachments),
     mode: row.mode === "steer" ? "steer" : "queue",
     status: row.status === "failed" ? "failed" : row.status === "delivering" ? "delivering" : "pending",
     error: row.error ?? null,
@@ -68,12 +75,12 @@ export class PendingMessages {
   /** Record a message; a retry of the same request key returns the first row. */
   async add(ref: ChatRef, input: PendingInput): Promise<Row> {
     const inserted = await this.db.one<Row>(
-      `insert into chat_pending_messages (id, surface, chat_id, request_key, position, text, mode, adapter, model, profile_id)
+      `insert into chat_pending_messages (id, surface, chat_id, request_key, position, text, attachments, mode, adapter, model, profile_id)
        values ($1, $2, $3, $4,
                (select coalesce(max(position), 0) + 1 from chat_pending_messages where surface = $2 and chat_id = $3),
-               $5, $6, $7, $8, $9)
+               $5, $6::jsonb, $7, $8, $9, $10)
        on conflict (surface, chat_id, request_key) do nothing returning *`,
-      [newId("pmsg"), ref.surface, ref.id, input.requestKey, input.text, input.mode, input.adapter ?? null, input.model ?? null, input.profileId ?? null],
+      [newId("pmsg"), ref.surface, ref.id, input.requestKey, input.text, JSON.stringify(input.attachments ?? []), input.mode, input.adapter ?? null, input.model ?? null, input.profileId ?? null],
     );
     if (inserted) return inserted;
     const existing = await this.db.one<Row>(

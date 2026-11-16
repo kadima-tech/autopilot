@@ -510,7 +510,7 @@ impl ProjectNote {
 /// while the PM works queues, and ⌘↵ steers the running turn.
 pub fn planning_composer() -> ComposerSpec {
     ComposerSpec {
-        attachments: false,
+        attachments: true,
         queue_while_running: true,
         interrupt: true,
         stop: true,
