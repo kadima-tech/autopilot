@@ -19,6 +19,8 @@ test("tests, typecheck and read-only commands are allowed by default", () => {
     "cd apps/api && pnpm test -- --grep approvals",
     "cargo clippy --all-targets 2>&1 | tail -40",
     "git status && git diff --stat",
+    "pnpm install --frozen-lockfile",
+    "npm ci && pnpm build",
   ]) {
     assert.equal(allowedByDefault(command), true, command);
   }
