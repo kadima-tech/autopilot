@@ -535,7 +535,7 @@ pub struct ProjectIntegrationSave {
     pub project_id: String,
     #[contract(id)]
     pub integration_id: Option<String>,
-    #[contract(default = ProjectIntegrationProvider::Linear)]
+    #[contract(schema = crate::domain::project_integration_provider_schema(), default = "linear")]
     pub provider: ProjectIntegrationProvider,
     #[contract(trim)]
     pub name: Option<String>,
@@ -732,6 +732,41 @@ pub struct AppSettingsUpdate {
 
 #[contract]
 pub struct Empty {}
+
+fn manifest_or_source(value: &Value) -> Vec<crate::schema::Issue> {
+    let present = |key: &str| crate::js::truthy(value.get(key));
+    if present("manifest") == present("source") {
+        vec![crate::schema::Issue::custom(Vec::new(), "Give a manifest or a source, not both")]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Add a plugin to the workspace, or replace the installed version of it.
+#[contract(refine = manifest_or_source)]
+pub struct PluginInstall {
+    /// The manifest itself, for a plugin with no server code to fetch.
+    pub manifest: Option<Box<crate::workspace::PluginManifest>>,
+    /// Where to fetch the plugin from; its manifest is read from the source.
+    pub source: Option<Box<crate::workspace::PluginSource>>,
+    /// Permissions the person installing it approved by name.
+    #[contract(max = 16, items(trim, min = 1, max = 80))]
+    pub approve: Option<Vec<String>>,
+}
+
+#[contract]
+pub struct PluginRef {
+    #[contract(trim, min = 1)]
+    pub plugin_id: String,
+}
+
+#[contract]
+pub struct LayoutSave {
+    pub layout: Box<crate::workspace::Layout>,
+    /// The revision the edit was made against; a stale one is refused.
+    #[contract(nonnegative)]
+    pub revision: Option<i64>,
+}
 
 #[contract]
 pub struct SandboxInstall {
@@ -946,6 +981,12 @@ payloads! {
         "design.design.pick" => DesignDesignPick(DesignDesignPick),
         "app.settings.update" => AppSettingsUpdate(AppSettingsUpdate),
         "app.update" => AppUpdate(Empty),
+        "plugin.install" => PluginInstall(PluginInstall),
+        "plugin.enable" => PluginEnable(PluginRef),
+        "plugin.disable" => PluginDisable(PluginRef),
+        "plugin.uninstall" => PluginUninstall(PluginRef),
+        "layout.save" => LayoutSave(LayoutSave),
+        "layout.reset" => LayoutReset(Empty),
         "sandbox.install" => SandboxInstall(SandboxInstall),
         "projectNote.transfer" => ProjectNoteTransfer(ProjectNoteTransfer),
         "note.capture" => NoteCapture(NoteCapture),

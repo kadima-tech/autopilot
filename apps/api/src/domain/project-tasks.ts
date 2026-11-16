@@ -29,7 +29,7 @@ import {
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { normalizeDesignIntent, normalizeDesignMode, ensureLegacyDesignReviewsMigrated } from "./design-tickets";
-import { integrationDriver } from "./integration-providers";
+import { trackerDriver, trackerLabels } from "./trackers";
 import { getProjectTaskOriginNote } from "./project-notes";
 import { loadProjectIntegrationView } from "./project-integrations";
 import { listWorkstreamsForProjectTasks } from "./views";
@@ -185,7 +185,7 @@ async function loadIntegrationsForProjects(
   );
   for (const row of rows) {
     const projectId = String(row.project_id);
-    const view = await loadProjectIntegrationView(db, row, integrationDriver(String(row.provider)));
+    const view = await loadProjectIntegrationView(db, row, trackerDriver(String(row.provider)));
     const list = byProject.get(projectId) ?? [];
     list.push(view);
     byProject.set(projectId, list);
@@ -543,6 +543,7 @@ function mapTask(
     delivery: projectTaskDelivery(
       { externalSource: row.external_source ?? null },
       integrations,
+      trackerLabels(),
     ),
     createdAt: toIso(row.created_at) ?? new Date().toISOString(),
     updatedAt: toIso(row.updated_at) ?? new Date().toISOString(),

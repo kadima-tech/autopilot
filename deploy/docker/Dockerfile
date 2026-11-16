@@ -17,11 +17,23 @@ FROM base AS deps
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json apps/api/
 COPY packages/contracts/package.json packages/contracts/
+COPY packages/plugin-api/package.json packages/plugin-api/
+COPY plugins/linear/package.json plugins/linear/
+COPY plugins/github/package.json plugins/github/
+COPY plugins/gitlab/package.json plugins/gitlab/
+COPY plugins/harness-antigravity/package.json plugins/harness-antigravity/
+COPY plugins/harness-claude/package.json plugins/harness-claude/
+COPY plugins/harness-codex/package.json plugins/harness-codex/
+COPY plugins/harness-detect/package.json plugins/harness-detect/
+COPY plugins/harness-dsh/package.json plugins/harness-dsh/
+COPY plugins/harness-grok/package.json plugins/harness-grok/
+COPY plugins/harness-opencode/package.json plugins/harness-opencode/
 COPY workers/runtime-agent/package.json workers/runtime-agent/
 RUN --mount=type=cache,id=autopilot-pnpm,target=/pnpm/store \
     pnpm config set store-dir /pnpm/store && pnpm install --frozen-lockfile
 COPY tsconfig.base.json ./
 COPY packages packages
+COPY plugins plugins
 COPY apps/api apps/api
 COPY workers workers
 COPY skills skills

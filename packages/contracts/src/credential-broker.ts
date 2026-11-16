@@ -13,15 +13,18 @@
  */
 
 import { HARNESS_DEFINITIONS, harnessBrokerMethod, harnessShortName } from "./harnesses";
+import type { HarnessBrokerProvider } from "./harnesses/types";
 
 /** Harnesses with a broker sign-in method (a documented host-supplied-token path). */
-export const SUBSCRIPTION_HARNESSES: readonly string[] = HARNESS_DEFINITIONS.filter((definition) =>
-  (definition.credentials ?? []).some((method) => method.storage === "broker"),
-).map((definition) => definition.id);
+export function subscriptionHarnesses(): string[] {
+  return HARNESS_DEFINITIONS.filter((definition) =>
+    (definition.credentials ?? []).some((method) => method.storage === "broker"),
+  ).map((definition) => definition.id);
+}
 export type SubscriptionHarnessId = string;
 
 export function isSubscriptionHarness(value: unknown): value is SubscriptionHarnessId {
-  return typeof value === "string" && SUBSCRIPTION_HARNESSES.includes(value);
+  return typeof value === "string" && subscriptionHarnesses().includes(value);
 }
 
 export function subscriptionHarnessName(harnessId: SubscriptionHarnessId): string {
@@ -312,12 +315,11 @@ export function brokerErrorMessage(code: BrokerErrorCode, detail?: string | null
 }
 
 /**
- * Budgets the two adapters must answer within. The vendor kills a slow Grok
- * helper after a few seconds and Codex waits about ten for a refresh reply, so
- * the broker call is bounded below both.
+ * How long a worker waits for the broker to mint a token unless the harness
+ * asks for less. A harness waits about ten seconds for a refresh reply, so
+ * the broker call is bounded below that.
  */
-export const GROK_HELPER_BUDGET_MS = 4_000;
-export const CODEX_REFRESH_BUDGET_MS = 8_000;
+export const BROKER_REFRESH_BUDGET_MS = 8_000;
 
 /** A minted access token is used for at most this long if the vendor omits `expires_in`. */
 export const DEFAULT_ACCESS_TOKEN_TTL_MS = 45 * 60_000;
@@ -337,18 +339,11 @@ export const BROKER_REFRESH_AAD = "autopilot.harness-credential.v1";
  * They are the same public clients the harness CLIs ship, so they are not
  * secrets. An account can override them (for a proxy or a disposable test).
  */
-export interface BrokerProviderDefaults {
-  tokenEndpoint: string;
-  clientId: string;
-  scope: string | null;
-}
+export type BrokerProviderDefaults = HarnessBrokerProvider;
 
-export const BROKER_PROVIDER_DEFAULTS: Record<SubscriptionHarnessId, BrokerProviderDefaults> = Object.fromEntries(
-  SUBSCRIPTION_HARNESSES.flatMap((id) => {
-    const provider = harnessBrokerMethod(id)?.broker;
-    return provider ? [[id, provider]] : [];
-  }),
-);
+export function brokerProviderDefaults(harnessId: SubscriptionHarnessId): BrokerProviderDefaults | null {
+  return harnessBrokerMethod(harnessId)?.broker ?? null;
+}
 
 /** Vendor error codes that are terminal: the account must reconnect. */
 export const TERMINAL_REFRESH_ERROR_CODES = [

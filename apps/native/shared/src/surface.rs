@@ -6,73 +6,98 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Screen {
-    Engineering,
-    Planning,
-    Projects,
-    Design,
-    Settings,
-}
+/// A view's route id: the name the layout gives one of its views
+/// (`autopilot://<id>`). The built-in layout's ids are constants here; a
+/// layout may add any others.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub struct ViewId(String);
 
-impl Screen {
-    pub const ALL: [Screen; 5] = [
-        Screen::Engineering,
-        Screen::Planning,
-        Screen::Projects,
-        Screen::Design,
-        Screen::Settings,
-    ];
+impl ViewId {
+    pub const ENGINEERING: &'static str = "engineering";
+    pub const PLANNING: &'static str = "planning";
+    pub const PROJECTS: &'static str = "projects";
+    pub const DESIGN: &'static str = "design";
+    pub const SETTINGS: &'static str = "settings";
 
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Screen::Engineering => "engineering",
-            Screen::Planning => "planning",
-            Screen::Projects => "projects",
-            Screen::Design => "design",
-            Screen::Settings => "settings",
-        }
+    /// A view id as typed or saved: trimmed, lowercased, with the names the
+    /// built-in views used to go by.
+    pub fn new(value: impl AsRef<str>) -> Self {
+        let value = value.as_ref().trim().to_ascii_lowercase();
+        Self(match value.as_str() {
+            "workspace" => Self::ENGINEERING.to_owned(),
+            "board" => Self::PLANNING.to_owned(),
+            "runtimes" | "machines" => Self::SETTINGS.to_owned(),
+            _ => value,
+        })
     }
 
-    pub fn parse(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "engineering" | "workspace" => Some(Screen::Engineering),
-            "planning" | "board" => Some(Screen::Planning),
-            "projects" => Some(Screen::Projects),
-            "design" => Some(Screen::Design),
-            "settings" | "runtimes" | "machines" => Some(Screen::Settings),
-            _ => None,
-        }
+    pub fn engineering() -> Self {
+        Self(Self::ENGINEERING.to_owned())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
-impl fmt::Display for Screen {
+impl From<String> for ViewId {
+    fn from(value: String) -> Self {
+        Self::new(value)
+    }
+}
+
+impl From<&str> for ViewId {
+    fn from(value: &str) -> Self {
+        Self::new(value)
+    }
+}
+
+impl From<ViewId> for String {
+    fn from(value: ViewId) -> Self {
+        value.0
+    }
+}
+
+impl PartialEq<str> for ViewId {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
+impl PartialEq<&str> for ViewId {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
+    }
+}
+
+impl fmt::Display for ViewId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+        f.write_str(&self.0)
     }
 }
 
-/// A destination: a screen plus, optionally, the workstream to select.
+/// A destination: a view plus, optionally, the workstream to select.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Route {
-    pub screen: Screen,
+    #[serde(rename = "screen")]
+    pub view: ViewId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workstream_id: Option<String>,
 }
 
 impl Route {
-    pub fn screen(screen: Screen) -> Self {
+    pub fn view(view: impl Into<ViewId>) -> Self {
         Self {
-            screen,
+            view: view.into(),
             workstream_id: None,
         }
     }
 
     pub fn workstream(id: impl Into<String>) -> Self {
         Self {
-            screen: Screen::Engineering,
+            view: ViewId::engineering(),
             workstream_id: Some(id.into()),
         }
     }
@@ -80,7 +105,7 @@ impl Route {
     /// A stable identifier for this route in the native app, used in bug
     /// reports and diagnostics.
     pub fn native_url(&self) -> String {
-        let mut url = format!("autopilot://{}", self.screen.as_str());
+        let mut url = format!("autopilot://{}", self.view);
         if let Some(id) = &self.workstream_id {
             url.push_str("/workstream/");
             url.push_str(id);
@@ -136,45 +161,44 @@ pub const TEST_INPUT_ENV: &str = "AUTOPILOT_NATIVE_TEST_INPUT";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum ControlEvent {
-    Ready { screen: Screen },
+    Ready { screen: ViewId },
 }
 
 /// What the window restores when it is started without a route (`--state`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Only the shell's own state is typed here; each view keeps its state as a
+/// JSON value under its view id ([`crate::view_state`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ViewState {
-    pub workstream_id: Option<String>,
-    pub tab: Option<String>,
     /// The selected project tab; `None` is All Work.
     pub project_id: Option<String>,
     /// The projects whose tabs are open, in tab order. Empty means no project
     /// tabs, not "every project"; the tab bar is explicit membership.
     pub open_projects: Vec<String>,
-    /// Sidebar sections the user opened or closed, by key (`ready`,
-    /// `archived`, `runtimes`, `harnesses`…). Missing keys use the default.
-    pub groups: std::collections::BTreeMap<String, bool>,
-    /// The screen the window showed last; `None` is Engineering.
-    pub screen: Option<Screen>,
-    /// The PM or breakout conversation last open, per project id.
-    pub planning_conversations: std::collections::BTreeMap<String, String>,
-    pub design_task_id: Option<String>,
-    /// The project page open on the Projects screen; `None` is the portfolio.
-    pub project_detail_id: Option<String>,
-    pub project_tab: Option<String>,
-    /// The Planning and Design screens' selected tabs, by key.
-    pub planning_tab: Option<String>,
-    pub design_tab: Option<String>,
-    /// The Planning screen's active-work panel was hidden.
-    pub planning_context_hidden: bool,
-    /// The Planning board's search, reveal toggles, scope and "who you are".
-    pub planning_board: crate::planning::board::BoardFilters,
+    /// The view the window showed last; `None` is the layout's default.
+    pub screen: Option<ViewId>,
+    /// Each view's own state, by view id.
+    pub views: std::collections::BTreeMap<String, serde_json::Value>,
+    /// The workspace configuration last served, so the window opens on the
+    /// user's layout before the control plane answers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<crate::layout::WorkspaceConfig>,
 }
 
 impl ViewState {
     pub fn load(path: &std::path::Path) -> Self {
         std::fs::read_to_string(path)
             .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
+            .and_then(|text| crate::view_state::parse(&text))
+            .unwrap_or_default()
+    }
+
+    /// A view's saved state, or its default when none (or an unreadable one)
+    /// was saved.
+    pub fn view<T: serde::de::DeserializeOwned + Default>(&self, id: &str) -> T {
+        self.views
+            .get(id)
+            .and_then(|value| serde_json::from_value(value.clone()).ok())
             .unwrap_or_default()
     }
 
@@ -220,7 +244,7 @@ mod tests {
         assert_eq!(decode::<Control>(&line), Some(show));
 
         let ready = ControlEvent::Ready {
-            screen: Screen::Projects,
+            screen: ViewId::new(ViewId::PROJECTS),
         };
         assert_eq!(
             encode(&ready),
@@ -257,25 +281,16 @@ mod tests {
         let path = dir.join("native-engineering.json");
         assert_eq!(ViewState::load(&path), ViewState::default());
         let state = ViewState {
-            workstream_id: Some("ws_1".into()),
-            tab: Some("changes".into()),
             project_id: Some("proj_1".into()),
             open_projects: vec!["proj_2".into(), "proj_1".into()],
-            groups: [("archived".to_owned(), true)].into_iter().collect(),
-            screen: Some(Screen::Planning),
-            planning_conversations: [("proj_1".to_owned(), "conv_1".to_owned())]
-                .into_iter()
-                .collect(),
-            design_task_id: Some("task_1".into()),
-            project_detail_id: Some("proj_1".into()),
-            project_tab: Some("harnesses".into()),
-            planning_tab: Some("board".into()),
-            design_tab: Some("options".into()),
-            planning_context_hidden: true,
-            planning_board: crate::planning::board::BoardFilters {
-                query: "checkout".into(),
-                ..Default::default()
-            },
+            screen: Some(ViewId::new(ViewId::PLANNING)),
+            views: [(
+                "planning".to_owned(),
+                serde_json::json!({ "tab": "board", "contextHidden": true }),
+            )]
+            .into_iter()
+            .collect(),
+            workspace: Some(crate::layout::WorkspaceConfig::default()),
         };
         state.save(&path).expect("save");
         assert_eq!(ViewState::load(&path), state);
@@ -285,12 +300,13 @@ mod tests {
     }
 
     #[test]
-    fn a_state_file_from_before_open_tabs_restores_none() {
-        let state: ViewState =
-            serde_json::from_str(r#"{"projectId":"proj_1","screen":"engineering"}"#)
-                .expect("older state");
-        assert_eq!(state.project_id.as_deref(), Some("proj_1"));
-        assert!(state.open_projects.is_empty());
+    fn view_ids_keep_the_names_the_built_in_views_went_by() {
+        assert_eq!(ViewId::new(" Workspace "), ViewId::ENGINEERING);
+        assert_eq!(ViewId::new("board"), ViewId::PLANNING);
+        assert_eq!(ViewId::new("machines"), ViewId::SETTINGS);
+        assert_eq!(ViewId::new("acme.kanban"), "acme.kanban");
+        let route: Route = serde_json::from_str(r#"{"screen":"runtimes"}"#).expect("route");
+        assert_eq!(route.view, ViewId::SETTINGS);
     }
 
     #[test]
@@ -300,7 +316,7 @@ mod tests {
             "autopilot://engineering/workstream/ws_1"
         );
         assert_eq!(
-            Route::screen(Screen::Planning).native_url(),
+            Route::view(ViewId::PLANNING).native_url(),
             "autopilot://planning"
         );
     }

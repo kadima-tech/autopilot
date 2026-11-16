@@ -141,6 +141,7 @@ struct FieldOptions {
     schema: Option<Expr>,
     flatten: bool,
     coerce: bool,
+    rest: bool,
 }
 
 fn parse_check(meta: &syn::meta::ParseNestedMeta, checks: &mut Vec<Check>) -> syn::Result<bool> {
@@ -216,6 +217,7 @@ fn field_options(attrs: &mut Vec<Attribute>) -> syn::Result<FieldOptions> {
                 "optional" => options.optional = true,
                 "flatten" => options.flatten = true,
                 "coerce" => options.coerce = true,
+                "rest" => options.rest = true,
                 "literal" => options.literal = Some(meta.value()?.parse()?),
                 "schema" => options.schema = Some(meta.value()?.parse()?),
                 "default" => {
@@ -452,6 +454,7 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
 
     let mut schema_fields = Vec::new();
     let mut helpers = Vec::new();
+    let mut loose = false;
     for field in fields.named.iter_mut() {
         let span = field.span();
         let opts = field_options(&mut field.attrs)?;
@@ -460,6 +463,12 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
         let mut serde_attrs: Vec<TokenStream2> = Vec::new();
         if opts.rename.is_some() {
             serde_attrs.push(quote!(rename = #wire));
+        }
+        if opts.rest {
+            // Unknown keys, kept as written (`z.looseObject`); not part of the schema.
+            loose = true;
+            field.attrs.push(syn::parse_quote!(#[serde(flatten)]));
+            continue;
         }
         if opts.flatten {
             serde_attrs.push(quote!(flatten));
@@ -576,6 +585,7 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
         return Ok(header);
     }
     let refine = options.refine.as_ref().map(|path| quote!(let schema = #k::schema::Schema::refine(schema, #path);));
+    let object = if loose { quote!(#k::schema::Schema::loose_object(fields)) } else { quote!(#k::schema::Schema::object(fields)) };
     Ok(quote! {
         #header
         impl #k::schema::Contract for #name {
@@ -585,7 +595,7 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
                     #[allow(unused_mut)]
                     let mut fields: ::std::vec::Vec<#k::schema::Field> = ::std::vec::Vec::new();
                     #(#schema_fields)*
-                    let schema = #k::schema::Schema::object(fields);
+                    let schema = #object;
                     #refine
                     schema
                 })

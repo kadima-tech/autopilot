@@ -1,0 +1,13 @@
+[package]
+name = "autopilot-example-hello"
+version = "0.1.0"
+description = "The Hello example plugin's view for the Autopilot native app"
+edition = "2021"
+publish = false
+
+[dependencies]
+# Resolved to the app's own SDK crate by the build Autopilot generates for a
+# computer, so the version here only has to be one the app's SDK satisfies.
+autopilot-plugin = "0.1"
+# The same GPUI the app is built with; a different version would not link.
+gpui = { version = "=0.2.2", features = ["runtime_shaders"] }

@@ -1,17 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { DetectedHarness, HarnessInstance } from "@autopilot/contracts";
-import {
-  attachModelCatalogs,
-  discoverModelCatalog,
-  parseAntigravityModels,
-  parseClaudeCachedModels,
-  parseGrokModels,
-  parseOpencodeModels,
-  parseProviderModels,
-  resetModelCatalogCache,
-} from "./model-catalog";
-import { claudeAmbientConfigDir, claudeAppStateFile } from "./claude-credentials";
+import { attachModelCatalogs, discoverModelCatalog, parseProviderModels, resetModelCatalogCache } from "./model-catalog";
+// Each harness's probes and parsers live in its plugin; these tests cover how
+// the worker's discovery drives them.
+import { parseAntigravityModels } from "../../../plugins/harness-antigravity/module";
+import { claudeAmbientConfigDir, claudeAppStateFile } from "../../../plugins/harness-claude/claude-credentials";
+import { parseClaudeCachedModels } from "../../../plugins/harness-claude/module";
+import { parseGrokModels } from "../../../plugins/harness-grok/module";
+import { parseOpencodeModels } from "../../../plugins/harness-opencode/module";
 
 function harness(overrides: Partial<DetectedHarness> = {}): DetectedHarness {
   return {

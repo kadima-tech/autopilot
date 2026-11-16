@@ -4,21 +4,14 @@ import {
   type HarnessInstance,
   type HarnessModelCatalog,
 } from "@autopilot/contracts";
-import { readClaudeOAuth } from "./claude-credentials";
-import { readCodexAuth } from "./codex-credentials";
 import { workerHarness } from "./harness-modules";
 import { PROBE_TIMEOUT_MS, runCommand, sanitizeDetail, type ModelProbeDeps } from "./harness-modules/model-kit";
 import { recordVerifiedBinaries } from "./harnesses";
 import { fetchJson } from "./util/http";
 import { readJsonFile } from "./util/json";
 
-// Probes and parsers live in their harness's module; re-exported for the existing tests.
 export type { ModelProbeDeps } from "./harness-modules/model-kit";
 export { parseProviderModels } from "./harness-modules/model-kit";
-export { parseClaudeCachedModels } from "./harness-modules/claude";
-export { parseOpencodeModels } from "./harness-modules/opencode";
-export { parseGrokModels } from "./harness-modules/grok";
-export { parseAntigravityModels } from "./harness-modules/antigravity";
 
 /**
  * Live model discovery.
@@ -40,8 +33,6 @@ const DEFAULT_DEPS: ModelProbeDeps = {
   run: runCommand,
   fetchJson: (url, headers) => fetchJson(url, headers, { timeoutMs: PROBE_TIMEOUT_MS, sanitizeNetworkErrors: true }),
   readJson: readJsonFile,
-  readClaudeOAuth,
-  readCodexAuth,
 };
 
 async function probe(

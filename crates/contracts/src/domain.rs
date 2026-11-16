@@ -224,21 +224,17 @@ pub fn reorder_project_task_ids(task_ids: &[String], moving_id: &str, before_id:
     rest
 }
 
-/// Providers that can be attached to a project.
-#[contract]
-pub enum ProjectIntegrationProvider {
-    Linear,
-    Github,
-}
+/// A tracker's id, as the plugin that provides it registers it (`linear`,
+/// `github`, …). Trackers are plugins, so this is a validated string.
+pub type ProjectIntegrationProvider = String;
 
-impl ProjectIntegrationProvider {
-    /// "Linear", "GitHub Issues".
-    pub fn label(self) -> &'static str {
-        match self {
-            ProjectIntegrationProvider::Linear => "Linear",
-            ProjectIntegrationProvider::Github => "GitHub Issues",
-        }
-    }
+/// `ProjectIntegrationProvider`'s schema.
+pub fn project_integration_provider_schema() -> crate::schema::Schema {
+    crate::schema::Schema::string().trim().regex(
+        "^[a-z0-9][a-z0-9._-]{0,39}$",
+        "",
+        Some("A provider is lowercase letters, digits, dots, _ or -"),
+    )
 }
 
 /// A provider-neutral assignee captured on a planning task.

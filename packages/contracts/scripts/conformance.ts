@@ -61,6 +61,9 @@ const REGEX_SAMPLES: Record<string, string> = {
   "/^[a-z0-9][a-z0-9._-]{0,79}$/": "deploy.preview",
   "/^[a-z0-9][a-z0-9._:-]{0,119}$/": "change_request:write",
   "/^[0-9a-f]{7,64}$/i": "abc1234",
+  "/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/": "autopilot.engineering",
+  "/^[a-z0-9.-]+\\/[a-z0-9.-]+$/": "autopilot.engineering/view",
+  "/^[a-z0-9][a-z0-9._-]{0,39}$/": "linear",
 };
 
 const def = (schema: z.ZodType): Def => (schema as any)._zod.def;
@@ -164,8 +167,11 @@ function sample(schema: z.ZodType, full: boolean, depth = 0): Json {
       const count = Math.min(Math.max(min, full ? 2 : min), max);
       return Array.from({ length: count }, () => sample(d.element, full, depth + 1));
     }
-    case "record":
-      return full ? { first: sample(d.valueType, true, depth + 1) } : {};
+    case "record": {
+      // A record's keys can have their own schema (a contribution reference).
+      const key = def(d.keyType).type === "string" ? sampleString(d.keyType, false) : "first";
+      return full ? { [key]: sample(d.valueType, true, depth + 1) } : {};
+    }
     case "object": {
       const out: Record<string, Json> = {};
       for (const [key, field] of Object.entries(d.shape as Record<string, z.ZodType>)) {
@@ -365,6 +371,8 @@ function patchCase(label: string, schema: z.ZodType, full: Json, at: Array<strin
   const result = verdict(schema, setPath(full, at, value));
   const patch: ConformanceCase = { case: label, at, ...(value === undefined ? { unset: true as const } : { set: encode(value) }), ok: result.ok };
   if (!result.ok) return { ...patch, issues: result.issues };
+  // When the full input itself fails there is no full output to patch, so the whole output is kept.
+  if (!verdict(schema, full).ok) return { ...patch, output: encode(result.output!) };
   // A passing patch: only the patched field's output differs from the full case.
   const atOutput = getPath(result.output, at.filter((part, index) => index < at.length));
   return atOutput.found ? { ...patch, outputAt: encode(atOutput.value!) } : { ...patch, outputUnset: true };

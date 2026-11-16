@@ -240,6 +240,10 @@ pub struct LeaseToolGrant {
     pub url: String,
     #[contract(optional)]
     pub version: Option<i64>,
+    /// What the agent is told about a tool a plugin provides; built-in tools
+    /// have their own prompt parts.
+    #[contract(optional)]
+    pub usage: Option<String>,
 }
 
 /// A definition conflict or an invalid scope, surfaced as a 400 by the API.

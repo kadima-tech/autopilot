@@ -7,6 +7,7 @@
 - **Removed:** `apps/desktop` (Electron) and `apps/tauri`, with their scripts (`app:*`, `tauri:*`, `scripts/bundle-app.mjs`), the CI step, the Dockerfile copy, the ignore entries and their lockfile entries (548 lines). The bug-report `shell` enum still accepts `tauri`/`electron`, so reports already stored keep validating.
 - **Restructured:** a root Cargo workspace (`Cargo.toml`, `Cargo.lock`, `target/`) holds `crates/contracts`, its derive crate and the native crates. `pnpm native:*` and `scripts/native.mjs` build from the root.
 - **Added:** `crates/contracts`, the Rust port of `packages/contracts`. It is kept identical by generated fixtures (`pnpm --filter @autopilot/contracts fixtures`) and a `contracts-rust` CI job. Native `shared` now uses it for runtime identity, harness credentials, the machine id, change-request readiness, the harness policy and model normalisation.
+- **Merged main's plugin foundation (#297):** harnesses and trackers became plugins, so the Rust `harnesses` module is now a runtime registry (`set_harness_definitions`), tracker providers are validated strings, and `workspace.rs` ports the plugin manifests and layout. The schema runtime gained `z.looseObject` and keyed `z.record`; the nine new native plugin crates joined the root workspace. Conformance grew to 211 schemas and 6,627 cases.
 - **Watch:** every contract change regenerates the fixtures and ports the change to Rust in the same commit; a stale fixture fails the TypeScript tests.
 
 ### 2026-11-15 — Made the image workflow faster and cheaper
@@ -146,5 +147,12 @@
 - **Fix:** if a process was doubled up, stop everything and start once. If it is a broken checkpoint, back up `pgdata`, then run `pg_resetwal -f` (native tools matching `PG_VERSION`), dedupe primary keys, clear `pgdata/postgresql.conf`, and run `db:maintenance`. See the first entry above.
 - **Prevent:** stop the API with SIGTERM and let it close the database. Never run `AUTOPILOT_DB_RECOVERY=1` against the live database, because its settings persist in `postgresql.conf`.
 - **Variant, a slow open rather than an abort:** after an unclean stop, `open database` can outlast the launcher's 45 s health wait, and every retry is killed before recovery finishes. Open it once with no time limit (`openDb()` in a script, `AUTOPILOT_DB_LOG=1`), then start normally. Seen 2026-11-15.
+
+### Porting a contracts change to Rust
+
+- **Trigger:** any change under `packages/contracts/src`, including one that arrives by merging `main` (first seen merging #297 on 2026-11-16).
+- **How:** run `pnpm --filter @autopilot/contracts fixtures`, then `pnpm contracts:test`. The conformance test names every schema with no Rust counterpart and every case Rust answers differently; the constants test does the same for exported constants, and the prompts test for composed prompts. Port until all three pass, and `pnpm contracts:clippy` is clean. A new zod feature (as `z.looseObject` and keyed `z.record` were) goes into `crates/contracts/src/schema.rs`; probe zod for its exact messages first.
+- **Watch:** if the generator throws "no conformance sample for regex", add a sample for the new pattern in `packages/contracts/scripts/conformance.ts`.
+- **Recurs:** with every contract change until the API and the worker are in Rust.
 
 Other candidates to watch: harness CLI upgrades in the worker image, token rotation, and bumping `gpui` (re-check the pinned helper crates and `docs/architecture/03-native-surfaces.md`).

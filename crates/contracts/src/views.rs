@@ -525,13 +525,11 @@ pub struct ProjectTaskSummary {
 /* Delivery: who owns a ticket's status                                */
 /* ------------------------------------------------------------------ */
 
-/// `platform`, or the tracker that owns delivery-state changes.
-#[crate::contract]
-pub enum DeliverySource {
-    Platform,
-    Linear,
-    Github,
-}
+/// `platform`, or the id of the tracker that owns delivery-state changes.
+pub type DeliverySource = String;
+
+/// The trackers in effect, by id, with the name each is shown under ("Linear", "GitHub Issues").
+pub type TrackerLabels = IndexMap<String, String>;
 
 #[view]
 pub struct ProjectTaskDelivery {
@@ -609,26 +607,21 @@ pub struct ProjectIntegrationView {
     pub updated_at: String,
 }
 
-fn integration_auth_state(integration: &ProjectIntegrationView) -> ProjectIntegrationAuthState {
-    integration.auth.state
-}
-
 fn tracker_usable(integration: &ProjectIntegrationView) -> bool {
     integration.enabled
         && integration.configured
-        && integration_auth_state(integration) == ProjectIntegrationAuthState::Connected
+        && integration.auth.state == ProjectIntegrationAuthState::Connected
         && integration.status.state != IntegrationSyncState::Error
 }
 
-fn unavailable_reason(provider: ProjectIntegrationProvider, integration: Option<&ProjectIntegrationView>) -> String {
-    let label = provider.label();
+fn unavailable_reason(label: &str, integration: Option<&ProjectIntegrationView>) -> String {
     let Some(integration) = integration else {
         return format!("No {label} connection is configured for this project; the Autopilot board is the source of truth.");
     };
     if !integration.enabled {
         return format!("The {label} connection is disabled; the Autopilot board is the source of truth.");
     }
-    if integration_auth_state(integration) == ProjectIntegrationAuthState::NeedsReauth {
+    if integration.auth.state == ProjectIntegrationAuthState::NeedsReauth {
         let detail = integration.auth.message.as_deref().filter(|m| !m.is_empty()).map(|m| format!(" {m}")).unwrap_or_default();
         return format!(
             "{label} needs reauthorization before it can sync tickets.{detail} The Autopilot board is the source of truth until then."
@@ -641,9 +634,9 @@ fn unavailable_reason(provider: ProjectIntegrationProvider, integration: Option<
     format!("The {label} connection is not usable{detail}; the Autopilot board is the source of truth.")
 }
 
-fn platform(provider: Option<ProjectIntegrationProvider>, reason: String, needs_reauthorization: bool) -> ProjectTaskDelivery {
+fn platform(provider: Option<String>, reason: String, needs_reauthorization: bool) -> ProjectTaskDelivery {
     ProjectTaskDelivery {
-        source: DeliverySource::Platform,
+        source: "platform".to_string(),
         label: "Platform".to_string(),
         provider,
         active: false,
@@ -653,37 +646,35 @@ fn platform(provider: Option<ProjectIntegrationProvider>, reason: String, needs_
 }
 
 /// Which delivery state wins right now. The platform is the fallback, not an
-/// error: only a task linked to a working tracker hands status to it.
-pub fn project_task_delivery(external_source: Option<&str>, integrations: &[ProjectIntegrationView]) -> ProjectTaskDelivery {
-    let external = external_source.and_then(ProjectIntegrationProvider::from_wire);
-    if let (Some(source), None) = (external_source.filter(|source| !source.is_empty()), external) {
+/// error: only a task linked to a working tracker in effect hands status to it.
+pub fn project_task_delivery(external_source: Option<&str>, integrations: &[ProjectIntegrationView], trackers: &TrackerLabels) -> ProjectTaskDelivery {
+    let label = |provider: &str| trackers.get(provider).cloned().unwrap_or_else(|| provider.to_string());
+    let source = external_source.filter(|source| !source.is_empty());
+    let external = source.filter(|source| trackers.contains_key(*source));
+    if let (Some(source), None) = (source, external) {
         return platform(None, format!("\"{source}\" is not a supported tracker; the Autopilot board is the source of truth."), false);
     }
     if let Some(external) = external {
         let integration = integrations.iter().find(|candidate| candidate.provider == external);
-        if let Some(integration) = integration.filter(|integration| tracker_usable(integration)) {
-            let _ = integration;
+        if integration.is_some_and(tracker_usable) {
             return ProjectTaskDelivery {
-                source: DeliverySource::from_wire(external.as_str()).expect("trackers are delivery sources"),
-                label: external.label().to_string(),
-                provider: Some(external),
+                source: external.to_string(),
+                label: label(external),
+                provider: Some(external.to_string()),
                 active: true,
                 reason: None,
                 needs_reauthorization: false,
             };
         }
-        let reauth = integration.is_some_and(|integration| integration_auth_state(integration) == ProjectIntegrationAuthState::NeedsReauth);
-        return platform(Some(external), unavailable_reason(external, integration), reauth);
+        let reauth = integration.is_some_and(|integration| integration.auth.state == ProjectIntegrationAuthState::NeedsReauth);
+        return platform(Some(external.to_string()), unavailable_reason(&label(external), integration), reauth);
     }
     let usable: Vec<_> = integrations.iter().filter(|integration| tracker_usable(integration)).collect();
     if usable.len() == 1 {
-        let provider = usable[0].provider;
+        let provider = &usable[0].provider;
         return platform(
-            Some(provider),
-            format!(
-                "No ticket is linked yet; the Autopilot board is the source of truth until {} adopts this card.",
-                provider.label()
-            ),
+            Some(provider.clone()),
+            format!("No ticket is linked yet; the Autopilot board is the source of truth until {} adopts this card.", label(provider)),
             false,
         );
     }
@@ -695,7 +686,7 @@ pub fn project_task_delivery(external_source: Option<&str>, integrations: &[Proj
         );
     }
     if let Some(broken) = integrations.iter().find(|candidate| candidate.auth.state == ProjectIntegrationAuthState::NeedsReauth) {
-        return platform(Some(broken.provider), unavailable_reason(broken.provider, Some(broken)), true);
+        return platform(Some(broken.provider.clone()), unavailable_reason(&label(&broken.provider), Some(broken)), true);
     }
     platform(
         None,
@@ -1010,14 +1001,15 @@ mod tests {
     #[test]
     fn delivery_falls_back_to_the_platform_honestly() {
         assert_eq!(
-            project_task_delivery(None, &[]).reason.as_deref(),
+            project_task_delivery(None, &[], &TrackerLabels::new()).reason.as_deref(),
             Some("No issue tracker is configured; the Autopilot board is the source of truth.")
         );
-        let unsupported = project_task_delivery(Some("jira"), &[]);
-        assert_eq!(unsupported.source, DeliverySource::Platform);
+        let trackers: TrackerLabels = [("linear".to_string(), "Linear".to_string())].into_iter().collect();
+        let unsupported = project_task_delivery(Some("jira"), &[], &trackers);
+        assert_eq!(unsupported.source, "platform");
         assert!(unsupported.reason.unwrap().starts_with("\"jira\" is not a supported tracker"));
         assert_eq!(
-            project_task_delivery(Some("linear"), &[]).reason.as_deref(),
+            project_task_delivery(Some("linear"), &[], &trackers).reason.as_deref(),
             Some("No Linear connection is configured for this project; the Autopilot board is the source of truth.")
         );
     }

@@ -26,7 +26,8 @@ import {
   ACCESS_TOKEN_SAFETY_MARGIN_MS,
   billingModeLabel,
   brokerErrorMessage,
-  BROKER_PROVIDER_DEFAULTS,
+  brokerProviderDefaults,
+  type BrokerProviderDefaults,
   DEFAULT_ACCESS_TOKEN_TTL_MS,
   isBillingMode,
   isCredentialCiphertext,
@@ -41,7 +42,7 @@ import {
   sealedBoxPublicKey,
   subscriptionBillingLabel,
   subscriptionHarnessName,
-  SUBSCRIPTION_HARNESSES,
+  subscriptionHarnesses,
   vendorRefreshErrorCode,
   type BillingEvidence,
   type BillingMode,
@@ -192,7 +193,7 @@ export async function getBrokerSettings(
     db.one<Row>(`select * from broker_vault_keys where id = $1`, [BROKER_VAULT_ROW]),
   ]);
   const accounts = rows.map(mapAccount);
-  const harnesses: BrokerHarnessView[] = SUBSCRIPTION_HARNESSES.map((harnessId) => {
+  const harnesses: BrokerHarnessView[] = subscriptionHarnesses().map((harnessId) => {
     const candidates = accounts.filter((account) => account.harnessId === harnessId);
     const account =
       candidates.find((candidate) => candidate.status === "active") ??
@@ -276,10 +277,10 @@ export async function saveBrokerAccount(
   const reused = Boolean(existing);
   const displayName = text(input.displayName, 120) || `${subscriptionHarnessName(harnessId)} account`;
   const planType = text(input.planType, 60) || null;
-  const defaults = BROKER_PROVIDER_DEFAULTS[harnessId];
-  const endpoint = text(input.tokenEndpoint, 500) || defaults.tokenEndpoint;
-  const clientId = text(input.clientId, 200) || defaults.clientId;
-  const scope = text(input.oauthScope, 300) || defaults.scope;
+  const defaults = brokerProviderDefaults(harnessId);
+  const endpoint = text(input.tokenEndpoint, 500) || defaults?.tokenEndpoint || "";
+  const clientId = text(input.clientId, 200) || defaults?.clientId || "";
+  const scope = text(input.oauthScope, 300) || (defaults?.scope ?? null);
   const profileId = text(input.profileId, 120) || null;
   if (profileId) {
     const profile = await db.one<Row>(`select harness_id from harness_profiles where id = $1`, [profileId]);
@@ -662,6 +663,8 @@ export interface RefreshExchangeInput {
   clientId: string;
   scope: string | null;
   refreshToken: string;
+  /** Where the vendor's id token names the account and plan, when the harness says it does. */
+  identity?: BrokerProviderDefaults["identity"];
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }
@@ -702,16 +705,16 @@ function decodeJwtClaims(token: unknown): Record<string, unknown> {
   }
 }
 
-/** Codex carries the ChatGPT account and plan in the id token's auth claim. */
-export function codexIdentityFromIdToken(idToken: unknown): { accountId: string | null; planType: string | null } {
-  const claims = decodeJwtClaims(idToken);
-  const auth = claims["https://api.openai.com/auth"];
-  if (!auth || typeof auth !== "object" || Array.isArray(auth)) return { accountId: null, planType: null };
-  const record = auth as Record<string, unknown>;
-  return {
-    accountId: typeof record.chatgpt_account_id === "string" ? record.chatgpt_account_id : null,
-    planType: typeof record.chatgpt_plan_type === "string" ? record.chatgpt_plan_type : null,
-  };
+/** The account and plan an id token names, read from the claim the harness's definition points at. */
+export function identityFromIdToken(
+  idToken: unknown,
+  identity: BrokerProviderDefaults["identity"],
+): { accountId: string | null; planType: string | null } {
+  const held = identity ? decodeJwtClaims(idToken)[identity.claim] : null;
+  if (!identity || !held || typeof held !== "object" || Array.isArray(held)) return { accountId: null, planType: null };
+  const record = held as Record<string, unknown>;
+  const text = (key: string) => (typeof record[key] === "string" ? (record[key] as string) : null);
+  return { accountId: text(identity.accountId), planType: text(identity.planType) };
 }
 
 /**
@@ -768,14 +771,14 @@ export async function exchangeRefreshToken(input: RefreshExchangeInput): Promise
     throw new VendorRefreshError("refresh_rejected", response.status, "the vendor returned no access token", false);
   }
   const idToken = typeof record.id_token === "string" ? record.id_token : null;
-  const codex = codexIdentityFromIdToken(idToken);
+  const identity = identityFromIdToken(idToken, input.identity);
   const expiresIn = Number(record.expires_in);
   return {
     accessToken,
     refreshToken: typeof record.refresh_token === "string" && record.refresh_token ? record.refresh_token : null,
     expiresInSeconds: Number.isFinite(expiresIn) && expiresIn > 0 ? Math.floor(expiresIn) : null,
-    accountId: codex.accountId,
-    planType: codex.planType,
+    accountId: identity.accountId,
+    planType: identity.planType,
   };
 }
 
@@ -1097,6 +1100,7 @@ async function refreshAndMint(
         clientId: String(latest.client_id),
         scope: typeof latest.oauth_scope === "string" ? latest.oauth_scope : null,
         refreshToken,
+        identity: brokerProviderDefaults(String(latest.harness_id))?.identity,
         ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
         ...(deps.timeoutMs ? { timeoutMs: deps.timeoutMs } : {}),
       });

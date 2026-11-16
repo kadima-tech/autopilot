@@ -61,7 +61,7 @@ Other commands:
 ```sh
 pnpm reset        # wipe .data (database, repos, worktrees) and start fresh
 pnpm typecheck    # tsc across all packages
-pnpm test         # contracts, worker and API tests
+pnpm test         # contracts, worker, API and plugin tests
 pnpm native:test  # native crate tests
 pnpm contracts:test   # Rust contracts, replayed against the TypeScript fixtures
 pnpm native:build # build the native binary

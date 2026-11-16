@@ -1,3 +1,4 @@
+import { offeredCapabilities } from "./runtime-capabilities";
 import {
   HARNESS_DEFINITIONS,
   DESIGN_DEFAULT_COUNT,
@@ -98,18 +99,11 @@ function parseJson(value: unknown): any {
  * scripted adapter is excluded so a missing harness cannot silently degrade a
  * design review into the platform's deterministic test double.
  */
-/** What each adapter can produce for design, as its harness module declares. */
-const DESIGN_ADAPTER_NEEDS: Record<string, DesignHarnessNeed[]> = Object.fromEntries(
-  HARNESS_DEFINITIONS.flatMap((definition) =>
-    definition.adapter && definition.design ? [[definition.adapter, definition.design.needs]] : [],
-  ),
-);
-
-const DESIGN_ADAPTER_MODES: Record<string, DesignOutputMode[]> = Object.fromEntries(
-  HARNESS_DEFINITIONS.flatMap((definition) =>
-    definition.adapter && definition.design ? [[definition.adapter, definition.design.modes]] : [],
-  ),
-);
+/** What an adapter can produce for design, as its harness declares. */
+function designCapability(adapter: string): { needs: DesignHarnessNeed[]; modes: DesignOutputMode[] } {
+  const design = HARNESS_DEFINITIONS.find((definition) => definition.adapter === adapter)?.design;
+  return { needs: design?.needs ?? [], modes: design?.modes ?? [] };
+}
 
 const DESIGN_MODE_NEEDS: Record<DesignOutputMode, DesignHarnessNeed[]> = {
   "annotated-spec": ["text"],
@@ -139,7 +133,7 @@ async function runtimeHarnessState(db: Db): Promise<RuntimeHarnessState> {
   const ready = new Set<string>();
   const reported = new Map<string, { status: "ready" | "missing" | "broken"; detail: string }>();
   for (const row of rows) {
-    const caps = parseJson(row.capabilities) as Record<string, any>;
+    const caps = offeredCapabilities(row.capabilities);
     for (const adapter of Array.isArray(caps.adapters) ? caps.adapters : []) {
       const value = String(adapter ?? "").trim();
       if (!value || value === "scripted") continue;
@@ -175,8 +169,8 @@ export async function loadDesignCapabilities(db: Db, projectId: string): Promise
     const isReady = state.ready.has(adapter);
     const reported = state.reported.get(adapter);
     const allowed = projectAllowsHarness(policy, adapter);
-    const modes = isReady ? (DESIGN_ADAPTER_MODES[adapter] ?? []) : [];
-    const needs = isReady ? (DESIGN_ADAPTER_NEEDS[adapter] ?? []) : [];
+    const modes = isReady ? designCapability(adapter).modes : [];
+    const needs = isReady ? designCapability(adapter).needs : [];
     // Ready means an online runtime lists the adapter, as for every other chat surface.
     const status = isReady ? "ready" : reported?.status === "broken" ? "broken" : "missing";
     let reason: string;

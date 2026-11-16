@@ -3,8 +3,9 @@
 //! One module per TypeScript module, with the same names and the same rules.
 //! Until the API and the worker move to Rust, both implementations exist; the
 //! generated fixtures in `packages/contracts/src/fixtures` (the zod conformance
-//! cases, the harness definitions, the exported constants) and the shared test
-//! vectors keep them identical. A change to one side changes the other in the
+//! cases, the exported constants, the composed prompts and the built-in
+//! harness definitions as test data) and the shared test vectors keep them
+//! identical. A change to one side changes the other in the
 //! same commit.
 
 // `#[contract]` expands to `::autopilot_contracts::...` paths, which must also
@@ -55,5 +56,6 @@ pub mod views;
 pub mod visual_evidence;
 pub mod worker;
 pub mod worker_protocol;
+pub mod workspace;
 
 pub use schema::{parse, parse_opt, parse_or_empty, Contract, ContractError, Issue, IssueCode, PathSegment, Schema};

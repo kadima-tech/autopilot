@@ -12,6 +12,7 @@ interface PromptCase {
   conflictFix?: boolean;
   tools?: { openChangeUrl?: string | null; imageUrl?: string | null; planningUrl?: string | null; memoryUrl?: string | null } | null;
   toolGrants?: LeaseToolGrant[];
+  instructions?: string[];
   task?: { title?: string; objective?: string; design?: DesignHandoffReference };
   workspace?: { worktree: string; branch: string; baseBranch?: string; workstreamBranch?: string };
 }
@@ -45,6 +46,18 @@ const CASES: PromptCase[] = [
     tools: allTools,
     toolGrants: [{ id: "image.add", url: "http://cp/img", version: 2 }, { id: "memory.propose", url: "http://cp/mem" }],
   },
+  {
+    name: "workstream-plugins",
+    surface: "workstream",
+    task,
+    workspace,
+    toolGrants: [
+      { id: "pr.open", url: "http://cp/pr" },
+      { id: "weather.lookup", url: "http://cp/tool/weather", version: 3, usage: "Look up the weather for a city: {\"city\":\"<name>\"}" },
+    ],
+    instructions: ["Follow the house style guide.", "Prefer small commits."],
+  },
+  { name: "planning-plugins", surface: "planning", task: { title: "PM", objective: "Plan" }, toolGrants: [], instructions: ["Ask about budgets."] },
   { name: "planning", surface: "planning", task: { title: "PM", objective: "Plan" }, tools: allTools },
   { name: "planning-no-grants", surface: "planning", task: { title: "PM", objective: "Plan" }, toolGrants: [] },
   { name: "breakout", surface: "breakout", task: { title: "Breakout", objective: "Focus" }, tools: allTools },
@@ -54,12 +67,14 @@ const CASES: PromptCase[] = [
 
 export function renderPrompts(): string {
   const out = CASES.map((run) => {
-    const chat = leaseChat(run.surface, { conflictFix: run.conflictFix, tools: run.tools, toolGrants: run.toolGrants });
+    const chat = leaseChat(run.surface, { conflictFix: run.conflictFix, tools: run.tools, toolGrants: run.toolGrants, instructions: run.instructions });
     // How the worker composes a run's prompt from its lease (composeRunPrompt).
     const granted = (id: string) => chat.toolGrants.find((grant) => grant.id === id)?.url ?? null;
     const prompt = composePrompt(chat.promptParts, {
       task: run.task as { title: string; objective: string; design?: DesignHandoffReference },
       tools: { openChangeUrl: granted("pr.open"), imageUrl: granted("image.add"), memoryUrl: granted("memory.propose") },
+      pluginInstructions: chat.instructions,
+      pluginTools: chat.toolGrants.flatMap((grant) => (grant.usage ? [{ id: grant.id, usage: grant.usage }] : [])),
       workspace: run.workspace ?? ({} as never),
     });
     return { ...run, chat, prompt };

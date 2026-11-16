@@ -22,10 +22,10 @@ client store. Deep links used `?screen=&project=&workstream=`.
 
 | Workbench surface | What it did | Native equivalent | Disposition |
 | --- | --- | --- | --- |
-| Engineering (`view: workspace`) | Sidebar of status groups and attention, workstream detail, composer, approvals, diff, Plan, Terminal, Details | `Engineering` screen (`apps/native/engineering/src/view.rs`), `autopilot-chat` | Covered except the gaps below |
-| Planning (`view: board`) | PM conversation, decisions, history, breakouts, notes, board, plan, all-projects board | `Planning` screen (`apps/native/engineering/src/planning/`) | Covered except the gaps below |
-| Design (`view: design`) | Design ticket list, conversation, history, options, brief, current state, spec, previews, gallery | `Design` screen (`apps/native/engineering/src/design/`) | Covered except the gaps below |
-| Projects (`view: projects`) | Portfolio, project page (eight tabs), new task, import, integrations, agents/tools | `Projects` screen (`apps/native/engineering/src/projects/`) | Covered except the gaps below |
+| Engineering (`view: workspace`) | Sidebar of status groups and attention, workstream detail, composer, approvals, diff, Plan, Terminal, Details | `Engineering` screen (`apps/native/plugins/engineering/src/view.rs`), `autopilot-chat` | Covered except the gaps below |
+| Planning (`view: board`) | PM conversation, decisions, history, breakouts, notes, board, plan, all-projects board | `Planning` screen (`apps/native/plugins/planning/src/`) | Covered except the gaps below |
+| Design (`view: design`) | Design ticket list, conversation, history, options, brief, current state, spec, previews, gallery | `Design` screen (`apps/native/plugins/design/src/`) | Covered except the gaps below |
+| Projects (`view: projects`) | Portfolio, project page (eight tabs), new task, import, integrations, agents/tools | `Projects` screen (`apps/native/plugins/projects/src/`) | Covered except the gaps below |
 | Browser sign-in (`/login`) | API token exchanged for a session cookie | Native app reads `AUTOPILOT_API_TOKEN` and sends a bearer token | Removed as web-only; bearer-token clients remain |
 | Deep link entry | `?screen=…&workstream=…` opened a workbench route | `pnpm native -- --screen … --workstream …`, `--state` file, and the native control channel | Replaced by native launch/state arguments |
 | Browser access from any device | Any browser could open the workbench over HTTP | Native desktop app only | Accepted loss: the ticket makes native the only client |

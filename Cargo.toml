@@ -8,6 +8,16 @@ members = [
     "apps/native/shared",
     "apps/native/ui",
     "apps/native/chat",
+    "apps/native/plugin",
+    "apps/native/kit",
+    "apps/native/plugins/engineering",
+    "apps/native/plugins/planning",
+    "apps/native/plugins/design",
+    "apps/native/plugins/projects",
+    "apps/native/plugins/settings",
+    "apps/native/plugins/workspace",
+    "apps/native/plugins/linear",
+    "apps/native/plugins/github",
     "apps/native/engineering",
 ]
 

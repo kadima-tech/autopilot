@@ -39,6 +39,7 @@ export type StreamMessage =
   | { kind: "note-captures" }
   | { kind: "projects" }
   | { kind: "runtime" }
+  | { kind: "workspace" }
   | { kind: "ready" };
 
 export type ReplayMessage = { kind: "event"; seq: number; event: StoredEvent } | ChatStreamMessage;

@@ -41,6 +41,9 @@ pub struct LeaseChat {
     pub prompt_parts: Vec<PromptPartId>,
     /// Tool verbs the run may call and where each posts; anything else is refused.
     pub tool_grants: Vec<LeaseToolGrant>,
+    /// What plugins add to this agent's instructions, one entry per plugin.
+    #[contract(optional)]
+    pub instructions: Option<Vec<String>>,
     pub workspace: ChatWorkspace,
     #[contract(optional)]
     pub context_file: Option<LeaseContextFile>,
@@ -182,6 +185,8 @@ pub struct LeaseChatOptions<'a> {
     /// Resolved grants from the shared tool library; when given they replace
     /// the surface's static defaults.
     pub tool_grants: Option<Vec<LeaseToolGrant>>,
+    /// What plugins add to the agent's instructions for this role.
+    pub instructions: Option<Vec<String>>,
 }
 
 /// The `chat` block of a lease for one surface. A tool is granted only when
@@ -203,7 +208,7 @@ pub fn lease_chat(surface: ChatSurface, options: &LeaseChatOptions) -> LeaseChat
             .iter()
             .filter_map(|id| {
                 let url = options.tools?.url(*id)?;
-                Some(LeaseToolGrant { id: id.as_str().to_string(), url: url.to_string(), version: None })
+                Some(LeaseToolGrant { id: id.as_str().to_string(), url: url.to_string(), version: None, usage: None })
             })
             .collect(),
     };
@@ -227,6 +232,7 @@ pub fn lease_chat(surface: ChatSurface, options: &LeaseChatOptions) -> LeaseChat
         surface,
         prompt_parts: parts,
         tool_grants,
+        instructions: options.instructions.clone().filter(|instructions| !instructions.is_empty()),
         workspace: lease.workspace,
         context_file: lease.context_file.map(|(file, objective)| LeaseContextFile { file: file.into(), objective: objective.into() }),
         output: lease.output.map(|(file, max_bytes)| ChatOutputSpec { kind: ChatOutputKind::JsonFile, file: file.into(), max_bytes }),
@@ -258,7 +264,7 @@ pub fn purpose_for_surface(surface: ChatSurface) -> Option<LeasePurpose> {
 pub fn chat_for_lease(chat: Option<&LeaseChat>, purpose: Option<LeasePurpose>, conflict_fix: bool, tools: Option<&LeaseToolUrls>) -> LeaseChat {
     match chat {
         Some(chat) => chat.clone(),
-        None => lease_chat(surface_for_purpose(purpose), &LeaseChatOptions { conflict_fix, tools, tool_grants: None }),
+        None => lease_chat(surface_for_purpose(purpose), &LeaseChatOptions { conflict_fix, tools, ..Default::default() }),
     }
 }
 

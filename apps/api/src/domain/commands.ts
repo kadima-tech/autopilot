@@ -41,6 +41,7 @@ import {
   type ReportedRunUsage,
   type RepositoryInput,
 } from "@autopilot/contracts";
+import { PERMISSION_WORKER_EXECUTE, unapprovedPermissions } from "@autopilot/contracts";
 import type { CommandPayload, CommandPayloadInput } from "@autopilot/contracts/command-payload";
 import type { Db } from "../db";
 import { toIso } from "../db";
@@ -106,12 +107,6 @@ import {
   withDeliveryTicket,
 } from "./delivery";
 import {
-  claimGithubTask,
-  githubIssueBranch,
-  parseGithubConfig,
-  type GithubIssueRef,
-} from "./github";
-import {
   decideDesignDirection,
   decideDesignGate,
   pickDesignOption,
@@ -123,9 +118,8 @@ import {
   startDesignTicket,
 } from "./design-review";
 import { clearDesignTicket, designWorkStarted, ensureDesignTicket } from "./design-tickets";
-import { integrationDriver } from "./integration-providers";
+import { trackerDriver, trackerForTask, type TrackerWorkLink } from "./trackers";
 import { syncProjectIntegrations as syncIntegrationsForProject } from "./integration-sync";
-import { claimLinearTask, parseLinearConfig } from "./linear";
 import { getProjectNoteView } from "./project-notes";
 import { transferProjectNote } from "./note-transfer";
 import type { NoteCaptureService } from "./note-capture";
@@ -144,13 +138,22 @@ import {
   saveProjectIntegration as persistProjectIntegration,
 } from "./project-integrations";
 import { imagesFromEvents } from "./run-images";
-import { parseRepoSlug, providerForRemote } from "./providers";
+import { getProvider, parseRepoSlug, providerForRemote } from "./providers";
 import { checkToolAccess, leaseHasPinnedTools } from "./tools";
 import { baseRefFor, type RepoManager } from "./repo-manager";
+import {
+  installPlugin,
+  resetLayout,
+  saveLayout,
+  setPluginEnabled,
+  uninstallPlugin,
+  type WorkspaceResult,
+} from "./workspace";
 import { projectSlug, slugify } from "./slug";
 import type { EventStore } from "./store";
 import { listProjectViews, loadProjectView, parseImportedSession, projectStageFrom } from "./views";
 import type { EnvironmentService } from "./environments";
+import type { PluginRuntime } from "../plugins/runtime";
 
 export interface CommandResult {
   ok: boolean;
@@ -324,6 +327,39 @@ export class CommandService {
   }
 
   private environments: EnvironmentService | null = null;
+
+  private plugins: PluginRuntime | null = null;
+
+  /** The plugin runtime, which fetches a plugin's code and runs its server half. */
+  attachPlugins(runtime: PluginRuntime) {
+    this.plugins = runtime;
+  }
+
+  /**
+   * The installed set changed: start, stop or restart what that affects
+   * before any client re-reads it, so the configuration it sees already says
+   * how each plugin is doing.
+   */
+  private async pluginsChanged(result: WorkspaceResult): Promise<CommandResult> {
+    if (!result.ok) return result;
+    await this.plugins?.reload();
+    return this.workspaceChanged(result);
+  }
+
+  /**
+   * The run a tool token belongs to, as a plugin tool call needs it. Null
+   * when the token is not a live run's.
+   */
+  async runToolCaller(token: string): Promise<{ leaseId: string; projectId: string; role: "engineering"; workstreamId: string } | null> {
+    const access = await this.activeRunForToken(token, "The run has already finished");
+    if (!access.ok) return null;
+    return {
+      leaseId: String(access.lease.id),
+      projectId: String(access.ws.project_id ?? ""),
+      role: "engineering",
+      workstreamId: String(access.ws.id),
+    };
+  }
 
   /** Environment inventory, observations and the guarded production release. */
   attachEnvironments(service: EnvironmentService) {
@@ -718,6 +754,32 @@ export class CommandService {
           return await this.saveSettings(input.payload);
         case "app.update":
           return await this.applyAppUpdate();
+        case "plugin.install": {
+          // With a runtime, the source is fetched first so the stored manifest
+          // is the one the code at that revision carries.
+          const manifest = this.plugins ? await this.plugins.prepare(input.payload) : input.payload.manifest;
+          if (!manifest) return { ok: false, error: "This control plane cannot fetch a plugin from a source" };
+          if (unapprovedPermissions(manifest, input.payload.approve).includes(PERMISSION_WORKER_EXECUTE)) {
+            return {
+              ok: false,
+              error: `"${manifest.name}" runs its own programs on your worker computers. Install it again with that allowed if you trust where it comes from.`,
+            };
+          }
+          return await this.pluginsChanged(await installPlugin(this.db, manifest));
+        }
+        case "plugin.enable":
+          return await this.pluginsChanged(await setPluginEnabled(this.db, input.payload.pluginId, true));
+        case "plugin.disable":
+          return await this.pluginsChanged(await setPluginEnabled(this.db, input.payload.pluginId, false));
+        case "plugin.uninstall": {
+          const result = await uninstallPlugin(this.db, input.payload.pluginId);
+          if (result.ok) await this.plugins?.forget(input.payload.pluginId);
+          return await this.pluginsChanged(result);
+        }
+        case "layout.save":
+          return this.workspaceChanged(await saveLayout(this.db, input.payload.layout, input.payload.revision));
+        case "layout.reset":
+          return this.workspaceChanged(await resetLayout(this.db));
         case "sandbox.install": {
           if (!this.hub) return { ok: false, error: "No runtime is attached to install OpenShell" };
           const installed = await this.hub.installSandbox(input.payload.runtimeId);
@@ -1397,9 +1459,7 @@ export class CommandService {
     let title = String(payload.title ?? "");
     let objective = String(payload.objective ?? "");
     let projectTaskId: string | null = payload.projectTaskId ?? null;
-    // A GitHub-backed task carries its issue identity into the branch and the
-    // workstream row so a PR can be paired back to the issue.
-    let taskIssue: GithubIssueRef | null = null;
+    let linkedTask: Row | null = null;
 
     // A planning task supplies the project and the initial copy. The objective
     // stays a request field because a task is often split into several
@@ -1419,19 +1479,7 @@ export class CommandService {
       }
       title = title.trim() || String(projectTask.title ?? "");
       objective = objective.trim() || String(projectTask.objective ?? "");
-      if (projectTask.external_source === "github") {
-        const metadata = parseJson(projectTask.external_metadata) as Record<string, any>;
-        const repoMeta = metadata.repository && typeof metadata.repository === "object"
-          ? (metadata.repository as Record<string, any>)
-          : {};
-        const match = /^([^/]+)\/([^#]+)#(\d+)$/.exec(String(projectTask.external_identifier ?? ""));
-        const owner = String(repoMeta.owner ?? metadata.owner ?? match?.[1] ?? "").trim();
-        const repo = String(repoMeta.repo ?? metadata.repo ?? match?.[2] ?? "").trim();
-        const number = Number(projectTask.external_number ?? metadata.number ?? match?.[3] ?? 0);
-        if (owner && repo && Number.isFinite(number) && number > 0) {
-          taskIssue = { owner, repo, number };
-        }
-      }
+      linkedTask = projectTask;
     } else {
       projectTaskId = null;
     }
@@ -1489,9 +1537,13 @@ export class CommandService {
     const workstreamId = newId("ws");
     const taskId = newId("task");
     const runId = newId("run");
-    const branch = taskIssue
-      ? githubIssueBranch(title, workstreamId, taskIssue)
-      : `agent/${slugify(title)}-${workstreamId.slice(-5)}`;
+    // A tracker-backed task carries its ticket into the branch and the
+    // workstream row, so a change request can be paired back to the ticket.
+    const taskTracker = trackerDriver(linkedTask?.external_source);
+    const link = linkedTask ? taskTracker?.workLink?.(linkedTask, title, workstreamId) : null;
+    const workLink: (TrackerWorkLink & { provider: string }) | null =
+      taskTracker && link ? { ...link, provider: taskTracker.provider } : null;
+    const branch = workLink?.branch ?? `agent/${slugify(title)}-${workstreamId.slice(-5)}`;
     const baseBranch = repo?.default_branch ?? "main";
     // Apply the selected policy through the same harness resolver automatic
     // routing uses: this re-checks that the routed harness is online, still
@@ -1604,8 +1656,8 @@ export class CommandService {
           objective,
           branch,
           baseBranch,
-          taskIssue ? "github" : null,
-          taskIssue ? `${taskIssue.owner}/${taskIssue.repo}#${taskIssue.number}` : null,
+          workLink?.provider ?? null,
+          workLink?.externalId ?? null,
         ],
       );
       await tx.rows(
@@ -3132,6 +3184,13 @@ export class CommandService {
    * not derivable from any workstream event, so project mutations announce
    * themselves and every open client re-reads the snapshot.
    */
+  /** Tell every open client to re-read the workspace configuration. */
+  private workspaceChanged(result: WorkspaceResult): CommandResult {
+    if (!result.ok) return result;
+    this.store.bus.emit("message", { kind: "workspace" });
+    return { ok: true, result: { workspace: result.workspace } };
+  }
+
   private projectsChanged() {
     this.store.bus.emit("message", { kind: "projects" });
   }
@@ -4159,45 +4218,36 @@ export class CommandService {
       });
     }
 
-    const tracker = task.external_source === "github" ? "github" : "linear";
-    const integration = await this.db.one<Row>(
-      `select * from project_integrations
-        where project_id = $1 and provider = $2 and enabled = true
-        order by created_at asc limit 1`,
-      [projectId, tracker],
-    );
-    if (integration) {
-      const autoStart =
-        tracker === "github"
-          ? parseGithubConfig(integration.config).autoStart
-          : parseLinearConfig(integration.config).autoStart;
-      if (autoStart === false) {
-        return this.refuseProjectTaskStart(task, {
-          actorId,
-          trigger,
-          kind,
-          error: `Automatic start is disabled for this project's ${
-            tracker === "github" ? "GitHub Issues" : "Linear"
-          } integration.`,
-        });
-      }
+    // The tracker the card came from, or the one that governs cards from no
+    // tracker. With neither in effect the card is the board's own.
+    const tracker = trackerForTask(task);
+    const integration = tracker
+      ? await this.db.one<Row>(
+          `select * from project_integrations
+            where project_id = $1 and provider = $2 and enabled = true
+            order by created_at asc limit 1`,
+          [projectId, tracker.provider],
+        )
+      : null;
+    if (tracker && integration && !tracker.autoStart(tracker.parseConfig(integration.config))) {
+      return this.refuseProjectTaskStart(task, {
+        actorId,
+        trigger,
+        kind,
+        error: `Automatic start is disabled for this project's ${tracker.label} integration.`,
+      });
     }
 
     // Claim before starting. For a tracker-backed ticket this is the strict
     // assignment rule: an unclaimed ticket must not silently run as if it were
     // ours. A purely local card has nothing to claim.
-    const claim =
-      tracker === "github"
-        ? await claimGithubTask(this.db, taskId, { notify: () => this.boardChanged() })
-        : await claimLinearTask(this.db, taskId, { notify: () => this.boardChanged() });
-    if (!claim.ok && claim.required) {
+    const claim = tracker ? await tracker.claim(this.db, taskId, { notify: () => this.boardChanged() }) : null;
+    if (tracker && claim && !claim.ok && claim.required) {
       return this.refuseProjectTaskStart(task, {
         actorId,
         trigger,
         kind,
-        error:
-          claim.error ??
-          `${tracker === "github" ? "The GitHub issue" : "The Linear ticket"} could not be claimed.`,
+        error: claim.error ?? `${tracker.ticketNoun} could not be claimed.`,
       });
     }
 
@@ -4406,7 +4456,7 @@ export class CommandService {
 
   private async saveProjectIntegration(payload: CommandPayload<"project.integration.save">): Promise<CommandResult> {
     const provider = String(payload.provider ?? "linear");
-    const driver = integrationDriver(provider);
+    const driver = trackerDriver(provider);
     if (!driver) return { ok: false, error: `Unsupported integration provider: ${provider}` };
     try {
       // Validate now, even if the connection is incomplete: a malformed
@@ -4893,7 +4943,7 @@ export class CommandService {
       if (change) {
         const mergedStatus: ChangeRequestStatus = {
           ...change,
-          state: change.provider === "gitlab" ? "merged" : "closed",
+          state: getProvider(change.provider)?.mergedState ?? "closed",
           merged: true,
           draft: false,
           mergeable: true,
@@ -5013,7 +5063,7 @@ export class CommandService {
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
-    const noun = provider.id === "gitlab" ? "merge request" : "pull request";
+    const noun = provider.changeNoun ?? "pull request";
     if (live.merged) {
       return {
         ok: false,
@@ -5244,7 +5294,7 @@ export class CommandService {
       // the pre-merge "clean" it was reading a moment ago.
       const mergedStatus: ChangeRequestStatus = {
         ...change,
-        state: change.provider === "gitlab" ? "merged" : "closed",
+        state: getProvider(change.provider)?.mergedState ?? "closed",
         merged: true,
         draft: false,
         mergeable: true,

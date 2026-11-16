@@ -1,5 +1,6 @@
 [
   {
+    "catalogOrder": 10,
     "id": "opencode",
     "name": "OpenCode",
     "binaries": [
@@ -72,6 +73,7 @@
     "fallbackRank": 3
   },
   {
+    "catalogOrder": 20,
     "id": "claude",
     "name": "Claude Code",
     "binaries": [
@@ -189,6 +191,7 @@
     "fallbackRank": 1
   },
   {
+    "catalogOrder": 30,
     "id": "codex",
     "name": "Codex CLI",
     "binaries": [
@@ -275,7 +278,12 @@
         "broker": {
           "tokenEndpoint": "https://auth.openai.com/oauth/token",
           "clientId": "app_EMoamEEZ73f0CkXaXp7hrann",
-          "scope": "openid profile email offline_access"
+          "scope": "openid profile email offline_access",
+          "identity": {
+            "claim": "https://api.openai.com/auth",
+            "accountId": "chatgpt_account_id",
+            "planType": "chatgpt_plan_type"
+          }
         }
       },
       {
@@ -306,6 +314,7 @@
     "fallbackRank": 2
   },
   {
+    "catalogOrder": 40,
     "id": "antigravity",
     "name": "Antigravity",
     "binaries": [
@@ -374,6 +383,7 @@
     }
   },
   {
+    "catalogOrder": 50,
     "id": "grok",
     "name": "Grok Build",
     "binaries": [
@@ -487,6 +497,7 @@
     }
   },
   {
+    "catalogOrder": 60,
     "id": "dsh",
     "name": "DeepSeek Harness",
     "binaries": [
@@ -579,6 +590,7 @@
   },
   {
     "id": "gemini",
+    "catalogOrder": 101,
     "name": "Gemini CLI",
     "binaries": [
       "gemini"
@@ -591,6 +603,7 @@
   },
   {
     "id": "cursor-agent",
+    "catalogOrder": 102,
     "name": "Cursor Agent",
     "binaries": [
       "cursor-agent"
@@ -603,6 +616,7 @@
   },
   {
     "id": "crush",
+    "catalogOrder": 103,
     "name": "Crush",
     "binaries": [
       "crush"
@@ -615,6 +629,7 @@
   },
   {
     "id": "amp",
+    "catalogOrder": 104,
     "name": "Amp",
     "binaries": [
       "amp"
@@ -627,6 +642,7 @@
   },
   {
     "id": "aider",
+    "catalogOrder": 105,
     "name": "Aider",
     "binaries": [
       "aider"
@@ -639,6 +655,7 @@
   },
   {
     "id": "goose",
+    "catalogOrder": 106,
     "name": "Goose",
     "binaries": [
       "goose"
@@ -651,6 +668,7 @@
   },
   {
     "id": "qwen",
+    "catalogOrder": 107,
     "name": "Qwen Code",
     "binaries": [
       "qwen"
@@ -663,6 +681,7 @@
   },
   {
     "id": "droid",
+    "catalogOrder": 108,
     "name": "Droid",
     "binaries": [
       "droid"

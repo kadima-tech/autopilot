@@ -6,6 +6,8 @@ use autopilot_contracts::registry::named_schema;
 use serde_json::Value;
 
 const FIXTURE: &str = include_str!("../../../packages/contracts/src/fixtures/conformance.json");
+/// The built-in plugins' harness definitions, registered as the TypeScript test setup does.
+const DEFINITIONS: &str = include_str!("../../../packages/contracts/src/fixtures/harness-definitions.json");
 
 /// Expand the fixture's run-length forms (`$str`, `$list`).
 fn decode(value: &Value) -> Value {
@@ -122,6 +124,9 @@ fn same(left: &Value, right: &Value) -> bool {
 
 #[test]
 fn rust_schemas_answer_like_zod() {
+    autopilot_contracts::harnesses::set_harness_definitions(
+        autopilot_contracts::harnesses::harness_definitions_from_json(DEFINITIONS).expect("the definitions fixture parses"),
+    );
     let fixture: Vec<Value> = serde_json::from_str(FIXTURE).expect("conformance fixture parses");
     let mut missing = Vec::new();
     let mut failures = Vec::new();
@@ -178,6 +183,8 @@ fn rust_schemas_answer_like_zod() {
             };
             let expected = if case["ok"].as_bool().unwrap() {
                 match &at {
+                    // The full input failed, so the fixture kept this case's whole output.
+                    Some(_) if case.get("output").is_some() => Ok(decode(&case["output"])),
                     Some(at) => {
                         let output_at = if case.get("outputUnset").is_some() { None } else { Some(decode(&case["outputAt"])) };
                         Ok(expected_output(&full_output, at, output_at))

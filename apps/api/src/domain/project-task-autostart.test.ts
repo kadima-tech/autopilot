@@ -9,12 +9,15 @@ import { parseCommand } from "@autopilot/contracts";
 import type { Db } from "../db";
 import type { AppUpdater } from "./app-update";
 import { CommandService } from "./commands";
-import type { FetchLike } from "./linear";
+import { startBuiltinPlugins } from "../plugins/testing";
 import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
 import { openMemoryDb } from "../db/testing";
 
 const run = promisify(execFile);
+
+/** The fetch a tracker is handed in place of the network. */
+type FetchLike = (url: string, init?: { body?: string }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
 
 async function git(args: string[], cwd: string) {
   return run("git", args, {
@@ -34,6 +37,7 @@ test("continuing a workstream keeps the planning-task and issue link", async (t)
   const repoPath = path.join(root, "repo");
   const dataDir = path.join(root, "data");
   const db = await openMemoryDb();
+  await startBuiltinPlugins(db);
   t.after(async () => {
     await db.close();
     await rm(root, { recursive: true, force: true });
@@ -93,6 +97,7 @@ test("moving a Linear-backed card to In Progress claims the ticket and starts an
   const repoPath = path.join(root, "repo");
   const dataDir = path.join(root, "data");
   const db = await openMemoryDb();
+  await startBuiltinPlugins(db);
   t.after(async () => {
     await db.close();
     await rm(root, { recursive: true, force: true });
@@ -223,6 +228,7 @@ async function startFixture(
   const repoPath = path.join(root, "repo");
   const dataDir = path.join(root, "data");
   const db = await openMemoryDb();
+  await startBuiltinPlugins(db);
   t.after(async () => {
     await db.close();
     await rm(root, { recursive: true, force: true });
@@ -538,6 +544,7 @@ test("continuing on another harness drops the last run's account; the same harne
   const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-fork-account-"));
   const repoPath = path.join(root, "repo");
   const db = await openMemoryDb();
+  await startBuiltinPlugins(db);
   t.after(async () => {
     await db.close();
     await rm(root, { recursive: true, force: true });

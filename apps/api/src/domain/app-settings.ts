@@ -6,7 +6,7 @@ import {
   type HarnessSettings,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
-import { DEFAULT_HARNESS_FALLBACK_ORDER } from "./chat/specs";
+import { defaultHarnessFallbackOrder } from "./chat/specs";
 
 export const DEFAULT_APP_SETTINGS: AppSettings = { autoUpdate: true };
 
@@ -65,7 +65,7 @@ export async function effectiveConfigurationWithSources(db: Db, stored: unknown)
 
 /** The global order chat surfaces fall back through; an empty saved list means the default. */
 export async function loadHarnessFallbackOrder(db: Db): Promise<string[]> {
-  return (await loadAppSettings(db)).harnessFallbackOrder ?? [...DEFAULT_HARNESS_FALLBACK_ORDER];
+  return (await loadAppSettings(db)).harnessFallbackOrder ?? defaultHarnessFallbackOrder();
 }
 
 export interface SaveSettingsResult {

@@ -5,6 +5,7 @@ import type {
   ProjectIntegrationView,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
+import { trackerDriver } from "./trackers";
 import { toIso } from "../db";
 import { newId } from "./ids";
 
@@ -130,9 +131,7 @@ export function mergeIntegrationConfig(
 }
 
 export function defaultIntegrationName(provider: string): string {
-  if (provider === "linear") return "Linear";
-  if (provider === "github") return "GitHub Issues";
-  return provider.charAt(0).toUpperCase() + provider.slice(1);
+  return trackerDriver(provider)?.label ?? provider.charAt(0).toUpperCase() + provider.slice(1);
 }
 
 /** Load the raw rows for a project, or every project when no id is given. */

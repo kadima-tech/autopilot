@@ -57,6 +57,7 @@ pub enum IssueCode {
     InvalidFormat,
     InvalidValue,
     InvalidUnion,
+    InvalidKey,
     Custom,
 }
 
@@ -69,6 +70,7 @@ impl IssueCode {
             IssueCode::InvalidFormat => "invalid_format",
             IssueCode::InvalidValue => "invalid_value",
             IssueCode::InvalidUnion => "invalid_union",
+            IssueCode::InvalidKey => "invalid_key",
             IssueCode::Custom => "custom",
         }
     }
@@ -198,8 +200,10 @@ pub enum Schema {
     Literal(Value),
     Enum(Vec<String>),
     Array { item: Box<Schema>, min: Option<Bound<usize>>, max: Option<Bound<usize>> },
-    Record(Box<Schema>),
+    Record { key: Option<Box<Schema>>, value: Box<Schema> },
     Object(Vec<Field>),
+    /// `z.looseObject`: unknown keys are kept, after the declared ones.
+    LooseObject(Vec<Field>),
     Optional(Box<Schema>),
     Nullable(Box<Schema>),
     Default(Box<Schema>, Value),
@@ -222,7 +226,8 @@ impl fmt::Debug for Schema {
             Schema::Literal(value) => write!(f, "literal({value})"),
             Schema::Enum(values) => write!(f, "enum({values:?})"),
             Schema::Array { item, .. } => write!(f, "array({item:?})"),
-            Schema::Record(value) => write!(f, "record({value:?})"),
+            Schema::Record { value, .. } => write!(f, "record({value:?})"),
+            Schema::LooseObject(fields) => write!(f, "loose{:?}", Schema::Object(fields.clone())),
             Schema::Object(fields) => {
                 let mut map = f.debug_map();
                 for field in fields {
@@ -283,7 +288,16 @@ impl Schema {
     }
 
     pub fn record(value: Schema) -> Self {
-        Schema::Record(Box::new(value))
+        Schema::Record { key: None, value: Box::new(value) }
+    }
+
+    /// `z.record(keySchema, value)`: every key is validated (and normalised) too.
+    pub fn record_keyed(key: Schema, value: Schema) -> Self {
+        Schema::Record { key: Some(Box::new(key)), value: Box::new(value) }
+    }
+
+    pub fn loose_object(fields: Vec<Field>) -> Self {
+        Schema::LooseObject(fields)
     }
 
     pub fn object(fields: Vec<Field>) -> Self {
@@ -341,7 +355,7 @@ impl Schema {
     /// The fields of an object schema, for `flatten` (zod's `.extend`).
     pub fn object_fields(schema: &Schema) -> Vec<Field> {
         match schema {
-            Schema::Object(fields) => fields.clone(),
+            Schema::Object(fields) | Schema::LooseObject(fields) => fields.clone(),
             Schema::Ref(inner) => Schema::object_fields(inner),
             Schema::Refine(inner, _) => Schema::object_fields(inner),
             _ => panic!("only an object contract can be flattened"),
@@ -543,7 +557,7 @@ impl Schema {
                 }
                 Some(Value::Array(output))
             }
-            Schema::Record(value_schema) => {
+            Schema::Record { key: key_schema, value: value_schema } => {
                 let Some(Value::Object(map)) = input else {
                     invalid_type(issues, path, "record", input);
                     return None;
@@ -551,10 +565,40 @@ impl Schema {
                 let mut output = Map::new();
                 for (key, value) in map {
                     path.push(PathSegment::Key(key.clone()));
+                    let mut key = key.clone();
+                    if let Some(key_schema) = key_schema {
+                        let mut key_issues = Vec::new();
+                        match key_schema.run(Some(&Value::String(key.clone())), &mut Vec::new(), &mut key_issues) {
+                            Some(Value::String(normalized)) if key_issues.is_empty() => key = normalized,
+                            _ => {
+                                issues.push(Issue {
+                                    code: IssueCode::InvalidKey,
+                                    fatal: true,
+                                    path: path.clone(),
+                                    message: "Invalid key in record".to_string(),
+                                });
+                                path.pop();
+                                continue;
+                            }
+                        }
+                    }
                     if let Some(parsed) = value_schema.run(Some(value), path, issues) {
-                        output.insert(key.clone(), parsed);
+                        output.insert(key, parsed);
                     }
                     path.pop();
+                }
+                Some(Value::Object(output))
+            }
+            Schema::LooseObject(fields) => {
+                let Some(Value::Object(map)) = input else {
+                    invalid_type(issues, path, "object", input);
+                    return None;
+                };
+                let mut output = run_fields(fields, map, path, issues);
+                for (key, value) in map {
+                    if !fields.iter().any(|field| field.name == *key) {
+                        output.insert(key.clone(), value.clone());
+                    }
                 }
                 Some(Value::Object(output))
             }

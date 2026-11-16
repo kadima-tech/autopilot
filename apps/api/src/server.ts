@@ -32,10 +32,8 @@ import { createChatEngine } from "./domain/chat/create-engine";
 import { McpService } from "./domain/mcp";
 import { registerMcpRoutes } from "./mcp-routes";
 import { registerToolRoutes } from "./tool-routes";
-import { registerBugReportRoutes } from "./bug-report-routes";
-import { bugReportOptionsFromEnv } from "./domain/bug-report";
-import { github } from "./domain/providers/github";
-import { resolveGithubCredential } from "./domain/github";
+import { registerPluginRoutes } from "./plugins/routes";
+import { PluginRuntime } from "./plugins/runtime";
 import { assertSafeBind, loadAuthConfig, registerAuth } from "./domain/auth";
 import { ensureInstallId } from "./domain/install-id";
 import { GitHttpBackend } from "./domain/git-http";
@@ -88,12 +86,6 @@ async function main() {
 
   stage("open database");
   const db = await openDb();
-  // Pushes, pull requests and mirror clones use the GitHub connection made in
-  // the app when the environment has no GITHUB_TOKEN; it is refreshed before use.
-  github.useAccountCredential(async () => {
-    const config = await resolveGithubCredential(db, null, (input, init) => fetch(input, init), { env: {} });
-    return config.token || null;
-  });
   const store = new EventStore(db);
   const repos = new RepoManager(DATA_DIR);
   const updates = await AppUpdater.create(DATA_DIR);
@@ -205,11 +197,14 @@ async function main() {
   // the same project/ticket, note and delegation paths exposed to the PM.
   registerMcpRoutes(app, db, new McpService(db, store, planning));
   registerToolRoutes(app, db);
-  registerBugReportRoutes(app, {
-    ...bugReportOptionsFromEnv(),
-    fetch: (input, init) => fetch(input, init),
-    resolveToken: () => github.token(),
-  });
+  const plugins = new PluginRuntime(db, { dataDir: DATA_DIR, store, app, onReload: () => hub.pushWorkerPlugins() });
+  hub.setWorkerPlugins(() => plugins.workerPackages());
+  commands.attachPlugins(plugins);
+  registerPluginRoutes(app, { db, runtime: plugins, commands, planning });
+  // Before listening: a lease built without the plugins' tools would not
+  // advertise them, and a client would see every plugin as not running.
+  stage("start plugins");
+  await plugins.reload();
   await app.listen({ port: PORT, host: HOST });
   hub.attach(app.server);
 
@@ -265,6 +260,7 @@ async function main() {
     if (trackerSyncTimer) clearInterval(trackerSyncTimer);
     terminals.closeAll();
     hub.stop();
+    plugins.stop();
     pmReports.stop();
     try {
       await Promise.race([app.close(),new Promise((resolve) => setTimeout(resolve, 3000))]);

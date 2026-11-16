@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { readFileSync } from "node:fs";
@@ -5,6 +6,7 @@ import { readFile } from "node:fs/promises";
 import WebSocket from "ws";
 import { runScripted } from "./adapters/scripted";
 import { harnessAdapters } from "./harness-modules";
+import { loadBuiltinWorkerPlugins, loadInstalledWorkerPlugins } from "./plugins";
 import type { Adapter } from "./adapters/types";
 import { detectConfigCandidates, detectHarnesses, harnessSignature, recordVerifiedBinaries, usableAdapters } from "./harnesses";
 import { attachModelCatalogs } from "./model-catalog";
@@ -26,6 +28,7 @@ import type {
   HarnessInstance,
   HarnessModelCatalog,
   SealedBoxEnvelope,
+  WorkerPluginPackage,
 } from "@autopilot/contracts";
 
 const CONTROL_URL = process.env.CONTROL_URL ?? "ws://127.0.0.1:3001/api/worker";
@@ -50,9 +53,10 @@ const WORKER_DATA_DIR = path.resolve(
 const FORCE_GIT = process.env.AUTOPILOT_WORKER_TRANSPORT?.trim() === "git";
 const gitTransport: GitTransportConfig ={ dataDir: WORKER_DATA_DIR, controlBase: controlBaseFromUrl(CONTROL_URL) };
 
-// Every harness's adapter comes from its module; `scripted` is the platform's
-// own test double, not a harness.
-const adapters: Record<string, Adapter> = { scripted: runScripted, ...harnessAdapters() };
+// Every harness's adapter comes from its plugin's module, filled in `main`
+// once the plugins are loaded; `scripted` is the platform's own test double,
+// not a harness.
+const adapters: Record<string, Adapter> = { scripted: runScripted };
 
 const HARNESS_RESCAN_MS = 45_000;
 
@@ -394,6 +398,9 @@ function connect() {
           log(`vault key update failed: ${vaultError}`);
         });
         break;
+      case "plugins.update":
+        void handlePlugins(Array.isArray(msg.plugins) ? msg.plugins : []);
+        break;
       case "lease":
         void handleLease(msg);
         break;
@@ -476,7 +483,45 @@ setInterval(() => {
   })();
 }, HARNESS_RESCAN_MS);
 
+/** The adapters this worker can run: the platform's own test double and one per harness in effect. */
+function refreshAdapters(): void {
+  for (const id of Object.keys(adapters)) delete adapters[id];
+  Object.assign(adapters, { scripted: runScripted }, harnessAdapters());
+}
+
+let pluginsLoading: Promise<void> = Promise.resolve();
+const pluginsSignature = (plugins: WorkerPluginPackage[]) => createHash("sha256").update(JSON.stringify(plugins)).digest("hex");
+let loadedPlugins = pluginsSignature([]);
+
+/**
+ * The control plane sent the installed plugins this runtime may load; apply
+ * them one update at a time. The same set again is ignored: it arrives after
+ * every hello, and applying it re-registers, which sends another hello.
+ */
+function handlePlugins(plugins: WorkerPluginPackage[]): Promise<void> {
+  const apply = async () => {
+    const signature = pluginsSignature(plugins);
+    if (signature === loadedPlugins) return;
+    loadedPlugins = signature;
+    await loadInstalledWorkerPlugins(WORKER_DATA_DIR, plugins, log);
+    refreshAdapters();
+    await register(true);
+  };
+  pluginsLoading = pluginsLoading.then(apply, apply).catch((err) => {
+    log(`plugin update failed: ${err instanceof Error ? err.message : String(err)}`);
+  });
+  return pluginsLoading;
+}
+
 async function main() {
+  try {
+    await loadBuiltinWorkerPlugins();
+    refreshAdapters();
+  } catch (err) {
+    log(`could not load the harness plugins: ${err instanceof Error ? err.message : String(err)}`);
+    process.exitCode = 1;
+    return;
+  }
   try {
     runtimeIdentity = await loadOrCreateRuntimeIdentity(RUNTIME_ID);
     log(`identity fingerprint ${runtimeIdentity.fingerprint}`);

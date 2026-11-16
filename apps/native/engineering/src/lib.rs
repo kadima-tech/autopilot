@@ -1,0 +1,233 @@
+//! The Autopilot native app (GPUI): a host window around the views its
+//! plugins contribute, laid out as the control plane says, against any
+//! Autopilot API. It is its own app and
+//! shares nothing with the Tauri shell; `pnpm native` starts the local stack
+//! and this binary together.
+//!
+//! A library so a build can add plugins without editing this crate: the
+//! binary here calls [`run`] with none, and the build `scripts/plugins.mjs`
+//! generates for a computer calls it with the installed plugins it approved.
+//!
+//!   autopilot-engineering --api http://127.0.0.1:3001 [--workstream <id>]
+//!
+//! A control plane that requires a token reads it from `AUTOPILOT_API_TOKEN`.
+
+mod bug_report;
+mod capture;
+mod control;
+mod desktop;
+mod host;
+mod palette;
+mod preferences;
+mod shell;
+mod usage;
+
+use autopilot_plugin::Plugin;
+use autopilot_shared::api::API_TOKEN_ENV;
+use autopilot_shared::surface::{ControlEvent, Route, ViewId};
+use desktop::DesktopEvent;
+use futures::StreamExt;
+use gpui::{
+    point, px, size, App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds,
+    WindowOptions,
+};
+use host::{AppWindow, Options};
+use std::path::PathBuf;
+use std::time::Duration;
+gpui::actions!(app, [Quit, CloseWindow, OpenPreferences]);
+
+const USAGE: &str = "usage: autopilot-engineering [--api URL] [--web URL] \
+[--screen VIEW] [--workstream ID] [--tab activity|changes] \
+[--state PATH] [--control] [--open-usage] \
+[--capture PATH [--capture-delay-ms N] [--exit-after-capture]]";
+
+fn parse_args() -> Result<Options, String> {
+    let mut api =
+        std::env::var("AUTOPILOT_API_URL").unwrap_or_else(|_| "http://127.0.0.1:3001".to_owned());
+    let mut workstream = None;
+    let mut control = false;
+    let mut capture: Option<PathBuf> = None;
+    let mut delay = Duration::from_secs(5);
+    let mut exit_after_capture = false;
+    let mut open_usage = false;
+    let mut show_changes = None;
+    let mut state = None;
+    let mut screen = None;
+
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        let mut value = |name: &str| {
+            args.next()
+                .ok_or_else(|| format!("{name} needs a value\n{USAGE}"))
+        };
+        match arg.as_str() {
+            "--api" => api = value("--api")?,
+            "--workstream" => workstream = Some(value("--workstream")?),
+            "--control" => control = true,
+            "--capture" => capture = Some(PathBuf::from(value("--capture")?)),
+            "--capture-delay-ms" => {
+                let ms = value("--capture-delay-ms")?;
+                delay = Duration::from_millis(ms.parse().map_err(|_| format!("bad delay {ms}"))?);
+            }
+            "--exit-after-capture" => exit_after_capture = true,
+            // Development harness: open the usage inspector for a screenshot
+            // without requiring a synthetic click on the status bar.
+            "--open-usage" => open_usage = true,
+            "--tab" => show_changes = Some(value("--tab")? == "changes"),
+            "--state" => state = Some(PathBuf::from(value("--state")?)),
+            // A view id from the layout; one it does not have opens the default.
+            "--screen" => screen = Some(ViewId::new(value("--screen")?)),
+            "-h" | "--help" => return Err(USAGE.to_owned()),
+            other => return Err(format!("unknown argument {other}\n{USAGE}")),
+        }
+    }
+    // Dropped from the environment so a spawned helper (the browser opener)
+    // does not inherit the operator token.
+    let token = std::env::var(API_TOKEN_ENV).ok();
+    std::env::remove_var(API_TOKEN_ENV);
+    Ok(Options {
+        api,
+        token,
+        workstream,
+        control,
+        capture: capture.map(|path| (path, delay, exit_after_capture)),
+        open_usage,
+        show_changes,
+        state: state.or_else(default_state),
+        screen,
+    })
+}
+
+fn default_state() -> Option<PathBuf> {
+    Some(autopilot_shared::local_plugins::support_dir()?.join("state.json"))
+}
+
+/// The few icons the native app draws from SVG.
+struct Assets;
+
+impl gpui::AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        Ok(match path {
+            bug_report::ICON => Some(std::borrow::Cow::Borrowed(include_bytes!(
+                "../assets/icons/bug.svg"
+            ))),
+            _ => None,
+        })
+    }
+
+    fn list(&self, _path: &str) -> gpui::Result<Vec<gpui::SharedString>> {
+        Ok(vec![bug_report::ICON.into()])
+    }
+}
+
+/// Run the app with the built-in plugins and `extra`: the installed plugins
+/// a build for this computer adds. The plain binary passes none.
+pub fn run(extra: Vec<Box<dyn Plugin>>) {
+    let options = match parse_args() {
+        Ok(options) => options,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    };
+    let control = options.control;
+    let open_usage = options.open_usage;
+    Application::new()
+        .with_assets(Assets)
+        .run(move |cx: &mut App| {
+            cx.on_action(|_: &Quit, cx| cx.quit());
+            // Deferred for the same reason as Preferences below: the window
+            // the action came from is mid-update while it is dispatched.
+            cx.on_action(|_: &CloseWindow, cx| {
+                cx.defer(|cx| {
+                    if let Some(window) = cx.active_window() {
+                        let _ = window.update(cx, |_, window, _| window.remove_window());
+                    }
+                });
+            });
+            cx.on_window_closed(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+
+            // The window binds the keys and builds the menus from the layout.
+            let (registry, plugin_bindings) = host::plugins(&extra);
+            let registry = std::rc::Rc::new(registry);
+
+            let bounds = Bounds::centered(None, size(px(1320.), px(860.)), cx);
+            let window = cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("Autopilot".into()),
+                        appears_transparent: true,
+                        traffic_light_position: Some(point(px(14.), px(14.))),
+                    }),
+                    window_min_size: Some(size(px(900.), px(560.))),
+                    app_id: Some("tech.kadima.autopilot.native".to_owned()),
+                    ..Default::default()
+                },
+                |window, cx| {
+                    cx.new(|cx| AppWindow::new(options, registry, plugin_bindings, window, cx))
+                },
+            );
+            let window = match window {
+                Ok(window) => window,
+                Err(error) => {
+                    eprintln!("[native] could not open the engineering window: {error}");
+                    cx.quit();
+                    return;
+                }
+            };
+            cx.activate(true);
+            // From any window, including Preferences itself (which brings it
+            // forward). Deferred: the action is dispatched inside the active
+            // window's own update, and when that is the main window it cannot
+            // be updated again until that one ends.
+            cx.on_action(move |_: &OpenPreferences, cx| {
+                cx.defer(move |cx| {
+                    let _ = window.update(cx, |view, window, cx| view.open_preferences(window, cx));
+                });
+            });
+            if open_usage {
+                let _ = window.update(cx, |view, window, cx| view.open_usage(window, cx));
+            }
+
+            let (events, mut received) = futures::channel::mpsc::unbounded();
+            desktop::init(events);
+            cx.spawn(async move |cx| {
+                while let Some(event) = received.next().await {
+                    let result = cx.update(|cx| match event {
+                        DesktopEvent::Quit => cx.quit(),
+                        DesktopEvent::Show => {
+                            let _ = window.update(cx, |_, window, _| window.activate_window());
+                            cx.activate(true);
+                        }
+                        DesktopEvent::Capture => {
+                            let _ =
+                                window.update(cx, |view, window, cx| view.open_capture(window, cx));
+                        }
+                        DesktopEvent::Reveal(id) => {
+                            let _ = window.update(cx, |view, window, cx| {
+                                view.show_route(Route::workstream(id), window, cx)
+                            });
+                        }
+                    });
+                    if result.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+
+            if control {
+                // The view may have restored another screen from its state file.
+                let screen = window
+                    .read_with(cx, |view, _| view.screen())
+                    .unwrap_or_else(|_| ViewId::engineering());
+                control::send(&ControlEvent::Ready { screen });
+            }
+        });
+}

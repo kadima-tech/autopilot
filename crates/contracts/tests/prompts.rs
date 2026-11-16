@@ -3,7 +3,7 @@
 
 use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::design_review::DesignHandoffReference;
-use autopilot_contracts::prompt_parts::{compose_prompt, PromptContext, PromptTask, PromptTools, PromptWorkspace};
+use autopilot_contracts::prompt_parts::{compose_prompt, PluginToolUsage, PromptContext, PromptTask, PromptTools, PromptWorkspace};
 use autopilot_contracts::tools::LeaseToolGrant;
 use autopilot_contracts::worker_protocol::{lease_chat, LeaseChatOptions, LeaseToolUrls};
 use serde_json::Value;
@@ -22,10 +22,12 @@ fn lease_chats_and_prompts_match_the_typescript() {
         let surface: ChatSurface = serde_json::from_value(case["surface"].clone()).unwrap();
         let tools: Option<LeaseToolUrls> = case.get("tools").filter(|v| !v.is_null()).map(|v| serde_json::from_value(v.clone()).unwrap());
         let grants: Option<Vec<LeaseToolGrant>> = case.get("toolGrants").map(|v| serde_json::from_value(v.clone()).unwrap());
+        let instructions: Option<Vec<String>> = case.get("instructions").map(|v| serde_json::from_value(v.clone()).unwrap());
         let options = LeaseChatOptions {
             conflict_fix: case.get("conflictFix").and_then(Value::as_bool).unwrap_or(false),
             tools: tools.as_ref(),
             tool_grants: grants,
+            instructions,
         };
         let chat = lease_chat(surface, &options);
         assert_eq!(serde_json::to_value(&chat).unwrap(), case["chat"], "{name}: chat");
@@ -40,9 +42,17 @@ fn lease_chats_and_prompts_match_the_typescript() {
             base_branch: text(w, "baseBranch"),
             workstream_branch: text(w, "workstreamBranch"),
         });
+        // As the worker composes a run's prompt: plugin tools are the grants that say how to use them.
+        let plugin_tools: Vec<PluginToolUsage> = chat
+            .tool_grants
+            .iter()
+            .filter_map(|grant| grant.usage.as_deref().map(|usage| PluginToolUsage { id: &grant.id, usage }))
+            .collect();
         let ctx = PromptContext {
             task,
             tools: Some(PromptTools { open_change_url: granted("pr.open"), image_url: granted("image.add"), memory_url: granted("memory.propose") }),
+            plugin_tools: &plugin_tools,
+            plugin_instructions: chat.instructions.as_deref().unwrap_or_default(),
             workspace,
         };
         let prompt = compose_prompt(&chat.prompt_parts, &ctx);

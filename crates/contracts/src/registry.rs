@@ -71,7 +71,6 @@ named! {
     "schema:ChatDecisionWidget" => crate::domain::ChatDecisionWidget,
     "schema:ChatDeliveryMode" => crate::domain::ChatDeliveryMode,
     "schema:NoteCaptureStatus" => crate::domain::NoteCaptureStatus,
-    "schema:ProjectIntegrationProvider" => crate::domain::ProjectIntegrationProvider,
     "schema:ProjectNoteStatus" => crate::domain::ProjectNoteStatus,
     "schema:ProjectStage" => crate::domain::ProjectStage,
     "schema:ProjectTaskKind" => crate::domain::ProjectTaskKind,
@@ -98,6 +97,14 @@ named! {
     "schema:PmReportSchema" => crate::pm_reports::PmReport,
     "schema:PmReportStep" => crate::pm_reports::PmReportStep,
     "schema:SupervisorMessage" => crate::supervisor::SupervisorMessage,
+    "schema:Layout" => crate::workspace::Layout,
+    "schema:LayoutView" => crate::workspace::LayoutView,
+    "schema:PluginClient" => crate::workspace::PluginClient,
+    "schema:PluginContribution" => crate::workspace::PluginContribution,
+    "schema:PluginManifest" => crate::workspace::PluginManifest,
+    "schema:PluginServer" => crate::workspace::PluginServer,
+    "schema:PluginSource" => crate::workspace::PluginSource,
+    "schema:PluginWorker" => crate::workspace::PluginWorker,
 }
 
 /// Schemas that are not a single contract type.
@@ -106,10 +113,12 @@ fn named_schema_value(name: &str) -> Option<&'static Schema> {
     static ID: OnceLock<Schema> = OnceLock::new();
     static CREDENTIAL_KIND: OnceLock<Schema> = OnceLock::new();
     static SECRET_REF: OnceLock<Schema> = OnceLock::new();
+    static PROVIDER: OnceLock<Schema> = OnceLock::new();
     static MEMORY_ASSESS: OnceLock<Schema> = OnceLock::new();
     static MEMORY_SEARCH: OnceLock<Schema> = OnceLock::new();
     match name {
         "schema:ToolSecretRefSchema" => Some(SECRET_REF.get_or_init(crate::tools::tool_secret_ref_schema)),
+        "schema:ProjectIntegrationProvider" => Some(PROVIDER.get_or_init(crate::domain::project_integration_provider_schema)),
         "schema:MemoryAssessSchema" => Some(MEMORY_ASSESS.get_or_init(|| {
             Schema::with_tag("operation", "assess", <crate::memory::MemoryAssess as Contract>::schema())
         })),
@@ -167,6 +176,19 @@ use crate::*;
 
 constants! {
     "ACCESS_TOKEN_SAFETY_MARGIN_MS" => credential_broker::ACCESS_TOKEN_SAFETY_MARGIN_MS,
+    "APPROVED_PERMISSIONS" => workspace::APPROVED_PERMISSIONS,
+    "BROKER_REFRESH_BUDGET_MS" => credential_broker::BROKER_REFRESH_BUDGET_MS,
+    "BUILTIN_PLUGINS" => workspace::builtin_plugins(),
+    "CONTRIBUTION_KINDS" => workspace::CONTRIBUTION_KINDS,
+    "DEFAULT_LAYOUT" => workspace::default_layout(),
+    "INTEGRATIONS_SLOT" => workspace::INTEGRATIONS_SLOT,
+    "MANIFEST_VERSION" => workspace::MANIFEST_VERSION,
+    "PERMISSION_AGENTS_EXTEND" => workspace::PERMISSION_AGENTS_EXTEND,
+    "PERMISSION_WORKER_EXECUTE" => workspace::PERMISSION_WORKER_EXECUTE,
+    "PLUGIN_MANIFEST_FILE" => workspace::PLUGIN_MANIFEST_FILE,
+    "SERVER_PLUGIN_API_VERSION" => workspace::SERVER_PLUGIN_API_VERSION,
+    "VIEW_PLACEMENTS" => workspace::VIEW_PLACEMENTS,
+    "WORKER_PLUGIN_API_VERSION" => workspace::WORKER_PLUGIN_API_VERSION,
     "AEAD_NONCE_BYTES" => harness_credentials::AEAD_NONCE_BYTES,
     "AUTOMATIC_ROUTING" => routing::automatic_routing(),
     "AUTOPILOT_RULES" => prompt_parts::autopilot_rules(),
@@ -175,14 +197,12 @@ constants! {
     "BREAKOUT_RULES" => prompt_parts::breakout_rules(),
     "BREAKOUT_TOOLS" => prompt_parts::breakout_tools(),
     "BROKER_ERROR_CODES" => credential_broker::BrokerErrorCode::WIRE,
-    "BROKER_PROVIDER_DEFAULTS" => credential_broker::broker_provider_defaults(),
     "BROKER_REFRESH_AAD" => credential_broker::BROKER_REFRESH_AAD,
     "BROKER_UNAVAILABLE_MESSAGE" => credential_broker::BROKER_UNAVAILABLE_MESSAGE,
     "BUG_REPORT_MAX_ERRORS" => bug_report::BUG_REPORT_MAX_ERRORS,
     "BUG_REPORT_MAX_SCREENSHOT_BYTES" => bug_report::BUG_REPORT_MAX_SCREENSHOT_BYTES,
     "CHAT_AGENT_STREAM_TYPES" => chat::CHAT_AGENT_STREAM_TYPES,
     "CHAT_DELIVERY_RULES" => prompt_parts::chat_delivery_rules(),
-    "CODEX_REFRESH_BUDGET_MS" => credential_broker::CODEX_REFRESH_BUDGET_MS,
     "COMMON_HARNESS_SETTINGS" => harnesses::common_harness_settings(),
     "CONDITION_MATCH" => routing::CONDITION_MATCH,
     "CONDITION_RISK" => routing::CONDITION_RISK,
@@ -229,8 +249,6 @@ constants! {
         .map(|(kind, limits)| (kind.to_string(), limits.iter().map(|(field, max)| (field.to_string(), *max)).collect::<indexmap::IndexMap<_, _>>()))
         .collect::<indexmap::IndexMap<_, _>>(),
     "FALLBACK" => routing::FALLBACK,
-    "GROK_HELPER_BUDGET_MS" => credential_broker::GROK_HELPER_BUDGET_MS,
-    "HARNESS_CREDENTIAL_SPECS" => harness_credentials::harness_credential_specs(),
     "HARNESS_DEFAULT_MODEL" => harness::HARNESS_DEFAULT_MODEL,
     "HARNESS_SETTING_KEYS" => harness_settings::HARNESS_SETTING_KEYS,
     "IMAGE_TOOL_PROMPT" => prompt_parts::image_tool_prompt(),
@@ -295,7 +313,6 @@ constants! {
     "RUNTIME_PUBLIC_KEY_PREFIX" => runtime_identity::RUNTIME_PUBLIC_KEY_PREFIX,
     "SEALED_BOX_ALGORITHM" => harness_credentials::SEALED_BOX_ALGORITHM,
     "SELECT_JEV" => routing::SELECT_JEV,
-    "SUBSCRIPTION_HARNESSES" => credential_broker::subscription_harnesses(),
     "SUPERVISOR_ID" => supervisor::SUPERVISOR_ID,
     "SUPERVISOR_LIMITS" => supervisor::SUPERVISOR_LIMITS,
     "SUPERVISOR_RULES" => prompt_parts::supervisor_rules(),

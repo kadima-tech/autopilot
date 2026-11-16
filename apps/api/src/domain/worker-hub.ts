@@ -1,3 +1,4 @@
+import { offeredCapabilities } from "./runtime-capabilities";
 import type { SupervisorAgent } from "./supervisor-agent";
 import type { DesignAgentService } from "./design-agent";
 import type { Server } from "node:http";
@@ -16,7 +17,7 @@ import type {
   WorkerToControl,
   WorkspaceTransport,
 } from "@autopilot/contracts";
-import { WORKER_PROTOCOL_VERSION, readLeaseMessage } from "@autopilot/contracts";
+import { WORKER_PROTOCOL_VERSION, readLeaseMessage, type WorkerPluginPackage } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { type AuthConfig, workerAuthorized } from "./auth";
 import { claimRuntimeIdentity } from "./runtime-identity";
@@ -532,6 +533,8 @@ export class WorkerHub {
             },
             ...delivery,
           });
+          // After the hello so an older worker, which ignores the message, is unaffected.
+          if (identity.approved) this.send(ws, { type: "plugins.update", plugins: this.workerPlugins() });
 
           let adopted = 0;
           if (identity.approved) {
@@ -755,6 +758,7 @@ export class WorkerHub {
     const entry = this.sockets.get(runtimeId);
     if (entry) {
       entry.approved = true;
+      if (entry.ws.readyState === WebSocket.OPEN) this.send(entry.ws, { type: "plugins.update", plugins: this.workerPlugins() });
       this.wake();
     }
   }
@@ -785,6 +789,21 @@ export class WorkerHub {
       const row = await this.db.one<Row>(`select fingerprint from runtimes where id = $1`, [entry.runtimeId]);
       const delivery = await this.vaultDeliveryFor(entry.runtimeId, row?.fingerprint ? String(row.fingerprint) : null);
       this.send(entry.ws, { type: "vault.update", ...delivery });
+    }
+  }
+
+  private workerPlugins: () => WorkerPluginPackage[] = () => [];
+
+  /** Where the worker halves of the installed plugins come from. */
+  setWorkerPlugins(provider: () => WorkerPluginPackage[]): void {
+    this.workerPlugins = provider;
+  }
+
+  /** Send every approved runtime the installed plugins it may load. An unapproved runtime gets no plugin code. */
+  pushWorkerPlugins(): void {
+    for (const entry of [...this.sockets.values()]) {
+      if (!entry.approved || entry.ws.readyState !== WebSocket.OPEN) continue;
+      this.send(entry.ws, { type: "plugins.update", plugins: this.workerPlugins() });
     }
   }
 
@@ -866,7 +885,7 @@ export class WorkerHub {
     const slots: Array<{ entry: (typeof open)[number]; adapters: string[]; drained: boolean }> = [];
     for (const entry of open) {
       const runtime = await this.db.one<Row>(`select capabilities from runtimes where id = $1`, [entry.runtimeId]);
-      slots.push({ entry, adapters: (runtime?.capabilities?.adapters as string[]) ?? [], drained: false });
+      slots.push({ entry, adapters: (offeredCapabilities(runtime?.capabilities).adapters as string[]) ?? [], drained: false });
     }
 
     let granted = false;

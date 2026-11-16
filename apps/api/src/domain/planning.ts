@@ -790,6 +790,7 @@ export class PlanningService {
         const resolvedTools = await resolveLeaseToolGrants(this.db, {
           projectId: String(c.project_id),
           role: breakout ? "breakout" : "pm",
+          apiBaseUrl: this.apiUrl,
           endpoints: {
             "planning.context": tools.planningUrl,
             "planning.focus": tools.planningUrl,
@@ -805,7 +806,7 @@ export class PlanningService {
         // mint capability and no key.
         const billed=await billChatTurn(this.db,{turnId:String(t.id),leaseId,adapter:t.adapter,profileId,profileSettings:profile?.settings,projectConfiguration});
         if(!billed.ok){await this.finish(t.id,"failed","",billed.error);continue;}
-        return {type:"lease",purpose:breakout?"breakout":"planning",chat:leaseChat(breakout?"breakout":"planning",{tools,toolGrants:resolvedTools.grants}),runId:t.id,workstreamId:c.id,leaseId,epoch:claimed.epoch,adapter:t.adapter,model:t.model,profile,credential:billed.billing.mode==="subscription"?null:delivered.credential,
+        return {type:"lease",purpose:breakout?"breakout":"planning",chat:leaseChat(breakout?"breakout":"planning",{tools,toolGrants:resolvedTools.grants,instructions:resolvedTools.instructions}),runId:t.id,workstreamId:c.id,leaseId,epoch:claimed.epoch,adapter:t.adapter,model:t.model,profile,credential:billed.billing.mode==="subscription"?null:delivered.credential,
           billing:billed.billing,...(billed.broker?{broker:billed.broker}:{}),resumeSessionId:null,
           tools,
           task:breakout
@@ -890,6 +891,18 @@ export class PlanningService {
     const t=await this.db.one<Row>(`select t.*,c.project_id from chat_turns t join planning_conversations c on c.id=t.conversation_id where t.token=$1 and t.status='running' and t.expires_at>now()`,[token]);
     if(!t) throw new Error("Invalid or expired PM tool token");
     return t;
+  }
+  /** The PM or breakout turn a tool token belongs to, as a plugin tool call needs it. Null when it is not a running turn's. */
+  async turnToolCaller(token: string): Promise<{ leaseId: string; projectId: string; role: "pm" | "breakout"; workstreamId: null } | null> {
+    const turn = await this.authorize(token).catch(() => null);
+    if (!turn) return null;
+    const conversation = await this.conversation(turn.conversation_id);
+    return {
+      leaseId: String(turn.id),
+      projectId: String(turn.project_id),
+      role: conversation.kind === "breakout" ? "breakout" : "pm",
+      workstreamId: null,
+    };
   }
   private async taskInProject(id:string,projectId:string) {
     const task=await this.db.one<Row>(`select * from project_tasks where id=$1 and project_id=$2`,[id,projectId]);

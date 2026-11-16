@@ -101,11 +101,33 @@ pub struct PromptWorkspace<'a> {
     pub workstream_branch: Option<&'a str>,
 }
 
+/// A tool a plugin provides that this run was granted, with what the agent is told about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginToolUsage<'a> {
+    pub id: &'a str,
+    pub usage: &'a str,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PromptContext<'a> {
     pub task: Option<PromptTask<'a>>,
     pub tools: Option<PromptTools<'a>>,
+    /// Tools plugins provide that this run was granted.
+    pub plugin_tools: &'a [PluginToolUsage<'a>],
+    /// What plugins add to this agent's instructions.
+    pub plugin_instructions: &'a [String],
     pub workspace: Option<PromptWorkspace<'a>>,
+}
+
+/// What a run is told about the plugin tools it was granted; nothing when it
+/// has none, so a run without plugins gets the prompt it always got.
+pub fn plugin_tools_prompt(tools: &[PluginToolUsage]) -> String {
+    if tools.is_empty() {
+        return String::new();
+    }
+    let mut lines = vec!["Additional tools for this run. Call one with `autopilot tool <key> '<json input>'`; it prints the result as JSON.".to_string()];
+    lines.extend(tools.iter().map(|tool| format!("- {}: {}", tool.id, tool.usage)));
+    lines.join("\n")
 }
 
 #[view]
@@ -126,6 +148,15 @@ pub fn compose_prompt(parts: &[PromptPartId], ctx: &PromptContext) -> ComposedPr
     let has = |part: PromptPartId| parts.contains(&part);
     let title = ctx.task.as_ref().and_then(|task| task.title);
     let objective = ctx.task.as_ref().and_then(|task| task.objective);
+    // Plugins' instructions come before their tools, so a tool list reads as what they refer to.
+    let plugins = ctx
+        .plugin_instructions
+        .iter()
+        .cloned()
+        .chain(std::iter::once(plugin_tools_prompt(ctx.plugin_tools)))
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
     let tools = ctx.tools.as_ref();
     let has_url = |url: Option<&str>| url.is_some_and(|url| !url.is_empty());
 
@@ -141,6 +172,9 @@ pub fn compose_prompt(parts: &[PromptPartId], ctx: &PromptContext) -> ComposedPr
         let mut pieces: Vec<&str> = Vec::new();
         if let Some(tools) = tools.filter(|part| has(*part)) {
             pieces.push(prompt_part(tools).unwrap_or_default());
+        }
+        if !plugins.is_empty() {
+            pieces.push(&plugins);
         }
         pieces.push(title.unwrap_or_default());
         pieces.push(objective.unwrap_or_default());
@@ -172,6 +206,9 @@ pub fn compose_prompt(parts: &[PromptPartId], ctx: &PromptContext) -> ComposedPr
     if memory {
         task.extend([String::new(), memory_candidate_prompt().to_string()]);
     }
+    if !plugins.is_empty() {
+        task.extend([String::new(), plugins.clone()]);
+    }
 
     let workspace = ctx.workspace.as_ref();
     let mut combined: Vec<String> = vec![
@@ -199,6 +236,9 @@ pub fn compose_prompt(parts: &[PromptPartId], ctx: &PromptContext) -> ComposedPr
     }
     if memory {
         combined.extend([String::new(), memory_candidate_prompt().to_string()]);
+    }
+    if !plugins.is_empty() {
+        combined.extend([String::new(), plugins]);
     }
     ComposedPrompt { system, task: task.join("\n"), combined: combined.join("\n") }
 }

@@ -37,6 +37,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm --filter @autopilot/contracts test
       - run: pnpm --filter @autopilot/runtime-agent test
+      - run: pnpm --filter "./plugins/*" test
 
   # The Rust port of the contracts, held to the TypeScript by the generated
   # fixtures (zod conformance, constants, prompts, harness definitions). The

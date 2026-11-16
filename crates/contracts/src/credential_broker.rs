@@ -4,24 +4,22 @@
 //! refresh token; workers receive short-lived access tokens. This module holds
 //! no token and makes no vendor call.
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 
 use crate::harnesses::{harness_broker_method, harness_definitions, harness_short_name, CredentialStorage, HarnessBrokerProvider};
 use crate::{contract, view};
 
-/// Harnesses with a broker sign-in method (a documented host-supplied-token path).
-pub fn subscription_harnesses() -> Vec<&'static str> {
+/// Harnesses in effect with a broker sign-in method.
+pub fn subscription_harnesses() -> Vec<String> {
     harness_definitions()
         .iter()
         .filter(|definition| definition.credentials().iter().any(|method| method.storage == CredentialStorage::Broker))
-        .map(|definition| definition.id())
+        .map(|definition| definition.id().to_string())
         .collect()
 }
 
 pub fn is_subscription_harness(value: &str) -> bool {
-    subscription_harnesses().contains(&value)
+    subscription_harnesses().iter().any(|id| id == value)
 }
 
 pub fn subscription_harness_name(harness_id: &str) -> String {
@@ -293,9 +291,9 @@ pub fn broker_error_message(code: BrokerErrorCode, detail: Option<&str>) -> Stri
     }
 }
 
-/// Budgets the two adapters must answer within.
-pub const GROK_HELPER_BUDGET_MS: u64 = 4_000;
-pub const CODEX_REFRESH_BUDGET_MS: u64 = 8_000;
+/// How long a worker waits for the broker to mint a token unless the harness
+/// asks for less; a harness waits about ten seconds for a refresh reply.
+pub const BROKER_REFRESH_BUDGET_MS: u64 = 8_000;
 /// A minted access token is used for at most this long if the vendor omits `expires_in`.
 pub const DEFAULT_ACCESS_TOKEN_TTL_MS: u64 = 45 * 60_000;
 /// Refresh a little before the vendor's expiry rather than racing it.
@@ -303,12 +301,11 @@ pub const ACCESS_TOKEN_SAFETY_MARGIN_MS: u64 = 60_000;
 /// The AAD used when a refresh token is encrypted under the install vault key.
 pub const BROKER_REFRESH_AAD: &str = "autopilot.harness-credential.v1";
 
-/// Public client settings for the documented host-token paths, by harness.
-pub fn broker_provider_defaults() -> BTreeMap<&'static str, &'static HarnessBrokerProvider> {
-    subscription_harnesses()
-        .into_iter()
-        .filter_map(|id| Some((id, harness_broker_method(id)?.broker.as_ref()?)))
-        .collect()
+/// The public client a harness's broker refreshes with (the CLI's own).
+pub type BrokerProviderDefaults = HarnessBrokerProvider;
+
+pub fn broker_provider_defaults(harness_id: &str) -> Option<BrokerProviderDefaults> {
+    harness_broker_method(harness_id)?.broker
 }
 
 /// Vendor error codes that are terminal: the account must reconnect.
@@ -347,8 +344,10 @@ mod tests {
 
     #[test]
     fn subscription_harnesses_come_from_broker_methods() {
+        crate::harnesses::register_fixture_definitions();
         assert_eq!(subscription_harnesses(), vec!["codex", "grok"]);
-        assert!(broker_provider_defaults()["codex"].token_endpoint.starts_with("https://auth.openai.com"));
+        assert!(broker_provider_defaults("codex").unwrap().token_endpoint.starts_with("https://auth.openai.com"));
+        assert_eq!(broker_provider_defaults("claude"), None);
     }
 
     #[test]

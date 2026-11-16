@@ -22,6 +22,7 @@ import {
 export * from "./routing";
 export * from "./tool-approval";
 import { VisualEvidence } from "./visual-evidence";
+import { Layout, PluginManifest, PluginSource, type WorkerPluginPackage } from "./workspace";
 import { AttachmentRef, Id, ImageOutput, MAX_ATTACHMENTS, type AttachmentData } from "./attachments";
 export * from "./attachments";
 import {
@@ -310,7 +311,11 @@ export function reorderProjectTaskIds(
  * provider owns its own config schema and sync driver. The project and task
  * model is provider-neutral, so a tracker is added by registering a driver.
  */
-export const ProjectIntegrationProvider = z.enum(["linear", "github"]);
+/** A tracker's id, as the plugin that provides it registers it (`linear`, `github`, …). */
+export const ProjectIntegrationProvider = z
+  .string()
+  .trim()
+  .regex(/^[a-z0-9][a-z0-9._-]{0,39}$/, "A provider is lowercase letters, digits, dots, _ or -");
 export type ProjectIntegrationProvider = z.infer<typeof ProjectIntegrationProvider>;
 
 /** A provider-neutral assignee captured on a planning task. */
@@ -1564,6 +1569,26 @@ export const CommandPayloads = {
     harnessDefaults: z.record(z.string(), z.unknown()).optional(),
   }),
   "app.update": z.object({}),
+  /** Add a plugin to the workspace, or replace the installed version of it. */
+  "plugin.install": z
+    .object({
+      /** The manifest itself, for a plugin with no server code to fetch. */
+      manifest: PluginManifest.optional(),
+      /** Where to fetch the plugin from; its manifest is read from the source. */
+      source: PluginSource.optional(),
+      /** Permissions the person installing it approved by name (`APPROVED_PERMISSIONS`). */
+      approve: z.array(z.string().trim().min(1).max(80)).max(16).optional(),
+    })
+    .refine((value) => Boolean(value.manifest) !== Boolean(value.source), "Give a manifest or a source, not both"),
+  "plugin.enable": z.object({ pluginId: z.string().trim().min(1) }),
+  "plugin.disable": z.object({ pluginId: z.string().trim().min(1) }),
+  "plugin.uninstall": z.object({ pluginId: z.string().trim().min(1) }),
+  "layout.save": z.object({
+    layout: Layout,
+    /** The revision the edit was made against; a stale one is refused. */
+    revision: z.number().int().nonnegative().optional(),
+  }),
+  "layout.reset": z.object({}),
   "sandbox.install": z.object({
     /** Runtime that should install the sandbox. Defaults to the local runtime. */
     runtimeId: Id.optional(),
@@ -2274,14 +2299,8 @@ export interface ProjectTaskDelivery {
   needsReauthorization: boolean;
 }
 
-const DELIVERY_PROVIDER_LABELS: Record<ProjectIntegrationProvider, string> = {
-  linear: "Linear",
-  github: "GitHub Issues",
-};
-
-function deliveryProvider(value: string | null | undefined): ProjectIntegrationProvider | null {
-  return value === "linear" || value === "github" ? value : null;
-}
+/** The trackers in effect, by id, with the name each is shown under ("Linear", "GitHub Issues"). */
+export type TrackerLabels = Readonly<Record<string, string>>;
 
 function trackerUsable(integration: ProjectIntegrationView): boolean {
   const authState =
@@ -2294,11 +2313,7 @@ function trackerUsable(integration: ProjectIntegrationView): boolean {
   );
 }
 
-function unavailableReason(
-  provider: ProjectIntegrationProvider,
-  integration: ProjectIntegrationView | undefined,
-): string {
-  const label = DELIVERY_PROVIDER_LABELS[provider];
+function unavailableReason(label: string, integration: ProjectIntegrationView | undefined): string {
   if (!integration) {
     return `No ${label} connection is configured for this project; the Autopilot board is the source of truth.`;
   }
@@ -2329,8 +2344,10 @@ function unavailableReason(
 export function projectTaskDelivery(
   task: { externalSource: string | null },
   integrations: ProjectIntegrationView[],
+  trackers: TrackerLabels,
 ): ProjectTaskDelivery {
-  const external = deliveryProvider(task.externalSource);
+  const label = (provider: string) => trackers[provider] ?? provider;
+  const external = task.externalSource && task.externalSource in trackers ? task.externalSource : null;
   if (task.externalSource && !external) {
     return {
       source: "platform",
@@ -2347,7 +2364,7 @@ export function projectTaskDelivery(
     if (integration && trackerUsable(integration)) {
       return {
         source: external,
-        label: DELIVERY_PROVIDER_LABELS[external],
+        label: label(external),
         provider: external,
         active: true,
         reason: null,
@@ -2359,7 +2376,7 @@ export function projectTaskDelivery(
       label: "Platform",
       provider: external,
       active: false,
-      reason: unavailableReason(external, integration),
+      reason: unavailableReason(label(external), integration),
       needsReauthorization: integration?.auth?.state === "needs_reauth",
     };
   }
@@ -2371,7 +2388,7 @@ export function projectTaskDelivery(
       label: "Platform",
       provider: usable[0]!.provider,
       active: false,
-      reason: `No ticket is linked yet; the Autopilot board is the source of truth until ${DELIVERY_PROVIDER_LABELS[usable[0]!.provider]} adopts this card.`,
+      reason: `No ticket is linked yet; the Autopilot board is the source of truth until ${label(usable[0]!.provider)} adopts this card.`,
       needsReauthorization: false,
     };
   }
@@ -2913,7 +2930,8 @@ export interface HarnessSpec {
  * Every harness, in catalog order. Each one is declared in its own module
  * under `harnesses/`; this is the same list typed as the install/settings part.
  */
-export const HARNESS_CATALOG: HarnessSpec[] = [...HARNESS_DEFINITIONS];
+/** The harness catalog: the registry itself, as the specs every surface lists. */
+export const HARNESS_CATALOG: HarnessSpec[] = HARNESS_DEFINITIONS;
 
 /**
  * A harness as observed on one machine. `broken` is a real outcome: a binary
@@ -3550,6 +3568,15 @@ export interface VaultDelivery {
 }
 
 export type ControlToWorker =
+  | {
+      /**
+       * The installed plugins whose worker half this runtime may load, whole:
+       * one no longer listed is dropped. Sent to approved connections only,
+       * after the hello and whenever the plugins in effect change.
+       */
+      type: "plugins.update";
+      plugins: WorkerPluginPackage[];
+    }
   | ({
       type: "hello.ok";
       runtimeId: string;
@@ -3715,3 +3742,4 @@ export * from "./runtime-identity";
 export * from "./tools";
 
 export * from "./supervisor";
+export * from "./workspace";

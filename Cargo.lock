@@ -488,7 +488,16 @@ dependencies = [
 name = "autopilot-engineering"
 version = "0.1.0"
 dependencies = [
- "autopilot-chat",
+ "autopilot-kit",
+ "autopilot-plugin",
+ "autopilot-plugin-design",
+ "autopilot-plugin-engineering",
+ "autopilot-plugin-github",
+ "autopilot-plugin-linear",
+ "autopilot-plugin-planning",
+ "autopilot-plugin-projects",
+ "autopilot-plugin-settings",
+ "autopilot-plugin-workspace",
  "autopilot-shared",
  "autopilot-ui",
  "block2",
@@ -499,7 +508,128 @@ dependencies = [
  "objc2-foundation",
  "objc2-user-notifications",
  "serde_json",
+]
+
+[[package]]
+name = "autopilot-kit"
+version = "0.1.0"
+dependencies = [
+ "autopilot-chat",
+ "autopilot-plugin",
+ "autopilot-shared",
+ "autopilot-ui",
+ "gpui",
+ "serde_json",
+]
+
+[[package]]
+name = "autopilot-plugin"
+version = "0.1.0"
+dependencies = [
+ "autopilot-chat",
+ "autopilot-shared",
+ "autopilot-ui",
+ "gpui",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "autopilot-plugin-design"
+version = "0.1.0"
+dependencies = [
+ "autopilot-chat",
+ "autopilot-kit",
+ "autopilot-plugin",
+ "autopilot-shared",
+ "autopilot-ui",
+ "gpui",
+ "serde_json",
+]
+
+[[package]]
+name = "autopilot-plugin-engineering"
+version = "0.1.0"
+dependencies = [
+ "autopilot-chat",
+ "autopilot-kit",
+ "autopilot-plugin",
+ "autopilot-shared",
+ "autopilot-ui",
+ "gpui",
+ "serde_json",
+]
+
+[[package]]
+name = "autopilot-plugin-github"
+version = "0.1.0"
+dependencies = [
+ "autopilot-kit",
+ "autopilot-plugin",
+ "autopilot-shared",
+ "autopilot-ui",
+ "gpui",
+]
+
+[[package]]
+name = "autopilot-plugin-linear"
+version = "0.1.0"
+dependencies = [
+ "autopilot-kit",
+ "autopilot-plugin",
+ "autopilot-shared",
+ "autopilot-ui",
+ "gpui",
+]
+
+[[package]]
+name = "autopilot-plugin-planning"
+version = "0.1.0"
+dependencies = [
+ "autopilot-chat",
+ "autopilot-kit",
+ "autopilot-plugin",
+ "autopilot-shared",
+ "autopilot-ui",
+ "gpui",
+ "serde_json",
+]
+
+[[package]]
+name = "autopilot-plugin-projects"
+version = "0.1.0"
+dependencies = [
+ "autopilot-kit",
+ "autopilot-plugin",
+ "autopilot-shared",
+ "autopilot-ui",
+ "gpui",
+ "serde_json",
+]
+
+[[package]]
+name = "autopilot-plugin-settings"
+version = "0.1.0"
+dependencies = [
+ "autopilot-kit",
+ "autopilot-plugin",
+ "autopilot-shared",
+ "autopilot-ui",
+ "gpui",
+ "serde_json",
  "zeroize",
+]
+
+[[package]]
+name = "autopilot-plugin-workspace"
+version = "0.1.0"
+dependencies = [
+ "autopilot-kit",
+ "autopilot-plugin",
+ "autopilot-shared",
+ "autopilot-ui",
+ "gpui",
+ "serde_json",
 ]
 
 [[package]]

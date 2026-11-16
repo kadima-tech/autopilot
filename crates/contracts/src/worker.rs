@@ -367,10 +367,19 @@ pub struct ErrorMessage {
     pub message: String,
 }
 
+/// The installed plugins whose worker half this runtime may load, whole: one
+/// no longer listed is dropped.
+#[view]
+pub struct PluginsUpdate {
+    pub plugins: Vec<crate::workspace::WorkerPluginPackage>,
+}
+
 /// Everything the control plane sends a runtime.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type")]
 pub enum ControlToWorker {
+    #[serde(rename = "plugins.update")]
+    PluginsUpdate(PluginsUpdate),
     #[serde(rename = "hello.ok")]
     HelloOk(HelloOk),
     #[serde(rename = "vault.update")]

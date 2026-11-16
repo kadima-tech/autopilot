@@ -58,6 +58,16 @@ export interface MergeChangeRequestResult {
 }
 
 export interface RepoProvider {
+  /** Whether a remote on `host` (lowercased) is this forge's. The first registered forge that says yes owns it. */
+  matchesRemote?(host: string): boolean;
+  /** What a change request is called there: "pull request", "merge request". */
+  changeNoun?: string;
+  /** The state a merged change request is recorded with ("merged" where the forge has that state, else "closed"). */
+  mergedState?: "merged" | "closed";
+  /** Environment that lets git reach `remoteUrl` with this forge's credential; empty when it has none. */
+  gitEnv?(remoteUrl: string | null): Promise<NodeJS.ProcessEnv>;
+  /** A token for this forge's API, when one is available. */
+  token?(): Promise<string | null>;
   id: string;
   label: string;
   /** Probe credentials/config. Must never throw: absence is a normal answer. */

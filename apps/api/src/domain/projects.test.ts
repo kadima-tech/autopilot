@@ -7,6 +7,14 @@ import { openMemoryDb } from "../db/testing";
 import { CommandService, projectRepositoryInputs, repositoryNameFromRemote } from "./commands";
 import type { CommandResult } from "./commands";
 import { listProjectViews } from "./views";
+import { startBuiltinPlugins } from "../plugins/testing";
+
+// Which forge owns a remote comes from the forges in effect.
+test.before(async () => {
+  const db = await openMemoryDb();
+  await startBuiltinPlugins(db);
+  await db.close();
+});
 
 function projectRow(overrides: Record<string, unknown> = {}) {
   return {

@@ -25,25 +25,69 @@ type Row = Record<string, any>;
 /**
  * Runtime handlers the library can map a definition onto.
  *
- * Tool management is a control-plane concern; it does not ship executable
- * plugins. A definition whose key is in this registry becomes available to a
- * worker whose lease has the matching endpoint. A definition without a handler
- * is still a first-class library entry (it can be versioned, granted and
- * revoked) so a later runtime or integration can consume it; it is simply not
- * advertised to a harness yet.
+ * A definition whose key has a handler becomes available to a worker whose
+ * lease has an endpoint for it. The control plane's own tools are the fixed
+ * set below; a plugin's tools join while the plugin is in effect. A
+ * definition without a handler is still a first-class library entry (it can
+ * be versioned, granted and revoked); it is simply not advertised.
  */
-export const TOOL_HANDLERS: Record<string, string> = {
-  "pr.open": "pr.open",
-  "image.add": "image.add",
-  "planning.context": "planning.context",
-  "planning.focus": "planning.focus",
-  "planning.action": "planning.action",
-  "planning.plan": "planning.plan",
-  "planning.refine": "planning.refine",
-  "planning.note": "planning.note",
-  "planning.config": "planning.config",
-  "memory.propose": "memory.propose",
-};
+const CORE_TOOL_HANDLERS = new Set([
+  "pr.open",
+  "image.add",
+  "planning.context",
+  "planning.focus",
+  "planning.action",
+  "planning.plan",
+  "planning.refine",
+  "planning.note",
+  "planning.config",
+  "memory.propose",
+]);
+
+/** A plugin's tool as the library and the lease need it. */
+export interface PluginToolEntry {
+  key: string;
+  pluginId: string;
+  name: string;
+  description: string;
+  usage: string;
+  permission: string;
+  parameters: ToolParameter[];
+  roles: ToolRole[];
+}
+
+let pluginTools = new Map<string, PluginToolEntry>();
+
+/** Replace the plugin tools in effect. Called whenever the plugins in effect change. */
+export function setPluginTools(tools: PluginToolEntry[]): void {
+  pluginTools = new Map(tools.map((tool) => [tool.key, tool]));
+}
+
+export function pluginTool(key: string): PluginToolEntry | null {
+  return pluginTools.get(key) ?? null;
+}
+
+/** What one plugin adds to one agent role's instructions. */
+export interface AgentExtensionEntry {
+  pluginId: string;
+  role: ToolRole;
+  instructions: string;
+}
+
+/** An agent's instructions are sent with every turn, so what a plugin adds is bounded. */
+export const AGENT_INSTRUCTIONS_MAX = 4000;
+
+let agentExtensions: AgentExtensionEntry[] = [];
+
+/** Replace the agent extensions in effect. Called whenever the plugins in effect change. */
+export function setAgentExtensions(extensions: AgentExtensionEntry[]): void {
+  agentExtensions = extensions;
+}
+
+/** What the plugins in effect add to a role's instructions, one entry per extension. */
+export function agentInstructions(role: ToolRole): string[] {
+  return agentExtensions.filter((extension) => extension.role === role).map((extension) => extension.instructions);
+}
 
 export type ToolEndpointMap = Partial<Record<string, string | null | undefined>>;
 
@@ -345,7 +389,7 @@ export async function mapToolDefinitionView(
     parameters: asParameters(row.parameters),
     secretRef,
     currentVersion: Number(row.current_version),
-    executable: Boolean(row.handler),
+    executable: runtimeHandlerFor(String(row.key)) !== null,
     createdAt: toIso(row.created_at) ?? new Date(0).toISOString(),
     updatedAt: toIso(row.updated_at) ?? new Date(0).toISOString(),
     versions: versionRows.map(mapVersion),
@@ -396,7 +440,7 @@ export async function createToolDefinition(
         value.permission,
         JSON.stringify(value.parameters),
         value.secretRef ?? null,
-        TOOL_HANDLERS[value.key] ?? null,
+        runtimeHandlerFor(value.key),
       ],
     );
     await tx.rows(
@@ -615,6 +659,8 @@ export interface ResolvedToolGrants {
   grants: LeaseToolGrant[];
   /** Every effective grant, including ones this run has no endpoint for. */
   effective: EffectiveToolGrant[];
+  /** What plugins add to this role's instructions, for the lease to carry. */
+  instructions: string[];
 }
 
 /**
@@ -624,17 +670,89 @@ export interface ResolvedToolGrants {
  */
 export async function resolveLeaseToolGrants(
   db: Db,
-  input: { projectId: string; role: ToolRole; endpoints: ToolEndpointMap },
+  input: {
+    projectId: string;
+    role: ToolRole;
+    endpoints: ToolEndpointMap;
+    /** The control plane's base URL, for the one endpoint every plugin tool is called through. */
+    apiBaseUrl?: string;
+  },
 ): Promise<ResolvedToolGrants> {
   const effective = await effectiveToolGrants(db, input);
   const grants: LeaseToolGrant[] = [];
   for (const grant of effective) {
     if (!grant.handler) continue;
+    // A plugin's tool is advertised only while the plugin is in effect: the
+    // library row outlives a disabled plugin, the live entry does not.
+    const plugin = pluginTools.get(grant.handler);
+    if (plugin && input.apiBaseUrl) {
+      grants.push({
+        id: grant.key,
+        url: `${input.apiBaseUrl}${PLUGIN_TOOL_PATH}/${encodeURIComponent(grant.key)}`,
+        version: grant.version,
+        usage: plugin.usage,
+      });
+      continue;
+    }
     const url = input.endpoints[grant.handler];
     if (!url) continue;
     grants.push({ id: grant.key, url, version: grant.version });
   }
-  return { grants, effective };
+  return { grants, effective, instructions: agentInstructions(input.role) };
+}
+
+/** The route every plugin tool is called through, followed by the tool's key. */
+export const PLUGIN_TOOL_PATH = "/api/agent/tools/call";
+
+/**
+ * Put the plugin tools in effect into the library, so they can be granted,
+ * revoked and versioned like any other tool. A tool is added once with the
+ * role grants its plugin asks for; after that the library row is the
+ * operator's, so a revoked grant stays revoked and an edited description
+ * stays edited.
+ */
+export async function registerPluginTools(db: Db, tools: PluginToolEntry[]): Promise<void> {
+  for (const tool of tools) {
+    const parsed = ToolDefinitionInputSchema.safeParse({
+      key: tool.key,
+      name: tool.name,
+      description: tool.description,
+      permission: tool.permission,
+      parameters: tool.parameters,
+    });
+    if (!parsed.success) {
+      throw new Error(`Tool "${tool.key}": ${parsed.error.issues[0]?.message ?? "invalid definition"}`);
+    }
+    const value = parsed.data;
+    const existing = await loadToolDefinitionByKey(db, tool.key);
+    if (existing) {
+      if (String(existing.handler ?? "") !== tool.key) {
+        await db.rows(`update tool_definitions set handler = $2 where id = $1`, [existing.id, tool.key]);
+      }
+      continue;
+    }
+    const id = definitionIdForKey(tool.key);
+    const author = `plugin:${tool.pluginId}`;
+    await db.tx(async (tx) => {
+      await tx.rows(
+        `insert into tool_definitions (id, key, name, description, permission, parameters, handler, current_version, created_by)
+         values ($1,$2,$3,$4,$5,$6::jsonb,$7,1,$8)`,
+        [id, value.key, value.name, value.description, value.permission, JSON.stringify(value.parameters), tool.key, author],
+      );
+      await tx.rows(
+        `insert into tool_versions (id, tool_id, version, name, description, permission, parameters, created_by)
+         values ($1,$2,1,$3,$4,$5,$6::jsonb,$7)`,
+        [newId("toolv"), id, value.name, value.description, value.permission, JSON.stringify(value.parameters), author],
+      );
+      for (const role of tool.roles) {
+        await tx.rows(
+          `insert into tool_grants (id, tool_id, version, scope_kind, scope_id, granted_by)
+           values ($1,$2,1,'role',$3,$4)`,
+          [newId("toolg"), id, role, author],
+        );
+      }
+    });
+  }
 }
 
 /**
@@ -793,5 +911,5 @@ export async function resolveToolSecret(
 
 /** The runtime id a tool's handler maps to; exposed for lease construction and tests. */
 export function runtimeHandlerFor(key: string): string | null {
-  return TOOL_HANDLERS[key] ?? null;
+  return CORE_TOOL_HANDLERS.has(key) || pluginTools.has(key) ? key : null;
 }

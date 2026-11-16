@@ -1,34 +1,39 @@
-import { github } from "./github";
-import { gitlab } from "./gitlab";
 import { local } from "./local";
 import { remoteHost, type ProviderStatus, type RepoProvider } from "./types";
 
 export * from "./types";
 
 /**
- * Provider registry.
+ * Forge registry.
  *
- * Detection is cached briefly because the UI asks often and each probe is an
- * authenticated round trip. Order matters only for auto-selection: real forges
- * before the local fallback.
+ * A plugin registers each forge; `local` is the platform's own fallback, so
+ * a repository with no remote, or one on a forge nobody provides, still has a
+ * defined integration path. Order matters only for auto-selection: forges in
+ * registration order, the local fallback last.
  */
-const registry = new Map<string, RepoProvider>([
-  [github.id, github],
-  [gitlab.id, gitlab],
-  [local.id, local],
-]);
+let forges: RepoProvider[] = [];
 
 let cache: { at: number; statuses: ProviderStatus[] } | null = null;
 const CACHE_TTL_MS = 15_000;
 
+/** Replace the forges in effect. Called whenever the plugins in effect change. */
+export function setForges(next: RepoProvider[]): void {
+  forges = next.filter((forge) => forge.id !== local.id);
+  cache = null;
+}
+
+function registry(): RepoProvider[] {
+  return [...forges, local];
+}
+
 export function getProvider(id: string): RepoProvider | null {
-  return registry.get(id) ?? null;
+  return registry().find((provider) => provider.id === id) ?? null;
 }
 
 export async function detectProviders(force = false): Promise<ProviderStatus[]> {
   if (!force && cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.statuses;
   const statuses = await Promise.all(
-    Array.from(registry.values()).map((provider) =>
+    registry().map((provider) =>
       provider.detect().catch(
         (err): ProviderStatus => ({
           id: provider.id,
@@ -47,9 +52,8 @@ export async function detectProviders(force = false): Promise<ProviderStatus[]> 
 }
 
 /**
- * Which provider owns this remote. An explicit choice wins; otherwise the host
- * decides, falling back to the local mirror so a repo with no remote still has
- * a defined integration path.
+ * Which provider owns this remote. An explicit choice wins; otherwise the
+ * first forge that recognises the host does, falling back to the local mirror.
  */
 export async function providerForRemote(remoteUrl: string | null, explicit?: string | null): Promise<RepoProvider> {
   if (explicit) {
@@ -58,7 +62,11 @@ export async function providerForRemote(remoteUrl: string | null, explicit?: str
   }
   const host = (remoteHost(remoteUrl) ?? "").toLowerCase();
   if (!host) return local;
-  if (host === "github.com" || host.endsWith(".github.com") || host.includes("github")) return github;
-  if (host.includes("gitlab")) return gitlab;
-  return local;
+  return forges.find((forge) => forge.matchesRemote?.(host)) ?? local;
+}
+
+/** The environment git needs to reach `remoteUrl`: its forge's credential, or nothing. */
+export async function forgeGitEnv(remoteUrl: string | null): Promise<NodeJS.ProcessEnv> {
+  const provider = await providerForRemote(remoteUrl);
+  return (await provider.gitEnv?.(remoteUrl)) ?? {};
 }

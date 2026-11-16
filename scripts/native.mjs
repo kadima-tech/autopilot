@@ -4,6 +4,10 @@
 // notifications are only delivered to a process with a bundle identifier.
 // Nothing here touches the Tauri shell.
 //
+// Installed plugins approved on this computer are built into the app
+// (scripts/plugins.mjs). The app asks for a rebuild by exiting with
+// RELAUNCH_EXIT_CODE, after "Install on this computer" in Settings → Plugins.
+//
 //   pnpm native [-- --screen projects --workstream ws_…]
 //   pnpm native --release
 //   AUTOPILOT_API_URL=https://autopilot.example AUTOPILOT_API_TOKEN=… pnpm native
@@ -14,6 +18,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { PLUGIN_BUILD_BINARY, syncPlugins } from "./plugins.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const manifest = path.join(root, "Cargo.toml");
@@ -93,13 +98,40 @@ async function ensureStack() {
   throw new Error(`the stack did not become healthy within ${STARTUP_TIMEOUT_MS / 1000}s`);
 }
 
-function build() {
-  const cargo = ["build", "--manifest-path", manifest, "-p", "autopilot-engineering"];
+const targetDir = path.join(root, "target");
+/** The app's exit code that asks for a rebuild and a restart. Mirrors `local_plugins::RELAUNCH_EXIT_CODE`. */
+const RELAUNCH_EXIT_CODE = 75;
+
+/** Build the plain app, or the generated crate at `pluginBuild` that adds this computer's plugins. */
+function build(pluginBuild = null) {
+  const cargo = pluginBuild
+    ? ["build", "--manifest-path", pluginBuild]
+    : ["build", "--manifest-path", manifest, "-p", "autopilot-engineering"];
   if (release) cargo.push("--release");
-  const result = spawnSync("cargo", cargo, { cwd: root, stdio: "inherit" });
+  // One target directory for both, so the plugin build reuses everything the app's own build compiled.
+  const result = spawnSync("cargo", cargo, { cwd: root, stdio: "inherit", env: { ...process.env, CARGO_TARGET_DIR: targetDir } });
   if (result.status !== 0) throw new Error("cargo build failed");
-  const binary = path.join(root, "target", release ? "release" : "debug", "autopilot-engineering");
+  const binary = path.join(targetDir, release ? "release" : "debug", pluginBuild ? PLUGIN_BUILD_BINARY : "autopilot-engineering");
   return process.platform === "darwin" ? bundle(binary) : binary;
+}
+
+/** Build the app with the plugins approved on this computer; without them if that cannot be done. */
+async function buildWithPlugins() {
+  let pluginBuild = null;
+  try {
+    const log = (message) => console.log(`[native] ${message}`);
+    pluginBuild = (await syncPlugins({ api, token: process.env.AUTOPILOT_API_TOKEN, log })).manifest;
+  } catch (error) {
+    console.error(`[native] could not check for plugins: ${error instanceof Error ? error.message : error}`);
+  }
+  if (pluginBuild) {
+    try {
+      return build(pluginBuild);
+    } catch {
+      console.error("[native] the build with plugins failed; starting the app without them");
+    }
+  }
+  return build();
 }
 
 const INFO_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
@@ -136,23 +168,40 @@ function bundle(binary) {
   return executable;
 }
 
-try {
-  const binary = build();
-  await ensureStack();
-  const app = spawn(binary, ["--api", api, ...passthrough], {
+let app = null;
+const quit = () => app?.kill("SIGTERM");
+process.on("SIGINT", quit);
+process.on("SIGTERM", quit);
+
+/** Build and run the app; again whenever it exits asking for a rebuild. */
+async function launch() {
+  const binary = await buildWithPlugins();
+  app = spawn(binary, ["--api", api, ...passthrough], {
     cwd: root,
-    env: process.env,
+    env: { ...process.env, AUTOPILOT_NATIVE_LAUNCHER: "1" },
     stdio: "inherit",
   });
-  const quit = () => app.kill("SIGTERM");
-  process.on("SIGINT", quit);
-  process.on("SIGTERM", quit);
   app.on("exit", (code) => {
+    if (code === RELAUNCH_EXIT_CODE) {
+      console.log("[native] rebuilding with this computer's plugins…");
+      launch().catch(fail);
+      return;
+    }
     stopStack();
     process.exit(code ?? 0);
   });
-} catch (error) {
+}
+
+function fail(error) {
   console.error(`[native] ${error instanceof Error ? error.message : error}`);
   stopStack();
   process.exit(1);
+}
+
+try {
+  // The stack first: which plugins to build in is the control plane's answer.
+  await ensureStack();
+  await launch();
+} catch (error) {
+  fail(error);
 }

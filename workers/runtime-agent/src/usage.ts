@@ -12,9 +12,6 @@ import { homeDir, samePath } from "./util/paths";
 
 // Parsers live in their harness's module; re-exported for the existing tests.
 export { emptyUsage } from "./harness-modules/usage-kit";
-export { parseClaudeUsage } from "./harness-modules/claude";
-export { parseCodexUsage } from "./harness-modules/codex";
-export { parseDeepSeekBalance } from "./harness-modules/dsh";
 
 /**
  * Harness accounts and their allowances.

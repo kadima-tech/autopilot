@@ -1,0 +1,29 @@
+import { defineTrustedPlugin } from "../../apps/api/src/plugins/trusted";
+import { bugReportOptionsFromEnv } from "./bug-report";
+import { registerBugReportRoutes } from "./bug-report-routes";
+import { github } from "./forge";
+import { githubIntegrationDriver, resolveGithubCredential } from "./github";
+import { registerGithubRoutes } from "./routes";
+
+export default defineTrustedPlugin({
+  setup(host) {
+    const { db, store } = host.core;
+    // Pushes, pull requests and mirror clones use the GitHub connection made
+    // in the app when the environment has no GITHUB_TOKEN; it is refreshed
+    // before use.
+    github.useAccountCredential(async () => {
+      const config = await resolveGithubCredential(db, null, (input, init) => fetch(input, init), { env: {} });
+      return config.token || null;
+    });
+    host.trackers.register(githubIntegrationDriver);
+    host.forges.register(github);
+    host.core.routes((app) => {
+      registerGithubRoutes(app, db, store);
+      registerBugReportRoutes(app, {
+        ...bugReportOptionsFromEnv(),
+        fetch: (input, init) => fetch(input, init),
+        resolveToken: () => github.token(),
+      });
+    });
+  },
+});

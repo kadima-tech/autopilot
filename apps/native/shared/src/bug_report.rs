@@ -6,7 +6,6 @@
 use crate::api::{ApiClient, ApiResult, Harness, Project, Runtime, Workstream};
 use crate::attachments::base64;
 use crate::present::plural;
-use crate::surface::{Screen, ViewState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -239,41 +238,81 @@ pub struct Issue {
     pub url: String,
 }
 
-/// The screen label the web shows (`VIEW_LABEL`) and its view name.
-pub fn view_name(screen: Screen) -> (&'static str, &'static str) {
-    match screen {
-        Screen::Engineering => ("workspace", "Engineering"),
-        Screen::Design => ("design", "Design"),
-        Screen::Planning => ("board", "Planning"),
-        Screen::Projects => ("projects", "Projects"),
-        Screen::Settings => ("settings", "Settings"),
-    }
+/// What a view has on show when a report is opened. The app has no router,
+/// so each view states its own route.
+#[derive(Debug, Clone, Default)]
+pub struct Shown {
+    /// The view's name in reports (the former web view names for the
+    /// built-in views) and its label.
+    pub name: String,
+    pub label: String,
+    pub route: String,
+    pub workstream: Option<Workstream>,
+    /// The ticket on show, and what is loaded of it.
+    pub task_id: Option<String>,
+    pub task: Option<TaskOnShow>,
+    /// The project the view itself has open, ahead of the window's scope.
+    pub project_id: Option<String>,
 }
 
-/// The app has no router, so the route comes from what the window shows
-/// (`bugReportRoute`).
-pub fn route(state: &ViewState) -> String {
-    match state.screen.unwrap_or(Screen::Engineering) {
-        Screen::Engineering => match &state.workstream_id {
-            Some(id) => format!("engineering/workstream/{id}"),
-            None => "engineering".to_owned(),
-        },
-        Screen::Design => match &state.design_task_id {
-            Some(id) => format!("design/task/{id}"),
-            None => "design".to_owned(),
-        },
-        Screen::Planning => format!(
-            "planning/{}",
-            state.planning_tab.as_deref().unwrap_or("conversation")
-        ),
-        Screen::Settings => "settings".to_owned(),
-        Screen::Projects => match &state.project_detail_id {
-            Some(id) => format!(
-                "projects/{id}/{}",
-                state.project_tab.as_deref().unwrap_or("overview")
-            ),
-            None => "projects".to_owned(),
-        },
+impl Shown {
+    /// A view with nothing more specific on show.
+    pub fn view(id: &str, label: &str) -> Self {
+        Self {
+            name: id.to_owned(),
+            label: label.to_owned(),
+            route: id.to_owned(),
+            ..Default::default()
+        }
+    }
+
+    pub fn engineering(workstream: Option<Workstream>) -> Self {
+        Self {
+            name: "workspace".to_owned(),
+            label: "Engineering".to_owned(),
+            route: match &workstream {
+                Some(ws) => format!("engineering/workstream/{}", ws.id),
+                None => "engineering".to_owned(),
+            },
+            workstream,
+            ..Default::default()
+        }
+    }
+
+    pub fn design(task_id: Option<String>, task: Option<TaskOnShow>) -> Self {
+        Self {
+            name: "design".to_owned(),
+            label: "Design".to_owned(),
+            route: match &task_id {
+                Some(id) => format!("design/task/{id}"),
+                None => "design".to_owned(),
+            },
+            task_id,
+            task,
+            ..Default::default()
+        }
+    }
+
+    pub fn planning(tab: &str) -> Self {
+        Self {
+            name: "board".to_owned(),
+            label: "Planning".to_owned(),
+            route: format!("planning/{tab}"),
+            ..Default::default()
+        }
+    }
+
+    pub fn projects(opened: Option<(&str, &str)>) -> Self {
+        Self {
+            name: "projects".to_owned(),
+            label: "Projects".to_owned(),
+            route: match opened {
+                Some((id, tab)) => format!("projects/{id}/{tab}"),
+                None => "projects".to_owned(),
+            },
+            project_id: opened.map(|(id, _)| id.to_owned()),
+            ..Default::default()
+        }
     }
 }
 
@@ -287,11 +326,10 @@ pub struct TaskOnShow {
 
 /// What the window showed when the report was opened.
 pub struct Snapshot<'a> {
-    pub state: &'a ViewState,
-    pub workstreams: &'a [Workstream],
+    pub shown: Shown,
+    /// The selected project tab; `None` is All Work.
+    pub project_filter: Option<String>,
     pub projects: &'a [Project],
-    /// The design ticket on show.
-    pub task: Option<TaskOnShow>,
     pub runtimes: &'a [Runtime],
     pub harnesses: &'a [Harness],
     pub connection: &'a str,
@@ -304,21 +342,13 @@ pub struct Snapshot<'a> {
 }
 
 pub fn context(snapshot: Snapshot<'_>) -> Context {
-    let state = snapshot.state;
-    let screen = state.screen.unwrap_or(Screen::Engineering);
-    let (name, label) = view_name(screen);
-    let workstream = (screen == Screen::Engineering)
-        .then_some(state.workstream_id.as_deref())
-        .flatten()
-        .and_then(|id| snapshot.workstreams.iter().find(|ws| ws.id == id));
-    let task_id = (screen == Screen::Design)
-        .then(|| state.design_task_id.clone())
-        .flatten();
-    let shown = snapshot
+    let shown = snapshot.shown;
+    let workstream = shown.workstream.as_ref();
+    let loaded = shown
         .task
         .as_ref()
-        .filter(|task| task_id.as_deref() == Some(task.id.as_str()));
-    let task = task_id.map(|id| match shown {
+        .filter(|task| shown.task_id.as_deref() == Some(task.id.as_str()));
+    let task = shown.task_id.clone().map(|id| match loaded {
         Some(task) => TaskRef {
             id,
             title: clip(&task.title, 500),
@@ -330,12 +360,12 @@ pub fn context(snapshot: Snapshot<'_>) -> Context {
             status: None,
         },
     });
-    let project_id = (screen == Screen::Projects)
-        .then(|| state.project_detail_id.clone())
-        .flatten()
+    let project_id = shown
+        .project_id
+        .clone()
         .or_else(|| workstream.map(|ws| ws.project_id.clone()))
-        .or_else(|| shown.map(|task| task.project_id.clone()))
-        .or_else(|| state.project_id.clone())
+        .or_else(|| loaded.map(|task| task.project_id.clone()))
+        .or_else(|| snapshot.project_filter.clone())
         .filter(|id| !id.is_empty());
     let project = project_id.map(|id| {
         let name = snapshot
@@ -350,13 +380,16 @@ pub fn context(snapshot: Snapshot<'_>) -> Context {
     Context {
         reported_at: snapshot.now,
         view: View {
-            name: name.to_owned(),
-            label: label.to_owned(),
-            route: clip(&route(state), 500),
+            name: clip(&shown.name, 80),
+            label: clip(&shown.label, 80),
+            route: clip(&shown.route, 500),
             url: clip(&snapshot.url, 2000),
         },
         selection: Selection {
-            project_filter: state.project_id.clone().unwrap_or_else(|| "all".to_owned()),
+            project_filter: snapshot
+                .project_filter
+                .clone()
+                .unwrap_or_else(|| "all".to_owned()),
             project,
             workstream: workstream.map(|ws| WorkstreamRef {
                 id: ws.id.clone(),
@@ -584,16 +617,11 @@ mod tests {
         }
     }
 
-    fn snapshot<'a>(
-        state: &'a ViewState,
-        workstreams: &'a [Workstream],
-        projects: &'a [Project],
-    ) -> Snapshot<'a> {
+    fn snapshot(shown: Shown, projects: &[Project]) -> Snapshot<'_> {
         Snapshot {
-            state,
-            workstreams,
+            shown,
+            project_filter: None,
             projects,
-            task: None,
             runtimes: &[],
             harnesses: &[],
             connection: "live",
@@ -611,45 +639,43 @@ mod tests {
 
     #[test]
     fn routes_name_the_native_screens() {
-        let mut state = ViewState::default();
-        assert_eq!(route(&state), "engineering");
-        state.workstream_id = Some("ws_1".into());
-        assert_eq!(route(&state), "engineering/workstream/ws_1");
-        state.screen = Some(Screen::Design);
-        assert_eq!(route(&state), "design");
-        state.design_task_id = Some("ptask_1".into());
-        assert_eq!(route(&state), "design/task/ptask_1");
-        state.screen = Some(Screen::Planning);
-        assert_eq!(route(&state), "planning/conversation");
-        state.planning_tab = Some("board".into());
-        assert_eq!(route(&state), "planning/board");
-        state.screen = Some(Screen::Projects);
-        assert_eq!(route(&state), "projects");
-        state.project_detail_id = Some("proj_1".into());
-        assert_eq!(route(&state), "projects/proj_1/overview");
+        let ws = Workstream {
+            id: "ws_1".into(),
+            ..Default::default()
+        };
+        assert_eq!(Shown::engineering(None).route, "engineering");
+        assert_eq!(Shown::engineering(Some(ws)).route, "engineering/workstream/ws_1");
+        assert_eq!(Shown::design(None, None).route, "design");
+        assert_eq!(Shown::design(Some("ptask_1".into()), None).route, "design/task/ptask_1");
+        assert_eq!(Shown::planning("conversation").route, "planning/conversation");
+        assert_eq!(Shown::projects(None).route, "projects");
+        assert_eq!(
+            Shown::projects(Some(("proj_1", "overview"))).route,
+            "projects/proj_1/overview"
+        );
+        assert_eq!(Shown::view("acme.kanban", "Kanban").route, "acme.kanban");
     }
 
     #[test]
     fn context_matches_the_contract_shape() {
-        let state = ViewState {
-            workstream_id: Some("ws_1".into()),
-            ..Default::default()
-        };
-        let workstreams = [Workstream {
+        let workstream = Workstream {
             id: "ws_1".into(),
             project_id: "proj_1".into(),
             title: "Fix login".into(),
             status: "running".into(),
             branch: "autopilot/fix-login".into(),
             ..Default::default()
-        }];
+        };
         let projects = [Project {
             id: "proj_1".into(),
             name: "Notes API".into(),
             ..Default::default()
         }];
-        let value =
-            serde_json::to_value(context(snapshot(&state, &workstreams, &projects))).expect("json");
+        let value = serde_json::to_value(context(snapshot(
+            Shown::engineering(Some(workstream)),
+            &projects,
+        )))
+        .expect("json");
         assert_eq!(value["view"]["name"], "workspace");
         assert_eq!(value["view"]["label"], "Engineering");
         assert_eq!(value["view"]["route"], "engineering/workstream/ws_1");
@@ -672,13 +698,9 @@ mod tests {
 
     #[test]
     fn a_design_ticket_not_loaded_is_named_as_such() {
-        let state = ViewState {
-            screen: Some(Screen::Design),
-            design_task_id: Some("ptask_9".into()),
-            project_id: Some("proj_2".into()),
-            ..Default::default()
-        };
-        let built = context(snapshot(&state, &[], &[]));
+        let mut snapshot = snapshot(Shown::design(Some("ptask_9".into()), None), &[]);
+        snapshot.project_filter = Some("proj_2".into());
+        let built = context(snapshot);
         let task = built.selection.project_task.expect("task");
         assert_eq!(task.title, "(not loaded)");
         assert_eq!(built.selection.project_filter, "proj_2");
@@ -687,9 +709,15 @@ mod tests {
     }
 
     #[test]
+    fn the_project_a_view_has_open_comes_before_the_window_scope() {
+        let mut snapshot = snapshot(Shown::projects(Some(("proj_1", "harnesses"))), &[]);
+        snapshot.project_filter = Some("proj_2".into());
+        assert_eq!(context(snapshot).selection.project.expect("project").id, "proj_1");
+    }
+
+    #[test]
     fn the_request_carries_a_png_data_url_and_trims_the_title() {
-        let state = ViewState::default();
-        let built = context(snapshot(&state, &[], &[]));
+        let built = context(snapshot(Shown::engineering(None), &[]));
         let body = request_body("  Broken  ", "desc", &built, Some(&[1, 2, 3]));
         assert_eq!(body["title"], "Broken");
         assert_eq!(body["screenshot"], "data:image/png;base64,AQID");

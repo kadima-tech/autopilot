@@ -62,50 +62,52 @@ pub struct HarnessCredentialSpec {
     pub max_length: u32,
 }
 
-/// The vault credentials each harness declares, one per harness, in catalog order.
-pub fn harness_credential_specs() -> &'static [HarnessCredentialSpec] {
-    static SPECS: std::sync::OnceLock<Vec<HarnessCredentialSpec>> = std::sync::OnceLock::new();
-    SPECS.get_or_init(|| {
-        harness_definitions()
-            .iter()
-            .filter_map(|definition| {
-                let method = definition
-                    .credentials()
-                    .iter()
-                    .find(|method| method.storage == CredentialStorage::Vault && method.kind.is_some() && method.env_var.is_some())?;
-                Some(HarnessCredentialSpec {
-                    harness_id: definition.id().to_string(),
-                    kind: method.kind.clone()?,
-                    label: method.field_label.clone().unwrap_or_else(|| method.label.clone()),
-                    env_var: method.env_var.clone()?,
-                    placeholder: method.placeholder.clone().unwrap_or_default(),
-                    help: method.help.clone().unwrap_or_else(|| method.description.clone()),
-                    max_length: method.max_length.unwrap_or(4096),
-                })
+/// The vault credentials each harness in effect declares, one per harness, in catalog order.
+pub fn harness_credential_specs() -> Vec<HarnessCredentialSpec> {
+    harness_definitions()
+        .iter()
+        .filter_map(|definition| {
+            let method = definition
+                .credentials()
+                .iter()
+                .find(|method| method.storage == CredentialStorage::Vault && method.kind.is_some() && method.env_var.is_some())?;
+            Some(HarnessCredentialSpec {
+                harness_id: definition.id().to_string(),
+                kind: method.kind.clone()?,
+                label: method.field_label.clone().unwrap_or_else(|| method.label.clone()),
+                env_var: method.env_var.clone()?,
+                placeholder: method.placeholder.clone().unwrap_or_default(),
+                help: method.help.clone().unwrap_or_else(|| method.description.clone()),
+                max_length: method.max_length.unwrap_or(4096),
             })
-            .collect()
-    })
+        })
+        .collect()
 }
 
-pub fn credential_spec_for_harness(harness_id: &str) -> Option<&'static HarnessCredentialSpec> {
-    harness_credential_specs().iter().find(|spec| spec.harness_id == harness_id)
+pub fn credential_spec_for_harness(harness_id: &str) -> Option<HarnessCredentialSpec> {
+    harness_credential_specs().into_iter().find(|spec| spec.harness_id == harness_id)
 }
 
-pub fn credential_spec_for_kind(kind: &str) -> Option<&'static HarnessCredentialSpec> {
-    harness_credential_specs().iter().find(|spec| spec.kind == kind)
+pub fn credential_spec_for_kind(kind: &str) -> Option<HarnessCredentialSpec> {
+    harness_credential_specs().into_iter().find(|spec| spec.kind == kind)
 }
 
 pub fn is_harness_credential_kind(value: &str) -> bool {
     credential_spec_for_kind(value).is_some()
 }
 
-/// The kinds `HarnessCredentialKindSchema` accepts.
-pub const HARNESS_CREDENTIAL_KINDS: &[&str] =
-    &["claude_code_oauth_token", "openai_api_key", "opencode_api_key", "xai_api_key", "deepseek_api_key"];
+fn credential_kind_in_effect(value: &Value) -> Vec<crate::schema::Issue> {
+    if value.as_str().is_some_and(is_harness_credential_kind) {
+        Vec::new()
+    } else {
+        vec![crate::schema::Issue::custom(Vec::new(), "No harness in effect stores a credential of this kind")]
+    }
+}
 
-/// `HarnessCredentialKindSchema`.
+/// `HarnessCredentialKindSchema`: a credential kind some harness in effect
+/// declares, checked when a value is parsed.
 pub fn harness_credential_kind_schema() -> Schema {
-    Schema::enumeration(HARNESS_CREDENTIAL_KINDS)
+    Schema::refine(Schema::string(), credential_kind_in_effect)
 }
 
 /* ------------------------------------------------------------------ */
@@ -118,7 +120,7 @@ pub const REFRESH_TOKEN_REFUSAL: &str = "Claude keychain logins and Codex auth.j
 
 /// A file that is a refresh-token login rather than headless configuration:
 /// the id of the (first) harness that declares it in `configLayout.loginFiles`.
-pub fn refresh_token_login_file(file_path: &str) -> Option<&'static str> {
+pub fn refresh_token_login_file(file_path: &str) -> Option<String> {
     let base = file_path.trim().rsplit(['/', '\\']).next().unwrap_or_default().to_lowercase();
     if base.is_empty() {
         return None;
@@ -132,7 +134,7 @@ pub fn refresh_token_login_file(file_path: &str) -> Option<&'static str> {
                 .and_then(|layout| layout.login_files.as_ref())
                 .is_some_and(|files| files.contains(&base))
         })
-        .map(|definition| definition.id())
+        .map(|definition| definition.id().to_string())
 }
 
 fn login_field_pattern() -> &'static regex::Regex {
@@ -872,11 +874,12 @@ mod tests {
 
     #[test]
     fn specs_and_login_files_come_from_the_definitions() {
+        crate::harnesses::register_fixture_definitions();
         let claude = credential_spec_for_harness("claude").unwrap();
         assert_eq!(claude.env_var, "CLAUDE_CODE_OAUTH_TOKEN");
         assert_eq!(claude.label, "Claude Code OAuth token");
         assert!(is_harness_credential_kind("openai_api_key"));
-        assert_eq!(refresh_token_login_file("/home/me/.codex/AUTH.json"), Some("codex"));
+        assert_eq!(refresh_token_login_file("/home/me/.codex/AUTH.json").as_deref(), Some("codex"));
         assert_eq!(refresh_token_login_file("settings.json"), None);
     }
 
