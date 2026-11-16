@@ -2,6 +2,13 @@
 
 ## Maintenance Log
 
+### 2026-11-16 — Removed the Electron and Tauri shells; added the Rust contracts crate
+
+- **Removed:** `apps/desktop` (Electron) and `apps/tauri`, with their scripts (`app:*`, `tauri:*`, `scripts/bundle-app.mjs`), the CI step, the Dockerfile copy, the ignore entries and their lockfile entries (548 lines). The bug-report `shell` enum still accepts `tauri`/`electron`, so reports already stored keep validating.
+- **Restructured:** a root Cargo workspace (`Cargo.toml`, `Cargo.lock`, `target/`) holds `crates/contracts`, its derive crate and the native crates. `pnpm native:*` and `scripts/native.mjs` build from the root.
+- **Added:** `crates/contracts`, the Rust port of `packages/contracts`. It is kept identical by generated fixtures (`pnpm --filter @autopilot/contracts fixtures`) and a `contracts-rust` CI job. Native `shared` now uses it for runtime identity, harness credentials, the machine id, change-request readiness, the harness policy and model normalisation.
+- **Watch:** every contract change regenerates the fixtures and ports the change to Rust in the same commit; a stale fixture fails the TypeScript tests.
+
 ### 2026-11-15 — Made the image workflow faster and cheaper
 
 - **Measured** (runs 43750964505, 43751260828, 43754249792):

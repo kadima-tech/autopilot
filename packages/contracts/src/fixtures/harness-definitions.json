@@ -1,0 +1,676 @@
+[
+  {
+    "id": "opencode",
+    "name": "OpenCode",
+    "binaries": [
+      "opencode"
+    ],
+    "adapter": "opencode",
+    "homepage": "https://opencode.ai",
+    "npmPackage": "opencode-ai",
+    "versionArgs": [
+      "--version"
+    ],
+    "settings": [
+      {
+        "key": "agent",
+        "label": "Agent",
+        "type": "text",
+        "placeholder": "build",
+        "help": "OpenCode agent to run as (--agent)."
+      }
+    ],
+    "configLayout": {
+      "dirs": [
+        ".config/opencode"
+      ],
+      "configDirEnv": "XDG_CONFIG_HOME",
+      "subdir": "opencode",
+      "profileFiles": {
+        "files": [
+          "opencode.json",
+          "opencode.jsonc",
+          "AGENTS.md"
+        ],
+        "dirs": [
+          "agent",
+          "command",
+          "skills"
+        ]
+      }
+    },
+    "aliases": [
+      "open-code",
+      "opencode-cli"
+    ],
+    "credentials": [
+      {
+        "id": "opencode-api-key",
+        "label": "OpenCode provider key",
+        "description": "The provider key OpenCode uses; billed as API credits.",
+        "billing": "credits",
+        "storage": "vault",
+        "kind": "opencode_api_key",
+        "envVar": "OPENCODE_API_KEY",
+        "fieldLabel": "OpenCode provider API key",
+        "placeholder": "Provider key",
+        "help": "The provider key OpenCode should use for this profile.",
+        "maxLength": 4096
+      }
+    ],
+    "design": {
+      "modes": [
+        "annotated-spec",
+        "html-prototype"
+      ],
+      "needs": [
+        "text",
+        "files",
+        "html"
+      ]
+    },
+    "fallbackRank": 3
+  },
+  {
+    "id": "claude",
+    "name": "Claude Code",
+    "binaries": [
+      "claude"
+    ],
+    "adapter": "claude",
+    "homepage": "https://claude.com/claude-code",
+    "npmPackage": "@anthropic-ai/claude-code",
+    "versionArgs": [
+      "--version"
+    ],
+    "settings": [
+      {
+        "key": "permissionMode",
+        "label": "Permission mode",
+        "type": "select",
+        "options": [
+          "acceptEdits",
+          "bypassPermissions",
+          "dontAsk",
+          "plan"
+        ],
+        "default": "acceptEdits",
+        "help": "Claude's tool policy. Approval is decided by Autopilot before the run; interactive presets that would stop for a prompt are not offered."
+      },
+      {
+        "key": "allowedTools",
+        "label": "Allowed tools",
+        "type": "text",
+        "placeholder": "Edit,Write,Bash(npm test)",
+        "help": "Comma-separated allow rules (--allowedTools)."
+      },
+      {
+        "key": "disallowedTools",
+        "label": "Disallowed tools",
+        "type": "text",
+        "placeholder": "Bash(rm:*)",
+        "help": "Comma-separated deny rules (--disallowedTools)."
+      }
+    ],
+    "shortName": "Claude",
+    "configLayout": {
+      "dirs": [
+        ".claude"
+      ],
+      "files": [
+        ".claude.json"
+      ],
+      "configDirEnv": "CLAUDE_CONFIG_DIR",
+      "subdir": null,
+      "profileFiles": {
+        "files": [
+          "settings.json",
+          "settings.local.json",
+          "CLAUDE.md",
+          "AGENTS.md",
+          "keybindings.json"
+        ],
+        "dirs": [
+          "agents",
+          "commands",
+          "skills",
+          "rules",
+          "output-styles"
+        ]
+      },
+      "loginFiles": [
+        ".credentials.json",
+        "credentials.json"
+      ]
+    },
+    "aliases": [
+      "claude-code",
+      "claudecode"
+    ],
+    "localLogin": {
+      "command": "claude /login",
+      "homeEnv": "CLAUDE_CONFIG_DIR"
+    },
+    "credentials": [
+      {
+        "id": "claude-subscription",
+        "label": "Claude subscription",
+        "description": "A long-lived token from `claude setup-token`, drawn from your Claude plan.",
+        "billing": "subscription",
+        "storage": "vault",
+        "kind": "claude_code_oauth_token",
+        "envVar": "CLAUDE_CODE_OAUTH_TOKEN",
+        "fieldLabel": "Claude Code OAuth token",
+        "placeholder": "sk-ant-oat01-…",
+        "help": "Create a long-lived headless token with `claude setup-token`. The macOS keychain login is a refresh token and is refused.",
+        "maxLength": 4096,
+        "signIn": {
+          "command": [
+            "claude",
+            "setup-token"
+          ],
+          "homeEnv": "CLAUDE_CONFIG_DIR",
+          "outputPattern": "sk-ant-oat01-[A-Za-z0-9_-]+",
+          "terminal": true
+        }
+      }
+    ],
+    "design": {
+      "modes": [
+        "annotated-spec",
+        "html-prototype"
+      ],
+      "needs": [
+        "text",
+        "files",
+        "html"
+      ]
+    },
+    "fallbackRank": 1
+  },
+  {
+    "id": "codex",
+    "name": "Codex CLI",
+    "binaries": [
+      "codex"
+    ],
+    "adapter": "codex",
+    "homepage": "https://github.com/openai/codex",
+    "npmPackage": "@openai/codex",
+    "versionArgs": [
+      "--version"
+    ],
+    "settings": [
+      {
+        "key": "sandbox",
+        "label": "Sandbox",
+        "type": "select",
+        "options": [
+          "workspace-write",
+          "read-only",
+          "danger-full-access"
+        ],
+        "default": "workspace-write",
+        "help": "Codex's sandbox policy (--sandbox). The worktree is the writable root. Approval is handled by Autopilot before the run, so Codex always runs with approval_policy=never."
+      }
+    ],
+    "shortName": "Codex",
+    "configLayout": {
+      "dirs": [
+        ".codex"
+      ],
+      "configDirEnv": "CODEX_HOME",
+      "subdir": null,
+      "profileFiles": {
+        "files": [
+          "config.toml",
+          "AGENTS.md"
+        ],
+        "dirs": [
+          "prompts"
+        ]
+      },
+      "loginFiles": [
+        "auth.json"
+      ]
+    },
+    "aliases": [
+      "codex-cli",
+      "codexcli"
+    ],
+    "localLogin": {
+      "command": "codex login",
+      "homeEnv": "CODEX_HOME"
+    },
+    "credentials": [
+      {
+        "id": "chatgpt-subscription",
+        "label": "ChatGPT sign-in",
+        "description": "Your ChatGPT plan, refreshed by the credential broker.",
+        "billing": "subscription",
+        "storage": "broker",
+        "signIn": {
+          "command": [
+            "codex",
+            "login"
+          ],
+          "homeEnv": "CODEX_HOME",
+          "loginFile": "auth.json",
+          "fields": {
+            "secret": [
+              "tokens.refresh_token"
+            ],
+            "accountId": [
+              "tokens.account_id",
+              "jwt:tokens.id_token#\"https://api.openai.com/auth\".chatgpt_account_id"
+            ],
+            "email": [
+              "jwt:tokens.id_token#email"
+            ],
+            "plan": [
+              "jwt:tokens.id_token#\"https://api.openai.com/auth\".chatgpt_plan_type"
+            ]
+          }
+        },
+        "broker": {
+          "tokenEndpoint": "https://auth.openai.com/oauth/token",
+          "clientId": "app_EMoamEEZ73f0CkXaXp7hrann",
+          "scope": "openid profile email offline_access"
+        }
+      },
+      {
+        "id": "openai-api-key",
+        "label": "OpenAI API key",
+        "description": "A platform API key; billed as API credits.",
+        "billing": "credits",
+        "storage": "vault",
+        "kind": "openai_api_key",
+        "envVar": "OPENAI_API_KEY",
+        "fieldLabel": "OpenAI API key",
+        "placeholder": "sk-…",
+        "help": "Use a platform API key. A Codex `auth.json` login is a refresh token and is refused.",
+        "maxLength": 4096
+      }
+    ],
+    "design": {
+      "modes": [
+        "annotated-spec",
+        "html-prototype"
+      ],
+      "needs": [
+        "text",
+        "files",
+        "html"
+      ]
+    },
+    "fallbackRank": 2
+  },
+  {
+    "id": "antigravity",
+    "name": "Antigravity",
+    "binaries": [
+      "agy",
+      "antigravity"
+    ],
+    "adapter": "antigravity",
+    "homepage": "https://antigravity.google",
+    "versionArgs": [
+      "--version"
+    ],
+    "settings": [
+      {
+        "key": "mode",
+        "label": "Execution mode",
+        "type": "select",
+        "options": [
+          "accept-edits",
+          "plan"
+        ],
+        "default": "accept-edits",
+        "help": "Antigravity's session mode (--mode)."
+      },
+      {
+        "key": "effort",
+        "label": "Reasoning effort",
+        "type": "select",
+        "options": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "default": "medium",
+        "help": "Reasoning effort for the session (--effort)."
+      }
+    ],
+    "configLayout": {
+      "dirs": [
+        ".antigravity",
+        ".config/antigravity"
+      ],
+      "configDirEnv": null,
+      "subdir": null,
+      "profileFiles": {
+        "files": [
+          "settings.json",
+          "config.json",
+          "AGENTS.md"
+        ],
+        "dirs": [
+          "skills",
+          "agents"
+        ]
+      }
+    },
+    "design": {
+      "modes": [
+        "annotated-spec",
+        "html-prototype"
+      ],
+      "needs": [
+        "text",
+        "files",
+        "html"
+      ]
+    }
+  },
+  {
+    "id": "grok",
+    "name": "Grok Build",
+    "binaries": [
+      "grok"
+    ],
+    "adapter": "grok",
+    "homepage": "https://x.ai",
+    "versionArgs": [
+      "--version"
+    ],
+    "extraPaths": [
+      "~/.grok/bin/grok"
+    ],
+    "settings": [
+      {
+        "key": "allow",
+        "label": "Allow rules",
+        "type": "text",
+        "placeholder": "Bash(npm test)",
+        "help": "Comma-separated permission allow rules (--allow). Approval is handled by Autopilot, so Grok always runs with --always-approve."
+      }
+    ],
+    "shortName": "Grok",
+    "configLayout": {
+      "dirs": [
+        ".grok"
+      ],
+      "configDirEnv": null,
+      "subdir": null,
+      "profileFiles": {
+        "files": [
+          "settings.json",
+          "config.json",
+          "AGENTS.md"
+        ],
+        "dirs": [
+          "agents",
+          "commands",
+          "skills"
+        ]
+      },
+      "loginFiles": [
+        "auth.json"
+      ]
+    },
+    "aliases": [
+      "grok-build"
+    ],
+    "localLogin": {
+      "command": "grok login",
+      "homeEnv": "GROK_HOME"
+    },
+    "credentials": [
+      {
+        "id": "supergrok-subscription",
+        "label": "SuperGrok sign-in",
+        "description": "Your SuperGrok plan, refreshed by the credential broker.",
+        "billing": "subscription",
+        "storage": "broker",
+        "signIn": {
+          "command": [
+            "grok",
+            "login",
+            "--oauth"
+          ],
+          "homeEnv": "HOME",
+          "loginFile": ".grok/auth.json",
+          "fields": {
+            "secret": [
+              "*.refresh_token"
+            ],
+            "accountId": [
+              "*.user_id",
+              "*.principal_id"
+            ],
+            "email": [
+              "*.email"
+            ]
+          }
+        },
+        "broker": {
+          "tokenEndpoint": "https://auth.x.ai/oauth2/token",
+          "clientId": "b1a00492-073a-47ea-816f-4c329264a828",
+          "scope": "openid profile email offline_access"
+        }
+      },
+      {
+        "id": "xai-api-key",
+        "label": "xAI API key",
+        "description": "An xAI API key; billed as API credits.",
+        "billing": "credits",
+        "storage": "vault",
+        "kind": "xai_api_key",
+        "envVar": "XAI_API_KEY",
+        "fieldLabel": "xAI API key",
+        "placeholder": "xai-…",
+        "help": "The xAI API key Grok Build uses for this profile.",
+        "maxLength": 4096
+      }
+    ],
+    "design": {
+      "modes": [
+        "annotated-spec",
+        "html-prototype"
+      ],
+      "needs": [
+        "text",
+        "files",
+        "html"
+      ]
+    }
+  },
+  {
+    "id": "dsh",
+    "name": "DeepSeek Harness",
+    "binaries": [
+      "dsh"
+    ],
+    "adapter": "dsh",
+    "homepage": "https://deepseek.com",
+    "versionArgs": [
+      "--version"
+    ],
+    "settings": [
+      {
+        "key": "profile",
+        "label": "DSH profile",
+        "type": "text",
+        "default": "headless",
+        "help": "Which DSH profile to boot (dsh --profile <name>)."
+      },
+      {
+        "key": "provider",
+        "label": "Model route",
+        "type": "select",
+        "options": [
+          "deepseek-account",
+          "deepseek-official"
+        ],
+        "default": "deepseek-account",
+        "help": "deepseek-account uses the app's own sign-in; deepseek-official needs DEEPSEEK_API_KEY."
+      },
+      {
+        "key": "effort",
+        "label": "Reasoning effort",
+        "type": "select",
+        "options": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "default": "high",
+        "help": "Reasoning effort for the agent's default model."
+      },
+      {
+        "key": "permissionMode",
+        "label": "Permission mode",
+        "type": "select",
+        "options": [
+          "workspace-write",
+          "read-only",
+          "danger-full-access"
+        ],
+        "help": "Passed through to the headless profile (--permission-mode). DSH always runs with --approval-policy never; Autopilot owns the approval gate."
+      }
+    ],
+    "extraPaths": [
+      "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
+      "~/.local/bin/dsh",
+      "/usr/local/bin/dsh",
+      "/opt/homebrew/bin/dsh"
+    ],
+    "aliases": [
+      "deepseek",
+      "deepseek-harness"
+    ],
+    "credentials": [
+      {
+        "id": "deepseek-api-key",
+        "label": "DeepSeek API key",
+        "description": "A DeepSeek platform key for the `deepseek-official` route; billed as API credits.",
+        "billing": "credits",
+        "storage": "vault",
+        "kind": "deepseek_api_key",
+        "envVar": "DEEPSEEK_API_KEY",
+        "fieldLabel": "DeepSeek API key",
+        "placeholder": "sk-…",
+        "help": "The DeepSeek API key used by the `deepseek-official` route.",
+        "maxLength": 4096
+      }
+    ],
+    "design": {
+      "modes": [
+        "annotated-spec",
+        "html-prototype"
+      ],
+      "needs": [
+        "text",
+        "files",
+        "html"
+      ]
+    }
+  },
+  {
+    "id": "gemini",
+    "name": "Gemini CLI",
+    "binaries": [
+      "gemini"
+    ],
+    "adapter": null,
+    "homepage": "https://github.com/google-gemini/gemini-cli",
+    "versionArgs": [
+      "--version"
+    ]
+  },
+  {
+    "id": "cursor-agent",
+    "name": "Cursor Agent",
+    "binaries": [
+      "cursor-agent"
+    ],
+    "adapter": null,
+    "homepage": "https://cursor.com/cli",
+    "versionArgs": [
+      "--version"
+    ]
+  },
+  {
+    "id": "crush",
+    "name": "Crush",
+    "binaries": [
+      "crush"
+    ],
+    "adapter": null,
+    "homepage": "https://github.com/charmbracelet/crush",
+    "versionArgs": [
+      "--version"
+    ]
+  },
+  {
+    "id": "amp",
+    "name": "Amp",
+    "binaries": [
+      "amp"
+    ],
+    "adapter": null,
+    "homepage": "https://ampcode.com",
+    "versionArgs": [
+      "--version"
+    ]
+  },
+  {
+    "id": "aider",
+    "name": "Aider",
+    "binaries": [
+      "aider"
+    ],
+    "adapter": null,
+    "homepage": "https://aider.chat",
+    "versionArgs": [
+      "--version"
+    ]
+  },
+  {
+    "id": "goose",
+    "name": "Goose",
+    "binaries": [
+      "goose"
+    ],
+    "adapter": null,
+    "homepage": "https://block.github.io/goose",
+    "versionArgs": [
+      "--version"
+    ]
+  },
+  {
+    "id": "qwen",
+    "name": "Qwen Code",
+    "binaries": [
+      "qwen"
+    ],
+    "adapter": null,
+    "homepage": "https://github.com/QwenLM/qwen-code",
+    "versionArgs": [
+      "--version"
+    ]
+  },
+  {
+    "id": "droid",
+    "name": "Droid",
+    "binaries": [
+      "droid"
+    ],
+    "adapter": null,
+    "homepage": "https://factory.ai",
+    "versionArgs": [
+      "--version"
+    ]
+  }
+]

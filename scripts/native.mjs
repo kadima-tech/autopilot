@@ -16,7 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
-const manifest = path.join(root, "apps/native/Cargo.toml");
+const manifest = path.join(root, "Cargo.toml");
 const apiPort = Number(process.env.PORT ?? 3001);
 const STARTUP_TIMEOUT_MS = 60_000;
 
@@ -98,7 +98,7 @@ function build() {
   if (release) cargo.push("--release");
   const result = spawnSync("cargo", cargo, { cwd: root, stdio: "inherit" });
   if (result.status !== 0) throw new Error("cargo build failed");
-  const binary = path.join(root, "apps/native/target", release ? "release" : "debug", "autopilot-engineering");
+  const binary = path.join(root, "target", release ? "release" : "debug", "autopilot-engineering");
   return process.platform === "darwin" ? bundle(binary) : binary;
 }
 

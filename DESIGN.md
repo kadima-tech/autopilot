@@ -176,8 +176,7 @@ Overlays dim the app with `rgba(5, 6, 8, 0.62)` and a 2px backdrop blur.
   open a further prompt ("Capture screen…").
 - A one-line label cut to fit (menu-bar rows, notifications, the status bar's
   "usage unavailable — …") collapses its whitespace and ends in "…" within its
-  limit (`present::short`, the Tauri shell's rule; the web's `clip` also
-  keeps the ellipsis inside the limit).
+  limit (`present::short`).
 
 ## Native surfaces
 

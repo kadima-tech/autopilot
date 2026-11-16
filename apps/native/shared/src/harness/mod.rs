@@ -33,46 +33,23 @@ pub use selection::{
 use crate::api::Harness;
 
 /// `HARNESS_DEFAULT_MODEL`: the explicit "use the harness's configured model".
-pub const HARNESS_DEFAULT_MODEL: &str = "default";
+pub use autopilot_contracts::harness::HARNESS_DEFAULT_MODEL;
 /// The deterministic test double; always allowed and never takes a model.
 pub const SCRIPTED: &str = "scripted";
 
 pub fn is_harness_default_model(value: &str) -> bool {
-    let raw = value.trim();
-    if raw.is_empty() {
-        return false;
-    }
-    let tail = raw.rsplit('/').next().unwrap_or(raw);
-    tail == HARNESS_DEFAULT_MODEL || tail == "harness-default"
+    autopilot_contracts::harness::is_harness_default_model(Some(value))
 }
 
 /// `normalizeHarnessModel`. An empty value is "not chosen", which differs
 /// from the harness default.
 pub fn normalize_model(value: &str, adapter: &str) -> Option<String> {
-    let raw = value.trim();
-    if raw.is_empty() {
-        return None;
-    }
-    if is_harness_default_model(raw) {
-        return Some(HARNESS_DEFAULT_MODEL.to_owned());
-    }
-    if !adapter.is_empty() {
-        if let Some(rest) = raw.strip_prefix(&format!("{adapter}/")) {
-            return (!rest.is_empty()).then(|| rest.to_owned());
-        }
-    }
-    Some(raw.to_owned())
+    autopilot_contracts::harness::normalize_harness_model(Some(value), Some(adapter))
 }
 
 /// `qualifiedHarnessModel`: the default sentinel names its harness.
 pub fn qualified_model(adapter: &str, value: &str) -> String {
-    match normalize_model(value, adapter) {
-        None => String::new(),
-        Some(model) if model == HARNESS_DEFAULT_MODEL => {
-            format!("{adapter}/{HARNESS_DEFAULT_MODEL}")
-        }
-        Some(model) => model,
-    }
+    autopilot_contracts::harness::qualified_harness_model(adapter, Some(value))
 }
 
 /// `readyHarnesses`: detected, healthy and implemented, each adapter once.

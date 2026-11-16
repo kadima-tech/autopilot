@@ -23,9 +23,8 @@
 //!   was visual, as the report and the board card show them.
 //! - [`harness`]: harness instances (harness × account), the live model
 //!   catalog and the one harness/model selection every picker uses.
-//! - [`harness_credentials`]: the native port of the harness-credential
-//!   scheme (sealed vault-key wraps, credential AEAD, recovery) and the
-//!   headless credential catalogue.
+//! - [`harness_credentials`]: the contracts' harness-credential scheme and
+//!   Settings views, plus the app's credential spec and rotation preparation.
 //! - [`vault_store`]: the OS secure store that keeps the vault key and
 //!   recovery key.
 //! - [`client_identity`]: this native install's trusted-client-device key.
@@ -69,7 +68,8 @@ pub mod pm_report;
 pub mod present;
 pub mod projects;
 pub mod routing;
-pub mod runtime_identity;
+/// Runtime identity and approval: the contracts' implementation.
+pub use autopilot_contracts::runtime_identity;
 pub mod stream;
 pub mod surface;
 pub mod task_refs;

@@ -1,0 +1,460 @@
+//! What the PM tells the user about work it does not run itself
+//! (`pm-reports.ts`). A worker event becomes at most one report; the mapping,
+//! the wording and the escalation boundary are defined here once.
+
+use serde_json::{Map, Value};
+
+use crate::attachments::{parse_image_outputs, ImageOutput};
+use crate::visual_evidence::{parse_visual_evidence, VisualEvidence};
+use crate::{constants, contract};
+
+#[contract]
+pub enum PmReportKind {
+    Completed,
+    Failed,
+    Blocked,
+    NeedsDecision,
+}
+
+impl PmReportKind {
+    fn label(self) -> &'static str {
+        match self {
+            PmReportKind::Completed => "Completed",
+            PmReportKind::Failed => "Failed",
+            PmReportKind::Blocked => "Blocked",
+            PmReportKind::NeedsDecision => "Needs a decision",
+        }
+    }
+}
+
+#[contract]
+pub enum PmReportDisposition {
+    Informational,
+    DecisionRequired,
+}
+
+impl PmReportDisposition {
+    fn label(self) -> &'static str {
+        match self {
+            PmReportDisposition::Informational => "For your information",
+            PmReportDisposition::DecisionRequired => "Needs your decision",
+        }
+    }
+}
+
+#[contract]
+pub enum PmOperation {
+    Report,
+    FileNote,
+    UpdatePlan,
+    ProposeFollowUp,
+    ReviewChange,
+    Merge,
+    Deploy,
+    ApproveRequest,
+    ApproveDesign,
+    RetryRun,
+    StartWork,
+    PublishChange,
+    ChangeProjectState,
+}
+
+/// The PM escalation boundary: the only operations the PM may carry out alone.
+pub const PM_HANDLED_OPERATIONS: &[PmOperation] =
+    &[PmOperation::Report, PmOperation::FileNote, PmOperation::UpdatePlan, PmOperation::ProposeFollowUp];
+
+impl PmOperation {
+    pub fn label(self) -> &'static str {
+        match self {
+            PmOperation::Report => "Keep this thread up to date",
+            PmOperation::FileNote => "File the outcome as a follow-up note",
+            PmOperation::UpdatePlan => "Update the project plan",
+            PmOperation::ProposeFollowUp => "Propose a follow-up ticket for approval",
+            PmOperation::ReviewChange => "Review the change",
+            PmOperation::Merge => "Merge the change",
+            PmOperation::Deploy => "Deploy",
+            PmOperation::ApproveRequest => "Approve or deny the request",
+            PmOperation::ApproveDesign => "Approve the design",
+            PmOperation::RetryRun => "Retry the run",
+            PmOperation::StartWork => "Start new work",
+            PmOperation::PublishChange => "Open the review request",
+            PmOperation::ChangeProjectState => "Change the project's state",
+        }
+    }
+}
+
+/// The boundary and the report contract, as the PM prompt states them.
+pub fn pm_report_rules() -> &'static str {
+    constants::text("PM_REPORT_RULES")
+}
+
+pub fn pm_may_handle(operation: PmOperation) -> bool {
+    PM_HANDLED_OPERATIONS.contains(&operation)
+}
+
+/// Split requested operations along the boundary; anything else is escalated.
+pub fn apply_escalation_boundary(operations: &[PmOperation]) -> (Vec<PmOperation>, Vec<PmOperation>) {
+    let mut unique: Vec<PmOperation> = Vec::new();
+    for operation in operations {
+        if !unique.contains(operation) {
+            unique.push(*operation);
+        }
+    }
+    let handles = unique.iter().copied().filter(|operation| pm_may_handle(*operation)).collect();
+    let escalated = unique.iter().copied().filter(|operation| !pm_may_handle(*operation)).collect();
+    (handles, escalated)
+}
+
+#[contract]
+pub struct PmReportStep {
+    pub operation: PmOperation,
+    pub label: String,
+}
+
+#[contract]
+pub struct PmReport {
+    #[contract(id)]
+    pub dedupe_key: String,
+    pub kind: PmReportKind,
+    pub disposition: PmReportDisposition,
+    /// A short report for work with nothing to review.
+    #[contract(default)]
+    pub terse: bool,
+    pub title: String,
+    pub happened: String,
+    pub means: String,
+    /// What the user must do; null for an informational report.
+    #[contract(nullable, default)]
+    pub user_action: Option<String>,
+    #[contract(default)]
+    pub pm_handles: Vec<PmReportStep>,
+    #[contract(default)]
+    pub escalated: Vec<PmReportStep>,
+    pub workstream_id: String,
+    pub workstream_title: String,
+    #[contract(nullable, default)]
+    pub project_task_id: Option<String>,
+    #[contract(nullable, default)]
+    pub run_id: Option<String>,
+    /// The workstream attention item that notifies about the same event.
+    #[contract(nullable, default)]
+    pub attention_key: Option<String>,
+    pub source_seq: f64,
+    pub occurred_at: String,
+    #[contract(default)]
+    pub images: Vec<ImageOutput>,
+    #[contract(nullable, default)]
+    pub visual_evidence: Option<VisualEvidence>,
+    /// The whole report as plain text.
+    pub text: String,
+}
+
+pub const PM_REPORT_EVENT: &str = "pm.report";
+
+/// Worker events that can produce a report.
+pub const PM_REPORTABLE_EVENT_TYPES: &[&str] =
+    &["run.completed", "run.failed", "run.stalled", "change.failed", "approval.requested"];
+
+/// The event a report is built from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PmReportSource {
+    pub seq: f64,
+    pub kind: String,
+    pub payload: Map<String, Value>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PmReportSubject {
+    pub workstream_id: String,
+    pub workstream_title: String,
+    pub project_task_id: Option<String>,
+    /// Files the run changed, when the event itself carries no diffstat.
+    pub changed_files: Option<f64>,
+}
+
+fn text(payload: &Map<String, Value>, key: &str) -> String {
+    payload.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
+}
+
+/// The first meaningful line, bounded so one report never carries a raw log.
+fn first_line(payload: &Map<String, Value>, key: &str) -> String {
+    let max = 240;
+    let value = text(payload, key);
+    let line = value
+        .split('\n')
+        .map(|part| crate::js::trim(part.strip_suffix('\r').unwrap_or(part)))
+        .find(|part| !part.is_empty())
+        .unwrap_or_default();
+    if crate::js::length(line) > max {
+        format!("{}…", crate::js::slice(line, 0, max - 1).trim_end_matches(crate::js::is_whitespace))
+    } else {
+        line.to_string()
+    }
+}
+
+fn count(value: f64, noun: &str) -> String {
+    format!("{} {noun}{}", crate::js::number(value), if value == 1.0 { "" } else { "s" })
+}
+
+/// The dedupe key for one event; a run reports its first terminal outcome only.
+pub fn pm_report_dedupe_key(kind: &str, payload: &Map<String, Value>) -> Option<String> {
+    let run_id = text(payload, "runId");
+    let keyed = |prefix: &str, id: String| (!id.is_empty()).then(|| format!("{prefix}{id}"));
+    match kind {
+        "run.completed" | "run.failed" | "run.stalled" => keyed("run:", run_id),
+        "change.failed" => keyed("change-failed:", run_id),
+        "approval.requested" => keyed("approval:", text(payload, "approvalId")),
+        _ => None,
+    }
+}
+
+struct Draft {
+    kind: PmReportKind,
+    images: Vec<ImageOutput>,
+    visual_evidence: Option<VisualEvidence>,
+    terse: bool,
+    happened: String,
+    means: String,
+    user_action: Option<String>,
+    operations: Vec<PmOperation>,
+    attention_key: Option<String>,
+}
+
+impl Draft {
+    fn new(kind: PmReportKind, happened: String, means: &str, user_action: Option<&str>, operations: &[PmOperation]) -> Self {
+        Draft {
+            kind,
+            images: Vec::new(),
+            visual_evidence: None,
+            terse: false,
+            happened,
+            means: means.to_string(),
+            user_action: user_action.map(str::to_string),
+            operations: operations.to_vec(),
+            attention_key: None,
+        }
+    }
+}
+
+fn draft_for(source: &PmReportSource, subject: &PmReportSubject) -> Option<Draft> {
+    use PmOperation as Op;
+    let p = &source.payload;
+    let name = format!("“{}”", subject.workstream_title);
+    let run_id = text(p, "runId");
+    let run_attention = (!run_id.is_empty()).then(|| format!("run-failed:{run_id}"));
+    match source.kind.as_str() {
+        "run.completed" => {
+            let diffstat = p.get("diffstat").and_then(Value::as_object);
+            let number = |key: &str| diffstat.and_then(|d| d.get(key)).and_then(Value::as_f64);
+            let files = number("files").unwrap_or(subject.changed_files.unwrap_or(0.0));
+            let shots = parse_image_outputs(p.get("images").unwrap_or(&Value::Null));
+            let images = shots.len() as f64;
+            let visual_evidence = parse_visual_evidence(p.get("visualEvidence").unwrap_or(&Value::Null));
+            if files == 0.0 && images == 0.0 {
+                let mut draft = Draft::new(
+                    PmReportKind::Completed,
+                    format!("{name} finished with no changes."),
+                    "Nothing to review.",
+                    None,
+                    &[Op::Report],
+                );
+                draft.terse = true;
+                return Some(draft);
+            }
+            let lines = match (number("additions"), number("deletions")) {
+                (Some(additions), Some(deletions)) => {
+                    format!(" (+{} −{})", crate::js::number(additions), crate::js::number(deletions))
+                }
+                _ => String::new(),
+            };
+            let changed = [
+                if files > 0.0 { format!("{} changed{lines}", count(files, "file")) } else { String::new() },
+                if images > 0.0 { count(images, "screenshot") } else { String::new() },
+            ]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+            let summary = first_line(p, "summary");
+            let mut draft = Draft::new(
+                PmReportKind::Completed,
+                format!("{name} finished: {changed}.{}", if summary.is_empty() { String::new() } else { format!(" {summary}") }),
+                "The change is ready for review. Nothing is merged or deployed until you do it.",
+                None,
+                &[Op::Report, Op::UpdatePlan, Op::ReviewChange, Op::Merge],
+            );
+            draft.images = shots;
+            draft.visual_evidence = visual_evidence;
+            Some(draft)
+        }
+        "run.failed" => {
+            let error = first_line(p, "error");
+            let mut draft = Draft::new(
+                PmReportKind::Failed,
+                format!("{name} failed: {}.", if error.is_empty() { "the run did not complete" } else { &error }),
+                "The work stopped before it finished. Nothing was merged.",
+                Some("Retry the run, or ask me to file the failure as a follow-up."),
+                &[Op::Report, Op::FileNote, Op::ProposeFollowUp, Op::RetryRun],
+            );
+            draft.attention_key = run_attention;
+            Some(draft)
+        }
+        "run.stalled" => {
+            let reason = first_line(p, "reason");
+            let mut draft = Draft::new(
+                PmReportKind::Blocked,
+                format!("{name} is blocked: {}.", if reason.is_empty() { "the worker stopped responding" } else { &reason }),
+                "The run cannot resume on its own.",
+                Some("Retry the run once a runtime is available."),
+                &[Op::Report, Op::FileNote, Op::RetryRun],
+            );
+            draft.attention_key = run_attention;
+            Some(draft)
+        }
+        "change.failed" => {
+            let error = first_line(p, "error");
+            Some(Draft::new(
+                PmReportKind::Failed,
+                format!(
+                    "{name} finished, but its review request could not be opened: {}.",
+                    if error.is_empty() { "unknown error" } else { &error }
+                ),
+                "The work exists on its branch but has no review request yet.",
+                Some("Open the review request yourself, or retry the run."),
+                &[Op::Report, Op::PublishChange, Op::RetryRun],
+            ))
+        }
+        "approval.requested" => {
+            let approval_id = text(p, "approvalId");
+            let detail = first_line(p, "detail");
+            let title = first_line(p, "title");
+            let means = if detail.is_empty() {
+                "The worker is paused until you decide.".to_string()
+            } else {
+                format!("{detail} The worker is paused until you decide.")
+            };
+            let mut draft = Draft::new(
+                PmReportKind::NeedsDecision,
+                format!("{name} is waiting for approval: {}.", if title.is_empty() { "a gated action" } else { &title }),
+                &means,
+                Some("Approve or deny the request."),
+                &[Op::Report, Op::ApproveRequest],
+            );
+            draft.attention_key = (!approval_id.is_empty()).then(|| format!("approval:{approval_id}"));
+            Some(draft)
+        }
+        _ => None,
+    }
+}
+
+fn step(operation: PmOperation) -> PmReportStep {
+    PmReportStep { operation, label: operation.label().to_string() }
+}
+
+pub fn pm_report_title(kind: PmReportKind, disposition: PmReportDisposition) -> String {
+    format!("{} · {}", disposition.label(), kind.label())
+}
+
+/// The report as plain text. A terse report is one line.
+pub fn pm_report_text(report: &PmReport) -> String {
+    if report.terse {
+        return format!("{}: {}", report.title, report.happened);
+    }
+    let mut lines = vec![report.title.clone(), report.happened.clone(), report.means.clone()];
+    if let Some(evidence) = &report.visual_evidence {
+        lines.push(evidence.text.clone());
+    }
+    if let Some(action) = report.user_action.as_deref().filter(|action| !action.is_empty()) {
+        lines.push(format!("Your action: {action}"));
+    }
+    let can: Vec<&str> =
+        report.pm_handles.iter().filter(|item| item.operation != PmOperation::Report).map(|item| item.label.as_str()).collect();
+    if !can.is_empty() {
+        lines.push(format!("I can: {}.", can.join("; ")));
+    }
+    if !report.escalated.is_empty() {
+        let only: Vec<&str> = report.escalated.iter().map(|item| item.label.as_str()).collect();
+        lines.push(format!("Only you can: {}.", only.join("; ")));
+    }
+    lines.join("\n")
+}
+
+/// Map one worker event to a report, or `None` when it is not reportable.
+pub fn pm_report_for_event(source: &PmReportSource, subject: &PmReportSubject) -> Option<PmReport> {
+    if !PM_REPORTABLE_EVENT_TYPES.contains(&source.kind.as_str()) {
+        return None;
+    }
+    let dedupe_key = pm_report_dedupe_key(&source.kind, &source.payload)?;
+    let draft = draft_for(source, subject)?;
+    let (handles, escalated) = apply_escalation_boundary(&draft.operations);
+    let disposition =
+        if draft.user_action.is_some() { PmReportDisposition::DecisionRequired } else { PmReportDisposition::Informational };
+    let run_id = text(&source.payload, "runId");
+    let mut report = PmReport {
+        dedupe_key,
+        kind: draft.kind,
+        disposition,
+        terse: draft.terse,
+        title: pm_report_title(draft.kind, disposition),
+        happened: draft.happened,
+        means: draft.means,
+        user_action: draft.user_action,
+        pm_handles: handles.into_iter().map(step).collect(),
+        escalated: escalated.into_iter().map(step).collect(),
+        workstream_id: subject.workstream_id.clone(),
+        workstream_title: subject.workstream_title.clone(),
+        project_task_id: subject.project_task_id.clone(),
+        run_id: (!run_id.is_empty()).then_some(run_id),
+        attention_key: draft.attention_key,
+        source_seq: source.seq,
+        occurred_at: source.created_at.clone(),
+        images: draft.images,
+        visual_evidence: draft.visual_evidence,
+        text: String::new(),
+    };
+    report.text = pm_report_text(&report);
+    Some(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn source(kind: &str, payload: Value) -> PmReportSource {
+        PmReportSource { seq: 7.0, kind: kind.into(), payload: payload.as_object().unwrap().clone(), created_at: "now".into() }
+    }
+
+    fn subject() -> PmReportSubject {
+        PmReportSubject { workstream_id: "ws".into(), workstream_title: "Fix login".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_completed_run_with_nothing_is_terse() {
+        let report = pm_report_for_event(&source("run.completed", json!({ "runId": "r1" })), &subject()).unwrap();
+        assert!(report.terse);
+        assert_eq!(report.text, "For your information · Completed: “Fix login” finished with no changes.");
+    }
+
+    #[test]
+    fn a_failure_escalates_retries() {
+        let report = pm_report_for_event(&source("run.failed", json!({ "runId": "r1", "error": "\n boom \nstack" })), &subject()).unwrap();
+        assert_eq!(report.disposition, PmReportDisposition::DecisionRequired);
+        assert_eq!(report.happened, "“Fix login” failed: boom.");
+        assert_eq!(report.attention_key.as_deref(), Some("run-failed:r1"));
+        assert!(report.text.ends_with("Only you can: Retry the run."));
+        assert!(pm_report_for_event(&source("run.failed", json!({})), &subject()).is_none());
+    }
+
+    #[test]
+    fn completed_runs_name_the_change() {
+        let report = pm_report_for_event(
+            &source("run.completed", json!({ "runId": "r1", "diffstat": { "files": 2, "additions": 10, "deletions": 1 }, "summary": "Done." })),
+            &subject(),
+        )
+        .unwrap();
+        assert_eq!(report.happened, "“Fix login” finished: 2 files changed (+10 −1). Done.");
+        assert!(pm_report_rules().starts_with("Status reports:"));
+    }
+}

@@ -6,71 +6,34 @@
 use crate::api::{Attention, ChangeRequest, Project, Provider, Workstream};
 use serde_json::{json, Value};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Readiness {
-    Merged,
-    Draft,
-    Conflict,
-    Blocked,
-    Ready,
-    Unknown,
-}
+/// `ChangeRequestReadiness` from the contracts.
+pub use autopilot_contracts::change_request::ChangeRequestReadiness as Readiness;
 
-impl Readiness {
-    /// Higher is safer; see `mostRestrictiveChange`.
-    fn rank(self) -> u8 {
-        match self {
-            Readiness::Merged => 6,
-            Readiness::Conflict | Readiness::Blocked => 5,
-            Readiness::Draft => 4,
-            Readiness::Unknown => 3,
-            Readiness::Ready => 1,
-        }
+/// Higher is safer; see `mostRestrictiveChange`.
+fn rank(readiness: Readiness) -> u8 {
+    match readiness {
+        Readiness::Merged => 6,
+        Readiness::Conflict | Readiness::Blocked => 5,
+        Readiness::Draft => 4,
+        Readiness::Unknown => 3,
+        Readiness::Ready => 1,
     }
 }
 
 pub fn is_draft(change: &ChangeRequest) -> bool {
-    change.draft || change.mergeable_state.eq_ignore_ascii_case("draft")
+    readiness(Some(change)) == Readiness::Draft
 }
 
+/// The contracts' readiness, read from the app's lenient change request.
 pub fn readiness(change: Option<&ChangeRequest>) -> Readiness {
-    let Some(change) = change else {
-        return Readiness::Unknown;
-    };
-    if change.merged {
-        return Readiness::Merged;
-    }
-    if is_draft(change) {
-        return Readiness::Draft;
-    }
-    let state = if change.mergeable_state.is_empty() {
-        "unknown".to_owned()
-    } else {
-        change.mergeable_state.to_ascii_lowercase()
-    };
-    if matches!(
-        state.as_str(),
-        "conflicting" | "dirty" | "cannot_be_merged" | "conflict"
-    ) {
-        return Readiness::Conflict;
-    }
-    if change.mergeable == Some(false) {
-        return if state == "unknown" {
-            Readiness::Unknown
-        } else {
-            Readiness::Blocked
-        };
-    }
-    if matches!(
-        state.as_str(),
-        "mergeable" | "clean" | "can_be_merged" | "unstable" | "behind" | "has_hooks"
-    ) {
-        return Readiness::Ready;
-    }
-    if state == "unknown" {
-        Readiness::Unknown
-    } else {
-        Readiness::Blocked
+    match change {
+        Some(change) => autopilot_contracts::change_request::readiness_of(
+            change.merged,
+            change.draft,
+            change.mergeable,
+            &change.mergeable_state,
+        ),
+        None => Readiness::Unknown,
     }
 }
 
@@ -83,7 +46,7 @@ pub fn most_restrictive<'a>(
     match (left, right) {
         (None, other) | (other, None) => other,
         (Some(l), Some(r)) => {
-            if readiness(Some(l)).rank() >= readiness(Some(r)).rank() {
+            if rank(readiness(Some(l))) >= rank(readiness(Some(r))) {
                 Some(l)
             } else {
                 Some(r)
@@ -101,41 +64,12 @@ pub fn change_noun(provider: Option<&str>) -> &'static str {
 }
 
 pub fn blocker(change: &ChangeRequest, noun: &str) -> Option<String> {
-    match readiness(Some(change)) {
-        Readiness::Merged | Readiness::Ready | Readiness::Unknown => None,
-        Readiness::Draft => Some(format!(
-            "This {noun} is still a draft on {}; mark it ready for review before merging.",
-            change.provider
-        )),
-        Readiness::Conflict => Some(format!(
-            "This {noun} is conflicting on {}; resolve the conflict before merging.",
-            change.provider
-        )),
-        Readiness::Blocked => Some(format!(
-            "This {noun} is not mergeable on {} (state: {}).",
-            change.provider,
-            if change.mergeable_state.is_empty() {
-                "blocked".to_owned()
-            } else {
-                change.mergeable_state.to_ascii_lowercase()
-            }
-        )),
-    }
+    autopilot_contracts::change_request::blocker_for(readiness(Some(change)), &change.provider, &change.mergeable_state, noun)
 }
 
 /// The number of a linked PR/MR, preferring the stored number over the URL.
 pub fn change_number(pr_number: Option<i64>, pr_url: Option<&str>) -> Option<i64> {
-    if let Some(number) = pr_number.filter(|n| *n > 0) {
-        return Some(number);
-    }
-    let url = pr_url?;
-    ["/pulls/", "/pull/", "/merge_requests/"]
-        .iter()
-        .find_map(|marker| {
-            let rest = &url[url.find(marker)? + marker.len()..];
-            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-            digits.parse().ok()
-        })
+    autopilot_contracts::change_request::change_request_number(pr_number.map(|n| n as f64), pr_url)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

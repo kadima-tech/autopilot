@@ -33,6 +33,7 @@ use autopilot_shared::present::{
     replace_credential_hint, runtime_key_changed_notice, vault_summary, CredentialProfile,
     WRITE_ONLY_HINT,
 };
+use autopilot_shared::harness_credentials::VaultRecipientKind;
 use autopilot_shared::runtime_identity::RuntimeApprovalState;
 use autopilot_shared::vault_store::{self, VaultState};
 use autopilot_ui::theme::{color, text, theme};
@@ -363,7 +364,7 @@ impl SettingsScreen {
                 settings
                     .devices
                     .iter()
-                    .filter(|device| device.kind == "device")
+                    .filter(|device| device.kind == VaultRecipientKind::Device)
                     .cloned()
                     .collect()
             })
@@ -390,7 +391,7 @@ impl SettingsScreen {
             .keys
             .iter()
             .filter(|key| {
-                RuntimeApprovalState::parse(&key.approval_state) != Some(RuntimeApprovalState::Removed)
+                Some(key.approval_state) != Some(RuntimeApprovalState::Removed)
             })
             .cloned()
             .collect();
@@ -436,7 +437,7 @@ impl SettingsScreen {
             cx,
             move |client| {
                 for key in &keys {
-                    if key.kind == "device" {
+                    if key.kind == VaultRecipientKind::Device {
                         client.remove_client_device(&key.id)?;
                     } else {
                         client.remove_runtime(&key.id)?;
@@ -1849,7 +1850,7 @@ impl SettingsScreen {
 
     fn card(&self, device: &VaultDeviceView, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
-        let state = RuntimeApprovalState::parse(&device.approval_state).unwrap_or_default();
+        let state = device.approval_state;
         let tone = match state {
             RuntimeApprovalState::Approved => DotTone::Live,
             RuntimeApprovalState::Pending => DotTone::Warning,
@@ -1857,7 +1858,7 @@ impl SettingsScreen {
         };
         let busy = self.busy.as_deref() == Some(device.id.as_str());
         let id = device.id.clone();
-        let is_runtime = device.kind != "device";
+        let is_runtime = device.kind != VaultRecipientKind::Device;
         let runtime = is_runtime
             .then(|| self.runtimes.iter().find(|runtime| runtime.id == id).cloned())
             .flatten();
@@ -1871,7 +1872,7 @@ impl SettingsScreen {
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         if let Some(runtime) = device_for_approve
                             .kind
-                            .ne("device")
+                            .ne(&VaultRecipientKind::Device)
                             .then(|| this.runtimes.iter().find(|row| row.id == device_for_approve.id).cloned())
                             .flatten()
                         {
@@ -1891,7 +1892,7 @@ impl SettingsScreen {
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         if let Some(runtime) = device_for_reject
                             .kind
-                            .ne("device")
+                            .ne(&VaultRecipientKind::Device)
                             .then(|| this.runtimes.iter().find(|row| row.id == device_for_reject.id).cloned())
                             .flatten()
                         {
@@ -2004,7 +2005,7 @@ impl SettingsScreen {
             .keys
             .iter()
             .filter(|key| {
-                let state = RuntimeApprovalState::parse(&key.approval_state).unwrap_or_default();
+                let state = key.approval_state;
                 if approve {
                     state != RuntimeApprovalState::Approved
                 } else {
@@ -2018,12 +2019,12 @@ impl SettingsScreen {
         }
         let approved_runtimes: Vec<Runtime> = keys
             .iter()
-            .filter(|key| key.kind != "device")
+            .filter(|key| key.kind != VaultRecipientKind::Device)
             .filter_map(|key| self.runtimes.iter().find(|runtime| runtime.id == key.id).cloned())
             .collect();
         let approved_devices: Vec<String> = keys
             .iter()
-            .filter(|key| key.kind == "device")
+            .filter(|key| key.kind == VaultRecipientKind::Device)
             .map(|key| key.id.clone())
             .collect();
         let name = computer.name.clone();
@@ -2034,7 +2035,7 @@ impl SettingsScreen {
             cx,
             move |client| {
                 for key in &keys {
-                    match (key.kind == "device", approve) {
+                    match (key.kind == VaultRecipientKind::Device, approve) {
                         (true, true) => client.approve_client_device(&key.id)?,
                         (true, false) => client.reject_client_device(&key.id)?,
                         (false, true) => Action::Approve.request(&client, &key.id)?,
@@ -2117,7 +2118,7 @@ impl SettingsScreen {
     /// Details.
     fn computer_card(&self, computer: &ComputerView, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
-        let state = RuntimeApprovalState::parse(&computer.approval_state).unwrap_or_default();
+        let state = computer.approval_state;
         let tone = match state {
             RuntimeApprovalState::Pending => DotTone::Warning,
             RuntimeApprovalState::Approved if computer.online => DotTone::Live,
@@ -2372,7 +2373,7 @@ impl SettingsScreen {
                         .iter()
                         .filter(|device| {
                             device.wrapped
-                                && RuntimeApprovalState::parse(&device.approval_state)
+                                && Some(device.approval_state)
                                     == Some(RuntimeApprovalState::Approved)
                         })
                         .count()
@@ -2413,7 +2414,7 @@ impl SettingsScreen {
             .devices
             .iter()
             .filter(|device| {
-                RuntimeApprovalState::parse(&device.approval_state)
+                Some(device.approval_state)
                     == Some(RuntimeApprovalState::Approved)
             })
             .count();
@@ -2641,7 +2642,7 @@ impl SettingsScreen {
                     .iter()
                     .filter(|device| {
                         device.wrapped
-                            && RuntimeApprovalState::parse(&device.approval_state)
+                            && Some(device.approval_state)
                                 == Some(RuntimeApprovalState::Approved)
                     })
                     .count()
@@ -2919,15 +2920,15 @@ fn recipient_targets(
             )
         })?;
         targets.push(RotationRecipient {
-            kind: "runtime".to_owned(),
+            kind: VaultRecipientKind::Runtime,
             id: runtime.id.clone(),
             fingerprint: Some(fingerprint),
             public_key: public_key.to_owned(),
         });
     }
     for device in client_devices.iter().filter(|device| {
-        device.kind == "device"
-            && (RuntimeApprovalState::parse(&device.approval_state) == Some(RuntimeApprovalState::Approved)
+        device.kind == VaultRecipientKind::Device
+            && (Some(device.approval_state) == Some(RuntimeApprovalState::Approved)
                 || approved_devices_now.contains(&device.id))
     }) {
         let (Some(public_key), Some(fingerprint)) = (
@@ -2937,7 +2938,7 @@ fn recipient_targets(
             continue;
         };
         targets.push(RotationRecipient {
-            kind: "device".to_owned(),
+            kind: VaultRecipientKind::Device,
             id: device.id.clone(),
             fingerprint: Some(fingerprint.to_owned()),
             public_key: public_key.to_owned(),
@@ -2951,7 +2952,7 @@ fn seal_targets(vault_key: &str, targets: &[RotationRecipient]) -> Result<Vec<Va
     for target in targets {
         let envelope = seal_vault_key_for_recipient(vault_key, &target.public_key, None)?;
         recipients.push(VaultRecipient {
-            kind: target.kind.clone(),
+            kind: target.kind,
             id: target.id.clone(),
             fingerprint: target.fingerprint.clone(),
             envelope,
@@ -3097,7 +3098,7 @@ pub fn attention_items(
     awaiting_restore: bool,
 ) -> Vec<(SettingsSection, String)> {
     let mut out = Vec::new();
-    for computer in computers.iter().filter(|computer| computer.approval_state == "pending") {
+    for computer in computers.iter().filter(|computer| computer.approval_state == RuntimeApprovalState::Pending) {
         out.push((SettingsSection::Computers, format!("{} is waiting for approval.", computer.name)));
     }
     for account in accounts.iter().filter(|account| account.status == "needs_reconnect") {
@@ -3333,7 +3334,7 @@ mod tests {
 
     fn client_device(state: &str) -> VaultDeviceView {
         VaultDeviceView {
-            kind: "device".into(),
+            kind: VaultRecipientKind::Device,
             id: "cdev_1".into(),
             name: "Studio Mac".into(),
             host: None,
@@ -3342,7 +3343,7 @@ mod tests {
             machine_id: None,
             public_key: Some("x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8".into()),
             fingerprint: Some("rtfp-1111-2222-3333-4444-5555".into()),
-            approval_state: state.into(),
+            approval_state: RuntimeApprovalState::from_wire(state).unwrap(),
             approved_by: None,
             approved_at: None,
             removed_at: None,
@@ -3368,10 +3369,10 @@ mod tests {
         .unwrap();
         assert_eq!(recipients.len(), 2);
         assert_eq!(recipients[0].id, "rt_1");
-        assert_eq!(recipients[0].kind, "runtime");
+        assert_eq!(recipients[0].kind, VaultRecipientKind::Runtime);
         assert!(recipients[0].fingerprint.is_some());
         assert_eq!(recipients[1].id, "cdev_1");
-        assert_eq!(recipients[1].kind, "device");
+        assert_eq!(recipients[1].kind, VaultRecipientKind::Device);
     }
 
     #[test]

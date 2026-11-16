@@ -56,23 +56,14 @@ the chat, approvals, diffs, global note capture and bug reports all live there.
 The removed workbench's remaining gaps are listed in
 [docs/workbench-removal-parity.md](docs/workbench-removal-parity.md).
 
-The Tauri and Electron shells remain in the tree as deprecated artifacts for a
-separate removal decision. They loaded the removed workbench and are not usable
-as clients; do not add client work there. Their existing checks still run:
-
-```sh
-pnpm tauri:check       # cargo check
-pnpm tauri:test        # Rust shell tests
-pnpm tauri:fmt         # cargo fmt --check
-```
-
 Other commands:
 
 ```sh
 pnpm reset        # wipe .data (database, repos, worktrees) and start fresh
 pnpm typecheck    # tsc across all packages
-pnpm test         # contracts, worker, API and deprecated desktop tests
+pnpm test         # contracts, worker and API tests
 pnpm native:test  # native crate tests
+pnpm contracts:test   # Rust contracts, replayed against the TypeScript fixtures
 pnpm native:build # build the native binary
 pnpm native:clippy
 ```

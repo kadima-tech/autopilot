@@ -3,14 +3,9 @@
 ## Client direction
 
 The native Rust app in `apps/native` (`pnpm native`) is the only client. The
-TypeScript workbench has been removed. The Electron desktop shell
-(`apps/desktop`) and the Tauri shell (`apps/tauri`) are deprecated and are kept
-only for a separate removal decision; they depended on the removed workbench
-and are not a place for new work. Do not add new user-facing functionality,
-screens or controls to them. The API, worker and `packages/contracts` remain
-shared, so a feature that needs new control-plane data adds it there and
-consumes it from native. Do not delete or rewrite a deprecated client unless
-the task explicitly asks for that.
+TypeScript workbench and the Electron and Tauri shells have been removed. The
+API, worker and contracts remain shared, so a feature that needs new
+control-plane data adds it there and consumes it from native.
 
 ## Code structure: one implementation, reused
 
@@ -27,7 +22,28 @@ the task explicitly asks for that.
   `packages/contracts` helper exists once, in `shared`, and keeps the
   contract's tests.
 
-## Git and pull requests
+## Contracts: TypeScript and Rust
+
+`packages/contracts` (TypeScript) and `crates/contracts` (Rust,
+`autopilot-contracts`) are the same contract in two languages until the API
+and the worker move to Rust; then the TypeScript package goes. Rust code uses
+the crate, never a copy of a contract type or rule.
+
+- A change to a contract changes both in the same commit. TypeScript is the
+  source of the generated fixtures in `packages/contracts/src/fixtures`:
+  `conformance.json` (every zod schema's verdicts), `constants.json`,
+  `prompts.json` and `harness-definitions.json`. Regenerate them with
+  `pnpm --filter @autopilot/contracts fixtures`; the TypeScript tests fail when
+  one is stale and the Rust tests fail when the Rust answers differently.
+- Validated input is a `#[contract]` struct or enum: field rules
+  (`trim`, `min`, `max`, `default`, `nullable`, …) give it a zod-compatible
+  schema with zod's own issue messages. Read models are `#[view]`.
+- Long texts and tables (prompts, rules, skill packs, harness definitions) are
+  read from the generated fixtures, so they exist once.
+- In `apps/native`, contract logic comes from `autopilot-contracts`; `shared`
+  keeps only presentation and the app's lenient read models.
+
+
 
 Follow [`skills/pull-request/SKILL.md`](skills/pull-request/SKILL.md). The short
 version:
@@ -50,5 +66,9 @@ version:
 - Test: `pnpm test`
 - Run: `pnpm dev` (api and worker), then `pnpm native` for the client
 - Native checks: `pnpm native:test`, `pnpm native:build`, `pnpm native:clippy`
+- Contracts (Rust): `pnpm contracts:test`, `pnpm contracts:clippy`; after a
+  contract change, `pnpm --filter @autopilot/contracts fixtures`
+- Every Rust crate is in the root Cargo workspace (`Cargo.toml`); build output
+  is in `target/`.
 - Never commit runtime data (`.data/`, `.data-preview/`, `.data-native/`,
-  `apps/native/target/`). Preview stacks and database files stay local.
+  `target/`). Preview stacks and database files stay local.

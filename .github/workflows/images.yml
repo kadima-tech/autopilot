@@ -34,12 +34,24 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       - run: pnpm typecheck
       - run: pnpm --filter @autopilot/contracts test
       - run: pnpm --filter @autopilot/runtime-agent test
-      - run: pnpm --filter @autopilot/desktop test
+
+  # The Rust port of the contracts, held to the TypeScript by the generated
+  # fixtures (zod conformance, constants, prompts, harness definitions). The
+  # TypeScript side fails `check` when a fixture is stale; this side fails when
+  # the Rust no longer answers the same.
+  contracts-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p autopilot-contracts
+      - run: cargo clippy -p autopilot-contracts -p autopilot-contracts-derive --all-targets -- -D warnings
 
   # The API suite is most of the test time; Node's own sharding splits its
   # files across runners.
@@ -58,8 +70,6 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       - run: pnpm --filter @autopilot/api test
         env:
           TEST_SHARD: ${{ matrix.shard }}

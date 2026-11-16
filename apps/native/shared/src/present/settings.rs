@@ -55,7 +55,7 @@ pub fn replace_credential_hint(profile: &str, env_var: &str) -> String {
 
 /// `Runtime` or `Client device`, the two device kinds Settings lists.
 pub fn device_kind_label(device: &VaultDeviceView) -> &'static str {
-    if device.kind == "device" {
+    if device.kind == crate::harness_credentials::VaultRecipientKind::Device {
         "Client device"
     } else {
         "Runtime"
@@ -63,9 +63,7 @@ pub fn device_kind_label(device: &VaultDeviceView) -> &'static str {
 }
 
 pub fn device_approval_label(device: &VaultDeviceView) -> &'static str {
-    RuntimeApprovalState::parse(&device.approval_state)
-        .unwrap_or_default()
-        .label()
+    device.approval_state.label()
 }
 
 /// `macOS · arm64 · seen 3m ago`, omitting absent fields rather than printing
@@ -97,7 +95,7 @@ pub fn device_fingerprint(device: &VaultDeviceView) -> &str {
 
 /// `Approved by local-user 3m ago` / `Pending approval`.
 pub fn device_approval_line(device: &VaultDeviceView, now: i64) -> String {
-    let state = RuntimeApprovalState::parse(&device.approval_state).unwrap_or_default();
+    let state = device.approval_state;
     match state {
         RuntimeApprovalState::Approved => match device.approved_at.as_deref() {
             Some(at) if !at.is_empty() => {
@@ -118,7 +116,7 @@ pub fn device_vault_label(device: &VaultDeviceView) -> String {
         "Vault key wrapped".to_owned()
     } else if device.public_key.is_none() {
         "No device key yet".to_owned()
-    } else if RuntimeApprovalState::parse(&device.approval_state).unwrap_or_default()
+    } else if device.approval_state
         != RuntimeApprovalState::Approved
     {
         "Not shared until approved".to_owned()
@@ -129,8 +127,8 @@ pub fn device_vault_label(device: &VaultDeviceView) -> String {
 
 /// "App and worker", "Worker" or "App": what this computer does for the install.
 pub fn computer_roles_label(computer: &ComputerView) -> &'static str {
-    let worker = computer.roles.iter().any(|role| role == "worker");
-    let app = computer.roles.iter().any(|role| role == "app");
+    let worker = computer.roles.contains(&crate::harness_credentials::ComputerRole::Worker);
+    let app = computer.roles.contains(&crate::harness_credentials::ComputerRole::App);
     match (app, worker) {
         (true, true) => "App and worker",
         (false, true) => "Worker",
@@ -158,7 +156,7 @@ pub fn computer_detail(computer: &ComputerView, now: i64) -> String {
 
 /// What work this computer can take, in one sentence.
 pub fn computer_work_line(computer: &ComputerView) -> String {
-    if !computer.roles.iter().any(|role| role == "worker") {
+    if !computer.roles.contains(&crate::harness_credentials::ComputerRole::Worker) {
         return "Runs the Autopilot app; takes no work.".to_owned();
     }
     if computer.harnesses.is_empty() {
@@ -169,7 +167,7 @@ pub fn computer_work_line(computer: &ComputerView) -> String {
 
 /// The approval state, only when it needs saying (approved computers show none).
 pub fn computer_state_label(computer: &ComputerView) -> Option<&'static str> {
-    match RuntimeApprovalState::parse(&computer.approval_state).unwrap_or_default() {
+    match computer.approval_state {
         RuntimeApprovalState::Approved => None,
         RuntimeApprovalState::Pending => Some("Waiting for approval"),
         RuntimeApprovalState::Rejected => Some("Rejected"),
@@ -255,10 +253,10 @@ mod tests {
             host: Some("mbp.home".into()),
             os: Some("darwin".into()),
             arch: Some("arm64".into()),
-            roles: roles.iter().map(|role| role.to_string()).collect(),
+            roles: roles.iter().map(|role| crate::harness_credentials::ComputerRole::from_wire(role).unwrap()).collect(),
             online: true,
             last_seen: None,
-            approval_state: state.into(),
+            approval_state: RuntimeApprovalState::from_wire(state).unwrap(),
             harnesses: harnesses.iter().map(|name| name.to_string()).collect(),
             installable: Vec::new(),
             keys: Vec::new(),
@@ -283,7 +281,7 @@ mod tests {
 
     fn device(kind: &str, state: &str) -> VaultDeviceView {
         VaultDeviceView {
-            kind: kind.into(),
+            kind: crate::harness_credentials::VaultRecipientKind::from_wire(kind).unwrap(),
             id: "rt_1".into(),
             name: "MacBook".into(),
             host: Some("mbp".into()),
@@ -292,7 +290,7 @@ mod tests {
             machine_id: None,
             public_key: Some("x25519:key".into()),
             fingerprint: Some("rtfp-1111-2222-3333-4444-5555".into()),
-            approval_state: state.into(),
+            approval_state: RuntimeApprovalState::from_wire(state).unwrap(),
             approved_by: Some("local-user".into()),
             approved_at: Some("2026-01-01T00:00:00.000Z".into()),
             removed_at: None,
@@ -363,11 +361,11 @@ mod tests {
         let entry = VaultAuditEntry {
             id: "audit_1".into(),
             action: "vault.rotate".into(),
-            subject_kind: "vault".into(),
+            subject_kind: crate::harness_credentials::VaultAuditSubjectKind::Vault,
             subject_id: "vault_install".into(),
             subject_label: "Credential vault".into(),
             actor_id: "local-user".into(),
-            detail: serde_json::json!({ "credentials": 2, "recipients": 3 }),
+            detail: serde_json::json!({ "credentials": 2, "recipients": 3 }).as_object().unwrap().clone(),
             created_at: "2026-01-01T00:00:00.000Z".into(),
         };
         assert!(audit_subject(&entry).contains("2 credentials, 3 devices"));

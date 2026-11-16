@@ -152,7 +152,7 @@ pub fn runtime_vault_state(runtime: &Runtime, vault: Option<&VaultView>) -> Runt
         return RuntimeVaultState::Missing;
     };
     let wrapped = vault.recipients.iter().any(|recipient| {
-        recipient.kind == "runtime"
+        recipient.kind == crate::harness_credentials::VaultRecipientKind::Runtime
             && recipient.id == runtime.id
             && recipient
                 .fingerprint
@@ -256,7 +256,7 @@ mod tests {
                 ciphertext: "AAAA".into(),
             },
             recipients: vec![VaultRecipientSummary {
-                kind: "runtime".into(),
+                kind: crate::harness_credentials::VaultRecipientKind::Runtime,
                 id: "rt_1".into(),
                 fingerprint: recipient_fingerprint.map(str::to_owned),
             }],

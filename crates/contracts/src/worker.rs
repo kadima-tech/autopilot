@@ -1,0 +1,420 @@
+//! The worker wire protocol's messages (the "Worker wire protocol" section of
+//! `index.ts`): what a runtime and the control plane send each other.
+
+use serde_json::{Map, Value};
+
+use crate::attachments::AttachmentData;
+use crate::chat::ChatSurface;
+use crate::credential_broker::{LeaseBilling, LeaseBrokerCapability};
+use crate::design_review::DesignHandoffReference;
+use crate::harness::{DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessInstance, HarnessModelCatalog};
+use crate::harness_credentials::{HarnessCredentialProbe, LeaseCredential, SealedBoxEnvelope};
+use crate::runtime_identity::RuntimeApprovalState;
+use crate::views::ReportedRunUsage;
+use crate::worker_protocol::{LeaseChat, LeaseGit, LeasePurpose, WorkspaceTransport};
+use crate::view;
+
+/// A run-scoped capability the worker hands to the harness; the token
+/// authorises exactly one lease.
+#[view]
+pub struct AgentToolAccess {
+    /// Project-scoped PM tools; never available to code runs.
+    #[contract(optional)]
+    pub planning_url: Option<String>,
+    /// Null when the repository has no review remote.
+    pub open_change_url: Option<String>,
+    pub image_url: String,
+    #[contract(optional)]
+    pub memory_url: Option<String>,
+    /// Where the harness asks before a tool call; absent on older control planes.
+    #[contract(optional)]
+    pub approval_url: Option<String>,
+    /// Bearer token scoped to the current run.
+    pub token: String,
+}
+
+#[view]
+pub struct WorkerCapabilities {
+    pub adapters: Vec<String>,
+    pub models: Vec<String>,
+    pub cwd_worktrees: bool,
+    #[contract(optional)]
+    pub max_concurrent: Option<i64>,
+    #[contract(optional)]
+    pub harnesses: Option<Vec<DetectedHarness>>,
+    #[contract(optional)]
+    pub config_candidates: Option<Vec<HarnessConfigCandidate>>,
+    #[contract(optional)]
+    pub sandbox: Option<Option<DetectedSandbox>>,
+    #[contract(optional)]
+    pub instances: Option<Vec<HarnessInstance>>,
+    /// Worker protocol version; absent means 1.
+    #[contract(optional)]
+    pub protocol: Option<i64>,
+    /// Supports the read-only portfolio role.
+    #[contract(optional)]
+    pub supervisor_chat: Option<bool>,
+    /// Transports this runtime can run leases with; absent means `["shared"]`.
+    #[contract(optional)]
+    pub workspaces: Option<Vec<WorkspaceTransport>>,
+}
+
+#[view]
+pub struct WorkerHello {
+    pub runtime_id: String,
+    pub token: String,
+    pub name: String,
+    pub host: String,
+    pub os: String,
+    pub arch: String,
+    #[contract(optional)]
+    pub machine_id: Option<String>,
+    /// Canonical `x25519:` public key.
+    #[contract(optional)]
+    pub public_key: Option<String>,
+    #[contract(optional)]
+    pub fingerprint: Option<String>,
+    pub capabilities: WorkerCapabilities,
+}
+
+#[crate::contract]
+pub enum LeaseCompletionStatus {
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[view]
+pub struct LeaseHeartbeat {
+    /// v2 names the surface; v1 implies it by the message type.
+    #[contract(optional)]
+    pub surface: Option<ChatSurface>,
+    pub run_id: String,
+    pub lease_id: String,
+    pub epoch: i64,
+}
+
+#[view]
+pub struct LeaseEventBody {
+    #[contract(rename = "type")]
+    pub kind: String,
+    pub payload: Value,
+}
+
+#[view]
+pub struct LeaseEvent {
+    #[contract(optional)]
+    pub surface: Option<ChatSurface>,
+    pub run_id: String,
+    pub lease_id: String,
+    pub epoch: i64,
+    pub event: LeaseEventBody,
+}
+
+#[view]
+pub struct LeaseComplete {
+    #[contract(optional)]
+    pub surface: Option<ChatSurface>,
+    pub run_id: String,
+    pub lease_id: String,
+    pub epoch: i64,
+    pub status: LeaseCompletionStatus,
+    #[contract(optional)]
+    pub summary: Option<String>,
+    #[contract(optional)]
+    pub error: Option<String>,
+    /// v2: the parsed contents of the lease's declared `chat.output` file.
+    #[contract(optional)]
+    pub output: Option<Value>,
+    /// v1 design leases: the same contents under their old name.
+    #[contract(optional)]
+    pub artifact: Option<Value>,
+    /// Git transport: the commit pushed to `git.pushRef`.
+    #[contract(optional)]
+    pub head_sha: Option<String>,
+    #[contract(optional)]
+    pub usage: Option<ReportedRunUsage>,
+}
+
+#[view]
+pub struct CredentialReadiness {
+    pub profile_id: String,
+    pub ready: bool,
+    /// Safe, plaintext-free reason when `ready` is false.
+    #[contract(optional)]
+    pub detail: Option<Option<String>>,
+}
+
+#[view]
+pub struct CredentialsReport {
+    pub profiles: Vec<CredentialReadiness>,
+}
+
+#[view]
+pub struct WorkspaceProbe {
+    pub install_id: Option<String>,
+}
+
+#[view]
+pub struct SandboxInstallResult {
+    pub request_id: String,
+    pub ok: bool,
+    pub detail: String,
+    #[contract(optional)]
+    pub sandbox: Option<Option<DetectedSandbox>>,
+}
+
+#[view]
+pub struct HarnessInstallResult {
+    pub request_id: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
+#[view]
+pub struct ModelsRefreshResult {
+    pub request_id: String,
+    /// Fresh catalogs keyed by harness id.
+    pub catalogs: indexmap::IndexMap<String, HarnessModelCatalog>,
+    pub ok: bool,
+    #[contract(optional)]
+    pub detail: Option<String>,
+}
+
+/// Everything a runtime sends the control plane.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "type")]
+pub enum WorkerToControl {
+    #[serde(rename = "hello")]
+    Hello(Box<WorkerHello>),
+    #[serde(rename = "heartbeat")]
+    Heartbeat(LeaseHeartbeat),
+    #[serde(rename = "event")]
+    Event(LeaseEvent),
+    #[serde(rename = "complete")]
+    Complete(LeaseComplete),
+    #[serde(rename = "planning.heartbeat")]
+    PlanningHeartbeat(LeaseHeartbeat),
+    #[serde(rename = "planning.event")]
+    PlanningEvent(LeaseEvent),
+    #[serde(rename = "planning.complete")]
+    PlanningComplete(LeaseComplete),
+    #[serde(rename = "design.heartbeat")]
+    DesignHeartbeat(LeaseHeartbeat),
+    #[serde(rename = "design.event")]
+    DesignEvent(LeaseEvent),
+    #[serde(rename = "design.complete")]
+    DesignComplete(LeaseComplete),
+    #[serde(rename = "supervisor.heartbeat")]
+    SupervisorHeartbeat(LeaseHeartbeat),
+    #[serde(rename = "supervisor.event")]
+    SupervisorEvent(LeaseEvent),
+    #[serde(rename = "supervisor.complete")]
+    SupervisorComplete(LeaseComplete),
+    #[serde(rename = "credentials.report")]
+    CredentialsReport(CredentialsReport),
+    #[serde(rename = "workspace.probe")]
+    WorkspaceProbe(WorkspaceProbe),
+    #[serde(rename = "sandbox.install.result")]
+    SandboxInstallResult(SandboxInstallResult),
+    #[serde(rename = "harness.install.result")]
+    HarnessInstallResult(HarnessInstallResult),
+    #[serde(rename = "models.refresh.result")]
+    ModelsRefreshResult(ModelsRefreshResult),
+}
+
+/// The encrypted material an approved runtime receives on connect and when the
+/// vault changes: one sealed copy of the vault key and credential ciphertexts.
+#[view]
+#[derive(Default)]
+pub struct VaultDelivery {
+    #[contract(optional)]
+    pub vault_key: Option<Option<SealedBoxEnvelope>>,
+    #[contract(optional)]
+    pub credentials: Option<Vec<HarnessCredentialProbe>>,
+}
+
+#[view]
+pub struct HelloApproval {
+    pub state: RuntimeApprovalState,
+    pub fingerprint: Option<String>,
+    pub key_changed: bool,
+}
+
+#[view]
+pub struct HelloOk {
+    pub runtime_id: String,
+    pub heartbeat_ms: i64,
+    /// Worker protocol version this control plane speaks; absent means 1.
+    #[contract(optional)]
+    pub protocol: Option<i64>,
+    /// File the runtime reads and echoes back to prove a shared data directory.
+    #[contract(optional)]
+    pub workspace_probe: Option<String>,
+    #[contract(optional)]
+    pub approval: Option<HelloApproval>,
+    #[contract(flatten)]
+    pub vault: VaultDelivery,
+}
+
+#[view]
+pub struct VaultUpdate {
+    #[contract(flatten)]
+    pub vault: VaultDelivery,
+}
+
+#[view]
+pub struct InstallRequest {
+    pub request_id: String,
+}
+
+#[view]
+pub struct ModelsRefreshRequest {
+    pub request_id: String,
+    #[contract(optional)]
+    pub harness_id: Option<String>,
+}
+
+#[view]
+pub struct HarnessInstallRequest {
+    pub request_id: String,
+    pub harness_id: String,
+}
+
+#[view]
+pub struct LeaseTask {
+    pub title: String,
+    pub objective: String,
+    pub risk: String,
+    /// Images travel with the work, so a worker does not need to call back.
+    #[contract(optional)]
+    pub attachments: Option<Vec<AttachmentData>>,
+    #[contract(optional)]
+    pub design: Option<DesignHandoffReference>,
+}
+
+/// The harness configuration a run applies, when the task chose one.
+#[view]
+pub struct LeaseProfile {
+    /// Env var the harness reads its config dir from.
+    pub config_dir_env: Option<String>,
+    pub subdir: Option<String>,
+    pub files: indexmap::IndexMap<String, String>,
+    pub settings: Map<String, Value>,
+    /// The config directory the profile was imported from.
+    #[contract(optional)]
+    pub source_path: Option<Option<String>>,
+}
+
+#[view]
+pub struct LeaseWorkspace {
+    /// The control plane's path; a `git` transport worker uses its own directory.
+    pub path: String,
+    #[contract(optional)]
+    pub transport: Option<WorkspaceTransport>,
+    /// The run branch this worktree is on.
+    pub branch: String,
+    /// The workstream branch this run branch was forked from.
+    pub base_ref: String,
+    /// The branch the workstream will merge into.
+    pub base_branch: String,
+    pub repo_path: String,
+}
+
+/// One leased chat turn.
+#[view]
+pub struct Lease {
+    /// Protocol v1 surface marker, still sent beside `chat`.
+    #[contract(optional)]
+    pub purpose: Option<LeasePurpose>,
+    /// Protocol v2: how to run this turn.
+    #[contract(optional)]
+    pub chat: Option<LeaseChat>,
+    pub lease_id: String,
+    pub epoch: i64,
+    pub run_id: String,
+    pub workstream_id: String,
+    pub adapter: String,
+    pub model: String,
+    pub task: LeaseTask,
+    /// A harness conversation to continue; null starts a fresh session.
+    #[contract(optional)]
+    pub resume_session_id: Option<Option<String>>,
+    /// This run resolves a merge conflict.
+    #[contract(optional)]
+    pub conflict_fix: Option<bool>,
+    #[contract(optional)]
+    pub tools: Option<Option<AgentToolAccess>>,
+    pub profile: Option<LeaseProfile>,
+    #[contract(optional)]
+    pub billing: Option<LeaseBilling>,
+    #[contract(optional)]
+    pub broker: Option<LeaseBrokerCapability>,
+    #[contract(optional)]
+    pub credential: Option<Option<LeaseCredential>>,
+    #[contract(optional)]
+    pub git: Option<LeaseGit>,
+    pub workspace: LeaseWorkspace,
+}
+
+#[view]
+pub struct CancelRequest {
+    pub run_id: String,
+}
+
+#[view]
+pub struct ErrorMessage {
+    pub message: String,
+}
+
+/// Everything the control plane sends a runtime.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "type")]
+pub enum ControlToWorker {
+    #[serde(rename = "hello.ok")]
+    HelloOk(HelloOk),
+    #[serde(rename = "vault.update")]
+    VaultUpdate(VaultUpdate),
+    #[serde(rename = "sandbox.install")]
+    SandboxInstall(InstallRequest),
+    #[serde(rename = "models.refresh")]
+    ModelsRefresh(ModelsRefreshRequest),
+    #[serde(rename = "harness.install")]
+    HarnessInstall(HarnessInstallRequest),
+    #[serde(rename = "lease")]
+    Lease(Box<Lease>),
+    #[serde(rename = "cancel")]
+    Cancel(CancelRequest),
+    #[serde(rename = "error")]
+    Error(ErrorMessage),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn control_messages_read_by_type() {
+        let message: ControlToWorker = serde_json::from_value(json!({
+            "type": "hello.ok",
+            "runtimeId": "rt_local",
+            "heartbeatMs": 5000,
+            "protocol": 2,
+            "approval": { "state": "approved", "fingerprint": null, "keyChanged": false }
+        }))
+        .unwrap();
+        let ControlToWorker::HelloOk(ok) = message else { panic!("hello.ok") };
+        assert_eq!(ok.protocol, Some(2));
+        assert_eq!(ok.vault, VaultDelivery::default());
+        let cancel: ControlToWorker = serde_json::from_value(json!({ "type": "cancel", "runId": "r" })).unwrap();
+        assert_eq!(cancel, ControlToWorker::Cancel(CancelRequest { run_id: "r".into() }));
+    }
+
+    #[test]
+    fn a_v1_completion_round_trips() {
+        let raw = json!({ "type": "design.complete", "runId": "r", "leaseId": "l", "epoch": 1, "status": "completed", "artifact": { "x": 1 } });
+        let message: WorkerToControl = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&message).unwrap(), raw);
+    }
+}

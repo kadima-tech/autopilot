@@ -3,8 +3,7 @@
 Status: Engineering, Planning, Design and Projects are implemented natively
 in GPUI, in one window. The native app is its own process and command
 (`pnpm native`) and is the only client. The TypeScript workbench has been
-removed; the Tauri and Electron shells remain checked in as deprecated
-artifacts for a separate removal decision and are not a usable client.
+removed, and so have the Tauri and Electron shells that hosted it.
 
 ## The constraint
 
@@ -302,9 +301,6 @@ expands the same way.
   Every request, the `/api/stream` SSE feed included, sends
   `Authorization: Bearer <token>`. A 401 shows up as "the control plane
   requires a token" or "rejected the token" instead of a generic HTTP error.
-
-The deprecated Tauri shell's own remote mode is described in
-`apps/tauri/README.md`; it is not part of the native app.
 
 ## What the native engineering view does today
 
@@ -691,8 +687,7 @@ on, and capture, a stale frame.
 - **Build cost.** GPUI pulls about 700 crates. Cold debug build of
   `apps/native`: about 4.5 min on a 14-core M-series machine (207 s of
   dependencies on the first attempt, plus about 57 s), then about 10 s
-  incremental. The native workspace is separate from `apps/tauri`, so Tauri
-  builds do not pay for it, and the reverse.
+  incremental.
 - **Shaders.** `runtime_shaders` compiles the Metal shaders at launch, so a
   build does not need Xcode's separately-downloaded Metal toolchain. A
   bundled release could switch to precompiled shaders.
@@ -783,7 +778,7 @@ explicit route (`--screen`, `--workstream`) wins over it.
 
 ## Packaging (planned; not built yet)
 
-The native app would ship as its own bundle, not inside the Tauri bundle. The
+The native app would ship as its own bundle. The
 development bundle `scripts/native.mjs` builds (Info.plist, icon, ad-hoc
 signature) is the starting point; a release also needs a real version and a
 Developer ID signature with the hardened runtime, and notarisation.

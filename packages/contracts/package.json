@@ -14,7 +14,8 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsx --test src/*.test.ts"
+    "test": "tsx --test src/*.test.ts",
+    "fixtures": "tsx scripts/fixtures.ts"
   },
   "dependencies": {
     "libsodium-wrappers": "^0.8.4",

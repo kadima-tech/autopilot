@@ -1,0 +1,23 @@
+[package]
+name = "autopilot-contracts"
+version = "0.1.0"
+description = "The Rust port of packages/contracts: wire types, validation and shared rules for the API, the worker and the native app"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+autopilot-contracts-derive = { path = "derive" }
+base64 = "0.22"
+blake2 = "0.10"
+chacha20poly1305 = "0.10"
+crypto_box = "0.9"
+getrandom = "0.2"
+hkdf = "0.12"
+indexmap = { version = "2", features = ["serde"] }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+# JavaScript objects keep insertion order; so do contract values.
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+zeroize = "1"
