@@ -2,7 +2,6 @@
 //! sessions, breakout cards and focus links, over the shared chat registry.
 
 use autopilot_kit::cards::{self, card, decide, hint, row, title};
-use autopilot_chat::widgets::images::gallery;
 use autopilot_chat::widgets::{detail, tone_line};
 use autopilot_chat::{ChatWidget, WidgetCx, WidgetRegistry};
 use autopilot_shared::chat::ChatEntry;
@@ -11,7 +10,6 @@ use autopilot_shared::planning::{
     action_kind, action_title, apply_label, outcome_title, pending_proposals, PlanningTarget,
     APPLY, DISMISS, OPEN,
 };
-use autopilot_shared::pm_report::pm_report;
 use autopilot_shared::present::Tone;
 use autopilot_ui::theme::{color, theme};
 use autopilot_ui::{Pill, Tag};
@@ -26,7 +24,7 @@ pub fn set() -> WidgetRegistry {
         .with(Breakout)
         .with(Focus)
         .with(Memory)
-        .with(Report)
+        .with(autopilot_kit::pm_report::Report)
 }
 
 /// `planning.action`: a proposal with Apply / Dismiss while it is pending,
@@ -394,81 +392,6 @@ impl ChatWidget for Memory {
                         decide(ctx, &target, OPEN, "Correct in Memory").into_any_element(),
                     ),
                 )
-            })
-            .into_any_element()
-    }
-}
-
-/// `pm.report`: what a worker's completion, failure, block or decision request
-/// means, and who has to act. A terse report stays one quiet line.
-struct Report;
-
-impl ChatWidget for Report {
-    fn kind(&self) -> &'static str {
-        "pm.report"
-    }
-
-    fn render(
-        &self,
-        entry: &ChatEntry,
-        ctx: &WidgetCx,
-        _: &mut Window,
-        cx: &mut App,
-    ) -> AnyElement {
-        let data = entry.widget_data();
-        let report = pm_report(&data.data);
-        let project_id = data.text("supervisorProjectId");
-        let project_name = data.text("supervisorProjectName");
-        let reply = data.data["supervisorSourceSeq"]
-            .as_i64()
-            .filter(|seq| *seq > 0 && !project_id.is_empty())
-            .map(|seq| autopilot_shared::supervisor::reply_target(&project_id, seq));
-        if report.terse && !report.decision_required {
-            return tone_line(Tone::Faint)
-                .child(report.line())
-                .into_any_element();
-        }
-        card()
-            .child(
-                row()
-                    .child(Tag::new("PM report"))
-                    .child(Pill::new(report.pill_status(), report.pill_label()))
-                    .child(div().flex_1())
-                    .when(!report.workstream_title.is_empty(), |el| {
-                        el.child(hint(report.workstream_title.clone()))
-                    }),
-            )
-            .when(!project_name.is_empty(), |el| {
-                el.child(title(format!("{project_name} · Project manager")))
-            })
-            .child(title(report.happened.clone()))
-            .when(!report.means.is_empty(), |el| {
-                el.child(cards::dim(report.means.clone()))
-            })
-            // The run's screenshots, at the transcript's full gallery size;
-            // each opens the chat's viewer.
-            .when(!report.visuals.images.is_empty(), |el| {
-                el.child(gallery(&entry.key, &report.visuals.images, false, ctx, cx))
-            })
-            .when_some(report.visuals.evidence.clone(), |el, evidence| {
-                // A block, not a `tone_line` row: the sentence must wrap.
-                el.child(
-                    div()
-                        .text_color(color(theme().tone(evidence.tone())))
-                        .child(evidence.text),
-                )
-            })
-            .when(!report.user_action.is_empty(), |el| {
-                el.child(title(report.user_action.clone()))
-            })
-            .when(!report.pm_handles.is_empty(), |el| {
-                el.child(hint(report.pm_handles.clone()))
-            })
-            .when(!report.escalated.is_empty(), |el| {
-                el.child(hint(report.escalated.clone()))
-            })
-            .when_some(reply, |el, target| {
-                el.child(decide(ctx, &target, "reply", "Reply to PM"))
             })
             .into_any_element()
     }

@@ -3,6 +3,7 @@
 //! onto another of its stage reorders them ([`super::reorder`]).
 
 use super::ProjectsScreen;
+use autopilot_kit::screen::LIST_WIDTH;
 use autopilot_shared::api::Project;
 use autopilot_shared::present::now_seconds;
 use autopilot_shared::projects::{
@@ -35,15 +36,16 @@ impl ProjectsScreen {
         let summary = Portfolio::of(&self.projects);
         let query = self.query.read(cx).text().to_owned();
         let filtered = filter_portfolio(&self.projects, &query, self.stage);
-        let columns = card_columns(f32::from(window.viewport_size().width));
+        let columns = card_columns(f32::from(window.viewport_size().width) - LIST_WIDTH);
         if !cx.has_active_drag() {
             self.dragging = None;
         }
 
         let head = div()
             .flex()
+            .flex_wrap()
             .items_end()
-            .gap(px(20.))
+            .gap(px(12.))
             .child(
                 div()
                     .flex()
@@ -70,7 +72,7 @@ impl ProjectsScreen {
                     ),
             )
             .child(div().flex_1())
-            .child(div().w(px(280.)).child(self.query.clone()))
+            .child(div().w(px(260.)).child(self.query.clone()))
             .child(
                 Button::new("projects-import", "Import from Conductor")
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show_import(cx))),

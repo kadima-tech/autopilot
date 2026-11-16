@@ -6,7 +6,10 @@ use autopilot_kit::tracker_panel::TrackerPanels;
 use autopilot_kit::OtherTabs;
 use autopilot_plugin::{intents, Intent, Plugin, Registrar, View, Workspace};
 use autopilot_shared::bug_report::Shown;
+use autopilot_shared::layout::contribution_ref;
+use autopilot_shared::projects::sections::{Home, ProjectPage};
 use autopilot_shared::projects::DetailTab;
+use autopilot_shared::usage::ActiveHarness;
 use autopilot_shared::stream::StreamMessage;
 use autopilot_shared::view_state::ProjectsState;
 use gpui::{AnyView, App, Context, Entity, Window};
@@ -15,6 +18,8 @@ use serde_json::Value;
 pub const PLUGIN: &str = "autopilot.projects";
 /// The slot a project page's tabs fill.
 const DETAIL_SLOT: &str = "detail";
+/// The slot other plugins add the Head of Product's chat widgets to.
+const CHAT_SLOT: &str = "chat";
 
 pub struct ProjectsPlugin;
 
@@ -30,14 +35,24 @@ impl Plugin for ProjectsPlugin {
         });
         registrar.view("view", |context, _, cx| {
             let saved: ProjectsState = context.saved();
-            let client = context.client.clone();
+            let (client, links) = (context.client.clone(), context.links.clone());
+            let chat = context.chat_slot(&contribution_ref(PLUGIN, CHAT_SLOT));
             let others = OtherTabs::new(context.clone(), PLUGIN, DETAIL_SLOT);
             let trackers = TrackerPanels::new(context.clone(), PLUGIN, crate::integrations::SLOT);
             let screen = screen::mount(&context, cx, sync, |cx| {
+                // The Head of Product's conversation shows project managers'
+                // reports, the one widget it needs beyond the shared ones.
+                let widgets = chat.build(
+                    autopilot_kit::widgets::engineering().with(autopilot_kit::pm_report::Report),
+                    cx,
+                );
                 ProjectsScreen::new(
                     client,
+                    links,
+                    widgets,
+                    Home::parse(saved.home.as_deref()),
                     saved.detail_id,
-                    saved.tab.as_deref().and_then(DetailTab::parse),
+                    saved.tab.as_deref().and_then(ProjectPage::parse),
                     cx,
                 )
                 .with_other_tabs(others)
@@ -89,10 +104,12 @@ impl View for ProjectsView {
     }
 
     fn state(&self, cx: &App) -> Value {
-        let opened = self.screen.read(cx).opened();
+        let screen = self.screen.read(cx);
+        let opened = screen.opened();
         serde_json::to_value(ProjectsState {
             detail_id: opened.map(|(id, _)| id.to_owned()),
             tab: opened.map(|(_, tab)| tab.key().to_owned()),
+            home: Some(screen.home().key().to_owned()),
         })
         .unwrap_or_default()
     }
@@ -103,8 +120,9 @@ impl View for ProjectsView {
             match (intent.name.as_str(), id) {
                 (intents::PROJECT_OPEN, Some(id)) => screen.open_project(id, cx),
                 (intents::PROJECT_SETTINGS_OPEN, Some(id)) => {
-                    screen.open_project_tab(id, DetailTab::Harnesses, cx)
+                    screen.open_project_tab(id, DetailTab::Harnesses.into(), cx)
                 }
+                (intents::SUPERVISOR_OPEN, _) => screen.show_supervisor(cx),
                 (intents::PROJECT_OPEN | intents::PROJECT_SETTINGS_OPEN, None) => {}
                 (intents::PROJECT_CLOSE, _) => screen.close_project(cx),
                 (intents::PROJECT_IMPORT, _) => screen.show_import(cx),
@@ -112,6 +130,10 @@ impl View for ProjectsView {
             }
             true
         })
+    }
+
+    fn active_harness(&self, cx: &App) -> Option<ActiveHarness> {
+        screen::turn_harness(self.screen.read(cx).chat_turn(cx))
     }
 
     fn shown(&self, cx: &App) -> Option<Shown> {

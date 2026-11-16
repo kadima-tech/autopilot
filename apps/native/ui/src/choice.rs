@@ -21,6 +21,8 @@ pub struct Choices {
     counts: BTreeMap<usize, usize>,
     focus: Vec<FocusHandle>,
     on_select: Option<SelectHandler>,
+    /// Up and Down step through the items instead of Left and Right.
+    vertical: bool,
 }
 
 impl Choices {
@@ -32,6 +34,7 @@ impl Choices {
             counts: BTreeMap::new(),
             focus: Vec::new(),
             on_select: None,
+            vertical: false,
         }
     }
 
@@ -47,6 +50,7 @@ impl Choices {
             counts,
             focus,
             on_select,
+            vertical,
         } = self;
         let count = labels.len();
         labels.into_iter().enumerate().map(move |(ix, label)| {
@@ -72,11 +76,15 @@ impl Choices {
                     .tab_stop(active)
                     .focus(|style| style.border_color(color(theme().base.accent)))
                     .on_key_down(move |event, window, cx| {
-                        if let Some(next) = autopilot_shared::present::tab_key_index(
-                            ix,
-                            count,
-                            &event.keystroke.key,
-                        ) {
+                        let key = match event.keystroke.key.as_str() {
+                            "up" if vertical => "left",
+                            "down" if vertical => "right",
+                            "left" | "right" if vertical => "",
+                            key => key,
+                        };
+                        if let Some(next) =
+                            autopilot_shared::present::tab_key_index(ix, count, key)
+                        {
                             if let (Some(handler), Some(handle)) = (&key_handler, handles.get(next))
                             {
                                 window.focus(handle);
@@ -137,13 +145,17 @@ pub trait ChoiceBuilder: Sized {
     }
 }
 
-/// `.tabs-strip`: an accent underline marks the active tab.
+/// `.tabs-strip`: an accent underline marks the active tab. A
+/// [`Tabs::vertical`] strip is a side list, its active item marked on the
+/// left, with optional headings between items.
 #[derive(IntoElement)]
 pub struct Tabs {
     choices: Choices,
     /// Present when the strip scrolls horizontally; the selected tab is kept
     /// in view.
     scroll: Option<ScrollHandle>,
+    /// A vertical strip's headings, each shown above the item it names.
+    headings: BTreeMap<usize, SharedString>,
 }
 
 impl Tabs {
@@ -151,7 +163,20 @@ impl Tabs {
         Self {
             choices: Choices::new(id),
             scroll: None,
+            headings: BTreeMap::new(),
         }
+    }
+
+    /// A side list: one item per row, Up and Down move between them.
+    pub fn vertical(mut self) -> Self {
+        self.choices.vertical = true;
+        self
+    }
+
+    /// A heading above item `ix` of a vertical strip.
+    pub fn heading(mut self, ix: usize, label: impl Into<SharedString>) -> Self {
+        self.headings.insert(ix, label.into());
+        self
     }
 
     /// Make a narrow strip scroll sideways and keep the selected tab visible,
@@ -172,8 +197,49 @@ impl ChoiceBuilder for Tabs {
 impl RenderOnce for Tabs {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let base = theme().base;
-        let Tabs { choices, scroll } = self;
+        let Tabs {
+            choices,
+            scroll,
+            mut headings,
+        } = self;
         let root = choices.id.clone();
+        if choices.vertical {
+            return div()
+                .id(root)
+                .flex()
+                .flex_col()
+                .gap(px(1.))
+                .children(choices.items(move |item, active| {
+                    item.px(px(10.))
+                        .py(px(6.))
+                        .rounded(px(5.))
+                        .border_l_2()
+                        .text_size(text::control())
+                        .when(active, |el| {
+                            el.border_color(color(base.accent))
+                                .bg(color(base.panel_2))
+                                .text_color(color(base.text))
+                        })
+                        .when(!active, |el| {
+                            el.border_color(color(base.bg))
+                                .text_color(color(base.dim))
+                                .hover(move |el| el.text_color(color(base.text)))
+                        })
+                }).enumerate().flat_map(move |(ix, item)| {
+                    let heading = headings.remove(&ix).map(|label| {
+                        div()
+                            .pt(px(if ix == 0 { 0. } else { 10. }))
+                            .pb(px(3.))
+                            .px(px(10.))
+                            .text_size(px(10.))
+                            .text_color(color(base.faint))
+                            .child(label.to_uppercase())
+                            .into_any_element()
+                    });
+                    heading.into_iter().chain(std::iter::once(item.into_any_element()))
+                }))
+                .into_any_element();
+        }
         let scrollable = scroll.is_some();
         if let (Some(scroll), Some(selected)) = (scroll.as_ref(), choices.selected) {
             scroll.scroll_to_item(selected);
@@ -202,6 +268,7 @@ impl RenderOnce for Tabs {
                             .hover(move |el| el.text_color(color(base.text)))
                     })
             }))
+            .into_any_element()
     }
 }
 

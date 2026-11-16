@@ -22,7 +22,7 @@ pub enum ScreenEvent {
     PickProject(String),
     /// Reuse Planning's existing board for a portfolio drill-down.
     OpenBoard(String),
-    /// Show the Head of Product (Planning, all projects).
+    /// Show the Head of Product, which supervises every project (Projects).
     OpenSupervisor,
     /// Open the originating PM, including when its project is already selected.
     OpenPm {
@@ -56,7 +56,7 @@ impl ScreenEvent {
                 HostRequest::Intent(Intent::new(intents::BOARD_OPEN).in_project(id.clone()))
             }
             Self::OpenSupervisor => {
-                HostRequest::Intent(Intent::new(intents::SUPERVISOR_OPEN).in_all_work())
+                HostRequest::Intent(Intent::new(intents::SUPERVISOR_OPEN))
             }
             Self::OpenPm {
                 project,
@@ -237,9 +237,12 @@ pub fn fetch_in<V: 'static, T: Send + 'static>(
 
 /// The screen's list column, the sidebar's width and surface: a fixed head
 /// (search and create) over the scrolling list.
+/// The width of a screen's [`list_column`].
+pub const LIST_WIDTH: f32 = 320.;
+
 pub fn list_column(head: AnyElement, children: Vec<AnyElement>) -> impl IntoElement {
     Panel::new()
-        .w(px(320.))
+        .w(px(LIST_WIDTH))
         .flex_none()
         .h_full()
         .border_r_1()

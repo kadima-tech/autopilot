@@ -1,19 +1,20 @@
-//! A project's page: the hero (stage, organisation, description, actions,
-//! metrics), the web's tabs, and every tab but Harnesses
-//! (`ProjectDetail.tsx`). Design opens the native Design screen on this
-//! project; New task opens the native dialog.
+//! A project's page: the header (stage, organisation, description, the next
+//! actions, figures), the area strip, Overview (what is happening and the
+//! setup at a glance), Design's way into the Design screen, and the
+//! Repositories, Rules and Skills settings pages.
 
 use super::{columns, empty, panel, prose, ProjectsScreen};
+use autopilot_kit::screen::{show, ScreenEvent};
 use autopilot_shared::api::Project;
 use autopilot_shared::present::{now_seconds, relative_time, workstream_tone, Tone};
+use autopilot_shared::projects::sections::{self, Area};
 use autopilot_shared::projects::{
     default_branches, description, last_activity, project_tasks, project_workstreams,
-    repository_meta, repository_sub, source_label, spaced, task_tone, DetailTab, Stage,
+    repository_meta, repository_sub, spaced, task_tone, DetailTab, Stage,
 };
-use autopilot_kit::screen::show;
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{Button, Keycap, Segmented, StageBadge, StatusDot, Tag};
+use autopilot_ui::{Button, StageBadge, StatusDot, Tabs, Tag};
 use gpui::{
     div, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, SharedString, Window,
 };
@@ -48,7 +49,7 @@ fn metric(value: String, label: &'static str) -> AnyElement {
 }
 
 /// `.project-detail-about dl`: a small label over a value.
-fn fact(label: &'static str, value: impl Into<SharedString>) -> AnyElement {
+pub(super) fn fact(label: &'static str, value: impl Into<SharedString>) -> AnyElement {
     let base = theme().base;
     div()
         .flex_1()
@@ -102,69 +103,177 @@ fn row(
         .child(div().text_color(color(base.faint)).child("›"))
 }
 
+/// A place on the project page's area strip: one of the page's areas, or a
+/// tab another plugin contributes (by its index among those).
+#[derive(Clone, Copy, PartialEq)]
+enum AreaItem {
+    Area(Area),
+    Other(usize),
+}
+
 impl ProjectsScreen {
+    /// A project's page: who it is and the next action, the area strip
+    /// (Overview, Design, other plugins' tabs, Settings), then the area.
     pub(super) fn render_detail(
         &mut self,
         project: &Project,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let header = self.project_header(project, cx);
+        let strip = self.render_areas(cx);
+
+        if !self.on(DetailTab::Agents) {
+            self.agents = None;
+            self.tools = None;
+        }
+        let other = self.others.element();
+        let body = match other {
+            Some(other) => other.into_any_element(),
+            None => match self.tab.area() {
+                Area::Overview => self.overview_tab(project, cx),
+                Area::Design => {
+                    let id = project.id.clone();
+                    handoff(
+                        "Design",
+                        "Design reviews for this project open in the Design screen.",
+                        Button::new("project-open-design", "Open Design")
+                            .primary()
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.go(show::DESIGN, Some(id.clone()), None, cx)
+                            }))
+                            .into_any_element(),
+                    )
+                }
+                Area::Settings => self.render_settings(project, window, cx),
+            },
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .px(px(18.))
+            .pt(px(14.))
+            .pb(px(22.))
+            .min_w_0()
+            .child(header)
+            .child(strip)
+            .child(body)
+            .into_any_element()
+    }
+
+    /// The strip's places in order: Overview and Design where the layout
+    /// lists them, other plugins' tabs, and Settings last.
+    fn area_items(&self) -> Vec<AreaItem> {
+        let areas = sections::areas(&self.tabs);
+        let (settings, rest): (Vec<Area>, Vec<Area>) =
+            areas.into_iter().partition(|area| *area == Area::Settings);
+        rest.into_iter()
+            .map(AreaItem::Area)
+            .chain((0..self.others.len()).map(AreaItem::Other))
+            .chain(settings.into_iter().map(AreaItem::Area))
+            .collect()
+    }
+
+    fn render_areas(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let items = self.area_items();
+        if self.area_focus.len() != items.len() {
+            self.area_focus = items.iter().map(|_| cx.focus_handle()).collect();
+        }
+        let titles: Vec<String> = self.others.titles().collect();
+        let labels: Vec<SharedString> = items
+            .iter()
+            .map(|item| match item {
+                AreaItem::Area(area) => area.label().into(),
+                AreaItem::Other(ix) => titles.get(*ix).cloned().unwrap_or_default().into(),
+            })
+            .collect();
+        let current = match self.others.selected() {
+            Some(ix) => AreaItem::Other(ix),
+            None => AreaItem::Area(self.tab.area()),
+        };
+        let selected = items.iter().position(|item| *item == current).unwrap_or(0);
+        div()
+            .flex()
+            .min_w_0()
+            .border_b_1()
+            .border_color(color(theme().base.line_soft))
+            .child(
+                Tabs::new("project-areas")
+                    .scrollable(self.areas_scroll.clone())
+                    .items(labels)
+                    .keyboard_focus(self.area_focus.clone())
+                    .selected(selected)
+                    .on_select(cx.listener(move |this, ix: &usize, window, cx| {
+                        match items.get(*ix).copied() {
+                            Some(AreaItem::Area(area)) => {
+                                this.set_tab(sections::area_page(area, this.tab, &this.tabs), cx)
+                            }
+                            Some(AreaItem::Other(other)) => {
+                                this.others.open(other, window, cx);
+                                cx.notify();
+                            }
+                            None => {}
+                        }
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// Who the project is, what it is for, the next action and the figures
+    /// that say how it is doing. Wraps instead of clipping when narrow.
+    fn project_header(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
         let stage = Stage::of(project);
         let id = project.id.clone();
         let activity = last_activity(project)
             .map(|at| relative_time(at, now_seconds()))
             .unwrap_or_else(|| "—".to_owned());
-        let task_total = project.task_count.unwrap_or_else(|| {
-            self.tasks
-                .as_ref()
-                .map_or(0, |tasks| project_tasks(tasks, &project.id).len() as i64)
+        let task_total = project.task_count.map(|n| n.to_string()).unwrap_or_else(|| {
+            self.tasks.as_ref().map_or_else(
+                || "—".to_owned(),
+                |tasks| project_tasks(tasks, &project.id).len().to_string(),
+            )
         });
 
-        let (open_planning, open_engineering, settings, new_task) =
-            (id.clone(), id.clone(), id.clone(), id.clone());
+        let (pm, board, engineering, new_task) = (id.clone(), id.clone(), id.clone(), id);
         let actions = div()
             .flex()
             .flex_wrap()
             .gap(px(6.))
             .mt(px(4.))
             .child(
-                Button::new("project-settings", "Project settings").on_click(cx.listener(
-                    move |this, _: &ClickEvent, window, cx| {
-                        this.show_dialog(Some(settings.clone()), window, cx)
-                    },
-                )),
-            )
-            .child(
-                Button::new("project-open-planning", "Open planning").on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| {
-                        this.go(show::PLANNING, Some(open_planning.clone()), None, cx)
-                    },
-                )),
-            )
-            .child(
-                Button::new("project-open-engineering", "Open engineering").on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| {
-                        this.go(
-                            show::ENGINEERING,
-                            Some(open_engineering.clone()),
-                            None,
-                            cx,
-                        )
-                    },
-                )),
-            )
-            .child(
                 Button::new("project-new-task", "+ New task")
                     .primary()
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.show_new_task(new_task.clone(), window, cx)
                     })),
+            )
+            .child(
+                Button::new("project-open-pm", "Project manager").on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        this.go(show::PLANNING, Some(pm.clone()), None, cx)
+                    },
+                )),
+            )
+            .child(
+                Button::new("project-open-board", "Board").on_click(cx.listener(
+                    move |_, _: &ClickEvent, _, cx| cx.emit(ScreenEvent::OpenBoard(board.clone())),
+                )),
+            )
+            .child(
+                Button::new("project-open-engineering", "Engineering").on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        this.go(show::ENGINEERING, Some(engineering.clone()), None, cx)
+                    },
+                )),
             );
 
-        let hero = div()
+        div()
             .flex()
-            .gap(px(24.))
+            .flex_wrap()
+            .gap(px(16.))
             .px(px(18.))
             .py(px(16.))
             .rounded(px(10.))
@@ -174,17 +283,25 @@ impl ProjectsScreen {
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(260.))
                     .flex()
                     .flex_col()
                     .gap(px(7.))
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .gap(px(7.))
                             .text_size(px(10.5))
                             .text_color(color(base.faint))
+                            .child(
+                                Button::new("project-back", "‹ All projects").on_click(
+                                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.close_project(cx)
+                                    }),
+                                ),
+                            )
                             .child(StageBadge::new(stage.key(), stage.label()))
                             .child(project.organization_label().to_owned())
                             .when(project.source.as_deref() == Some("conductor"), |el| {
@@ -193,7 +310,8 @@ impl ProjectsScreen {
                     )
                     .child(
                         div()
-                            .text_size(px(25.))
+                            .min_w_0()
+                            .text_size(px(22.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(project.name.clone()),
                     )
@@ -204,7 +322,7 @@ impl ProjectsScreen {
                             .line_height(px(18.))
                             .text_color(color(base.dim))
                             .child(description(project).map(str::to_owned).unwrap_or_else(|| {
-                                "No description yet. Project settings is the place to capture what this container is for.".to_owned()
+                                "No description yet. Add one in Settings › General.".to_owned()
                             })),
                     )
                     .child(actions),
@@ -212,188 +330,22 @@ impl ProjectsScreen {
             .child(
                 div()
                     .flex_none()
-                    .w(px(260.))
+                    .w(px(240.))
                     .flex()
-                    .flex_col()
-                    .justify_center()
+                    .flex_wrap()
+                    .content_center()
                     .gap(px(6.))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(6.))
-                            .child(metric(project.repositories.len().to_string(), "repositories"))
-                            .child(metric(task_total.to_string(), "planning tasks")),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(6.))
-                            .child(metric(project.active_workstreams.to_string(), "active workstreams"))
-                            .child(metric(activity, "last activity")),
-                    ),
-            );
-
-        let harness_count = self.harness_assigned(project, cx);
-        let labels: Vec<String> = self
-            .tabs
-            .iter()
-            .map(|tab| {
-                let count = match tab {
-                    DetailTab::Environments => {
-                        Some(self.environments.as_ref().map_or(0, |ledger| ledger.environments.len()))
-                    }
-                    DetailTab::Repositories => Some(project.repositories.len()),
-                    DetailTab::Harnesses => Some(harness_count),
-                    DetailTab::Integrations => {
-                        Some(self.providers.len() + project.integrations.len())
-                    }
-                    _ => None,
-                };
-                match count {
-                    Some(count) => format!("{}  {count}", tab.label()),
-                    None => tab.label().to_owned(),
-                }
-            })
-            .chain(self.others.titles())
-            .collect();
-        let selected = match self.others.selected() {
-            Some(ix) => self.tabs.len() + ix,
-            None => self
-                .tabs
-                .iter()
-                .position(|tab| *tab == self.tab)
-                .unwrap_or(0),
-        };
-        let tabs = Segmented::new("project-tabs")
-            .items(labels)
-            .selected(selected)
-            .on_select(cx.listener(|this, ix: &usize, window, cx| {
-                match this.tabs.get(*ix).copied() {
-                    Some(tab) => this.set_tab(tab, cx),
-                    None => {
-                        this.others.open(*ix - this.tabs.len(), window, cx);
-                        cx.notify();
-                    }
-                }
-            }));
-
-        if self.tab != DetailTab::Agents {
-            self.agents = None;
-            self.tools = None;
-        }
-        let other = self.others.element();
-        let body = match self.tab {
-            _ if other.is_some() => other
-                .map(IntoElement::into_any_element)
-                .unwrap_or_else(|| div().into_any_element()),
-            DetailTab::Overview => self.overview_tab(project, cx),
-            DetailTab::Environments => self.environments_tab(project, window, cx),
-            DetailTab::Design => handoff(
-                "Design",
-                "Design tickets for this project open in the native Design screen.",
-                Button::new("project-open-design", "Open Design")
-                    .primary()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.go(show::DESIGN, Some(id.clone()), None, cx)
-                    }))
-                    .into_any_element(),
-            ),
-            DetailTab::Routing => self.routing_tab(project, cx),
-            DetailTab::Repositories => self.repositories_tab(project, cx),
-            DetailTab::Harnesses => self.harnesses_tab(project, window, cx),
-            DetailTab::Integrations => self.integrations_tab(project, window, cx),
-            DetailTab::Agents => self.agents_tab(project, cx),
-            DetailTab::Rules => rules_tab(project),
-            DetailTab::Skills => skills_tab(),
-        };
-
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .px(px(18.))
-            .pt(px(14.))
-            .pb(px(22.))
-            .child(
-                div().flex().child(
-                    Button::new("project-back", "‹ All projects").on_click(
-                        cx.listener(|this, _: &ClickEvent, _, cx| this.close_project(cx)),
-                    ),
-                ),
+                    .child(metric(project.active_workstreams.to_string(), "active workstreams"))
+                    .child(metric(task_total, "planning tasks"))
+                    .child(metric(project.repositories.len().to_string(), "repositories"))
+                    .child(metric(activity, "last activity")),
             )
-            .child(hero)
-            .child(div().flex().child(tabs))
-            .child(body)
             .into_any_element()
     }
 
+    /// What is happening (active work and planning) and the project's
+    /// setup at a glance, each line a way into its settings page.
     fn overview_tab(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
-        let order: Vec<&str> = self.projects.iter().map(|p| p.id.as_str()).collect();
-        let position = order.iter().position(|id| *id == project.id).unwrap_or(0);
-        let (left, right) = (project.id.clone(), project.id.clone());
-        let busy = self.reorder.busy;
-        let about = panel("About", None, Vec::new())
-            .child(prose(
-                description(project)
-                    .unwrap_or("This project has no description yet.")
-                    .to_owned(),
-            ))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(14.))
-                    .child(fact("Stage", Stage::of(project).label()))
-                    .child(fact("Source", source_label(project))),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(14.))
-                    .child(fact(
-                        "Workspaces",
-                        format!(
-                            "{} open · {} total",
-                            project.open_workspaces, project.total_workspaces
-                        ),
-                    ))
-                    .child(fact(
-                        "Configuration keys",
-                        match project.configuration.len() {
-                            0 => "None yet".to_owned(),
-                            n => n.to_string(),
-                        },
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(fact(
-                        "Tab order",
-                        format!("{} of {}", position + 1, order.len()),
-                    ))
-                    .child(
-                        Button::new("project-move-left", "‹ Earlier")
-                            .disabled(position == 0)
-                            .pending(busy)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.move_project(left.clone(), -1, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("project-move-right", "Later ›")
-                            .disabled(position + 1 >= order.len())
-                            .pending(busy)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.move_project(right.clone(), 1, cx)
-                            })),
-                    )
-                    .child(Keycap::new("⌥←"))
-                    .child(Keycap::new("⌥→")),
-            )
-            .children(self.reorder.banners());
-
         let tasks = match (&self.tasks, &self.tasks_error) {
             (Some(tasks), _) => project_tasks(tasks, &project.id),
             _ => Vec::new(),
@@ -401,10 +353,10 @@ impl ProjectsScreen {
         let open_board = project.id.clone();
         let mut planning = panel(
             "Planning tasks",
-            Some(tasks.len()),
-            vec![Button::new("project-open-board", "Open board")
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.go(show::PLANNING, Some(open_board.clone()), None, cx)
+            self.tasks.as_ref().map(|_| tasks.len()),
+            vec![Button::new("project-tasks-board", "Open board")
+                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    cx.emit(ScreenEvent::OpenBoard(open_board.clone()))
                 }))
                 .into_any_element()],
         );
@@ -414,43 +366,45 @@ impl ProjectsScreen {
             }
             (None, None) => planning.child(empty("Loading planning tasks…")),
             (Some(_), _) if tasks.is_empty() => planning.child(empty(
-                "No planning tasks yet. Capture intent on the planning board.",
+                "No planning tasks yet. Capture intent with the project manager or on the board.",
             )),
-            (Some(_), _) => planning.child(div().flex().flex_col().gap(px(2.)).children(
-                tasks.iter().take(6).map(|task| {
-                    let project_id = project.id.clone();
-                    row(
-                        format!("project-task-{}", task.id).into(),
-                        task_tone(task),
-                        task.title.clone(),
-                        vec![spaced(&task.status)],
-                    )
-                    .on_click(cx.listener(
-                        move |this, _: &ClickEvent, _, cx| {
-                            this.go(show::PLANNING, Some(project_id.clone()), None, cx)
-                        },
-                    ))
-                }),
-            )),
+            (Some(_), error) => planning
+                .when_some(error.as_ref(), |el, error| {
+                    el.child(empty(format!(
+                        "Showing the last tasks read; refreshing failed: {error}"
+                    )))
+                })
+                .child(div().flex().flex_col().gap(px(2.)).children(
+                    tasks.iter().take(6).map(|task| {
+                        let board = project.id.clone();
+                        row(
+                            format!("project-task-{}", task.id).into(),
+                            task_tone(task),
+                            task.title.clone(),
+                            vec![spaced(&task.status)],
+                        )
+                        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                            cx.emit(ScreenEvent::OpenBoard(board.clone()))
+                        }))
+                    }),
+                )),
         };
 
         let workstreams = project_workstreams(&self.workstreams, &project.id);
         let now = now_seconds();
         let engineering = project.id.clone();
         let mut recent = panel(
-            "Recent workstreams",
+            "Recent work",
             Some(workstreams.len()),
-            vec![
-                Button::new("project-open-engineering-2", "Open engineering")
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.go(show::ENGINEERING, Some(engineering.clone()), None, cx)
-                    }))
-                    .into_any_element(),
-            ],
+            vec![Button::new("project-work-engineering", "Open engineering")
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.go(show::ENGINEERING, Some(engineering.clone()), None, cx)
+                }))
+                .into_any_element()],
         );
         recent = if workstreams.is_empty() {
             recent.child(empty(
-                "No workstreams yet. Start one with New task, or spawn from a planning task.",
+                "No work yet. Start some with New task, or from a planning task.",
             ))
         } else {
             recent.child(div().flex().flex_col().gap(px(2.)).children(
@@ -462,28 +416,88 @@ impl ProjectsScreen {
                         ws.title.clone(),
                         vec![spaced(&ws.status), relative_time(&ws.updated_at, now)],
                     )
-                    .on_click(cx.listener(
-                        move |this, _: &ClickEvent, _, cx| {
-                            this.go(
-                                show::ENGINEERING,
-                                Some(project_id.clone()),
-                                Some(ws_id.clone()),
-                                cx,
-                            )
-                        },
-                    ))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.go(
+                            show::ENGINEERING,
+                            Some(project_id.clone()),
+                            Some(ws_id.clone()),
+                            cx,
+                        )
+                    }))
                 }),
             ))
         };
+
         columns(
             vec![],
-            vec![about.into_any_element(), planning.into_any_element()],
+            vec![recent.into_any_element(), planning.into_any_element()],
         )
-        .child(recent)
+        .child(self.setup_panel(cx))
         .into_any_element()
     }
 
-    fn repositories_tab(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
+    /// Every settings page with what it covers and whom it reaches: the
+    /// map of Settings, one click from each page.
+    fn setup_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        let base = theme().base;
+        let groups = sections::settings_pages(&self.tabs);
+        panel("Setup", None, Vec::new())
+            .children(groups.into_iter().map(|(group, pages)| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .child(
+                        div()
+                            .px(px(7.))
+                            .pt(px(4.))
+                            .text_size(px(10.))
+                            .text_color(color(base.faint))
+                            .child(group.label().to_uppercase()),
+                    )
+                    .children(pages.into_iter().map(|page| {
+                        div()
+                            .id(SharedString::from(format!("project-setup-{}", page.key())))
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(8.))
+                            .px(px(7.))
+                            .py(px(5.))
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .hover(move |el| el.bg(color(base.panel_2)))
+                            .child(
+                                div()
+                                    .w(px(130.))
+                                    .flex_none()
+                                    .text_size(text::control())
+                                    .child(page.label()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(160.))
+                                    .text_size(text::small())
+                                    .text_color(color(base.dim))
+                                    .child(page.summary()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(color(base.faint))
+                                    .child(page.scope().label()),
+                            )
+                            .child(div().text_color(color(base.faint)).child("›"))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.set_tab(page, cx)
+                            }))
+                    }))
+            }))
+            .into_any_element()
+    }
+
+    pub(super) fn repositories_tab(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
         let manage = project.id.clone();
         let mut list = panel(
@@ -544,7 +558,7 @@ fn handoff(title: &'static str, text_: &'static str, action: AnyElement) -> AnyE
         .into_any_element()
 }
 
-fn rules_tab(project: &Project) -> AnyElement {
+pub(super) fn rules_tab(project: &Project) -> AnyElement {
     let base = theme().base;
     let branches = default_branches(project);
     let bases = if branches.is_empty() {
@@ -583,7 +597,7 @@ fn rules_tab(project: &Project) -> AnyElement {
     .into_any_element()
 }
 
-fn skills_tab() -> AnyElement {
+pub(super) fn skills_tab() -> AnyElement {
     columns(
         vec![panel("Project skills", Some(0), Vec::new())
             .child(empty("No project-specific skills yet. This is where reusable instructions for this product will be attached, so a run can discover them without repeating context in every objective."))
