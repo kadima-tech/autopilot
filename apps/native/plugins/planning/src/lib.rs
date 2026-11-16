@@ -54,6 +54,8 @@ struct Loaded<T> {
     key: String,
     value: Option<T>,
     loading: bool,
+    /// `value` is what was kept from an earlier read; fresh content is on its way.
+    refreshing: bool,
     error: Option<String>,
 }
 
@@ -63,6 +65,7 @@ impl<T> Default for Loaded<T> {
             key: String::new(),
             value: None,
             loading: false,
+            refreshing: false,
             error: None,
         }
     }
@@ -336,12 +339,17 @@ impl PlanningScreen {
         }
         self.loading = true;
         let id = project.clone();
-        screen::fetch(
+        screen::query(
             &self.client,
             cx,
             move |client| client.planning(&id),
-            move |this, result, cx| {
-                this.loading = false;
+            move |this, result, stage, cx| {
+                if stage.refreshing() && this.overview.is_some() {
+                    return;
+                }
+                if !stage.refreshing() {
+                    this.loading = false;
+                }
                 if this.project.as_deref() != Some(project.as_str()) {
                     return;
                 }
@@ -408,12 +416,18 @@ impl PlanningScreen {
             return;
         }
         let seq = self.board.read_started();
-        screen::fetch(
+        screen::query(
             &self.client,
             cx,
             |client| client.project_tasks(),
-            move |this, result, cx| {
-                if this.tasks_read.finish() {
+            move |this, result, stage, cx| {
+                // Cached content only fills an empty view: it never replaces
+                // what the screen holds, which may be newer after a write.
+                if stage.refreshing() && this.tasks.value.is_some() {
+                    return;
+                }
+                this.tasks.refreshing = stage.refreshing();
+                if !stage.refreshing() && this.tasks_read.finish() {
                     this.load_tasks(cx);
                 }
                 match result {
@@ -440,15 +454,19 @@ impl PlanningScreen {
         self.history.loading = true;
         let before = self.history_before;
         let request = id.clone();
-        screen::fetch(
+        screen::query(
             &self.client,
             cx,
             move |client| client.planning_detail(&request, before),
-            move |this, result, _| {
+            move |this, result, stage, _| {
                 if this.history.key != id || this.history_before != before {
                     return;
                 }
-                this.history.loading = false;
+                if stage.refreshing() && this.history.value.is_some() {
+                    return;
+                }
+                this.history.refreshing = stage.refreshing();
+                this.history.loading = stage.refreshing();
                 match result {
                     Ok(detail) => {
                         this.history.value = Some(detail);
@@ -475,15 +493,19 @@ impl PlanningScreen {
         }
         self.notes.loading = true;
         let request = project.clone();
-        screen::fetch(
+        screen::query(
             &self.client,
             cx,
             move |client| client.project_notes(&request),
-            move |this, result, _| {
+            move |this, result, stage, _| {
                 if this.notes.key != project {
                     return;
                 }
-                this.notes.loading = false;
+                if stage.refreshing() && this.notes.value.is_some() {
+                    return;
+                }
+                this.notes.refreshing = stage.refreshing();
+                this.notes.loading = stage.refreshing();
                 match result {
                     Ok(notes) => {
                         this.notes.value = Some(notes);

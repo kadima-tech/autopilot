@@ -265,12 +265,15 @@ impl ProjectsScreen {
         if !self.tasks_read.start() {
             return;
         }
-        screen::fetch(
+        screen::query(
             &self.client,
             cx,
             |client| client.project_tasks(),
-            |this, result, cx| {
-                if this.tasks_read.finish() {
+            |this, result, stage, cx| {
+                if stage.refreshing() && this.tasks.is_some() {
+                    return;
+                }
+                if !stage.refreshing() && this.tasks_read.finish() {
                     this.load_tasks(cx);
                 }
                 match result {

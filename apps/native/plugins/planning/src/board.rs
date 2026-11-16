@@ -371,6 +371,10 @@ impl PlanningScreen {
             .when_some(banners, |el, banner| {
                 el.child(div().flex_none().px(px(20.)).pb(px(8.)).child(banner))
             })
+            .children(
+                screen::refresh_row(self.tasks.refreshing, self.tasks.error.as_deref())
+                    .map(|note| div().flex_none().px(px(20.)).pb(px(8.)).child(note)),
+            )
             .when(view.shown == 0, |el| {
                 el.child(self.render_empty(&view, &filters, cx))
             })
