@@ -6,12 +6,12 @@
 
 use crate::panel::{empty, panel};
 use crate::screen::{self, ScreenEvent};
-use autopilot_shared::api::ApiClient;
 use autopilot_shared::api::{run_command, Harness, Project};
 use autopilot_shared::harness::instances::harness_accounts;
 use autopilot_shared::harness::{
-    accounts_unreported, harness_instance_key, ready_harnesses, HarnessInstanceOption,
-    HarnessPolicy, HarnessSelection, InstanceChoice, PickerSpec, CONTROL_PLANE_OUTDATED,
+    accounts_unreported, CONTROL_PLANE_OUTDATED,
+    harness_instance_key, ready_harnesses, HarnessInstanceOption, HarnessPolicy, HarnessSelection,
+    InstanceChoice, PickerSpec,
 };
 use autopilot_shared::present::plural;
 use autopilot_shared::projects::harness::{
@@ -20,10 +20,8 @@ use autopilot_shared::projects::harness::{
 use autopilot_ui::harness_picker;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{hint_text, Banner, Button, Checkbox, Field, HarnessPicker, Select, Tag};
-use gpui::{
-    div, prelude::*, px, AnyElement, ClickEvent, Context, EventEmitter, FontWeight, Render,
-    SharedString, Window,
-};
+use autopilot_shared::api::ApiClient;
+use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, EventEmitter, FontWeight, Render, SharedString, Window};
 
 /// Every account of every ready harness: the tab's cards.
 fn account_options(ready: &[&Harness]) -> Vec<HarnessInstanceOption> {
@@ -36,10 +34,7 @@ const DEFAULTS_ID: &str = "__harness_defaults__";
 
 /// The harness settings in effect: resolved against the defaults when the API sent them.
 fn effective(project: &Project) -> &Map<String, Value> {
-    project
-        .effective_configuration
-        .as_ref()
-        .unwrap_or(&project.configuration)
+    project.effective_configuration.as_ref().unwrap_or(&project.configuration)
 }
 
 /// The editor's unsaved draft and save state.
@@ -70,12 +65,7 @@ impl EventEmitter<ScreenEvent> for HarnessEditor {}
 
 impl HarnessEditor {
     pub fn for_project(client: ApiClient, harnesses: Vec<Harness>, project: Project) -> Self {
-        Self {
-            client,
-            harnesses,
-            project: Some(project),
-            edit: HarnessEdit::default(),
-        }
+        Self { client, harnesses, project: Some(project), edit: HarnessEdit::default() }
     }
 
     pub fn for_defaults(client: ApiClient, harnesses: Vec<Harness>) -> Self {
@@ -83,10 +73,7 @@ impl HarnessEditor {
             client,
             harnesses,
             project: None,
-            edit: HarnessEdit {
-                global: true,
-                ..Default::default()
-            },
+            edit: HarnessEdit { global: true, ..Default::default() },
         }
     }
 
@@ -98,10 +85,7 @@ impl HarnessEditor {
     /// The project after a refresh; a different project starts a fresh draft.
     pub fn set_project(&mut self, project: Project, cx: &mut Context<Self>) {
         if self.project.as_ref().map(|current| current.id.as_str()) != Some(project.id.as_str()) {
-            self.edit = HarnessEdit {
-                defaults: self.edit.defaults.take(),
-                ..Default::default()
-            };
+            self.edit = HarnessEdit { defaults: self.edit.defaults.take(), ..Default::default() };
         }
         self.project = Some(project);
         cx.notify();
@@ -202,11 +186,7 @@ impl HarnessEditor {
         let project = if project_id == DEFAULTS_ID {
             self.defaults_project()
         } else {
-            let Some(project) = self
-                .project
-                .clone()
-                .filter(|project| project.id == project_id)
-            else {
+            let Some(project) = self.project.clone().filter(|project| project.id == project_id) else {
                 return;
             };
             project
@@ -228,11 +208,7 @@ impl HarnessEditor {
         let project = if global {
             self.defaults_project()
         } else {
-            let Some(project) = self
-                .project
-                .clone()
-                .filter(|project| project.id == project_id)
-            else {
+            let Some(project) = self.project.clone().filter(|project| project.id == project_id) else {
                 return;
             };
             project
@@ -242,37 +218,18 @@ impl HarnessEditor {
         let policy = HarnessPolicy::read(effective(&project));
         let (command, payload, saved) = if global {
             // The defaults are a complete setup: every setting is stored.
-            let (configuration, saved) =
-                harness::save(&project.configuration, &policy, &draft, &ready);
+            let (configuration, saved) = harness::save(&project.configuration, &policy, &draft, &ready);
             let defaults: Map<String, Value> = harness::OVERRIDABLE_KEYS
                 .iter()
-                .filter_map(|key| {
-                    configuration
-                        .get(*key)
-                        .filter(|value| !value.is_null())
-                        .map(|value| ((*key).to_owned(), value.clone()))
-                })
+                .filter_map(|key| configuration.get(*key).filter(|value| !value.is_null()).map(|value| ((*key).to_owned(), value.clone())))
                 .collect();
-            (
-                "app.settings.update",
-                json!({ "harnessDefaults": defaults }),
-                saved,
-            )
+            ("app.settings.update", json!({ "harnessDefaults": defaults }), saved)
         } else {
             // A project stores only what differs from the defaults.
             let inherited = HarnessPolicy::read(&self.edit.defaults.clone().unwrap_or_default());
-            let (configuration, saved) = harness::save_overrides(
-                &project.configuration,
-                &policy,
-                &inherited,
-                &draft,
-                &ready,
-            );
-            (
-                "project.update",
-                save_payload(&project.id, configuration),
-                saved,
-            )
+            let (configuration, saved) =
+                harness::save_overrides(&project.configuration, &policy, &inherited, &draft, &ready);
+            ("project.update", save_payload(&project.id, configuration), saved)
         };
         self.edit.project_id = project.id.clone();
         self.edit.status.start();
@@ -327,35 +284,20 @@ impl HarnessEditor {
             .items_center()
             .gap(px(6.))
             .child(
-                Button::new(
-                    "harness-scope-project",
-                    format!("This project · {}", project.name),
-                )
-                .when(!global, |button| button.primary())
-                .on_click(
-                    cx.listener(|this, _: &ClickEvent, _, cx| this.set_harness_scope(false, cx)),
-                ),
+                Button::new("harness-scope-project", format!("This project · {}", project.name))
+                    .when(!global, |button| button.primary())
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_harness_scope(false, cx))),
             )
             .child(
                 Button::new("harness-scope-global", "All projects (defaults)")
                     .when(global, |button| button.primary())
-                    .on_click(
-                        cx.listener(|this, _: &ClickEvent, _, cx| this.set_harness_scope(true, cx)),
-                    ),
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_harness_scope(true, cx))),
             );
         if let Some(error) = self.edit.defaults_error.clone() {
-            return div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(bar)
-                .child(Banner::error(error))
-                .into_any_element();
+            return div().flex().flex_col().gap(px(6.)).child(bar).child(Banner::error(error)).into_any_element();
         }
         if global {
-            bar = bar.child(hint_text(
-                "Every project uses these unless it overrides a setting.",
-            ));
+            bar = bar.child(hint_text("Every project uses these unless it overrides a setting."));
             return bar.into_any_element();
         }
         let ready = self.ready();
@@ -382,18 +324,15 @@ impl HarnessEditor {
             let pid = project.id.clone();
             let inherited = inherited.clone();
             let adapters = adapters.clone();
-            bar = bar.child(Tag::new(harness::setting_label(key))).child(
-                Button::new(SharedString::from(format!("harness-reset-{key}")), "Reset").on_click(
-                    cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        let (inherited, adapters) = (inherited.clone(), adapters.clone());
-                        this.edit_harness(
-                            &pid,
-                            move |d, _| harness::reset_key(d, key, &inherited, &adapters),
-                            cx,
-                        )
-                    }),
-                ),
-            );
+            bar = bar
+                .child(Tag::new(harness::setting_label(key)))
+                .child(
+                    Button::new(SharedString::from(format!("harness-reset-{key}")), "Reset")
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            let (inherited, adapters) = (inherited.clone(), adapters.clone());
+                            this.edit_harness(&pid, move |d, _| harness::reset_key(d, key, &inherited, &adapters), cx)
+                        })),
+                );
         }
         bar.into_any_element()
     }
@@ -412,10 +351,7 @@ impl HarnessEditor {
         let policy = HarnessPolicy::read(effective(project));
         let draft = self.harness_draft(project);
         let options = account_options(&ready);
-        let selected_count = options
-            .iter()
-            .filter(|o| draft.selected(o, &options))
-            .count();
+        let selected_count = options.iter().filter(|o| draft.selected(o, &options)).count();
         let status = if self.edit.project_id == project.id {
             self.edit.status.clone()
         } else {
@@ -781,12 +717,6 @@ impl Render for HarnessEditor {
         let scope_bar = self.harness_scope_bar(&project, cx);
         let scoped = self.harness_scope(&project);
         let body = self.harness_editor(&scoped, window, cx);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(scope_bar)
-            .child(body)
-            .into_any_element()
+        div().flex().flex_col().gap(px(12.)).child(scope_bar).child(body).into_any_element()
     }
 }

@@ -4,9 +4,7 @@
 //! whitespace and parse integers with `parseInt`. Ports call these instead of
 //! Rust's own (different) definitions, so a limit or a cut lands in the same place.
 
-pub use crate::schema::{
-    js_is_whitespace as is_whitespace, js_length as length, js_number as number, js_trim as trim,
-};
+pub use crate::schema::{js_is_whitespace as is_whitespace, js_length as length, js_number as number, js_trim as trim};
 
 /// `Number.parseInt(text, 10)`: leading whitespace, an optional sign, then the
 /// longest run of digits; NaN when there are none.
@@ -17,10 +15,7 @@ pub fn parse_int(text: &str) -> f64 {
         Some(b'+') => (1.0, &rest[1..]),
         _ => (1.0, rest),
     };
-    let run: String = digits
-        .chars()
-        .take_while(|ch| ch.is_ascii_digit())
-        .collect();
+    let run: String = digits.chars().take_while(|ch| ch.is_ascii_digit()).collect();
     if run.is_empty() {
         return f64::NAN;
     }
@@ -50,9 +45,7 @@ pub fn truncate(text: &str, max: usize) -> String {
 /// case-insensitively first, then lower case before upper, as ICU's root
 /// collation does for these inputs.
 pub fn locale_compare(a: &str, b: &str) -> std::cmp::Ordering {
-    a.to_lowercase()
-        .cmp(&b.to_lowercase())
-        .then_with(|| b.cmp(a))
+    a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| b.cmp(a))
 }
 
 /// JavaScript truthiness of a JSON value (`null`, `false`, `0`, `""` are falsy).
@@ -75,19 +68,10 @@ pub fn to_string(value: Option<&serde_json::Value>) -> Option<String> {
         None | Some(Value::Null) => None,
         Some(Value::String(text)) => Some(text.clone()),
         Some(Value::Bool(flag)) => Some(flag.to_string()),
-        Some(Value::Number(number)) => Some(
-            number
-                .as_f64()
-                .map(crate::schema::js_number)
-                .unwrap_or_else(|| number.to_string()),
-        ),
-        Some(Value::Array(items)) => Some(
-            items
-                .iter()
-                .map(|item| to_string(Some(item)).unwrap_or_default())
-                .collect::<Vec<_>>()
-                .join(","),
-        ),
+        Some(Value::Number(number)) => Some(number.as_f64().map(crate::schema::js_number).unwrap_or_else(|| number.to_string())),
+        Some(Value::Array(items)) => {
+            Some(items.iter().map(|item| to_string(Some(item)).unwrap_or_default()).collect::<Vec<_>>().join(","))
+        }
         Some(Value::Object(_)) => Some("[object Object]".to_string()),
     }
 }
@@ -102,9 +86,7 @@ pub fn parse_date_ms(text: &str) -> Option<f64> {
     let bytes = text.as_bytes();
     let digits = |from: usize, len: usize| -> Option<i64> {
         let part = text.get(from..from + len)?;
-        part.bytes()
-            .all(|b| b.is_ascii_digit())
-            .then(|| part.parse().ok())?
+        part.bytes().all(|b| b.is_ascii_digit()).then(|| part.parse().ok())?
     };
     let year = digits(0, 4)?;
     if bytes.get(4) != Some(&b'-') || bytes.get(7) != Some(&b'-') {
@@ -150,8 +132,7 @@ pub fn parse_date_ms(text: &str) -> Option<f64> {
                 if zone.len() != 4 || !zone.bytes().all(|b| b.is_ascii_digit()) {
                     return None;
                 }
-                offset_minutes = sign
-                    * (zone[0..2].parse::<i64>().ok()? * 60 + zone[2..4].parse::<i64>().ok()?);
+                offset_minutes = sign * (zone[0..2].parse::<i64>().ok()? * 60 + zone[2..4].parse::<i64>().ok()?);
             }
         }
         if hour > 24 || minute > 59 || second > 59 {
@@ -172,10 +153,7 @@ pub fn parse_date_ms(text: &str) -> Option<f64> {
 
 /// Milliseconds since the epoch, like `Date.now()`.
 pub fn now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as f64)
-        .unwrap_or(0.0)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)
 }
 
 #[cfg(test)]
@@ -185,20 +163,12 @@ mod tests {
     #[test]
     fn dates_parse_like_date_parse() {
         assert_eq!(parse_date_ms("1970-01-01T00:00:00Z"), Some(0.0));
-        assert_eq!(
-            parse_date_ms("2026-11-16T09:30:00.123Z"),
-            Some(1_794_821_400_123.0)
-        );
-        assert_eq!(
-            parse_date_ms("2026-11-16T10:30:00+01:00"),
-            parse_date_ms("2026-11-16T09:30:00Z")
-        );
-        assert_eq!(
-            parse_date_ms("2026-11-16"),
-            parse_date_ms("2026-11-16T00:00:00Z")
-        );
+        assert_eq!(parse_date_ms("2026-11-16T09:30:00.123Z"), Some(1_794_821_400_123.0));
+        assert_eq!(parse_date_ms("2026-11-16T10:30:00+01:00"), parse_date_ms("2026-11-16T09:30:00Z"));
+        assert_eq!(parse_date_ms("2026-11-16"), parse_date_ms("2026-11-16T00:00:00Z"));
         assert_eq!(parse_date_ms("yesterday"), None);
     }
+
 
     #[test]
     fn parse_int_reads_a_leading_integer() {

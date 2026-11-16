@@ -82,7 +82,8 @@ impl Choices {
                             "left" | "right" if vertical => "",
                             key => key,
                         };
-                        if let Some(next) = autopilot_shared::present::tab_key_index(ix, count, key)
+                        if let Some(next) =
+                            autopilot_shared::present::tab_key_index(ix, count, key)
                         {
                             if let (Some(handler), Some(handle)) = (&key_handler, handles.get(next))
                             {
@@ -208,42 +209,35 @@ impl RenderOnce for Tabs {
                 .flex()
                 .flex_col()
                 .gap(px(1.))
-                .children(
-                    choices
-                        .items(move |item, active| {
-                            item.px(px(10.))
-                                .py(px(6.))
-                                .rounded(px(5.))
-                                .border_l_2()
-                                .text_size(text::control())
-                                .when(active, |el| {
-                                    el.border_color(color(base.accent))
-                                        .bg(color(base.panel_2))
-                                        .text_color(color(base.text))
-                                })
-                                .when(!active, |el| {
-                                    el.border_color(color(base.bg))
-                                        .text_color(color(base.dim))
-                                        .hover(move |el| el.text_color(color(base.text)))
-                                })
+                .children(choices.items(move |item, active| {
+                    item.px(px(10.))
+                        .py(px(6.))
+                        .rounded(px(5.))
+                        .border_l_2()
+                        .text_size(text::control())
+                        .when(active, |el| {
+                            el.border_color(color(base.accent))
+                                .bg(color(base.panel_2))
+                                .text_color(color(base.text))
                         })
-                        .enumerate()
-                        .flat_map(move |(ix, item)| {
-                            let heading = headings.remove(&ix).map(|label| {
-                                div()
-                                    .pt(px(if ix == 0 { 0. } else { 10. }))
-                                    .pb(px(3.))
-                                    .px(px(10.))
-                                    .text_size(px(10.))
-                                    .text_color(color(base.faint))
-                                    .child(label.to_uppercase())
-                                    .into_any_element()
-                            });
-                            heading
-                                .into_iter()
-                                .chain(std::iter::once(item.into_any_element()))
-                        }),
-                )
+                        .when(!active, |el| {
+                            el.border_color(color(base.bg))
+                                .text_color(color(base.dim))
+                                .hover(move |el| el.text_color(color(base.text)))
+                        })
+                }).enumerate().flat_map(move |(ix, item)| {
+                    let heading = headings.remove(&ix).map(|label| {
+                        div()
+                            .pt(px(if ix == 0 { 0. } else { 10. }))
+                            .pb(px(3.))
+                            .px(px(10.))
+                            .text_size(px(10.))
+                            .text_color(color(base.faint))
+                            .child(label.to_uppercase())
+                            .into_any_element()
+                    });
+                    heading.into_iter().chain(std::iter::once(item.into_any_element()))
+                }))
                 .into_any_element();
         }
         let scrollable = scroll.is_some();

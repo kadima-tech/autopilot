@@ -48,10 +48,7 @@ pub enum PlanningPanel {
 
 fn focus_needs_task(value: &Value) -> Vec<Issue> {
     let panel = value.get("panel").and_then(Value::as_str);
-    let has_task = value
-        .get("taskId")
-        .and_then(Value::as_str)
-        .is_some_and(|task| !task.is_empty());
+    let has_task = value.get("taskId").and_then(Value::as_str).is_some_and(|task| !task.is_empty());
     if panel == Some("task") && !has_task {
         vec![Issue::custom(Vec::new(), "A task panel requires taskId")]
     } else {
@@ -88,19 +85,13 @@ pub fn design_decision_note(decision: DesignDecision, reason: &str) -> String {
         DesignDecision::Required => "Required",
         DesignDecision::NotRequired => "Not required",
     };
-    [
-        DESIGN_DECISION_HEADING,
-        "",
-        &format!("{verdict} — {}", crate::js::trim(reason)),
-    ]
-    .join("\n")
+    [DESIGN_DECISION_HEADING, "", &format!("{verdict} — {}", crate::js::trim(reason))].join("\n")
 }
 
 /// Put the latest design decision on a ticket objective, replacing an older one.
 pub fn with_design_decision(objective: &str, decision: DesignDecision, reason: &str) -> String {
     static SECTION: OnceLock<Regex> = OnceLock::new();
-    let section =
-        SECTION.get_or_init(|| Regex::new(r"(?:^|\n\n)## Design decision\n[\s\S]*$").unwrap());
+    let section = SECTION.get_or_init(|| Regex::new(r"(?:^|\n\n)## Design decision\n[\s\S]*$").unwrap());
     let stripped = section.replace(objective, "");
     let base = crate::js::trim(&stripped);
     let note = design_decision_note(decision, reason);
@@ -114,33 +105,20 @@ pub fn with_design_decision(objective: &str, decision: DesignDecision, reason: &
 /// A decision is only meaningful with a reason. Runs when the parsed action
 /// carries `designDecision`, as the TypeScript `superRefine` does.
 fn validate_design_decision(value: &Value) -> Vec<Issue> {
-    let Some(object) = value.as_object() else {
-        return Vec::new();
-    };
+    let Some(object) = value.as_object() else { return Vec::new() };
     if !object.contains_key("designDecision") {
         return Vec::new();
     }
     let mut issues = Vec::new();
-    if object
-        .get("designDecision")
-        .and_then(Value::as_str)
-        .is_none_or(str::is_empty)
-    {
+    if object.get("designDecision").and_then(Value::as_str).is_none_or(str::is_empty) {
         issues.push(Issue::custom(
             vec![PathSegment::from("designDecision")],
             "A design decision is required when a reason is recorded.",
         ));
     }
-    let reason = object
-        .get("designReason")
-        .and_then(Value::as_str)
-        .map(crate::js::trim)
-        .unwrap_or_default();
+    let reason = object.get("designReason").and_then(Value::as_str).map(crate::js::trim).unwrap_or_default();
     if reason.is_empty() {
-        issues.push(Issue::custom(
-            vec![PathSegment::from("designReason")],
-            "Explain why design is or is not required.",
-        ));
+        issues.push(Issue::custom(vec![PathSegment::from("designReason")], "Explain why design is or is not required."));
     }
     issues
 }
@@ -274,9 +252,7 @@ pub fn refinement_ticket_objective(
     ]
     .join("\n");
     match design {
-        Some((decision, reason)) if !reason.is_empty() => {
-            with_design_decision(&objective, decision, reason)
-        }
+        Some((decision, reason)) if !reason.is_empty() => with_design_decision(&objective, decision, reason),
         _ => objective,
     }
 }
@@ -491,9 +467,7 @@ pub fn wrap_planning_context(text: &str, max: usize) -> String {
         }
         let mut rest: &[u16] = &units;
         while rest.len() > width {
-            let space = rest[..width]
-                .iter()
-                .rposition(|unit| *unit == u16::from(b' '));
+            let space = rest[..width].iter().rposition(|unit| *unit == u16::from(b' '));
             let mut cut = match space {
                 Some(index) if index as f64 > width as f64 / 2.0 => index + 1,
                 _ => width,
@@ -519,48 +493,25 @@ mod tests {
     #[test]
     fn design_decisions_replace_the_tail_section() {
         let once = with_design_decision("Build it.", DesignDecision::Required, " because UI ");
-        assert_eq!(
-            once,
-            "Build it.\n\n## Design decision\n\nRequired — because UI"
-        );
+        assert_eq!(once, "Build it.\n\n## Design decision\n\nRequired — because UI");
         let twice = with_design_decision(&once, DesignDecision::NotRequired, "copy only");
-        assert_eq!(
-            twice,
-            "Build it.\n\n## Design decision\n\nNot required — copy only"
-        );
+        assert_eq!(twice, "Build it.\n\n## Design decision\n\nNot required — copy only");
     }
 
     #[test]
     fn actions_with_a_decision_need_a_reason() {
-        let err = crate::parse::<PlanningActionInput>(
-            &json!({ "kind": "create_task", "title": "x", "designDecision": "required" }),
-        )
-        .unwrap_err();
-        assert_eq!(
-            err.issues[0].message,
-            "Explain why design is or is not required."
-        );
+        let err = crate::parse::<PlanningActionInput>(&json!({ "kind": "create_task", "title": "x", "designDecision": "required" }))
+            .unwrap_err();
+        assert_eq!(err.issues[0].message, "Explain why design is or is not required.");
         assert_eq!(err.issues[0].path, vec![PathSegment::from("designReason")]);
-        let ok = crate::parse::<PlanningActionInput>(
-            &json!({ "kind": "delegate", "taskId": "t", "objective": "go" }),
-        )
-        .unwrap();
-        assert!(matches!(
-            ok,
-            PlanningActionInput::Delegate(DelegateAction {
-                risk: Risk::Low,
-                ..
-            })
-        ));
+        let ok = crate::parse::<PlanningActionInput>(&json!({ "kind": "delegate", "taskId": "t", "objective": "go" })).unwrap();
+        assert!(matches!(ok, PlanningActionInput::Delegate(DelegateAction { risk: Risk::Low, .. })));
     }
 
     #[test]
     fn long_lines_wrap_near_spaces() {
         let line = format!("{} {}", "a".repeat(8), "b".repeat(8));
-        assert_eq!(
-            wrap_planning_context(&line, 10),
-            format!("{} \n{}", "a".repeat(8), "b".repeat(8))
-        );
+        assert_eq!(wrap_planning_context(&line, 10), format!("{} \n{}", "a".repeat(8), "b".repeat(8)));
         assert_eq!(wrap_planning_context(&"c".repeat(5), 2), "cc\ncc\nc");
         assert_eq!(wrap_planning_context("😀😀", 3), "😀\n😀");
     }

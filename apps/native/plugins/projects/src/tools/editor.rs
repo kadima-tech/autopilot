@@ -2,8 +2,8 @@
 //! (name, key, permission, description, parameters, secret reference), and
 //! optionally move its grants to the new version.
 
-use autopilot_kit::screen;
 use autopilot_kit::WriteStatus;
+use autopilot_kit::screen;
 use autopilot_shared::api::ApiClient;
 use autopilot_shared::projects::tools::{self, ToolDefinition, ToolSecretRef};
 use autopilot_ui::theme::{color, text, theme};

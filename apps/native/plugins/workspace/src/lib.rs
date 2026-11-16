@@ -78,13 +78,7 @@ trait Section: Sized + 'static {
 
     /// Send one workspace command. Its effect arrives with the next served
     /// configuration, never optimistically; only a refusal is shown here.
-    fn send(
-        &mut self,
-        kind: &'static str,
-        payload: Value,
-        fallback: &'static str,
-        cx: &mut Context<Self>,
-    ) {
+    fn send(&mut self, kind: &'static str, payload: Value, fallback: &'static str, cx: &mut Context<Self>) {
         let shared = self.shared();
         if shared.status.busy {
             return;

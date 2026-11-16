@@ -17,16 +17,16 @@ use crate::theme::{color, text, theme};
 use crate::tooltip;
 use autopilot_shared::api::{run_command, ApiClient, Harness, Project, Runtime};
 use autopilot_shared::harness::catalog::refresh_payload;
+use autopilot_shared::projects::harness::{save_payload, with_auto_approve};
+use serde_json::{Map, Value};
 use autopilot_shared::harness::{
     HarnessPolicy, InstanceChoice, ModelPart, NoteTone, PickerContext, PickerSpec, PickerView,
 };
 use autopilot_shared::present::now_seconds;
-use autopilot_shared::projects::harness::{save_payload, with_auto_approve};
 use gpui::{
     div, prelude::*, px, AnyElement, App, ClickEvent, Context, ElementId, Entity, FocusHandle,
     Global, SharedString, Window,
 };
-use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -132,8 +132,7 @@ impl HarnessCatalog {
         let next = with_auto_approve(&configuration, on);
         self.policies
             .insert(project_id.to_owned(), HarnessPolicy::read(&next));
-        self.configurations
-            .insert(project_id.to_owned(), next.clone());
+        self.configurations.insert(project_id.to_owned(), next.clone());
         cx.notify();
         let client = self.client.clone();
         let payload = save_payload(project_id, next);

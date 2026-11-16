@@ -23,15 +23,10 @@ impl ProjectsScreen {
     }
 
     /// The editor for `project`, created once per opened project.
-    fn harness_editor_for(
-        &mut self,
-        project: &Project,
-        cx: &mut Context<Self>,
-    ) -> Entity<HarnessEditor> {
+    fn harness_editor_for(&mut self, project: &Project, cx: &mut Context<Self>) -> Entity<HarnessEditor> {
         if let Some((id, editor)) = &self.harness_editor {
             if *id == project.id {
-                let (editor, project, harnesses) =
-                    (editor.clone(), project.clone(), self.harnesses.clone());
+                let (editor, project, harnesses) = (editor.clone(), project.clone(), self.harnesses.clone());
                 editor.update(cx, |editor, cx| {
                     editor.set_harnesses(harnesses, cx);
                     editor.set_project(project, cx);
@@ -39,12 +34,9 @@ impl ProjectsScreen {
                 return editor;
             }
         }
-        let (client, harnesses, owned) =
-            (self.client.clone(), self.harnesses.clone(), project.clone());
+        let (client, harnesses, owned) = (self.client.clone(), self.harnesses.clone(), project.clone());
         let editor = cx.new(|_| HarnessEditor::for_project(client, harnesses, owned));
-        self._harness_events = Some(cx.subscribe(&editor, |_, _, event: &ScreenEvent, cx| {
-            cx.emit(event.clone())
-        }));
+        self._harness_events = Some(cx.subscribe(&editor, |_, _, event: &ScreenEvent, cx| cx.emit(event.clone())));
         self.harness_editor = Some((project.id.clone(), editor.clone()));
         editor
     }

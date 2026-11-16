@@ -495,7 +495,12 @@ impl ProjectsScreen {
         let tools = current.unwrap_or_else(|| {
             let client = self.client.clone();
             let panel = cx.new(|cx| {
-                crate::tools::ToolsPanel::new(client, project.id.clone(), project.name.clone(), cx)
+                crate::tools::ToolsPanel::new(
+                    client,
+                    project.id.clone(),
+                    project.name.clone(),
+                    cx,
+                )
             });
             self.tools = Some(panel.clone());
             panel

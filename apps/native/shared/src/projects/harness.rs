@@ -442,7 +442,10 @@ pub fn save_overrides(
 
 /// The configuration with auto-approve switched on or off and everything else
 /// kept; the composer's toggle saves this without opening the harness editor.
-pub fn with_auto_approve(configuration: &Map<String, Value>, on: bool) -> Map<String, Value> {
+pub fn with_auto_approve(
+    configuration: &Map<String, Value>,
+    on: bool,
+) -> Map<String, Value> {
     let mut next = configuration.clone();
     next.insert(AUTO_APPROVE_TOOLS_KEY.into(), json!(on));
     next

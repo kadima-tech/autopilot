@@ -60,12 +60,8 @@ pub enum PmOperation {
 }
 
 /// The PM escalation boundary: the only operations the PM may carry out alone.
-pub const PM_HANDLED_OPERATIONS: &[PmOperation] = &[
-    PmOperation::Report,
-    PmOperation::FileNote,
-    PmOperation::UpdatePlan,
-    PmOperation::ProposeFollowUp,
-];
+pub const PM_HANDLED_OPERATIONS: &[PmOperation] =
+    &[PmOperation::Report, PmOperation::FileNote, PmOperation::UpdatePlan, PmOperation::ProposeFollowUp];
 
 impl PmOperation {
     pub fn label(self) -> &'static str {
@@ -97,25 +93,15 @@ pub fn pm_may_handle(operation: PmOperation) -> bool {
 }
 
 /// Split requested operations along the boundary; anything else is escalated.
-pub fn apply_escalation_boundary(
-    operations: &[PmOperation],
-) -> (Vec<PmOperation>, Vec<PmOperation>) {
+pub fn apply_escalation_boundary(operations: &[PmOperation]) -> (Vec<PmOperation>, Vec<PmOperation>) {
     let mut unique: Vec<PmOperation> = Vec::new();
     for operation in operations {
         if !unique.contains(operation) {
             unique.push(*operation);
         }
     }
-    let handles = unique
-        .iter()
-        .copied()
-        .filter(|operation| pm_may_handle(*operation))
-        .collect();
-    let escalated = unique
-        .iter()
-        .copied()
-        .filter(|operation| !pm_may_handle(*operation))
-        .collect();
+    let handles = unique.iter().copied().filter(|operation| pm_may_handle(*operation)).collect();
+    let escalated = unique.iter().copied().filter(|operation| !pm_may_handle(*operation)).collect();
     (handles, escalated)
 }
 
@@ -166,13 +152,8 @@ pub struct PmReport {
 pub const PM_REPORT_EVENT: &str = "pm.report";
 
 /// Worker events that can produce a report.
-pub const PM_REPORTABLE_EVENT_TYPES: &[&str] = &[
-    "run.completed",
-    "run.failed",
-    "run.stalled",
-    "change.failed",
-    "approval.requested",
-];
+pub const PM_REPORTABLE_EVENT_TYPES: &[&str] =
+    &["run.completed", "run.failed", "run.stalled", "change.failed", "approval.requested"];
 
 /// The event a report is built from.
 #[derive(Debug, Clone, PartialEq)]
@@ -193,11 +174,7 @@ pub struct PmReportSubject {
 }
 
 fn text(payload: &Map<String, Value>, key: &str) -> String {
-    payload
-        .get(key)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string()
+    payload.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
 /// The first meaningful line, bounded so one report never carries a raw log.
@@ -210,21 +187,14 @@ fn first_line(payload: &Map<String, Value>, key: &str) -> String {
         .find(|part| !part.is_empty())
         .unwrap_or_default();
     if crate::js::length(line) > max {
-        format!(
-            "{}…",
-            crate::js::slice(line, 0, max - 1).trim_end_matches(crate::js::is_whitespace)
-        )
+        format!("{}…", crate::js::slice(line, 0, max - 1).trim_end_matches(crate::js::is_whitespace))
     } else {
         line.to_string()
     }
 }
 
 fn count(value: f64, noun: &str) -> String {
-    format!(
-        "{} {noun}{}",
-        crate::js::number(value),
-        if value == 1.0 { "" } else { "s" }
-    )
+    format!("{} {noun}{}", crate::js::number(value), if value == 1.0 { "" } else { "s" })
 }
 
 /// The dedupe key for one event; a run reports its first terminal outcome only.
@@ -252,13 +222,7 @@ struct Draft {
 }
 
 impl Draft {
-    fn new(
-        kind: PmReportKind,
-        happened: String,
-        means: &str,
-        user_action: Option<&str>,
-        operations: &[PmOperation],
-    ) -> Self {
+    fn new(kind: PmReportKind, happened: String, means: &str, user_action: Option<&str>, operations: &[PmOperation]) -> Self {
         Draft {
             kind,
             images: Vec::new(),
@@ -286,8 +250,7 @@ fn draft_for(source: &PmReportSource, subject: &PmReportSubject) -> Option<Draft
             let files = number("files").unwrap_or(subject.changed_files.unwrap_or(0.0));
             let shots = parse_image_outputs(p.get("images").unwrap_or(&Value::Null));
             let images = shots.len() as f64;
-            let visual_evidence =
-                parse_visual_evidence(p.get("visualEvidence").unwrap_or(&Value::Null));
+            let visual_evidence = parse_visual_evidence(p.get("visualEvidence").unwrap_or(&Value::Null));
             if files == 0.0 && images == 0.0 {
                 let mut draft = Draft::new(
                     PmReportKind::Completed,
@@ -301,25 +264,13 @@ fn draft_for(source: &PmReportSource, subject: &PmReportSubject) -> Option<Draft
             }
             let lines = match (number("additions"), number("deletions")) {
                 (Some(additions), Some(deletions)) => {
-                    format!(
-                        " (+{} −{})",
-                        crate::js::number(additions),
-                        crate::js::number(deletions)
-                    )
+                    format!(" (+{} −{})", crate::js::number(additions), crate::js::number(deletions))
                 }
                 _ => String::new(),
             };
             let changed = [
-                if files > 0.0 {
-                    format!("{} changed{lines}", count(files, "file"))
-                } else {
-                    String::new()
-                },
-                if images > 0.0 {
-                    count(images, "screenshot")
-                } else {
-                    String::new()
-                },
+                if files > 0.0 { format!("{} changed{lines}", count(files, "file")) } else { String::new() },
+                if images > 0.0 { count(images, "screenshot") } else { String::new() },
             ]
             .into_iter()
             .filter(|part| !part.is_empty())
@@ -328,14 +279,7 @@ fn draft_for(source: &PmReportSource, subject: &PmReportSubject) -> Option<Draft
             let summary = first_line(p, "summary");
             let mut draft = Draft::new(
                 PmReportKind::Completed,
-                format!(
-                    "{name} finished: {changed}.{}",
-                    if summary.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" {summary}")
-                    }
-                ),
+                format!("{name} finished: {changed}.{}", if summary.is_empty() { String::new() } else { format!(" {summary}") }),
                 "The change is ready for review. Nothing is merged or deployed until you do it.",
                 None,
                 &[Op::Report, Op::UpdatePlan, Op::ReviewChange, Op::Merge],
@@ -348,14 +292,7 @@ fn draft_for(source: &PmReportSource, subject: &PmReportSubject) -> Option<Draft
             let error = first_line(p, "error");
             let mut draft = Draft::new(
                 PmReportKind::Failed,
-                format!(
-                    "{name} failed: {}.",
-                    if error.is_empty() {
-                        "the run did not complete"
-                    } else {
-                        &error
-                    }
-                ),
+                format!("{name} failed: {}.", if error.is_empty() { "the run did not complete" } else { &error }),
                 "The work stopped before it finished. Nothing was merged.",
                 Some("Retry the run, or ask me to file the failure as a follow-up."),
                 &[Op::Report, Op::FileNote, Op::ProposeFollowUp, Op::RetryRun],
@@ -367,14 +304,7 @@ fn draft_for(source: &PmReportSource, subject: &PmReportSubject) -> Option<Draft
             let reason = first_line(p, "reason");
             let mut draft = Draft::new(
                 PmReportKind::Blocked,
-                format!(
-                    "{name} is blocked: {}.",
-                    if reason.is_empty() {
-                        "the worker stopped responding"
-                    } else {
-                        &reason
-                    }
-                ),
+                format!("{name} is blocked: {}.", if reason.is_empty() { "the worker stopped responding" } else { &reason }),
                 "The run cannot resume on its own.",
                 Some("Retry the run once a runtime is available."),
                 &[Op::Report, Op::FileNote, Op::RetryRun],
@@ -388,11 +318,7 @@ fn draft_for(source: &PmReportSource, subject: &PmReportSubject) -> Option<Draft
                 PmReportKind::Failed,
                 format!(
                     "{name} finished, but its review request could not be opened: {}.",
-                    if error.is_empty() {
-                        "unknown error"
-                    } else {
-                        &error
-                    }
+                    if error.is_empty() { "unknown error" } else { &error }
                 ),
                 "The work exists on its branch but has no review request yet.",
                 Some("Open the review request yourself, or retry the run."),
@@ -410,20 +336,12 @@ fn draft_for(source: &PmReportSource, subject: &PmReportSubject) -> Option<Draft
             };
             let mut draft = Draft::new(
                 PmReportKind::NeedsDecision,
-                format!(
-                    "{name} is waiting for approval: {}.",
-                    if title.is_empty() {
-                        "a gated action"
-                    } else {
-                        &title
-                    }
-                ),
+                format!("{name} is waiting for approval: {}.", if title.is_empty() { "a gated action" } else { &title }),
                 &means,
                 Some("Approve or deny the request."),
                 &[Op::Report, Op::ApproveRequest],
             );
-            draft.attention_key =
-                (!approval_id.is_empty()).then(|| format!("approval:{approval_id}"));
+            draft.attention_key = (!approval_id.is_empty()).then(|| format!("approval:{approval_id}"));
             Some(draft)
         }
         _ => None,
@@ -431,10 +349,7 @@ fn draft_for(source: &PmReportSource, subject: &PmReportSubject) -> Option<Draft
 }
 
 fn step(operation: PmOperation) -> PmReportStep {
-    PmReportStep {
-        operation,
-        label: operation.label().to_string(),
-    }
+    PmReportStep { operation, label: operation.label().to_string() }
 }
 
 pub fn pm_report_title(kind: PmReportKind, disposition: PmReportDisposition) -> String {
@@ -446,36 +361,20 @@ pub fn pm_report_text(report: &PmReport) -> String {
     if report.terse {
         return format!("{}: {}", report.title, report.happened);
     }
-    let mut lines = vec![
-        report.title.clone(),
-        report.happened.clone(),
-        report.means.clone(),
-    ];
+    let mut lines = vec![report.title.clone(), report.happened.clone(), report.means.clone()];
     if let Some(evidence) = &report.visual_evidence {
         lines.push(evidence.text.clone());
     }
-    if let Some(action) = report
-        .user_action
-        .as_deref()
-        .filter(|action| !action.is_empty())
-    {
+    if let Some(action) = report.user_action.as_deref().filter(|action| !action.is_empty()) {
         lines.push(format!("Your action: {action}"));
     }
-    let can: Vec<&str> = report
-        .pm_handles
-        .iter()
-        .filter(|item| item.operation != PmOperation::Report)
-        .map(|item| item.label.as_str())
-        .collect();
+    let can: Vec<&str> =
+        report.pm_handles.iter().filter(|item| item.operation != PmOperation::Report).map(|item| item.label.as_str()).collect();
     if !can.is_empty() {
         lines.push(format!("I can: {}.", can.join("; ")));
     }
     if !report.escalated.is_empty() {
-        let only: Vec<&str> = report
-            .escalated
-            .iter()
-            .map(|item| item.label.as_str())
-            .collect();
+        let only: Vec<&str> = report.escalated.iter().map(|item| item.label.as_str()).collect();
         lines.push(format!("Only you can: {}.", only.join("; ")));
     }
     lines.join("\n")
@@ -489,11 +388,8 @@ pub fn pm_report_for_event(source: &PmReportSource, subject: &PmReportSubject) -
     let dedupe_key = pm_report_dedupe_key(&source.kind, &source.payload)?;
     let draft = draft_for(source, subject)?;
     let (handles, escalated) = apply_escalation_boundary(&draft.operations);
-    let disposition = if draft.user_action.is_some() {
-        PmReportDisposition::DecisionRequired
-    } else {
-        PmReportDisposition::Informational
-    };
+    let disposition =
+        if draft.user_action.is_some() { PmReportDisposition::DecisionRequired } else { PmReportDisposition::Informational };
     let run_id = text(&source.payload, "runId");
     let mut report = PmReport {
         dedupe_key,
@@ -527,46 +423,23 @@ mod tests {
     use serde_json::json;
 
     fn source(kind: &str, payload: Value) -> PmReportSource {
-        PmReportSource {
-            seq: 7.0,
-            kind: kind.into(),
-            payload: payload.as_object().unwrap().clone(),
-            created_at: "now".into(),
-        }
+        PmReportSource { seq: 7.0, kind: kind.into(), payload: payload.as_object().unwrap().clone(), created_at: "now".into() }
     }
 
     fn subject() -> PmReportSubject {
-        PmReportSubject {
-            workstream_id: "ws".into(),
-            workstream_title: "Fix login".into(),
-            ..Default::default()
-        }
+        PmReportSubject { workstream_id: "ws".into(), workstream_title: "Fix login".into(), ..Default::default() }
     }
 
     #[test]
     fn a_completed_run_with_nothing_is_terse() {
-        let report = pm_report_for_event(
-            &source("run.completed", json!({ "runId": "r1" })),
-            &subject(),
-        )
-        .unwrap();
+        let report = pm_report_for_event(&source("run.completed", json!({ "runId": "r1" })), &subject()).unwrap();
         assert!(report.terse);
-        assert_eq!(
-            report.text,
-            "For your information · Completed: “Fix login” finished with no changes."
-        );
+        assert_eq!(report.text, "For your information · Completed: “Fix login” finished with no changes.");
     }
 
     #[test]
     fn a_failure_escalates_retries() {
-        let report = pm_report_for_event(
-            &source(
-                "run.failed",
-                json!({ "runId": "r1", "error": "\n boom \nstack" }),
-            ),
-            &subject(),
-        )
-        .unwrap();
+        let report = pm_report_for_event(&source("run.failed", json!({ "runId": "r1", "error": "\n boom \nstack" })), &subject()).unwrap();
         assert_eq!(report.disposition, PmReportDisposition::DecisionRequired);
         assert_eq!(report.happened, "“Fix login” failed: boom.");
         assert_eq!(report.attention_key.as_deref(), Some("run-failed:r1"));
@@ -581,10 +454,7 @@ mod tests {
             &subject(),
         )
         .unwrap();
-        assert_eq!(
-            report.happened,
-            "“Fix login” finished: 2 files changed (+10 −1). Done."
-        );
+        assert_eq!(report.happened, "“Fix login” finished: 2 files changed (+10 −1). Done.");
         assert!(pm_report_rules().starts_with("Status reports:"));
     }
 }

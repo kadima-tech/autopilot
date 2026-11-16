@@ -3,8 +3,8 @@
 
 use super::backend::PlanningBackend;
 use super::{Busy, PlanningScreen};
-use autopilot_chat::{chat_view, ApiChatSource, ChatIntent};
 use autopilot_kit::screen::{self, ScreenEvent};
+use autopilot_chat::{chat_view, ApiChatSource, ChatIntent};
 use autopilot_shared::planning::{
     autonomy_settings, PlanningConversation, PlanningTab, PlanningTarget,
 };

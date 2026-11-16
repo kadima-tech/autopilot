@@ -7,8 +7,8 @@
 
 use autopilot_ui::theme::{color, theme};
 use gpui::{
-    div, point, prelude::*, px, size, AnyView, App, Bounds, Context, Render, TitlebarOptions,
-    Window, WindowBounds, WindowHandle, WindowOptions,
+    div, point, prelude::*, px, size, AnyView, App, Bounds, Context, Render, TitlebarOptions, Window,
+    WindowBounds, WindowHandle, WindowOptions,
 };
 
 pub struct PreferencesWindow {
@@ -37,10 +37,7 @@ pub fn open(
     cx: &mut App,
 ) -> Option<WindowHandle<PreferencesWindow>> {
     if let Some(handle) = existing {
-        if handle
-            .update(cx, |_, window, _| window.activate_window())
-            .is_ok()
-        {
+        if handle.update(cx, |_, window, _| window.activate_window()).is_ok() {
             return Some(handle);
         }
     }

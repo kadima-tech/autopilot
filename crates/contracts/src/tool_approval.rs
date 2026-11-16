@@ -38,10 +38,7 @@ pub const AUTO_APPROVE_TOOLS_KEY: &str = "autoApproveTools";
 
 /// Whether a project allows every tool call without asking; off unless explicitly on.
 pub fn project_auto_approves_tools(configuration: &Value) -> bool {
-    configuration
-        .as_object()
-        .and_then(|config| config.get(AUTO_APPROVE_TOOLS_KEY))
-        == Some(&Value::Bool(true))
+    configuration.as_object().and_then(|config| config.get(AUTO_APPROVE_TOOLS_KEY)) == Some(&Value::Bool(true))
 }
 
 const SHELL_TOOLS: &[&str] = &["Bash", "bash", "shell", "Shell"];
@@ -84,42 +81,26 @@ pub fn shell_segments(command: &str) -> Vec<Vec<String>> {
     let cleaned = p.harmless_redirect.replace_all(command, " ");
     p.separators
         .split(&cleaned)
-        .map(|segment| {
-            segment
-                .split_whitespace()
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-        })
+        .map(|segment| segment.split_whitespace().map(str::to_string).collect::<Vec<_>>())
         .filter(|words| !words.is_empty())
         .collect()
 }
 
 fn unsafe_shell(command: &str) -> bool {
     let p = patterns();
-    p.substitution.is_match(command)
-        || p.redirect
-            .is_match(&p.harmless_redirect.replace_all(command, ""))
+    p.substitution.is_match(command) || p.redirect.is_match(&p.harmless_redirect.replace_all(command, ""))
 }
 
 fn shell_rule_matches(rule: &str, words: &[String]) -> bool {
-    let Some(expected) = rule.strip_prefix("bash:") else {
-        return false;
-    };
-    patterns()
-        .whitespace
-        .split(expected)
-        .enumerate()
-        .all(|(index, word)| words.get(index).map(String::as_str) == Some(word))
+    let Some(expected) = rule.strip_prefix("bash:") else { return false };
+    patterns().whitespace.split(expected).enumerate().all(|(index, word)| words.get(index).map(String::as_str) == Some(word))
 }
 
 /// The rule "always allow" proposes: the program plus its subcommand when there is one.
 fn shell_rule(segments: &[Vec<String>]) -> Option<String> {
     let mut uncovered: Vec<String> = Vec::new();
     for words in segments {
-        if default_tool_approval_rules()
-            .iter()
-            .any(|rule| shell_rule_matches(rule, words))
-        {
+        if default_tool_approval_rules().iter().any(|rule| shell_rule_matches(rule, words)) {
             continue;
         }
         let program = words[0].clone();
@@ -145,8 +126,7 @@ fn text(value: Option<&Value>) -> String {
 
 /// `a ?? b ?? c`: the first key that is present and not null.
 fn first_present<'a>(input: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a Value> {
-    keys.iter()
-        .find_map(|key| input.get(*key).filter(|value| !value.is_null()))
+    keys.iter().find_map(|key| input.get(*key).filter(|value| !value.is_null()))
 }
 
 pub fn tool_approval_subject(tool: &str, input: &Map<String, Value>) -> ToolApprovalSubject {
@@ -155,16 +135,8 @@ pub fn tool_approval_subject(tool: &str, input: &Map<String, Value>) -> ToolAppr
         let segments = shell_segments(&command);
         let unsafe_ = unsafe_shell(&command);
         let description = crate::js::trim(&text(input.get("description"))).to_string();
-        let shown = if crate::js::length(&command) > 80 {
-            format!("{}…", crate::js::slice(&command, 0, 77))
-        } else {
-            command.clone()
-        };
-        let detail = if description.is_empty() {
-            command.clone()
-        } else {
-            format!("{description}\n\n{command}")
-        };
+        let shown = if crate::js::length(&command) > 80 { format!("{}…", crate::js::slice(&command, 0, 77)) } else { command.clone() };
+        let detail = if description.is_empty() { command.clone() } else { format!("{description}\n\n{command}") };
         return ToolApprovalSubject {
             tool: tool.to_string(),
             summary: format!("Run `{shown}`"),
@@ -174,22 +146,11 @@ pub fn tool_approval_subject(tool: &str, input: &Map<String, Value>) -> ToolAppr
             unsafe_,
         };
     }
-    let target = crate::js::trim(&text(Some(
-        first_present(input, &["url", "query", "file_path"])
-            .unwrap_or(&Value::String(String::new())),
-    )))
-    .to_string();
+    let target = crate::js::trim(&text(Some(first_present(input, &["url", "query", "file_path"]).unwrap_or(&Value::String(String::new()))))).to_string();
     ToolApprovalSubject {
         tool: tool.to_string(),
-        summary: if target.is_empty() {
-            format!("Use {tool}")
-        } else {
-            format!("Use {tool} on {}", crate::js::truncate(&target, 80))
-        },
-        detail: crate::js::truncate(
-            &serde_json::to_string_pretty(input).unwrap_or_default(),
-            4000,
-        ),
+        summary: if target.is_empty() { format!("Use {tool}") } else { format!("Use {tool} on {}", crate::js::truncate(&target, 80)) },
+        detail: crate::js::truncate(&serde_json::to_string_pretty(input).unwrap_or_default(), 4000),
         rule: Some(format!("tool:{tool}")),
         segments: Vec::new(),
         unsafe_: false,
@@ -199,17 +160,12 @@ pub fn tool_approval_subject(tool: &str, input: &Map<String, Value>) -> ToolAppr
 /// Whether `rules` cover the whole request; a shell command needs every segment covered.
 pub fn tool_approval_allowed(subject: &ToolApprovalSubject, rules: &[String]) -> bool {
     if !is_shell(&subject.tool) {
-        return rules
-            .iter()
-            .any(|rule| *rule == format!("tool:{}", subject.tool));
+        return rules.iter().any(|rule| *rule == format!("tool:{}", subject.tool));
     }
     if subject.unsafe_ || subject.segments.is_empty() {
         return false;
     }
-    subject
-        .segments
-        .iter()
-        .all(|words| rules.iter().any(|rule| shell_rule_matches(rule, words)))
+    subject.segments.iter().all(|words| rules.iter().any(|rule| shell_rule_matches(rule, words)))
 }
 
 /// A rule as the user reads it on an "Always allow" button.
@@ -228,56 +184,31 @@ mod tests {
 
     #[test]
     fn default_rules_cover_read_only_commands() {
-        let subject = tool_approval_subject(
-            "Bash",
-            &input(json!({ "command": "git status && pnpm test 2>&1" })),
-        );
-        assert!(tool_approval_allowed(
-            &subject,
-            default_tool_approval_rules()
-        ));
-        assert_eq!(
-            subject.segments,
-            vec![vec!["git", "status"], vec!["pnpm", "test"]]
-        );
+        let subject = tool_approval_subject("Bash", &input(json!({ "command": "git status && pnpm test 2>&1" })));
+        assert!(tool_approval_allowed(&subject, default_tool_approval_rules()));
+        assert_eq!(subject.segments, vec![vec!["git", "status"], vec!["pnpm", "test"]]);
     }
 
     #[test]
     fn unknown_commands_propose_one_rule_and_redirects_none() {
-        let subject =
-            tool_approval_subject("Bash", &input(json!({ "command": "docker compose up" })));
+        let subject = tool_approval_subject("Bash", &input(json!({ "command": "docker compose up" })));
         assert_eq!(subject.rule.as_deref(), Some("bash:docker compose"));
-        assert!(!tool_approval_allowed(
-            &subject,
-            default_tool_approval_rules()
-        ));
-        let redirect =
-            tool_approval_subject("Bash", &input(json!({ "command": "echo hi > out.txt" })));
+        assert!(!tool_approval_allowed(&subject, default_tool_approval_rules()));
+        let redirect = tool_approval_subject("Bash", &input(json!({ "command": "echo hi > out.txt" })));
         assert!(redirect.unsafe_);
         assert_eq!(redirect.rule, None);
-        let two = tool_approval_subject(
-            "Bash",
-            &input(json!({ "command": "docker ps; kubectl get pods" })),
-        );
+        let two = tool_approval_subject("Bash", &input(json!({ "command": "docker ps; kubectl get pods" })));
         assert_eq!(two.rule, None);
     }
 
     #[test]
     fn other_tools_use_a_tool_rule() {
-        let subject =
-            tool_approval_subject("WebFetch", &input(json!({ "url": "https://example.com" })));
+        let subject = tool_approval_subject("WebFetch", &input(json!({ "url": "https://example.com" })));
         assert_eq!(subject.summary, "Use WebFetch on https://example.com");
         assert_eq!(subject.rule.as_deref(), Some("tool:WebFetch"));
-        assert!(tool_approval_allowed(
-            &subject,
-            &["tool:WebFetch".to_string()]
-        ));
+        assert!(tool_approval_allowed(&subject, &["tool:WebFetch".to_string()]));
         assert_eq!(tool_approval_rule_label("bash:git push"), "git push");
-        assert!(project_auto_approves_tools(
-            &json!({ "autoApproveTools": true })
-        ));
-        assert!(!project_auto_approves_tools(
-            &json!({ "autoApproveTools": "true" })
-        ));
+        assert!(project_auto_approves_tools(&json!({ "autoApproveTools": true })));
+        assert!(!project_auto_approves_tools(&json!({ "autoApproveTools": "true" })));
     }
 }

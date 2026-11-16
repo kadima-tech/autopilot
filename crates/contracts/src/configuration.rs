@@ -87,12 +87,7 @@ pub fn configuration_indicator(request: &ConfigurationRequestView) -> String {
     if request.status != ConfigurationStatus::Set {
         return configuration_status_label(request.status, false).to_string();
     }
-    let mut parts = vec![if request.secret {
-        CONFIGURATION_MASK
-    } else {
-        "value stored"
-    }
-    .to_string()];
+    let mut parts = vec![if request.secret { CONFIGURATION_MASK } else { "value stored" }.to_string()];
     if let Some(scope) = request.value_scope {
         parts.push(scope.label().to_string());
     }

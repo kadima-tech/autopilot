@@ -109,9 +109,5 @@ pub fn is_mcp_scope(value: &str) -> bool {
 
 /// Keep grant order stable so a UI and a test compare the same array.
 pub fn normalize_mcp_scopes(values: &[String]) -> Vec<McpScope> {
-    McpScope::ALL
-        .iter()
-        .copied()
-        .filter(|scope| values.iter().any(|value| value == scope.as_str()))
-        .collect()
+    McpScope::ALL.iter().copied().filter(|scope| values.iter().any(|value| value == scope.as_str())).collect()
 }

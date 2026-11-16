@@ -90,10 +90,7 @@ pub fn runtime_fingerprint(public_key: &str) -> Option<String> {
 
 /// Whether two hello keys name the same key. Two absent keys never match.
 pub fn same_runtime_key(a: Option<&str>, b: Option<&str>) -> bool {
-    match (
-        normalize_runtime_public_key(a.unwrap_or("")),
-        normalize_runtime_public_key(b.unwrap_or("")),
-    ) {
+    match (normalize_runtime_public_key(a.unwrap_or("")), normalize_runtime_public_key(b.unwrap_or(""))) {
         (Some(left), Some(right)) => left == right,
         _ => false,
     }
@@ -311,7 +308,10 @@ mod tests {
 
     #[test]
     fn the_key_format_matches_the_contract() {
-        assert_eq!(normalize_runtime_public_key(KEY_A).as_deref(), Some(KEY_A));
+        assert_eq!(
+            normalize_runtime_public_key(KEY_A).as_deref(),
+            Some(KEY_A)
+        );
         assert_eq!(
             normalize_runtime_public_key(&format!("  {KEY_A}  ")).as_deref(),
             Some(KEY_A)
@@ -321,7 +321,9 @@ mod tests {
             Some(KEY_A)
         );
         assert_eq!(
-            normalize_runtime_public_key("ed25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"),
+            normalize_runtime_public_key(
+                "ed25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+            ),
             None
         );
         assert_eq!(normalize_runtime_public_key("x25519:short"), None);
@@ -353,14 +355,8 @@ mod tests {
         ] {
             assert_eq!(RuntimeApprovalState::parse(raw), Some(state));
             assert_eq!(state.as_str(), raw);
-            assert_eq!(
-                state.can_receive_leases(),
-                state == RuntimeApprovalState::Approved
-            );
-            assert_eq!(
-                state.needs_decision(),
-                state == RuntimeApprovalState::Pending
-            );
+            assert_eq!(state.can_receive_leases(), state == RuntimeApprovalState::Approved);
+            assert_eq!(state.needs_decision(), state == RuntimeApprovalState::Pending);
         }
         assert_eq!(RuntimeApprovalState::parse("approved-ish"), None);
     }
@@ -376,15 +372,11 @@ mod tests {
 
     #[test]
     fn a_changed_key_does_not_inherit_approval() {
-        let transition =
-            runtime_identity_after_hello(Some(&record()), KEY_ZERO, Some(FINGERPRINT_ZERO));
+        let transition = runtime_identity_after_hello(Some(&record()), KEY_ZERO, Some(FINGERPRINT_ZERO));
         assert_eq!(transition.outcome, RuntimeIdentityOutcome::KeyChanged);
         assert_eq!(transition.state, RuntimeApprovalState::Pending);
         assert!(transition.key_changed);
-        assert_eq!(
-            transition.previous_fingerprint.as_deref(),
-            Some(FINGERPRINT_A)
-        );
+        assert_eq!(transition.previous_fingerprint.as_deref(), Some(FINGERPRINT_A));
     }
 
     #[test]

@@ -32,10 +32,7 @@ impl DesignStage {
     }
 
     pub fn index(self) -> usize {
-        DesignStage::ALL
-            .iter()
-            .position(|stage| *stage == self)
-            .unwrap_or(0)
+        DesignStage::ALL.iter().position(|stage| *stage == self).unwrap_or(0)
     }
 
     /// The studio's phase for this stage: Discovery, Designs or Handoff.
@@ -49,10 +46,7 @@ impl DesignStage {
 
     /// The gate this stage ends with, if any.
     pub fn gate(self) -> Option<DesignGate> {
-        design_gates()
-            .iter()
-            .find(|gate| gate.stage == self)
-            .map(|gate| gate.id)
+        design_gates().iter().find(|gate| gate.stage == self).map(|gate| gate.id)
     }
 }
 
@@ -132,10 +126,7 @@ pub fn normalize_design_count(value: &Value, fallback: i64) -> i64 {
 
 pub fn is_valid_design_count(value: &Value) -> bool {
     let parsed = design_count_input(value);
-    parsed.is_finite()
-        && parsed.fract() == 0.0
-        && parsed >= DESIGN_MIN_COUNT as f64
-        && parsed <= DESIGN_MAX_COUNT as f64
+    parsed.is_finite() && parsed.fract() == 0.0 && parsed >= DESIGN_MIN_COUNT as f64 && parsed <= DESIGN_MAX_COUNT as f64
 }
 
 /// The three-stage funnel a design session moves through.
@@ -733,19 +724,10 @@ pub fn design_questions_text(questions: &[DesignQuestion]) -> String {
         .enumerate()
         .map(|(index, question)| {
             let mut lines = vec![format!("{}. {}", index + 1, question.prompt)];
-            if let Some(options) = question
-                .options
-                .as_ref()
-                .filter(|options| !options.is_empty())
-            {
+            if let Some(options) = question.options.as_ref().filter(|options| !options.is_empty()) {
                 lines.push(format!("   Options: {}", options.join(" · ")));
             }
-            if let Some(assumption) = question
-                .assumption
-                .as_deref()
-                .map(crate::js::trim)
-                .filter(|text| !text.is_empty())
-            {
+            if let Some(assumption) = question.assumption.as_deref().map(crate::js::trim).filter(|text| !text.is_empty()) {
                 lines.push(format!("   If unanswered: {assumption}"));
             }
             lines.join("\n")
@@ -829,9 +811,7 @@ pub fn design_skill_pack(id: Option<&str>) -> Option<&'static DesignSkillPack> {
 
 /// The built-in prompt for each stage; the fallback for any stage a pack omits.
 pub fn design_stage_prompt(stage: DesignStage) -> &'static str {
-    constants::value("DESIGN_STAGE_PROMPTS")[stage.as_str()]
-        .as_str()
-        .expect("every stage has a prompt")
+    constants::value("DESIGN_STAGE_PROMPTS")[stage.as_str()].as_str().expect("every stage has a prompt")
 }
 
 #[contract]
@@ -948,16 +928,8 @@ mod tests {
     fn tables_read_from_the_constants() {
         assert_eq!(design_gates().len(), 3);
         assert_eq!(DesignStage::Spec.gate(), Some(DesignGate::G3));
-        assert_eq!(
-            DesignOutputMode::HtmlPrototype.label(),
-            "Interactive HTML prototype"
-        );
-        assert_eq!(
-            design_skill_pack(Some(DEFAULT_DESIGN_PACK_ID))
-                .unwrap()
-                .default_directions,
-            Some(4)
-        );
+        assert_eq!(DesignOutputMode::HtmlPrototype.label(), "Interactive HTML prototype");
+        assert_eq!(design_skill_pack(Some(DEFAULT_DESIGN_PACK_ID)).unwrap().default_directions, Some(4));
         assert!(design_stage_prompt(DesignStage::Brief).starts_with("Run the Brief stage."));
     }
 }

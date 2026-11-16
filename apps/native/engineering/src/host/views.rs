@@ -206,13 +206,7 @@ impl AppWindow {
             self.focus.clone(),
             self.registry.clone(),
         )
-        .with_saved(
-            self.saved
-                .views
-                .get(&entry.id)
-                .cloned()
-                .unwrap_or(Value::Null),
-        );
+        .with_saved(self.saved.views.get(&entry.id).cloned().unwrap_or(Value::Null));
         let view = self
             .registry
             .create_view(&entry.contribution, context, window, cx)
@@ -311,12 +305,7 @@ impl AppWindow {
     }
 
     /// Show the view that handles `intent`, without sending it.
-    pub(super) fn show_handler(
-        &mut self,
-        intent: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn show_handler(&mut self, intent: &str, window: &mut Window, cx: &mut Context<Self>) {
         let target = self
             .config(cx)
             .resolved

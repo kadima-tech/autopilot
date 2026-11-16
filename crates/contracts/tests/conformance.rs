@@ -7,8 +7,7 @@ use serde_json::Value;
 
 const FIXTURE: &str = include_str!("../../../packages/contracts/src/fixtures/conformance.json");
 /// The built-in plugins' harness definitions, registered as the TypeScript test setup does.
-const DEFINITIONS: &str =
-    include_str!("../../../packages/contracts/src/fixtures/harness-definitions.json");
+const DEFINITIONS: &str = include_str!("../../../packages/contracts/src/fixtures/harness-definitions.json");
 
 /// Expand the fixture's run-length forms (`$str`, `$list`).
 fn decode(value: &Value) -> Value {
@@ -17,23 +16,14 @@ fn decode(value: &Value) -> Value {
             let spec = &map["$str"];
             let unit = spec["unit"].as_str().unwrap();
             let count = spec["count"].as_u64().unwrap() as usize;
-            Value::String(format!(
-                "{}{}{}",
-                spec["lead"].as_str().unwrap(),
-                unit.repeat(count),
-                spec["trail"].as_str().unwrap()
-            ))
+            Value::String(format!("{}{}{}", spec["lead"].as_str().unwrap(), unit.repeat(count), spec["trail"].as_str().unwrap()))
         }
         Value::Object(map) if map.len() == 1 && map.contains_key("$list") => {
             let spec = &map["$list"];
             let item = decode(&spec["item"]);
             Value::Array(vec![item; spec["count"].as_u64().unwrap() as usize])
         }
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(key, item)| (key.clone(), decode(item)))
-                .collect(),
-        ),
+        Value::Object(map) => Value::Object(map.iter().map(|(key, item)| (key.clone(), decode(item))).collect()),
         Value::Array(items) => Value::Array(items.iter().map(decode).collect()),
         other => other.clone(),
     }
@@ -84,9 +74,7 @@ fn patch(value: &Value, at: &[Value], replacement: Option<Value>) -> Value {
 fn expected_output(full: &Value, at: &[Value], output_at: Option<Value>) -> Value {
     let mut out = full.clone();
     let (last, parent_path) = at.split_last().unwrap();
-    let Some(parent) = pointer_mut(&mut out, parent_path) else {
-        return out;
-    };
+    let Some(parent) = pointer_mut(&mut out, parent_path) else { return out };
     match (parent, last) {
         (Value::Object(map), Value::String(key)) => match output_at {
             Some(value) => {
@@ -137,8 +125,7 @@ fn same(left: &Value, right: &Value) -> bool {
 #[test]
 fn rust_schemas_answer_like_zod() {
     autopilot_contracts::harnesses::set_harness_definitions(
-        autopilot_contracts::harnesses::harness_definitions_from_json(DEFINITIONS)
-            .expect("the definitions fixture parses"),
+        autopilot_contracts::harnesses::harness_definitions_from_json(DEFINITIONS).expect("the definitions fixture parses"),
     );
     let fixture: Vec<Value> = serde_json::from_str(FIXTURE).expect("conformance fixture parses");
     let mut missing = Vec::new();
@@ -182,22 +169,14 @@ fn rust_schemas_answer_like_zod() {
 
         for base in ["minimal", "full"] {
             let case = &entry[base];
-            let expected = if case["ok"].as_bool().unwrap() {
-                Ok(decode(&case["output"]))
-            } else {
-                Err(case["issues"].clone())
-            };
+            let expected = if case["ok"].as_bool().unwrap() { Ok(decode(&case["output"])) } else { Err(case["issues"].clone()) };
             check(base, decode(&case["input"]), expected);
         }
         for case in entry["cases"].as_array().unwrap() {
             let label = case["case"].as_str().unwrap();
             let (input, at) = match case.get("at") {
                 Some(Value::Array(at)) => {
-                    let replacement = if case.get("unset").is_some() {
-                        None
-                    } else {
-                        Some(decode(&case["set"]))
-                    };
+                    let replacement = if case.get("unset").is_some() { None } else { Some(decode(&case["set"])) };
                     (patch(&full_input, at, replacement), Some(at.clone()))
                 }
                 _ => (decode(&case["input"]), None),
@@ -207,11 +186,7 @@ fn rust_schemas_answer_like_zod() {
                     // The full input failed, so the fixture kept this case's whole output.
                     Some(_) if case.get("output").is_some() => Ok(decode(&case["output"])),
                     Some(at) => {
-                        let output_at = if case.get("outputUnset").is_some() {
-                            None
-                        } else {
-                            Some(decode(&case["outputAt"]))
-                        };
+                        let output_at = if case.get("outputUnset").is_some() { None } else { Some(decode(&case["outputAt"])) };
                         Ok(expected_output(&full_output, at, output_at))
                     }
                     None => Ok(decode(&case["output"])),
@@ -225,19 +200,11 @@ fn rust_schemas_answer_like_zod() {
 
     let mut report = String::new();
     if !missing.is_empty() {
-        report.push_str(&format!(
-            "{} zod schemas have no Rust schema:\n  {}\n",
-            missing.len(),
-            missing.join("\n  ")
-        ));
+        report.push_str(&format!("{} zod schemas have no Rust schema:\n  {}\n", missing.len(), missing.join("\n  ")));
     }
     if !failures.is_empty() {
         let shown: Vec<_> = failures.iter().take(40).cloned().collect();
-        report.push_str(&format!(
-            "{} of {checked} cases differ from zod:\n{}\n",
-            failures.len(),
-            shown.join("\n")
-        ));
+        report.push_str(&format!("{} of {checked} cases differ from zod:\n{}\n", failures.len(), shown.join("\n")));
     }
     assert!(report.is_empty(), "{report}");
 }

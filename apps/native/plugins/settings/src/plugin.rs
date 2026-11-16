@@ -1,12 +1,12 @@
 //! The Settings view as the host sees it. The layout places it in the
 //! Preferences window.
 
-use crate::settings::{SettingsScreen, SettingsSection};
 use autopilot_kit::screen;
+use crate::settings::{SettingsScreen, SettingsSection};
 use autopilot_kit::OtherTabs;
 use autopilot_plugin::{Plugin, Registrar, View, Workspace};
-use autopilot_shared::bug_report::Shown;
 use autopilot_shared::stream::StreamMessage;
+use autopilot_shared::bug_report::Shown;
 use gpui::{AnyView, App, Context, Entity};
 
 pub const PLUGIN: &str = "autopilot.settings";

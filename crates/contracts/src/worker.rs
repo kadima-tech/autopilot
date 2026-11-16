@@ -7,14 +7,12 @@ use crate::attachments::AttachmentData;
 use crate::chat::ChatSurface;
 use crate::credential_broker::{LeaseBilling, LeaseBrokerCapability};
 use crate::design_review::DesignHandoffReference;
-use crate::harness::{
-    DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessInstance, HarnessModelCatalog,
-};
+use crate::harness::{DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessInstance, HarnessModelCatalog};
 use crate::harness_credentials::{HarnessCredentialProbe, LeaseCredential, SealedBoxEnvelope};
 use crate::runtime_identity::RuntimeApprovalState;
-use crate::view;
 use crate::views::ReportedRunUsage;
 use crate::worker_protocol::{LeaseChat, LeaseGit, LeasePurpose, WorkspaceTransport};
+use crate::view;
 
 /// A run-scoped capability the worker hands to the harness; the token
 /// authorises exactly one lease.
@@ -415,17 +413,11 @@ mod tests {
             "approval": { "state": "approved", "fingerprint": null, "keyChanged": false }
         }))
         .unwrap();
-        let ControlToWorker::HelloOk(ok) = message else {
-            panic!("hello.ok")
-        };
+        let ControlToWorker::HelloOk(ok) = message else { panic!("hello.ok") };
         assert_eq!(ok.protocol, Some(2));
         assert_eq!(ok.vault, VaultDelivery::default());
-        let cancel: ControlToWorker =
-            serde_json::from_value(json!({ "type": "cancel", "runId": "r" })).unwrap();
-        assert_eq!(
-            cancel,
-            ControlToWorker::Cancel(CancelRequest { run_id: "r".into() })
-        );
+        let cancel: ControlToWorker = serde_json::from_value(json!({ "type": "cancel", "runId": "r" })).unwrap();
+        assert_eq!(cancel, ControlToWorker::Cancel(CancelRequest { run_id: "r".into() }));
     }
 
     #[test]

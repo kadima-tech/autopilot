@@ -12,8 +12,8 @@
 
 mod agents;
 mod detail;
-mod dialog;
 mod environments;
+mod dialog;
 mod harnesses;
 mod import;
 mod integrations;
@@ -27,34 +27,34 @@ mod tools;
 
 pub use plugin::ProjectsPlugin;
 
-use autopilot_kit::panel::{columns, empty, panel, prose};
 pub use autopilot_kit::tracker_panel::TrackerPanels;
+use autopilot_kit::panel::{columns, empty, panel, prose};
 pub use autopilot_kit::{harness_editor, new_task, WriteStatus};
 
 use autopilot_kit::OtherTabs;
 use autopilot_shared::layout::WorkspaceConfig;
 
-use autopilot_chat::WidgetRegistry;
 use autopilot_kit::screen::{self, show, ScreenEvent};
 use autopilot_shared::api::{ApiClient, Harness, Project, Provider, Workstream};
+use autopilot_shared::present::count_noun;
 use autopilot_shared::design::ProjectTask;
 use autopilot_shared::environments::EnvironmentLedger;
-use autopilot_shared::present::count_noun;
 use autopilot_shared::projects::sections::{self, Home, ProjectPage};
 use autopilot_shared::projects::{DetailTab, Stage};
 use autopilot_shared::stream::StreamMessage;
-use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::theme::{color, theme};
 use autopilot_ui::TextInput;
 use dialog::{DialogEvent, ProjectDialog};
 use environments::EnvironmentDialog;
+use autopilot_chat::WidgetRegistry;
+use autopilot_ui::markdown::LinkHandler;
 use gpui::{
     div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     MouseButton, MouseDownEvent, ScrollHandle, Subscription, Window,
 };
+use supervisor::SupervisorScreen;
 use new_task::{NewTaskDialog, NewTaskEvent};
 use std::rc::Rc;
-use supervisor::SupervisorScreen;
 
 pub struct ProjectsScreen {
     client: ApiClient,
@@ -125,18 +125,15 @@ impl ProjectsScreen {
         cx: &mut Context<Self>,
     ) -> Self {
         let supervisor = cx.new(|cx| SupervisorScreen::new(client.clone(), links, widgets, cx));
-        cx.subscribe(
-            &supervisor,
-            |this, _, event: &ScreenEvent, cx| match event {
-                // A project named by the Head of Product opens here, on its page.
-                ScreenEvent::Open {
-                    handles: show::PROJECTS,
-                    project: Some(id),
-                    workstream: None,
-                } => this.open_project(id.clone(), cx),
-                event => cx.emit(event.clone()),
-            },
-        )
+        cx.subscribe(&supervisor, |this, _, event: &ScreenEvent, cx| match event {
+            // A project named by the Head of Product opens here, on its page.
+            ScreenEvent::Open {
+                handles: show::PROJECTS,
+                project: Some(id),
+                workstream: None,
+            } => this.open_project(id.clone(), cx),
+            event => cx.emit(event.clone()),
+        })
         .detach();
         let query = cx.new(|cx| TextInput::new("Find a project or repository…", cx));
         let observe = cx.observe(&query, |_, _, cx| cx.notify());
@@ -324,10 +321,7 @@ impl ProjectsScreen {
         }
         self.tabs = tabs;
         if !sections::is_listed(self.tab, &self.tabs) {
-            self.set_tab(
-                sections::area_page(self.tab.area(), self.tab, &self.tabs),
-                cx,
-            );
+            self.set_tab(sections::area_page(self.tab.area(), self.tab, &self.tabs), cx);
         }
         cx.notify();
     }
@@ -634,11 +628,7 @@ impl ProjectsScreen {
             .children(self.dialog.as_ref().map(|(dialog, _)| dialog.clone()))
             .children(self.import.as_ref().map(|(dialog, _)| dialog.clone()))
             .children(self.new_task.as_ref().map(|(dialog, _)| dialog.clone()))
-            .children(
-                self.environment_dialog
-                    .as_ref()
-                    .map(|(dialog, _)| dialog.clone()),
-            )
+            .children(self.environment_dialog.as_ref().map(|(dialog, _)| dialog.clone()))
     }
 }
 

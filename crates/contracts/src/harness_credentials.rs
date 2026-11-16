@@ -67,24 +67,17 @@ pub fn harness_credential_specs() -> Vec<HarnessCredentialSpec> {
     harness_definitions()
         .iter()
         .filter_map(|definition| {
-            let method = definition.credentials().iter().find(|method| {
-                method.storage == CredentialStorage::Vault
-                    && method.kind.is_some()
-                    && method.env_var.is_some()
-            })?;
+            let method = definition
+                .credentials()
+                .iter()
+                .find(|method| method.storage == CredentialStorage::Vault && method.kind.is_some() && method.env_var.is_some())?;
             Some(HarnessCredentialSpec {
                 harness_id: definition.id().to_string(),
                 kind: method.kind.clone()?,
-                label: method
-                    .field_label
-                    .clone()
-                    .unwrap_or_else(|| method.label.clone()),
+                label: method.field_label.clone().unwrap_or_else(|| method.label.clone()),
                 env_var: method.env_var.clone()?,
                 placeholder: method.placeholder.clone().unwrap_or_default(),
-                help: method
-                    .help
-                    .clone()
-                    .unwrap_or_else(|| method.description.clone()),
+                help: method.help.clone().unwrap_or_else(|| method.description.clone()),
                 max_length: method.max_length.unwrap_or(4096),
             })
         })
@@ -92,15 +85,11 @@ pub fn harness_credential_specs() -> Vec<HarnessCredentialSpec> {
 }
 
 pub fn credential_spec_for_harness(harness_id: &str) -> Option<HarnessCredentialSpec> {
-    harness_credential_specs()
-        .into_iter()
-        .find(|spec| spec.harness_id == harness_id)
+    harness_credential_specs().into_iter().find(|spec| spec.harness_id == harness_id)
 }
 
 pub fn credential_spec_for_kind(kind: &str) -> Option<HarnessCredentialSpec> {
-    harness_credential_specs()
-        .into_iter()
-        .find(|spec| spec.kind == kind)
+    harness_credential_specs().into_iter().find(|spec| spec.kind == kind)
 }
 
 pub fn is_harness_credential_kind(value: &str) -> bool {
@@ -111,10 +100,7 @@ fn credential_kind_in_effect(value: &Value) -> Vec<crate::schema::Issue> {
     if value.as_str().is_some_and(is_harness_credential_kind) {
         Vec::new()
     } else {
-        vec![crate::schema::Issue::custom(
-            Vec::new(),
-            "No harness in effect stores a credential of this kind",
-        )]
+        vec![crate::schema::Issue::custom(Vec::new(), "No harness in effect stores a credential of this kind")]
     }
 }
 
@@ -135,12 +121,7 @@ pub const REFRESH_TOKEN_REFUSAL: &str = "Claude keychain logins and Codex auth.j
 /// A file that is a refresh-token login rather than headless configuration:
 /// the id of the (first) harness that declares it in `configLayout.loginFiles`.
 pub fn refresh_token_login_file(file_path: &str) -> Option<String> {
-    let base = file_path
-        .trim()
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or_default()
-        .to_lowercase();
+    let base = file_path.trim().rsplit(['/', '\\']).next().unwrap_or_default().to_lowercase();
     if base.is_empty() {
         return None;
     }
@@ -158,12 +139,7 @@ pub fn refresh_token_login_file(file_path: &str) -> Option<String> {
 
 fn login_field_pattern() -> &'static regex::Regex {
     static PATTERN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    PATTERN.get_or_init(|| {
-        regex::Regex::new(
-            r#""?(claudeAiOauth|refresh_token|refreshToken|access_token|accessToken)"?\s*:"#,
-        )
-        .unwrap()
-    })
+    PATTERN.get_or_init(|| regex::Regex::new(r#""?(claudeAiOauth|refresh_token|refreshToken|access_token|accessToken)"?\s*:"#).unwrap())
 }
 
 /// Whether a pasted value is a refresh-token login blob (the JSON shapes Claude
@@ -184,23 +160,17 @@ pub fn looks_like_refresh_token_login(value: &str) -> bool {
         // Malformed JSON that names the fields is still a login blob.
         Err(_) => {
             let lower = text.to_lowercase();
-            ["claudeaioauth", "refresh_token", "refreshtoken"]
-                .iter()
-                .any(|needle| lower.contains(needle))
+            ["claudeaioauth", "refresh_token", "refreshtoken"].iter().any(|needle| lower.contains(needle))
         }
     }
 }
 
 fn is_refresh_login_object(value: &Value) -> bool {
-    let Some(record) = value.as_object() else {
-        return false;
-    };
+    let Some(record) = value.as_object() else { return false };
     record.contains_key("claudeAiOauth")
         || record.contains_key("refresh_token")
         || record.contains_key("refreshToken")
-        || record
-            .get("tokens")
-            .is_some_and(|tokens| tokens.is_object() || tokens.is_array())
+        || record.get("tokens").is_some_and(|tokens| tokens.is_object() || tokens.is_array())
         || record.contains_key("access_token")
         || record.contains_key("accessToken")
 }
@@ -285,14 +255,12 @@ impl RecoveryWrap {
 
 /// `isSealedBoxEnvelope` over an untrusted value.
 pub fn is_sealed_box_envelope(value: &Value) -> bool {
-    serde_json::from_value::<SealedBoxEnvelope>(value.clone())
-        .is_ok_and(|envelope| envelope.valid())
+    serde_json::from_value::<SealedBoxEnvelope>(value.clone()).is_ok_and(|envelope| envelope.valid())
 }
 
 /// `isCredentialCiphertext` over an untrusted value.
 pub fn is_credential_ciphertext(value: &Value) -> bool {
-    serde_json::from_value::<CredentialCiphertext>(value.clone())
-        .is_ok_and(|envelope| envelope.valid())
+    serde_json::from_value::<CredentialCiphertext>(value.clone()).is_ok_and(|envelope| envelope.valid())
 }
 
 /// `isRecoveryWrap` over an untrusted value.
@@ -413,8 +381,7 @@ fn decode_any(value: &str) -> Option<Vec<u8>> {
 
 fn random_bytes<const N: usize>() -> Result<[u8; N], String> {
     let mut bytes = [0u8; N];
-    getrandom::getrandom(&mut bytes)
-        .map_err(|_| "the OS random source is unavailable".to_owned())?;
+    getrandom::getrandom(&mut bytes).map_err(|_| "the OS random source is unavailable".to_owned())?;
     Ok(bytes)
 }
 
@@ -471,8 +438,7 @@ pub fn format_recovery_key(raw: &[u8]) -> String {
 /// Parse a recovery key, tolerating case, spaces and hyphens.
 pub fn parse_recovery_key(value: &str) -> Option<[u8; RECOVERY_KEY_BYTES]> {
     let mut body = value.trim();
-    if body.len() >= 3 && body.as_bytes()[..3].eq_ignore_ascii_case(RECOVERY_KEY_PREFIX.as_bytes())
-    {
+    if body.len() >= 3 && body.as_bytes()[..3].eq_ignore_ascii_case(RECOVERY_KEY_PREFIX.as_bytes()) {
         body = &body[3..];
         body = body.trim_start_matches(['-', '_']);
     }
@@ -507,10 +473,7 @@ pub fn is_vault_key(value: &str) -> bool {
 
 /// The canonical public key (`x25519:…`) for a raw X25519 secret key.
 pub fn sealed_box_public_key(secret: &[u8; VAULT_KEY_BYTES]) -> String {
-    format!(
-        "x25519:{}",
-        encode(SecretKey::from_bytes(*secret).public_key().as_bytes())
-    )
+    format!("x25519:{}", encode(SecretKey::from_bytes(*secret).public_key().as_bytes()))
 }
 
 /// Seal arbitrary bytes to a recipient public key (libsodium's sealed box).
@@ -528,16 +491,12 @@ pub fn seal_bytes_for_recipient(
         return Err("there is nothing to seal".to_owned());
     }
     let recipient = parse_recipient_public_key(recipient_public_key)?;
-    let ephemeral = ephemeral_secret
-        .map(Ok)
-        .unwrap_or_else(random_bytes::<VAULT_KEY_BYTES>)?;
+    let ephemeral = ephemeral_secret.map(Ok).unwrap_or_else(random_bytes::<VAULT_KEY_BYTES>)?;
     let ephemeral_secret = SecretKey::from_bytes(ephemeral);
     let ephemeral_public = ephemeral_secret.public_key();
     let nonce = seal_nonce(ephemeral_public.as_bytes(), &recipient);
     let cipher = SalsaBox::new(&PublicKey::from_bytes(recipient), &ephemeral_secret);
-    let ciphertext = cipher
-        .encrypt(&nonce, plaintext)
-        .map_err(|_| "the value could not be sealed".to_owned())?;
+    let ciphertext = cipher.encrypt(&nonce, plaintext).map_err(|_| "the value could not be sealed".to_owned())?;
     Ok(SealedBoxEnvelope {
         v: 1,
         alg: SEALED_BOX_ALGORITHM.to_owned(),
@@ -558,10 +517,7 @@ pub fn seal_vault_key_for_recipient(
 }
 
 /// Open a sealed envelope to its raw bytes with the recipient's raw secret key.
-pub fn open_sealed_value(
-    envelope: &SealedBoxEnvelope,
-    recipient_secret_key: &str,
-) -> Result<Vec<u8>, String> {
+pub fn open_sealed_value(envelope: &SealedBoxEnvelope, recipient_secret_key: &str) -> Result<Vec<u8>, String> {
     if !envelope.valid() {
         return Err("the sealed box is malformed".to_owned());
     }
@@ -574,8 +530,8 @@ pub fn open_sealed_value(
     let mut ephemeral_raw = [0u8; VAULT_KEY_BYTES];
     ephemeral_raw.copy_from_slice(&ephemeral_bytes);
     let nonce = seal_nonce(&ephemeral_raw, recipient_public.as_bytes());
-    let ciphertext = decode_any(&envelope.ciphertext)
-        .ok_or_else(|| "the sealed box ciphertext is not base64url".to_owned())?;
+    let ciphertext =
+        decode_any(&envelope.ciphertext).ok_or_else(|| "the sealed box ciphertext is not base64url".to_owned())?;
     let cipher = SalsaBox::new(&PublicKey::from_bytes(ephemeral_raw), &recipient_secret);
     cipher
         .decrypt(&nonce, ciphertext.as_slice())
@@ -583,10 +539,7 @@ pub fn open_sealed_value(
 }
 
 /// Open a sealed vault key with the runtime's raw 32-byte secret key.
-pub fn open_sealed_vault_key(
-    envelope: &SealedBoxEnvelope,
-    recipient_secret_key: &str,
-) -> Result<String, String> {
+pub fn open_sealed_vault_key(envelope: &SealedBoxEnvelope, recipient_secret_key: &str) -> Result<String, String> {
     let opened = open_sealed_value(envelope, recipient_secret_key)?;
     if opened.len() != VAULT_KEY_BYTES {
         return Err("the sealed vault key did not contain a 32-byte key".to_owned());
@@ -622,9 +575,7 @@ pub fn encrypt_harness_credential_with_aad(
     }
     let key = decode_exact(vault_key, VAULT_KEY_BYTES)
         .ok_or_else(|| "the vault key is not a 32-byte base64url value".to_owned())?;
-    let nonce = nonce
-        .map(Ok)
-        .unwrap_or_else(random_bytes::<AEAD_NONCE_BYTES>)?;
+    let nonce = nonce.map(Ok).unwrap_or_else(random_bytes::<AEAD_NONCE_BYTES>)?;
     let cipher = XChaCha20Poly1305::new_from_slice(&key)
         .map_err(|_| "the vault key cannot initialise the credential cipher".to_owned())?;
     let ciphertext = cipher
@@ -645,10 +596,7 @@ pub fn encrypt_harness_credential_with_aad(
 }
 
 /// Decrypt one credential envelope; the runtime does this for each lease.
-pub fn decrypt_harness_credential(
-    vault_key: &str,
-    envelope: &CredentialCiphertext,
-) -> Result<String, String> {
+pub fn decrypt_harness_credential(vault_key: &str, envelope: &CredentialCiphertext) -> Result<String, String> {
     decrypt_credential_with_aad(vault_key, envelope, CREDENTIAL_AAD)
 }
 
@@ -698,12 +646,8 @@ pub fn wrap_vault_key_for_recovery(
         .ok_or_else(|| "the vault key is not a 32-byte base64url value".to_owned())?;
     let recovery = parse_recovery_key(recovery_key)
         .ok_or_else(|| "the recovery key is not a valid VRK value".to_owned())?;
-    let salt = salt
-        .map(Ok)
-        .unwrap_or_else(random_bytes::<RECOVERY_SALT_BYTES>)?;
-    let nonce = nonce
-        .map(Ok)
-        .unwrap_or_else(random_bytes::<AEAD_NONCE_BYTES>)?;
+    let salt = salt.map(Ok).unwrap_or_else(random_bytes::<RECOVERY_SALT_BYTES>)?;
+    let nonce = nonce.map(Ok).unwrap_or_else(random_bytes::<AEAD_NONCE_BYTES>)?;
     let kek = recovery_kek(&recovery, &salt)?;
     let cipher = XChaCha20Poly1305::new_from_slice(&kek)
         .map_err(|_| "the recovery key cannot initialise the recovery cipher".to_owned())?;
@@ -725,10 +669,7 @@ pub fn wrap_vault_key_for_recovery(
     })
 }
 
-pub fn restore_vault_key(
-    recovery_wrap: &RecoveryWrap,
-    recovery_key: &str,
-) -> Result<String, String> {
+pub fn restore_vault_key(recovery_wrap: &RecoveryWrap, recovery_key: &str) -> Result<String, String> {
     if !recovery_wrap.valid() {
         return Err("the recovery wrap is malformed".to_owned());
     }
@@ -753,19 +694,14 @@ pub fn restore_vault_key(
                 aad: RECOVERY_AAD.as_bytes(),
             },
         )
-        .map_err(|_| {
-            "the recovery key does not open this vault; check the key and try again".to_owned()
-        })?;
+        .map_err(|_| "the recovery key does not open this vault; check the key and try again".to_owned())?;
     if opened.len() != VAULT_KEY_BYTES {
         return Err("the recovery wrap did not contain a 32-byte vault key".to_owned());
     }
     Ok(encode(&opened))
 }
 
-fn recovery_kek(
-    recovery: &[u8; RECOVERY_KEY_BYTES],
-    salt: &[u8; RECOVERY_SALT_BYTES],
-) -> Result<[u8; 32], String> {
+fn recovery_kek(recovery: &[u8; RECOVERY_KEY_BYTES], salt: &[u8; RECOVERY_SALT_BYTES]) -> Result<[u8; 32], String> {
     let hkdf = Hkdf::<Sha256>::new(Some(salt), recovery);
     let mut kek = [0u8; 32];
     hkdf.expand(RECOVERY_INFO.as_bytes(), &mut kek)
@@ -866,12 +802,7 @@ mod tests {
             decrypt_harness_credential(&v.vault_key, &v.credential.envelope).unwrap(),
             v.credential.plaintext
         );
-        assert!(decrypt_credential_with_aad(
-            &v.vault_key,
-            &v.credential.envelope,
-            "another domain"
-        )
-        .is_err());
+        assert!(decrypt_credential_with_aad(&v.vault_key, &v.credential.envelope, "another domain").is_err());
         assert!(!serde_json::to_string(&v.credential.envelope)
             .unwrap()
             .contains(&v.credential.plaintext));
@@ -900,10 +831,7 @@ mod tests {
         let text = format_recovery_key(&raw);
         assert_eq!(text.len(), "VRK-".len() + 8 * 8 + 7);
         assert_eq!(parse_recovery_key(&text), Some(raw));
-        assert_eq!(
-            parse_recovery_key(&text.to_lowercase().replace('-', " ")),
-            Some(raw)
-        );
+        assert_eq!(parse_recovery_key(&text.to_lowercase().replace('-', " ")), Some(raw));
         assert_eq!(normalize_recovery_key(&text.to_lowercase()), Some(text));
         assert!(parse_recovery_key("VRK-nope").is_none());
     }
@@ -951,10 +879,7 @@ mod tests {
         assert_eq!(claude.env_var, "CLAUDE_CODE_OAUTH_TOKEN");
         assert_eq!(claude.label, "Claude Code OAuth token");
         assert!(is_harness_credential_kind("openai_api_key"));
-        assert_eq!(
-            refresh_token_login_file("/home/me/.codex/AUTH.json").as_deref(),
-            Some("codex")
-        );
+        assert_eq!(refresh_token_login_file("/home/me/.codex/AUTH.json").as_deref(), Some("codex"));
         assert_eq!(refresh_token_login_file("settings.json"), None);
     }
 
@@ -964,10 +889,7 @@ mod tests {
         let secret = array::<VAULT_KEY_BYTES>(&v.recipient_a.secret_key);
         assert_eq!(sealed_box_public_key(&secret), v.recipient_a.public_key);
         let sealed = seal_bytes_for_recipient(b"hello", &v.recipient_a.public_key, None).unwrap();
-        assert_eq!(
-            open_sealed_value(&sealed, &v.recipient_a.secret_key).unwrap(),
-            b"hello"
-        );
+        assert_eq!(open_sealed_value(&sealed, &v.recipient_a.secret_key).unwrap(), b"hello");
         assert!(seal_bytes_for_recipient(b"", &v.recipient_a.public_key, None).is_err());
     }
 }

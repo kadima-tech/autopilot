@@ -33,9 +33,7 @@ pub fn match_attachment_mention(text: &str, start: usize) -> Option<AttachmentMe
     let raw = captures.get(0)?.as_str();
     Some(AttachmentMention {
         name: crate::js::trim(captures.get(1)?.as_str()).to_string(),
-        attachment_id: captures
-            .get(2)
-            .map(|id| crate::js::trim(id.as_str()).to_string()),
+        attachment_id: captures.get(2).map(|id| crate::js::trim(id.as_str()).to_string()),
         raw: raw.to_string(),
         start,
         end: start + raw.len(),
@@ -62,19 +60,10 @@ pub fn parse_attachment_mentions(text: &str) -> Vec<AttachmentMention> {
 /// The canonical wording, which is also safe to paste back into a prompt.
 pub fn format_attachment_mention(name: &str, attachment_id: Option<&str>) -> String {
     static PATTERNS: OnceLock<(Regex, Regex)> = OnceLock::new();
-    let (newlines, id_junk) = PATTERNS.get_or_init(|| {
-        (
-            Regex::new(r"[\r\n]+").unwrap(),
-            Regex::new(r"[)\s]+").unwrap(),
-        )
-    });
+    let (newlines, id_junk) = PATTERNS.get_or_init(|| (Regex::new(r"[\r\n]+").unwrap(), Regex::new(r"[)\s]+").unwrap()));
     let cleaned = newlines.replace_all(name, " ").replace('⟧', "]");
     let safe_name = crate::js::trim(&cleaned);
-    let safe_name = if safe_name.is_empty() {
-        "image"
-    } else {
-        safe_name
-    };
+    let safe_name = if safe_name.is_empty() { "image" } else { safe_name };
     let safe_id = id_junk.replace_all(attachment_id.unwrap_or_default(), "");
     let safe_id = crate::js::trim(&safe_id);
     if safe_id.is_empty() {
@@ -86,10 +75,7 @@ pub fn format_attachment_mention(name: &str, attachment_id: Option<&str>) -> Str
 
 /// Remove mentions while keeping the surrounding sentence; `replacement` may
 /// keep a readable stand-in for one that could not be resolved.
-pub fn strip_attachment_mentions(
-    text: &str,
-    replacement: impl Fn(&AttachmentMention) -> String,
-) -> String {
+pub fn strip_attachment_mentions(text: &str, replacement: impl Fn(&AttachmentMention) -> String) -> String {
     let mentions = parse_attachment_mentions(text);
     if mentions.is_empty() {
         return text.to_string();
@@ -104,22 +90,14 @@ pub fn strip_attachment_mentions(
     output.push_str(&text[cursor..]);
     // Collapse the gap a removed marker leaves without touching indentation.
     static PATTERNS: OnceLock<(Regex, Regex)> = OnceLock::new();
-    let (gap, trailing) = PATTERNS.get_or_init(|| {
-        (
-            Regex::new(r"([^\n])[ \t]{2,}").unwrap(),
-            Regex::new(r"(?m)[ \t]+$").unwrap(),
-        )
-    });
+    let (gap, trailing) = PATTERNS.get_or_init(|| (Regex::new(r"([^\n])[ \t]{2,}").unwrap(), Regex::new(r"(?m)[ \t]+$").unwrap()));
     let collapsed = gap.replace_all(&output, "$1 ");
     let collapsed = trailing.replace_all(&collapsed, "");
     crate::js::trim(&collapsed).to_string()
 }
 
 /// The attachment a mention points at, by id first and then by name.
-pub fn attachment_for_mention<'a>(
-    mention: &AttachmentMention,
-    attachments: &'a [AttachmentRef],
-) -> Option<&'a AttachmentRef> {
+pub fn attachment_for_mention<'a>(mention: &AttachmentMention, attachments: &'a [AttachmentRef]) -> Option<&'a AttachmentRef> {
     if let Some(id) = &mention.attachment_id {
         if let Some(found) = attachments.iter().find(|attachment| attachment.id == *id) {
             return Some(found);
@@ -128,11 +106,7 @@ pub fn attachment_for_mention<'a>(
     attachments
         .iter()
         .find(|attachment| attachment.name == mention.name)
-        .or_else(|| {
-            attachments
-                .iter()
-                .find(|attachment| attachment.name.to_lowercase() == mention.name.to_lowercase())
-        })
+        .or_else(|| attachments.iter().find(|attachment| attachment.name.to_lowercase() == mention.name.to_lowercase()))
 }
 
 #[cfg(test)]
@@ -146,14 +120,8 @@ mod tests {
         assert_eq!(mentions.len(), 2);
         assert_eq!(mentions[0].attachment_id.as_deref(), Some("a1"));
         assert_eq!(&text[mentions[1].start..mentions[1].end], "@⟦other⟧");
-        assert_eq!(
-            strip_attachment_mentions(text, |_| String::new()),
-            "Look at and here"
-        );
-        assert_eq!(
-            format_attachment_mention("a\nb⟧", Some("x y)")),
-            "@⟦a b]⟧(attachment:xy)"
-        );
+        assert_eq!(strip_attachment_mentions(text, |_| String::new()), "Look at and here");
+        assert_eq!(format_attachment_mention("a\nb⟧", Some("x y)")), "@⟦a b]⟧(attachment:xy)");
         assert_eq!(format_attachment_mention("  ", None), "@⟦image⟧");
     }
 }

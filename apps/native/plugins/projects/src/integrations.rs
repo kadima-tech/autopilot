@@ -138,6 +138,7 @@ impl ProjectsScreen {
         };
 
         wide.push(forges.into_any_element());
-        columns(wide, vec![links.into_any_element()]).into_any_element()
+        columns(wide, vec![links.into_any_element()])
+        .into_any_element()
     }
 }

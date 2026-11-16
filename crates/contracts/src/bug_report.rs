@@ -179,11 +179,7 @@ pub struct BugReportRequest {
     #[contract(max = 20_000, default)]
     pub description: String,
     pub context: BugReportContext,
-    #[contract(regex(
-        "^data:image\\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$",
-        "",
-        "The screenshot must be a PNG, JPEG or WebP data URL"
-    ))]
+    #[contract(regex("^data:image\\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$", "", "The screenshot must be a PNG, JPEG or WebP data URL"))]
     pub screenshot: Option<Option<String>>,
 }
 

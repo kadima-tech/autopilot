@@ -208,17 +208,8 @@ impl ProjectStage {
 
 /// Move one id inside a complete ordered list, before or after a neighbour.
 /// The browser's optimistic update and the server's validation share it.
-pub fn reorder_project_task_ids(
-    task_ids: &[String],
-    moving_id: &str,
-    before_id: Option<&str>,
-    after_id: Option<&str>,
-) -> Vec<String> {
-    let mut rest: Vec<String> = task_ids
-        .iter()
-        .filter(|id| *id != moving_id)
-        .cloned()
-        .collect();
+pub fn reorder_project_task_ids(task_ids: &[String], moving_id: &str, before_id: Option<&str>, after_id: Option<&str>) -> Vec<String> {
+    let mut rest: Vec<String> = task_ids.iter().filter(|id| *id != moving_id).cloned().collect();
     let mut index = rest.len();
     if let Some(before) = before_id.filter(|id| !id.is_empty()) {
         if let Some(at) = rest.iter().position(|id| id == before) {
@@ -324,17 +315,8 @@ mod tests {
     #[test]
     fn reorder_moves_before_or_after_a_neighbour() {
         let order = ids(&["a", "b", "c", "d"]);
-        assert_eq!(
-            reorder_project_task_ids(&order, "d", Some("b"), None),
-            ids(&["a", "d", "b", "c"])
-        );
-        assert_eq!(
-            reorder_project_task_ids(&order, "a", None, Some("c")),
-            ids(&["b", "c", "a", "d"])
-        );
-        assert_eq!(
-            reorder_project_task_ids(&order, "b", Some("zz"), None),
-            ids(&["a", "c", "d", "b"])
-        );
+        assert_eq!(reorder_project_task_ids(&order, "d", Some("b"), None), ids(&["a", "d", "b", "c"]));
+        assert_eq!(reorder_project_task_ids(&order, "a", None, Some("c")), ids(&["b", "c", "a", "d"]));
+        assert_eq!(reorder_project_task_ids(&order, "b", Some("zz"), None), ids(&["a", "c", "d", "b"]));
     }
 }

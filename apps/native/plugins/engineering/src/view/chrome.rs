@@ -3,8 +3,8 @@
 
 use super::EngineeringScreen;
 use autopilot_kit::nav::{self, RowRef, HARNESSES, RUNTIMES};
-use autopilot_kit::sidebar::Sidebar;
 use autopilot_kit::sidebar::{Group, Row};
+use autopilot_kit::sidebar::Sidebar;
 use autopilot_plugin::HostRequest;
 use autopilot_shared::api::Workstream;
 use autopilot_shared::present::{

@@ -18,48 +18,20 @@ const DEFAULTS_JSON: &str = include_str!("../../../packages/contracts/src/worksp
 const ID_PATTERN: &str = "^[a-z0-9]+(?:[.-][a-z0-9]+)*$";
 
 fn plugin_id() -> Schema {
-    Schema::string()
-        .trim()
-        .regex(
-            ID_PATTERN,
-            "",
-            Some("A plugin id is lowercase words joined by dots or dashes"),
-        )
-        .max(80usize)
+    Schema::string().trim().regex(ID_PATTERN, "", Some("A plugin id is lowercase words joined by dots or dashes")).max(80usize)
 }
 
 fn local_id() -> Schema {
-    Schema::string()
-        .trim()
-        .regex(
-            ID_PATTERN,
-            "",
-            Some("An id is lowercase words joined by dots or dashes"),
-        )
-        .max(80usize)
+    Schema::string().trim().regex(ID_PATTERN, "", Some("An id is lowercase words joined by dots or dashes")).max(80usize)
 }
 
 /// `<plugin id>/<contribution id>`.
 fn contribution_ref_schema() -> Schema {
-    Schema::string()
-        .trim()
-        .regex(
-            r"^[a-z0-9.-]+\/[a-z0-9.-]+$",
-            "",
-            Some("A contribution is named <plugin>/<id>"),
-        )
-        .max(161usize)
+    Schema::string().trim().regex(r"^[a-z0-9.-]+\/[a-z0-9.-]+$", "", Some("A contribution is named <plugin>/<id>")).max(161usize)
 }
 
 fn kind_schema() -> Schema {
-    Schema::string()
-        .trim()
-        .regex(
-            ID_PATTERN,
-            "",
-            Some("A kind is lowercase words joined by dots or dashes"),
-        )
-        .max(40usize)
+    Schema::string().trim().regex(ID_PATTERN, "", Some("A kind is lowercase words joined by dots or dashes")).max(40usize)
 }
 
 /// The manifest format this build writes and fully understands.
@@ -67,9 +39,7 @@ pub const MANIFEST_VERSION: i64 = 1;
 
 /// The contribution kinds this build knows what to do with; others are kept
 /// and served untouched.
-pub const CONTRIBUTION_KINDS: &[&str] = &[
-    "view", "tab", "panel", "widgets", "command", "status", "settings",
-];
+pub const CONTRIBUTION_KINDS: &[&str] = &["view", "tab", "panel", "widgets", "command", "status", "settings"];
 
 /// One thing a plugin adds: a view, a tab in a slot, a command, …
 #[contract]
@@ -84,19 +54,7 @@ pub struct PluginContribution {
     #[contract(schema = contribution_ref_schema())]
     pub slot: Option<String>,
     /// The intents a view can receive, such as `workstream.open`.
-    #[contract(
-        max = 64,
-        items(
-            trim,
-            regex(
-                "^[a-z0-9]+(?:[.-][a-z0-9]+)*$",
-                "",
-                "An id is lowercase words joined by dots or dashes"
-            ),
-            max = 80
-        ),
-        default
-    )]
+    #[contract(max = 64, items(trim, regex("^[a-z0-9]+(?:[.-][a-z0-9]+)*$", "", "An id is lowercase words joined by dots or dashes"), max = 80), default)]
     pub handles: Vec<String>,
     /// A command's type column in the palette, such as "View".
     #[contract(trim, min = 1, max = 40)]
@@ -125,8 +83,7 @@ impl Contract for PluginSource {
     fn schema() -> &'static Schema {
         static SCHEMA: OnceLock<Schema> = OnceLock::new();
         SCHEMA.get_or_init(|| {
-            let kind =
-                |name: &str| Field::new("kind", Schema::literal(Value::String(name.to_string())));
+            let kind = |name: &str| Field::new("kind", Schema::literal(Value::String(name.to_string())));
             Schema::union(vec![
                 Schema::loose_object(vec![kind("builtin")]),
                 Schema::loose_object(vec![
@@ -134,10 +91,7 @@ impl Contract for PluginSource {
                     Field::new("url", Schema::string().trim().min(1usize).max(2000usize)),
                     Field::new("rev", Schema::string().trim().min(1usize).max(200usize)),
                 ]),
-                Schema::loose_object(vec![
-                    kind("path"),
-                    Field::new("path", Schema::string().trim().min(1usize).max(2000usize)),
-                ]),
+                Schema::loose_object(vec![kind("path"), Field::new("path", Schema::string().trim().min(1usize).max(2000usize))]),
                 Schema::loose_object(vec![Field::new("kind", kind_schema())]),
             ])
         })
@@ -202,9 +156,7 @@ pub fn unapproved_permissions(manifest: &PluginManifest, approved: &[String]) ->
     manifest
         .permissions
         .iter()
-        .filter(|permission| {
-            APPROVED_PERMISSIONS.contains(&permission.as_str()) && !approved.contains(permission)
-        })
+        .filter(|permission| APPROVED_PERMISSIONS.contains(&permission.as_str()) && !approved.contains(permission))
         .cloned()
         .collect()
 }
@@ -229,21 +181,10 @@ pub struct WorkerPluginPackage {
 fn contributions_unique(value: &Value) -> Vec<Issue> {
     let mut seen = HashSet::new();
     let mut issues = Vec::new();
-    for contribution in value
-        .get("contributes")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let id = contribution
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+    for contribution in value.get("contributes").and_then(Value::as_array).into_iter().flatten() {
+        let id = contribution.get("id").and_then(Value::as_str).unwrap_or_default();
         if !seen.insert(id.to_string()) {
-            issues.push(Issue::custom(
-                Vec::new(),
-                format!("Contribution \"{id}\" is declared twice"),
-            ));
+            issues.push(Issue::custom(Vec::new(), format!("Contribution \"{id}\" is declared twice")));
         }
     }
     issues
@@ -267,19 +208,7 @@ pub struct PluginManifest {
     #[contract(max = 64, items(trim, min = 1, max = 80), default)]
     pub permissions: Vec<String>,
     /// Other plugins this one needs enabled.
-    #[contract(
-        max = 64,
-        items(
-            trim,
-            regex(
-                "^[a-z0-9]+(?:[.-][a-z0-9]+)*$",
-                "",
-                "A plugin id is lowercase words joined by dots or dashes"
-            ),
-            max = 80
-        ),
-        default
-    )]
+    #[contract(max = 64, items(trim, regex("^[a-z0-9]+(?:[.-][a-z0-9]+)*$", "", "A plugin id is lowercase words joined by dots or dashes"), max = 80), default)]
     pub requires: Vec<String>,
     pub client: Option<PluginClient>,
     pub server: Option<PluginServer>,
@@ -299,32 +228,19 @@ pub fn manifest_problem(manifest: &PluginManifest) -> Option<String> {
             manifest.manifest_version
         ));
     }
-    if let Some(server) = manifest
-        .server
-        .as_ref()
-        .filter(|server| server.api > SERVER_PLUGIN_API_VERSION)
-    {
+    if let Some(server) = manifest.server.as_ref().filter(|server| server.api > SERVER_PLUGIN_API_VERSION) {
         return Some(format!(
             "\"{name}\" needs server plugin API {}; this Autopilot provides {SERVER_PLUGIN_API_VERSION}. Update Autopilot to install it.",
             server.api
         ));
     }
-    if let Some(worker) = manifest
-        .worker
-        .as_ref()
-        .filter(|worker| worker.api > WORKER_PLUGIN_API_VERSION)
-    {
+    if let Some(worker) = manifest.worker.as_ref().filter(|worker| worker.api > WORKER_PLUGIN_API_VERSION) {
         return Some(format!(
             "\"{name}\" needs worker plugin API {}; this Autopilot provides {WORKER_PLUGIN_API_VERSION}. Update Autopilot to install it.",
             worker.api
         ));
     }
-    if manifest.worker.is_some()
-        && !manifest
-            .permissions
-            .iter()
-            .any(|permission| permission == PERMISSION_WORKER_EXECUTE)
-    {
+    if manifest.worker.is_some() && !manifest.permissions.iter().any(|permission| permission == PERMISSION_WORKER_EXECUTE) {
         return Some(format!(
             "\"{name}\" has code that runs on worker computers, so its manifest must ask for the \"{PERMISSION_WORKER_EXECUTE}\" permission."
         ));
@@ -399,30 +315,17 @@ pub struct LayoutView {
 }
 
 fn layout_rules(value: &Value) -> Vec<Issue> {
-    let views = value
-        .get("views")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let views = value.get("views").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut issues = Vec::new();
     let mut ids = HashSet::new();
     for view in &views {
         let id = view.get("id").and_then(Value::as_str).unwrap_or_default();
         if !ids.insert(id.to_string()) {
-            issues.push(Issue::custom(
-                Vec::new(),
-                format!("View \"{id}\" is listed twice"),
-            ));
+            issues.push(Issue::custom(Vec::new(), format!("View \"{id}\" is listed twice")));
         }
     }
-    if !views
-        .iter()
-        .any(|view| view.get("placement").and_then(Value::as_str) == Some("main"))
-    {
-        issues.push(Issue::custom(
-            Vec::new(),
-            "A layout needs at least one view in the main window",
-        ));
+    if !views.iter().any(|view| view.get("placement").and_then(Value::as_str) == Some("main")) {
+        issues.push(Issue::custom(Vec::new(), "A layout needs at least one view in the main window"));
     }
     issues
 }
@@ -458,9 +361,7 @@ pub struct WorkspaceConfig {
 
 fn defaults() -> &'static Value {
     static DEFAULTS: OnceLock<Value> = OnceLock::new();
-    DEFAULTS.get_or_init(|| {
-        serde_json::from_str(DEFAULTS_JSON).expect("workspace.defaults.json parses")
-    })
+    DEFAULTS.get_or_init(|| serde_json::from_str(DEFAULTS_JSON).expect("workspace.defaults.json parses"))
 }
 
 /// The plugins that ship with the app.
@@ -488,24 +389,11 @@ pub fn contribution_ref(plugin_id: &str, contribution_id: &str) -> String {
 
 /// The plugins in effect: enabled, with everything they require in effect too.
 pub fn active_plugins(plugins: &[InstalledPlugin]) -> Vec<&InstalledPlugin> {
-    let mut active: Vec<&InstalledPlugin> =
-        plugins.iter().filter(|plugin| plugin.enabled).collect();
+    let mut active: Vec<&InstalledPlugin> = plugins.iter().filter(|plugin| plugin.enabled).collect();
     loop {
-        let ids: HashSet<&str> = active
-            .iter()
-            .map(|plugin| plugin.manifest.id.as_str())
-            .collect();
-        let next: Vec<&InstalledPlugin> = active
-            .iter()
-            .copied()
-            .filter(|plugin| {
-                plugin
-                    .manifest
-                    .requires
-                    .iter()
-                    .all(|id| ids.contains(id.as_str()))
-            })
-            .collect();
+        let ids: HashSet<&str> = active.iter().map(|plugin| plugin.manifest.id.as_str()).collect();
+        let next: Vec<&InstalledPlugin> =
+            active.iter().copied().filter(|plugin| plugin.manifest.requires.iter().all(|id| ids.contains(id.as_str()))).collect();
         if next.len() == active.len() {
             return next;
         }
@@ -518,10 +406,7 @@ pub fn enabled_contributions(plugins: &[InstalledPlugin]) -> IndexMap<String, &P
     let mut available = IndexMap::new();
     for plugin in active_plugins(plugins) {
         for contribution in &plugin.manifest.contributes {
-            available.insert(
-                contribution_ref(&plugin.manifest.id, &contribution.id),
-                contribution,
-            );
+            available.insert(contribution_ref(&plugin.manifest.id, &contribution.id), contribution);
         }
     }
     available
@@ -532,57 +417,25 @@ pub fn enabled_contributions(plugins: &[InstalledPlugin]) -> IndexMap<String, &P
 /// falls back to the default layout's views that are still available.
 pub fn resolve_layout(layout: &Layout, plugins: &[InstalledPlugin]) -> Layout {
     let available = enabled_contributions(plugins);
-    let provides = |view: &LayoutView| {
-        available
-            .get(&view.contribution)
-            .is_some_and(|contribution| contribution.kind == "view")
-    };
+    let provides = |view: &LayoutView| available.get(&view.contribution).is_some_and(|contribution| contribution.kind == "view");
 
-    let mut views: Vec<LayoutView> = layout
-        .views
-        .iter()
-        .filter(|view| provides(view))
-        .cloned()
-        .collect();
-    if !views
-        .iter()
-        .any(|view| view.placement == ViewPlacement::Main)
-    {
+    let mut views: Vec<LayoutView> = layout.views.iter().filter(|view| provides(view)).cloned().collect();
+    if !views.iter().any(|view| view.placement == ViewPlacement::Main) {
         let kept: HashSet<String> = views.iter().map(|view| view.id.clone()).collect();
-        views.extend(
-            default_layout()
-                .views
-                .iter()
-                .filter(|view| provides(view) && !kept.contains(&view.id))
-                .cloned(),
-        );
+        views.extend(default_layout().views.iter().filter(|view| provides(view) && !kept.contains(&view.id)).cloned());
     }
 
-    let main: Vec<&LayoutView> = views
-        .iter()
-        .filter(|view| view.placement == ViewPlacement::Main)
-        .collect();
+    let main: Vec<&LayoutView> = views.iter().filter(|view| view.placement == ViewPlacement::Main).collect();
     let default_view = if main.iter().any(|view| view.id == layout.default_view) {
         layout.default_view.clone()
     } else {
-        main.first()
-            .map(|view| view.id.clone())
-            .unwrap_or_else(|| layout.default_view.clone())
+        main.first().map(|view| view.id.clone()).unwrap_or_else(|| layout.default_view.clone())
     };
 
     let slots = layout
         .slots
         .iter()
-        .map(|(slot, entries)| {
-            (
-                slot.clone(),
-                entries
-                    .iter()
-                    .filter(|entry| available.contains_key(*entry))
-                    .cloned()
-                    .collect(),
-            )
-        })
+        .map(|(slot, entries)| (slot.clone(), entries.iter().filter(|entry| available.contains_key(*entry)).cloned().collect()))
         .collect();
 
     // A target that no longer declares the intent (a layout saved before the
@@ -592,37 +445,18 @@ pub fn resolve_layout(layout: &Layout, plugins: &[InstalledPlugin]) -> Layout {
             .iter()
             .find(|view| view.id == view_id)
             .and_then(|view| available.get(&view.contribution))
-            .is_some_and(|contribution| {
-                contribution.handles.iter().any(|handled| handled == intent)
-            })
+            .is_some_and(|contribution| contribution.handles.iter().any(|handled| handled == intent))
     };
-    let mut intents: IndexMap<String, String> = layout
-        .intents
-        .iter()
-        .filter(|(intent, view)| declares(intent, view))
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
+    let mut intents: IndexMap<String, String> =
+        layout.intents.iter().filter(|(intent, view)| declares(intent, view)).map(|(k, v)| (k.clone(), v.clone())).collect();
     // An intent whose view went away moves to the first view that declares it.
     for view in &views {
-        for intent in available
-            .get(&view.contribution)
-            .map(|contribution| contribution.handles.as_slice())
-            .unwrap_or_default()
-        {
-            intents
-                .entry(intent.clone())
-                .or_insert_with(|| view.id.clone());
+        for intent in available.get(&view.contribution).map(|contribution| contribution.handles.as_slice()).unwrap_or_default() {
+            intents.entry(intent.clone()).or_insert_with(|| view.id.clone());
         }
     }
 
-    Layout {
-        version: 1,
-        views,
-        default_view,
-        slots,
-        intents,
-        rest: layout.rest.clone(),
-    }
+    Layout { version: 1, views, default_view, slots, intents, rest: layout.rest.clone() }
 }
 
 #[cfg(test)]
@@ -631,21 +465,12 @@ mod tests {
     use serde_json::json;
 
     fn installed(manifest: &PluginManifest, enabled: bool) -> InstalledPlugin {
-        InstalledPlugin {
-            manifest: manifest.clone(),
-            enabled,
-            builtin: true,
-            server: None,
-            provides: None,
-        }
+        InstalledPlugin { manifest: manifest.clone(), enabled, builtin: true, server: None, provides: None }
     }
 
     #[test]
     fn the_defaults_parse_and_resolve_to_themselves() {
-        let plugins: Vec<InstalledPlugin> = builtin_plugins()
-            .iter()
-            .map(|manifest| installed(manifest, true))
-            .collect();
+        let plugins: Vec<InstalledPlugin> = builtin_plugins().iter().map(|manifest| installed(manifest, true)).collect();
         let resolved = resolve_layout(default_layout(), &plugins);
         assert_eq!(resolved.views, default_layout().views);
         assert_eq!(resolved.default_view, default_layout().default_view);
@@ -653,15 +478,10 @@ mod tests {
 
     #[test]
     fn a_disabled_plugins_view_drops_out() {
-        let plugins: Vec<InstalledPlugin> = builtin_plugins()
-            .iter()
-            .map(|manifest| installed(manifest, manifest.id != "autopilot.design"))
-            .collect();
+        let plugins: Vec<InstalledPlugin> =
+            builtin_plugins().iter().map(|manifest| installed(manifest, manifest.id != "autopilot.design")).collect();
         let resolved = resolve_layout(default_layout(), &plugins);
-        assert!(resolved
-            .views
-            .iter()
-            .all(|view| !view.contribution.starts_with("autopilot.design/")));
+        assert!(resolved.views.iter().all(|view| !view.contribution.starts_with("autopilot.design/")));
     }
 
     #[test]
@@ -675,9 +495,7 @@ mod tests {
         .unwrap();
         assert_eq!(manifest.rest.get("future"), Some(&json!(true)));
         assert_eq!(manifest.source.rest.get("extra"), Some(&json!(1)));
-        assert!(manifest_problem(&manifest)
-            .unwrap()
-            .contains("worker:execute"));
+        assert!(manifest_problem(&manifest).unwrap().contains("worker:execute"));
         assert_eq!(unapproved_permissions(&manifest, &[]), Vec::<String>::new());
     }
 }

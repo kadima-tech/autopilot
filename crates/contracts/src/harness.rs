@@ -83,28 +83,19 @@ pub fn normalize_harness_model(value: Option<&str>, adapter: Option<&str>) -> Op
 pub fn qualified_harness_model(adapter: &str, value: Option<&str>) -> String {
     match normalize_harness_model(value, Some(adapter)) {
         None => String::new(),
-        Some(model) if model == HARNESS_DEFAULT_MODEL => {
-            format!("{adapter}/{HARNESS_DEFAULT_MODEL}")
-        }
+        Some(model) if model == HARNESS_DEFAULT_MODEL => format!("{adapter}/{HARNESS_DEFAULT_MODEL}"),
         Some(model) => model,
     }
 }
 
 /// An empty catalog, used when a runtime old enough to predate discovery reports.
-pub fn empty_harness_model_catalog(
-    detail: Option<&str>,
-    status: Option<HarnessModelStatus>,
-) -> HarnessModelCatalog {
+pub fn empty_harness_model_catalog(detail: Option<&str>, status: Option<HarnessModelStatus>) -> HarnessModelCatalog {
     HarnessModelCatalog {
         status: status.unwrap_or(HarnessModelStatus::Unavailable),
         models: Vec::new(),
         stale: false,
         checked_at: None,
-        detail: Some(
-            detail
-                .unwrap_or("No model list has been reported for this harness.")
-                .to_string(),
-        ),
+        detail: Some(detail.unwrap_or("No model list has been reported for this harness.").to_string()),
     }
 }
 
@@ -283,23 +274,11 @@ mod tests {
 
     #[test]
     fn models_normalise_per_adapter() {
-        assert_eq!(
-            normalize_harness_model(Some("claude/sonnet"), Some("claude")).as_deref(),
-            Some("sonnet")
-        );
-        assert_eq!(
-            normalize_harness_model(Some("codex/harness-default"), None).as_deref(),
-            Some("default")
-        );
+        assert_eq!(normalize_harness_model(Some("claude/sonnet"), Some("claude")).as_deref(), Some("sonnet"));
+        assert_eq!(normalize_harness_model(Some("codex/harness-default"), None).as_deref(), Some("default"));
         assert_eq!(normalize_harness_model(Some("  "), Some("claude")), None);
-        assert_eq!(
-            normalize_harness_model(Some("claude/"), Some("claude")),
-            None
-        );
-        assert_eq!(
-            qualified_harness_model("codex", Some("default")),
-            "codex/default"
-        );
+        assert_eq!(normalize_harness_model(Some("claude/"), Some("claude")), None);
+        assert_eq!(qualified_harness_model("codex", Some("default")), "codex/default");
         assert_eq!(qualified_harness_model("codex", None), "");
         assert!(!is_harness_default_model(Some("")));
     }

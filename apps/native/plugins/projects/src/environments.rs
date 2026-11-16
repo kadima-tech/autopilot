@@ -13,7 +13,9 @@ use autopilot_shared::environments::{
 };
 use autopilot_shared::present::{now_seconds, Tone};
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{hint_text, Banner, Button, Dialog, Field, Select, StatusDot, Tag, TextInput};
+use autopilot_ui::{
+    hint_text, Banner, Button, Dialog, Field, Select, StatusDot, Tag, TextInput,
+};
 use gpui::{
     div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, EventEmitter, Focusable,
     Subscription, Window,
@@ -65,22 +67,20 @@ impl ProjectsScreen {
     ) {
         let client = self.client.clone();
         let dialog = cx.new(|cx| EnvironmentDialog::new(client, mode, window, cx));
-        let subscription =
-            cx.subscribe(
-                &dialog,
-                |this, _, event: &EnvironmentDialogEvent, cx| match event {
-                    EnvironmentDialogEvent::Close => {
-                        this.environment_dialog = None;
-                        cx.notify();
-                    }
-                    EnvironmentDialogEvent::Changed => {
-                        this.environment_dialog = None;
-                        this.load_environments(cx);
-                        cx.emit(ScreenEvent::Refresh);
-                        cx.notify();
-                    }
-                },
-            );
+        let subscription = cx.subscribe(&dialog, |this, _, event: &EnvironmentDialogEvent, cx| {
+            match event {
+                EnvironmentDialogEvent::Close => {
+                    this.environment_dialog = None;
+                    cx.notify();
+                }
+                EnvironmentDialogEvent::Changed => {
+                    this.environment_dialog = None;
+                    this.load_environments(cx);
+                    cx.emit(ScreenEvent::Refresh);
+                    cx.notify();
+                }
+            }
+        });
         self.environment_dialog = Some((dialog, subscription));
         cx.notify();
     }
@@ -100,16 +100,13 @@ impl ProjectsScreen {
             return panel("Environments", None, Vec::new())
                 .child(Banner::error(error))
                 .child(
-                    div()
-                        .flex()
-                        .child(
-                            Button::new("environments-retry", "Retry").on_click(cx.listener(
-                                |this, _: &ClickEvent, _, cx| {
-                                    this.environments_error = None;
-                                    this.load_environments(cx);
-                                },
-                            )),
-                        ),
+                    div().flex().child(
+                        Button::new("environments-retry", "Retry")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.environments_error = None;
+                                this.load_environments(cx);
+                            })),
+                    ),
                 )
                 .into_any_element();
         }
@@ -142,14 +139,11 @@ impl ProjectsScreen {
                 "No environments declared. Add production, staging or preview so their state has somewhere to live.",
             ));
         } else {
-            inventory = inventory.child(
-                div().flex().flex_col().gap(px(5.)).children(
-                    ledger
-                        .environments
-                        .iter()
-                        .map(|environment| environment_row(environment, now, cx)),
-                ),
-            );
+            inventory = inventory.child(div().flex().flex_col().gap(px(5.)).children(
+                ledger.environments.iter().map(|environment| {
+                    environment_row(environment, now, cx)
+                }),
+            ));
         }
 
         let production = ledger.production_environment();
@@ -178,11 +172,7 @@ impl ProjectsScreen {
                                 .child(format!(
                                     "{} merged change{}",
                                     candidate.features.len(),
-                                    if candidate.features.len() == 1 {
-                                        ""
-                                    } else {
-                                        "s"
-                                    }
+                                    if candidate.features.len() == 1 { "" } else { "s" }
                                 )),
                         ),
                 )
@@ -236,9 +226,7 @@ impl ProjectsScreen {
         };
         let candidate_panel = panel("Production candidate", None, Vec::new()).child(candidate_body);
 
-        let blockers = production
-            .map(|env| env.blockers.clone())
-            .unwrap_or_default();
+        let blockers = production.map(|env| env.blockers.clone()).unwrap_or_default();
         let mut blocker_panel = panel("Production blockers", Some(blockers.len()), Vec::new());
         blocker_panel = if production.is_none() {
             blocker_panel.child(empty(
@@ -249,45 +237,41 @@ impl ProjectsScreen {
                 "No blockers. Every required check and flag is in place and the candidate can be released.",
             ))
         } else {
-            blocker_panel.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .children(blockers.iter().map(|blocker| {
-                        let base = theme().base;
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .px(px(8.))
-                            .py(px(6.))
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(color(base.line_soft))
-                            .bg(color(base.panel_2))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .child(Tag::new(blocker_kind_label(&blocker.kind)))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .text_size(text::control())
-                                            .child(blocker.label.clone()),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_size(text::small())
-                                    .text_color(color(base.faint))
-                                    .child(blocker.detail.clone()),
-                            )
-                    })),
-            )
+            blocker_panel.child(div().flex().flex_col().gap(px(4.)).children(
+                blockers.iter().map(|blocker| {
+                    let base = theme().base;
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .px(px(8.))
+                        .py(px(6.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(color(base.line_soft))
+                        .bg(color(base.panel_2))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(Tag::new(blocker_kind_label(&blocker.kind)))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_size(text::control())
+                                        .child(blocker.label.clone()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(text::small())
+                                .text_color(color(base.faint))
+                                .child(blocker.detail.clone()),
+                        )
+                }),
+            ))
         };
 
         let mut releases = panel("Recent releases", Some(ledger.releases.len()), Vec::new());
@@ -296,15 +280,13 @@ impl ProjectsScreen {
                 "No releases recorded yet. A blocked or failed attempt is recorded here too.",
             ))
         } else {
-            releases.child(
-                div().flex().flex_col().gap(px(2.)).children(
-                    ledger
-                        .releases
-                        .iter()
-                        .take(8)
-                        .map(|release| release_row(release, now)),
-                ),
-            )
+            releases.child(div().flex().flex_col().gap(px(2.)).children(
+                ledger
+                    .releases
+                    .iter()
+                    .take(8)
+                    .map(|release| release_row(release, now)),
+            ))
         };
 
         let base = theme().base;
@@ -355,9 +337,11 @@ fn environment_row(
         .border_1()
         .border_color(color(base.line_soft))
         .bg(color(base.panel_2))
-        .child(div().pt(px(2.)).child(StatusDot::new(
-            health_tone(&environment.state.health).into(),
-        )))
+        .child(
+            div()
+                .pt(px(2.))
+                .child(StatusDot::new(health_tone(&environment.state.health).into())),
+        )
         .child(
             div()
                 .flex_1()
@@ -410,20 +394,18 @@ fn environment_row(
                 }),
         )
         .child(
-            Button::new(
-                gpui::ElementId::Name(format!("environment-edit-{id}").into()),
-                "Edit",
-            )
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.show_environment_dialog(
-                    EnvironmentDialogMode::Declare {
-                        project_id: project_id.clone(),
-                        existing: Some(existing.clone()),
-                    },
-                    window,
-                    cx,
-                )
-            })),
+            Button::new(gpui::ElementId::Name(format!("environment-edit-{id}").into()), "Edit").on_click(cx.listener(
+                move |this, _: &ClickEvent, window, cx| {
+                    this.show_environment_dialog(
+                        EnvironmentDialogMode::Declare {
+                            project_id: project_id.clone(),
+                            existing: Some(existing.clone()),
+                        },
+                        window,
+                        cx,
+                    )
+                },
+            )),
         )
         .into_any_element()
 }
@@ -453,13 +435,7 @@ fn feature_row(feature: &CandidateFeature) -> AnyElement {
             }
             .into(),
         ))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(feature.title.clone()),
-        )
+        .child(div().flex_1().min_w_0().truncate().child(feature.title.clone()))
         .child(
             div()
                 .text_size(px(9.5))
@@ -638,8 +614,7 @@ impl EnvironmentDialog {
                 }
                 let Some((kind, payload)) = release_command(&project_id, &environment, &candidate)
                 else {
-                    self.status.error =
-                        Some("There is no production candidate to release.".to_owned());
+                    self.status.error = Some("There is no production candidate to release.".to_owned());
                     cx.notify();
                     return;
                 };
@@ -687,7 +662,9 @@ impl EnvironmentDialog {
                 match result {
                     Ok(Ok(_)) => {
                         this.status.note = Some(match this.mode {
-                            EnvironmentDialogMode::Release { .. } => "Release recorded.".to_owned(),
+                            EnvironmentDialogMode::Release { .. } => {
+                                "Release recorded.".to_owned()
+                            }
                             EnvironmentDialogMode::Declare { .. } => {
                                 "Environment saved.".to_owned()
                             }
@@ -703,11 +680,7 @@ impl EnvironmentDialog {
         cx.notify();
     }
 
-    fn render_release(
-        &self,
-        environment: &EnvironmentView,
-        candidate: &ReleaseCandidate,
-    ) -> AnyElement {
+    fn render_release(&self, environment: &EnvironmentView, candidate: &ReleaseCandidate) -> AnyElement {
         let base = theme().base;
         let version = candidate.version.as_deref().unwrap_or("unknown");
         div()

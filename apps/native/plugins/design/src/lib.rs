@@ -18,14 +18,12 @@ mod widgets;
 
 pub use plugin::DesignPlugin;
 
+use autopilot_kit::screen::{self, header, list_column, list_note, ScreenEvent};
+use autopilot_kit::sidebar::{tools, Row, RowGroup};
 use autopilot_chat::{
     chat_view, ApiChatSource, ChatBackend, ChatIntent, ChatView, Extras, Outcome, SendRequest,
     Transcript, WidgetRegistry,
 };
-use autopilot_kit::screen::{self, header, list_column, list_note, ScreenEvent};
-use autopilot_kit::sidebar::{tools, Row, RowGroup};
-use autopilot_kit::OtherTabs;
-use autopilot_plugin::ChatSlot;
 use autopilot_shared::api::Project;
 use autopilot_shared::api::{run_command, ApiClient, ApiResult};
 use autopilot_shared::chat::{ChatRef, ChatSurface, ChatView as ChatPage, ComposerSpec};
@@ -35,7 +33,6 @@ use autopilot_shared::design::{
     pick_command, row_meta, row_tone, stage_label, step_command, DesignGroup, DesignOption,
     DesignReview, DesignTab, ProjectTask, OPEN_OPTIONS,
 };
-use autopilot_shared::layout::WorkspaceConfig;
 use autopilot_shared::present::palette::{NEW_DESIGN, SEARCH_PLACEHOLDER};
 use autopilot_shared::projects::new_design::{EMPTY_ACTION, EMPTY_BODY, EMPTY_TITLE};
 use autopilot_shared::stream::StreamMessage;
@@ -52,6 +49,9 @@ use new_design::{NewDesignDialog, NewDesignEvent};
 use questions::{QuestionForm, SendAnswers, Slot};
 use session::NextRequestDialog;
 use std::collections::{BTreeMap, HashMap};
+use autopilot_kit::OtherTabs;
+use autopilot_plugin::ChatSlot;
+use autopilot_shared::layout::WorkspaceConfig;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -80,9 +80,7 @@ impl ChatBackend for DesignBackend {
     }
 
     fn project_id(&self) -> Option<String> {
-        self.latest()
-            .map(|review| review.project_id)
-            .filter(|id| !id.is_empty())
+        self.latest().map(|review| review.project_id).filter(|id| !id.is_empty())
     }
 
     fn composer(&self) -> ComposerSpec {
@@ -751,7 +749,12 @@ impl DesignScreen {
                 .h_full()
                 .flex()
                 .flex_col()
-                .child(header(task.design_title().to_owned(), sub, vec![], None))
+                .child(header(
+                    task.design_title().to_owned(),
+                    sub,
+                    vec![],
+                    None,
+                ))
                 .child(EmptyNote::new(
                     "No design review is attached yet. Start a design from the Design screen.",
                 ))
@@ -766,21 +769,17 @@ impl DesignScreen {
             )
             .selected(match self.others.selected() {
                 Some(ix) => self.tabs.len() + ix,
-                None => self
-                    .tabs
-                    .iter()
-                    .position(|tab| *tab == self.tab)
-                    .unwrap_or(0),
+                None => self.tabs.iter().position(|tab| *tab == self.tab).unwrap_or(0),
             })
-            .on_select(cx.listener(
-                |this, ix: &usize, window, cx| match this.tabs.get(*ix).copied() {
+            .on_select(cx.listener(|this, ix: &usize, window, cx| {
+                match this.tabs.get(*ix).copied() {
                     Some(tab) => this.set_tab(tab, cx),
                     None => {
                         this.others.open(*ix - this.tabs.len(), window, cx);
                         cx.notify();
                     }
-                },
-            ));
+                }
+            }));
         let other = self.others.element();
         let body: Option<AnyElement> = match self.tab {
             _ if other.is_some() => other.map(IntoElement::into_any_element),

@@ -484,10 +484,7 @@ pub struct EventInput {
 }
 
 /// `parseEvent`: validate one event payload by type.
-pub fn parse_event(
-    kind: &str,
-    payload: Option<&Value>,
-) -> Result<EventPayload, crate::payloads::PayloadError> {
+pub fn parse_event(kind: &str, payload: Option<&Value>) -> Result<EventPayload, crate::payloads::PayloadError> {
     parse_event_payload(kind, payload)
 }
 
@@ -523,21 +520,14 @@ pub const EVENT_TEXT_LIMITS: &[(&str, &[(&str, usize)])] = &[
     ("run.cancelled", &[("reason", 8_000)]),
     ("run.failed", &[("error", 16_000)]),
     ("run.stalled", &[("reason", 8_000)]),
-    (
-        "approval.requested",
-        &[("title", 2_000), ("detail", 16_000)],
-    ),
+    ("approval.requested", &[("title", 2_000), ("detail", 16_000)]),
     ("test.result", &[("detail", 8_000)]),
     ("change.requested", &[("body", 64_000)]),
     ("change.failed", &[("error", 16_000)]),
 ];
 
 fn event_text_limits(kind: &str) -> &'static [(&'static str, usize)] {
-    EVENT_TEXT_LIMITS
-        .iter()
-        .find(|(name, _)| *name == kind)
-        .map(|(_, limits)| *limits)
-        .unwrap_or(&[])
+    EVENT_TEXT_LIMITS.iter().find(|(name, _)| *name == kind).map(|(_, limits)| *limits).unwrap_or(&[])
 }
 
 /// Deep strings in a tool call's arguments: file contents, patches, prompts.
@@ -553,31 +543,17 @@ pub fn cap_event_text(value: &str, max: usize) -> String {
     let omitted = length - max;
     let head = (max as f64 * 0.7).floor() as usize;
     let tail = max.saturating_sub(head);
-    let end = if tail > 0 {
-        crate::js::slice(value, length - tail, length)
-    } else {
-        String::new()
-    };
-    format!(
-        "{}\n… [{omitted} characters truncated] …\n{end}",
-        crate::js::slice(value, 0, head)
-    )
+    let end = if tail > 0 { crate::js::slice(value, length - tail, length) } else { String::new() };
+    format!("{}\n… [{omitted} characters truncated] …\n{end}", crate::js::slice(value, 0, head))
 }
 
 fn cap_deep_strings(value: &Value, max: usize, depth: usize) -> Value {
     match value {
         Value::String(text) => Value::String(cap_event_text(text, max)),
-        Value::Array(items) => Value::Array(
-            items
-                .iter()
-                .map(|item| cap_deep_strings(item, max, depth + 1))
-                .collect(),
-        ),
-        Value::Object(map) if depth < 6 => Value::Object(
-            map.iter()
-                .map(|(key, item)| (key.clone(), cap_deep_strings(item, max, depth + 1)))
-                .collect(),
-        ),
+        Value::Array(items) => Value::Array(items.iter().map(|item| cap_deep_strings(item, max, depth + 1)).collect()),
+        Value::Object(map) if depth < 6 => {
+            Value::Object(map.iter().map(|(key, item)| (key.clone(), cap_deep_strings(item, max, depth + 1))).collect())
+        }
         other => other.clone(),
     }
 }
@@ -599,14 +575,8 @@ fn cap_tool_args(value: &Value) -> Value {
         return capped;
     }
     let keys: Vec<Value> = match &capped {
-        Value::Object(map) => map
-            .keys()
-            .take(20)
-            .map(|key| Value::String(key.clone()))
-            .collect(),
-        Value::Array(items) => (0..items.len().min(20))
-            .map(|index| Value::String(index.to_string()))
-            .collect(),
+        Value::Object(map) => map.keys().take(20).map(|key| Value::String(key.clone())).collect(),
+        Value::Array(items) => (0..items.len().min(20)).map(|index| Value::String(index.to_string())).collect(),
         _ => Vec::new(),
     };
     serde_json::json!({ "truncated": true, "keys": keys })
@@ -639,10 +609,7 @@ pub fn cap_event_payload(kind: &str, payload: &Map<String, Value>) -> Map<String
 
 /// The same bound applied to an already-stored event.
 pub fn cap_stored_event(event: &StoredEvent) -> StoredEvent {
-    StoredEvent {
-        payload: cap_event_payload(&event.kind, &event.payload),
-        ..event.clone()
-    }
+    StoredEvent { payload: cap_event_payload(&event.kind, &event.payload), ..event.clone() }
 }
 
 #[cfg(test)]
@@ -653,17 +620,13 @@ mod tests {
     #[test]
     fn long_text_keeps_both_ends() {
         let text = format!("{}{}", "a".repeat(10), "z".repeat(10));
-        assert_eq!(
-            cap_event_text(&text, 10),
-            "aaaaaaa\n… [10 characters truncated] …\nzzz"
-        );
+        assert_eq!(cap_event_text(&text, 10), "aaaaaaa\n… [10 characters truncated] …\nzzz");
         assert_eq!(cap_event_text("short", 10), "short");
     }
 
     #[test]
     fn tool_args_are_bounded() {
-        let payload =
-            json!({ "runId": "r", "name": "Write", "args": { "content": "x".repeat(9_000) } });
+        let payload = json!({ "runId": "r", "name": "Write", "args": { "content": "x".repeat(9_000) } });
         let capped = cap_event_payload("tool.call", payload.as_object().unwrap());
         let content = capped["args"]["content"].as_str().unwrap();
         assert!(content.contains("characters truncated"));
@@ -673,17 +636,8 @@ mod tests {
     #[test]
     fn events_parse_by_type() {
         let event = parse_event("run.stalled", Some(&json!({ "runId": "r1" }))).unwrap();
-        assert_eq!(
-            event,
-            EventPayload::RunStalled(RunStalled {
-                run_id: "r1".into(),
-                reason: "lease expired".into()
-            })
-        );
-        assert_eq!(
-            parse_event("nope", None).unwrap_err().message(),
-            "Unknown event type: nope"
-        );
+        assert_eq!(event, EventPayload::RunStalled(RunStalled { run_id: "r1".into(), reason: "lease expired".into() }));
+        assert_eq!(parse_event("nope", None).unwrap_err().message(), "Unknown event type: nope");
         let input: EventInput = serde_json::from_value(json!({ "type": "run.failed", "payload": { "runId": "r", "error": "x" }, "runId": "r" })).unwrap();
         assert_eq!(input.event.kind(), "run.failed");
         assert_eq!(input.run_id.as_deref(), Some("r"));

@@ -55,7 +55,9 @@ impl ScreenEvent {
             Self::OpenBoard(id) => {
                 HostRequest::Intent(Intent::new(intents::BOARD_OPEN).in_project(id.clone()))
             }
-            Self::OpenSupervisor => HostRequest::Intent(Intent::new(intents::SUPERVISOR_OPEN)),
+            Self::OpenSupervisor => {
+                HostRequest::Intent(Intent::new(intents::SUPERVISOR_OPEN))
+            }
             Self::OpenPm {
                 project,
                 conversation,
@@ -101,15 +103,9 @@ pub mod show {
 }
 
 /// Send everything `screen` emits to the host, for as long as it lives.
-pub fn forward<E: EventEmitter<ScreenEvent> + 'static>(
-    screen: &Entity<E>,
-    host: Host,
-    cx: &mut App,
-) {
-    cx.subscribe(screen, move |_, event: &ScreenEvent, _| {
-        host.request(event.request())
-    })
-    .detach();
+pub fn forward<E: EventEmitter<ScreenEvent> + 'static>(screen: &Entity<E>, host: Host, cx: &mut App) {
+    cx.subscribe(screen, move |_, event: &ScreenEvent, _| host.request(event.request()))
+        .detach();
 }
 
 /// Create a built-in screen for the host: it is kept in step with the app's

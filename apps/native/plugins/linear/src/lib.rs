@@ -10,8 +10,8 @@ use autopilot_kit::WriteStatus;
 use autopilot_plugin::{Host, Plugin, Registrar, View, ViewContext};
 use autopilot_shared::api::{ApiClient, Project};
 use autopilot_shared::projects::integrations::{
-    last_synced, linear_key_placeholder, linear_saved, remove_question, task_delivery, LinearDraft,
-    SyncToggles, LINEAR,
+    last_synced, linear_key_placeholder, linear_saved, remove_question, task_delivery,
+    LinearDraft, SyncToggles, LINEAR,
 };
 use autopilot_shared::projects::linear_status;
 use autopilot_ui::{Banner, Button, Field, Pill, TextInput};

@@ -13,15 +13,9 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 
 use crate::attachments::parse_image_output;
-use crate::design_review::{
-    design_gates, DesignConversationEntry, DesignConversationKind, DesignConversationRole,
-    DesignReviewView, DesignStage, DesignVersionView, DesignVisualOption,
-};
+use crate::design_review::{design_gates, DesignConversationEntry, DesignConversationKind, DesignConversationRole, DesignReviewView, DesignStage, DesignVersionView, DesignVisualOption};
 use crate::domain::ChatDeliveryMode;
-use crate::planning::{
-    NoteRefinementSession, PlanningAction, PlanningActionInput, PlanningActionStatus,
-    PlanningBreakout, PlanningBreakoutStatus, PlanningEvent,
-};
+use crate::planning::{NoteRefinementSession, PlanningAction, PlanningActionInput, PlanningActionStatus, PlanningBreakout, PlanningBreakoutStatus, PlanningEvent};
 use crate::pm_reports::PM_REPORT_EVENT;
 use crate::prompt_parts::PromptPartId;
 use crate::{contract, view};
@@ -281,14 +275,7 @@ pub struct ChatEntry {
 }
 
 impl ChatEntry {
-    fn bare(
-        key: String,
-        seq: Option<i64>,
-        turn_id: Option<String>,
-        created_at: String,
-        role: ChatRole,
-        kind: ChatEntryKind,
-    ) -> Self {
+    fn bare(key: String, seq: Option<i64>, turn_id: Option<String>, created_at: String, role: ChatRole, kind: ChatEntryKind) -> Self {
         ChatEntry {
             key,
             seq,
@@ -381,12 +368,7 @@ pub struct ChatEventRow {
 }
 
 /// Worker events every chat records as its agent stream.
-pub const CHAT_AGENT_STREAM_TYPES: &[&str] = &[
-    "agent.message",
-    "agent.thinking",
-    "tool.call",
-    "run.progress",
-];
+pub const CHAT_AGENT_STREAM_TYPES: &[&str] = &["agent.message", "agent.thinking", "tool.call", "run.progress"];
 
 /// A row of the chat store, as the API and stream send it.
 #[view]
@@ -438,16 +420,8 @@ fn by_time_then(a_time: &str, b_time: &str, a_key: &str, b_key: &str) -> std::cm
     }
 }
 
-pub fn chat_entries_from_events<P: ChatProjection>(
-    strategy: &P,
-    events: &[ChatEventRow],
-    live: bool,
-) -> Vec<ChatEntry> {
-    let mut rows: Vec<ChatEventRow> = events
-        .iter()
-        .filter(|row| strategy.visible(row))
-        .cloned()
-        .collect();
+pub fn chat_entries_from_events<P: ChatProjection>(strategy: &P, events: &[ChatEventRow], live: bool) -> Vec<ChatEntry> {
+    let mut rows: Vec<ChatEventRow> = events.iter().filter(|row| strategy.visible(row)).cloned().collect();
     rows.sort_by_key(|row| row.seq);
     let state = strategy.prepare(&rows);
     let mut anchored = strategy.anchored(&state);
@@ -457,14 +431,9 @@ pub fn chat_entries_from_events<P: ChatProjection>(
     let mut entries: Vec<ChatEntry> = Vec::new();
     let mut burst: Vec<ChatEventRow> = Vec::new();
     let mut cursor = 0;
-    let close = |entries: &mut Vec<ChatEntry>,
-                 burst: &mut Vec<ChatEventRow>,
-                 live: bool,
-                 ended_by: Option<&ChatEventRow>| {
+    let close = |entries: &mut Vec<ChatEntry>, burst: &mut Vec<ChatEventRow>, live: bool, ended_by: Option<&ChatEventRow>| {
         if !burst.is_empty() {
-            entries.push(activity_entry(burst, live, ended_by, |row| {
-                strategy.entries(row, &state)
-            }));
+            entries.push(activity_entry(burst, live, ended_by, |row| strategy.entries(row, &state)));
             burst.clear();
         }
     };
@@ -499,14 +468,8 @@ fn ends_burst(first: &ChatEventRow, row: &ChatEventRow) -> bool {
 }
 
 /// The burst's end: the event that ended it, never before its last action.
-fn burst_end<'a>(
-    first: &ChatEventRow,
-    last: &'a ChatEventRow,
-    ended_by: Option<&'a ChatEventRow>,
-) -> &'a str {
-    let Some(ended_by) = ended_by.filter(|row| ends_burst(first, row)) else {
-        return &last.created_at;
-    };
+fn burst_end<'a>(first: &ChatEventRow, last: &'a ChatEventRow, ended_by: Option<&'a ChatEventRow>) -> &'a str {
+    let Some(ended_by) = ended_by.filter(|row| ends_burst(first, row)) else { return &last.created_at };
     let (last_ms, end_ms) = (ms(&last.created_at), ms(&ended_by.created_at));
     if last_ms.is_finite() && end_ms.is_finite() && end_ms > last_ms {
         &ended_by.created_at
@@ -515,23 +478,14 @@ fn burst_end<'a>(
     }
 }
 
-fn activity_entry(
-    rows: &[ChatEventRow],
-    live: bool,
-    ended_by: Option<&ChatEventRow>,
-    project: impl Fn(&ChatEventRow) -> Vec<ChatEntry>,
-) -> ChatEntry {
+fn activity_entry(rows: &[ChatEventRow], live: bool, ended_by: Option<&ChatEventRow>, project: impl Fn(&ChatEventRow) -> Vec<ChatEntry>) -> ChatEntry {
     let first = &rows[0];
     let last = &rows[rows.len() - 1];
     let latest = latest_activity(last);
     let summary = summarize_activity(rows);
     let mut entry = ChatEntry::bare(
         // Pinned to the first event so an expanded burst stays expanded as it grows.
-        format!(
-            "activity:{}:{}",
-            first.turn_id.as_deref().unwrap_or("none"),
-            first.seq
-        ),
+        format!("activity:{}:{}", first.turn_id.as_deref().unwrap_or("none"), first.seq),
         Some(first.seq),
         first.turn_id.clone(),
         first.created_at.clone(),
@@ -539,11 +493,7 @@ fn activity_entry(
         ChatEntryKind::Activity,
     );
     entry.activity = Some(ChatActivity {
-        label: if live {
-            latest.clone()
-        } else {
-            summary.clone()
-        },
+        label: if live { latest.clone() } else { summary.clone() },
         events: activity_count(rows) as i64,
         latest,
         summary,
@@ -578,10 +528,7 @@ fn plural(count: usize, noun: &str) -> String {
 /// A streamed reasoning chain is one thing the model did, so it counts once.
 fn activity_count(rows: &[ChatEventRow]) -> usize {
     let thinking = rows.iter().any(|row| row.kind == "agent.thinking");
-    rows.iter()
-        .filter(|row| row.kind != "agent.thinking")
-        .count()
-        + usize::from(thinking)
+    rows.iter().filter(|row| row.kind != "agent.thinking").count() + usize::from(thinking)
 }
 
 fn summarize_activity(rows: &[ChatEventRow]) -> String {
@@ -613,11 +560,7 @@ fn summarize_activity(rows: &[ChatEventRow]) -> String {
         parts.push(plural(commits, "commit"));
     }
     if tests > 0 {
-        parts.push(if failed > 0 {
-            format!("{}, {failed} failed", plural(tests, "test"))
-        } else {
-            format!("{} passed", plural(tests, "test"))
-        });
+        parts.push(if failed > 0 { format!("{}, {failed} failed", plural(tests, "test")) } else { format!("{} passed", plural(tests, "test")) });
     }
     parts.join(" · ")
 }
@@ -627,24 +570,12 @@ fn latest_activity(row: &ChatEventRow) -> String {
     match row.kind.as_str() {
         "tool.call" => {
             let output = s(p.get("output"));
-            let lines = if output.is_empty() {
-                0
-            } else {
-                output.split('\n').count()
-            };
+            let lines = if output.is_empty() { 0 } else { output.split('\n').count() };
             format!(
                 "{}{}{}",
-                if p.get("ok") == Some(&Value::Bool(false)) {
-                    "Failed "
-                } else {
-                    ""
-                },
+                if p.get("ok") == Some(&Value::Bool(false)) { "Failed " } else { "" },
                 str_default(p, "name", "tool"),
-                if lines > 0 {
-                    format!(" · {lines} lines")
-                } else {
-                    String::new()
-                }
+                if lines > 0 { format!(" · {lines} lines") } else { String::new() }
             )
         }
         "run.progress" => str_default(p, "message", "Working"),
@@ -655,11 +586,7 @@ fn latest_activity(row: &ChatEventRow) -> String {
             str_default(p, "additions", "0"),
             str_default(p, "deletions", "0")
         ),
-        "git.commit" => format!(
-            "Committed {} · {}",
-            crate::js::slice(&s(p.get("sha")), 0, 7),
-            s(p.get("subject"))
-        ),
+        "git.commit" => format!("Committed {} · {}", crate::js::slice(&s(p.get("sha")), 0, 7), s(p.get("subject"))),
         "test.result" => format!("{} {}", str_default(p, "name", "tests"), s(p.get("status"))),
         other => other.to_string(),
     }
@@ -693,11 +620,7 @@ pub fn latest_thinking_line(text: &str) -> String {
     });
     let normalized = p.newline.replace_all(text, "\n");
     let cleaned = p.ansi.replace_all(&normalized, "");
-    let last = cleaned
-        .split('\n')
-        .map(crate::js::trim)
-        .rfind(|line| !line.is_empty())
-        .unwrap_or_default();
+    let last = cleaned.split('\n').map(crate::js::trim).rfind(|line| !line.is_empty()).unwrap_or_default();
     let line = p.heading.replace(last, "");
     let line = p.quote.replace(&line, "");
     let line = p.bullet.replace(&line, "");
@@ -724,11 +647,7 @@ fn format_span(start: f64, end: f64) -> String {
     let minutes = seconds / 60;
     let rest = seconds % 60;
     if minutes < 60 {
-        return if rest > 0 {
-            format!("{minutes}m {rest}s")
-        } else {
-            format!("{minutes}m")
-        };
+        return if rest > 0 { format!("{minutes}m {rest}s") } else { format!("{minutes}m") };
     }
     format!("{}h {}m", minutes / 60, minutes % 60)
 }
@@ -746,12 +665,7 @@ fn base(row: &ChatEventRow, role: ChatRole, kind: ChatEntryKind, key: Option<Str
     entry
 }
 
-fn text_entry(
-    row: &ChatEventRow,
-    role: ChatRole,
-    text: String,
-    attachments: Option<&Value>,
-) -> ChatEntry {
+fn text_entry(row: &ChatEventRow, role: ChatRole, text: String, attachments: Option<&Value>) -> ChatEntry {
     let mut entry = base(row, role, ChatEntryKind::Text, None);
     entry.text = Some(text);
     if let Some(Value::Array(items)) = attachments {
@@ -760,13 +674,7 @@ fn text_entry(
     entry
 }
 
-fn widget_entry(
-    row: &ChatEventRow,
-    role: ChatRole,
-    kind: WidgetKind,
-    data: Value,
-    key: Option<String>,
-) -> ChatEntry {
+fn widget_entry(row: &ChatEventRow, role: ChatRole, kind: WidgetKind, data: Value, key: Option<String>) -> ChatEntry {
     let mut entry = base(row, role, ChatEntryKind::Widget, key);
     entry.widget = Some(ChatWidget { kind, data });
     entry
@@ -787,14 +695,7 @@ fn payload_value(row: &ChatEventRow) -> Value {
 /* ------------------------------------------------------------------ */
 
 /// Events the model emits while it works; they fold into one burst.
-pub const WORKSTREAM_ACTIVITY_TYPES: &[&str] = &[
-    "run.progress",
-    "agent.thinking",
-    "tool.call",
-    "file.changed",
-    "git.commit",
-    "test.result",
-];
+pub const WORKSTREAM_ACTIVITY_TYPES: &[&str] = &["run.progress", "agent.thinking", "tool.call", "file.changed", "git.commit", "test.result"];
 
 pub struct WorkstreamState {
     first_task_seq: Option<i64>,
@@ -804,10 +705,7 @@ pub struct WorkstreamState {
 /// The first task row is the opening objective, unless a user message came first.
 fn first_task_prompt_seq(rows: &[ChatEventRow]) -> Option<i64> {
     let task = rows.iter().find(|row| row.kind == "task.created")?;
-    if rows
-        .iter()
-        .any(|row| row.kind == "user.message" && row.seq < task.seq)
-    {
+    if rows.iter().any(|row| row.kind == "user.message" && row.seq < task.seq) {
         None
     } else {
         Some(task.seq)
@@ -832,62 +730,33 @@ fn workstream_line(row: &ChatEventRow) -> String {
     match row.kind.as_str() {
         "workstream.created" => format!("Workstream created on {}", s(get("branch"))),
         "workstream.imported" => {
-            let workspace = if crate::js::truthy(get("workspaceName")) {
-                get("workspaceName")
-            } else {
-                get("workspaceId")
-            };
+            let workspace = if crate::js::truthy(get("workspaceName")) { get("workspaceName") } else { get("workspaceId") };
             format!(
                 "Imported from {} workspace {} on {}{}",
                 s(get("source")),
                 s(workspace),
                 s(get("branch")),
-                if crate::js::truthy(get("state")) {
-                    format!(" · state: {}", s(get("state")))
-                } else {
-                    String::new()
-                }
+                if crate::js::truthy(get("state")) { format!(" · state: {}", s(get("state"))) } else { String::new() }
             )
         }
         "task.created" => format!("Task created · {} risk", s(get("risk"))),
         "routing.decided" => {
             let reasons = match get("reasons") {
-                Some(Value::Array(items)) => items
-                    .iter()
-                    .map(|item| s(Some(item)))
-                    .filter(|text| !text.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" · "),
+                Some(Value::Array(items)) => items.iter().map(|item| s(Some(item))).filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" · "),
                 _ => String::new(),
             };
             let model_reason = s(get("modelReason"));
-            let reason = if model_reason.is_empty() {
-                reasons
-            } else {
-                model_reason
-            };
+            let reason = if model_reason.is_empty() { reasons } else { model_reason };
             format!(
                 "Routed to {} / {}{}{}",
                 s(get("adapter")),
                 s(get("model")),
-                if reason.is_empty() {
-                    String::new()
-                } else {
-                    format!(" — {reason}")
-                },
-                if get("fallback") == Some(&Value::Bool(true)) {
-                    " · fallback"
-                } else {
-                    ""
-                }
+                if reason.is_empty() { String::new() } else { format!(" — {reason}") },
+                if get("fallback") == Some(&Value::Bool(true)) { " · fallback" } else { "" }
             )
         }
         "run.queued" => format!("Run queued (attempt {})", s(get("attempt"))),
-        "run.leased" => format!(
-            "Leased to {} · epoch {}",
-            s(get("runtimeId")),
-            s(get("epoch"))
-        ),
+        "run.leased" => format!("Leased to {} · epoch {}", s(get("runtimeId")), s(get("epoch"))),
         "run.started" => "Run started".to_string(),
         "attention.resolved" => format!("Attention resolved · {}", s(get("dedupeKey"))),
         "workstream.integrated" => format!("Merged into {}", s(get("branch"))),
@@ -902,13 +771,7 @@ fn run_status(row: &ChatEventRow, status: &str, extra: (&str, Value)) -> ChatEnt
     data.insert("status".into(), json!(status));
     data.insert(extra.0.into(), extra.1);
     data.insert("payload".into(), payload_value(row));
-    widget_entry(
-        row,
-        ChatRole::System,
-        WidgetKind::RunStatus,
-        Value::Object(data),
-        None,
-    )
+    widget_entry(row, ChatRole::System, WidgetKind::RunStatus, Value::Object(data), None)
 }
 
 fn workstream_entries(row: &ChatEventRow, state: &WorkstreamState) -> Vec<ChatEntry> {
@@ -918,11 +781,7 @@ fn workstream_entries(row: &ChatEventRow, state: &WorkstreamState) -> Vec<ChatEn
         "user.message" => text_entry(row, ChatRole::User, s(p.get("text")), p.get("attachments")),
         "task.created" => {
             let objective = crate::js::trim(&s(p.get("objective"))).to_string();
-            let prompt = if objective.is_empty() {
-                crate::js::trim(&s(p.get("title"))).to_string()
-            } else {
-                objective
-            };
+            let prompt = if objective.is_empty() { crate::js::trim(&s(p.get("title"))).to_string() } else { objective };
             if Some(row.seq) == state.first_task_seq && !prompt.is_empty() {
                 text_entry(row, ChatRole::User, prompt, p.get("attachments"))
             } else {
@@ -933,75 +792,28 @@ fn workstream_entries(row: &ChatEventRow, state: &WorkstreamState) -> Vec<ChatEn
         "agent.thinking" => thinking_entry(row),
         "agent.image" => {
             let image = p.get("image").and_then(parse_image_output);
-            widget_entry(
-                row,
-                ChatRole::Agent,
-                WidgetKind::Image,
-                json!({ "image": image }),
-                None,
-            )
+            widget_entry(row, ChatRole::Agent, WidgetKind::Image, json!({ "image": image }), None)
         }
         "agent.image.missing" => {
             let reason = crate::js::trim(&s(p.get("reason"))).to_string();
-            text_entry(
-                row,
-                ChatRole::System,
-                format!(
-                    "Screenshot not captured: {}",
-                    if reason.is_empty() {
-                        "no reason given"
-                    } else {
-                        &reason
-                    }
-                ),
-                None,
-            )
+            text_entry(row, ChatRole::System, format!("Screenshot not captured: {}", if reason.is_empty() { "no reason given" } else { &reason }), None)
         }
-        "tool.call" => widget_entry(
-            row,
-            ChatRole::Agent,
-            WidgetKind::ToolCall,
-            payload_value(row),
-            None,
-        ),
-        "run.progress" => widget_entry(
-            row,
-            ChatRole::System,
-            WidgetKind::RunProgress,
-            payload_value(row),
-            None,
-        ),
-        "file.changed" | "git.commit" | "test.result" => widget_entry(
-            row,
-            ChatRole::Agent,
-            WidgetKind::from_wire(kind).expect("a widget kind"),
-            payload_value(row),
-            None,
-        ),
+        "tool.call" => widget_entry(row, ChatRole::Agent, WidgetKind::ToolCall, payload_value(row), None),
+        "run.progress" => widget_entry(row, ChatRole::System, WidgetKind::RunProgress, payload_value(row), None),
+        "file.changed" | "git.commit" | "test.result" => {
+            widget_entry(row, ChatRole::Agent, WidgetKind::from_wire(kind).expect("a widget kind"), payload_value(row), None)
+        }
         "run.completed" => {
-            let answered = row
-                .turn_id
-                .as_ref()
-                .is_some_and(|turn| state.answered_turns.contains(turn));
+            let answered = row.turn_id.as_ref().is_some_and(|turn| state.answered_turns.contains(turn));
             run_status(row, "completed", ("hasAnswer", json!(answered)))
         }
         "run.failed" => run_status(row, "failed", ("error", json!(s(p.get("error"))))),
         "run.stalled" => run_status(row, "stalled", ("reason", json!(s(p.get("reason"))))),
         "run.cancelled" => run_status(row, "cancelled", ("reason", json!(s(p.get("reason"))))),
-        "approval.requested" | "approval.resolved" => widget_entry(
-            row,
-            ChatRole::System,
-            WidgetKind::Approval,
-            payload_value(row),
-            None,
-        ),
-        "change.requested" | "change.opened" | "change.ready" | "change.failed" => widget_entry(
-            row,
-            ChatRole::System,
-            WidgetKind::Change,
-            payload_value(row),
-            None,
-        ),
+        "approval.requested" | "approval.resolved" => widget_entry(row, ChatRole::System, WidgetKind::Approval, payload_value(row), None),
+        "change.requested" | "change.opened" | "change.ready" | "change.failed" => {
+            widget_entry(row, ChatRole::System, WidgetKind::Change, payload_value(row), None)
+        }
         _ => text_entry(row, ChatRole::System, workstream_line(row), None),
     }]
 }
@@ -1017,10 +829,7 @@ impl ChatProjection for WorkstreamProjection {
     }
 
     fn prepare(&self, rows: &[ChatEventRow]) -> WorkstreamState {
-        WorkstreamState {
-            first_task_seq: first_task_prompt_seq(rows),
-            answered_turns: turns_with_agent_answer(rows),
-        }
+        WorkstreamState { first_task_seq: first_task_prompt_seq(rows), answered_turns: turns_with_agent_answer(rows) }
     }
 
     fn entries(&self, row: &ChatEventRow, state: &WorkstreamState) -> Vec<ChatEntry> {
@@ -1039,10 +848,7 @@ pub fn chat_row_from_stored_event(event: &crate::events::StoredEvent) -> ChatEve
     }
 }
 
-pub fn chat_entries_from_workstream_events(
-    events: &[crate::events::StoredEvent],
-    live: bool,
-) -> Vec<ChatEntry> {
+pub fn chat_entries_from_workstream_events(events: &[crate::events::StoredEvent], live: bool) -> Vec<ChatEntry> {
     let rows: Vec<ChatEventRow> = events.iter().map(chat_row_from_stored_event).collect();
     chat_entries_from_events(&WorkstreamProjection, &rows, live)
 }
@@ -1098,27 +904,16 @@ fn configuration_states(rows: &[ChatEventRow]) -> HashMap<String, Map<String, Va
     }
     for row in rows.iter().filter(|row| row.kind == "config.updated") {
         let p = &row.payload;
-        let Some(existing) = states.get_mut(&s(p.get("requestId"))) else {
-            continue;
-        };
-        let status = p
-            .get("status")
-            .and_then(Value::as_str)
-            .filter(|status| matches!(*status, "pending" | "set" | "revoked"));
+        let Some(existing) = states.get_mut(&s(p.get("requestId"))) else { continue };
+        let status = p.get("status").and_then(Value::as_str).filter(|status| matches!(*status, "pending" | "set" | "revoked"));
         if let Some(status) = status {
             existing.insert("status".into(), json!(status));
         } else {
             let current = existing.get("status").cloned().unwrap_or(Value::Null);
             existing.insert("status".into(), current);
         }
-        let scope = p
-            .get("scope")
-            .and_then(Value::as_str)
-            .filter(|scope| matches!(*scope, "project" | "account"));
-        existing.insert(
-            "valueScope".into(),
-            scope.map_or(Value::Null, |scope| json!(scope)),
-        );
+        let scope = p.get("scope").and_then(Value::as_str).filter(|scope| matches!(*scope, "project" | "account"));
+        existing.insert("valueScope".into(), scope.map_or(Value::Null, |scope| json!(scope)));
         let nullable = |key: &str| match p.get(key) {
             None | Some(Value::Null) => Value::Null,
             value => json!(s(value)),
@@ -1140,20 +935,13 @@ pub fn superseded_agent_messages(rows: &[ChatEventRow]) -> HashSet<i64> {
     }
     rows.iter()
         .filter(|row| row.kind == "agent.message")
-        .filter(|row| {
-            row.turn_id
-                .as_deref()
-                .is_some_and(|turn| latest.get(turn) != Some(&row.seq))
-        })
+        .filter(|row| row.turn_id.as_deref().is_some_and(|turn| latest.get(turn) != Some(&row.seq)))
         .map(|row| row.seq)
         .collect()
 }
 
 fn is_live_action(action: &PlanningAction) -> bool {
-    matches!(
-        action.status,
-        PlanningActionStatus::Pending | PlanningActionStatus::Applying
-    )
+    matches!(action.status, PlanningActionStatus::Pending | PlanningActionStatus::Applying)
 }
 
 fn is_refine_note(action: &PlanningAction) -> bool {
@@ -1162,19 +950,8 @@ fn is_refine_note(action: &PlanningAction) -> bool {
 
 /// A session with the full actions behind its proposals.
 fn refinement_data(session: &NoteRefinementSession, actions: &[PlanningAction]) -> Value {
-    let ids: HashSet<&str> = session
-        .notes
-        .iter()
-        .flat_map(|note| {
-            note.proposals
-                .iter()
-                .map(|proposal| proposal.action_id.as_str())
-        })
-        .collect();
-    let actions: Vec<&PlanningAction> = actions
-        .iter()
-        .filter(|action| ids.contains(action.id.as_str()))
-        .collect();
+    let ids: HashSet<&str> = session.notes.iter().flat_map(|note| note.proposals.iter().map(|proposal| proposal.action_id.as_str())).collect();
+    let actions: Vec<&PlanningAction> = actions.iter().filter(|action| ids.contains(action.id.as_str())).collect();
     json!({ "session": session, "actions": actions })
 }
 
@@ -1192,16 +969,8 @@ impl ChatProjection for PlanningProjection {
 
     fn prepare(&self, rows: &[ChatEventRow]) -> PlanningState {
         PlanningState {
-            started: rows
-                .iter()
-                .filter(|row| row.kind == "refinement.started")
-                .map(|row| s(row.payload.get("sessionId")))
-                .collect(),
-            proposed: rows
-                .iter()
-                .filter(|row| row.kind == "action.proposed")
-                .map(|row| s(row.payload.get("actionId")))
-                .collect(),
+            started: rows.iter().filter(|row| row.kind == "refinement.started").map(|row| s(row.payload.get("sessionId"))).collect(),
+            proposed: rows.iter().filter(|row| row.kind == "action.proposed").map(|row| s(row.payload.get("actionId"))).collect(),
             superseded: superseded_agent_messages(rows),
             configurations: configuration_states(rows),
         }
@@ -1212,8 +981,7 @@ impl ChatProjection for PlanningProjection {
         let p = &row.payload;
         match row.kind.as_str() {
             "user.message" => {
-                let mut entry =
-                    text_entry(row, ChatRole::User, s(p.get("text")), p.get("attachments"));
+                let mut entry = text_entry(row, ChatRole::User, s(p.get("text")), p.get("attachments"));
                 entry.delivery = chat_delivery(Some(p));
                 vec![entry]
             }
@@ -1224,13 +992,7 @@ impl ChatProjection for PlanningProjection {
                     vec![text_entry(row, ChatRole::Agent, s(p.get("text")), None)]
                 }
             }
-            "panel.focus" => vec![widget_entry(
-                row,
-                ChatRole::Agent,
-                WidgetKind::PlanningFocus,
-                json!({ "focus": p }),
-                None,
-            )],
+            "panel.focus" => vec![widget_entry(row, ChatRole::Agent, WidgetKind::PlanningFocus, json!({ "focus": p }), None)],
             "config.requested" => {
                 let id = s(p.get("request").and_then(|request| request.get("id")));
                 // One card per request, kept where it was asked for while later updates fold into it.
@@ -1248,41 +1010,21 @@ impl ChatProjection for PlanningProjection {
             "config.updated" => vec![],
             "memory.created" | "memory.corrected" => {
                 let mut data = Map::new();
-                data.insert(
-                    "kind".into(),
-                    json!(if row.kind == "memory.corrected" {
-                        "corrected"
-                    } else {
-                        "created"
-                    }),
-                );
+                data.insert("kind".into(), json!(if row.kind == "memory.corrected" { "corrected" } else { "created" }));
                 for key in ["memory", "previousStatement", "reason"] {
                     if let Some(value) = p.get(key) {
                         data.insert(key.into(), value.clone());
                     }
                 }
-                vec![widget_entry(
-                    row,
-                    ChatRole::System,
-                    WidgetKind::PlanningMemory,
-                    Value::Object(data),
-                    None,
-                )]
+                vec![widget_entry(row, ChatRole::System, WidgetKind::PlanningMemory, Value::Object(data), None)]
             }
             "breakout.opened" | "breakout.returned" => {
                 let breakout_id = p.get("breakoutId");
-                let matches =
-                    |item: &PlanningBreakout| breakout_id == Some(&Value::String(item.id.clone()));
-                let linked = context
-                    .breakouts
-                    .iter()
-                    .find(|item| matches(item))
-                    .or(context.breakout.as_ref().filter(|item| matches(item)));
+                let matches = |item: &PlanningBreakout| breakout_id == Some(&Value::String(item.id.clone()));
+                let linked = context.breakouts.iter().find(|item| matches(item)).or(context.breakout.as_ref().filter(|item| matches(item)));
                 // A returned breakout is one card at its return point; inside the
                 // breakout itself the banner already shows the return.
-                if row.kind == "breakout.opened"
-                    && linked.is_some_and(|item| item.status == PlanningBreakoutStatus::Returned)
-                {
+                if row.kind == "breakout.opened" && linked.is_some_and(|item| item.status == PlanningBreakoutStatus::Returned) {
                     return vec![];
                 }
                 if row.kind == "breakout.returned" && context.breakout.is_some() {
@@ -1296,37 +1038,18 @@ impl ChatProjection for PlanningProjection {
                     None,
                 )]
             }
-            PM_REPORT_EVENT => vec![widget_entry(
-                row,
-                ChatRole::System,
-                WidgetKind::PmReport,
-                json!({ "report": p }),
-                None,
-            )],
+            PM_REPORT_EVENT => vec![widget_entry(row, ChatRole::System, WidgetKind::PmReport, json!({ "report": p }), None)],
             "refinement.started" => {
-                let session = context
-                    .refinements
-                    .iter()
-                    .find(|item| p.get("sessionId") == Some(&Value::String(item.id.clone())));
+                let session = context.refinements.iter().find(|item| p.get("sessionId") == Some(&Value::String(item.id.clone())));
                 match session {
-                    Some(session) => vec![widget_entry(
-                        row,
-                        ChatRole::Agent,
-                        WidgetKind::PlanningRefinement,
-                        refinement_data(session, &context.actions),
-                        None,
-                    )],
+                    Some(session) => vec![widget_entry(row, ChatRole::Agent, WidgetKind::PlanningRefinement, refinement_data(session, &context.actions), None)],
                     None => vec![],
                 }
             }
             "action.proposed" => context
                 .actions
                 .iter()
-                .filter(|action| {
-                    p.get("actionId") == Some(&Value::String(action.id.clone()))
-                        && is_live_action(action)
-                        && !is_refine_note(action)
-                })
+                .filter(|action| p.get("actionId") == Some(&Value::String(action.id.clone())) && is_live_action(action) && !is_refine_note(action))
                 .map(|action| {
                     widget_entry(
                         row,
@@ -1339,10 +1062,7 @@ impl ChatProjection for PlanningProjection {
                 .collect(),
             _ => {
                 // The action names what the outcome changed; the event alone only has its id.
-                let action = context
-                    .actions
-                    .iter()
-                    .find(|item| p.get("actionId") == Some(&Value::String(item.id.clone())));
+                let action = context.actions.iter().find(|item| p.get("actionId") == Some(&Value::String(item.id.clone())));
                 vec![widget_entry(
                     row,
                     ChatRole::System,
@@ -1358,28 +1078,13 @@ impl ChatProjection for PlanningProjection {
         if !self.context.latest_page {
             return Vec::new();
         }
-        let mut sessions: Vec<&NoteRefinementSession> = self
-            .context
-            .refinements
-            .iter()
-            .filter(|session| !state.started.contains(&session.id))
-            .collect();
+        let mut sessions: Vec<&NoteRefinementSession> = self.context.refinements.iter().filter(|session| !state.started.contains(&session.id)).collect();
         sessions.sort_by(|a, b| by_time_then(&a.created_at, &b.created_at, &a.id, &b.id));
         sessions
             .into_iter()
             .map(|session| {
-                let mut entry = ChatEntry::bare(
-                    format!("refinement-{}", session.id),
-                    None,
-                    None,
-                    session.created_at.clone(),
-                    ChatRole::Agent,
-                    ChatEntryKind::Widget,
-                );
-                entry.widget = Some(ChatWidget {
-                    kind: WidgetKind::PlanningRefinement,
-                    data: refinement_data(session, &self.context.actions),
-                });
+                let mut entry = ChatEntry::bare(format!("refinement-{}", session.id), None, None, session.created_at.clone(), ChatRole::Agent, ChatEntryKind::Widget);
+                entry.widget = Some(ChatWidget { kind: WidgetKind::PlanningRefinement, data: refinement_data(session, &self.context.actions) });
                 entry
             })
             .collect()
@@ -1392,24 +1097,10 @@ impl ChatProjection for PlanningProjection {
         self.context
             .actions
             .iter()
-            .filter(|action| {
-                action.status == PlanningActionStatus::Pending
-                    && !is_refine_note(action)
-                    && !state.proposed.contains(&action.id)
-            })
+            .filter(|action| action.status == PlanningActionStatus::Pending && !is_refine_note(action) && !state.proposed.contains(&action.id))
             .map(|action| {
-                let mut entry = ChatEntry::bare(
-                    format!("action-{}", action.id),
-                    None,
-                    None,
-                    action.created_at.clone(),
-                    ChatRole::Agent,
-                    ChatEntryKind::Widget,
-                );
-                entry.widget = Some(ChatWidget {
-                    kind: WidgetKind::PlanningAction,
-                    data: json!({ "kind": "proposal", "action": action }),
-                });
+                let mut entry = ChatEntry::bare(format!("action-{}", action.id), None, None, action.created_at.clone(), ChatRole::Agent, ChatEntryKind::Widget);
+                entry.widget = Some(ChatWidget { kind: WidgetKind::PlanningAction, data: json!({ "kind": "proposal", "action": action }) });
                 entry
             })
             .collect()
@@ -1440,11 +1131,7 @@ pub fn chat_entries_from_planning(
         actions: actions.to_vec(),
         refinements: refinements.to_vec(),
         breakout: breakout.cloned(),
-        breakouts: option_breakouts
-            .iter()
-            .chain(detail_breakouts)
-            .cloned()
-            .collect(),
+        breakouts: option_breakouts.iter().chain(detail_breakouts).cloned().collect(),
         latest_page: latest_page.unwrap_or(true),
     };
     let rows: Vec<ChatEventRow> = events.iter().map(chat_row_from_planning_event).collect();
@@ -1463,52 +1150,29 @@ fn design_stage_summary(version: &DesignVersionView) -> String {
     if version.stage == DesignStage::Directions {
         let names: Vec<&str> = match &artifact.options {
             Some(options) => options.iter().map(|option| option.name.as_str()).collect(),
-            None => artifact
-                .directions
-                .iter()
-                .flatten()
-                .map(|direction| direction.name.as_str())
-                .collect(),
+            None => artifact.directions.iter().flatten().map(|direction| direction.name.as_str()).collect(),
         };
         if !names.is_empty() {
-            return format!(
-                "I worked out {} designs: {}. The canvas has the previews.",
-                names.len(),
-                names.join(", ")
-            );
+            return format!("I worked out {} designs: {}. The canvas has the previews.", names.len(), names.join(", "));
         }
     }
     if artifact.format == crate::design_review::DesignArtifactFormat::Html {
-        return format!(
-            "{}. The interactive prototype is ready in the Spec tab of the canvas.",
-            artifact.title
-        );
+        return format!("{}. The interactive prototype is ready in the Spec tab of the canvas.", artifact.title);
     }
     static PATTERNS: OnceLock<(Regex, Regex, Regex)> = OnceLock::new();
     let (heading, emphasis, paragraph_break) = PATTERNS.get_or_init(|| {
-        (
-            Regex::new(r"(?m)^#{1,6}\s+.*$").unwrap(),
-            Regex::new(r"(?m)^_.*_$").unwrap(),
-            Regex::new(r"\n\s*\n").unwrap(),
-        )
+        (Regex::new(r"(?m)^#{1,6}\s+.*$").unwrap(), Regex::new(r"(?m)^_.*_$").unwrap(), Regex::new(r"\n\s*\n").unwrap())
     });
     let clean = heading.replace_all(&artifact.body, "");
     let clean = emphasis.replace_all(&clean, "");
     let clean = crate::js::trim(&clean);
-    let paragraph = paragraph_break
-        .split(clean)
-        .map(crate::js::trim)
-        .find(|part| !part.is_empty());
+    let paragraph = paragraph_break.split(clean).map(crate::js::trim).find(|part| !part.is_empty());
     match paragraph {
         Some(paragraph) => format!(
             "{}. {}{}",
             artifact.title,
             crate::js::slice(paragraph, 0, 280),
-            if crate::js::length(paragraph) > 280 {
-                "…"
-            } else {
-                ""
-            }
+            if crate::js::length(paragraph) > 280 { "…" } else { "" }
         ),
         None => artifact.title.clone(),
     }
@@ -1516,13 +1180,7 @@ fn design_stage_summary(version: &DesignVersionView) -> String {
 
 /// The transcript a review derives when the API did not send one.
 fn derived_design_conversation(review: &DesignReviewView) -> Vec<DesignConversationEntry> {
-    let entry = |id: String,
-                 role,
-                 kind,
-                 body: String,
-                 stage,
-                 version_id: Option<String>,
-                 created_at: String| DesignConversationEntry {
+    let entry = |id: String, role, kind, body: String, stage, version_id: Option<String>, created_at: String| DesignConversationEntry {
         id,
         role,
         kind,
@@ -1569,19 +1227,10 @@ fn derived_design_conversation(review: &DesignReviewView) -> Vec<DesignConversat
     }
     for decision in &review.gates {
         let gate = decision.gate.as_str().to_uppercase();
-        let note = if decision.note.is_empty() {
-            String::new()
-        } else {
-            format!(" {}", decision.note)
-        };
+        let note = if decision.note.is_empty() { String::new() } else { format!(" {}", decision.note) };
         let approved = decision.decision == crate::design_review::DesignGateDecision::Approved;
         let body = if approved {
-            let direction = decision
-                .direction_id
-                .as_deref()
-                .filter(|id| !id.is_empty())
-                .map(|id| format!(" — {id}"))
-                .unwrap_or_default();
+            let direction = decision.direction_id.as_deref().filter(|id| !id.is_empty()).map(|id| format!(" — {id}")).unwrap_or_default();
             format!("{gate} approved{direction}.{note}")
         } else {
             format!("{gate} rejected.{note}")
@@ -1591,10 +1240,7 @@ fn derived_design_conversation(review: &DesignReviewView) -> Vec<DesignConversat
         } else {
             DesignConversationKind::Gate
         };
-        let stage = design_gates()
-            .iter()
-            .find(|gate| gate.id == decision.gate)
-            .map(|gate| gate.stage);
+        let stage = design_gates().iter().find(|gate| gate.id == decision.gate).map(|gate| gate.stage);
         entries.push(entry(
             format!("gate-{}", decision.id),
             DesignConversationRole::System,
@@ -1610,12 +1256,7 @@ fn derived_design_conversation(review: &DesignReviewView) -> Vec<DesignConversat
 }
 
 fn design_options(version: &DesignVersionView) -> Vec<DesignVisualOption> {
-    if let Some(options) = version
-        .artifact
-        .options
-        .as_ref()
-        .filter(|options| !options.is_empty())
-    {
+    if let Some(options) = version.artifact.options.as_ref().filter(|options| !options.is_empty()) {
         return options.clone();
     }
     version
@@ -1624,18 +1265,8 @@ fn design_options(version: &DesignVersionView) -> Vec<DesignVisualOption> {
         .iter()
         .flatten()
         .map(|direction| {
-            let mut body = vec![
-                format!("## {}", direction.name),
-                String::new(),
-                direction.summary.clone(),
-                String::new(),
-            ];
-            body.extend(
-                direction
-                    .tradeoffs
-                    .iter()
-                    .map(|tradeoff| format!("- {tradeoff}")),
-            );
+            let mut body = vec![format!("## {}", direction.name), String::new(), direction.summary.clone(), String::new()];
+            body.extend(direction.tradeoffs.iter().map(|tradeoff| format!("- {tradeoff}")));
             body.push(String::new());
             body.push(format!("**Best for:** {}", direction.best_for));
             DesignVisualOption {
@@ -1655,14 +1286,8 @@ fn design_body(entry: &DesignConversationEntry) -> String {
     static DOCTYPE: OnceLock<Regex> = OnceLock::new();
     let doctype = DOCTYPE.get_or_init(|| Regex::new(r"(?i)<!doctype\s+html").unwrap());
     // Older rows were projected from HTML artifact bodies before they were summarised.
-    if entry.role == DesignConversationRole::Agent
-        && entry.stage == Some(DesignStage::Spec)
-        && doctype.is_match(&entry.body)
-    {
-        return format!(
-            "{} output. The interactive prototype is ready in the Spec tab of the canvas.",
-            DesignStage::Spec.label()
-        );
+    if entry.role == DesignConversationRole::Agent && entry.stage == Some(DesignStage::Spec) && doctype.is_match(&entry.body) {
+        return format!("{} output. The interactive prototype is ready in the Spec tab of the canvas.", DesignStage::Spec.label());
     }
     entry.body.clone()
 }
@@ -1690,28 +1315,11 @@ impl ChatProjection for DesignStreamProjection {
     fn entries(&self, row: &ChatEventRow, _state: &()) -> Vec<ChatEntry> {
         let p = &row.payload;
         match row.kind.as_str() {
-            "user.message" => vec![text_entry(
-                row,
-                ChatRole::User,
-                s(p.get("text")),
-                p.get("attachments"),
-            )],
+            "user.message" => vec![text_entry(row, ChatRole::User, s(p.get("text")), p.get("attachments"))],
             "agent.message" => vec![text_entry(row, ChatRole::Agent, s(p.get("text")), None)],
             "agent.thinking" => vec![thinking_entry(row)],
-            "tool.call" => vec![widget_entry(
-                row,
-                ChatRole::Agent,
-                WidgetKind::ToolCall,
-                payload_value(row),
-                None,
-            )],
-            "run.progress" => vec![widget_entry(
-                row,
-                ChatRole::System,
-                WidgetKind::RunProgress,
-                payload_value(row),
-                None,
-            )],
+            "tool.call" => vec![widget_entry(row, ChatRole::Agent, WidgetKind::ToolCall, payload_value(row), None)],
+            "run.progress" => vec![widget_entry(row, ChatRole::System, WidgetKind::RunProgress, payload_value(row), None)],
             _ => vec![],
         }
     }
@@ -1734,8 +1342,7 @@ pub fn chat_entries_from_design_events(
             .filter(|entry| {
                 entry.role != ChatRole::User
                     || entry.turn_id.is_none()
-                    || !stored_user_turns
-                        .is_some_and(|turns| turns.contains(entry.turn_id.as_ref().unwrap()))
+                    || !stored_user_turns.is_some_and(|turns| turns.contains(entry.turn_id.as_ref().unwrap()))
             })
             .collect()
     };
@@ -1774,35 +1381,21 @@ fn with_meta(item: &DesignConversationEntry, extra: Vec<(&'static str, Value)>) 
 
 /// Entries for a design review whose conversation is derived from the record.
 pub fn chat_entries_from_design(review: &DesignReviewView) -> Vec<ChatEntry> {
-    let conversation = match review
-        .conversation
-        .as_ref()
-        .filter(|items| !items.is_empty())
-    {
+    let conversation = match review.conversation.as_ref().filter(|items| !items.is_empty()) {
         Some(items) => items.clone(),
         None => derived_design_conversation(review),
     };
     let mut entries = Vec::new();
     for item in &conversation {
         let turn_id = item.turn_id.clone().flatten();
-        let entry = ChatEntry::bare(
-            item.id.clone(),
-            None,
-            turn_id.clone(),
-            item.created_at.clone(),
-            chat_role(item.role),
-            ChatEntryKind::Widget,
-        );
+        let entry = ChatEntry::bare(item.id.clone(), None, turn_id.clone(), item.created_at.clone(), chat_role(item.role), ChatEntryKind::Widget);
         let widget = |kind: WidgetKind, data: Value| {
             let mut entry = entry.clone();
             entry.widget = Some(ChatWidget { kind, data });
             entry
         };
         match item.kind {
-            DesignConversationKind::Brief => entries.push(widget(
-                WidgetKind::DesignBrief,
-                with_meta(item, vec![("body", json!(item.body))]),
-            )),
+            DesignConversationKind::Brief => entries.push(widget(WidgetKind::DesignBrief, with_meta(item, vec![("body", json!(item.body))]))),
             DesignConversationKind::Message => {
                 let mut text = entry.clone();
                 text.kind = ChatEntryKind::Text;
@@ -1810,35 +1403,22 @@ pub fn chat_entries_from_design(review: &DesignReviewView) -> Vec<ChatEntry> {
                 entries.push(text);
             }
             DesignConversationKind::Stage => {
-                entries.push(widget(
-                    WidgetKind::DesignStage,
-                    with_meta(item, vec![("body", json!(design_body(item)))]),
-                ));
+                entries.push(widget(WidgetKind::DesignStage, with_meta(item, vec![("body", json!(design_body(item)))])));
                 let version = if item.stage == Some(DesignStage::Directions) {
-                    review
-                        .versions
-                        .iter()
-                        .find(|candidate| Some(&candidate.id) == item.version_id.as_ref())
+                    review.versions.iter().find(|candidate| Some(&candidate.id) == item.version_id.as_ref())
                 } else {
                     None
                 };
                 let options = version.map(design_options).unwrap_or_default();
                 if !options.is_empty() {
-                    let mut card = widget(
-                        WidgetKind::DesignOptions,
-                        with_meta(item, vec![("options", json!(options))]),
-                    );
+                    let mut card = widget(WidgetKind::DesignOptions, with_meta(item, vec![("options", json!(options))]));
                     card.key = format!("options-{}", item.version_id.as_deref().unwrap_or("null"));
                     entries.push(card);
                 }
             }
             DesignConversationKind::Question => {
                 let mut extra = vec![("body", json!(item.body))];
-                if let Some(questions) = item
-                    .questions
-                    .as_ref()
-                    .filter(|questions| !questions.is_empty())
-                {
+                if let Some(questions) = item.questions.as_ref().filter(|questions| !questions.is_empty()) {
                     extra.push(("questions", json!(questions)));
                     extra.push(("answered", json!(item.answered.unwrap_or(false))));
                     extra.push(("turnId", json!(turn_id)));
@@ -1846,18 +1426,9 @@ pub fn chat_entries_from_design(review: &DesignReviewView) -> Vec<ChatEntry> {
                 entries.push(widget(WidgetKind::DesignQuestion, with_meta(item, extra)));
             }
             DesignConversationKind::Gate | DesignConversationKind::Handoff => {
-                entries.push(widget(
-                    WidgetKind::DesignGate,
-                    with_meta(
-                        item,
-                        vec![("kind", json!(item.kind)), ("body", json!(item.body))],
-                    ),
-                ));
+                entries.push(widget(WidgetKind::DesignGate, with_meta(item, vec![("kind", json!(item.kind)), ("body", json!(item.body))])));
             }
-            DesignConversationKind::Error => entries.push(widget(
-                WidgetKind::Error,
-                with_meta(item, vec![("body", json!(item.body))]),
-            )),
+            DesignConversationKind::Error => entries.push(widget(WidgetKind::Error, with_meta(item, vec![("body", json!(item.body))]))),
         }
     }
     entries
@@ -1880,41 +1451,11 @@ mod tests {
     #[test]
     fn workstream_activity_folds_into_one_burst_ended_by_a_message() {
         let rows = vec![
-            row(
-                1,
-                "task.created",
-                json!({ "objective": "Fix it", "risk": "low" }),
-                "2026-11-16T10:00:00Z",
-                None,
-            ),
-            row(
-                2,
-                "agent.thinking",
-                json!({ "text": "## Plan\n- **read** the code" }),
-                "2026-11-16T10:00:01Z",
-                Some("r1"),
-            ),
-            row(
-                3,
-                "tool.call",
-                json!({ "name": "Read", "output": "a\nb" }),
-                "2026-11-16T10:00:02Z",
-                Some("r1"),
-            ),
-            row(
-                4,
-                "file.changed",
-                json!({ "path": "a.rs", "additions": 2, "deletions": 1 }),
-                "2026-11-16T10:00:03Z",
-                Some("r1"),
-            ),
-            row(
-                5,
-                "agent.message",
-                json!({ "text": "Done" }),
-                "2026-11-16T10:01:05Z",
-                Some("r1"),
-            ),
+            row(1, "task.created", json!({ "objective": "Fix it", "risk": "low" }), "2026-11-16T10:00:00Z", None),
+            row(2, "agent.thinking", json!({ "text": "## Plan\n- **read** the code" }), "2026-11-16T10:00:01Z", Some("r1")),
+            row(3, "tool.call", json!({ "name": "Read", "output": "a\nb" }), "2026-11-16T10:00:02Z", Some("r1")),
+            row(4, "file.changed", json!({ "path": "a.rs", "additions": 2, "deletions": 1 }), "2026-11-16T10:00:03Z", Some("r1")),
+            row(5, "agent.message", json!({ "text": "Done" }), "2026-11-16T10:01:05Z", Some("r1")),
         ];
         let entries = chat_entries_from_events(&WorkstreamProjection, &rows, false);
         assert_eq!(entries.len(), 3);
@@ -1930,10 +1471,7 @@ mod tests {
 
     #[test]
     fn thinking_lines_lose_markdown() {
-        assert_eq!(
-            latest_thinking_line("first\n\n## **Reading** [the docs](http://x)\n"),
-            "Reading the docs"
-        );
+        assert_eq!(latest_thinking_line("first\n\n## **Reading** [the docs](http://x)\n"), "Reading the docs");
         assert_eq!(format_span(0.0, 500.0), "1s");
         assert_eq!(format_span(0.0, 3_600_000.0 + 120_000.0), "1h 2m");
     }
@@ -1941,35 +1479,11 @@ mod tests {
     #[test]
     fn planning_keeps_only_the_latest_agent_message_per_turn() {
         let rows = vec![
-            row(
-                1,
-                "agent.message",
-                json!({ "text": "Draft" }),
-                "2026-11-16T10:00:00Z",
-                Some("t1"),
-            ),
-            row(
-                2,
-                "agent.message",
-                json!({ "text": "Final" }),
-                "2026-11-16T10:00:01Z",
-                Some("t1"),
-            ),
-            row(
-                3,
-                "run.progress",
-                json!({}),
-                "2026-11-16T10:00:02Z",
-                Some("t1"),
-            ),
+            row(1, "agent.message", json!({ "text": "Draft" }), "2026-11-16T10:00:00Z", Some("t1")),
+            row(2, "agent.message", json!({ "text": "Final" }), "2026-11-16T10:00:01Z", Some("t1")),
+            row(3, "run.progress", json!({}), "2026-11-16T10:00:02Z", Some("t1")),
         ];
-        let context = PlanningProjectionContext {
-            actions: vec![],
-            refinements: vec![],
-            breakout: None,
-            breakouts: vec![],
-            latest_page: true,
-        };
+        let context = PlanningProjectionContext { actions: vec![], refinements: vec![], breakout: None, breakouts: vec![], latest_page: true };
         let entries = chat_entries_from_events(&PlanningProjection { context }, &rows, false);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].text.as_deref(), Some("Final"));

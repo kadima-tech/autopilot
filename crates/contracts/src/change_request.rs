@@ -49,14 +49,7 @@ pub struct ChangeRequestStatus {
 }
 
 const CONFLICT_MERGE_STATES: &[&str] = &["conflicting", "dirty", "cannot_be_merged", "conflict"];
-const MERGEABLE_MERGE_STATES: &[&str] = &[
-    "mergeable",
-    "clean",
-    "can_be_merged",
-    "unstable",
-    "behind",
-    "has_hooks",
-];
+const MERGEABLE_MERGE_STATES: &[&str] = &["mergeable", "clean", "can_be_merged", "unstable", "behind", "has_hooks"];
 
 pub fn is_conflicting_merge_state(state: Option<&str>) -> bool {
     CONFLICT_MERGE_STATES.contains(&state.unwrap_or_default().to_lowercase().as_str())
@@ -87,32 +80,19 @@ fn is_draft_state(draft: bool, mergeable_state: &str) -> bool {
 
 /// Readiness from the four fields it reads, for clients that keep their own
 /// (lenient) copy of a change request.
-pub fn readiness_of(
-    merged: bool,
-    draft: bool,
-    mergeable: Option<bool>,
-    mergeable_state: &str,
-) -> ChangeRequestReadiness {
+pub fn readiness_of(merged: bool, draft: bool, mergeable: Option<bool>, mergeable_state: &str) -> ChangeRequestReadiness {
     if merged {
         return ChangeRequestReadiness::Merged;
     }
     if is_draft_state(draft, mergeable_state) {
         return ChangeRequestReadiness::Draft;
     }
-    let state = if mergeable_state.is_empty() {
-        "unknown".to_string()
-    } else {
-        mergeable_state.to_lowercase()
-    };
+    let state = if mergeable_state.is_empty() { "unknown".to_string() } else { mergeable_state.to_lowercase() };
     if is_conflicting_merge_state(Some(&state)) {
         return ChangeRequestReadiness::Conflict;
     }
     if mergeable == Some(false) {
-        return if state == "unknown" {
-            ChangeRequestReadiness::Unknown
-        } else {
-            ChangeRequestReadiness::Blocked
-        };
+        return if state == "unknown" { ChangeRequestReadiness::Unknown } else { ChangeRequestReadiness::Blocked };
     }
     if is_mergeable_merge_state(Some(&state)) {
         return ChangeRequestReadiness::Ready;
@@ -126,12 +106,7 @@ pub fn readiness_of(
 /// Deliberately conservative: only a state the provider calls mergeable is ready.
 pub fn change_request_readiness(change: Option<&ChangeRequestStatus>) -> ChangeRequestReadiness {
     match change {
-        Some(change) => readiness_of(
-            change.merged,
-            change.draft == Some(true),
-            change.mergeable,
-            &change.mergeable_state,
-        ),
+        Some(change) => readiness_of(change.merged, change.draft == Some(true), change.mergeable, &change.mergeable_state),
         None => ChangeRequestReadiness::Unknown,
     }
 }
@@ -143,40 +118,22 @@ pub fn is_change_request_mergeable(change: Option<&ChangeRequestStatus>) -> bool
 /// Why the merge action is unavailable, or `None` when it may proceed.
 pub fn change_request_blocker(change: Option<&ChangeRequestStatus>, noun: &str) -> Option<String> {
     let change = change?;
-    blocker_for(
-        change_request_readiness(Some(change)),
-        &change.provider,
-        &change.mergeable_state,
-        noun,
-    )
+    blocker_for(change_request_readiness(Some(change)), &change.provider, &change.mergeable_state, noun)
 }
 
 /// The blocker sentence for a readiness, from the fields it names.
-pub fn blocker_for(
-    readiness: ChangeRequestReadiness,
-    provider: &str,
-    mergeable_state: &str,
-    noun: &str,
-) -> Option<String> {
+pub fn blocker_for(readiness: ChangeRequestReadiness, provider: &str, mergeable_state: &str, noun: &str) -> Option<String> {
     match readiness {
-        ChangeRequestReadiness::Merged
-        | ChangeRequestReadiness::Ready
-        | ChangeRequestReadiness::Unknown => None,
-        ChangeRequestReadiness::Draft => Some(format!(
-            "This {noun} is still a draft on {provider}; mark it ready for review before merging."
-        )),
-        ChangeRequestReadiness::Conflict => Some(format!(
-            "This {noun} is conflicting on {provider}; resolve the conflict before merging."
-        )),
+        ChangeRequestReadiness::Merged | ChangeRequestReadiness::Ready | ChangeRequestReadiness::Unknown => None,
+        ChangeRequestReadiness::Draft => {
+            Some(format!("This {noun} is still a draft on {provider}; mark it ready for review before merging."))
+        }
+        ChangeRequestReadiness::Conflict => {
+            Some(format!("This {noun} is conflicting on {provider}; resolve the conflict before merging."))
+        }
         ChangeRequestReadiness::Blocked => {
-            let state = if mergeable_state.is_empty() {
-                "blocked".to_string()
-            } else {
-                mergeable_state.to_lowercase()
-            };
-            Some(format!(
-                "This {noun} is not mergeable on {provider} (state: {state})."
-            ))
+            let state = if mergeable_state.is_empty() { "blocked".to_string() } else { mergeable_state.to_lowercase() };
+            Some(format!("This {noun} is not mergeable on {provider} (state: {state})."))
         }
     }
 }
@@ -190,12 +147,7 @@ pub fn change_request_number(pr_number: Option<f64>, pr_url: Option<&str>) -> Op
     }
     static NUMBER: OnceLock<Regex> = OnceLock::new();
     let pattern = NUMBER.get_or_init(|| Regex::new(r"(?:pulls?|merge_requests)/(\d+)").unwrap());
-    pattern
-        .captures(pr_url.unwrap_or_default())?
-        .get(1)?
-        .as_str()
-        .parse()
-        .ok()
+    pattern.captures(pr_url.unwrap_or_default())?.get(1)?.as_str().parse().ok()
 }
 
 #[cfg(test)]
@@ -221,26 +173,11 @@ mod tests {
 
     #[test]
     fn readiness_is_conservative() {
-        assert_eq!(
-            change_request_readiness(Some(&change("clean", Some(true)))),
-            ChangeRequestReadiness::Ready
-        );
-        assert_eq!(
-            change_request_readiness(Some(&change("dirty", None))),
-            ChangeRequestReadiness::Conflict
-        );
-        assert_eq!(
-            change_request_readiness(Some(&change("unknown", Some(false)))),
-            ChangeRequestReadiness::Unknown
-        );
-        assert_eq!(
-            change_request_readiness(Some(&change("blocked", None))),
-            ChangeRequestReadiness::Blocked
-        );
-        assert_eq!(
-            change_request_readiness(None),
-            ChangeRequestReadiness::Unknown
-        );
+        assert_eq!(change_request_readiness(Some(&change("clean", Some(true)))), ChangeRequestReadiness::Ready);
+        assert_eq!(change_request_readiness(Some(&change("dirty", None))), ChangeRequestReadiness::Conflict);
+        assert_eq!(change_request_readiness(Some(&change("unknown", Some(false)))), ChangeRequestReadiness::Unknown);
+        assert_eq!(change_request_readiness(Some(&change("blocked", None))), ChangeRequestReadiness::Blocked);
+        assert_eq!(change_request_readiness(None), ChangeRequestReadiness::Unknown);
         assert_eq!(
             change_request_blocker(Some(&change("BEHIND", Some(false))), "pull request").as_deref(),
             Some("This pull request is not mergeable on github (state: behind).")
@@ -250,14 +187,8 @@ mod tests {
     #[test]
     fn numbers_come_from_the_record_or_the_url() {
         assert_eq!(change_request_number(Some(12.0), None), Some(12));
-        assert_eq!(
-            change_request_number(None, Some("https://github.com/o/r/pull/34")),
-            Some(34)
-        );
-        assert_eq!(
-            change_request_number(Some(0.0), Some("https://gitlab.com/o/r/-/merge_requests/5")),
-            Some(5)
-        );
+        assert_eq!(change_request_number(None, Some("https://github.com/o/r/pull/34")), Some(34));
+        assert_eq!(change_request_number(Some(0.0), Some("https://gitlab.com/o/r/-/merge_requests/5")), Some(5));
         assert_eq!(change_request_number(None, None), None);
     }
 }

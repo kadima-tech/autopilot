@@ -14,11 +14,11 @@ extern crate self as autopilot_contracts;
 
 pub use autopilot_contracts_derive::{contract, view};
 
-pub mod constants;
-pub mod js;
-pub mod registry;
 pub mod schema;
 pub mod serde_helpers;
+pub mod js;
+pub mod constants;
+pub mod registry;
 
 pub mod accounts;
 pub mod attachments;
@@ -57,7 +57,4 @@ pub mod worker;
 pub mod worker_protocol;
 pub mod workspace;
 
-pub use schema::{
-    parse, parse_opt, parse_or_empty, Contract, ContractError, Issue, IssueCode, PathSegment,
-    Schema,
-};
+pub use schema::{parse, parse_opt, parse_or_empty, Contract, ContractError, Issue, IssueCode, PathSegment, Schema};

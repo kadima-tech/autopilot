@@ -5,23 +5,17 @@ use serde_json::{Map, Value};
 
 use crate::attachments::MAX_ATTACHMENTS;
 use crate::configuration::{ConfigurationScope, MAX_CONFIGURATION_VALUE};
-use crate::design_review::{
-    DesignContext, DesignDirectionDecision, DesignGate, DesignGateDecision, DesignIntent,
-    DesignOutputMode, DesignStage,
-};
+use crate::design_review::{DesignContext, DesignDirectionDecision, DesignGate, DesignGateDecision, DesignIntent, DesignOutputMode, DesignStage};
 use crate::domain::{
-    ChatDecisionWidget, ChatDeliveryMode, InitialTaskStatus, ProjectIntegrationProvider,
-    ProjectStage, ProjectTaskKind, ProjectTaskStatus, Risk, MAX_PROJECT_NOTE_BODY,
-    MAX_PROJECT_NOTE_TITLE,
+    ChatDecisionWidget, ChatDeliveryMode, InitialTaskStatus, ProjectIntegrationProvider, ProjectStage, ProjectTaskKind, ProjectTaskStatus, Risk,
+    MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE,
 };
 use crate::environments::{
-    EnvironmentKind, EnvironmentRequirement, ENVIRONMENT_KEY_MAX, ENVIRONMENT_NAME_MAX,
-    ENVIRONMENT_REQUIREMENTS_MAX, ENVIRONMENT_URL_MAX, ENVIRONMENT_VERSION_MAX,
+    EnvironmentKind, EnvironmentRequirement, ENVIRONMENT_KEY_MAX, ENVIRONMENT_NAME_MAX, ENVIRONMENT_REQUIREMENTS_MAX, ENVIRONMENT_URL_MAX,
+    ENVIRONMENT_VERSION_MAX,
 };
 use crate::events::ApprovalDecision;
-use crate::harness_credentials::{
-    harness_credential_kind_schema, CredentialCiphertext, RecoveryWrap, VaultRecipient,
-};
+use crate::harness_credentials::{harness_credential_kind_schema, CredentialCiphertext, RecoveryWrap, VaultRecipient};
 use crate::planning::{DesignDecision, DESIGN_DECISION_MAX_REASON};
 use crate::{contract, payloads};
 
@@ -704,21 +698,12 @@ pub struct DesignTicketStart {
 }
 
 fn message_or_image(value: &Value) -> Vec<crate::schema::Issue> {
-    let text = value
-        .get("text")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let images = value
-        .get("attachments")
-        .and_then(Value::as_array)
-        .map_or(0, Vec::len);
+    let text = value.get("text").and_then(Value::as_str).unwrap_or_default();
+    let images = value.get("attachments").and_then(Value::as_array).map_or(0, Vec::len);
     if crate::js::length(text) > 0 || images > 0 {
         Vec::new()
     } else {
-        vec![crate::schema::Issue::custom(
-            vec![crate::schema::PathSegment::from("text")],
-            "Write a message first",
-        )]
+        vec![crate::schema::Issue::custom(vec![crate::schema::PathSegment::from("text")], "Write a message first")]
     }
 }
 
@@ -765,10 +750,7 @@ pub struct Empty {}
 fn manifest_or_source(value: &Value) -> Vec<crate::schema::Issue> {
     let present = |key: &str| crate::js::truthy(value.get(key));
     if present("manifest") == present("source") {
-        vec![crate::schema::Issue::custom(
-            Vec::new(),
-            "Give a manifest or a source, not both",
-        )]
+        vec![crate::schema::Issue::custom(Vec::new(), "Give a manifest or a source, not both")]
     } else {
         Vec::new()
     }
@@ -1043,35 +1025,20 @@ mod tests {
 
     #[test]
     fn commands_apply_defaults_and_report_the_first_issue() {
-        let command = parse_command(
-            "task.create",
-            Some(&json!({ "projectId": "p", "title": "Ship" })),
-        )
-        .unwrap();
-        let CommandInput::TaskCreate(task) = command else {
-            panic!("task.create")
-        };
+        let command = parse_command("task.create", Some(&json!({ "projectId": "p", "title": "Ship" }))).unwrap();
+        let CommandInput::TaskCreate(task) = command else { panic!("task.create") };
         assert_eq!(task.risk, Risk::Low);
         assert!(task.attachments.is_empty());
-        let err = parse_command(
-            "task.create",
-            Some(&json!({ "projectId": "p", "title": "" })),
-        )
-        .unwrap_err();
+        let err = parse_command("task.create", Some(&json!({ "projectId": "p", "title": "" }))).unwrap_err();
         assert_eq!(err.message(), "Title is required");
-        assert_eq!(
-            parse_command("nope", None).unwrap_err().message(),
-            "Unknown command: nope"
-        );
+        assert_eq!(parse_command("nope", None).unwrap_err().message(), "Unknown command: nope");
     }
 
     #[test]
     fn null_and_missing_assignees_stay_apart() {
-        let CommandInput::ProjectTaskAssign(cleared) = parse_command(
-            "projectTask.assign",
-            Some(&json!({ "taskId": "t", "assigneeId": null })),
-        )
-        .unwrap() else {
+        let CommandInput::ProjectTaskAssign(cleared) =
+            parse_command("projectTask.assign", Some(&json!({ "taskId": "t", "assigneeId": null }))).unwrap()
+        else {
             panic!()
         };
         assert_eq!(cleared.assignee_id, Some(None));

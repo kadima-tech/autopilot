@@ -98,21 +98,17 @@ impl PlanningScreen {
             .keyboard_focus(self.tab_focus.clone())
             .selected(match self.others.selected() {
                 Some(ix) => self.tabs.len() + ix,
-                None => self
-                    .tabs
-                    .iter()
-                    .position(|tab| *tab == self.tab)
-                    .unwrap_or(0),
+                None => self.tabs.iter().position(|tab| *tab == self.tab).unwrap_or(0),
             })
-            .on_select(cx.listener(
-                |this, ix: &usize, window, cx| match this.tabs.get(*ix).copied() {
+            .on_select(cx.listener(|this, ix: &usize, window, cx| {
+                match this.tabs.get(*ix).copied() {
                     Some(tab) => this.set_tab(tab, cx),
                     None => {
                         this.others.open(*ix - this.tabs.len(), window, cx);
                         cx.notify();
                     }
-                },
-            ));
+                }
+            }));
         let below = div()
             .flex()
             .flex_col()
@@ -178,11 +174,10 @@ impl PlanningScreen {
     pub(super) fn render_all_work(&self, cx: &mut Context<Self>) -> AnyElement {
         let picks = self.projects.iter().map(|(id, name)| {
             let id = id.clone();
-            Button::new(SharedString::from(format!("all-work-{id}")), name.clone()).on_click(
-                cx.listener(move |_, _: &ClickEvent, _, cx| {
+            Button::new(SharedString::from(format!("all-work-{id}")), name.clone())
+                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                     cx.emit(ScreenEvent::PickProject(id.clone()))
-                }),
-            )
+                }))
         });
         div()
             .id("planning-all-work")
@@ -217,9 +212,10 @@ impl PlanningScreen {
                     .child("The Head of Product, which supervises every project, is in Projects."),
             )
             .child(
-                Button::new("all-work-head-of-product", "Open Head of Product").on_click(
-                    cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ScreenEvent::OpenSupervisor)),
-                ),
+                Button::new("all-work-head-of-product", "Open Head of Product")
+                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                        cx.emit(ScreenEvent::OpenSupervisor)
+                    })),
             )
             .into_any_element()
     }

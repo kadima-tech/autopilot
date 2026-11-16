@@ -5,7 +5,8 @@
 use autopilot_shared::api::{Project, Workstream};
 use autopilot_shared::present::palette::{
     filter_palette, palette_items, step_active, PaletteCommand, PaletteItem, PaletteTarget,
-    NO_MATCHES, PALETTE_PLACEHOLDER,
+    NO_MATCHES,
+    PALETTE_PLACEHOLDER,
 };
 use autopilot_ui::text_input::{Down, Up};
 use autopilot_ui::{InputEvent, Palette, PaletteRow, TextInput};

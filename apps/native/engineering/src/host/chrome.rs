@@ -13,7 +13,9 @@ use autopilot_shared::present::{
 use autopilot_shared::usage::ActiveHarness;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Button, Dialog, Tag};
-use gpui::{div, prelude::*, AnyElement, App, Context, Entity, IntoElement, SharedString, Window};
+use gpui::{
+    div, prelude::*, AnyElement, App, Context, Entity, IntoElement, SharedString, Window,
+};
 use std::rc::Rc;
 
 impl AppWindow {
@@ -154,11 +156,7 @@ impl AppWindow {
             },
         )
         .switcher(self.switcher.clone());
-        for tag in self
-            .active_view()
-            .map(|view| view.tags(cx))
-            .unwrap_or_default()
-        {
+        for tag in self.active_view().map(|view| view.tags(cx)).unwrap_or_default() {
             bar = bar.trailing(Tag::new(tag));
         }
         bar.trailing(self.capture_trigger(cx))
