@@ -16,6 +16,7 @@
 import { sandboxConfig } from "./sandbox-config";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { BrokerMintedToken } from "@autopilot/contracts";
+import { harnessLimits, harnessWatchdog, timeoutMessage, type HarnessLimits } from "../../workers/runtime-agent/src/harness-process";
 
 export interface CodexAppServerEvent {
   type: "message" | "thinking" | "tool" | "progress" | "error";
@@ -44,7 +45,8 @@ export interface CodexAppServerOptions {
   mint: (force: boolean) => Promise<{ ok: true; token: BrokerMintedToken } | { ok: false; error: string }>;
   onEvent: (event: CodexAppServerEvent) => void;
   log: (msg: string) => void;
-  timeoutMs?: number;
+  /** Overrides the configured limits (see `harnessLimits`). */
+  limits?: Partial<HarnessLimits>;
 }
 
 export class CodexAppServerError extends Error {
@@ -76,6 +78,8 @@ class JsonRpcConnection {
   private closed = false;
   private onNotification: (method: string, params: any) => void = () => {};
   private onRequest: (method: string, params: any, id: number) => void = () => {};
+  /** Called on any output from the app-server: it is still working. */
+  onActivity: () => void = () => {};
 
   constructor(binary: string, options: { cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal; sandbox: string }) {
     this.child = spawn(binary, appServerArgs(options.sandbox), {
@@ -84,6 +88,7 @@ class JsonRpcConnection {
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.child.stdout.on("data", (chunk: Buffer) => {
+      this.onActivity();
       this.buffer += chunk.toString("utf8");
       let index = this.buffer.indexOf("\n");
       while (index >= 0) {
@@ -94,6 +99,7 @@ class JsonRpcConnection {
       }
     });
     this.child.stderr.on("data", (chunk: Buffer) => {
+      this.onActivity();
       this.stderr = `${this.stderr}${chunk.toString("utf8")}`.slice(-8000);
     });
     this.child.on("error", (err) => this.failAll(err));
@@ -420,14 +426,14 @@ export async function runCodexAppServer(options: CodexAppServerOptions): Promise
     for (const image of options.images) input.push({ type: "image", url: image });
     await connection.request("turn/start", { threadId, input });
 
-    const timeoutMs = options.timeoutMs ?? Number(process.env.AUTOPILOT_HARNESS_TIMEOUT_MS ?? 20 * 60 * 1000);
-    const turnError = await Promise.race([
-      completed,
-      new Promise<string>((resolve) => {
-        const timer = setTimeout(() => resolve("codex app-server turn timed out"), timeoutMs);
-        timer.unref();
-      }),
-    ]);
+    // The turn may run for hours; it is stopped only when the app-server falls
+    // silent or exceeds the total, like every other harness.
+    const limits = harnessLimits(options.limits);
+    let expired: (error: string) => void = () => {};
+    const timedOut = new Promise<string>((resolve) => (expired = resolve));
+    const watchdog = harnessWatchdog(limits, (timeout) => expired(timeoutMessage("codex app-server", timeout, limits)));
+    connection.onActivity = () => watchdog.touch();
+    const turnError = await Promise.race([completed, timedOut]).finally(() => watchdog.stop());
     if (turnError) throw new CodexAppServerError(turnError);
     if (refreshFailure) throw new CodexAppServerError(refreshFailure);
     return { lastText, toolCalls, sessionId };
