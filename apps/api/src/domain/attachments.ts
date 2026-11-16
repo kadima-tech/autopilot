@@ -27,7 +27,8 @@ export interface PreparedAttachment extends AttachmentRef {
 /** SVG is deliberately absent: it can carry script, and it is served inline. */
 const IMAGE_MIME = /^image\/(png|jpe?g|gif|webp|avif)$/i;
 
-function byteLength(base64: string): number {
+/** Decoded size of a base64 payload. */
+export function base64ByteLength(base64: string): number {
   const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
   return Math.floor((base64.length * 3) / 4) - padding;
 }
@@ -65,7 +66,7 @@ export function prepareAttachments(inputs: unknown): PreparedAttachment[] {
       throw new Error(`"${name}" is not valid image data`);
     }
 
-    const size = byteLength(data);
+    const size = base64ByteLength(data);
     if (size <= 0) throw new Error(`"${name}" is empty`);
     if (size > MAX_ATTACHMENT_BYTES) {
       throw new Error(`"${name}" is larger than ${Math.round(MAX_ATTACHMENT_BYTES / (1024 * 1024))} MB`);
@@ -156,6 +157,41 @@ export async function insertAttachments(
       ],
     );
   }
+}
+
+/**
+ * The images a run works from: its own task's, then those of the workstream's
+ * earlier tasks.
+ *
+ * Each follow-up message is a new task, so a task-scoped lookup gave a
+ * continuation only the images on its own message: the screenshot the work
+ * started from (a bug report's, or one the user attached) was gone. Images a
+ * run published are not linked to a task, so they never come back as input.
+ * Earlier images are kept oldest first, since those are what the work started
+ * from, within `MAX_ATTACHMENT_TOTAL_BYTES` on top of the run's own.
+ */
+export async function runInputAttachmentIds(db: Db, taskId: string): Promise<string[]> {
+  const rows = await db.rows<{ id: string; task_id: string; size: number }>(
+    `select a.id, a.task_id, a.size
+       from attachments a
+       join tasks t on t.id = a.task_id
+       join tasks current on current.id = $1
+      where t.workstream_id = current.workstream_id
+        and (t.id = current.id or t.created_at < current.created_at)
+      order by t.created_at asc, a.created_at asc`,
+    [taskId],
+  );
+  const own = rows.filter((row) => row.task_id === taskId).map((row) => row.id);
+  const earlier: string[] = [];
+  let total = 0;
+  for (const row of rows) {
+    if (row.task_id === taskId) continue;
+    const size = Number(row.size) || 0;
+    if (total + size > MAX_ATTACHMENT_TOTAL_BYTES) continue;
+    total += size;
+    earlier.push(row.id);
+  }
+  return [...earlier, ...own];
 }
 
 /**

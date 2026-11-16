@@ -3,6 +3,12 @@ import type { ProjectTaskStatus } from "@autopilot/contracts";
 import type { Db } from "../../apps/api/src/db";
 import { newId } from "../../apps/api/src/domain/ids";
 import {
+  downloadTicketImages,
+  ticketImageReferences,
+  type TicketImage,
+  type TicketImageFetch,
+} from "../../apps/api/src/domain/ticket-images";
+import {
   parseJson,
   type ProjectIntegrationDriver,
 } from "../../apps/api/src/domain/project-integrations";
@@ -89,6 +95,44 @@ export function parseLinearConfig(
   };
 }
 
+/** The project's first enabled Linear connection: the one that owns its tickets. */
+async function linearIntegrationForProject(db: Db, projectId: string): Promise<Row | null> {
+  return db.one<Row>(
+    `select * from project_integrations
+      where project_id = $1 and provider = 'linear' and enabled = true
+      order by created_at asc limit 1`,
+    [projectId],
+  );
+}
+
+/** Linear's file host: uploads there need the API key; the key goes nowhere else. */
+export function linearImageRequest(rawUrl: string, apiKey: string): { url: string; headers: Record<string, string> } | null {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.host !== "uploads.linear.app") return null;
+  return { url: url.href, headers: apiKey ? { authorization: apiKey } : {} };
+}
+
+/** The images a ticket's description embeds, downloaded with the project's Linear key. */
+export async function linearTicketImages(
+  db: Db,
+  task: Row,
+  markdown: string,
+  options: { fetchImpl?: TicketImageFetch; env?: NodeJS.ProcessEnv } = {},
+): Promise<TicketImage[]> {
+  if (!ticketImageReferences(markdown).length) return [];
+  const fetchImpl = options.fetchImpl ?? (globalThis.fetch as unknown as TicketImageFetch | undefined);
+  if (!fetchImpl) return [];
+  const integration = await linearIntegrationForProject(db, String(task.project_id));
+  const config = parseLinearConfig(integration?.config ?? {}, options.env);
+  if (!config.apiKey) return [];
+  return downloadTicketImages(markdown, fetchImpl, (url) => linearImageRequest(url, config.apiKey));
+}
+
 export const linearIntegrationDriver: TrackerDriver<LinearConfig> = {
   provider: "linear",
   label: "Linear",
@@ -98,6 +142,7 @@ export const linearIntegrationDriver: TrackerDriver<LinearConfig> = {
   syncProject: (db, projectId, options) => syncLinearProject(db, projectId, options),
   syncAll: (db, options) => syncAllLinearIntegrations(db, options),
   claim: (db, taskId, options) => claimLinearTask(db, taskId, options),
+  ticketImages: (db, task, markdown, options) => linearTicketImages(db, task, markdown, options),
   ticket(task) {
     if (String(task?.external_source ?? "") !== "linear") return null;
     const identifier = typeof task?.external_identifier === "string" ? task.external_identifier.trim() : "";
@@ -1103,12 +1148,7 @@ export async function claimLinearTask(
   if (task.external_source !== "linear" || !task.external_id) {
     return { ok: true, claimed: false, required: false, assignee: null, integrationId: null, error: null };
   }
-  const integration = await db.one<Row>(
-    `select * from project_integrations
-      where project_id = $1 and provider = 'linear' and enabled = true
-      order by created_at asc limit 1`,
-    [String(task.project_id)],
-  );
+  const integration = await linearIntegrationForProject(db, String(task.project_id));
   if (!integration) {
     return {
       ok: true,

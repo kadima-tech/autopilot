@@ -1,6 +1,7 @@
 import type { TrackerLabels } from "@autopilot/contracts";
 import type { Db } from "../db";
 import type { ProjectIntegrationDriver } from "./project-integrations";
+import type { TicketImage, TicketImageFetch } from "./ticket-images";
 
 type Row = Record<string, any>;
 
@@ -75,6 +76,12 @@ export interface TrackerDriver<Config = any> extends ProjectIntegrationDriver<Co
   ticket?(task: Row, repositorySlug: string | null): DeliveryTicket | null;
   /** The branch and link for a workstream started from this tracker's ticket; null keeps the platform's own. */
   workLink?(task: Row, title: string, workstreamId: string): TrackerWorkLink | null;
+  /**
+   * The images a ticket's description embeds, downloaded with this tracker's
+   * credential so a run can open them (see `ticket-images.ts`). Best effort:
+   * an image it cannot fetch is left out, never an error.
+   */
+  ticketImages?(db: Db, task: Row, markdown: string, options?: { fetchImpl?: TicketImageFetch; env?: NodeJS.ProcessEnv }): Promise<TicketImage[]>;
 }
 
 let drivers = new Map<string, TrackerDriver>();

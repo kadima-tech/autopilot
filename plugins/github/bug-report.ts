@@ -7,7 +7,7 @@ import {
 } from "@autopilot/contracts";
 import {
   createGithubClient,
-  GITHUB_API_URL,
+  githubWebBase,
   isGithubAuthError,
   parseGithubConfig,
   redactGithubSecrets,
@@ -189,12 +189,6 @@ function decodeScreenshot(dataUrl: string): { bytes: Buffer; extension: string }
   return { bytes, extension: match[1] === "jpeg" ? "jpg" : match[1]! };
 }
 
-function webBase(apiBaseUrl: string): string {
-  const base = apiBaseUrl.replace(/\/+$/, "");
-  if (base === GITHUB_API_URL) return "https://github.com";
-  return base.replace(/\/api\/v3$/, "");
-}
-
 function isNotFound(err: unknown): boolean {
   return err instanceof Error && /not found|HTTP 404/i.test(err.message);
 }
@@ -318,7 +312,7 @@ export async function fileBugReport(rawInput: unknown, deps: BugReportDeps): Pro
       screenshotUrl = await uploadBugReportScreenshot(client, {
         owner: config.owner,
         repo: config.repo,
-        webBase: webBase(config.apiBaseUrl),
+        webBase: githubWebBase(config.apiBaseUrl),
         dataUrl: input.screenshot,
         now,
       });
