@@ -71,11 +71,14 @@ pub struct Options {
     /// Read `--control` lines on stdin.
     pub control: bool,
     pub capture: Option<(PathBuf, Duration, bool)>,
-    /// Development harness: start with the usage inspector open.
+    /// Development harness: start with the allowance popover open.
     pub open_usage: bool,
     pub show_changes: Option<bool>,
     pub state: Option<PathBuf>,
     pub screen: Option<ViewId>,
+    /// Development harness: the initial window size, for a minimum-width
+    /// screenshot of the shell.
+    pub window_size: Option<(f32, f32)>,
 }
 
 /// A tab close held back by running or unknown work until the user confirms.

@@ -400,6 +400,9 @@ impl UsagePanel {
                                 .tooltip(autopilot_ui::tooltip(hint.join(" · ")))
                                 .child(line),
                         )
+                        .when(group.shared(), |el| {
+                            el.child(Tag::new(format!("{} runtimes", group.runtimes.len())))
+                        })
                         .into_any_element(),
                 );
             }
@@ -648,6 +651,9 @@ impl UsagePanel {
             return None;
         }
         let base = theme().base;
+        let viewport = window.viewport_size();
+        let panel_height = (f32::from(viewport.height) * 0.78).clamp(320., 620.);
+        let body_height = (panel_height - 110.).max(180.);
         let dismiss = cx.entity().downgrade();
         let title = div()
             .flex_none()
@@ -688,7 +694,7 @@ impl UsagePanel {
             .id("usage-inspector-body")
             .flex_1()
             .min_h_0()
-            .max_h(px(440.))
+            .max_h(px(body_height))
             .overflow_y_scroll()
             .p(px(14.))
             .flex()
@@ -721,8 +727,8 @@ impl UsagePanel {
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx))),
             );
         let panel = popover::surface("usage-inspector")
-            .w(px(560.))
-            .max_h(px(540.))
+            .w(px(600.))
+            .max_h(px(panel_height))
             .flex()
             .flex_col()
             .overflow_hidden()

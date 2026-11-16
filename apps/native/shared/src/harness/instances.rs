@@ -401,7 +401,8 @@ impl SharedUsageGroup {
         )
     }
 
-    /// Extra state appended to the line when it matters at a glance.
+    /// Extra state appended to the line when it matters at a glance. Sharing
+    /// is shown as a small badge beside the line, not repeated here.
     pub fn allowance_note(&self) -> Option<String> {
         let mut parts: Vec<String> = Vec::new();
         if self.usage.stale {
@@ -412,9 +413,6 @@ impl SharedUsageGroup {
         }
         if self.credential_status.as_deref() == Some("unreadable") {
             parts.push("cannot decrypt".to_owned());
-        }
-        if self.shared() {
-            parts.push(self.runtime_note().to_lowercase());
         }
         (!parts.is_empty()).then(|| parts.join(" · "))
     }

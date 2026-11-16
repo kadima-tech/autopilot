@@ -38,7 +38,7 @@ gpui::actions!(app, [Quit, CloseWindow, OpenPreferences]);
 
 const USAGE: &str = "usage: autopilot-engineering [--api URL] [--web URL] \
 [--screen VIEW] [--workstream ID] [--tab activity|changes] \
-[--state PATH] [--control] [--open-usage] \
+[--state PATH] [--control] [--open-usage] [--window-size WxH] \
 [--capture PATH [--capture-delay-ms N] [--exit-after-capture]]";
 
 fn parse_args() -> Result<Options, String> {
@@ -53,6 +53,7 @@ fn parse_args() -> Result<Options, String> {
     let mut show_changes = None;
     let mut state = None;
     let mut screen = None;
+    let mut window_size = None;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -70,9 +71,24 @@ fn parse_args() -> Result<Options, String> {
                 delay = Duration::from_millis(ms.parse().map_err(|_| format!("bad delay {ms}"))?);
             }
             "--exit-after-capture" => exit_after_capture = true,
-            // Development harness: open the usage inspector for a screenshot
+            // Development harness: open the allowance popover for a screenshot
             // without requiring a synthetic click on the status bar.
             "--open-usage" => open_usage = true,
+            // Development harness: the minimum supported width and height.
+            "--window-size" => {
+                let size = value("--window-size")?;
+                let (width, height) = size
+                    .split_once(['x', 'X'])
+                    .ok_or_else(|| format!("bad window size {size}\n{USAGE}"))?;
+                window_size = Some((
+                    width
+                        .parse()
+                        .map_err(|_| format!("bad window width {width}"))?,
+                    height
+                        .parse()
+                        .map_err(|_| format!("bad window height {height}"))?,
+                ));
+            }
             "--tab" => show_changes = Some(value("--tab")? == "changes"),
             "--state" => state = Some(PathBuf::from(value("--state")?)),
             // A view id from the layout; one it does not have opens the default.
@@ -95,6 +111,7 @@ fn parse_args() -> Result<Options, String> {
         show_changes,
         state: state.or_else(default_state),
         screen,
+        window_size,
     })
 }
 
@@ -156,7 +173,8 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
             let (registry, plugin_bindings) = host::plugins(&extra);
             let registry = std::rc::Rc::new(registry);
 
-            let bounds = Bounds::centered(None, size(px(1320.), px(860.)), cx);
+            let (width, height) = options.window_size.unwrap_or((1320., 860.));
+            let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
             let window = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
