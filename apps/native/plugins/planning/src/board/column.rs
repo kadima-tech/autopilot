@@ -2,14 +2,16 @@
 //! list, so a board with hundreds of tickets only builds the cards in view.
 
 use super::drag::CardDrag;
-use super::COLUMN_WIDTH;
+use super::{icon_button, COLUMN_WIDTH};
 use crate::PlanningScreen;
 use autopilot_shared::design::{BoardColumn, ProjectTask};
 use autopilot_shared::planning::board::{column_drop, column_empty, BoardFilters};
 use autopilot_shared::theme::board_column_dot;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{tooltip, Count};
-use gpui::{div, prelude::*, px, AnyElement, Context, DragMoveEvent, FontWeight, SharedString};
+use gpui::{
+    div, prelude::*, px, AnyElement, ClickEvent, Context, DragMoveEvent, FontWeight, SharedString,
+};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -135,6 +137,16 @@ impl PlanningScreen {
                             .tooltip(tooltip(count_tip))
                             .child(Count::new(count)),
                     )
+                    .child(div().flex_1())
+                    .child(icon_button(
+                        SharedString::from(format!("board-new-task-{status}")),
+                        "+",
+                        format!("New task in {label}"),
+                        true,
+                        cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.show_new_task(status, window, cx)
+                        }),
+                    ))
                     .when(column.hidden_by_scope > 0, |el| {
                         el.child(
                             div()

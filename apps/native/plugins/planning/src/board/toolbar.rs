@@ -97,6 +97,13 @@ impl PlanningScreen {
             )
             .child(div().flex_1())
             .child(
+                Button::new("board-new-task", "+ New task")
+                    .primary()
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.show_new_task("backlog", window, cx)
+                    })),
+            )
+            .child(
                 div()
                     .w(px(210.))
                     .flex_none()
