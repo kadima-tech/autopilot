@@ -96,6 +96,15 @@ version:
 - Test: `pnpm test`
 - Run: `pnpm dev` (api and worker), then `pnpm native` for the client
 - Native checks: `pnpm native:test`, `pnpm native:build`, `pnpm native:clippy`
+- Screenshots of the native app are feasible, headless-friendly and need no
+  Screen Recording permission (macOS lets a process read its own window). Run
+  `pnpm native -- --capture /abs/shot.png --capture-delay-ms 4000
+  --exit-after-capture [--screen … --workstream ws_…]` against a running
+  `pnpm dev` stack (or `--api <url>`), then `autopilot image add`. Without a
+  stack, `cargo run -p autopilot-ui --example gallery` shows
+  the UI components. Never claim a screenshot is infeasible without trying
+  this; if it truly fails, give the real error to `autopilot image unavailable`.
+  Details: `docs/architecture/03-native-surfaces.md`.
 - Contracts (Rust): `pnpm contracts:test`, `pnpm contracts:clippy`; after a
   contract change, `pnpm --filter @autopilot/contracts fixtures`
 - Every Rust crate is in the root Cargo workspace (`Cargo.toml`); build output
