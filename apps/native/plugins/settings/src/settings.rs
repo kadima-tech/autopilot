@@ -28,6 +28,7 @@ use autopilot_shared::harness_credentials::{
     seal_vault_key_for_recipient, wrap_vault_key_for_recovery, CredentialSpec, CredentialToRotate,
     ComputerView, InstallableHarness, RotationRecipient, VaultDeviceView, VaultRecipient,
     VaultSettingsView, VaultView, REFRESH_TOKEN_REFUSAL,
+    agent_limit_choices,
     pasted_secret,
 };
 use autopilot_shared::present::{
@@ -2147,6 +2148,31 @@ impl SettingsScreen {
 
     /// Install a harness CLI on a computer's worker; the worker re-registers
     /// first, so the refreshed card already lists it.
+    /// Set how many agents a computer's worker runs at once. The control
+    /// plane applies it to the live connection, so it takes effect at once.
+    fn set_agent_limit(&mut self, runtime_id: String, limit: Option<i64>, cx: &mut Context<Self>) {
+        self.error = None;
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.set_runtime_limit(&runtime_id, limit),
+            |this, result, cx| {
+                match result {
+                    Ok(()) => this.refresh(cx),
+                    Err(error) => this.error = Some(error.panel_message("The limit could not be saved")),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// The worker on a computer, when it has one: the runtime one of its keys belongs to.
+    fn computer_worker(&self, computer: &ComputerView) -> Option<&Runtime> {
+        self.runtimes
+            .iter()
+            .find(|runtime| computer.keys.iter().any(|key| key.id == runtime.id))
+    }
+
     fn install_harness(&mut self, harness: InstallableHarness, cx: &mut Context<Self>) {
         if self.installing.is_some() {
             return;
@@ -2299,6 +2325,41 @@ impl SettingsScreen {
                     .text_color(color(base.faint))
                     .child(computer_detail(computer, now)),
             );
+        if let Some(worker) = self.computer_worker(computer) {
+            let (labels, values, selected) = agent_limit_choices(worker.max_concurrent_setting, worker.max_concurrent);
+            let runtime_id = worker.id.clone();
+            card = card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(text::small())
+                            .text_color(color(base.dim))
+                            .child(format!("Agents at once · {} running", worker.active_runs)),
+                    )
+                    .child(
+                        div().w(px(130.)).child(
+                            Select::new(SharedString::from(format!("computer-limit-{id}")))
+                                .compact()
+                                .options(labels)
+                                .selected(Some(selected))
+                                .on_select(cx.listener(move |this, ix: &usize, _, cx| {
+                                    if let Some(limit) = values.get(*ix) {
+                                        this.set_agent_limit(runtime_id.clone(), *limit, cx);
+                                    }
+                                })),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .text_size(text::small())
+                            .text_color(color(base.faint))
+                            .child("Runs, PM turns and design stages together, across every harness and account."),
+                    ),
+            );
+        }
         if !computer.installable.is_empty() && state == RuntimeApprovalState::Approved && computer.online {
             let installing = self.installing.clone();
             card = card.child(

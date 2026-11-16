@@ -53,7 +53,7 @@ export async function claimTurn(
   const claimed = await db.one<Row>(
     `update chat_turns set status = 'running', runtime_id = $2, lease_id = $3, token = $4, epoch = epoch + 1,
             expires_at = now() + interval '${TURN_LEASE_TTL}', started_at = coalesce(started_at, now()),
-            progress = coalesce($5, progress)
+            progress = coalesce($5, progress), waiting = null
       where id = $1 and status = 'queued' returning epoch`,
     [turnId, runtimeId, leaseId, extra.token ?? null, extra.progress ?? null],
   );
@@ -126,4 +126,17 @@ export function activeTurn(db: Db, surface: ChatSurface, chatId: string) {
       order by created_at desc, id desc limit 1`,
     [surface, chatId, ACTIVE_TURN_STATUSES],
   );
+}
+
+/**
+ * Record why a queued turn has not started. `announce` tells the chat's
+ * clients, and runs only when the reason changed: the dispatcher asks on
+ * every pass, and the same answer is not news.
+ */
+export async function noteWaiting(db: Db, turnId: string, reason: string, announce: () => Promise<unknown>): Promise<void> {
+  const changed = await db.one<Row>(
+    `update chat_turns set waiting = $2 where id = $1 and status = 'queued' and waiting is distinct from $2 returning id`,
+    [turnId, reason],
+  );
+  if (changed) await announce();
 }

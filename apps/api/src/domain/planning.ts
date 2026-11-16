@@ -7,9 +7,9 @@ import { toIso } from "../db";
 import type { CommandService } from "./commands";
 import type { EventStore } from "./store";
 import { newId } from "./ids";
-import { ActiveTurns, claimTurn, expiredTurns, fenceTurn, finishTurn, queuedTurns, runningTurns } from "./chat/turn-store";
+import { ActiveTurns, claimTurn, expiredTurns, fenceTurn, finishTurn, noteWaiting, queuedTurns, runningTurns } from "./chat/turn-store";
 import { profilePayload } from "./harness-profiles";
-import { credentialHasCapacity, leaseCredentialFor, withCredentialSlot } from "./harness-credentials";
+import { credentialUnavailableReason, leaseCredentialFor } from "./harness-credentials";
 import { billChatTurn } from "./credential-broker";
 import { effectiveConfiguration } from "./app-settings";
 import { configuredAccounts } from "./accounts";
@@ -777,15 +777,9 @@ export class PlanningService {
       if("error" in account){const failure=new Error(account.error);await this.finish(t.id,"failed","",String(failure));throw failure;}
       const {profile,profileId}=account;
       const delivered=await leaseCredentialFor(this.db,runtimeId,profileId);
-      if(!delivered.ok)continue;
+      if(!delivered.ok){const reason=credentialUnavailableReason(delivered.error);await noteWaiting(this.db,t.id,reason,()=>this.event(c,t.id,"turn.status",{status:"queued",waiting:reason}));continue;}
       const leaseId = newId("please"), token = randomBytes(32).toString("hex");
-      // A planning turn consumes the same provider window as a workstream run
-      // on that credential. Check and claim under one lock so two runtimes
-      // cannot both take the single slot.
-      const claimed = await withCredentialSlot(profileId, async () => {
-        if (profileId && !(await credentialHasCapacity(this.db, profileId))) return null;
-        return await claimTurn(this.db, t.id, runtimeId, leaseId, { token });
-      });
+      const claimed = await claimTurn(this.db, t.id, runtimeId, leaseId, { token });
       if (!claimed) continue;
       this.active.set(t.id,runtimeId);
       try {

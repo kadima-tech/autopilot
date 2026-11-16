@@ -107,6 +107,8 @@ export interface ChatTurnState {
   /** The imported account the turn runs under; null for the ambient config. */
   profileId?: string | null;
   error: string | null;
+  /** Why a queued turn has not started, in a sentence, when the control plane knows. */
+  waiting?: string | null;
 }
 
 export interface ChatActivity {

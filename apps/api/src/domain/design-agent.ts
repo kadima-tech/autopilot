@@ -6,9 +6,9 @@ import { configuredAccounts } from "./accounts";
 import { checkHarnessAccess } from "./chat/harness-resolver";
 import { HARNESS_SPECS } from "./chat/specs";
 import { newId } from "./ids";
-import { ActiveTurns, DESIGN_TURN_COLUMNS, claimTurn, expiredTurns, fenceTurn, finishTurn, queuedTurns, runningTurns } from "./chat/turn-store";
+import { ActiveTurns, DESIGN_TURN_COLUMNS, claimTurn, expiredTurns, fenceTurn, finishTurn, noteWaiting, queuedTurns, runningTurns } from "./chat/turn-store";
 import { profilePayload } from "./harness-profiles";
-import { credentialHasCapacity, leaseCredentialFor, withCredentialSlot } from "./harness-credentials";
+import { credentialUnavailableReason, leaseCredentialFor } from "./harness-credentials";
 import { billChatTurn } from "./credential-broker";
 import { effectiveConfiguration } from "./app-settings";
 import { recordDesignQuestions, runDesignStage, type DesignStageExecution, type DesignStageRequest } from "./design-review";
@@ -93,13 +93,17 @@ export class DesignAgentService {
       }
       const { profile, profileId } = account;
       const delivered = await leaseCredentialFor(this.db, runtimeId, profileId);
-      if (!delivered.ok) continue;
+      if (!delivered.ok) {
+        const reason = credentialUnavailableReason(delivered.error);
+        await noteWaiting(this.db, job.id, reason, async () =>
+          this.store.publishChat([
+            await this.store.appendChat({ surface: "design", id: job.review_id }, job.id, "turn.status", { status: "queued", waiting: reason }),
+          ]),
+        );
+        continue;
+      }
       const leaseId = newId("designlease");
-      // Design shares the account window with every other surface.
-      const claimed = await withCredentialSlot(profileId, async () => {
-        if (profileId && !(await credentialHasCapacity(this.db, profileId))) return null;
-        return await claimTurn(this.db, job.id, runtimeId, leaseId, { progress: "Designing…" });
-      });
+      const claimed = await claimTurn(this.db, job.id, runtimeId, leaseId, { progress: "Designing…" });
       if (!claimed) continue;
       this.active.set(job.id, runtimeId);
       try {

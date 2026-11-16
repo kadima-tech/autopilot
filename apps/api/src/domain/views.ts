@@ -1,5 +1,6 @@
 import { offeredCapabilities } from "./runtime-capabilities";
 import {
+  agentsPerComputer,
   HARNESS_CATALOG,
   PROJECT_STAGES,
   effectiveProjectConfiguration,
@@ -530,6 +531,8 @@ export async function listRuntimeViews(db: Db): Promise<RuntimeView[]> {
     createdAt: toIso(r.created_at) ?? new Date().toISOString(),
     capabilities: offeredCapabilities(r.capabilities),
     activeRuns: Number(r.active_runs ?? 0),
+    maxConcurrent: agentsPerComputer(r.max_concurrent, parseJson(r.capabilities), process.env.AUTOPILOT_MAX_CONCURRENT_RUNS),
+    maxConcurrentSetting: r.max_concurrent === null || r.max_concurrent === undefined ? null : Number(r.max_concurrent),
     publicKey: typeof r.public_key === "string" ? r.public_key : null,
     ...runtimeApprovalFields(r),
   }));

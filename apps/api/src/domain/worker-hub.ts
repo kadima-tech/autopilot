@@ -17,7 +17,7 @@ import type {
   WorkerToControl,
   WorkspaceTransport,
 } from "@autopilot/contracts";
-import { WORKER_PROTOCOL_VERSION, readLeaseMessage, type WorkerPluginPackage } from "@autopilot/contracts";
+import { WORKER_PROTOCOL_VERSION, agentsPerComputer, readLeaseMessage, type WorkerPluginPackage } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { type AuthConfig, workerAuthorized } from "./auth";
 import { claimRuntimeIdentity } from "./runtime-identity";
@@ -137,21 +137,6 @@ const HEARTBEAT_MS = 5000;
 const SANDBOX_INSTALL_TIMEOUT_MS = 20 * 60_000;
 const MODEL_REFRESH_TIMEOUT_MS = 30_000;
 const HARNESS_INSTALL_TIMEOUT_MS = 10 * 60_000;
-
-/**
- * How many runs one runtime may execute at once.
- *
- * Every run already has its own worktree and lease, so a runtime never had to be
- * single-flight. Runs on the *same workstream* still serialise: they share one
- * branch and would race the fast-forward back into it.
- */
-function maxConcurrentFor(runtimeCapabilities: Record<string, unknown> | null | undefined): number {
-  const advertised = Number(runtimeCapabilities?.maxConcurrent);
-  if (Number.isFinite(advertised) && advertised > 0) return Math.floor(advertised);
-  const configured = Number(process.env.AUTOPILOT_MAX_CONCURRENT_RUNS);
-  if (Number.isFinite(configured) && configured > 0) return Math.floor(configured);
-  return 4;
-}
 
 /**
  * C3 — the worker protocol.
@@ -508,7 +493,7 @@ export class WorkerHub {
             runtimeId: msg.runtimeId,
             ws,
             active: existing?.active ?? this.sources.reduce((total, source) => total + source.activeForRuntime(msg.runtimeId), 0),
-            max: maxConcurrentFor(msg.capabilities as Record<string, unknown>),
+            max: agentsPerComputer(runtime?.max_concurrent, msg.capabilities, process.env.AUTOPILOT_MAX_CONCURRENT_RUNS),
             mode: existing?.ws === ws ? existing.mode : this.workspaceProbe === null ? "shared" : null,
             transports: advertisedTransports(msg.capabilities as Record<string, unknown>),
             protocol,
@@ -790,6 +775,18 @@ export class WorkerHub {
       const delivery = await this.vaultDeliveryFor(entry.runtimeId, row?.fingerprint ? String(row.fingerprint) : null);
       this.send(entry.ws, { type: "vault.update", ...delivery });
     }
+  }
+
+  /**
+   * The limit set for a computer changed; apply it to its live connection.
+   * Lowering it stops new work being handed out and leaves what is running.
+   */
+  async runtimeLimitChanged(runtimeId: string): Promise<void> {
+    const entry = this.sockets.get(runtimeId);
+    if (!entry) return;
+    const row = await this.db.one<Row>(`select max_concurrent, capabilities from runtimes where id = $1`, [runtimeId]);
+    entry.max = agentsPerComputer(row?.max_concurrent, row?.capabilities, process.env.AUTOPILOT_MAX_CONCURRENT_RUNS);
+    this.wake();
   }
 
   private workerPlugins: () => WorkerPluginPackage[] = () => [];

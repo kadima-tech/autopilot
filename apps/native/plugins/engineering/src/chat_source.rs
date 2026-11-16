@@ -107,6 +107,8 @@ impl WorkstreamChat {
             model: run.model.clone().unwrap_or_default(),
             profile_id: run.profile_id.clone().flatten(),
             error: run.error.clone(),
+            // A workstream run carries no waiting reason; a queued one is waiting for a computer with room.
+            waiting: None,
         });
         self.view.locked = ws.archived;
         self.view.open_decisions = ws
