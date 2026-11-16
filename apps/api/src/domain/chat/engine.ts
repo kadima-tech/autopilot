@@ -91,6 +91,7 @@ function turnState(row: Row | null): ChatTurnState | null {
     model: String(row.model ?? ""),
     profileId: row.profile_id ? String(row.profile_id) : null,
     error: row.error ?? null,
+    ...(row.status === "queued" && row.waiting ? { waiting: String(row.waiting) } : {}),
   };
 }
 

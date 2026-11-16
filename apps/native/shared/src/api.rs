@@ -625,6 +625,12 @@ pub struct Runtime {
     pub last_seen: Option<String>,
     #[serde(deserialize_with = "de::number")]
     pub active_runs: i64,
+    /// How many agents it runs at once; 0 from a control plane that does not say.
+    #[serde(deserialize_with = "de::number")]
+    pub max_concurrent: i64,
+    /// The limit set for it in the app; `None` follows its worker or the default.
+    #[serde(deserialize_with = "de::opt_number")]
+    pub max_concurrent_setting: Option<i64>,
     /// Free-form in the contract (adapters, models, harnesses, sandbox).
     #[serde(deserialize_with = "de::object")]
     pub capabilities: Map<String, Value>,
@@ -1355,6 +1361,17 @@ impl ApiClient {
     /// Remove an approved runtime; it must be approved again to return.
     pub fn remove_runtime(&self, id: &str) -> ApiResult<()> {
         self.runtime_action(id, "remove")
+    }
+
+    /// Set how many agents a computer runs at once; `None` returns it to
+    /// its worker's own setting or the default.
+    pub fn set_runtime_limit(&self, id: &str, limit: Option<i64>) -> ApiResult<()> {
+        self.send_json(
+            "POST",
+            &format!("/api/runtimes/{}/limit", encode(id)),
+            serde_json::json!({ "maxConcurrent": limit }),
+        )
+        .map(|_| ())
     }
 
     fn runtime_action(&self, id: &str, action: &str) -> ApiResult<()> {

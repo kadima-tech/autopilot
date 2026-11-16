@@ -250,6 +250,9 @@ pub struct ChatTurnState {
     pub profile_id: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub error: Option<String>,
+    /// Why a queued turn has not started, when the control plane knows.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub waiting: Option<String>,
 }
 
 impl ChatTurnState {

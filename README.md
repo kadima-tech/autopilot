@@ -991,10 +991,15 @@ Honest list, so nothing here is mistaken for finished work.
   [docs/architecture/00-core-components.md](docs/architecture/00-core-components.md).
   MCP ships as the narrow project/ticket surface described above; it does not
   expose the full REST API, a model gateway or tracker sync.
-* **Concurrency is per-runtime capacity, not a queue.** A runtime advertises
-  `maxConcurrent` (default 4, override with `AUTOPILOT_MAX_CONCURRENT_RUNS`), and the
-  dispatcher fills every free slot. Runs on the *same* workstream still serialise — they
-  share one branch, so parallel runs would race the fast-forward back into it.
+* **Concurrency is per-computer capacity, not a queue.** Each computer runs a set
+  number of agents at once, counting runs, PM turns and design stages together across
+  every harness and account. The limit is what you set for it in Settings → Computers
+  ("Agents at once"), else what its worker asks for (`AUTOPILOT_MAX_CONCURRENT_RUNS`),
+  else 4. There is no limit per account or per harness, so adding a computer adds
+  capacity. The dispatcher fills every free slot. Runs on the *same* workstream still
+  serialise — they share one branch, so parallel runs would race the fast-forward back
+  into it. A queued turn says why it is waiting when the reason is not capacity, such as
+  no computer being able to open its account's credential.
 
 * **OpenShell is opt-in and image-based.** The sandbox runs an OCI image you build, not
   the host's harness install; the generated network allowlist is a starting point and

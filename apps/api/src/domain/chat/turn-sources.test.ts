@@ -337,32 +337,31 @@ test("a credential lease carries ciphertext and is never offered to an unwrapped
   assert.equal((await f.db.one<{ status: string }>(`select status from runs where id='r2'`))?.status, "queued");
 });
 
-test("one credential is one account slot even across runtimes", async (t) => {
+test("an account is not a limit: its runs are leased side by side", async (t) => {
   const f = await credentialFixture(t);
   const source = new WorkstreamTurnSource(f.db, f.store, {} as CommandService, {} as RepoManager, "http://127.0.0.1:0");
   await queueCredentialRun(f.db, "r1", "ws1");
   await queueCredentialRun(f.db, "r2", "ws2");
 
   const first = (await source.claimNext("rt_c", ["claude"]))!;
-  assert.equal(first.runId, "r1");
-  assert.equal(await source.claimNext("rt_c", ["claude"]), null, "the same credential has no second slot");
-
-  await f.db.rows(`update runs set status='completed' where id='r1'`);
   const second = (await source.claimNext("rt_c", ["claude"]))!;
-  assert.equal(second.runId, "r2");
+  assert.deepEqual([first.runId, second.runId], ["r1", "r2"]);
+  assert.equal(second.credential?.envVar, "CLAUDE_CODE_OAUTH_TOKEN");
 });
 
-test("concurrent claims on one credential cannot both take the shared window", async (t) => {
+test("concurrent claims on one account never hand out the same run twice", async (t) => {
   const f = await credentialFixture(t);
   const source = new WorkstreamTurnSource(f.db, f.store, {} as CommandService, {} as RepoManager, "http://127.0.0.1:0");
   await queueCredentialRun(f.db, "r1", "ws1");
   await queueCredentialRun(f.db, "r2", "ws2");
 
-  const [first, second] = await Promise.all([
-    source.claimNext("rt_c", ["claude"]),
-    source.claimNext("rt_c", ["claude"]),
-  ]);
-  const granted = [first, second].filter(Boolean);
-  assert.equal(granted.length, 1, "one credential has one in-flight slot");
-  assert.equal((await f.db.rows<{ status: string }>(`select status from runs where status = 'leased'`)).length, 1);
+  const granted = (await Promise.all([source.claimNext("rt_c", ["claude"]), source.claimNext("rt_c", ["claude"])]))
+    .filter(Boolean)
+    .map((lease) => lease!.runId);
+  assert.equal(new Set(granted).size, granted.length, "no run is leased twice");
+  assert.ok(granted.length >= 1);
+  assert.equal(
+    (await f.db.rows<{ status: string }>(`select status from runs where status = 'leased'`)).length,
+    granted.length,
+  );
 });

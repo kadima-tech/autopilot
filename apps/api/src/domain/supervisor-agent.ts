@@ -7,10 +7,10 @@ import { loadHarnessFallbackOrder } from "./app-settings";
 import { checkHarnessAccess, harnessAvailability, resolveHarness } from "./chat/harness-resolver";
 import { configuredAccounts } from "./accounts";
 import { profilePayload } from "./harness-profiles";
-import { credentialHasCapacity, leaseCredentialFor, withCredentialSlot } from "./harness-credentials";
+import { credentialUnavailableReason, leaseCredentialFor } from "./harness-credentials";
 import { billChatTurn } from "./credential-broker";
 import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
-import { ActiveTurns, claimTurn, fenceTurn, finishTurn, queuedTurns, runningTurns, expiredTurns } from "./chat/turn-store";
+import { ActiveTurns, claimTurn, fenceTurn, finishTurn, noteWaiting, queuedTurns, runningTurns, expiredTurns } from "./chat/turn-store";
 import type { TurnSource, LeaseFence, LeaseEventMessage, LeaseCompleteMessage, LeaseGrant } from "./chat/turn-source";
 import { ChatError, type ChatSendInput } from "./chat/engine";
 import { effectiveConfiguration } from "./app-settings";
@@ -65,12 +65,14 @@ export class SupervisorAgent implements TurnSource {
       const { profile, profileId } = account;
       // A runtime that cannot open the credential leaves the turn for one that can.
       const delivered = await leaseCredentialFor(this.db, runtimeId, profileId);
-      if (!delivered.ok) continue;
+      if (!delivered.ok) {
+        const reason = credentialUnavailableReason(delivered.error);
+        await noteWaiting(this.db, turn.id, reason,
+          async () => this.store.publishChat([await this.event(turn.id,"turn.status",{status:"queued",waiting:reason})]));
+        continue;
+      }
       const leaseId = newId("slease");
-      const claimed = await withCredentialSlot(profileId, async () => {
-        if (profileId && !(await credentialHasCapacity(this.db, profileId))) return null;
-        return await claimTurn(this.db,turn.id,runtimeId,leaseId);
-      });
+      const claimed = await claimTurn(this.db,turn.id,runtimeId,leaseId);
       if (!claimed) continue;
       this.active.set(turn.id,runtimeId);
       try {

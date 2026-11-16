@@ -6,7 +6,7 @@ import { attachmentPayloads } from "../../attachments";
 import type { CommandService } from "../../commands";
 import { buildWorkerKickoffTask } from "../../design-handoff";
 import { profilePayload } from "../../harness-profiles";
-import { credentialHasCapacity, leaseCredentialFor, withCredentialSlot } from "../../harness-credentials";
+import { leaseCredentialFor } from "../../harness-credentials";
 import { issueBrokerCapability, resolveBilling } from "../../credential-broker";
 import { newId } from "../../ids";
 import { StaleLeaseError } from "../../lease-fence";
@@ -289,18 +289,7 @@ export class WorkstreamTurnSource implements TurnSource {
         const resolved = await leaseCredentialFor(this.db, runtimeId, profileId);
         if (!resolved.ok) continue;
         busy.add(String(run.workstream_id));
-        if (resolved.credential) {
-          // One provider window belongs to the credential, not the machine.
-          // The lock makes the check and the claim one reservation, so two
-          // runtimes cannot both pass before either run is marked leased.
-          const claimed = await withCredentialSlot(profileId, async () => {
-            if (!(await credentialHasCapacity(this.db, profileId!, { runId: String(run.id) }))) return null;
-            return await this.grant(runtimeId, run, options, resolved.credential);
-          });
-          if (claimed) return claimed;
-          continue;
-        }
-        return await this.grant(runtimeId, run, options, null);
+        return await this.grant(runtimeId, run, options, resolved.credential);
       } catch (err) {
         this.leases.delete(run.id);
         await this.db.rows(`update runs set status = 'failed', error = $2, finished_at = now() where id = $1`, [

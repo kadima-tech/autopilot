@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { PROJECT_NOTE_STATUSES, parseCommand } from "@autopilot/contracts";
+import { MAX_AGENTS_PER_COMPUTER, PROJECT_NOTE_STATUSES, parseCommand } from "@autopilot/contracts";
 import type { Db } from "./db";
 import { toIso } from "./db";
 import type { AppUpdater } from "./domain/app-update";
@@ -21,7 +21,7 @@ import { getProjectNoteViewWithTransfers } from "./domain/note-transfer";
 import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
 import type { NoteCaptureService } from "./domain/note-capture";
 import type { WorkerHub } from "./domain/worker-hub";
-import { approveRuntime, rejectRuntime, removeRuntime } from "./domain/runtime-identity";
+import { approveRuntime, rejectRuntime, removeRuntime, setRuntimeLimit } from "./domain/runtime-identity";
 import { getVault } from "./domain/harness-credentials";
 import { getVaultRotation, getVaultSettings } from "./domain/vault-settings";
 import {
@@ -567,6 +567,23 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
         return reply.code(404).send({ ok: false, error: "Unknown runtime" });
       }
       hub.runtimeApproved(req.params.id);
+      return { ok: true, runtimes: await listRuntimeViews(db) };
+    },
+  );
+
+  /** Set how many agents a computer runs at once; `null` follows its worker or the default. */
+  app.post(
+    "/api/runtimes/:id/limit",
+    async (req: FastifyRequest<{ Params: { id: string }; Body: { maxConcurrent?: unknown } }>, reply) => {
+      const given = req.body?.maxConcurrent;
+      const limit = given === null || given === undefined ? null : Number(given);
+      if (limit !== null && !(Number.isInteger(limit) && limit >= 1 && limit <= MAX_AGENTS_PER_COMPUTER)) {
+        return reply.code(400).send({ ok: false, error: `Choose a whole number from 1 to ${MAX_AGENTS_PER_COMPUTER}.` });
+      }
+      if (!(await setRuntimeLimit(db, req.params.id, limit))) {
+        return reply.code(404).send({ ok: false, error: "Unknown runtime" });
+      }
+      await hub.runtimeLimitChanged(req.params.id);
       return { ok: true, runtimes: await listRuntimeViews(db) };
     },
   );

@@ -393,7 +393,11 @@ impl ApiChatSource {
         self.view.status = turn.filter(|turn| turn.is_active()).map(|turn| {
             match (&self.extras.status, turn.status.as_str()) {
                 (Some(status), _) => status.clone(),
-                (None, "queued") => "Waiting for runtime capacity…".to_owned(),
+                // The control plane says why when it knows; otherwise every computer is at its limit.
+                (None, "queued") => turn
+                    .waiting
+                    .clone()
+                    .unwrap_or_else(|| "Waiting for a computer with room to run this…".to_owned()),
                 (None, _) => self.backend.working().to_owned(),
             }
         });

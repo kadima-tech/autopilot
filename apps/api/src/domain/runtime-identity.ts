@@ -305,3 +305,12 @@ export async function removeRuntime(
   });
   return true;
 }
+
+/**
+ * Set how many agents a computer runs at once; null returns it to its
+ * worker's own setting or the default. False when the computer is unknown.
+ */
+export async function setRuntimeLimit(db: Db, runtimeId: string, maxConcurrent: number | null): Promise<boolean> {
+  const row = await db.one<Row>(`update runtimes set max_concurrent = $2 where id = $1 returning id`, [runtimeId, maxConcurrent]);
+  return Boolean(row);
+}

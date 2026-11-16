@@ -16,7 +16,6 @@ import {
 import type { Db } from "../db";
 import { openMemoryDb } from "../db/testing";
 import {
-  credentialHasCapacity,
   credentialProbesForRuntime,
   credentialSummaries,
   getVault,
@@ -333,28 +332,6 @@ test("a runtime without a matching wrap is refused a credential lease", async ()
   assert.equal(refused.ok, false);
   if (!refused.ok) assert.match(refused.error, /not wrapped for runtime rt_other/);
   assert.deepEqual(await credentialProbesForRuntime(db, "rt_other", other.fingerprint), []);
-  await db.close();
-});
-
-test("one credential has one shared in-flight slot across runtimes", async () => {
-  const db = await openMemoryDb();
-  await seedProfile(db);
-  await db.rows(`insert into credential_vaults (id, recovery_wrap) values ('vault_test','{}'::jsonb)`);
-  await db.rows(
-    `insert into harness_credentials (id, profile_id, harness_id, kind, vault_id, ciphertext)
-     values ('cred_test','prof_test','claude','claude_code_oauth_token','vault_test','{}'::jsonb)`,
-  );
-  await db.rows(`insert into projects (id, name, slug) values ('proj_cred','Cred','cred')`);
-  await db.rows(`insert into workstreams (id, project_id, title, branch) values ('ws1','proj_cred','ws1','ws1')`);
-  await db.rows(`insert into tasks (id, workstream_id, title) values ('task1','ws1','Task')`);
-  await db.rows(
-    `insert into runs (id, task_id, workstream_id, adapter, status, profile_id)
-     values ('r1','task1','ws1','claude','leased','prof_test')`,
-  );
-  assert.equal(await credentialHasCapacity(db, "prof_test", { runId: "r2" }), false, "a leased run holds the window");
-  assert.equal(await credentialHasCapacity(db, "prof_test", { runId: "r1" }), true, "the same run does not block itself");
-  await db.rows(`update runs set status='completed' where id='r1'`);
-  assert.equal(await credentialHasCapacity(db, "prof_test", { runId: "r2" }), true);
   await db.close();
 });
 
