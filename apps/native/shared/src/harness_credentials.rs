@@ -122,6 +122,14 @@ fn refresh_login_object(value: &serde_json::Value) -> bool {
         || record.contains_key("accessToken")
 }
 
+/// A pasted token or key as it should be stored. Copying one a terminal
+/// wrapped over several lines brings its line breaks and indentation along,
+/// and a credential stored with them is rejected by the vendor. No token or
+/// key contains white space, so all of it is removed.
+pub fn pasted_secret(value: &str) -> String {
+    value.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
 pub fn refresh_token_refusal(value: &str) -> Option<&'static str> {
     looks_like_refresh_token_login(value).then_some(REFRESH_TOKEN_REFUSAL)
 }
@@ -919,6 +927,13 @@ mod tests {
         assert_eq!(parse_recovery_key(&text.to_lowercase().replace('-', " ")), Some(raw));
         assert_eq!(normalize_recovery_key(&text.to_lowercase()), Some(text));
         assert!(parse_recovery_key("VRK-nope").is_none());
+    }
+
+    #[test]
+    fn a_pasted_token_loses_the_line_breaks_a_terminal_added() {
+        assert_eq!(pasted_secret("  sk-ant-oat01-AbC\n  dEf_123\r\n  xyz \n"), "sk-ant-oat01-AbCdEf_123xyz");
+        assert_eq!(pasted_secret("sk-live-1"), "sk-live-1");
+        assert_eq!(pasted_secret(" \n"), "");
     }
 
     #[test]

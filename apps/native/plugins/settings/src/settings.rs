@@ -28,6 +28,7 @@ use autopilot_shared::harness_credentials::{
     seal_vault_key_for_recipient, wrap_vault_key_for_recovery, CredentialSpec, CredentialToRotate,
     ComputerView, InstallableHarness, RotationRecipient, VaultDeviceView, VaultRecipient,
     VaultSettingsView, VaultView, REFRESH_TOKEN_REFUSAL,
+    pasted_secret,
 };
 use autopilot_shared::present::{
     audit_action_label, audit_actor, audit_subject, computer_detail, computer_roles_label,
@@ -985,7 +986,7 @@ impl SettingsScreen {
         let display_name = self.broker_name_input.read(cx).text().trim().to_owned();
         let account_id = self.broker_account_input.read(cx).text().trim().to_owned();
         let plan = self.broker_plan_input.read(cx).text().trim().to_owned();
-        let mut plaintext = self.broker_token_input.read(cx).text().trim().to_owned();
+        let mut plaintext = pasted_secret(self.broker_token_input.read(cx).text());
         if plaintext.is_empty() {
             self.broker_error = Some("Paste the refresh token from the re-login first.".to_owned());
             cx.notify();
@@ -1429,7 +1430,7 @@ impl SettingsScreen {
         }
         let typed_name = self.broker_name_input.read(cx).text().trim().to_owned();
         let typed_account = self.broker_account_input.read(cx).text().trim().to_owned();
-        let mut typed_secret = self.broker_token_input.read(cx).text().trim().to_owned();
+        let mut typed_secret = pasted_secret(self.broker_token_input.read(cx).text());
         if !sign_in {
             let problem = if typed_secret.is_empty() {
                 Some("Paste the value first, or sign in.".to_owned())
